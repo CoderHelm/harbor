@@ -16,5 +16,5 @@ export function WayBack() {
   const [secret] = useState(() => hash.slice(1) || sessionStorage.getItem("harbor-pay-link") || "");
   const { data } = useWayBack(secret);
   if (!data?.url) return null;
-  return <nav className="way-back" aria-label="Where you came from"><a href={data.url}>Back to {hostOf(data.url)}</a></nav>;
+  return <nav className="way-back" aria-label="Where you came from"><a className="link" href={data.url}>Back to {hostOf(data.url)}</a></nav>;
 }

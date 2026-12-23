@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
-import { date, moment, money } from "../../format";
+import { date, moment, money, month } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
 import { howMuch } from "./share";
@@ -42,7 +42,7 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
         {a.way_to_pay === "none_chosen" && <p><Problem>No way to pay is chosen</Problem>, so bills are not charged.{writes && " Press Use first at one of these."}</p>}
         {a.collect === "invoice" && <p>Is sent an invoice{a.terms_days ? `, to pay within ${a.terms_days} days` : ""}.</p>}
         {!a.methods.length ? <p className="quiet">Nothing stored.</p> : <Facts rows={a.methods.map((m) => [m.is_default ? "Used first" : "Also stored", (
-          <span className="method"><span>{m.label ?? how[m.kind]}{m.new_details ? <small><Problem>The bank has new details for it. Ask the payer to add it again</Problem></small> : m.finished && !m.expired && <small><Problem>{finishedWords[m.finished] ?? "Not charged any more"}</Problem></small>}{m.expires_on && <small>{m.expired ? <Problem>Expired {date(m.expires_on)}</Problem> : `Expires ${date(m.expires_on)}`}</small>}</span>
+          <span className="method"><span>{m.label ?? how[m.kind]}{m.new_details ? <small><Problem>The bank has new details for it. Ask the payer to add it again</Problem></small> : m.finished && !m.expired && <small><Problem>{finishedWords[m.finished] ?? "Not charged any more"}</Problem></small>}{m.expires_on && <small>{m.expired ? <Problem>Expired in {month(m.expires_on, true)}</Problem> : `Expires ${month(m.expires_on, true)}`}</small>}</span>
             {writes && <span className="links">{!m.is_default && !m.expired && !m.finished && <TextButton onClick={() => change.mutate({ id: m.id, action: "use" })}>Use first</TextButton>}<TextButton aria-label={`Remove ${m.label ?? how[m.kind]}`} onClick={() => setRemoving(m)}>Remove</TextButton></span>}</span>
         )])} />}
         {!removing && <Wrong error={change.error} />}

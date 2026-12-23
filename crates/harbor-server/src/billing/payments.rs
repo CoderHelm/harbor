@@ -611,6 +611,7 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
             }
             // The page lets the payer try again, so only the page itself says when it is over.
             Said::Charge(Outcome::Paid { .. }) => {}
+            Said::Charge(Outcome::Declined { code, .. }) => return pay_links::refused(tx, &pay, code).await,
             _ => return Ok(()),
         }
     }
@@ -1083,6 +1084,14 @@ async fn take_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
     let mut outcome = act_on(&mut tx, account, &notice.about).await?;
     if outcome == "not_ours" {
         outcome = history::told(&mut tx, account, notice).await?;
+    }
+    if let (Some(with), About::Charge { provider_ref, outcome: Outcome::Paid { .. }, .. }) = (&notice.seen.paid_with, &notice.about) {
+        sqlx::query("UPDATE billing.payment SET paid_with = $3 WHERE provider = (SELECT provider FROM billing.provider_account WHERE id = $1) AND provider_ref = $2 AND state = 'paid'")
+            .bind(account)
+            .bind(provider_ref)
+            .bind(with.chars().take(60).collect::<String>())
+            .execute(&mut *tx)
+            .await?;
     }
     let kept = matches!(outcome, "waiting" | "not_ours" | "several" | "other_club");
     if outcome == "waiting" && matches!(notice.about, About::Dispute { .. }) {

@@ -5,3 +5,4 @@
 .member-page main { width: min(440px, 100% - 40px); margin: 0 auto; padding: 96px 0; } .member-page main > * + * { margin-top: 16px; } .member-page .button { width: 100%; min-height: 44px; border-radius: 22px; }
 .agree { padding: 12px 0; border: solid var(--line); border-width: 1px 0; font-size: 14px; }
 .who-charges { margin: 0; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.to-pay { padding: 6px 0; border: solid var(--line); border-width: 1px 0; font-variant-numeric: tabular-nums; }

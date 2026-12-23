@@ -4,7 +4,8 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use harbor::app::{App, Job, Work, openapi, router, router_with};
-use harbor::developer::sample::Sample;
+use harbor::developer::billed::Billed;
+use harbor::developer::sample::{EveryPlan, Sample};
 use harbor::directory::{Accounts, Directory, Keep, Question};
 use harbor::files::Files;
 use harbor::hosted::front::{self, Demo};
@@ -44,6 +45,9 @@ enum Command {
         /// Answer a club's website with invented classes, prices and bills. For building a website, never for a club.
         #[arg(long, conflicts_with = "demo")]
         sample_parts: bool,
+        /// Sell every plan on a club's website, with real bills and the pretend provider. For trying how joining and paying go, never for a club.
+        #[arg(long, conflicts_with_all = ["demo", "sample_parts"])]
+        sample_shop: bool,
         /// The address people open Harbor at, such as https://harbor.example.com. Links are built from it.
         #[arg(long, env = "HARBOR_URL")]
         url: Option<String>,
@@ -207,7 +211,7 @@ fn start() -> anyhow::Result<()> {
 
 async fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve { store, listen, url, sample_parts, demo } => {
+        Command::Serve { store, listen, url, sample_parts, sample_shop, demo } => {
             let mut app = open(&store, Work::Here).await?;
             app.address = url.map(|u| Arc::from(u.trim_end_matches('/'))).filter(|u: &Arc<str>| !u.is_empty());
             db::migrate(&app.pool).await?;
@@ -266,7 +270,13 @@ async fn run(command: Command) -> anyhow::Result<()> {
             }
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
-            let service = if sample_parts { router_with(app, Arc::new(Sample::default())) } else { router(app) };
+            let service = if sample_parts {
+                router_with(app, Arc::new(Sample::default()))
+            } else if sample_shop {
+                router_with(app, Arc::new(Billed::new(Arc::new(EveryPlan))))
+            } else {
+                router(app)
+            };
             axum::serve(listener, service.into_make_service_with_connect_info::<std::net::SocketAddr>())
                 .with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() })
                 .await?;

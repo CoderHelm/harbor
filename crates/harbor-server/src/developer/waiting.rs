@@ -14,7 +14,7 @@ use sqlx::{Connection, FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::billed::{FirstBill, at_home, blocked, no_other, write};
+use super::billed::{FirstBill, at_home, blocked, no_other, who_has_it, write};
 use super::door::{Member, home};
 use super::parts::{JoinAsk, JoinQuote, Money, Page};
 use crate::app::App;
@@ -75,7 +75,11 @@ pub(super) async fn same(tx: &mut PgConnection, payer: &Payer, ask: &JoinAsk) ->
     now.dedup();
     let open = w.payment_id.is_some();
     if w.plan_id == ask.plan_id && was == now && (open || w.expires_at > Utc::now()) {
-        return Ok(Some(w));
+        if open || in_its_way(tx, payer, &w).await?.is_none() {
+            return Ok(Some(w));
+        }
+        end(tx, payer, &w, "What they had agreed to no longer held, and they chose again.").await?;
+        return Ok(None);
     }
     if open {
         return Err(Error::because(409, "still_paying", format!("You have begun to pay for {}, and that page is not closed yet.", w.plan)));
@@ -186,6 +190,47 @@ async fn close(tx: &mut PgConnection, payer: &Payer, w: &Waiting, why: &str) -> 
 pub(crate) async fn asks(db: &mut PgConnection, link: Uuid) -> Result<Option<i64>> {
     let sql = "SELECT CASE WHEN w.state = 'waiting' THEN w.due_minor ELSE 0 END FROM members.way_back b JOIN members.waiting_membership w ON w.id = b.waiting_id WHERE b.link_id = $1";
     Ok(sqlx::query_scalar(sql).bind(link).fetch_optional(db).await?)
+}
+
+/// The purchase a link was made for, whatever became of it.
+pub(super) async fn of_link(db: &mut PgConnection, link: Uuid) -> Result<Option<Waiting>> {
+    let sql = format!("{ROW} JOIN members.way_back b ON b.waiting_id = w.id WHERE b.link_id = $1");
+    Ok(sqlx::query_as(crate::db::fixed(sql)).bind(link).fetch_optional(db).await?)
+}
+
+/// Why nobody may pay for this purchase any more, in words for the payer. Money that is taken for something that cannot begin
+/// would only have to be given back.
+pub(super) async fn in_its_way(db: &mut PgConnection, payer: &Payer, w: &Waiting) -> Result<Option<&'static str>> {
+    let first = &w.agreed.first;
+    let aside: i64 = sqlx::query_scalar(
+        "SELECT coalesce(-sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE source_id = $1 AND kind IN ('set_aside', 'set_aside_back') AND ledger_code = 'set_aside'",
+    )
+    .bind(w.id)
+    .fetch_one(&mut *db)
+    .await?;
+    if !first.adds_up() || w.due_minor <= 0 || first.total_minor - w.due_minor != aside {
+        return Ok(Some("The amount is not the one you agreed to any more."));
+    }
+    if !payments::may_charge(db, payer.id).await? {
+        return Ok(Some("The club does not take your payments here any more."));
+    }
+    let people: Vec<Uuid> = payer.person_id.into_iter().chain(w.children.iter().copied()).collect();
+    if blocked(db, w.club_id, &people).await? {
+        return Ok(Some("Please talk to the club first."));
+    }
+    if who_has_it(db, w.plan_id, &people, w.starts_on).await?.is_some() {
+        return Ok(Some("Somebody it is for has this plan by now."));
+    }
+    Ok(None)
+}
+
+/// Lets nobody go on to pay for a purchase that no longer holds. The payer must be held.
+pub(crate) async fn still_holds(tx: &mut PgConnection, payer: &Payer, link: Uuid) -> Result<()> {
+    let Some(w) = of_link(tx, link).await?.filter(|w| w.state == "waiting") else { return Ok(()) };
+    match in_its_way(tx, payer, &w).await? {
+        Some(why) => Err(Error::because(409, "changed", format!("{why} Nothing was taken."))),
+        None => Ok(()),
+    }
 }
 
 /// The page to pay was asked for, so from now on only the provider's word ends the wait.

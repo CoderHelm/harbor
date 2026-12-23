@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::accounts::{origin, provider_for};
 use super::invoices::{Payer, hold};
 use super::payments::{self, NOT_OURS, Pay, Payment, question, send};
-use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, What};
+use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, Seen, What};
 use super::{harbor, provider_said, settings};
 use crate::app::App;
 use crate::auth::{self, Caller};
@@ -136,6 +136,7 @@ struct Open {
     asked_at: Option<DateTime<Utc>>,
     closing_at: Option<DateTime<Utc>>,
     gone_at: Option<DateTime<Utc>>,
+    refused_at: Option<DateTime<Utc>>,
 }
 
 impl Open {
@@ -149,7 +150,7 @@ impl Open {
 
 async fn open(db: &mut PgConnection, account: Uuid) -> Result<Option<Open>> {
     Ok(sqlx::query_as(
-        "SELECT p.id, p.amount_minor, p.cause, p.state, p.created_at, l.url, l.page_ref, l.page_state, l.asked_at, l.closing_at, l.gone_at
+        "SELECT p.id, p.amount_minor, p.cause, p.state, p.created_at, l.url, l.page_ref, l.page_state, l.asked_at, l.closing_at, l.gone_at, l.refused_at
          FROM billing.payment p LEFT JOIN billing.method_link l ON l.payment_id = p.id
          WHERE p.account_id = $1 AND p.state IN ('sent', 'unknown', 'pending') ORDER BY p.id DESC LIMIT 1",
     )
@@ -174,10 +175,11 @@ pub(crate) async fn shown(db: &mut PgConnection, link: Uuid, payer: &Payer) -> R
             Some("paying" | "done") => "on_its_way",
             _ if open.closing_at.is_some() || open.over_time() => "closing",
             Some("no_answer") => "failed",
+            _ if open.url.is_some() && open.refused_at.is_some() => "refused",
             _ if open.url.is_some() => "ready",
             _ => "asked",
         };
-        return Ok(Shown { state, url: open.url.filter(|_| state == "ready"), amount_minor: open.amount_minor, currency });
+        return Ok(Shown { state, url: open.url.filter(|_| matches!(state, "ready" | "refused")), amount_minor: open.amount_minor, currency });
     }
     let last: Option<(String, bool)> =
         sqlx::query_as("SELECT p.state, l.url IS NOT NULL FROM billing.method_link l JOIN billing.payment p ON p.id = l.payment_id WHERE l.id = $1")
@@ -197,7 +199,12 @@ pub(crate) async fn shown(db: &mut PgConnection, link: Uuid, payer: &Payer) -> R
 /// Asks for a page for what is due now. The payer must be held. Nothing comes back when a page
 /// is open already or another payment is on its way.
 pub(crate) async fn begin(tx: &mut PgConnection, payer: &Payer, link: Uuid, kind: &str, origin: &str) -> Result<Option<Ask>> {
-    if let Some(open) = open(tx, payer.id).await? {
+    let open = open(tx, payer.id).await?;
+    // One that is on its way or being closed is only followed.
+    if open.as_ref().is_none_or(|o| o.is_page() && !o.over_time() && o.closing_at.is_none() && !matches!(o.page_state.as_deref(), Some("paying" | "done"))) {
+        waiting::still_holds(tx, payer, link).await?;
+    }
+    if let Some(open) = open {
         let waited = Utc::now() - open.created_at > TimeDelta::minutes(1) || open.page_state.as_deref() == Some("no_answer");
         return if open.is_page() && (open.over_time() || (open.page_ref.is_none() && waited)) { next(tx, &open).await } else { Ok(None) };
     }
@@ -235,7 +242,7 @@ pub(crate) async fn begin(tx: &mut PgConnection, payer: &Payer, link: Uuid, kind
     let Some(opened_at) = opened_at else { return Ok(None) };
     sqlx::query(
         "UPDATE billing.method_link SET payment_id = $2, opened_at = coalesce(opened_at, now()),
-           url = NULL, page_ref = NULL, page_state = NULL, asked_at = NULL, closing_at = NULL, gone_at = NULL, listed_at = NULL WHERE id = $1",
+           url = NULL, page_ref = NULL, page_state = NULL, asked_at = NULL, closing_at = NULL, gone_at = NULL, listed_at = NULL, refused_at = NULL WHERE id = $1",
     )
     .bind(link)
     .bind(id)
@@ -443,6 +450,16 @@ pub(super) async fn heard(tx: &mut PgConnection, payment: Uuid, said: &Said) -> 
     }
 }
 
+/// The bank said no to what was tried on the page. The page stays open, and the payer can try again there.
+pub(super) async fn refused(tx: &mut PgConnection, pay: &Pay, code: &str) -> Result<()> {
+    // The bank only wants to hear from the card holder, and may still say yes.
+    if code == "authentication_required" || !matches!(pay.state.as_str(), "sent" | "pending") {
+        return Ok(());
+    }
+    sqlx::query("UPDATE billing.method_link SET refused_at = now() WHERE payment_id = $1").bind(pay.id).execute(tx).await?;
+    Ok(())
+}
+
 /// Lets go of a payer nobody took money from.
 async fn over(tx: &mut PgConnection, payment: Uuid, why: &str) -> Result<()> {
     let let_go = sqlx::query(
@@ -602,9 +619,10 @@ pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
             text: "There was not enough money in the account.".into(),
         }
     };
+    let seen = Seen { paid_with: Some("Visa ending 4242".into()), ..Seen::default() };
     let name = if body.paid { "paid".to_string() } else { Uuid::now_v7().to_string() };
     let about = About::Charge { reference: Some(id), provider_ref, outcome };
-    let notice = Notice { id: format!("page_{}_{name}", id.simple()), kind: "page".into(), about, seen: Default::default() };
+    let notice = Notice { id: format!("page_{}_{name}", id.simple()), kind: "page".into(), about, seen };
     payments::pretend_notice(&app, account, &notice).await?;
     Ok(Json(payments::one(&mut *app.pool.acquire().await?, id).await?))
 }

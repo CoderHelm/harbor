@@ -16,7 +16,7 @@ pub mod join;
 pub mod reading;
 pub mod settle;
 mod store;
-mod terms;
+pub(crate) mod terms;
 mod words;
 
 /// What one membership owes for the dates asked about.

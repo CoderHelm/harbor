@@ -151,7 +151,7 @@ async fn a_link_pays_what_is_due_once(pool: PgPool) {
     let (page, ..) = w.last(0).await;
     let no = Outcome::Declined { provider_ref: Some("x".into()), code: "insufficient_funds".into(), text: "No".into() };
     w.notice(About::Charge { reference: Some(page), provider_ref: "x".into(), outcome: no }, "no").await;
-    assert_eq!(state(&w, &secret).await, "ready");
+    assert_eq!(state(&w, &secret).await, "refused");
     w.done("POST", &format!("/v1/payments/{page}/pretend"), json!({ "paid": true })).await;
     w.notice(paid(page, PRICE), "again").await;
     assert_eq!((state(&w, &secret).await.as_str(), w.owes(0).await, w.credit(0).await), ("done", 0, 0));

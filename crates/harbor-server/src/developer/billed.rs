@@ -8,10 +8,8 @@
 
 use std::sync::Arc;
 
-use axum::Json;
-use axum::extract::State;
-use chrono::{DateTime, NaiveDate, Utc};
-use harbor_core::membership::Life;
+use chrono::{Days, NaiveDate, Utc};
+use harbor_core::membership::{Cadence, Life};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Connection, FromRow, PgConnection};
@@ -20,7 +18,7 @@ use uuid::Uuid;
 
 use super::parts::{Asker, JoinAsk, JoinQuote, JoinedPlan, Later, Money, Page, Parts, PaymentPurpose, PublicPlan, Receipt, not_ready};
 use super::waiting::{self, Agreed, Waiting};
-use crate::app::App;
+use super::way_back::{PurchaseLine, PurchaseTax};
 use crate::auth;
 use crate::billing::invoices::{self, Line, New, Payer, hold};
 use crate::billing::owed::{self, Since, month_of};
@@ -29,7 +27,6 @@ use crate::billing::{pay_links, payments, runs, settings, stops};
 use crate::change::{Secret, audit, event};
 use crate::error::{Error, Result};
 use crate::memberships::join::{self, NewMembership, Ready};
-use crate::moving_payments::links::LinkSecret;
 
 /// What a club sells to people who are not at the desk. Only the club decides that, plan by plan.
 pub trait Shelf: Send + Sync {
@@ -107,9 +104,25 @@ pub(super) struct FirstBill {
     /// The tax category of each line.
     taxed: Vec<String>,
     pub(super) total_minor: i64,
+    /// Its lines and taxes, the way they are shown. With prices that include tax the lines do too.
+    pub(super) lines: Vec<PurchaseLine>,
+    pub(super) taxes: Vec<PurchaseTax>,
+    /// The first day this bill is not for. None for what is paid once.
+    pub(super) next_on: Option<NaiveDate>,
 }
 
 impl FirstBill {
+    pub(super) fn tax_included(&self) -> bool {
+        self.with_tax
+    }
+
+    /// Whether what is shown line by line comes to the total.
+    pub(super) fn adds_up(&self) -> bool {
+        let lines: i64 = self.lines.iter().map(|l| l.amount_minor).sum();
+        let taxes: i64 = if self.with_tax { 0 } else { self.taxes.iter().map(|t| t.amount_minor).sum() };
+        !self.lines.is_empty() && lines + taxes == self.total_minor
+    }
+
     /// What a whole period costs with tax.
     pub(super) fn of_a_period(&self, price_minor: i64) -> i64 {
         self.taxed.first().map_or(price_minor, |category| invoices::price(&[(price_minor, category.as_str())], &self.rates, self.with_tax).total())
@@ -129,7 +142,7 @@ pub(super) async fn write(
     new: &NewMembership,
     agreed: Option<&FirstBill>,
 ) -> Result<Sold> {
-    let (starts_on, price_minor) = (life.starts_on, life.prices[0].amount_minor);
+    let (starts_on, price_minor, cadence) = (life.starts_on, life.prices[0].amount_minor, life.terms[0].cadence);
     let joined = Box::pin(join::save(tx, actor, id, life, club.today, new)).await?;
     stops::here().await;
     let month = month_of(starts_on).0;
@@ -152,7 +165,15 @@ pub(super) async fn write(
         line.tax_category.clone_from(category);
     }
     let with_tax = club.settings.prices_include_tax;
-    let mut first = FirstBill { taxed: lines.iter().map(|l| l.tax_category.clone()).collect(), with_tax, total_minor: 0, rates };
+    let mut first = FirstBill {
+        taxed: lines.iter().map(|l| l.tax_category.clone()).collect(),
+        with_tax,
+        total_minor: 0,
+        rates,
+        lines: lines.iter().map(PurchaseLine::of).collect(),
+        taxes: vec![],
+        next_on: lines.iter().filter_map(|l| l.period).map(|p| p.1 + Days::new(1)).max().filter(|_| cadence != Cadence::Once),
+    };
     let then = first.of_a_period(price_minor);
     let (mut due, mut bill) = (0, None);
     // A run bills what begins in a later month.
@@ -161,7 +182,9 @@ pub(super) async fn write(
             owed::billed(tx, o, club, &first.rates).await?;
         }
         stops::here().await;
-        first.total_minor = invoices::priced(&lines, &first.rates, with_tax).total();
+        let priced = invoices::priced(&lines, &first.rates, with_tax);
+        first.total_minor = priced.total();
+        first.taxes = PurchaseTax::of(&priced.taxes);
         if agreed.is_some_and(|a| a.total_minor != first.total_minor) {
             return Err(Error::conflict("Its first bill would not come to what they agreed to."));
         }
@@ -213,7 +236,15 @@ pub(super) async fn blocked(db: &mut PgConnection, club: Uuid, people: &[Uuid]) 
 pub(super) async fn no_other(db: &mut PgConnection, plan: Uuid, people: &[Uuid], on: NaiveDate) -> Result<()> {
     // Held until the end, whoever pays for them.
     sqlx::query("SELECT 1 FROM people.person WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE").bind(people).execute(&mut *db).await?;
-    let name: Option<String> = sqlx::query_scalar(
+    match who_has_it(db, plan, people, on).await? {
+        Some(name) => Err(Error::conflict(format!("{name} has this plan already."))),
+        None => Ok(()),
+    }
+}
+
+/// The first name of somebody among them who has this plan by then.
+pub(super) async fn who_has_it(db: &mut PgConnection, plan: Uuid, people: &[Uuid], on: NaiveDate) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
         "SELECT p.first_name FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN people.person p ON p.id = mp.person_id
          WHERE mp.person_id = ANY($1) AND m.plan_id = $2 AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= $3) AND (mp.ends_on IS NULL OR mp.ends_on >= $3)
          ORDER BY p.id LIMIT 1",
@@ -222,11 +253,7 @@ pub(super) async fn no_other(db: &mut PgConnection, plan: Uuid, people: &[Uuid],
     .bind(plan)
     .bind(on)
     .fetch_optional(db)
-    .await?;
-    match name {
-        Some(name) => Err(Error::conflict(format!("{name} has this plan already."))),
-        None => Ok(()),
-    }
+    .await?)
 }
 
 /// Only somebody whom Harbor may charge joins online, and only with nothing else open, so that what
@@ -443,37 +470,4 @@ impl Parts for Billed {
             page(tx, &by, &payer, purpose, return_url, None).await
         })
     }
-}
-
-/// Where a payer came from.
-#[derive(Serialize, ToSchema)]
-pub struct WayBack {
-    /// The page of the club's own site. Null for a link that staff sent, and for one that does not work.
-    #[schema(example = "https://www.example.com/account")]
-    pub url: Option<String>,
-    /// The plan that is bought with the link. Null for a link to pay what is owed.
-    pub buys: Option<String>,
-    /// Whether that membership has begun. A payment that comes too late begins nothing, and the club looks at it.
-    pub begun: bool,
-    /// While the page to pay for it is being closed: when they can choose again on the site. Null until the provider has said that it is closed.
-    pub choose_at: Option<DateTime<Utc>>,
-}
-
-/// Read where to send a payer after the page behind a link. Whoever has the link needs no sign in.
-#[utoipa::path(post, path = "/v1/method-links/way-back", operation_id = "readWayBack", tag = "Moving payments", request_body = LinkSecret, responses((status = 200, body = WayBack)))]
-pub async fn way_back(State(app): State<App>, Json(body): Json<LinkSecret>) -> Result<Json<WayBack>> {
-    let mut db = app.pool.acquire().await?;
-    let found: Option<(String, Option<String>, bool, Option<Uuid>)> = sqlx::query_as(
-        "SELECT b.url, w.agreed #>> '{life,terms,0,plan}', coalesce(w.state = 'begun', false), CASE WHEN w.state = 'waiting' THEN w.id END FROM members.way_back b JOIN billing.method_link l ON l.id = b.link_id LEFT JOIN members.waiting_membership w ON w.id = b.waiting_id
-         WHERE l.secret_hash = $1",
-    )
-        .bind(auth::hash(&body.secret))
-        .fetch_optional(&mut *db)
-        .await?;
-    let Some((url, buys, begun, waits)) = found else { return Ok(Json(WayBack { url: None, buys: None, begun: false, choose_at: None })) };
-    let choose_at = match waits {
-        Some(id) => waiting::stage_of(&mut db, id).await?.choose_at,
-        None => None,
-    };
-    Ok(Json(WayBack { url: Some(url), buys, begun, choose_at }))
 }

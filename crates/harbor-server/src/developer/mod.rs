@@ -18,6 +18,7 @@ pub mod public;
 pub mod sample;
 pub mod signed_in;
 pub mod waiting;
+pub mod way_back;
 
 use sqlx::PgPool;
 use utoipa_axum::router::OpenApiRouter;
@@ -48,7 +49,7 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(me::balance))
         .routes(routes!(me::receipts))
         .routes(routes!(me::payment_page))
-        .routes(routes!(billed::way_back))
+        .routes(routes!(way_back::read))
         .routes(routes!(memberships::list, memberships::join))
         .routes(routes!(memberships::quote))
         .routes(routes!(memberships::go_on, memberships::give_up))

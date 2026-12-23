@@ -148,7 +148,7 @@ pub struct LinkPage {
     pub what: String,
     pub kind: String,
     /// `new`, `asked`, `ready` once there is a page to go to, `failed` or `done`. For paying also
-    /// `on_its_way` while a payment has no answer yet, `closing` when the page was closed
+    /// `refused` when the bank said no and the page can be tried again, `on_its_way` while a payment has no answer yet, `closing` when the page was closed
     /// and it is not certain yet that nothing was paid on it, and `settled` when nothing is due.
     pub state: String,
     pub url: Option<Secret>,

@@ -215,6 +215,9 @@ fn seen(item: &Value) -> Seen {
         amount_minor: item.pointer("/amount/value").and_then(Value::as_i64),
         at: text(item, "/eventDate").and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
         on_file: extra(item, "shopperInteraction").map(|i| i == "ContAuth"),
+        paid_with: extra(item, "cardSummary")
+            .filter(|_| !debit)
+            .map(|four| format!("{} ending {four}", word(&text(item, "/paymentMethod").unwrap_or_default()))),
     }
 }
 

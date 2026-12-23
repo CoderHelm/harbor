@@ -276,6 +276,9 @@ pub struct Seen {
     pub at: Option<DateTime<Utc>>,
     /// Taken without the payer being there. None when the notice does not say.
     pub on_file: Option<bool>,
+    /// The card or account it was paid with, as a payer knows it, such as Visa ending 4242.
+    #[serde(default)]
+    pub paid_with: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

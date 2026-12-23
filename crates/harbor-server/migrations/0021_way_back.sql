@@ -44,3 +44,8 @@ CREATE TABLE members.way_back (
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX way_back_waiting ON members.way_back (waiting_id) WHERE waiting_id IS NOT NULL;
+
+-- when the bank last said no to what was tried on the page. The page stays open for another try
+ALTER TABLE billing.method_link ADD COLUMN refused_at timestamptz;
+-- the card or account, as the payer knows it: Visa ending 4242. Null when the provider did not say
+ALTER TABLE billing.payment ADD COLUMN paid_with text;

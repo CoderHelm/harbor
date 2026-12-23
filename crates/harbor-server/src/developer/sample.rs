@@ -12,9 +12,12 @@ use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::billed::Shelf;
 use super::parts::*;
+use crate::billing::provider::PRETEND;
 use crate::change::{Secret, audit, event};
 use crate::error::{Error, Result};
+use crate::memberships::terms;
 
 /// Time, minutes, name, group, coach, room, places, and how many others are booked.
 type Slot = (&'static str, i64, &'static str, &'static str, &'static str, &'static str, i32, i32);
@@ -485,5 +488,42 @@ impl Parts for Sample {
 
     fn payment_page<'a>(&'a self, _tx: &'a mut PgConnection, _by: Asker<'a>, _club: Uuid, _purpose: PaymentPurpose, return_url: &'a str) -> Later<'a, Page> {
         Box::pin(async move { Ok(Page { url: Secret(paid(return_url)), link: None }) })
+    }
+}
+
+/// Sells every plan to whoever is signed in on a website, with the club's own bills. `harbor serve --sample-shop` uses it to try
+/// joining and paying. A club that takes real money sells nothing this way.
+pub struct EveryPlan;
+
+impl Shelf for EveryPlan {
+    fn on_sale<'a>(&'a self, db: &'a mut PgConnection, club: Uuid, on: NaiveDate) -> Later<'a, Vec<PublicPlan>> {
+        Box::pin(async move {
+            let real: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = $1 AND provider <> $2)")
+                .bind(club)
+                .bind(PRETEND)
+                .fetch_one(&mut *db)
+                .await?;
+            if real {
+                return Ok(vec![]);
+            }
+            let plans: Vec<(Uuid, Option<String>)> = sqlx::query_as("SELECT id, description FROM catalog.plan ORDER BY name, id").fetch_all(&mut *db).await?;
+            let mut out = Vec::new();
+            for (id, description) in plans {
+                let t = terms::of(db, id, club, on).await?;
+                out.push(PublicPlan {
+                    id,
+                    can_join: t.price_minor.is_some(),
+                    price: t.price_minor.map(|amount_minor| Money { amount_minor, currency: t.currency }),
+                    name: t.plan,
+                    description,
+                    billing_cadence: t.cadence.text().into(),
+                    people_covered: i32::try_from(t.covers).unwrap_or(1),
+                    commitment_months: i32::try_from(t.commitment_months).ok().filter(|m| *m > 0),
+                    notice_days: i32::try_from(t.notice_days).ok(),
+                    includes: vec![],
+                });
+            }
+            Ok(out)
+        })
     }
 }
