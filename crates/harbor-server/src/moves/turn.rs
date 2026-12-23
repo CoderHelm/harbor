@@ -230,6 +230,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
                 None if !body.rehearsal => {
                     // Named first, because it is what somebody has to do now.
                     left_open(tx, &about, "club", &[]).await?;
+                    quiet::no_money_open(tx, club, None).await?;
                     Box::pin(closed_gates(tx, &about)).await?;
                     rehearsal::no_open(tx, club).await?;
                     payers::settled(tx, &about, None).await?;
@@ -254,6 +255,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             }
             if !body.rehearsal {
                 left_open(tx, &about, "people", &ids).await?;
+                quiet::no_money_open(tx, club, Some(&ids)).await?;
                 payers::settled(tx, &about, Some(&ids)).await?;
             }
             if let Some(o) = joins::pays_from_outside(tx, club, &ids).await?.filter(|_| !body.rehearsal) {
@@ -291,15 +293,12 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             }
             if !body.rehearsal {
                 left_open(tx, &about, "classes", &[]).await?;
+                quiet::no_money_open(tx, club, None).await?;
             }
             chosen.iter().map(|k| k.name.as_str()).collect::<Vec<_>>().join(", ")
         }
         _ => return Err(Error::invalid("what", "Say club, people or classes.")),
     };
-    if !body.rehearsal {
-        let ids: Vec<Uuid> = people.iter().map(|p| p.person_id).collect();
-        quiet::no_money_open(tx, club, (body.what == "people").then_some(ids.as_slice())).await?;
-    }
     sqlx::query("INSERT INTO platform.move_turn (id, move_id, what, name, rehearsal, activities, started_by) VALUES ($1, $2, $3, $4, $5, $6, $7)")
         .bind(new)
         .bind(id)
