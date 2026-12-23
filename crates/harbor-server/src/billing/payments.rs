@@ -549,29 +549,25 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
         token_ref: String,
         payer_ref: Option<String>,
         kind: String,
-        merchant_account: Option<String>,
     }
     if !may_charge(tx, payer.id).await? {
         return Ok(Began::No(NOT_OURS));
     }
+    if let Some(why) = failures::cannot_charge(tx, payer.id, want.method, want.cause).await? {
+        return Ok(Began::No(why));
+    }
     let method: Option<Method> = sqlx::query_as(
-        "SELECT id, provider, token_ref, payer_ref, kind, merchant_account FROM billing.payment_method WHERE account_id = $1 AND ended_at IS NULL AND CASE WHEN $2::uuid IS NULL THEN is_default ELSE id = $2 END",
+        "SELECT id, provider, token_ref, payer_ref, kind FROM billing.payment_method WHERE account_id = $1 AND ended_at IS NULL AND CASE WHEN $2::uuid IS NULL THEN is_default ELSE id = $2 END",
     )
     .bind(payer.id)
     .bind(want.method)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(method) = method else { return Ok(Began::No("There is no way to pay on file.")) };
+    let Some(method) = method else { return Ok(Began::No(failures::says("none"))) };
     let sql = format!("{PROVIDER} WHERE club_id = $1 AND provider = $2 AND state = 'on' AND $3 = ANY(kinds)");
     let account: Option<ProviderAccount> =
         sqlx::query_as(fixed(sql)).bind(payer.club_id).bind(&method.provider).bind(&method.kind).fetch_optional(&mut *tx).await?;
-    let Some(account) = account else { return Ok(Began::No("The payment provider for this way to pay is not switched on.")) };
-    if method.merchant_account.is_some_and(|m| account.settings.get("merchant_account").and_then(Value::as_str).is_some_and(|a| a != m)) {
-        return Ok(Began::No("This way to pay is stored in another account of the club at the provider."));
-    }
-    if let Some(why) = failures::why_not(tx, payer.id, method.id, want.cause).await? {
-        return Ok(Began::No(why));
-    }
+    let Some(account) = account else { return Ok(Began::No(failures::says("off"))) };
     let by_itself = matches!(want.cause, "run" | "retry" | "installment");
     // Runs for two months can be on one day, so a run only minds one that was paid when it was for something else.
     let tried: bool = sqlx::query_scalar(

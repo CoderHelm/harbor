@@ -22173,6 +22173,13 @@
             ],
             "format": "date"
           },
+          "cannot_charge": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why Harbor does not try again by itself, although nothing is on its way. A person has to do something about it."
+          },
           "cause": {
             "type": [
               "string",

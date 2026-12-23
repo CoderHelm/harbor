@@ -6988,6 +6988,8 @@ export interface components {
             account_id: string;
             /** Format: date */
             blocked_since?: string | null;
+            /** @description Why Harbor does not try again by itself, although nothing is on its way. A person has to do something about it. */
+            cannot_charge?: string | null;
             /** @description Why the last payment did not work, such as `no_money`, `closed` or `disputed`. */
             cause?: string | null;
             club: string;

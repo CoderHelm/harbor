@@ -1695,6 +1695,44 @@ async fn who_cannot_pay_after_somebody_allowed_it_is_on_a_list(pool: PgPool) {
     assert_eq!(m.get("/v1/billing/debts?filter=person").await["count"], 1);
 }
 
+/// The card is stored where this club takes no money. Nothing is asked there, and nowhere else instead.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_card_in_another_account_of_the_club_is_listed_and_a_new_one_pays(pool: PgPool) {
+    let (m, account) = owes_a_locker(pool).await;
+    common::age_bills(&m.pool, m.club, 30).await;
+    sqlx::query("UPDATE billing.payment_method SET merchant_account = 'TidewaterOther'").execute(&m.pool).await.unwrap();
+    for _ in 0..3 {
+        days_go_by(&m).await;
+    }
+    assert_eq!((m.fake.taken().len(), m.number("SELECT count(*) FROM billing.payment WHERE cause = 'retry'").await), (0, 0));
+    assert_eq!(m.number("SELECT count(*) FROM billing.provider_ask WHERE what = 'charge'").await, 0);
+    let listed = m.get("/v1/billing/debts?filter=person").await["debts"][0].clone();
+    assert_eq!(listed["account_id"], json!(account));
+    assert!(listed["cannot_charge"].as_str().unwrap().contains("kept in another account of the club"), "{listed}");
+    let by_hand = m.ask("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": LOCKER, "how": "stored" })).await;
+    assert_eq!((by_hand.status, &by_hand.body["detail"]), (StatusCode::CONFLICT, &listed["cannot_charge"]));
+
+    for stored in m.fake.books.lock().unwrap().stored.values_mut() {
+        let mut new = stored[0].clone();
+        new["id"] = json!("NEWCARD1");
+        stored.push(new);
+    }
+    sqlx::query("UPDATE billing.payment_method SET ended_at = now(), is_default = false").execute(&m.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO billing.payment_method (id, account_id, provider, token_ref, payer_ref, kind, is_default)
+         SELECT gen_random_uuid(), account_id, provider, 'NEWCARD1', payer_ref, kind, true FROM billing.payment_method WHERE account_id = $1",
+    )
+    .bind(account)
+    .execute(&m.pool)
+    .await
+    .unwrap();
+    let debt = m.get("/v1/billing/debts").await["debts"][0].clone();
+    assert!(debt["cannot_charge"].is_null(), "{debt}");
+    days_go_by(&m).await;
+    assert_eq!(m.fake.taken().iter().map(|t| (t.token.as_str(), t.amount)).collect::<Vec<_>>(), [("NEWCARD1", LOCKER)]);
+    assert_eq!(m.get("/v1/billing/debts").await["count"], 0);
+}
+
 /// What payer `n` owes.
 async fn owes(m: &adyen_help::Mover, n: usize) -> i64 {
     sqlx::query_scalar("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_entry WHERE account_id = $1 AND ledger_code = 'receivable'")

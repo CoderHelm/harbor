@@ -311,18 +311,35 @@ CREATE FUNCTION billing.last_failure(payer uuid, since timestamptz) RETURNS bill
   ORDER BY f.lifted_at IS NULL AND f.next IN ('person', 'stop') DESC, f.updated_at DESC, f.id DESC LIMIT 1
 $$;
 
+-- Why nothing can be charged from a payer now, or nothing. Without a way to pay it is about the usual
+-- one. Every charge asks this before it is made, and the list of debts asks the same.
+CREATE FUNCTION billing.cannot_charge(payer uuid, way uuid, asked_for text) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN m.id IS NULL THEN 'none' WHEN o.id IS NULL THEN 'off'
+      WHEN m.merchant_account <> o.settings ->> 'merchant_account' THEN 'elsewhere'
+      ELSE billing.why_not(a.id, m.id, asked_for) END
+  FROM billing.account a
+    LEFT JOIN billing.payment_method m ON m.account_id = a.id AND m.ended_at IS NULL AND CASE WHEN way IS NULL THEN m.is_default ELSE m.id = way END
+    LEFT JOIN billing.provider_account o ON o.club_id = a.club_id AND o.provider = m.provider AND o.state = 'on' AND m.kind = ANY (o.kinds)
+  WHERE a.id = payer
+$$;
+
 -- Whether a person allowed charges again and none was tried since. The next one does not wait for a step.
 CREATE FUNCTION billing.try_allowed(payer uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.account_id = payer AND f.next IN ('person', 'stop') AND f.lifted_by ->> 'kind' <> 'harbor'
       AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = payer AND p.tried_on IS NOT NULL AND p.created_at > f.lifted_at))
-    AND EXISTS (SELECT 1 FROM billing.account a JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL
-      JOIN billing.provider_account o ON o.club_id = a.club_id AND o.provider = m.provider AND o.state = 'on' AND m.kind = ANY (o.kinds)
-      WHERE a.id = payer AND a.collect = 'charge' AND billing.why_not(a.id, m.id, 'retry') IS NULL)
+    AND EXISTS (SELECT 1 FROM billing.account a WHERE a.id = payer AND a.collect = 'charge') AND billing.cannot_charge(payer, NULL, 'retry') IS NULL
 $$;
 
--- Whether a person has to do something about a debt, because its steps say so or because none is left.
+-- Why a debt that Harbor should collect is not tried again, while nothing is on its way for it.
+CREATE FUNCTION billing.not_tried(d billing.debt_case) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT billing.cannot_charge(a.id, NULL, 'retry') FROM billing.account a WHERE a.id = d.account_id AND a.collect = 'charge' AND d.promised_on IS NULL
+    AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = a.id AND p.state IN ('sent', 'unknown', 'pending'))
+$$;
+
+-- Whether a person has to do something about a debt: its steps say so, none is left, or it cannot be charged.
 CREATE FUNCTION billing.needs_person(d billing.debt_case) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.account_id = d.account_id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop'))
+    OR billing.not_tried(d) IS NOT NULL
     OR (NOT billing.try_allowed(d.account_id) AND (d.promises_broken > 0
       OR EXISTS (SELECT 1 FROM billing.debt_step_done x JOIN billing.debt_step s ON s.id = x.step_id WHERE x.case_id = d.id AND s.action = 'person')
       OR (d.promised_on IS NULL AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = d.account_id AND p.state IN ('sent', 'unknown', 'pending'))

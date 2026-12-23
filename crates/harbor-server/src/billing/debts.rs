@@ -11,7 +11,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::failures::PERSON_LOOKS;
+use super::failures;
 use super::invoices::{Payer, hold, put, reason, use_credit};
 use super::ledger::{self, PAYER, Post, post};
 use super::payments::{Began, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send};
@@ -207,9 +207,8 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
                         }
                         // Nothing was tried, so this step and all that follow it stay due.
                         Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE) => break,
-                        // Due again once somebody has looked. The other steps go on.
-                        Began::No(PERSON_LOOKS) => continue,
-                        Began::No(_) => {}
+                        // Due again once somebody has looked, or there is a way to pay. The other steps go on.
+                        Began::No(_) => continue,
                     }
                 }
             }
@@ -330,6 +329,11 @@ pub struct Debt {
     /// What the payer can be told about it.
     #[sqlx(skip)]
     pub to_say: Option<String>,
+    /// Why Harbor does not try again by itself, although nothing is on its way. A person has to do something about it.
+    #[sqlx(skip)]
+    pub cannot_charge: Option<String>,
+    #[serde(skip)]
+    pub not_tried: Option<String>,
     #[serde(skip)]
     pub kind: String,
     pub next_action: Option<String>,
@@ -342,6 +346,7 @@ pub struct Debt {
 impl Debt {
     fn say(&mut self) {
         self.to_say = self.cause.as_deref().and_then(Cause::named).map(|c| c.told(self.kind == "bank").into());
+        self.cannot_charge = self.not_tried.as_deref().map(|why| failures::says(why).into());
     }
 }
 
@@ -359,7 +364,7 @@ fn rows() -> String {
            t.today - d.opened_on AS days, d.promised_on, d.promised_minor, d.promise_note, d.promises_broken, a.blocked_since, m.label AS method, coalesce(m.expires_on < t.today, false) AS method_expired,
            l.state AS last_state, l.decline_text AS last_text, l.created_at AS last_at, coalesce(l.state IN ('sent', 'unknown', 'pending'), false) AS in_flight,
            (SELECT count(*) FROM billing.payment WHERE account_id = a.id AND created_at >= d.created_at - interval '1 minute' AND how IN ('card', 'bank')) AS tries,
-           billing.needs_person(d) AS needs_person, w.cause, coalesce(m.kind, 'card') AS kind,
+           billing.needs_person(d) AS needs_person, billing.not_tried(d) AS not_tried, w.cause, coalesce(m.kind, 'card') AS kind,
            CASE WHEN w.allowed THEN 'retry' ELSE n.action END AS next_action, greatest(d.promised_on + 1, CASE WHEN w.allowed THEN t.today ELSE d.opened_on + n.after_days END) AS next_on,
            (SELECT jsonb_build_object('id', w.id, 'amount_minor', w.amount_minor, 'reason', w.reason, 'by', w.asked_by ->> 'name', 'by_id', coalesce(w.asked_by -> 'made_by' ->> 'id', w.asked_by ->> 'id'))
               FROM billing.write_off w WHERE w.case_id = d.id AND w.state = 'asked') AS write_off,
