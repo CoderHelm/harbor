@@ -616,7 +616,7 @@ fn nothing_is_written_there_a_second_time() {
     use books::{Write, next};
     let [_, paid, back] = paid_and_back(Back::Returned);
     assert_eq!(next(&paid, Some(&[]), true, true), Write::Write);
-    assert_eq!(next(&paid, Some(&[paid.clone()]), true, true), Write::Done);
+    assert_eq!(next(&paid, Some(std::slice::from_ref(&paid)), true, true), Write::Done);
     assert_eq!(next(&paid, Some(&[paid.clone(), paid.clone()]), true, true), Write::Person(Look::Twice));
     let other = Entry { what: What::Paid { bill: "B".into(), amount_minor: 1 }, ..paid.clone() };
     assert_eq!(next(&paid, Some(&[other]), true, true), Write::Person(Look::Other));
