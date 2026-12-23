@@ -70,13 +70,13 @@ function Fixed({ role, every, session }: { role: Role; every: string[]; session?
   return (
     <Page title={role.name} about={role.about} actions={copy(role, session)}>
       <p>{role.everything ? "This role can do everything at every club, and Harbor always keeps it." : "You can see this role and not change it, because it can do more than you can or reaches every club."}</p>
-      <Matrix plain label={`What ${role.name} can do`} every={every} head={<th scope="col">{role.name}</th>} cells={(p) => [role.everything || role.permissions.includes(p)]} />
+      <div className="section"><Matrix plain label={`What ${role.name} can do`} every={every} head={<th scope="col">{role.name}</th>} cells={(p) => [role.everything || role.permissions.includes(p)]} /></div>
       <RoleHistory id={role.id} session={session} />
     </Page>
   );
 }
 
-const RoleHistory = ({ id, session }: { id: string; session?: Session }) => may(session, ["audit.read"]) && <div className="last"><Section title="History"><History find={{ subject_type: "role", subject_id: id }} here={id} /></Section></div>;
+const RoleHistory = ({ id, session }: { id: string; session?: Session }) => may(session, ["audit.read"]) && <Section title="History"><History find={{ subject_type: "role", subject_id: id }} here={id} /></Section>;
 
 function Edit({ role, from, every, session }: { role?: Role; from?: Role; every: string[]; session?: Session }) {
   const go = useNavigate();

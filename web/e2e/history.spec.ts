@@ -79,6 +79,10 @@ test("a user, a role and a key say who gave it", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "History" })).toBeVisible();
   await expect(page.locator(".loading")).toHaveCount(0);
   await pictures(page, "history of a role");
+  await page.goto(`/settings/roles/${roles.find((r) => r.name === "Administrator")!.id}`);
+  await expect(page.getByRole("heading", { name: "History" })).toBeVisible();
+  await expect(page.locator(".loading")).toHaveCount(0);
+  await pictures(page, "history of a role that stays as it is");
 });
 
 test("what is frozen says who froze it", async ({ page }) => {
@@ -91,7 +95,8 @@ test("what is frozen says who froze it", async ({ page }) => {
 
 test("a record says who published and who approved it, to those who may know", async ({ page, browser }) => {
   const signedIn = async (address: string, name: string) => {
-    const own = await (await browser.newContext({ baseURL: test.info().project.use.baseURL, timezoneId: "America/New_York" })).newPage();
+    // Without the cookie of this test, whose session would end when somebody else signs in.
+    const own = await (await browser.newContext({ baseURL: test.info().project.use.baseURL, timezoneId: "America/New_York", storageState: { cookies: [], origins: [] } })).newPage();
     await signIn(own, `${address}@tidewater.example.com`, name);
     return own;
   };
@@ -105,7 +110,7 @@ test("a record says who published and who approved it, to those who may know", a
   await kofi.getByRole("button", { name: "Send for review" }).click();
   await kofi.getByRole("dialog").getByRole("button", { name: "Send" }).click();
   await expect(kofi.getByRole("region", { name: "Review" })).toContainText("Kofi Mensah asks for a review");
-  const record = new URL(kofi.url()).pathname;
+  const record = new URL(kofi.url()).pathname, id = record.split("/").at(-1);
 
   await petra.goto(record);
   await petra.getByRole("button", { name: "Approve" }).click();
@@ -114,21 +119,22 @@ test("a record says who published and who approved it, to those who may know", a
   await page.goto(`${record}/history`);
   const done = page.locator(".section").filter({ has: page.getByRole("heading", { name: "Who did what" }) });
   const line = (what: string) => done.locator(".log tbody tr").filter({ hasText: what });
-  await expect(line(`Approved ${name}`)).toContainText("Petra Novak");
+  await expect(line(`Approved the price rule ${name}`)).toContainText("Petra Novak");
   await page.getByRole("button", { name: "Publish" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
-  await expect(line(`Published ${name}`)).toContainText("Grace Lin");
-  await expect(line(`Approved ${name}`)).toContainText("Petra Novak");
-  await expect(line(`Asked for a review of ${name}`)).toContainText("Kofi Mensah");
+  await expect(line(`Published the price rule ${name}`)).toContainText("Grace Lin");
+  await expect(line(`Approved the price rule ${name}`)).toContainText("Petra Novak");
+  await expect(line(`Asked for a review of the price rule ${name}`)).toContainText("Kofi Mensah");
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(done).toHaveCount(1);
   await pictures(page, "who did what to a record");
   await page.setViewportSize({ width: 390, height: 900 });
-  await expect(line(`Published ${name}`).getByText("By Grace Lin")).toBeVisible();
-  await expect(line(`Approved ${name}`).getByText("By Petra Novak")).toBeVisible();
+  await expect(line(`Published the price rule ${name}`).getByText("By Grace Lin")).toBeVisible();
+  await expect(line(`Approved the price rule ${name}`).getByText("By Petra Novak")).toBeVisible();
 
   // The desk of two clubs reads the record, and what was done to it at every club is not theirs to know.
   const jo = await signedIn("jo.ek", "Jo Ek");
-  const answered = jo.waitForResponse((r) => r.url().includes("/v1/audit-log?"));
+  const answered = jo.waitForResponse((r) => r.url().includes(`subject_id=${id}`));
   await jo.goto(`${record}/history`);
   expect((await (await answered).json()).entries).toEqual([]);
   await expect(jo.getByRole("table").first()).toBeVisible();
@@ -137,7 +143,6 @@ test("a record says who published and who approved it, to those who may know", a
 
   // Without the right to read what the club sells, there is no answer at all.
   const priya = await signedIn("priya.santoro", "Priya Santoro");
-  const id = record.split("/").at(-1);
   expect((await priya.request.get(`/v1/audit-log?subject_type=content&subject_id=${id}`)).status()).toBe(403);
   await Promise.all([kofi, petra, jo, priya].map((p) => p.context().close()));
 });

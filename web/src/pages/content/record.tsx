@@ -123,7 +123,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
       {draft?.outdated && <Now label="Changed by an import" title="An import changed this after the draft was begun" action={<Button busy={seen.isPending} onClick={() => seen.mutate()}>Keep the draft as it is</Button>}><p>What changed shows how the draft differs from what is live now.</p></Now>}
       {draft?.retires && <Now label="Taken away" title="This draft takes it away" action={item.may.write && <Button onClick={() => void d.save({ retires: false })}>Keep offering it</Button>}><p>Once published, nobody can buy or see it. People who have it keep it.</p></Now>}
       <Views label={item.title} items={tabs} />
-      {view === "history" ? <><Versions item={item} kind={kind} onBack={(next) => { fresh(next); void go(base); }} onChange={fresh} /><Done id={item.id} /></>
+      {view === "history" ? <><div className="section"><Versions item={item} kind={kind} onBack={(next) => { fresh(next); void go(base); }} onChange={fresh} /></div><Done id={item.id} /></>
         : view === "changes" ? draft && <Changes changes={draft.changes} back={item.may.write ? (c) => { const old = (item.live ?? item.later[0])?.values as { [f: string]: unknown } | undefined; d.set(c.field, old?.[c.field]); toast(`${c.label} is as it was.`); } : undefined} />
         : view === "preview" ? preview
         : view ? <Empty title="There is nothing at this address" /> : (
@@ -156,7 +156,7 @@ function Done({ id }: { id: string }) {
   const find = { subject_type: "content", subject_id: id };
   const q = useLines(find);
   if (!q.error && !q.data?.pages[0]?.entries.length) return null;
-  return <div className="last"><Section title="Who did what"><History find={find} here={id} /></Section></div>;
+  return <Section title="Who did what"><History find={find} here={id} /></Section>;
 }
 
 function Another({ what, item, clubs, onClose, onMade }: { what: string; item: Item; clubs?: string[]; onClose: () => void; onMade: () => void }) {
