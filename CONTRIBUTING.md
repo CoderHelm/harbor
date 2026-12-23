@@ -46,11 +46,11 @@ The database tests need `DATABASE_URL`, such as `postgres://harbor:harbor@127.0.
 
 A Markdown file in `docs/start`, `docs/moving`, `docs/using`, `docs/payments`, `docs/developers` or `docs/running` appears in that section by itself. `README.md` is the section's first page. Others follow by a number at the front of the file's name, which is not shown. The rest of the order is in `site/config.mjs`.
 
-Say only what Harbor does today. Mark a page about something that is not finished with `building: true`.
+Say only what Harbor does today. Add a page when the thing it describes is in Harbor. No list of what is missing or planned.
 
 | To get | Write |
 | --- | --- |
-| A shorter name in the menu, a sentence for search, a notice, a print button | `menu:`, `description:`, `building: true` and `print: true` between two lines of `---` at the top. All are optional |
+| A shorter name in the menu, a sentence for search, a print button | `menu:`, `description:` and `print: true` between two lines of `---` at the top. All are optional |
 | A note or a warning | `> [!NOTE]` or `> [!WARNING]`, and the text on the next lines, each starting with `>` |
 | Steps | A numbered list |
 | Boxes to tick on a run sheet | `- [ ] Reconcile passes` |

@@ -31,16 +31,10 @@ export function build(dist = join(HERE, "dist")) {
     return `<div class="photo"><img src="${url}"${large ? ` srcset="${small.url} 1100w, ${large.url} 2200w" sizes="100vw"` : ""} width="${w}" height="${h}" alt="${esc(alt)}" ${first ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async"></div>`;
   };
 
-  const statusText = readFileSync(join(REPO_ROOT, "docs/status.md"), "utf8");
-  const inline = (text) => render(text, "docs/status.md", { picture }).html;
-  const section = (name) => inline(statusText.split(`## ${name}\n`)[1].split("\n## ")[0].match(/(^- .*(\n|$))+/m)[0]);
-  const short = inline(part(statusText, "short"));
-  const status = { short, first: short.match(/<strong>.*?<\/strong>/)[0].replace(/<\/?strong>/g, ""), install: inline(part(statusText, "install")), works: section("Works"), missing: section("Being built, or still to come") };
-
   const pages = [], index = [], whole = [];
   const add = (path, options) => { pages.push({ path, ...options }); };
   add("/", { title: "Harbor: club software that belongs to your club", front: true, kind: "home-page", about: "Members, families, memberships and classes in one place. Open source, hosted by us or run in your own AWS account. Use it while your current system still decides, and switch when you are ready.", body: home({ photo, code: codeBlock }) });
-  add("/docs/", { title: "Docs", about: "How to try Harbor, install it on AWS, move your club in and out, and use its API.", kind: "docs-page", body: docsHome({ status }) });
+  add("/docs/", { title: "Docs", about: "How to try Harbor, install it on AWS, move your club in and out, and use its API.", kind: "docs-page", body: docsHome() });
   for (const p of PAGES) {
     const out = render(p.body, p.file, { picture });
     let markdown = twin(p, files);
@@ -75,8 +69,7 @@ export function build(dist = join(HERE, "dist")) {
   write("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${listed.map((p) => `<url><loc>${SITE}${p.path}</loc></url>`).join("\n")}\n</urlset>\n`);
   write("robots.txt", `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`);
   // For programs that read: a list of the pages as Markdown, and all of them in one file. See llmstxt.org.
-  const summary = plain(short);
-  write("llms.txt", `# Harbor\n\n> Open source club management: members, families, memberships and money, in the club's own AWS account.\n\n${summary}\n\nEverything below in one file: ${SITE}/llms-full.txt\nThe API as OpenAPI: ${SITE}/openapi.json\n${SECTIONS.map(({ name, pages }) => `\n## ${name}\n\n${pages.map((p) => `- [${p.name}](${SITE}${p.path.slice(0, -1)}.md): ${p.building ? "Being built. " : ""}${p.about}`).join("\n")}\n`).join("")}`);
+  write("llms.txt", `# Harbor\n\n> Open source club management: members, families, memberships and money, in the club's own AWS account.\n\nEverything below in one file: ${SITE}/llms-full.txt\nThe API as OpenAPI: ${SITE}/openapi.json\n${SECTIONS.map(({ name, pages }) => `\n## ${name}\n\n${pages.map((p) => `- [${p.name}](${SITE}${p.path.slice(0, -1)}.md): ${p.about}`).join("\n")}\n`).join("")}`);
   write("llms-full.txt", whole.join("\n\n---\n\n"));
   return { dist, pages: pages.map((p) => p.path) };
 }
