@@ -196,6 +196,23 @@ export interface paths {
         patch: operations["changeAccount"];
         trace?: never;
     };
+    "/v1/billing/accounts/{id}/agreements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a payer agreed to, newest first, and the words for a new agreement. */
+        get: operations["listAgreements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/accounts/{id}/credit": {
         parameters: {
             query?: never;
@@ -247,6 +264,40 @@ export interface paths {
         put?: never;
         /** Ask the club's provider for a page where a card or bank account can be stored. */
         post: operations["storePaymentMethod"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/accounts/{id}/old-invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The bills the old system made for one payer, newest first. */
+        get: operations["listOldInvoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/accounts/{id}/pay-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a link with which a payer pays what is due. It replaces the one made before, and works for 30 days. */
+        post: operations["makePayLink"];
         delete?: never;
         options?: never;
         head?: never;
@@ -405,6 +456,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/failures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Payments that did not work or came back, and what follows from each. The latest 500, with
+         *     the soonest deadline first. One the provider had time to collect and did not is due from the end of that time.
+         */
+        get: operations["listPaymentFailures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/failures/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide about a payment that waits for a person. After somebody let go of a payment, `allow` lets Harbor charge the payer by itself again.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["decideOnFailure"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/gift-cards": {
         parameters: {
             query?: never;
@@ -510,6 +601,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/nobody-charges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Clubs with memberships that nobody charges, as far as Harbor knows. */
+        get: operations["listNobodyCharges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Notices from a provider that fit no payment and no payer here. The latest 500. */
+        get: operations["listUnplacedNotices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/paid-there": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payers the old system charged since Harbor charges them. The latest 500. */
+        get: operations["listPaidThere"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/payout-lines/{id}/settle": {
         parameters: {
             query?: never;
@@ -539,6 +681,57 @@ export interface paths {
         };
         /** Every line of a payout. */
         get: operations["readPayout"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/provider-accounts/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Try a provider account's keys with a call that charges nothing. */
+        post: operations["testProviderAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/provider-tests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What came of trying a provider account's keys. */
+        get: operations["readProviderTest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/return-rates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How often bank debits came back, for each club that takes them. */
+        get: operations["listReturnRates"];
         put?: never;
         post?: never;
         delete?: never;
@@ -743,6 +936,23 @@ export interface paths {
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["endSplit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/unseen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Clubs that moved although Harbor may not see whom the old system charges, until that is settled. */
+        get: operations["listUnseenCharges"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -985,6 +1195,248 @@ export interface paths {
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         patch: operations["changeBillingSettings"];
+        trace?: never;
+    };
+    "/v1/clubs/{id}/method-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who has a link, and who has used it. */
+        get: operations["listMethodLinks"];
+        put?: never;
+        /** Make a link for each payer. A link replaces the ones made for them before, and works for 30 days. */
+        post: operations["makeMethodLinks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clubs/{id}/moving/exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What somebody took on by name before the switch. */
+        get: operations["listSwitchExceptions"];
+        put?: never;
+        /** Take on listed people by name, so that they no longer stop the switch. Needs `billing.refund`. */
+        post: operations["acceptSwitchExceptions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clubs/{id}/moving/last-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What Harbor would charge, held against the last run of the old system. */
+        get: operations["compareLastRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clubs/{id}/moving/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everything that stands in the way, by person. */
+        get: operations["listOpenPayments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clubs/{id}/moving/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The payments the old system took at a club, newest first. They are only shown. */
+        get: operations["listOldPayments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clubs/{id}/moving/pays-with": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What each membership is paid with, and which rule decided it. */
+        get: operations["listPaysWith"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clubs/{id}/moving/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether Harbor can take over a club's payments, and what stands in the way. */
+        get: operations["readPaymentsReady"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clubs/{id}/moving/stored-file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read the file a provider gave back after moving cards, or a report of its stored cards, and join it to the payers. */
+        post: operations["readStoredFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clubs/{id}/moving/to-send.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The payers of a club with the reference each will have at the new provider, for whoever sends the cards. */
+        get: operations["downloadCardsToMove"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clubs/{id}/proving": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How far looking up a club's stored cards and bank accounts is, and what came of it. */
+        get: operations["readProving"];
+        put?: never;
+        /** Look every stored card and bank account of a club up at its provider. Nothing is charged. */
+        post: operations["changeProving"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clubs/{id}/proving/fix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take the provider's own reference in place of a number that was only the old system's. */
+        post: operations["fixStoredMethods"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clubs/{id}/proving/methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The stored cards and bank accounts of a club, with what the provider said of each. */
+        get: operations["listProvedMethods"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clubs/{id}/proving/methods.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The same list as a file, to work through in the old system or at the provider. */
+        get: operations["downloadProvedMethods"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clubs/{id}/terminals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The card readers of a club. */
+        get: operations["listTerminals"];
+        put?: never;
+        /** Add a card reader. */
+        post: operations["addTerminal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/companies": {
@@ -1804,6 +2256,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/help": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether support is let in. */
+        get: operations["readHelp"];
+        put?: never;
+        /** Let support in for some hours. It can read and change nothing. */
+        post: operations["allowHelp"];
+        /** Stop letting support in. Whoever is in is out at once. */
+        delete: operations["endHelp"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/household-people/{id}": {
         parameters: {
             query?: never;
@@ -1940,6 +2411,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/imports/{id}/balances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The balances that did not come in from the system of this import, and what was decided about each. One that a later import had right is not among them. */
+        get: operations["listBalancesOut"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/imports/{id}/balances/{balance}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide what becomes of a balance that did not come in. It is kept with your name and the reason. A key cannot decide it.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["decideBalanceOut"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/imports/{id}/check": {
         parameters: {
             query?: never;
@@ -2020,6 +2528,26 @@ export interface paths {
         put?: never;
         /** Try answers without saving them. Shows people as they will be in Harbor. */
         post: operations["tryMapping"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/imports/{id}/never-billed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say that nobody was ever billed for these memberships, although they began long ago.
+         * @description Files that wait to be loaded are checked again. Files that were loaded have to be sent again for these to come in.
+         */
+        post: operations["sayNeverBilled"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2537,6 +3065,57 @@ export interface paths {
         get: operations["readShares"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/method-links/back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say that the payer is back from the provider's page. What came of it is asked at the provider. */
+        post: operations["backFromMethodLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/method-links/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Go to the provider's page from a link. Asking twice gives the same page while it is fresh. */
+        post: operations["openMethodLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/method-links/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read a link. Whoever has it needs no sign in. */
+        post: operations["readMethodLink"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3209,6 +3788,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/moves/{id}/turns/{turn}/off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say that the previous system bills none of these payers any more. Harbor charges nobody yet: first it compares an export made after this.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["sayBillingIsOff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/moves/{id}/turns/{turn}/payers": {
         parameters: {
             query?: never;
@@ -3347,6 +3946,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/old-payments/{id}/take-on": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a payment of the old system ready to be refunded through Harbor. Refused while the old
+         *     system still charges, since then it has to know of the refund.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["takeOnOldPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/old-payments/{id}/what-for": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say what a payment was for that the old system took beside Harbor. Days that Harbor has billed
+         *     already are refused: then one of the two has to be given back.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["sayWhatOldPaymentWasFor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/overview": {
         parameters: {
             query?: never;
@@ -3420,6 +4061,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the provider to stop a payment nobody has an answer for. It says later whether that worked.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["cancelPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/{id}/found": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say that a payment without an answer is there at the provider, with the provider's number for it. Harbor goes on waiting for the notice, keeps the payment on the list, and charges nothing else meanwhile. Without a number, take that back. */
+        post: operations["foundPaymentAtProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/{id}/let-go": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it. */
+        post: operations["letGoOfPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/{id}/looked": {
         parameters: {
             query?: never;
@@ -3431,6 +4126,23 @@ export interface paths {
         put?: never;
         /** Clears the mark on a payment that somebody has looked at. */
         post: operations["markPaymentLookedAt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/{id}/pretend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Finish the demo provider's pretend page for paying. It sends the same signed notice a real provider would. */
+        post: operations["pretendToPay"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3682,6 +4394,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plans-for-sale": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The plans of a club on a day, with their published prices. */
+        get: operations["listPlansForSale"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/price-increases": {
         parameters: {
             query?: never;
@@ -3770,6 +4499,60 @@ export interface paths {
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["leaveOutOfPriceIncrease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/prices-for-new-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The draft prices for new members, with where each number comes from. */
+        get: operations["listPricesForNewMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/prices-for-new-members/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish these draft prices together, all of them or none. They count at once, for new members only.
+         *     It is your approval of each one that nobody has approved yet, so it is refused for one you changed yourself.
+         */
+        post: operations["publishPricesForNewMembers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/prices-for-new-members/step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How many plans have a price for new members, in words and numbers, and which have none. */
+        get: operations["readPricesForNewMembersStep"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4718,693 +5501,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/team-members/{id}/answer": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Accept or decline an invitation, or leave a team. */
-        post: operations["answerTeamInvite"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/teams/{id}/invites": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Invite someone to a team. */
-        post: operations["inviteToTeam"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/updates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The release running and the newest one. */
-        get: operations["readUpdates"];
-        put?: never;
-        /** Update this install. */
-        post: operations["startUpdate"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/accounts/{id}/agreements": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** What a payer agreed to, newest first, and the words for a new agreement. */
-        get: operations["listAgreements"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/accounts/{id}/old-invoices": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The bills the old system made for one payer, newest first. */
-        get: operations["listOldInvoices"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/accounts/{id}/pay-link": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Make a link with which a payer pays what is due. It replaces the one made before, and works for 30 days. */
-        post: operations["makePayLink"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/failures": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Payments that did not work or came back, and what follows from each. The latest 500, with
-         *     the soonest deadline first. One the provider had time to collect and did not is due from the end of that time.
-         */
-        get: operations["listPaymentFailures"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/failures/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Decide about a payment that waits for a person. After somebody let go of a payment, `allow` lets Harbor charge the payer by itself again.
-         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
-         */
-        post: operations["decideOnFailure"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/nobody-charges": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Clubs with memberships that nobody charges, as far as Harbor knows. */
-        get: operations["listNobodyCharges"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/notices": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Notices from a provider that fit no payment and no payer here. The latest 500. */
-        get: operations["listUnplacedNotices"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/paid-there": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Payers the old system charged since Harbor charges them. The latest 500. */
-        get: operations["listPaidThere"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/provider-accounts/{id}/test": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Try a provider account's keys with a call that charges nothing. */
-        post: operations["testProviderAccount"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/provider-tests/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** What came of trying a provider account's keys. */
-        get: operations["readProviderTest"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/return-rates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** How often bank debits came back, for each club that takes them. */
-        get: operations["listReturnRates"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/unseen": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Clubs that moved although Harbor may not see whom the old system charges, until that is settled. */
-        get: operations["listUnseenCharges"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/clubs/{id}/method-links": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Who has a link, and who has used it. */
-        get: operations["listMethodLinks"];
-        put?: never;
-        /** Make a link for each payer. A link replaces the ones made for them before, and works for 30 days. */
-        post: operations["makeMethodLinks"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/clubs/{id}/moving/exceptions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** What somebody took on by name before the switch. */
-        get: operations["listSwitchExceptions"];
-        put?: never;
-        /** Take on listed people by name, so that they no longer stop the switch. Needs `billing.refund`. */
-        post: operations["acceptSwitchExceptions"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/clubs/{id}/moving/last-run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** What Harbor would charge, held against the last run of the old system. */
-        get: operations["compareLastRun"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/clubs/{id}/moving/open": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Everything that stands in the way, by person. */
-        get: operations["listOpenPayments"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/clubs/{id}/moving/payments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The payments the old system took at a club, newest first. They are only shown. */
-        get: operations["listOldPayments"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/clubs/{id}/moving/pays-with": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** What each membership is paid with, and which rule decided it. */
-        get: operations["listPaysWith"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/clubs/{id}/moving/ready": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Whether Harbor can take over a club's payments, and what stands in the way. */
-        get: operations["readPaymentsReady"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/clubs/{id}/moving/stored-file": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Read the file a provider gave back after moving cards, or a report of its stored cards, and join it to the payers. */
-        post: operations["readStoredFile"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/clubs/{id}/moving/to-send.csv": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The payers of a club with the reference each will have at the new provider, for whoever sends the cards. */
-        get: operations["downloadCardsToMove"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/clubs/{id}/proving": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** How far looking up a club's stored cards and bank accounts is, and what came of it. */
-        get: operations["readProving"];
-        put?: never;
-        /** Look every stored card and bank account of a club up at its provider. Nothing is charged. */
-        post: operations["changeProving"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/clubs/{id}/proving/fix": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Take the provider's own reference in place of a number that was only the old system's. */
-        post: operations["fixStoredMethods"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/clubs/{id}/proving/methods": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The stored cards and bank accounts of a club, with what the provider said of each. */
-        get: operations["listProvedMethods"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/clubs/{id}/proving/methods.csv": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The same list as a file, to work through in the old system or at the provider. */
-        get: operations["downloadProvedMethods"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/clubs/{id}/terminals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The card readers of a club. */
-        get: operations["listTerminals"];
-        put?: never;
-        /** Add a card reader. */
-        post: operations["addTerminal"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/help": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Whether support is let in. */
-        get: operations["readHelp"];
-        put?: never;
-        /** Let support in for some hours. It can read and change nothing. */
-        post: operations["allowHelp"];
-        /** Stop letting support in. Whoever is in is out at once. */
-        delete: operations["endHelp"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/method-links/back": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Say that the payer is back from the provider's page. What came of it is asked at the provider. */
-        post: operations["backFromMethodLink"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/method-links/open": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Go to the provider's page from a link. Asking twice gives the same page while it is fresh. */
-        post: operations["openMethodLink"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/method-links/read": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Read a link. Whoever has it needs no sign in. */
-        post: operations["readMethodLink"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/old-payments/{id}/take-on": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Get a payment of the old system ready to be refunded through Harbor. Refused while the old
-         *     system still charges, since then it has to know of the refund.
-         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
-         */
-        post: operations["takeOnOldPayment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/old-payments/{id}/what-for": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Say what a payment was for that the old system took beside Harbor. Days that Harbor has billed
-         *     already are refused: then one of the two has to be given back.
-         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
-         */
-        post: operations["sayWhatOldPaymentWasFor"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/payments/{id}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Ask the provider to stop a payment nobody has an answer for. It says later whether that worked.
-         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
-         */
-        post: operations["cancelPayment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/payments/{id}/found": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Say that a payment without an answer is there at the provider, with the provider's number for it. Harbor goes on waiting for the notice, keeps the payment on the list, and charges nothing else meanwhile. Without a number, take that back. */
-        post: operations["foundPaymentAtProvider"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/payments/{id}/let-go": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it. */
-        post: operations["letGoOfPayment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/payments/{id}/pretend": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Finish the demo provider's pretend page for paying. It sends the same signed notice a real provider would. */
-        post: operations["pretendToPay"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/switch-exceptions/{id}": {
         parameters: {
             query?: never;
@@ -5436,6 +5532,40 @@ export interface paths {
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["settleUnseenCharges"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/team-members/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept or decline an invitation, or leave a team. */
+        post: operations["answerTeamInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teams/{id}/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Invite someone to a team. */
+        post: operations["inviteToTeam"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5479,148 +5609,18 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/imports/{id}/balances": {
+    "/v1/updates": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** The balances that did not come in from the system of this import, and what was decided about each. One that a later import had right is not among them. */
-        get: operations["listBalancesOut"];
+        /** The release running and the newest one. */
+        get: operations["readUpdates"];
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/imports/{id}/balances/{balance}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Decide what becomes of a balance that did not come in. It is kept with your name and the reason. A key cannot decide it.
-         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
-         */
-        post: operations["decideBalanceOut"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/imports/{id}/never-billed": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Say that nobody was ever billed for these memberships, although they began long ago.
-         * @description Files that wait to be loaded are checked again. Files that were loaded have to be sent again for these to come in.
-         */
-        post: operations["sayNeverBilled"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/moves/{id}/turns/{turn}/off": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Say that the previous system bills none of these payers any more. Harbor charges nobody yet: first it compares an export made after this.
-         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
-         */
-        post: operations["sayBillingIsOff"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/plans-for-sale": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The plans of a club on a day, with their published prices. */
-        get: operations["listPlansForSale"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/prices-for-new-members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The draft prices for new members, with where each number comes from. */
-        get: operations["listPricesForNewMembers"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/prices-for-new-members/publish": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Publish these draft prices together, all of them or none. They count at once, for new members only.
-         *     It is your approval of each one that nobody has approved yet, so it is refused for one you changed yourself.
-         */
-        post: operations["publishPricesForNewMembers"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/prices-for-new-members/step": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** How many plans have a price for new members, in words and numbers, and which have none. */
-        get: operations["readPricesForNewMembersStep"];
-        put?: never;
-        post?: never;
+        /** Update this install. */
+        post: operations["startUpdate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5842,15 +5842,22 @@ export interface components {
         AllHours: {
             hours: components["schemas"]["Hours"][];
         };
+        AllOff: {
+            /**
+             * Format: int64
+             * @description How many payers are on the list you worked through. Harbor refuses when its list has another number.
+             */
+            payers: number;
+        };
         /** @description Where Harbor and the last complete import do not agree. */
         Apart: {
             compared_with?: components["schemas"]["ComparedImport"] | null;
             memberships: components["schemas"]["PayersApart"][];
             /** @description The newest of each kind. */
             newer: components["schemas"]["NewerImport"][];
-            skipped: components["schemas"]["SkippedRows"][];
             /** @description Why this list is too old to start charging by. Only for one switch, once somebody has said that all are off there. */
             old?: string | null;
+            skipped: components["schemas"]["SkippedRows"][];
         };
         ApiKey: {
             /** @description Null is every club. */
@@ -5936,6 +5943,16 @@ export interface components {
             /** @description `lead`, `assistant` or `cover`. Lead when it is left out. */
             role?: string | null;
         };
+        /** @description A lower price at the beginning. */
+        AtFirst: {
+            /** Format: int64 */
+            price_minor: number;
+            /**
+             * Format: date
+             * @description Its last day.
+             */
+            until: string;
+        };
         Attention: {
             code: string;
             /** Format: int64 */
@@ -5978,6 +5995,55 @@ export interface components {
          * @enum {string}
          */
         BalanceMeans: "owed" | "credit";
+        /** @description A balance that did not come in. */
+        BalanceOut: {
+            /**
+             * Format: int64
+             * @description Below zero is credit. Nothing when it cannot be read.
+             */
+            amount_minor?: number | null;
+            /** @description The amount as it is in the file. */
+            amount_text: string;
+            /** @description What several have in common. */
+            cause: string;
+            club?: string | null;
+            /** @description In what Harbor bills at that club. */
+            club_currency?: string | null;
+            /**
+             * Format: uuid
+             * @description Nothing when it cannot be told.
+             */
+            club_id?: string | null;
+            /** Format: uuid */
+            company_id?: string | null;
+            /** @description As the row says it. Empty when it does not. */
+            currency: string;
+            decided_by?: string | null;
+            /** @description `again` when it is to be loaded again corrected, `by_hand` when somebody entered it, and `left_out`. */
+            decision?: string | null;
+            /** Format: int64 */
+            entered_minor?: number | null;
+            file: string;
+            /**
+             * Format: int64
+             * @description What Harbor has as the opening balance of this payer there.
+             */
+            harbor_minor?: number | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            line: number;
+            /** @description The number of the row in the current system. Empty when it has none. */
+            old_id: string;
+            /** @description It holds the switch, and nobody charges its payer when it may be credit. */
+            open: boolean;
+            /** @description Whoever the row names, by name when Harbor has them. */
+            payer: string;
+            /** Format: uuid */
+            person_id?: string | null;
+            reason?: string | null;
+            why: string;
+        };
         Begin: {
             /** @description The address Harbor is open at, such as https://harbor.example.com */
             address: string;
@@ -6575,13 +6641,13 @@ export interface components {
             /** Format: date-time */
             loaded_at?: string | null;
             name: string;
+            /** @description The other system said itself how new its data is. */
+            refreshed: boolean;
             /**
              * Format: date-time
              * @description When the export was made, or when it came where that is not known.
              */
             taken_at: string;
-            /** @description The other system said itself how new its data is. */
-            refreshed: boolean;
             /** @description Whether `taken_at` is when it was made. When it is not, whoever confirms has to say it. */
             time_known: boolean;
         };
@@ -7420,6 +7486,19 @@ export interface components {
             /** @description For `allow` after the payer had taken the permission back: how and when they agreed again. */
             reason: string;
         };
+        DecideBalance: {
+            /**
+             * Format: int64
+             * @description Only with `by_hand`: all this payer owes at this club. Below zero is credit. It takes the place of an opening balance Harbor has.
+             */
+            amount_minor?: number | null;
+            /**
+             * @description `again`: it is corrected in the current system and loaded again. The switch waits for that. `by_hand`: enter it now.
+             *     `left_out`: nobody is asked for it, and nobody gets it as credit.
+             */
+            decision: string;
+            reason: string;
+        };
         /** @description What the files do not say. */
         Defaults: {
             /** @default null */
@@ -7540,6 +7619,15 @@ export interface components {
         };
         DoConnection: {
             do: components["schemas"]["ConnectionAct"];
+        };
+        DraftLookedAt: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int32
+             * @description The version you looked at. A draft that changed since is not published.
+             */
+            version: number;
         };
         /** @description Exactly what a change would do. */
         Effect: {
@@ -8351,6 +8439,13 @@ export interface components {
             /** @description The files were in another system's shape, so there is a mapping to look at. */
             mapped: boolean;
             name: string;
+            /**
+             * @description Memberships that began long ago and were never billed, by the files. They are left out until a person says for
+             *     each that it is so. At most 200 of them.
+             */
+            never_billed: components["schemas"]["NeverBilled"][];
+            /** @description How many there are. */
+            never_billed_count: number;
             overwrite: boolean;
             preview?: components["schemas"]["Counts"][] | null;
             reconcile?: components["schemas"]["Reconcile"] | null;
@@ -8373,13 +8468,6 @@ export interface components {
             warnings: number;
             /** @description Everything there was, or only what changed since the delivery before. */
             whole: boolean;
-            /**
-             * @description Memberships that began long ago and were never billed, by the files. They are left out until a person says for
-             *     each that it is so. At most 200 of them.
-             */
-            never_billed: components["schemas"]["NeverBilled"][];
-            /** @description How many there are. */
-            never_billed_count: number;
         };
         ImportProblem: {
             column?: string | null;
@@ -9205,10 +9293,54 @@ export interface components {
             plan: string;
             state: string;
         };
+        /** @description What did not come in, and so is in no sum of `money`. */
+        MoneyOut: {
+            /**
+             * Format: int64
+             * @description Memberships that did not come in this time and that Harbor goes on billing as an earlier import left them.
+             */
+            as_before: number;
+            /**
+             * Format: int64
+             * @description Balances that did not come in, whoever owes them.
+             */
+            balances: number;
+            balances_sum: components["schemas"]["OwedOut"][];
+            /**
+             * Format: int64
+             * @description How many of those have no amount that can be read. They are not in the sum.
+             */
+            balances_unknown: number;
+            /** @description The clubs they are at, as far as that can be told. */
+            club_ids: string[];
+            /** @description For some of them it cannot be told. */
+            club_unknown: boolean;
+            /**
+             * Format: int64
+             * @description Memberships somebody pays for that did not come in. Harbor bills nobody for them.
+             */
+            memberships: number;
+            /** @description What whoever pays for them owes at that club by the balances that did come in. */
+            owed: components["schemas"]["OwedOut"][];
+            /**
+             * Format: int64
+             * @description How many of them name nobody who pays, or are of a load without balances. What is owed for them is not known.
+             */
+            owed_unknown: number;
+            /**
+             * Format: int64
+             * @description How many of them have no price that can be read, or more than one. They are in none of `prices`.
+             */
+            price_unknown: number;
+            prices: components["schemas"]["PriceOut"][];
+        };
         MoneyProof: {
             club: string;
             currency: string;
-            /** @description `memberships` for prices, `balances` for what is owed, and `membership_payers` for the next bill of everybody who pays. */
+            /**
+             * @description `memberships` for prices, `balances` for what is owed, `invoices` and `payments` for what was before, and
+             *     `membership_payers` for the next bill of everybody who pays.
+             */
             file: string;
             /** Format: int64 */
             files_minor: number;
@@ -9329,6 +9461,18 @@ export interface components {
             must: boolean;
             /** @description The table it is about. Empty for the whole move. */
             table: string;
+        };
+        /** @description A membership that nobody was ever billed for, by the files. */
+        NeverBilled: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            /** @description Its number in the other system. */
+            id: string;
+            /** @description Who pays, by name. */
+            payer: string;
+            /** Format: date */
+            starts_on: string;
         };
         NewAccount: {
             /** Format: uuid */
@@ -9678,6 +9822,68 @@ export interface components {
             account_ids?: string[];
             /** @description `card` or `bank`. */
             kind: string;
+        };
+        /** @description A draft price that nobody can buy at yet. */
+        NewMemberPrice: {
+            /** Format: int64 */
+            amount_minor: number;
+            billing_cadence: string;
+            /** @description Who changed it last, when somebody has. */
+            changed_by?: string | null;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            currency: string;
+            /** Format: uuid */
+            id: string;
+            may_change: boolean;
+            /** Format: int64 */
+            members: number;
+            /** @description Why you cannot publish it, in words. Missing when you can. */
+            not_publish?: string | null;
+            /** @description What the members who do not pay this amount pay, the most common first. Ten at most. */
+            others: components["schemas"]["PaidByOthers"][];
+            /**
+             * Format: int64
+             * @description How many do not pay this amount.
+             */
+            pay_else: number;
+            plan: string;
+            /** Format: uuid */
+            plan_id: string;
+            source?: components["schemas"]["PriceSource"] | null;
+            status: components["schemas"]["ContentStatus"];
+            /**
+             * Format: int32
+             * @description The version of the draft, to send back when you change or publish it.
+             */
+            version: number;
+        };
+        NewMemberPrices: {
+            no_draft: components["schemas"]["NoPriceYet"][];
+            /** @description Plans for sale that have neither members nor a price, so there was no number to take. */
+            no_members: string[];
+            prices: components["schemas"]["NewMemberPrice"][];
+            step: components["schemas"]["NewMemberPricesStep"];
+        };
+        /** @description How far the prices for new members are, for a page that lists the steps of a move. */
+        NewMemberPricesStep: {
+            /** @description Whether each of them has a price, or had its draft thrown away on purpose. */
+            done: boolean;
+            /** @description The page to do it on. */
+            page: string;
+            /** Format: int64 */
+            published: number;
+            /** @description Such as "Prices for new members: 14 of 16 published." */
+            text: string;
+            /**
+             * Format: int64
+             * @description Plans with members, counted once for each club.
+             */
+            total: number;
+            /** @description What to say before a switch. Missing when every plan has its price. It is no reason to stop. */
+            warning?: string | null;
+            without: components["schemas"]["PlanWithoutPrice"][];
         };
         NewMembership: (components["schemas"]["SetPrice"] | null) & {
             /** Format: uuid */
@@ -10040,6 +10246,18 @@ export interface components {
             since?: string | null;
             /** @description The next delivery has to hold everything. */
             whole: boolean;
+        };
+        /** @description A plan with members at a club, and no price and no draft for it. */
+        NoPriceYet: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: int64 */
+            members: number;
+            plan: string;
+            /** Format: uuid */
+            plan_id: string;
+            why: string;
         };
         NobodyCharges: {
             club: string;
@@ -10414,6 +10632,14 @@ export interface components {
             nobody_charges: components["schemas"]["NobodyCharges"][];
             totals: components["schemas"]["Totals"];
         };
+        /** @description Money that is owed, and credit apart from it, by currency. */
+        OwedOut: {
+            /** Format: int64 */
+            credit_minor: number;
+            currency: string;
+            /** Format: int64 */
+            owed_minor: number;
+        };
         OwnRole: {
             about: string;
             /** @description Null is every club. */
@@ -10451,6 +10677,13 @@ export interface components {
             /** Format: uuid */
             invoice_id: string;
             number: string;
+        };
+        PaidByOthers: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            /** Format: int64 */
+            members: number;
         };
         PaidDays: {
             /** Format: date */
@@ -10675,6 +10908,8 @@ export interface components {
              * @description What Harbor charges on that day for a whole period.
              */
             harbor_minor: number;
+            /** @description `pending`, `active`, `frozen` or `ended` on that day in Harbor, and `missing` when Harbor does not have it. */
+            harbor_state: string;
             /** @description By the import, from its own price. Empty when it does not say. */
             import: components["schemas"]["WhoPays"][];
             /** @description In what the import counts. Nothing when it does not say. */
@@ -10684,6 +10919,8 @@ export interface components {
              * @description What the import charges on that day for a whole period, whoever pays it. Nothing when it does not say.
              */
             import_minor?: number | null;
+            /** @description `pending`, `active`, `frozen` or `ended` on that day by the import. Nothing when it does not say. */
+            import_state?: string | null;
             /** @description Names it when somebody says that Harbor is right. It is another one as soon as either side changes. */
             key: string;
             /**
@@ -10719,10 +10956,6 @@ export interface components {
             says: string[];
             /** @description Why this one was refused. */
             why?: string | null;
-            /** @description `pending`, `active`, `frozen` or `ended` on that day in Harbor, and `missing` when Harbor does not have it. */
-            harbor_state: string;
-            /** @description `pending`, `active`, `frozen` or `ended` on that day by the import. Nothing when it does not say. */
-            import_state?: string | null;
         };
         /** @description A company as billing sees it. The rest of it is in `readCompany`. */
         PayingCompany: {
@@ -11090,6 +11323,49 @@ export interface components {
             plan_id: string;
             tax_category: string;
         };
+        /** @description A plan somebody can join on, or why they cannot. */
+        PlanForSale: {
+            billing_cadence: string;
+            /** Format: int32 */
+            commitment_months?: number | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: int32 */
+            people_covered: number;
+            price?: components["schemas"]["PlanPrice"] | null;
+            /** @description Why it cannot be sold, when it has no price. */
+            why?: string | null;
+        };
+        /**
+         * @description What a plan costs somebody at a club from a day on, as it was published. The preview shows it, and
+         *     saving sends it back, so that nobody is charged a price that was not on the screen.
+         */
+        PlanPrice: {
+            /** @description One after another, from `on`. */
+            at_first: components["schemas"]["AtFirst"][];
+            currency: string;
+            /** @description Whether one of them stays. */
+            lasting: boolean;
+            /** @description The offers it is lower for. */
+            offers: string[];
+            /** Format: date */
+            on: string;
+            /**
+             * Format: int64
+             * @description The price of a period, once it is no longer lower for a while.
+             */
+            price_minor: number;
+            /** @description The published versions it was taken from, the plan's own price first. */
+            versions: string[];
+        };
+        PlanWithoutPrice: {
+            /** @description The names of the clubs where it has members and no published price. */
+            clubs: string[];
+            plan: string;
+            /** Format: uuid */
+            plan_id: string;
+        };
         Planned: {
             /** Format: date */
             from: string;
@@ -11115,11 +11391,35 @@ export interface components {
             /** @description Whether the pretend bank says yes. */
             paid: boolean;
         };
+        /** @description The price of memberships that did not come in, by how often it is billed and by currency. */
+        PriceOut: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description `once`, `monthly` or `yearly`. Nothing when their plan is not known. */
+            cadence?: string | null;
+            currency: string;
+            /** Format: int64 */
+            memberships: number;
+        };
         PriceReason: {
             code: string;
             /** @description A membership at no cost, which someone has to approve. */
             is_free: boolean;
             name: string;
+        };
+        /** @description Where the number of a draft comes from. */
+        PriceSource: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description `newest` is what most of the last members to join pay, and `most` what most members pay. */
+            from: string;
+            /**
+             * Format: int64
+             * @description How many of them pay it.
+             */
+            members: number;
+            /** Format: int64 */
+            of: number;
         };
         PriceStep: {
             /** Format: int64 */
@@ -11290,6 +11590,9 @@ export interface components {
             next_run?: string | null;
             /** @description With `start`: only the ones that were not found to be right the last time. */
             only_open?: boolean;
+        };
+        PublishNewMemberPrices: {
+            prices: components["schemas"]["DraftLookedAt"][];
         };
         PublishReview: {
             items: components["schemas"]["Item"][];
@@ -11973,6 +12276,12 @@ export interface components {
             version: number;
             /** @description Why this member was picked. */
             why: string[];
+        };
+        SayNeverBilled: {
+            /** @description The memberships it is about, by their numbers in the other system. */
+            memberships: string[];
+            /** @description The name of whoever says it, as a signature. */
+            name: string;
         };
         SayNobodyShares: {
             /** @description The name of whoever says it, as a signature. */
@@ -12725,7 +13034,7 @@ export interface components {
          * @description What the rows of a table are.
          * @enum {string}
          */
-        Subject: "people" | "memberships" | "plans" | "clubs" | "companies" | "payers" | "balances" | "notes" | "ignore" | "payment_methods" | "payments" | "invoices" | "price_changes" | "freezes";
+        Subject: "people" | "memberships" | "plans" | "clubs" | "companies" | "payers" | "balances" | "notes" | "payment_methods" | "payments" | "invoices" | "price_changes" | "freezes" | "ignore";
         Sum: {
             /** Format: int64 */
             amount_minor: number;
@@ -13448,312 +13757,6 @@ export interface components {
             /** @description Sent back to say that the payer agreed to these words and no others. */
             version: string;
         };
-        AllOff: {
-            /**
-             * Format: int64
-             * @description How many payers are on the list you worked through. Harbor refuses when its list has another number.
-             */
-            payers: number;
-        };
-        /** @description A lower price at the beginning. */
-        AtFirst: {
-            /** Format: int64 */
-            price_minor: number;
-            /**
-             * Format: date
-             * @description Its last day.
-             */
-            until: string;
-        };
-        /** @description A balance that did not come in. */
-        BalanceOut: {
-            /**
-             * Format: int64
-             * @description Below zero is credit. Nothing when it cannot be read.
-             */
-            amount_minor?: number | null;
-            /** @description The amount as it is in the file. */
-            amount_text: string;
-            /** @description What several have in common. */
-            cause: string;
-            club?: string | null;
-            /** @description In what Harbor bills at that club. */
-            club_currency?: string | null;
-            /**
-             * Format: uuid
-             * @description Nothing when it cannot be told.
-             */
-            club_id?: string | null;
-            /** Format: uuid */
-            company_id?: string | null;
-            /** @description As the row says it. Empty when it does not. */
-            currency: string;
-            decided_by?: string | null;
-            /** @description `again` when it is to be loaded again corrected, `by_hand` when somebody entered it, and `left_out`. */
-            decision?: string | null;
-            /** Format: int64 */
-            entered_minor?: number | null;
-            file: string;
-            /**
-             * Format: int64
-             * @description What Harbor has as the opening balance of this payer there.
-             */
-            harbor_minor?: number | null;
-            /** Format: uuid */
-            id: string;
-            /** Format: int64 */
-            line: number;
-            /** @description The number of the row in the current system. Empty when it has none. */
-            old_id: string;
-            /** @description It holds the switch, and nobody charges its payer when it may be credit. */
-            open: boolean;
-            /** @description Whoever the row names, by name when Harbor has them. */
-            payer: string;
-            /** Format: uuid */
-            person_id?: string | null;
-            reason?: string | null;
-            why: string;
-        };
-        DecideBalance: {
-            /**
-             * Format: int64
-             * @description Only with `by_hand`: all this payer owes at this club. Below zero is credit. It takes the place of an opening balance Harbor has.
-             */
-            amount_minor?: number | null;
-            /**
-             * @description `again`: it is corrected in the current system and loaded again. The switch waits for that. `by_hand`: enter it now.
-             *     `left_out`: nobody is asked for it, and nobody gets it as credit.
-             */
-            decision: string;
-            reason: string;
-        };
-        DraftLookedAt: {
-            /** Format: uuid */
-            id: string;
-            /**
-             * Format: int32
-             * @description The version you looked at. A draft that changed since is not published.
-             */
-            version: number;
-        };
-        /** @description What did not come in, and so is in no sum of `money`. */
-        MoneyOut: {
-            /**
-             * Format: int64
-             * @description Memberships that did not come in this time and that Harbor goes on billing as an earlier import left them.
-             */
-            as_before: number;
-            /**
-             * Format: int64
-             * @description Balances that did not come in, whoever owes them.
-             */
-            balances: number;
-            balances_sum: components["schemas"]["OwedOut"][];
-            /**
-             * Format: int64
-             * @description How many of those have no amount that can be read. They are not in the sum.
-             */
-            balances_unknown: number;
-            /** @description The clubs they are at, as far as that can be told. */
-            club_ids: string[];
-            /** @description For some of them it cannot be told. */
-            club_unknown: boolean;
-            /**
-             * Format: int64
-             * @description Memberships somebody pays for that did not come in. Harbor bills nobody for them.
-             */
-            memberships: number;
-            /** @description What whoever pays for them owes at that club by the balances that did come in. */
-            owed: components["schemas"]["OwedOut"][];
-            /**
-             * Format: int64
-             * @description How many of them name nobody who pays, or are of a load without balances. What is owed for them is not known.
-             */
-            owed_unknown: number;
-            /**
-             * Format: int64
-             * @description How many of them have no price that can be read, or more than one. They are in none of `prices`.
-             */
-            price_unknown: number;
-            prices: components["schemas"]["PriceOut"][];
-        };
-        /** @description A membership that nobody was ever billed for, by the files. */
-        NeverBilled: {
-            /** Format: int64 */
-            amount_minor: number;
-            currency: string;
-            /** @description Its number in the other system. */
-            id: string;
-            /** @description Who pays, by name. */
-            payer: string;
-            /** Format: date */
-            starts_on: string;
-        };
-        /** @description A draft price that nobody can buy at yet. */
-        NewMemberPrice: {
-            /** Format: int64 */
-            amount_minor: number;
-            billing_cadence: string;
-            /** @description Who changed it last, when somebody has. */
-            changed_by?: string | null;
-            club: string;
-            /** Format: uuid */
-            club_id: string;
-            currency: string;
-            /** Format: uuid */
-            id: string;
-            may_change: boolean;
-            /** Format: int64 */
-            members: number;
-            /** @description Why you cannot publish it, in words. Missing when you can. */
-            not_publish?: string | null;
-            /** @description What the members who do not pay this amount pay, the most common first. Ten at most. */
-            others: components["schemas"]["PaidByOthers"][];
-            /**
-             * Format: int64
-             * @description How many do not pay this amount.
-             */
-            pay_else: number;
-            plan: string;
-            /** Format: uuid */
-            plan_id: string;
-            source?: components["schemas"]["PriceSource"] | null;
-            status: components["schemas"]["ContentStatus"];
-            /**
-             * Format: int32
-             * @description The version of the draft, to send back when you change or publish it.
-             */
-            version: number;
-        };
-        NewMemberPrices: {
-            no_draft: components["schemas"]["NoPriceYet"][];
-            /** @description Plans for sale that have neither members nor a price, so there was no number to take. */
-            no_members: string[];
-            prices: components["schemas"]["NewMemberPrice"][];
-            step: components["schemas"]["NewMemberPricesStep"];
-        };
-        /** @description How far the prices for new members are, for a page that lists the steps of a move. */
-        NewMemberPricesStep: {
-            /** @description Whether each of them has a price, or had its draft thrown away on purpose. */
-            done: boolean;
-            /** @description The page to do it on. */
-            page: string;
-            /** Format: int64 */
-            published: number;
-            /** @description Such as "Prices for new members: 14 of 16 published." */
-            text: string;
-            /**
-             * Format: int64
-             * @description Plans with members, counted once for each club.
-             */
-            total: number;
-            /** @description What to say before a switch. Missing when every plan has its price. It is no reason to stop. */
-            warning?: string | null;
-            without: components["schemas"]["PlanWithoutPrice"][];
-        };
-        /** @description A plan with members at a club, and no price and no draft for it. */
-        NoPriceYet: {
-            club: string;
-            /** Format: uuid */
-            club_id: string;
-            /** Format: int64 */
-            members: number;
-            plan: string;
-            /** Format: uuid */
-            plan_id: string;
-            why: string;
-        };
-        /** @description Money that is owed, and credit apart from it, by currency. */
-        OwedOut: {
-            /** Format: int64 */
-            credit_minor: number;
-            currency: string;
-            /** Format: int64 */
-            owed_minor: number;
-        };
-        PaidByOthers: {
-            /** Format: int64 */
-            amount_minor: number;
-            currency: string;
-            /** Format: int64 */
-            members: number;
-        };
-        /** @description A plan somebody can join on, or why they cannot. */
-        PlanForSale: {
-            billing_cadence: string;
-            /** Format: int32 */
-            commitment_months?: number | null;
-            /** Format: uuid */
-            id: string;
-            name: string;
-            /** Format: int32 */
-            people_covered: number;
-            price?: components["schemas"]["PlanPrice"] | null;
-            /** @description Why it cannot be sold, when it has no price. */
-            why?: string | null;
-        };
-        /**
-         * @description What a plan costs somebody at a club from a day on, as it was published. The preview shows it, and
-         *     saving sends it back, so that nobody is charged a price that was not on the screen.
-         */
-        PlanPrice: {
-            /** @description One after another, from `on`. */
-            at_first: components["schemas"]["AtFirst"][];
-            currency: string;
-            /** @description Whether one of them stays. */
-            lasting: boolean;
-            /** @description The offers it is lower for. */
-            offers: string[];
-            /** Format: date */
-            on: string;
-            /**
-             * Format: int64
-             * @description The price of a period, once it is no longer lower for a while.
-             */
-            price_minor: number;
-            /** @description The published versions it was taken from, the plan's own price first. */
-            versions: string[];
-        };
-        PlanWithoutPrice: {
-            /** @description The names of the clubs where it has members and no published price. */
-            clubs: string[];
-            plan: string;
-            /** Format: uuid */
-            plan_id: string;
-        };
-        /** @description The price of memberships that did not come in, by how often it is billed and by currency. */
-        PriceOut: {
-            /** Format: int64 */
-            amount_minor: number;
-            /** @description `once`, `monthly` or `yearly`. Nothing when their plan is not known. */
-            cadence?: string | null;
-            currency: string;
-            /** Format: int64 */
-            memberships: number;
-        };
-        /** @description Where the number of a draft comes from. */
-        PriceSource: {
-            /** Format: int64 */
-            amount_minor: number;
-            /** @description `newest` is what most of the last members to join pay, and `most` what most members pay. */
-            from: string;
-            /**
-             * Format: int64
-             * @description How many of them pay it.
-             */
-            members: number;
-            /** Format: int64 */
-            of: number;
-        };
-        PublishNewMemberPrices: {
-            prices: components["schemas"]["DraftLookedAt"][];
-        };
-        SayNeverBilled: {
-            /** @description The memberships it is about, by their numbers in the other system. */
-            memberships: string[];
-            /** @description The name of whoever says it, as a signature. */
-            name: string;
-        };
     };
     responses: never;
     parameters: never;
@@ -14187,6 +14190,35 @@ export interface operations {
             };
         };
     };
+    listAgreements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agreements"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     giveCredit: {
         parameters: {
             query?: never;
@@ -14293,6 +14325,68 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listOldInvoices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OldInvoice"][];
+                };
+            };
+        };
+    };
+    makePayLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPayLink"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayLinkMade"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14581,6 +14675,72 @@ export interface operations {
             };
         };
     };
+    listPaymentFailures: {
+        parameters: {
+            query?: {
+                club_id?: string;
+                account_id?: string;
+                payment_id?: string;
+                /** @description Only the ones that wait for a person. */
+                held?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"][];
+                };
+            };
+        };
+    };
+    decideOnFailure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Decide"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     sellGiftCard: {
         parameters: {
             query?: never;
@@ -14782,6 +14942,75 @@ export interface operations {
             };
         };
     };
+    listNobodyCharges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NobodyCharges"][];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listUnplacedNotices: {
+        parameters: {
+            query?: {
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnplacedNotice"][];
+                };
+            };
+        };
+    };
+    listPaidThere: {
+        parameters: {
+            query?: {
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaidThere"][];
+                };
+            };
+        };
+    };
     settlePayoutLine: {
         parameters: {
             query?: never;
@@ -14848,6 +15077,67 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    testProviderAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTest"];
+                };
+            };
+        };
+    };
+    readProviderTest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTest"];
+                };
+            };
+        };
+    };
+    listReturnRates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReturnRate"][];
                 };
             };
         };
@@ -15365,6 +15655,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listUnseenCharges: {
+        parameters: {
+            query?: {
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unseen"][];
                 };
             };
         };
@@ -15940,6 +16251,522 @@ export interface operations {
                 };
             };
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMethodLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkRow"][];
+                };
+            };
+        };
+    };
+    makeMethodLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewLinks"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MethodLinkMade"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listSwitchExceptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwitchException"][];
+                };
+            };
+        };
+    };
+    acceptSwitchExceptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewExceptions"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwitchException"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    compareLastRun: {
+        parameters: {
+            query?: {
+                /** @description A run Harbor has worked out, such as its first one. Without it, Harbor works out the month of the old run. */
+                run_id?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LastRunCompared"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listOpenPayments: {
+        parameters: {
+            query?: {
+                turn?: string;
+                problem?: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Open"][];
+                };
+            };
+        };
+    };
+    listOldPayments: {
+        parameters: {
+            query?: {
+                account_id?: string;
+                /** @description `paid`, `declined`, `pending`, `refunded` or `disputed`. */
+                result?: string;
+                from?: string;
+                to?: string;
+                search?: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OldPayments"];
+                };
+            };
+        };
+    };
+    listPaysWith: {
+        parameters: {
+            query?: {
+                rule?: string;
+                search?: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaysWith"][];
+                };
+            };
+        };
+    };
+    readPaymentsReady: {
+        parameters: {
+            query?: {
+                /** @description A turn of the guided move. Only the people it brings over early count then. */
+                turn?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsReady"];
+                };
+            };
+        };
+    };
+    readStoredFile: {
+        parameters: {
+            query: {
+                /** @description Whose file it is, such as `adyen`. */
+                provider: string;
+                /** @description Store what was found. Without it the file is only read. */
+                save?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "text/csv": string;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileRead"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    downloadCardsToMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+        };
+    };
+    readProving: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proving"];
+                };
+            };
+        };
+    };
+    changeProving: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProvingAction"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proving"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    fixStoredMethods: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Fixes"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Fixed"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listProvedMethods: {
+        parameters: {
+            query?: {
+                /** @description A finding, or `open` for every one that is not matched. */
+                finding?: string;
+                search?: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvedMethod"][];
+                };
+            };
+        };
+    };
+    downloadProvedMethods: {
+        parameters: {
+            query?: {
+                /** @description A finding, or `open` for every one that is not matched. */
+                finding?: string;
+                search?: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+        };
+    };
+    listTerminals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Terminal"][];
+                };
+            };
+        };
+    };
+    addTerminal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTerminal"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Terminal"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17776,6 +18603,99 @@ export interface operations {
             };
         };
     };
+    readHelp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostedHelp"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    allowHelp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostedHelpFor"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostedHelp"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endHelp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostedHelp"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     changeHouseholdRole: {
         parameters: {
             query?: never;
@@ -18081,6 +19001,77 @@ export interface operations {
             };
         };
     };
+    listBalancesOut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BalanceOut"][];
+                };
+            };
+        };
+    };
+    decideBalanceOut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                balance: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideBalance"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BalanceOut"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     checkImport: {
         parameters: {
             query?: never;
@@ -18255,6 +19246,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Review"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sayNeverBilled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SayNeverBilled"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             422: {
@@ -19341,6 +20373,115 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MembershipShares"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    backFromMethodLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkSecret"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkPage"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    openMethodLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenLink"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkPage"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMethodLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkSecret"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkPage"];
                 };
             };
             404: {
@@ -20711,6 +21852,48 @@ export interface operations {
             };
         };
     };
+    sayBillingIsOff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AllOff"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Turn"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listPayersToTakeOff: {
         parameters: {
             query?: never;
@@ -20982,6 +22165,76 @@ export interface operations {
             };
         };
     };
+    takeOnOldPayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TakenOn"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sayWhatOldPaymentWasFor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatFor"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaidDays"][];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readOverview: {
         parameters: {
             query?: never;
@@ -21125,6 +22378,117 @@ export interface operations {
             };
         };
     };
+    cancelPayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    foundPaymentAtProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FoundThere"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    letGoOfPayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LetGo"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     markPaymentLookedAt: {
         parameters: {
             query?: never;
@@ -21150,6 +22514,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pretendToPay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PretendToPay"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
                 };
             };
             409: {
@@ -21688,6 +23085,37 @@ export interface operations {
             };
         };
     };
+    listPlansForSale: {
+        parameters: {
+            query: {
+                club_id: string;
+                /** @description The day it begins. Leave out for today. */
+                on?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanForSale"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listPriceIncreases: {
         parameters: {
             query?: never;
@@ -21916,6 +23344,113 @@ export interface operations {
                 };
             };
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPricesForNewMembers: {
+        parameters: {
+            query?: {
+                /** @description Leave out for every club you look after. */
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewMemberPrices"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publishPricesForNewMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishNewMemberPrices"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewMemberPrices"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readPricesForNewMembersStep: {
+        parameters: {
+            query?: {
+                /** @description Leave out for every club you look after. */
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewMemberPricesStep"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24201,6 +25736,66 @@ export interface operations {
             };
         };
     };
+    withdrawSwitchException: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    settleUnseenCharges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettleUnseen"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettleUnseen"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     answerTeamInvite: {
         parameters: {
             query?: never;
@@ -24266,1356 +25861,6 @@ export interface operations {
                 };
             };
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readUpdates: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Updates"];
-                };
-            };
-        };
-    };
-    startUpdate: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateTo"];
-            };
-        };
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Updates"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listAgreements: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Agreements"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listOldInvoices: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OldInvoice"][];
-                };
-            };
-        };
-    };
-    makePayLink: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewPayLink"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PayLinkMade"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listPaymentFailures: {
-        parameters: {
-            query?: {
-                club_id?: string;
-                account_id?: string;
-                payment_id?: string;
-                /** @description Only the ones that wait for a person. */
-                held?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Failure"][];
-                };
-            };
-        };
-    };
-    decideOnFailure: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Decide"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Payment"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listNobodyCharges: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NobodyCharges"][];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listUnplacedNotices: {
-        parameters: {
-            query?: {
-                club_id?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UnplacedNotice"][];
-                };
-            };
-        };
-    };
-    listPaidThere: {
-        parameters: {
-            query?: {
-                club_id?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PaidThere"][];
-                };
-            };
-        };
-    };
-    testProviderAccount: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConnectionTest"];
-                };
-            };
-        };
-    };
-    readProviderTest: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConnectionTest"];
-                };
-            };
-        };
-    };
-    listReturnRates: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReturnRate"][];
-                };
-            };
-        };
-    };
-    listUnseenCharges: {
-        parameters: {
-            query?: {
-                club_id?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Unseen"][];
-                };
-            };
-        };
-    };
-    listMethodLinks: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LinkRow"][];
-                };
-            };
-        };
-    };
-    makeMethodLinks: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewLinks"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MethodLinkMade"][];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listSwitchExceptions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SwitchException"][];
-                };
-            };
-        };
-    };
-    acceptSwitchExceptions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewExceptions"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SwitchException"][];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    compareLastRun: {
-        parameters: {
-            query?: {
-                /** @description A run Harbor has worked out, such as its first one. Without it, Harbor works out the month of the old run. */
-                run_id?: string;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LastRunCompared"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listOpenPayments: {
-        parameters: {
-            query?: {
-                turn?: string;
-                problem?: string;
-                offset?: number;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Open"][];
-                };
-            };
-        };
-    };
-    listOldPayments: {
-        parameters: {
-            query?: {
-                account_id?: string;
-                /** @description `paid`, `declined`, `pending`, `refunded` or `disputed`. */
-                result?: string;
-                from?: string;
-                to?: string;
-                search?: string;
-                offset?: number;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OldPayments"];
-                };
-            };
-        };
-    };
-    listPaysWith: {
-        parameters: {
-            query?: {
-                rule?: string;
-                search?: string;
-                offset?: number;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PaysWith"][];
-                };
-            };
-        };
-    };
-    readPaymentsReady: {
-        parameters: {
-            query?: {
-                /** @description A turn of the guided move. Only the people it brings over early count then. */
-                turn?: string;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PaymentsReady"];
-                };
-            };
-        };
-    };
-    readStoredFile: {
-        parameters: {
-            query: {
-                /** @description Whose file it is, such as `adyen`. */
-                provider: string;
-                /** @description Store what was found. Without it the file is only read. */
-                save?: boolean;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "text/csv": string;
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FileRead"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    downloadCardsToMove: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/csv": string;
-                };
-            };
-        };
-    };
-    readProving: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Proving"];
-                };
-            };
-        };
-    };
-    changeProving: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProvingAction"];
-            };
-        };
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Proving"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    fixStoredMethods: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Fixes"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Fixed"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listProvedMethods: {
-        parameters: {
-            query?: {
-                /** @description A finding, or `open` for every one that is not matched. */
-                finding?: string;
-                search?: string;
-                offset?: number;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProvedMethod"][];
-                };
-            };
-        };
-    };
-    downloadProvedMethods: {
-        parameters: {
-            query?: {
-                /** @description A finding, or `open` for every one that is not matched. */
-                finding?: string;
-                search?: string;
-                offset?: number;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/csv": string;
-                };
-            };
-        };
-    };
-    listTerminals: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Terminal"][];
-                };
-            };
-        };
-    };
-    addTerminal: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewTerminal"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Terminal"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readHelp: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HostedHelp"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    allowHelp: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["HostedHelpFor"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HostedHelp"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    endHelp: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HostedHelp"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    backFromMethodLink: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LinkSecret"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LinkPage"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    openMethodLink: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["OpenLink"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LinkPage"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readMethodLink: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LinkSecret"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LinkPage"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    takeOnOldPayment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TakenOn"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    sayWhatOldPaymentWasFor: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WhatFor"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PaidDays"][];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    cancelPayment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Payment"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    foundPaymentAtProvider: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FoundThere"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Payment"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    letGoOfPayment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LetGo"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Payment"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    pretendToPay: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PretendToPay"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Payment"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    withdrawSwitchException: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    settleUnseenCharges: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SettleUnseen"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SettleUnseen"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25693,167 +25938,9 @@ export interface operations {
             };
         };
     };
-    listBalancesOut: {
+    readUpdates: {
         parameters: {
             query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BalanceOut"][];
-                };
-            };
-        };
-    };
-    decideBalanceOut: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                balance: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DecideBalance"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BalanceOut"][];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    sayNeverBilled: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SayNeverBilled"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Import"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    sayBillingIsOff: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                turn: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AllOff"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Turn"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listPlansForSale: {
-        parameters: {
-            query: {
-                club_id: string;
-                /** @description The day it begins. Leave out for today. */
-                on?: string;
-            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -25865,50 +25952,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PlanForSale"][];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Updates"];
                 };
             };
         };
     };
-    listPricesForNewMembers: {
-        parameters: {
-            query?: {
-                /** @description Leave out for every club you look after. */
-                club_id?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NewMemberPrices"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    publishPricesForNewMembers: {
+    startUpdate: {
         parameters: {
             query?: never;
             header?: never;
@@ -25917,65 +25966,19 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PublishNewMemberPrices"];
+                "application/json": components["schemas"]["UpdateTo"];
             };
         };
         responses: {
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NewMemberPrices"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["Updates"];
                 };
             };
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readPricesForNewMembersStep: {
-        parameters: {
-            query?: {
-                /** @description Leave out for every club you look after. */
-                club_id?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NewMemberPricesStep"];
-                };
-            };
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
