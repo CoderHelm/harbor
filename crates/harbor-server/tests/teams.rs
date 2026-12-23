@@ -14,7 +14,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, header};
 use common::provider::{self, CLIENT, Provider};
-use common::{Client, Reply, actor, folder};
+use common::{Client, Reply, actor, folder, shape};
 use futures_util::future::join_all;
 use harbor::app::{App, Job, Work};
 use harbor::directory::{self, Accounts, Answer, Directory, Keep, Question, Trouble, TroubleKind};
@@ -791,6 +791,42 @@ async fn an_update_that_breaks_leaves_every_team_whole(pool: PgPool) {
 async fn owner_of(s: &Server, address: &str) -> PgPool {
     let (name,): (String,) = sqlx::query_as("SELECT database FROM platform.team WHERE address = $1").bind(address).fetch_one(&s.main.pool).await.unwrap();
     PgPoolOptions::new().max_connections(1).connect_with(s.main.pool.connect_options().as_ref().clone().database(&name)).await.unwrap()
+}
+
+/// Changes may come out of order, and a team that is updated ends with the database a new team gets.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_updated_team_has_the_database_of_a_new_one(pool: PgPool) {
+    let s = Server::new(pool).await;
+    s.team("tidewater", "ada@example.com").await;
+    s.team("saltmarsh", "ben@example.com").await;
+    let names = [name_of(&s, "tidewater").await, name_of(&s, "saltmarsh").await];
+    let older = owner_of(&s, "tidewater").await;
+    shape::empty(&older).await;
+    shape::begin_before(&older).await;
+    shape::grant(&older, &names[0]).await;
+    older.close().await;
+    sqlx::query("UPDATE platform.team_database SET version = $2 WHERE name = $1")
+        .bind(&names[0])
+        .bind(shape::BEFORE.len() as i64)
+        .execute(&s.main.pool)
+        .await
+        .unwrap();
+    assert_eq!(s.visitor().at("tidewater").get("/v1/session").await.status, 503);
+
+    assert!(s.teams.update_all(&db::MIGRATIONS, None, true).await.unwrap());
+    let mut shapes = vec![];
+    for (address, name) in ["tidewater", "saltmarsh"].iter().zip(&names) {
+        let pool = owner_of(&s, address).await;
+        // Each has a user of its own, named like its database.
+        let own = |(k, v): (String, String)| (k.replace(name.as_str(), "the team"), v.replace(name.as_str(), "the team"));
+        shapes.push(shape::shape(&pool).await.into_iter().map(own).collect::<shape::Shape>());
+        pool.close().await;
+    }
+    assert!(shapes[0].keys().any(|k| k.ends_with(" of the team")));
+    let found = shape::differ(&shapes[1], &shapes[0]);
+    assert_eq!(s.visitor().at("tidewater").get("/v1/session").await.status, 401);
+    s.end().await;
+    assert!(found.is_empty(), "{} things are not the same:\n{}", found.len(), found.join("\n"));
 }
 
 /// A server whose directory is somewhere else, as on AWS. The test answers for it.

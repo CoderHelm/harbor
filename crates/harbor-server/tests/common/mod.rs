@@ -2,6 +2,7 @@
 
 pub mod club;
 pub mod provider;
+pub mod shape;
 
 use std::sync::Arc;
 

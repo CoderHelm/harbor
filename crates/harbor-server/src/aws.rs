@@ -114,7 +114,7 @@ fn only_its_own(bucket: &str, team: uuid::Uuid) -> Value {
     };
     // The directory function writes the answers, and nobody else may answer for it. Each place stands here
     // once, because AWS takes no policy of more than 2,048 characters.
-    let (answers, its): (Vec<&str>, Vec<&str>) = TEAM_KINDS.iter().copied().partition(|k| matches!(**k, "directory/answers" | "directory/public"));
+    let (answers, its): (Vec<&str>, Vec<&str>) = TEAM_KINDS.iter().copied().partition(|k| matches!(*k, "directory/answers" | "directory/public"));
     let places = |kinds: Vec<&str>| kinds.into_iter().map(place).collect::<Vec<_>>();
     json!({ "Version": "2012-10-17", "Statement": [
         { "Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": places(answers) },
