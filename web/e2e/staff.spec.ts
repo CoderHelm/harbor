@@ -70,6 +70,32 @@ test("a role is copied, changed and deleted", async ({ page }) => {
   await expect(page.getByRole("link", { name: `Books ${unique}` })).toHaveCount(0);
 });
 
+test("a permission that is new is offered once", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/settings/roles");
+  // A new club gives the desk this right from the start, so here an update is played that only offers it.
+  let answered: string[] | undefined;
+  await page.route("**/v1/roles", async (route) => {
+    const got = await route.fetch(), body = await got.json();
+    const desk = body.roles.find((r: { name: string }) => r.name === "Front desk");
+    if (!answered) Object.assign(desk, { permissions: desk.permissions.filter((p: string) => p !== "memberships.sell"), offered: ["memberships.sell"] });
+    await route.fulfill({ response: got, json: body });
+  });
+  page.on("request", (r) => { if (r.method() === "PUT") answered = r.postDataJSON().permissions; });
+  await page.reload();
+  const offer = page.getByRole("group", { name: "New for Front desk" });
+  await expect(offer).toContainText("New: Front desk can sell and freeze memberships. Add it?");
+  await works(page, "roles with an offer");
+  for (const width of [390, 1728]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.screenshot({ path: `shots/roles-offer-${width}.png` });
+  }
+  await offer.getByRole("button", { name: "Add it" }).click();
+  await expect(page.getByText("Role saved.")).toBeVisible();
+  expect(answered).toContain("memberships.sell");
+  await expect(offer).toHaveCount(0);
+});
+
 test("a key is shown once", async ({ page }) => {
   await signIn(page);
   await page.goto("/settings/keys");

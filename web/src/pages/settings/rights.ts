@@ -4,8 +4,8 @@ import type { Session } from "../../session";
 /** What each permission lets someone do, in the order it is shown. */
 export const rights: { group: string; items: [string, string][] }[] = [
   { group: "Members", items: [["people.read", "See members and contact details"], ["people.write", "Edit members"]] },
-  { group: "Memberships", items: [["memberships.read", "See memberships"], ["memberships.sell", "Sell and freeze memberships"], ["memberships.write", "Change terms, prices and end memberships"], ["memberships.except", "Make exceptions to the rules"]] },
-  { group: "Money", items: [["billing.read", "See bills and balances"], ["billing.books", "See the books"], ["billing.write", "Take payments and send bills"], ["billing.refund", "Give back more than the limit, and approve"]] },
+  { group: "Memberships", items: [["memberships.read", "See memberships"], ["memberships.sell", "Sell and freeze memberships"], ["memberships.write", "Change terms, prices and end memberships"], ["memberships.except", "Allow exceptions to the rules"]] },
+  { group: "Money", items: [["billing.read", "See bills and balances"], ["billing.books", "See the books"], ["billing.write", "Take payments, send bills and refund up to the club's limit"], ["billing.refund", "Give back more than the limit, and approve"]] },
   { group: "Schedule", items: [["schedule.own", "See their own classes and check people in"], ["schedule.read", "See the schedule"], ["schedule.write", "Change the schedule"], ["bookings.write", "Book and cancel for members"]] },
   { group: "Front desk", items: [["desk.use", "Check members in"], ["access.manage", "Manage doors and entry"]] },
   { group: "Documents and messages", items: [["documents.read", "See signed documents"], ["documents.write", "Collect signatures"], ["health.read", "See answers about health and private files"], ["messages.send", "Send messages to members"]] },
