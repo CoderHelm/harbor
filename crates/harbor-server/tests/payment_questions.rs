@@ -1155,9 +1155,29 @@ async fn a_let_go_that_could_not_be_saved_leaves_the_payment_open_and_stopped(po
     assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len()), ("unknown", 0), "it stays open, and is only looked for");
     b.payer_is_held().await;
     assert_eq!(b.let_go(payment).await.status, StatusCode::OK);
+    for key in b.files().list("payments/asks").await.unwrap() {
+        b.tell(&key).await;
+    }
+    assert_eq!(b.fake.taken().len(), 0);
     let (_, key) = b.charge().await;
     b.tell(&key).await;
     assert_eq!(b.fake.taken().len(), 1);
+}
+
+/// Adyen gave no answer, and the payment is stopped before the function asks once more by itself.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_repeat_right_after_a_lost_answer_obeys_the_stop_too(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    let (wait, asking) = b.while_it_asks(&key).await;
+    b.fake.books.lock().unwrap().mute = true;
+    b.files().put(&format!("payments/stopped/{payment}"), Vec::new()).await.unwrap();
+    wait.1.notify_one();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    b.fake.books.lock().unwrap().mute = false;
+    asking.await.unwrap();
+    b.record().await;
+    assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len()), ("unknown", 0));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
