@@ -824,12 +824,10 @@ async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     );
     let post = |save: bool| {
         let path = m.at(&format!("moving/stored-file?provider=adyen&save={save}"));
-        let r = m.desk.headers.iter().fold(axum::http::Request::post(path), |r, (name, value)| r.header(name, value));
-        let r = r.header("content-type", "text/csv").body(axum::body::Body::from(file.clone())).unwrap();
+        let r = m.desk.headers.iter().fold(Request::post(path), |r, (name, value)| r.header(name, value));
+        let r = r.header("content-type", "text/csv").body(Body::from(file.clone())).unwrap();
         let app = m.app.clone();
         async move {
-            use http_body_util::BodyExt;
-            use tower::ServiceExt;
             let r = harbor::app::router(app).oneshot(r).await.unwrap();
             let status = r.status();
             (status, serde_json::from_slice::<Value>(&r.into_body().collect().await.unwrap().to_bytes()).unwrap())

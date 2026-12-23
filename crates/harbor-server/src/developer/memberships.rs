@@ -18,7 +18,7 @@ use super::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, JoinAsk, JoinQ
 use super::public::club_today;
 use super::waiting;
 use crate::app::App;
-use crate::billing::{ahead, settings};
+use crate::billing::ahead;
 use crate::change::{self, Answer, Begin};
 use crate::error::{Error, Problem, Result};
 use crate::memberships::known;
