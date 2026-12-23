@@ -155,6 +155,8 @@ pub enum Event {
         key: String,
         merchant: String,
     },
+    /// The notices that were not sent yet wait until this is taken back. Later ones go out as usual.
+    NoticesWait(bool),
     /// So many requests for a refund never get an answer. They are `done` all the same, or never arrive.
     RefundsLost {
         many: u32,
@@ -316,6 +318,7 @@ pub struct Bank {
     refunds_unchecked: bool,
     /// Notices that were not taken yet, in the order they were made.
     pub outbox: Vec<Notice>,
+    kept_back: Vec<Notice>,
     made: u64,
     batches: u32,
     /// Where the reports are fetched, as this program knows its own address.
@@ -346,6 +349,7 @@ impl Default for Bank {
             name_originals: true,
             refunds_unchecked: false,
             outbox: Vec::new(),
+            kept_back: Vec::new(),
             made: 0,
             batches: 0,
             address: String::new(),
@@ -829,6 +833,11 @@ impl Bank {
                 if !self.companies.iter().any(|c| c.key == key) {
                     self.companies.push(Company { key, merchant });
                 }
+            }
+            Event::NoticesWait(true) => self.kept_back.append(&mut self.outbox),
+            Event::NoticesWait(false) => {
+                self.kept_back.append(&mut self.outbox);
+                self.outbox = std::mem::take(&mut self.kept_back);
             }
             Event::RefundsLost { many, done } => self.refunds_lost = (many, done),
             Event::KeysRefusedAfterNext { hours } => self.refuses_after_next = Some(TimeDelta::hours(hours)),
