@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import vm from "node:vm";
 import { build } from "../build.mjs";
-import { SITE } from "../config.mjs";
+import { MOVED, SITE } from "../config.mjs";
 import { TEMPLATE } from "../infra/headers.mjs";
 import { different, pages as files } from "../infra/live.mjs";
 import { store } from "../lib/files.mjs";
@@ -67,6 +67,11 @@ test("the words keep to the house style", () => {
   for (const [page, text] of html) assert.doesNotMatch(text.replace(/<(pre|code|svg)[\s\S]*?<\/\1>/g, ""), /[\u2013\u2014\u2190-\u21ff\u2728]|\p{Extended_Pictographic}/u, page);
 });
 
+test("a page says what is there: no excuse, and nothing promised for later", () => {
+  const not = /not ready to run|what works today|where harbor stands|before (its|the) first release|not open yet|roadmap|opens? later|(is|being|still) (being )?(built|finished) (yet|now)|is being (built|finished)|not (been )?(built|finished|released|open|tried|out|proven)[^.]{0,40} yet|first release is|coming soon|will be able to|in a later release|there (is|are) no \w+ yet/i;
+  for (const [page, text] of html) assert.doesNotMatch(text.replace(/<(pre|svg|script)[\s\S]*?<\/\1>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " "), not, page);
+});
+
 test("every picture and photograph is used, and every photograph says where it comes from", () => {
   const all = [...html.values()].join(""), from = readFileSync(join(import.meta.dirname, "../photos/README.md"), "utf8");
   for (const f of readdirSync(join(import.meta.dirname, "../photos")).filter((f) => f.endsWith(".webp"))) {
@@ -85,6 +90,21 @@ test("every page of the docs has a Markdown twin, and llms.txt lists them all", 
     for (const [, path] of text.replace(/```[\s\S]*?```/g, "").matchAll(/\]\(https:\/\/harborforclubs\.com([^)#]+)/g)) if (!existsSync(file(path))) lost.push(`${twin} to ${path}`);
   }
   assert.deepEqual(lost, []);
+});
+
+test("an address that is gone sends people to a page that is there", () => {
+  for (const old of Object.keys(MOVED)) {
+    const to = readFileSync(join(dir, `docs/${old}/index.html`), "utf8").match(/http-equiv="refresh" content="0; url=([^"]+)"/)[1];
+    assert.ok(html.has(to), `${old} to ${to}`);
+  }
+});
+
+test("every route of the API is in the reference once, and an example is one that was asked", () => {
+  const spec = JSON.parse(readFileSync(join(dir, "openapi.json"), "utf8")), asked = JSON.parse(readFileSync(join(import.meta.dirname, "../record/examples.json"), "utf8"));
+  const names = Object.values(spec.paths).flatMap((m) => Object.values(m)).map((op) => op.operationId), all = [...html].filter(([p]) => p.startsWith("/docs/api/") && p !== "/docs/api/").map(([, t]) => t).join("");
+  for (const n of names) assert.equal(all.split(`<h2 id="${n}">`).length, 2, n);
+  assert.deepEqual(Object.keys(asked).filter((n) => !names.includes(n)), [], "site/record/examples.json has routes that are gone. Run site/record/api.mjs again.");
+  for (const [n, e] of Object.entries(asked)) assert.ok(e.status < 400, n);
 });
 
 test("notes, steps, boxes to tick, tabs and named columns are understood", () => {
@@ -120,7 +140,7 @@ test("a plan over weeks becomes rows with bars, and a line it cannot read stops 
 
 test("a folder that waits names each link and picture that is missing, and nothing in code", () => {
   const text = "[a](costs.md#x) [b](gone.md) ![c](images/gone.png) [d](https://example.com) [e](#here) `[f](no.md)`\n\n```md\n[g](no.md)\n```\n";
-  assert.deepEqual(gaps("docs/status.md", text), ["docs/status.md needs gone.md", "docs/status.md needs images/gone.png"]);
+  assert.deepEqual(gaps("docs/api.md", text), ["docs/api.md needs gone.md", "docs/api.md needs images/gone.png"]);
 });
 
 test("security.txt has not run out", () => {

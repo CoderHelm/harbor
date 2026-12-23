@@ -1,3 +1,10 @@
+---
+menu: Hooks
+description: Everything the elements know, without a look, for a page that is entirely yours.
+order: 11
+also: headless custom ui react hook data state
+---
+
 # Hooks
 
 Everything the elements know, for a page that is entirely yours. Use them inside `<HarborProvider>`. No styles come with them.

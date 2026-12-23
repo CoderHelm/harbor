@@ -1,3 +1,10 @@
+---
+menu: Sign members in
+description: How a member signs in on your website or in your app, by the client or by hand, and what your program may then see.
+order: 12
+also: oauth pkce token refresh jwt login logout session scope authorize redirect expo
+---
+
 # Signing members in
 
 Members sign in on a page of Harbor's own, with their email and a code. Your site never sees the email or the code, and gets tokens that open that member's things and nothing else. Staff sign in somewhere else, and no member token opens anything of theirs.
@@ -61,6 +68,7 @@ Use the system's sign-in browser, never a web view. The redirect address is a li
 | `membership` | Memberships, joining, freezing, cancelling |
 | `documents` | Documents that still have to be signed |
 | `billing` | What is owed, receipts, the payment page |
+| `entry` | The entry code on the member's phone |
 
 Members see this list before they sign in. Ask only for what you use.
 

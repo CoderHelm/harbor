@@ -1,6 +1,6 @@
 // The guide has every component, option and element there is, and its code compiles.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import ts from "typescript";
 
@@ -43,7 +43,7 @@ for (const [name] of readFileSync("hooks/src/index.ts", "utf8").matchAll(/\buse(
 rmSync(".docs", { recursive: true, force: true });
 mkdirSync(".docs");
 let blocks = 0;
-for (const name of ["README", "elements", "react-native", "hooks", "api", "sign-in", "webhooks"]) {
+for (const name of readdirSync("../docs/developers").filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3))) {
   for (const [, kind, code] of page(name).matchAll(/^```(tsx?)[^\n]*\n(import [\s\S]*?)^```/gm)) writeFileSync(`.docs/${name}-${++blocks}.${kind}`, `${code}\nexport {};\n`);
 }
 writeFileSync(".docs/css.d.ts", 'declare module "*.css";\n');

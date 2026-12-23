@@ -1,6 +1,13 @@
+---
+menu: Elements
+description: Every element with its options, colors, words and parts, in React and as plain HTML.
+order: 10
+also: components props theme css variables dark mode translate language words slots web components custom elements
+---
+
 # Elements
 
-Put them inside one `<HarborProvider>`. They work in React 18 and 19, with server rendering, and with a content policy that allows no inline style or script.
+How to install them is under [Use React](react.md), and for a page without it under [Without React](#without-react). Put them inside one `<HarborProvider>`. They work in React 18 and 19, with server rendering, and with a content policy that allows no inline style or script.
 
 ## HarborProvider
 
@@ -14,7 +21,7 @@ Put them inside one `<HarborProvider>`. They work in React 18 and 19, with serve
 | `words` | Your own words for any of them. See [Words](#words) |
 | `classNames` | Your own classes, added by the name of the part |
 | `parts` | Your own components in place of ours |
-| `initial` | What `loadPublic` read on your server |
+| `initial` | What `loadPublic` read [on your server](react.md#4-draw-it-on-your-server) |
 | `navigate` | How to go to another page of your site. A full load when left out |
 
 Every element also takes `className`.
@@ -125,27 +132,6 @@ Every part has a class: `hb-title`, `hb-day`, `hb-day-on`, `hb-row`, `hb-cell`, 
 ```
 
 You can replace `Button`, `Day`, `ClassRow`, `PlanRow`, `Problem`, `Loading` and `Empty`. Pass on `aria-label`, `aria-expanded`, `aria-pressed`, `type` and `onClick`, and always show `below`, where questions and answers open. `useLook()` gives your component the same words, dates and classes.
-
-## On the server
-
-```tsx
-import { type HarborOptions, createHarbor, loadPublic } from "@harborforclubs/client";
-import { HarborProvider, Schedule } from "@harborforclubs/react";
-import { useState } from "react";
-
-const options: HarborOptions = { url: "https://harbor.example.com", key: "hbp_..." };
-
-/** On your server, for each request. */
-export const load = () => loadPublic(createHarbor(options), { schedule: true });
-
-/** On both, with what `load` gave. */
-export function Classes({ initial }: { initial: Record<string, unknown> }) {
-  const [harbor] = useState(() => createHarbor(options));
-  return <HarborProvider harbor={harbor} initial={initial}><Schedule /></HarborProvider>;
-}
-```
-
-The first page then has the classes and prices in it. Nothing about a member is ever drawn on your server.
 
 ## Without React
 

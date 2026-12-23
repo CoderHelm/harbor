@@ -20,7 +20,7 @@ An **app** is one website or phone app that the club lets in. Staff with `settin
 - a **publishable key** that starts with `hbp_`. It is also the app's `client_id` when members sign in. It can be read in the page's source and that is fine: it opens only what the club shows everybody. It is stored as it is, and shown again at any time;
 - **allowed origins**, such as `https://www.example.com`. Exact, with no wildcards;
 - **redirect addresses** members come back to after signing in. Exact, letter by letter;
-- **what it may ask members for**: `profile`, `bookings`, `membership`, `documents`, `billing`;
+- **what it may ask members for**: `profile`, `bookings`, `membership`, `documents`, `billing`, `entry`;
 - the **clubs** it shows, or every club;
 - whether **new people may join** through it.
 
@@ -65,8 +65,6 @@ sequenceDiagram
 ### Why an email code, and why not the staff directory
 
 The staff directory on AWS is an Amazon Cognito pool where nobody can sign up, everybody has an authenticator app, and the gateway turns its tokens into staff sessions. Putting members in it would tear down that wall. A second pool would need the API to reach Cognito, and the API has no way to the internet. So Harbor keeps member sign-in itself: a code by email, sent by the functions that already send the club's messages.
-
-**Passkeys** are the next step and are not built. They belong on the same page of Harbor's, tied to its address, and nothing in the flow above changes for an app when they arrive.
 
 ### Never telling who is a member
 
@@ -139,18 +137,20 @@ The routes here hold the rules about who may do what. What a class, a price or a
 | `papers`, `sign_link` | documents |
 | `receipts`, `payment_page` | billing |
 
-Sending the code by email is one function, `send_code` in `developer/mail.rs`, which messages will answer. Until then a server on your own machine writes the message into its folder of files.
+Sending the code by email is one function, `send_code` in `developer/mail.rs`. A server on your own machine writes the message into its folder of files.
 
-Until a module answers, its routes return `501` with the type `not_ready`. For trying the elements, `harbor serve --sample-parts` answers with invented classes, prices and bills.
+Where no module answers, the routes return `501` with the type `not_ready`. For trying the elements, `harbor serve --sample-parts` answers with invented classes, prices and bills.
 
 ## The packages
 
 | Package | What it is |
 | --- | --- |
 | `@harborforclubs/client` | The API in TypeScript, for browsers and servers: types from the API description, sign-in with PKCE, safe retries, typed errors, webhook signatures |
-| `@harborforclubs/react` | Elements for a club's site, and the hooks they are made of |
+| `@harborforclubs/hooks` | What the elements do, without a look |
+| `@harborforclubs/react` | Elements for a club's site |
+| `@harborforclubs/react-native` | The same elements for an app on phones |
 | `harbor.js` | The same elements as custom elements, for a site without React. Served by Harbor itself |
 
-Neither is on npm yet. Until then the guide says how to build them from the repository.
+They are [built from the repository](../developers/react.md#1-build-and-install-the-packages).
 
 The elements never touch card data. Paying and storing a card happen on the payment provider's own page, whose address comes from billing.

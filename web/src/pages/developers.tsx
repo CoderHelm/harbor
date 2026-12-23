@@ -8,7 +8,7 @@ import "./developers.css";
 
 type App = Schemas["RegisteredApp"];
 const useApps = () => useQuery({ queryKey: ["apps"], queryFn: () => ask(api.GET("/v1/apps")) });
-const guide = "https://github.com/CoderHelm/harbor/tree/main/docs/developers";
+const guide = "https://harborforclubs.com/docs/developers/";
 
 /** The words of the sign-in page, so staff choose from what members will read. */
 const scopes = [
@@ -35,7 +35,7 @@ export function Developers() {
             ["Guide", <a className="link" href={guide}>Start in five minutes</a>],
             ["API", <a className="link" href="/v1/reference">Every route, with examples</a>],
             ["OpenAPI file", <a className="link" href="/v1/openapi.json">{window.location.origin}<wbr />/v1/openapi.json</a>],
-            ["React", <a className="link" href={guide}>Build the packages from the repository</a>],
+            ["React", <a className="link" href={`${guide}react/`}>Build the packages from the repository</a>],
             ["Without React", <>{window.location.origin}<wbr />/elements/harbor.js</>],
           ]} />
         </Section>

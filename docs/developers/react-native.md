@@ -1,6 +1,20 @@
+---
+menu: Use React Native
+description: The same elements in an app for phones, with the member card and its entry code.
+order: 4
+needs: An app on React Native 0.83 or newer
+also: ios android mobile app expo phone qr code entry
+---
+
 # React Native
 
-The components of [Elements](elements.md) for a club's own app, with the same names and options. React Native 0.83 and newer. They are **not on npm yet**: build and pack them as the [first page](README.md#with-react) says, with `-w react-native` in place of `-w react`. They need `react-native-svg` and nothing else.
+Your app shows the schedule, the member card and the account with the components of [Elements](elements.md), under the same names and with the same options.
+
+## Install them
+
+[Build and pack the packages](react.md#1-build-and-install-the-packages), with `-w react-native` in place of `-w react`. They need `react-native-svg` and nothing else.
+
+## Show the schedule and the card
 
 ```tsx
 import { createHarbor } from "@harborforclubs/client";
@@ -20,6 +34,8 @@ export default function App() {
   );
 }
 ```
+
+## What there is
 
 There are `Schedule`, `ClassDetails`, `BookButton`, `MemberCard`, `Plans`, `JoinButton`, `SignIn`, `Account`, `PayBill`, `PaymentMethods`, `Receipts`, `Memberships`, `Bookings`, `Documents`, `Profile` and `Household`. All but the member card and the buttons can grow long, so put them in a `ScrollView`.
 
