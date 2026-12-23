@@ -103,6 +103,7 @@ impl Teams {
 
     /// Written down before the database is made, so one is never left behind unknown.
     pub(super) async fn begin_database(&self, state: &str) -> anyhow::Result<String> {
+        // billing.is_of_a_team() in the database knows a team by this name, and refuses payment providers by it.
         let name = format!("harbor_team_{:016x}", rand::random::<u64>());
         sqlx::query("INSERT INTO platform.team_database (name, state) VALUES ($1, $2)").bind(&name).bind(state).execute(self.main()).await?;
         Ok(name)
