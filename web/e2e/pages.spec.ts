@@ -126,8 +126,12 @@ test("the club stays in the row when another one is chosen and the window change
   });
   const row = page.locator(".pages > .wide"), club = row.getByRole("button", { name: /^Club: / });
   const seen = () => row.locator("nav > a").evaluateAll((all) => all.filter((a) => getComputedStyle(a).visibility !== "hidden").map((a) => a.textContent).join(", "));
+  // How far the last page in sight, or More, reaches into the room of the club.
+  const into = () => row.evaluate((r) => Math.max(...[...r.querySelectorAll("nav > *")].filter((e) => getComputedStyle(e).visibility !== "hidden").map((e) => e.getBoundingClientRect().right)) - r.querySelector(":scope > .club")!.getBoundingClientRect().left);
   const fits = async (when: string) => {
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), { message: `sideways scroll ${when}` }).toBeLessThanOrEqual(0);
+    // Not for a moment, so nothing waits here.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll ${when}`).toBeLessThanOrEqual(0);
+    await expect.poll(into, { message: `the pages reach into the club ${when}` }).toBeLessThanOrEqual(0);
     await expect(club, when).toBeInViewport({ ratio: 1 });
     await expect(row.locator("nav > [aria-current]"), when).toBeInViewport({ ratio: 1 });
   };
