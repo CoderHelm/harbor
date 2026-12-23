@@ -135,15 +135,22 @@ impl World {
         self.instead_of_saving(what, n, "RAISE EXCEPTION 'this story refuses it'").await
     }
 
+    /// The same for the first try only. What a sequence has counted stays when everything else is undone.
+    pub async fn refuses_once(&self, what: Saving, n: usize) -> Result<()> {
+        sqlx::raw_sql("CREATE SEQUENCE public.tries_to_save; GRANT USAGE ON SEQUENCE public.tries_to_save TO PUBLIC").execute(&self.pool).await?;
+        self.instead_of_saving(what, n, "IF nextval('public.tries_to_save') = 1 THEN RAISE EXCEPTION 'this story refuses it once'; END IF").await
+    }
+
     /// The same without a word: nothing is saved, and nobody is told why.
     pub async fn vanishes(&self, what: Saving, n: usize) -> Result<()> {
         self.instead_of_saving(what, n, "RETURN NULL").await
     }
 
     async fn instead_of_saving(&self, what: Saving, n: usize, does: &str) -> Result<()> {
+        let whose = if matches!(what, Saving::Paid) { "(SELECT account_id FROM billing.invoice WHERE id = NEW.invoice_id)" } else { "NEW.account_id" };
         let sql = format!(
             "CREATE FUNCTION public.refuses() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-               IF NEW.account_id = '{}' THEN {does}; END IF; RETURN NEW; END $$;
+               IF {whose} = '{}' THEN {does}; END IF; RETURN NEW; END $$;
              CREATE TRIGGER refuses BEFORE INSERT ON {} FOR EACH ROW EXECUTE FUNCTION public.refuses()",
             self.account(n),
             what.table()

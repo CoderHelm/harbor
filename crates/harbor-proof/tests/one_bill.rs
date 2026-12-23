@@ -178,13 +178,20 @@ async fn a_bill_paid_in_cash_before_its_charge_leaves_is_not_charged() -> Result
 async fn an_answer_that_could_not_be_written_down_is_known_later() -> Result<()> {
     let mut w = a_member().await?;
     let locker = w.rents_a_locker(0, LOCKER).await?;
-    w.refuses(Saving::Paid, 0).await?;
+    // On AWS the queue hands the answer over again right away, so there it fails once. A server would ask
+    // the provider again seconds later, and is kept from it for as long as somebody looks.
+    let by_queue = w.cloud().is_some();
+    if by_queue {
+        w.refuses_once(Saving::Paid, 0).await?;
+    } else {
+        w.refuses(Saving::Paid, 0).await?;
+    }
     let (one, bill) = (key(), json!({ "invoice_id": locker }));
     let said = w.charge_also(0, LOCKER, &one, bill.clone()).await?;
     ensure!(w.times_taken().await? == 2, "the money was not taken, so this story shows nothing");
     ensure!(said.status < 300, "the money was taken, and staff were answered {}: {}", said.status, said.body);
     let charge = said.body["id"].as_str().context("the charge has no number")?.to_string();
-    ensure!(w.is_open(&charge).await?, "Harbor could not write down how it ended, and says that it did");
+    ensure!(by_queue || w.is_open(&charge).await?, "Harbor could not write down how it ended, and says that it did");
     ensure!(w.charge_also(0, LOCKER, &one, bill.clone()).await?.went()?, "the same request has another answer now");
     ensure!(!w.charge_also(0, LOCKER, &key(), bill).await?.went()?, "somebody could charge the bill again");
     ensure!(w.times_taken().await? == 2, "one bill was taken twice");
