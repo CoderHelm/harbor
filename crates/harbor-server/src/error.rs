@@ -20,6 +20,9 @@ pub struct Problem {
     pub field: Option<String>,
 }
 
+/// Said when somebody else held a row for too long.
+pub const BUSY: &str = "Somebody is working on this right now. Nothing was changed. Try again in a moment.";
+
 #[derive(Debug)]
 pub enum Error {
     Told(Box<Problem>),
@@ -93,7 +96,7 @@ impl From<sqlx::Error> for Error {
         // The database's own guard, whichever change ran into it.
         match e.as_database_error().and_then(|d| d.code()).as_deref() {
             Some("HB001") => return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first."),
-            Some("55P03") => return Error::conflict("Somebody is working on this right now. Nothing was changed. Try again in a moment."),
+            Some("55P03") => return Error::conflict(BUSY),
             _ => {}
         }
         match e.as_database_error().and_then(|d| d.constraint()) {

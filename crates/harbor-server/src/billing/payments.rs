@@ -16,7 +16,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::paying::{Next, cause};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{FromRow, PgConnection};
+use sqlx::{Connection, FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -491,10 +491,14 @@ pub async fn loose_ends(app: &App, club: Uuid, run: Option<Uuid>) -> Result<()> 
     .bind(wait)
     .fetch_all(&app.pool)
     .await?;
+    let mut went = Ok(());
     for id in open {
-        Box::pin(again(app, id, false)).await?;
+        if let Err(e) = Box::pin(again(app, id, false)).await {
+            tracing::error!(%id, error = %e, "could not ask what became of a payment");
+            went = Err(e);
+        }
     }
-    Ok(())
+    went
 }
 
 /// Asks card readers every few minutes what became of payments without an end, and less often the older
@@ -590,7 +594,8 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
         return Ok(Began::No(TRIED_TODAY));
     }
     let id = Uuid::now_v7();
-    let asked_at: Option<DateTime<Utc>> = sqlx::query_scalar(
+    let mut saving = Connection::begin(&mut *tx).await?;
+    let asked_at: sqlx::Result<Option<DateTime<Utc>>> = sqlx::query_scalar(
         "INSERT INTO billing.payment (id, club_id, account_id, invoice_id, run_item_id, method_id, provider_account_id, how, amount_minor, currency, state, cause, provider, actor, tried_on)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'sent', $11, $12, $13, CASE WHEN $14 THEN billing.today($2) END) ON CONFLICT DO NOTHING RETURNING created_at",
     )
@@ -608,8 +613,18 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
     .bind(&method.provider)
     .bind(want.actor)
     .bind(by_itself)
-    .fetch_optional(&mut *tx)
-    .await?;
+    .fetch_optional(&mut *saving)
+    .await;
+    let asked_at = match asked_at {
+        Ok(at) => at,
+        // They went back since the question above, and the database asks once more when a charge is saved.
+        Err(e) if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("HB014") => {
+            saving.rollback().await?;
+            return Ok(Began::No(NOT_OURS));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    saving.commit().await?;
     let Some(asked_at) = asked_at else { return Ok(Began::No(ON_ITS_WAY)) };
     let charge = Charge {
         reference: id,

@@ -35347,7 +35347,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "What went wrong. While it is `running`, Harbor tries again by itself."
           },
           "finished_at": {
             "type": [
