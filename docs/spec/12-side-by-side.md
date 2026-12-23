@@ -1,6 +1,6 @@
 # 12. Two systems side by side
 
-> **Not built yet.** This page is the design. Today Harbor follows another system one way, and a person confirms that its billing has stopped. Here a club uses both for some weeks: staff see the same data in each, and a member pays in one.
+> **This page is a design, and Harbor does not do it.** Today Harbor follows another system one way, and a person confirms that its billing has stopped. Here a club uses both for some weeks: staff see the same data in each, and a member pays in one.
 
 ## The rules
 
