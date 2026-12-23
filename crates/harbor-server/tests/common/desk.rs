@@ -183,6 +183,7 @@ impl Place {
     pub async fn if_match(&self, version: i32, method: &str, path: &str, body: Value) -> super::Reply {
         let mut c = Client::new(&self.app);
         c.headers.clone_from(&self.staff.headers);
-        c.with("if-match", &format!("\"{version}\"")).send(method, path, Some(body)).await
+        let c = c.with("if-match", &format!("\"{version}\"")).with("idempotency-key", &Uuid::now_v7().to_string());
+        c.send(method, path, Some(body)).await
     }
 }

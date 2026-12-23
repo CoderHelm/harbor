@@ -46,7 +46,7 @@ Each action is a command: one row, saved before anything is sent.
 | Certainly not done | This was not done. Please try again |
 | Nobody knows yet | We are checking whether this went through. Please do not do it again yet |
 
-Whoever asked waits up to five seconds. After that they are told that it is being checked, and can ask how it ended. The same is said when Harbor itself fails after saving the request: 503 `still_checking`. When Harbor is too busy to begin, nothing was done, and it says that with 503 `busy`. `request.done` and `request.refused` are [events](04-api-and-events.md).
+Whoever asked waits up to five seconds. After that they are told that it is being checked, and can ask how it ended. The same is said when Harbor itself fails after saving the request: 503 `still_checking`. No failure says that nothing was done, because an earlier try may have been sent. When Harbor is too busy to answer, it asks to wait a moment and to see first whether it was done. `request.done` and `request.refused` are [events](04-api-and-events.md).
 
 **The activity log names whoever asked,** a member of staff or a member, with a line when it is asked and one for how it ended: `cancel_membership.asked`, then `cancel_membership.done`, `.refused` with the words, or `.not_known`. The same goes for every action but a visit, which has the entry log.
 
@@ -211,7 +211,7 @@ The last column is the test that proves it. A row without one is not proven yet.
 | --- | --- | --- |
 | One bill charged twice? | While connected Harbor charges nothing. Dues change hands payer by payer, and nobody charges in between | |
 | A payer charged again while the first try is unknown? | A payer has one request about money at a time, and only a person says that it was not done | `a_payer_has_one_request_about_money_at_a_time`, `a_payment_whose_answer_is_lost_is_found_and_never_asked_for_again`, `a_payment_that_never_arrived_waits_for_a_person` |
-| Harbor itself fails after sending a payment? | It says that it is being checked, never that nothing was done. The same key asks again | `a_failure_of_harbor_after_sending_is_never_told_as_nothing_done` |
+| Harbor itself fails after sending something? | It says that it is being checked, never that nothing was done. The same key asks again | `a_failure_of_harbor_after_sending_is_never_told_as_nothing_done`, `a_booking_or_a_cancel_that_was_sent_is_never_told_as_nothing_done`, `a_mark_in_the_roster_that_was_sent_is_never_told_as_nothing_done`, `what_was_sent_about_people_and_memberships_is_never_told_as_nothing_done`, `a_membership_whose_sale_was_sent_is_never_told_as_not_sold`, `no_failure_claims_that_nothing_was_done` |
 | Its own run charges what was just paid? | It took the payment itself, so nothing is owed | `a_debt_is_paid_there_once_and_its_own_run_charges_nobody_again` |
 | One payment there twice? | It is no yes. A person gives one back | `a_payment_that_is_there_twice_is_on_the_list_with_the_payer` |
 | A bank that returns a debit? | It is open until the bank has said how it ended | `a_bank_debit_is_open_until_the_bank_has_said_how_it_ended`, `a_debit_the_bank_returned_is_owed_again_and_ended_by_a_person` |
@@ -233,6 +233,7 @@ The last column is the test that proves it. A row without one is not proven yet.
 | A phone that signed out, or a child's code after a right ended? | The sign-in, the right and the age are looked at each time a code is used | `signing_out_ends_the_codes_also_at_a_door_without_its_link`, `a_right_taken_back_ends_the_code_of_that_child_and_no_other`, `a_childs_code_ends_on_the_18th_birthday_in_the_club` |
 | A stop in the middle? | Whatever was `sent` when Harbor stopped becomes `not_known` and is looked up | `what_stopped_halfway_goes_on` |
 | A booking in the middle of a switch? | It is made once: there before it, or in Harbor after it | `a_booking_in_the_middle_of_a_switch_is_made_once_in_harbor` |
+| A payment in the middle of a switch? | It waits until the switch is written, and is never sent to the other system after it | `a_payment_pressed_in_the_middle_of_the_switch_is_never_sent_there` |
 | A difference nobody noticed? | It is listed and stops the switch until somebody says why | `what_harbor_would_have_said_is_compared_and_looked_at_before_a_switch` |
 | A fee that Harbor would charge and the other system does not? | It is a difference like any other | `what_a_late_cancel_costs_is_compared_with_what_harbor_would_charge` |
 | An answer on its way when the button is pressed? | The switch waits for it, up to a minute | `a_switch_waits_for_the_last_answer_and_then_harbor_decides` |

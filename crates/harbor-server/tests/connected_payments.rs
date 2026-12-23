@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::front::{Front, followed_with};
+use common::front::{Front, followed_with, nobody_knows_yet};
 use common::{Client, Reply, someone, with_key};
 use harbor::connected::command::due;
 use harbor_core::acting::Call;
@@ -127,19 +127,50 @@ async fn a_payment_whose_answer_is_lost_is_found_and_never_asked_for_again(pool:
     assert_eq!(c.payments().await, [("program".to_string(), 5000), ("run".to_string(), 3000)]);
 }
 
+/// Somebody presses pay while the switch is being written. The payment waits for it, and then it is Harbor's.
+#[sqlx::test]
+async fn a_payment_pressed_in_the_middle_of_the_switch_is_never_sent_there(pool: PgPool) {
+    let c = club(pool, false).await;
+    let mut tx = c.f.pool.begin().await.unwrap();
+    sqlx::query("SELECT platform.changing_hands()").execute(&mut *tx).await.unwrap();
+    for area in ["people", "memberships", "payments", "classes", "access"] {
+        sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES ($3, $1, $2, 'here') ON CONFLICT (club_id, area, activity_id) DO UPDATE SET runner = 'here'")
+            .bind(c.f.club)
+            .bind(area)
+            .bind(Uuid::now_v7())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    let written = async {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        tx.commit().await.unwrap();
+        std::time::Instant::now()
+    };
+    let paid = async {
+        let reply = c.pay(8000).await;
+        (reply, std::time::Instant::now())
+    };
+    let (written, (reply, answered)) = tokio::join!(written, paid);
+    assert!(answered > written, "it was answered before anybody could know who decides: {} {}", reply.status, reply.body);
+    assert_ne!(reply.status, 202, "{}", reply.body);
+    assert_eq!(c.payments().await, [], "the other system was asked for nothing");
+    let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.command").fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(asked, 0);
+}
+
 /// Harbor itself fails after the payment was sent. Nobody hears that nothing was done.
 #[sqlx::test]
 async fn a_failure_of_harbor_after_sending_is_never_told_as_nothing_done(pool: PgPool) {
     let c = club(pool, false).await;
-    sqlx::query("UPDATE platform.connected SET pretend = '[1]'").execute(&c.f.pool).await.unwrap();
+    c.f.fail_after_sending().await;
     let key = Uuid::now_v7();
     let body = json!({ "account_id": c.account, "amount_minor": 8000, "how": "stored" });
     let first = c.send(key, body.clone()).await;
-    assert_eq!((first.status.as_u16(), &first.body["type"]), (503, &json!("still_checking")), "{}", first.body);
-    assert!(first.body["detail"].as_str().unwrap().contains("Please do not do it again yet"), "{}", first.body);
+    nobody_knows_yet("a payment", &first);
     let same = c.send(key, body).await;
     assert_eq!((same.status.as_u16(), &same.body["state"]), (202, &json!("checking")), "{}", same.body);
-    assert_eq!(c.pay(8000).await.body["type"], "still_checking", "another one has to wait");
+    assert_eq!(c.pay(4000).await.body["type"], "still_checking", "another one has to wait");
 }
 
 #[sqlx::test]

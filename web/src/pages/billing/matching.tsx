@@ -4,7 +4,7 @@ import { useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { date, many, money, today } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, MoneyField, Page, type Someone, PersonField, Problem, Section, Sum, Tick, toast } from "../../ui";
-import { how, OneClub, useDo, wrong, Wrong } from "./shared";
+import { how, OneClub, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Line = Schemas["PayoutLine"];
 type Deposit = Schemas["DepositRow"];
@@ -15,27 +15,28 @@ const problem: Record<string, string> = { unknown: "Harbor does not know this pa
 export const Matching = () => <OneClub title="Matching">{(club) => <Those key={club.id} club={club} />}</OneClub>;
 
 function Those({ club }: { club: Schemas["Club"] }) {
-  const [line, setLine] = useState<Line>(), [wire, setWire] = useState<Deposit>(), [adding, setAdding] = useState(false);
+  const [line, setLine] = useState<Line>(), [wire, setWire] = useState<Deposit>(), [adding, setAdding] = useState(false), writes = useCan(club.id)("billing.write");
   const q = useQuery({ queryKey: ["billing", "matching", club.id], queryFn: () => ask(api.GET("/v1/billing/matching", { params: { query: { club_id: club.id } } })) });
   if (q.error) return <Page title="Matching"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Matching"><Loading rows={8} /></Page>;
   const m = q.data, waiting = m.deposits.filter((d) => d.state === "waiting"), open = m.problems.length + m.late.length + waiting.length;
   return (
-    <Page title="Matching" about={open ? `${many(open, "thing")} to look at.` : "Everything the bank got is accounted for."} actions={<Button kind="main" onClick={() => setAdding(true)}>Record a deposit</Button>}>
+    <Page title="Matching" about={open ? `${many(open, "thing")} to look at.` : "Everything the bank got is accounted for."} actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Record a deposit</Button>}>
+      <WhoCan to={open ? "settle these or record a deposit" : "record a deposit"} needs={["billing.write"]} club={club.id} />
       {m.problems.length > 0 && (
         <Section title="Does not match">
-          <List label="Does not match" rows={m.problems} id={(l) => l.id} name={(l) => problem[l.problem ?? ""] ?? "To look at"} sub={(l) => `${what[l.kind] ?? l.kind}${l.provider_ref ? `, ${l.provider_ref}` : ""}`} open={setLine} columns={[
+          <List label="Does not match" rows={m.problems} id={(l) => l.id} name={(l) => problem[l.problem ?? ""] ?? "To look at"} sub={(l) => `${what[l.kind] ?? l.kind}${l.provider_ref ? `, ${l.provider_ref}` : ""}`} open={writes ? setLine : undefined} columns={[
             { name: "Payout", cell: (l) => <>{date(l.arrived_on)}<small>{l.payout_ref}</small></> }, { name: "Payer", cell: (l) => l.payer }, { name: "Amount", right: true, phone: true, cell: (l) => money(l.unmatched_minor || l.gross_minor, l.currency) },
           ]} />
         </Section>
       )}
-      {waiting.length > 0 && <Section title="Whose money is this?">{m.billed_elsewhere && <p>Your current system still bills at this club. Record money for what it bills there, or it charges the same amount again. Here you can put it on what Harbor billed, such as the shop.</p>}<List label="Whose money is this?" rows={waiting} id={(d) => d.id} name={(d) => d.reference ?? how[d.kind]} sub={(d) => how[d.kind]} open={setWire} columns={[{ name: "Received", cell: (d) => date(d.received_on) }, { name: "Amount", right: true, phone: true, cell: (d) => money(d.amount_minor, d.currency) }]} /></Section>}
+      {waiting.length > 0 && <Section title="Whose money is this?">{m.billed_elsewhere && <p>Your current system still bills at this club. Record money for what it bills there, or it charges the same amount again. Here you can put it on what Harbor billed, such as the shop.</p>}<List label="Whose money is this?" rows={waiting} id={(d) => d.id} name={(d) => d.reference ?? how[d.kind]} sub={(d) => how[d.kind]} open={writes ? setWire : undefined} columns={[{ name: "Received", cell: (d) => date(d.received_on) }, { name: "Amount", right: true, phone: true, cell: (d) => money(d.amount_minor, d.currency) }]} /></Section>}
       {m.late.length > 0 && <Section title="Paid, and not in the bank yet"><List label="Paid, and not in the bank yet" rows={m.late} id={(p) => p.payment_id} name={(p) => p.payer ?? "Unknown"} sub={(p) => date(p.taken_on)} to={(p) => `/payments?open=${p.payment_id}`} columns={[{ name: "Waiting", cell: (p) => <Problem>{many(p.days, "day")}</Problem> }, { name: "Amount", right: true, phone: true, cell: (p) => money(p.amount_minor, p.currency) }]} /></Section>}
       <Section title="Cash and checks to deposit">{m.by_hand.length ? <List label="Cash and checks to deposit" rows={m.by_hand} id={(p) => p.payment_id} name={(p) => p.payer ?? "Unknown"} sub={(p) => [how[p.how], p.reference].filter(Boolean).join(", ")} to={(p) => `/payments?open=${p.payment_id}`} columns={[{ name: "Taken", cell: (p) => date(p.taken_on) }, { name: "Amount", right: true, phone: true, cell: (p) => money(p.amount_minor, p.currency) }]} /> : <p className="quiet">None.</p>}</Section>
       <Section title="Payouts">{m.payouts.length ? (
-        <List label="Payouts" first="Arrived" rows={m.payouts} id={(p) => p.id} name={(p) => date(p.arrived_on)} sub={(p) => p.provider_ref} to={(p) => `/matching/${p.id}`} columns={[
+        <div className="listed"><List label="Payouts" first="Arrived" rows={m.payouts} id={(p) => p.id} name={(p) => date(p.arrived_on)} sub={(p) => p.provider_ref} to={(p) => `/matching/${p.id}`} columns={[
           { name: "Payments", right: true, cell: (p) => <>{p.payments}{p.problems > 0 && <small><Problem>{p.problems} to look at</Problem></small>}</> }, { name: "Taken", right: true, cell: (p) => money(p.gross_minor, p.currency) }, { name: "Fees", right: true, cell: (p) => money(-p.fee_minor, p.currency) }, { name: "In the bank", right: true, phone: true, cell: (p) => money(p.net_minor, p.currency) },
-        ]} />
+        ]} /></div>
       ) : <p className="quiet">None yet. Harbor asks the provider every night.</p>}</Section>
       {line && <Settle line={line} onClose={() => setLine(undefined)} />}
       {wire && <Whose deposit={wire} onClose={() => setWire(undefined)} />}

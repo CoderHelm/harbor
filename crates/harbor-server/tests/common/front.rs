@@ -72,6 +72,16 @@ pub async fn connected(pool: PgPool, areas: &[&str]) -> Front {
 }
 
 impl Front {
+    /// From here on Harbor itself fails after a request was sent: it cannot write down what came of it.
+    pub async fn fail_after_sending(&self) {
+        sqlx::raw_sql(
+            "CREATE FUNCTION platform.fails_now() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the disk is full'; END $$;
+             CREATE TRIGGER fails_now BEFORE UPDATE OF state ON platform.command FOR EACH ROW WHEN (OLD.state = 'sent') EXECUTE FUNCTION platform.fails_now();",
+        )
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
     pub async fn save(&self, version: i64, areas: &[&str]) -> Reply {
         let boss = Client { app: self.app.clone(), headers: self.boss.headers.clone() }.with("if-match", &format!("\"{version}\""));
         boss.send("PUT", &format!("/v1/clubs/{}/front", self.club), Some(choice(areas))).await
@@ -111,3 +121,11 @@ impl Front {
         .unwrap();
     }
 }
+
+/// They hear that it is being checked and that they should wait, and never that nothing was done or that they should try again.
+pub fn nobody_knows_yet(what: &str, reply: &super::Reply) {
+    let words = reply.body["detail"].as_str().unwrap_or_default();
+    assert_eq!((reply.status.as_u16(), reply.body["type"].as_str(), words), (503, Some("still_checking"), WAIT), "{what}: {}", reply.body);
+}
+
+const WAIT: &str = "We are checking whether this went through. Please do not do it again yet.";

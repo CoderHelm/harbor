@@ -9,7 +9,7 @@ use std::time::Instant;
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, month, send};
 use chrono::{Days, Months};
-use common::{actor, app, folder, with_key};
+use common::{actor, app, folder, with_person};
 use harbor::app::App;
 use harbor::export;
 use harbor::imports::{self, Import, run_folder};
@@ -60,8 +60,11 @@ fn agrees(i: &Import) -> bool {
 
 async fn desk(app: &App) -> World {
     let club = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&app.pool).await.unwrap();
-    let w = World { app: app.clone(), pool: app.pool.clone(), desk: with_key(app, EVERYTHING).await, club, accounts: vec![] };
-    w.set(json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } })).await;
+    let w = World { app: app.clone(), pool: app.pool.clone(), desk: with_person(app, EVERYTHING).await, club, accounts: vec![] };
+    let there: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.provider_account)").fetch_one(&app.pool).await.unwrap();
+    if !there {
+        w.set(json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } })).await;
+    }
     w
 }
 
@@ -246,7 +249,7 @@ async fn a_part_somebody_changed_in_harbor_stays(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_agreement_bills_what_the_files_say(pool: PgPool) {
     let app = app(pool.clone());
-    let done = load(&app, &files("ada", Some("S1,M1,,quayside,percent,,,33.33\n"))).await;
+    let done = load(&app, &files("ada", Some("S1,M1,,quayside,percent,,,33.33\nS2,M1,ada,,rest,,,\n"))).await;
     assert!(agrees(&done), "{:?}", done.reconcile);
     let agreements: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships.membership_share").fetch_one(&pool).await.unwrap();
     assert_eq!(agreements, 1);
@@ -297,7 +300,7 @@ async fn a_club_that_went_back_brings_new_parts_and_keeps_what_was_billed(pool: 
         f.insert("memberships.csv".into(), text.replace(&(day - Days::new(1)).to_string(), &last.to_string()).into_bytes());
         f
     };
-    let other = theirs("cleo", "S1,M1,ada,,amount,10.00,USD,\nS2,M1,ben,,percent,,,50\n");
+    let other = theirs("cleo", "S1,M1,ada,,amount,10.00,USD,\nS2,M1,ben,,percent,,,50\nS4,M1,cleo,,rest,,,\n");
     run_folder(&app, &other, "files", true, &actor()).await.unwrap();
     assert_eq!(held(&pool).await, parts, "Harbor may still correct these days");
 
@@ -334,7 +337,7 @@ async fn what_somebody_owes_or_paid_never_moves_to_somebody_else(pool: PgPool) {
         ("ada", Some("S1,M1,ada,,rest,,,\nS2,M1,ben,,percent,,,50\n")),
         ("ada", Some("S9,M2,cleo,,rest,,,\n")),
         ("ada", None),
-        ("cleo", Some("S2,M1,ben,,percent,,,50\n")),
+        ("cleo", Some("S2,M1,ben,,percent,,,50\nS4,M1,cleo,,rest,,,\n")),
         ("ada", Some(THREE)),
     ] {
         for overwrite in [false, true] {

@@ -110,13 +110,14 @@ pub async fn send(app: &App, ask: Ask) -> Result<()> {
         }
     }
     match app.work {
-        Work::Queue => app.files.put(&format!("payments/asks/{}.json", ask.id), serde_json::to_vec(&ask)?).await?,
-        // On its own, so that a browser that goes away cannot stop it halfway.
-        Work::Here => {
-            tokio::spawn(ask_now(app.clone(), ask)).await.map_err(|e| Error::Broken(e.into()))??;
-        }
+        // Nothing leaves a copy of the demo, so its pretend provider answers right here.
+        Work::Queue if app.place.is_none() => app.files.put(&format!("payments/asks/{}.json", ask.id), serde_json::to_vec(&ask)?).await?,
         Work::Caller => {
-            ask_now(app.clone(), ask).await?;
+            Box::pin(ask_now(app.clone(), ask)).await?;
+        }
+        // On its own, so that a browser that goes away cannot stop it halfway.
+        Work::Here | Work::Queue => {
+            tokio::spawn(ask_now(app.clone(), ask)).await.map_err(|e| Error::Broken(e.into()))??;
         }
     }
     Ok(())
@@ -124,7 +125,11 @@ pub async fn send(app: &App, ask: Ask) -> Result<()> {
 
 async fn ask_now(app: App, ask: Ask) -> Result<Taken> {
     stops::here().await;
-    let said = provider::answer(&app.files, &provider::local_keys(), &ask).await;
+    let said = if app.place.is_some() && ask.provider != provider::PRETEND {
+        Said::Refused { why: provider::ONLY_PRETEND.into() }
+    } else {
+        provider::answer(&app.files, &provider::local_keys(), &ask).await
+    };
     stops::here().await;
     record(app, Heard { ask, said }).await
 }
@@ -234,6 +239,21 @@ pub async fn provider_account(db: &mut PgConnection, id: Uuid) -> Result<Provide
     sqlx::query_as(fixed(sql)).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("payment provider"))
 }
 
+async fn pretend_key(db: &mut PgConnection, account: Uuid) -> Result<String> {
+    Ok(sqlx::query_scalar("SELECT pretend_key FROM billing.provider_account WHERE id = $1").bind(account).fetch_one(db).await?)
+}
+
+/// Sends a notice the way the pretend provider would: signed, and through the same door.
+pub(super) async fn pretend_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
+    let body = serde_json::to_vec(notice)?;
+    let key = pretend_key(&mut *app.pool.acquire().await?, account).await?;
+    let mut headers = HeaderMap::new();
+    let signature = provider::sign_demo_notice(&key, &body).parse().map_err(|_| Error::Broken(anyhow::anyhow!("a signature is not a header")))?;
+    headers.insert("x-demo-signature", signature);
+    self::notice(State(app.clone()), Path(account), headers, body.into()).await?;
+    Ok(())
+}
+
 /// Whether something was asked for so long ago that it must not be asked for again.
 fn old(asked_at: DateTime<Utc>) -> bool {
     Utc::now() - asked_at > provider::KEYS_LAST
@@ -300,7 +320,7 @@ pub async fn loose_ends(app: &App, club: Uuid, run: Option<Uuid>) -> Result<()> 
     .fetch_all(&app.pool)
     .await?;
     for id in open {
-        again(app, id, false).await?;
+        Box::pin(again(app, id, false)).await?;
     }
     Ok(())
 }
@@ -935,12 +955,17 @@ async fn stored(
 /// signature was checked, by whoever holds the keys.
 pub async fn notice(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap, body: axum::body::Bytes) -> Result<StatusCode> {
     use base64::Engine;
-    let account = provider_account(&mut *app.pool.acquire().await?, id).await?;
+    let mut account = provider_account(&mut *app.pool.acquire().await?, id).await?;
+    if account.provider == provider::PRETEND {
+        let key = pretend_key(&mut *app.pool.acquire().await?, id).await?;
+        account.settings = json!({ (provider::PRETEND_KEY): key });
+    }
     let kept = ["stripe-signature", "hmacsignature", "x-demo-signature"];
     let headers = kept.iter().filter_map(|k| Some(((*k).to_string(), headers.get(*k)?.to_str().ok()?.to_string()))).collect();
     let what = What::Notice { headers, body: base64::prelude::BASE64_STANDARD.encode(&body) };
     let ask = Ask { id: Uuid::now_v7(), provider_account: id, provider: account.provider, key_name: account.key_name, settings: account.settings, what };
-    if app.work == Work::Queue {
+    // The pretend one needs no network, and answered here its key is never in a file.
+    if app.work == Work::Queue && app.place.is_none() && ask.provider != provider::PRETEND {
         send(&app, ask).await?;
         return Ok(StatusCode::OK);
     }
@@ -1320,7 +1345,7 @@ fn yes() -> bool {
 #[utoipa::path(post, path = "/v1/payments/{id}/refunds", operation_id = "refundPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewRefund,
     responses((status = 201, body = Payment), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewRefund>) -> Result<Answer> {
-    caller.need_any(&["billing.write"])?;
+    caller.need_any(&[caller.gives_back()])?;
     caller.just_proved()?;
     let why = reason(&body.reason)?;
     let mut change = match crate::change::begin(&app, &caller, &headers, &body, &format!("POST /v1/payments/{id}/refunds")).await? {
@@ -1329,7 +1354,7 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     };
     let tx = &mut change.tx;
     let (payer, pay) = held(tx, id).await?;
-    caller.need_of("billing.write", pay.club_id, "payment")?;
+    caller.need_of(caller.gives_back(), pay.club_id, "payment")?;
     let club = settings::club(tx, pay.club_id).await?;
     let Some(taken) = pay.taken_minor else { return Err(Error::conflict("This payment did not go through, so there is nothing to give back.")) };
     let disputed: Option<i32> =

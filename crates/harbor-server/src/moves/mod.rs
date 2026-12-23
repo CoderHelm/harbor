@@ -32,7 +32,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::{fixed, lock_key};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::zip_up;
 
 #[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
@@ -65,12 +65,6 @@ pub(crate) async fn one(db: &mut PgConnection, caller: &Caller, permission: &str
     caller.need(permission)?;
     let found: Option<MoveRow> = sqlx::query_as(fixed(format!("{MOVE} WHERE id = $1"))).bind(id).fetch_optional(db).await?;
     found.ok_or_else(|| Error::not_found("move"))
-}
-
-/// Who charges whom is decided by a person who signed in a moment ago. A key delivers files and reads.
-pub(crate) fn decides(caller: &Caller) -> Result<()> {
-    caller.person()?;
-    caller.just_proved()
 }
 
 /// The same, held until the end of the change.
@@ -107,6 +101,17 @@ pub(crate) async fn alone(db: &mut PgConnection, with_loads: bool) -> Result<()>
 pub(crate) async fn changing_hands(db: &mut PgConnection) -> Result<()> {
     sqlx::query("SELECT platform.changing_hands()").execute(db).await?;
     Ok(())
+}
+
+/// A moment for a sentence, by the clock of the club.
+pub(crate) async fn clock(db: &mut PgConnection, club: Option<Uuid>, at: DateTime<Utc>) -> Result<String> {
+    Ok(sqlx::query_scalar(
+        "SELECT coalesce((SELECT to_char($2 AT TIME ZONE time_zone, 'YYYY-MM-DD HH24:MI') FROM platform.club WHERE id = $1), to_char($2 AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI \"UTC\"'))",
+    )
+    .bind(club)
+    .bind(at)
+    .fetch_one(db)
+    .await?)
 }
 
 pub(crate) async fn no_load(db: &mut PgConnection, source: &str) -> Result<()> {
@@ -312,8 +317,9 @@ async fn begin_move(db: &mut PgConnection, actor: &Value, id: Uuid, body: &MoveC
 
 /// Start a club's move.
 #[utoipa::path(post, path = "/v1/moves", operation_id = "startMove", tag = "Moving data", request_body = MoveChoice, responses((status = 201, body = Move), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<MoveChoice>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<MoveChoice>) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     sound(&body)?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/moves");
     let tx = &mut change.tx;
@@ -328,8 +334,9 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
 /// Change the dates or who leads. Lines of the run sheet move with the day of the switch.
 #[utoipa::path(put, path = "/v1/moves/{id}", operation_id = "changeMove", tag = "Moving data", params(("id" = Uuid, Path)), request_body = MoveChoice,
     responses((status = 200, body = Move), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<MoveChoice>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<MoveChoice>) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     sound(&body)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}"));
     let tx = &mut change.tx;
@@ -368,8 +375,9 @@ impl Why {
 
 /// Give up a move that has not switched. What was loaded stays as it is, and the current system goes on running the club.
 #[utoipa::path(post, path = "/v1/moves/{id}/drop", operation_id = "dropMove", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Why, responses((status = 200, body = Move), (status = 409, body = Problem)))]
-pub async fn drop_move(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Why>) -> Result<Answer> {
+pub async fn drop_move(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Why>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    let Json(body) = body?;
     let why = body.text()?.to_string();
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/drop"));
     let tx = &mut change.tx;
@@ -477,9 +485,10 @@ pub async fn save_ask(
     caller: Caller,
     Path((id, kind)): Path<(Uuid, String)>,
     headers: HeaderMap,
-    Json(body): Json<AskChoice>,
+    body: Sent<AskChoice>,
 ) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     if moving::ask(&kind).is_none() {
         return Err(Error::not_found("kind of data"));
     }
@@ -520,15 +529,16 @@ pub struct NewReason {
 
 /// Say why something may stay as it is. It counts from then on, with your name under it.
 #[utoipa::path(post, path = "/v1/moves/{id}/reasons", operation_id = "addMoveReason", tag = "Moving data", params(("id" = Uuid, Path)), request_body = NewReason, responses((status = 201, body = NewReason), (status = 422, body = Problem)))]
-pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewReason>) -> Result<Answer> {
+pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewReason>) -> Result<Answer> {
     caller.need_any(&["imports.run", "billing.write"])?;
+    caller.proved_person()?;
+    let Json(body) = body?;
     let permission = match body.about.as_str() {
         "refused" | "gone" => "imports.run",
         "billing" | "payer" | "who_pays" => "billing.write",
         _ => return Err(Error::invalid("about", "Say refused, billing, payer, gone or who_pays.")),
     };
     caller.need(permission)?;
-    decides(&caller)?;
     if body.reason.trim().len() < 3 {
         return Err(Error::invalid("reason", "Say why, in a few words."));
     }

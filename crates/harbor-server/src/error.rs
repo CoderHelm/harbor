@@ -1,6 +1,7 @@
 //! Every failure a caller sees, as problem details (RFC 9457).
 
 use axum::Json;
+use axum::extract::rejection::JsonRejection;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,9 @@ pub struct Problem {
     pub field: Option<String>,
 }
 
+const BUSY: &str = "Many people are using Harbor right now. Wait a moment, see whether it was done, and then try again.";
+const BROKEN: &str = "Something went wrong in Harbor. See whether it was done before you try again.";
+
 #[derive(Debug)]
 pub enum Error {
     Told(Box<Problem>),
@@ -27,6 +31,9 @@ pub enum Error {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// What came with a request, for handlers that look at the caller's permission before they say what is wrong with it.
+pub type Sent<T> = std::result::Result<Json<T>, JsonRejection>;
 
 fn told(status: StatusCode, kind: &str, detail: impl Into<String>, field: Option<&str>) -> Error {
     Error::Told(Box::new(Problem { kind: kind.into(), status: status.as_u16(), detail: detail.into(), field: field.map(Into::into) }))
@@ -90,10 +97,10 @@ impl From<sqlx::Error> for Error {
         if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("HB001") {
             return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first.");
         }
-        // It never got to the database, so nothing was done.
+        // This question never got to the database. One before it may have, so nobody is told that nothing was done.
         if matches!(e, sqlx::Error::PoolTimedOut) {
             tracing::warn!("no connection to the database came free in time");
-            return Error::because(503, "busy", "Many people are using Harbor right now. Nothing was changed. Try again in a moment.");
+            return Error::because(503, "busy", BUSY);
         }
         match e.as_database_error().and_then(|d| d.constraint()) {
             Some("shared_one_way") => {
@@ -102,6 +109,11 @@ impl From<sqlx::Error> for Error {
             Some("company_share_by_agreement") => Error::conflict("A company pays a share by an agreement. Add the agreement to the membership instead."),
             _ => crate::moves::owner::refused(&e).unwrap_or_else(|| Error::Broken(e.into())),
         }
+    }
+}
+impl From<JsonRejection> for Error {
+    fn from(e: JsonRejection) -> Self {
+        told(e.status(), "invalid", e.body_text(), None)
     }
 }
 impl From<anyhow::Error> for Error {
@@ -129,10 +141,26 @@ impl IntoResponse for Error {
             Error::Told(p) => *p,
             Error::Broken(e) => {
                 tracing::error!(error = %format!("{e:#}"), "a request failed");
-                Problem { kind: "broken".into(), status: 500, detail: "Something went wrong in Harbor. Nothing was changed. Try again.".into(), field: None }
+                Problem { kind: "broken".into(), status: 500, detail: BROKEN.into(), field: None }
             }
         };
         let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         (status, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever repeats a request may have sent it to somebody before. Harbor cannot say then that nothing was done.
+    #[test]
+    fn no_failure_claims_that_nothing_was_done() {
+        let busy = Error::from(sqlx::Error::PoolTimedOut);
+        assert_eq!(busy.into_response().status(), StatusCode::SERVICE_UNAVAILABLE);
+        for words in [BUSY, BROKEN] {
+            assert!(words.contains("see whether it was done") || words.contains("See whether it was done"), "{words}");
+            assert!(!words.to_lowercase().contains("nothing was"), "{words}");
+        }
     }
 }

@@ -28,6 +28,7 @@ const ALL_VIEWER_EXCEPT_HOST = "b689b0a8-53d0-40ab-baf2-68738e2966ac";
 /** The zone every CloudFront address is in, for records that point at one. */
 const CLOUDFRONT_ZONE = "Z2FDTNDATAQYW2";
 const demoOnly = { Condition: "IsDemo" };
+const clubOnly = { Condition: "IsForAClub" };
 
 export function template({ version, files, source, helper, updater }) {
   const out = {};
@@ -66,12 +67,13 @@ export function template({ version, files, source, helper, updater }) {
     NotificationConfiguration: {
       QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["outgoing/", "Outgoing"], ["updates/requests/", "UpdateRequests"], ["directory/requests/", "DirectoryRequests"], ["payments/asks/", "Payments"], ["hosted/", "Hosted"]].map(([prefix, queue]) => {
         const one = { Event: "s3:ObjectCreated:*", Queue: att(queue), Filter: { S3Key: { Rules: [{ Name: "prefix", Value: prefix }] } } };
-        // S3 tries the queue at once, so its policy has to be there. A thing that is only there in a
-        // demo cannot be in DependsOn, and naming it here does the same.
-        return queue === "Hosted" ? when("IsDemo", { ...one, Queue: { "Fn::Select": [0, [att(queue), ref("HostedPolicy")]] } }) : one;
+        // S3 tries the queue at once, so its policy has to be there. A thing that is not in every
+        // install cannot be in DependsOn, and naming it here does the same.
+        const where = { Hosted: "IsDemo", Payments: "IsForAClub" }[queue];
+        return where ? when(where, { ...one, Queue: { "Fn::Select": [0, [att(queue), ref(`${queue}Policy`)]] } }) : one;
       }),
     },
-  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "OutgoingPolicy", "UpdateRequestsPolicy", "DirectoryRequestsPolicy", "PaymentsPolicy"], DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
+  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "OutgoingPolicy", "UpdateRequestsPolicy", "DirectoryRequestsPolicy"], DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
   add("FilesPolicy", "AWS::S3::BucketPolicy", tlsOnly("files"), { DependsOn: "Files", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
 
   // Signed papers and the seals over the audit log. The storage itself lets nobody change one, or delete one
@@ -110,7 +112,7 @@ export function template({ version, files, source, helper, updater }) {
   }]);
   queue("UpdateRequests", "update-requests", 960, 2);
   queue("Hosted", "hosted", 960, 3, demoOnly);
-  queue("Payments", "payments", 360, 5);
+  queue("Payments", "payments", 360, 5, clubOnly);
   queue("DirectoryRequests", "directory-requests", 180, 3);
   add("Alerts", "AWS::SNS::Topic", { TopicName: sub(`${NAME}-alerts`), Subscription: [{ Protocol: "email", Endpoint: ref("AdminEmail") }], Tags: tags });
   add("Bus", "AWS::Events::EventBus", { Name: sub(NAME), Tags: tags });
@@ -139,7 +141,7 @@ export function template({ version, files, source, helper, updater }) {
   const subnets = zones.map((n) => ref(`Subnet${n + 1}`));
   // The one way out of the network, and it leads only to this install's files.
   add("BucketDoor", "AWS::EC2::VPCEndpoint", {
-    VpcId: ref("Network"), VpcEndpointType: "Gateway", ServiceName: sub("com.amazonaws.${AWS::Region}.s3"), RouteTableIds: [ref("Routes")],
+    VpcId: ref("Network"), VpcEndpointType: "Gateway", ServiceName: sub("com.amazonaws.${AWS::Region}.s3"), RouteTableIds: [ref("Routes")], Tags: tags,
     PolicyDocument: policy({ Effect: "Allow", Principal: "*", Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"], Resource: [sub(s3("files")), sub(s3("files", "/*"))] },
       { Effect: "Allow", Principal: "*", Action: ["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ListBucket", "s3:ListBucketVersions"], Resource: [sub(s3("kept")), sub(s3("kept", "/*"))] }),
   });
@@ -172,8 +174,8 @@ export function template({ version, files, source, helper, updater }) {
   instance("DatabaseStandby", "2", { Condition: "HasStandby", DependsOn: "DatabaseWriter" });
 
   // ---------------------------------------------------------------- functions
-  const boundary = ref("Boundary");
-  const fn = (id, name, { statements = [], inDemo, networked = false, Condition, DependsOn, ...properties }) => {
+  const boundary = when("UpdatesItself", ref("Boundary"), ref("RolesBoundary"));
+  const fn = (id, name, { statements = [], inDemo, toUpdate, networked = false, Condition, DependsOn, ...properties }) => {
     const only = Condition ? { Condition } : {};
     add(`${id}Log`, "AWS::Logs::LogGroup", { LogGroupName: sub(`/aws/lambda/${NAME}-${name}`), RetentionInDays: 90, Tags: tags }, { ...only, DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete" });
     const network = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"];
@@ -187,7 +189,7 @@ export function template({ version, files, source, helper, updater }) {
           { Effect: "Deny", Action: network, Resource: "*", Condition: { ArnEquals: { "lambda:SourceFunctionArn": sub(arn("lambda", `function:${NAME}-${name}`)) } } },
         ] : []),
         ...statements,
-      ) }, ...(inDemo ? [when("IsDemo", { PolicyName: "demo", PolicyDocument: policy(...inDemo) })] : [])],
+      ) }, ...(inDemo ? [when("IsDemo", { PolicyName: "demo", PolicyDocument: policy(...inDemo) })] : []), ...(toUpdate ? [when("UpdatesItself", { PolicyName: "update", PolicyDocument: policy(...toUpdate) })] : [])],
     }, only);
     add(id, "AWS::Lambda::Function", {
       FunctionName: sub(`${NAME}-${name}`), Role: att(`${id}Role`), LoggingConfig: { LogGroup: ref(`${id}Log`) }, Architectures: ["arm64"], Tags: tags,
@@ -230,7 +232,9 @@ export function template({ version, files, source, helper, updater }) {
   custom("DirectoryEnd", { Kind: "secrets", Path: sub(`/${NAME}/directory`) }, { DependsOn: "HelperRole" });
 
   // Copies of the demo are databases and files, so only a demo's owner may make and remove them.
-  const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports/*", "exports/*", "jobs/*", "moves/*", "photos/*", "documents/harbor_demo_*"].map((p) => s3("files", `/${p}`)))];
+  const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports/*", "exports/*", "jobs/*", "moves/*", "photos/*", "payments/demo/*", "documents/harbor_demo_*"].map((p) => s3("files", `/${p}`)))];
+  // The books of the pretend payment provider. In a demo the copies keep them, and there is no other provider.
+  const pretends = allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/demo/*"));
   fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], inDemo: keeps, DependsOn: ["Release", "BucketDoor"] });
   // Runs before the new program is put in place. Database changes always work with the release before.
   custom("Migration", { Kind: "migrate", Version: version, Program: program, Demo: ref("Demo") }, { DependsOn: ["Migrate", "DatabaseUsers", "MigrateRole", "Files"] });
@@ -246,7 +250,7 @@ export function template({ version, files, source, helper, updater }) {
         + `"add_passkey_url":"${signInPage}/passkeys/add?client_id=\${SignInClient}&redirect_uri=https%3A%2F%2F\${Address}%2Fsign-in"},"first_admin":"\${AdminEmail}"}`),
     }),
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
-    inDemo: [allow("s3:PutObject", s3("files", "/hosted/*"))],
+    inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends],
     statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "documents"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/documents/photos/*")]),
       allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/documents/signed/*")), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
       allow("s3:GetObject", s3("files", "/directory/public.json")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/directory/answers/*"))],
@@ -273,7 +277,7 @@ export function template({ version, files, source, helper, updater }) {
     statements: [connect("harbor_owner"), inQueue("Hosted"), ...keeps],
   });
   fn("Worker", "worker", {
-    ...rust("worker", database("harbor_app")), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration",
+    ...rust("worker", database("harbor_app")), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration", inDemo: [pretends],
     statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")),
       allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*")),
       // It files letters, and takes back one that was filed already. A signed copy is never deleted.
@@ -295,21 +299,22 @@ export function template({ version, files, source, helper, updater }) {
     ...rust("relay", { HARBOR_BUS: ref("Bus") }), Timeout: 60, MemorySize: 256, DependsOn: "Release",
     statements: [inQueue("Events"), canTellMissing, allow("s3:GetObject", s3("files", "/events/*")), allow("events:PutEvents", att("Bus"))],
   });
+  // A demo has neither the keys nor the function that calls a provider.
   // Made empty. The keys of the club's own payment providers are put in it by hand, and only this one function reads them.
   add("PaymentKeys", "AWS::SecretsManager::Secret", {
     // A deleted secret keeps its name for a month, so each stack has its own.
     Name: { "Fn::Join": ["-", [sub(`${NAME}-payments`), { "Fn::Select": [0, { "Fn::Split": ["-", { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] }] }] }]] }, Description: "Keys of the payment providers Harbor charges through. The Harbor docs show the shape.", SecretString: "{}", Tags: tags,
-  }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Retain" });
+  }, { ...clubOnly, DeletionPolicy: "Delete", UpdateReplacePolicy: "Retain" });
   fn("Teller", "payments", {
-    ...rust("payments", { HARBOR_PAYMENT_SECRET: ref("PaymentKeys") }), Timeout: 60, MemorySize: 256, DependsOn: "Release",
+    ...rust("payments", { HARBOR_PAYMENT_SECRET: ref("PaymentKeys") }), ...clubOnly, Timeout: 60, MemorySize: 256, DependsOn: "Release",
     statements: [
-      inQueue("Payments"), canTellMissing, allow("secretsmanager:GetSecretValue", ref("PaymentKeys")),
+      inQueue("Payments"), canTellMissing, allow("secretsmanager:GetSecretValue", ref("PaymentKeys")), pretends,
       allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/asks/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),
     ],
   });
   fn("Updater", "updater", {
     ...python(updater, {
-      NAME: sub(NAME), STACK: ref("AWS::StackId"), VERSION: version, FILES: sub(bucketName("files")), RELEASE: sub(bucketName("release")), DEPLOY_ROLE: att("DeployRole"),
+      NAME: sub(NAME), STACK: ref("AWS::StackId"), VERSION: version, FILES: sub(bucketName("files")), RELEASE: sub(bucketName("release")), DEPLOY_ROLE: when("UpdatesItself", att("DeployRole"), ""),
       AUTO: ref("AutoUpdate"), DAY: ref("UpdateDay"), HOUR: ref("UpdateHour"), TIMEZONE: ref("UpdateTimezone"),
     }),
     Timeout: 900, MemorySize: 512,
@@ -317,6 +322,8 @@ export function template({ version, files, source, helper, updater }) {
       inQueue("UpdateRequests"),
       allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/updates/*"), s3("release", "/*")]),
       canTellMissing,
+    ],
+    toUpdate: [
       allow(["cloudformation:DescribeStacks", "cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
       allow("cloudformation:GetTemplateSummary", "*"),
       allow("iam:PassRole", att("DeployRole"), { Condition: { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } } }),
@@ -325,7 +332,7 @@ export function template({ version, files, source, helper, updater }) {
   const feed = (id, target, from, size, most, rest = {}, more = {}) => add(id, "AWS::Lambda::EventSourceMapping", { FunctionName: ref(target), EventSourceArn: att(from), BatchSize: size, ...more, ...(most ? { ScalingConfig: { MaximumConcurrency: most } } : {}) }, rest);
   feed("WorkerFeed", "Worker", "Jobs", 1, 5);
   feed("RelayFeed", "Relay", "Events", 10, 10);
-  feed("TellerFeed", "Teller", "Payments", 1, 10);
+  feed("TellerFeed", "Teller", "Payments", 1, 10, clubOnly);
   feed("CourierFeed", "Courier", "Outgoing", 1, 10, {}, { FunctionResponseTypes: ["ReportBatchItemFailures"] });
   // One at a time each, because someone is waiting for the answer.
   feed("DirectoryFeed", "Directory", "DirectoryRequests", 1, 10);
@@ -341,7 +348,7 @@ export function template({ version, files, source, helper, updater }) {
   // Every hour, because midnight comes at another hour for each club, and changes to memberships wait for it.
   clock("Tidy", "tidy", "Worker", "cron(4 * * * ? *)", { State });
   clock("Follow", "follow", "Worker", "rate(5 minutes)", { State, job: "follow" });
-  clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)", { State });
+  clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)", { State: when("UpdatesItself", State, "DISABLED") });
   clock("Keep", "keep", "Keeper", "rate(15 minutes)", { rest: demoOnly });
 
   // ------------------------------------------------------------------ sign in

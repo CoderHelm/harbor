@@ -46,9 +46,18 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 An account belongs to one person or one company, at one club. A membership has one payer, and others can pay a part of it in one of two ways:
 
 - **An agreement with a company** pays a percentage of the plan for the people who qualify. It is set on the membership, with a first and a last day, and counts by the day.
-- **A shared bill** is for what an agreement cannot say: another person pays a percentage, or a person or a company pays a fixed amount of each bill. The one that holds on the first day of the bill counts for all of it.
+- **A shared bill** is for what an agreement cannot say: another person pays a percentage or whatever the others leave, or a person or a company pays a fixed amount of each bill. The one that holds on the first day of the bill counts for all of it.
 
 The database refuses both on the same day of a membership. Each payer gets an invoice of their own, and the parts always come to the whole. A fixed amount is taken from the plan and not from extras. The price of leaving early stays with the membership's own payer.
+
+Shared bills are set on the page **Who pays** of a membership, `/billing/share/{membership}`, or with `/v1/billing/splits`:
+
+- What each one pays on the next bills is worked out by the billing run itself, in a transaction that is rolled back, and shown before anything is saved. `POST /v1/billing/splits/preview` gives the same.
+- Parts that come to more than the price of a coming bill are refused with the day and both sums. Shares that come to more than 100 percent on any day are refused as well, also by the database. So are two people who both pay the rest, and a part between two bills that nobody would ever be asked for.
+- A day that Harbor has billed keeps its payers. A part can begin, change or end only after it. When the terms change, the old part ends the day before and a new one begins. A part that was never billed can be taken away.
+- Whoever pays the rest is always counted last, whenever the others were added.
+- A payer from another club gets an account at the club of the membership, and is found only by somebody who may see both.
+- Each change is kept with the name of whoever made it, and what it was before.
 
 There is one list of companies. What their bills say and where they go is `PUT /v1/companies/{id}/billing`, and what they owe is `GET /v1/billing/companies`.
 
@@ -130,11 +139,15 @@ If a provider takes another amount than it was asked for, Harbor records what wa
 
 **Who may be charged** is asked of the database, `platform.may_charge(club, person)`, when a charge is saved and again right before it is sent, also when it is a second try. Every charge goes through `payments::send`, which asks. One that may no longer be sent is recorded as `missed`, nothing is taken, and no debt is opened for it. A billing run holds such payers back and lists them.
 
-**Notices** from the provider arrive at `/v1/payments/notices/{account}`. The signature is checked before anything is read. The same notice twice counts once, and they may come in any order: a dispute that arrives before its payment waits for it. A notice about a payment Harbor did not make is noted and changes nothing.
+**Notices** from the provider arrive at `/v1/payments/notices/{account}`. The signature is checked before anything is read. The same notice twice counts once, and they may come in any order: a dispute that arrives before its payment waits for it. A notice about a payment Harbor did not make is noted and changes nothing. Each account with the pretend provider has a random key of its own for its notices. It is made with the account, and no screen, answer or export shows it.
 
 ### On AWS
 
 The functions that reach the database have no way out to the internet. A question for a provider is a small file under `payments/asks/`. A function outside the network, which is the only one that may read the provider's keys, asks it and leaves the answer as a file that starts the worker. It cannot reach the database.
+
+### In the demo
+
+A copy of [the public demo](../demo.md#what-billing-does-in-a-demo) has only the pretend provider. Its questions are answered inside the program and none is written to `payments/asks/`. On AWS a demo is made without the function that calls providers and without the secret for their keys.
 
 ### Switching a provider on
 
@@ -188,8 +201,10 @@ Each night Harbor asks the provider for its payouts and matches every line with 
 | --- | --- |
 | `billing.read` | Seeing invoices, payments, runs, debts and the journal |
 | `billing.write` | Billing, charging, taking payments, small refunds, matching |
-| `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run |
-| `settings.manage` | Changing accounts, tax, debt steps and providers |
+| `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. A key gives back only with this one, and only up to the limit |
+| `settings.manage` | Changing accounts, tax, debt steps and providers. The provider only by a person |
+
+Approving, starting or resuming a run, a write off, the provider, who pays which part of a membership, and anything above the limit take a person, and ask for a sign in from the last ten minutes. What Harbor does by itself, such as the parts and debts that are due today, is no key and asks nobody.
 
 ## Events
 

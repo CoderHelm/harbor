@@ -602,7 +602,7 @@ async fn a_refresh_token_works_once_and_a_second_use_ends_the_sign_in(pool: PgPo
     let (a, b) = tokio::join!(w.refresh(&other), w.refresh(&other));
     assert_eq!((a.status, b.status), (200, 200));
     let (a, b) = (w.me(&a.body, "GET", "/v1/me", None).await.status, w.me(&b.body, "GET", "/v1/me", None).await.status);
-    assert!([(200, 401), (401, 200)].contains(&(a.as_u16(), b.as_u16())), "{a} {b}");
+    assert!([(200, 401), (401, 200)].contains(&(a, b)), "{a} {b}");
     // And through another app a token is nothing.
     let mine = w.sign_in("ada@example.com", &[]).await;
     let (_, key) = w.site(json!({})).await;

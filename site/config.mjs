@@ -3,23 +3,23 @@ export const SITE = "https://harborforclubs.com";
 export const REPO = "https://github.com/CoderHelm/harbor";
 
 /** The public demo of Tidewater. Turn `live` on when it answers, and the first button on the front page goes there. */
-export const DEMO = { url: "https://demo.harborforclubs.com", live: false };
+export const DEMO = { url: "https://demo.harborforclubs.com", live: true };
 
 /**
  * The docs, in reading order. `file` is where the text lives in the repository. There is no second copy.
  * Every Markdown file in a section's `folder` is added by itself, after the pages named here or before them if `first` is set.
  * With `waits` the folder is left out until no link or picture in it is missing, and the build says what it waits for.
  * Take `waits` away once the folder is out, so that a broken link stops the build and cannot hide the section.
- * Its front matter may say title, menu, description, order, version, building (true) and print (true).
+ * Its front matter may say title, menu, description, order, version and print (true).
  */
 export const DOCS = [
   { name: "Start", folder: "docs/start", pages: [
     { slug: "try-it", file: "docs/try-it.md", name: "Try it on your machine", about: "Harbor with an invented club, in one command." },
-    { slug: "status", file: "docs/status.md", name: "What works today", about: "What works, what is being built, and what has been proven." },
   ] },
   { name: "Moving to Harbor", folder: "docs/moving", waits: true, first: true, pages: [
     { slug: "moving-in", file: "docs/moving-in.md", name: "Moving your data in", about: "Send any export, match, check, load, prove." },
     { slug: "how-a-move-goes", file: "docs/spec/05-moving-your-data.md", name: "How a move goes", about: "Every step from the first test to the day you switch, and back if you must." },
+    { slug: "move-without-stopping", file: "docs/move-without-stopping.md", name: "Move without stopping your club", about: "Use Harbor while your current system still decides, and switch one club at a time." },
     { slug: "import-format", file: "docs/import-format-v1.md", name: "Import format", about: "Every file and every column, version 1." },
     { slug: "taking-data-out", file: "docs/taking-data-out.md", name: "Taking your data out", about: "The same plain files, whenever you ask." },
   ] },
@@ -41,7 +41,6 @@ export const DOCS = [
     { slug: "uninstalling", file: "docs/uninstalling.md", name: "Uninstalling", about: "What goes, what is kept, and how to come back." },
   ] },
   { name: "The project", folder: "docs/spec", pages: [
-    { slug: "roadmap", file: "docs/spec/08-roadmap.md", name: "Roadmap", about: "What comes next, and when each part counts as done." },
     { slug: "contributing", file: "CONTRIBUTING.md", name: "Contributing", about: "How to help, and what never goes in the repository." },
     { slug: "reporting", file: "SECURITY.md", name: "Reporting a problem", about: "How to tell us about a security hole, privately." },
     { slug: "spec", file: "docs/spec/README.md", name: "The specification", about: "What Harbor is, page by page." },

@@ -49,6 +49,9 @@ BEGIN
   FOREACH t IN ARRAY ARRAY['app', 'attempt', 'session', 'token', 'setting', 'provider', 'own_sign_in', 'passkey', 'password', 'identity', 'consent', 'visit'] LOOP
     EXECUTE format('CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR UPDATE OR DELETE ON members.%I FOR EACH ROW EXECUTE FUNCTION platform.closed_in_the_demo()', t);
   END LOOP;
+  -- Only the provider that takes no real money.
+  CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR UPDATE ON billing.provider_account
+    FOR EACH ROW WHEN (NEW.provider <> 'demo') EXECUTE FUNCTION platform.closed_in_the_demo();
 END $$;";
 
 /// When there is something to do again.

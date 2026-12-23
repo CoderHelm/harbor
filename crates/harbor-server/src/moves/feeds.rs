@@ -20,7 +20,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, Secret, audit, begin_change, event, expected_version};
 use crate::db::lock_key;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::{self, Counts, Delivery, Import, LoadChoice};
 
 /// Where a club's own programs put deliveries: `incoming/<source>/<any name>/`, with `ready.json` last.
@@ -105,7 +105,7 @@ async fn odd(db: &mut PgConnection, batch: Uuid) -> Result<Vec<String>> {
          FROM platform.import_batch b JOIN platform.feed f ON f.id = b.feed_id WHERE b.id = $1",
     )
     .bind(batch)
-    .fetch_one(db)
+    .fetch_one(&mut *db)
     .await?;
     let (source, feed): (String, String) = (row.get("source"), row.get("feed"));
     let mut why = Vec::new();
@@ -116,7 +116,16 @@ async fn odd(db: &mut PgConnection, batch: Uuid) -> Result<Vec<String>> {
     if let (Some(taken), Some(newest)) = (taken, newest)
         && taken <= newest
     {
-        why.push(format!("This export was made at {}, and a newer or equal one is in Harbor already.", taken.format("%Y-%m-%d %H:%M UTC")));
+        // Clubs in different time zones have no clock in common.
+        let club: Option<Uuid> = sqlx::query_scalar(
+            "SELECT min(c.id::text)::uuid FROM platform.import_record r JOIN platform.club c ON c.id = r.target_id WHERE r.source = $1 AND r.file = 'clubs'
+             HAVING count(DISTINCT c.time_zone) = 1",
+        )
+        .bind(&source)
+        .fetch_optional(&mut *db)
+        .await?;
+        let made = super::clock(db, club, taken).await?;
+        why.push(format!("This export was made at {made}, and a newer or equal one is in Harbor already."));
     }
     let before: Option<Value> = row.get("before");
     if !row.get::<bool, _>("whole") {
@@ -379,8 +388,9 @@ pub async fn deliveries(State(app): State<App>, caller: Caller, Path(source): Pa
 /// Follow a system, or change how. Send If-Match once it exists.
 #[utoipa::path(put, path = "/v1/feeds/{source}", operation_id = "saveFeed", tag = "Moving data", params(("source" = String, Path)), request_body = FeedChoice,
     responses((status = 200, body = Feed), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, Json(body): Json<FeedChoice>) -> Result<Answer> {
+pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, body: Sent<FeedChoice>) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     let sound =
         !source.is_empty() && source.len() <= 60 && source != "harbor" && source.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
     if !sound {
@@ -465,7 +475,7 @@ pub struct DeliveryKey {
     responses((status = 201, body = DeliveryKey), (status = 403, body = Problem), (status = 404, body = Problem)))]
 pub async fn new_key(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap) -> Result<Answer> {
     caller.need("imports.run")?;
-    super::decides(&caller)?;
+    caller.proved_person()?;
     let mut change = begin_change!(app, caller, headers, source, &format!("POST /v1/feeds/{source}/key"));
     let tx = &mut change.tx;
     let feed = fetch(&mut *tx, &source).await?.ok_or_else(|| Error::not_found("source"))?;

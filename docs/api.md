@@ -65,6 +65,8 @@ Errors are `application/problem+json`. `detail` is a sentence you can show to a 
 | `invalid` | 422 | A field is wrong. `field` says which |
 | `key_reused` | 422 | This `Idempotency-Key` was used for something else |
 | `version_needed` | 428 | `If-Match` is missing |
-| `broken` | 500 | A fault in Harbor. Nothing was changed |
+| `broken` | 500 | A fault in Harbor. Send the same again with the same `Idempotency-Key`, and it is done once at most |
+| `busy` | 503 | Too many at once. Do the same as after `broken` |
+| `still_checking` | 409, 503 | It may have been done in the club's current system, and Harbor is finding out. Do not ask with a new key. The old one tells how it stands |
 
 <!-- api -->

@@ -60,21 +60,6 @@ The class files are in Harbor's own format only. They may lie in the same folder
 
 Papers signed in the old system are written down with `POST /v1/documents/signed-before`, up to 500 at a time, by the old id of each person and with the name of that system. Sending them again writes nothing twice.
 
-Packs and gift cards join the format later. Entries stay where they were made.
-
-### Not built yet
-
-These join the format as their modules are built. The columns are the plan, so that a club can ask for the data today.
-
-| File | Columns | What decides |
-| --- | --- | --- |
-| `documents.csv` and a folder of files | id, person_id, signed_by_person_id, kind, version, signed_at, file | The file goes to storage unread, by its hash. A row without its file is refused. Harbor shows it and never asks for it to be signed again unless the kind says so |
-| `entries.csv` | id, person_id, club_id, entered_at, door | Only for reading and for reports. An entry never opens a door |
-| `packs.csv` | id, person_id, club_id, name, bought, left, expires_on, price, currency | The rest is one opening entry, as with a balance. A changed rest posts the difference |
-| `gift_cards.csv` | id, code, club_id, left, currency, expires_on | The code is stored as a fingerprint. The rest is owed by the club, so it is part of the money that must agree |
-| `programs.csv`, `program_people.csv` | A fixed group with its dates, and who is in it | People are enrolled without a charge. What is still to pay is a balance |
-| `appointments.csv` | id, person_id, staff_id, club_id, starts_at, minutes, kind | Copied like a class with one place |
-
 ## A move as a project
 
 Every club has a move of its own, with its own dates. One that is not ready holds up no other.

@@ -22,7 +22,7 @@ test("the template fits CloudFormation's limits", () => {
 
 test("every role of a function carries the boundary, and every function keeps its own log", () => {
   for (const [id, role] of of("AWS::IAM::Role")) {
-    if (id !== "DeployRole") assert.deepEqual(role.Properties.PermissionsBoundary, { Ref: "Boundary" }, id);
+    if (id !== "DeployRole") assert.deepEqual(role.Properties.PermissionsBoundary, { "Fn::If": ["UpdatesItself", { Ref: "Boundary" }, { Ref: "RolesBoundary" }] }, id);
   }
   for (const [id, f] of of("AWS::Lambda::Function")) assert.deepEqual(f.Properties.LoggingConfig, { LogGroup: { Ref: `${id}Log` } });
 });
@@ -130,6 +130,19 @@ test("the worker can take deliveries away, and a clock tells it to look for them
   assert.equal(t.Resources.Follow.Properties.Targets[0].Input, '{"job":"follow"}');
 });
 
+test("with a boundary from outside, nothing in the stack can change the stack", () => {
+  assert.equal(t.Parameters.RolesBoundary.Default, "");
+  assert.deepEqual(t.Conditions.UpdatesItself, { "Fn::Equals": [{ Ref: "RolesBoundary" }, ""] });
+  for (const id of ["Boundary", "DeployRole"]) assert.equal(t.Resources[id].Condition, "UpdatesItself", id);
+  for (const [id, role] of of("AWS::IAM::Role")) {
+    if (id === "DeployRole") continue;
+    const always = role.Properties.Policies.filter((p) => p["Fn::If"]?.[0] !== "UpdatesItself").flatMap((p) => (p["Fn::If"]?.[1] ?? p).PolicyDocument.Statement);
+    assert.ok(!always.some((s) => [s.Action].flat().some((a) => /^(cloudformation|iam):/.test(a))), id);
+  }
+  assert.deepEqual(t.Resources.Updater.Properties.Environment.Variables.DEPLOY_ROLE["Fn::If"][2], "");
+  assert.equal(t.Resources.UpdateCheck.Properties.State["Fn::If"][2], "DISABLED");
+});
+
 test("the demo is off unless asked for, and leaves nothing of itself in a club's install", () => {
   assert.equal(t.Parameters.Demo.Default, "off");
   const only = Object.entries(t.Resources).filter(([, r]) => r.Condition === "IsDemo").map(([id]) => id).toSorted();
@@ -146,6 +159,28 @@ test("the demo is off unless asked for, and leaves nothing of itself in a club's
   // Turning it on goes through the migration, which refuses a real club before anything else changes.
   assert.deepEqual(t.Resources.Migration.Properties.Demo, { Ref: "Demo" });
   for (const id of ["Api", "Worker", "Keeper"]) assert.equal(t.Resources[id].DependsOn, "Migration", id);
+});
+
+test("a demo has nothing that could reach a payment provider", () => {
+  const only = Object.entries(t.Resources).filter(([, r]) => r.Condition === "IsForAClub").map(([id]) => id);
+  for (const id of ["PaymentKeys", "Payments", "PaymentsHolding", "PaymentsPolicy", "PaymentsStuck", "Teller", "TellerFeed", "TellerLog", "TellerRole"]) assert.ok(only.includes(id), id);
+  // Whatever names one of them stands behind the same condition, or the demo could not be made.
+  const loose = (value) => {
+    if (Array.isArray(value)) return value.flatMap(loose);
+    if (!value || typeof value !== "object") return [];
+    if (value["Fn::If"]?.[0] === "IsForAClub") return loose(value["Fn::If"][2]);
+    const named = value.Ref ?? value["Fn::GetAtt"]?.[0];
+    return [...(only.includes(named) ? [named] : []), ...Object.values(value).flatMap(loose)];
+  };
+  for (const [id, r] of Object.entries(t.Resources)) {
+    if (r.Condition === "IsForAClub") continue;
+    assert.deepEqual(loose(r.Properties), [], id);
+    assert.ok(![r.DependsOn].flat().some((d) => only.includes(d)), id);
+  }
+  // The copies keep the books of the pretend provider, and they go with the copy.
+  const may = (role) => JSON.stringify(t.Resources[role].Properties.Policies.filter((p) => p["Fn::If"]?.[0] === "IsDemo"));
+  for (const role of ["ApiRole", "WorkerRole"]) assert.ok(may(role).includes("/payments/demo/*"), role);
+  assert.ok(text(statements(t.Resources.KeeperRole)).includes("/payments/demo/*"));
 });
 
 test("a zone in the account is enough for an address, and an own certificate still works", () => {

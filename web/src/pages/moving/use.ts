@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import api, { ask, Failure, once, type Schemas } from "../../api";
 
 export type Move = Schemas["Move"];
@@ -28,7 +28,20 @@ export const match = (version: number) => ({ "if-match": `"${version}"` });
 
 const turning = (m: Move) => m.turns.some((t) => ["switching", "returning"].includes(t.state));
 export const useMoves = () => useQuery({ queryKey: ["moves"], queryFn: () => ask(api.GET("/v1/moves")), refetchInterval: (q) => (q.state.data?.some(turning) ? 2000 : false) });
-export const useMove = (id: string) => useQuery({ queryKey: ["move", id], queryFn: () => ask(api.GET("/v1/moves/{id}", { params: { path: { id } } })), refetchInterval: (q) => (q.state.data && turning(q.state.data) ? 1500 : 60_000) });
+/** A move, looked at more often while a switch is under way. The rest of its pages is read again once a switch has come further. */
+export function useMove(id: string) {
+  const client = useQueryClient();
+  const q = useQuery({ queryKey: ["move", id], queryFn: () => ask(api.GET("/v1/moves/{id}", { params: { path: { id } } })), refetchInterval: (q) => (q.state.data && turning(q.state.data) ? 1500 : 60_000) });
+  const now = q.data?.turns.map((t) => `${t.id} ${t.state}`).join();
+  const before = useRef(now);
+  useEffect(() => {
+    if (before.current !== undefined && now !== undefined && before.current !== now) {
+      client.invalidateQueries({ predicate: ({ queryKey: [first, of, part] }) => (first === "move" && of === id && part !== undefined) || first === "run-by" || first === "clubs" });
+    }
+    before.current = now;
+  }, [client, id, now]);
+  return q;
+}
 
 /** Where a step is worked on. */
 const views: Record<string, string> = { collect: "/ask", match: "/files", check: "/files", trial: "/files", look: "/look", current: "/files", billing: "/billing", rehearse: "/switch", switch: "/switch", close: "/after" };

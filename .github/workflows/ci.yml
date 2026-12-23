@@ -204,13 +204,14 @@ jobs:
         working-directory: infra
       - run: npm test
         working-directory: installer
-      - run: shellcheck install.sh
+      - run: shellcheck install.sh infra/package.sh infra/fetch-release.sh
       - name: CloudFormation accepts the template
         run: |
           pip install --quiet cfn-lint==1.64.0
           printf 'not a program' > "$RUNNER_TEMP/harbor.zip"
           node infra/build.mjs --version v0.0.0 --program "$RUNNER_TEMP/harbor.zip" --out "$RUNNER_TEMP/dist"
           cfn-lint -r us-east-1 -r eu-west-1 -t "$RUNNER_TEMP/dist/harbor.json"
+          cfn-lint -r us-east-1 -t infra/deploys/template.yaml
 
   site:
     name: Website

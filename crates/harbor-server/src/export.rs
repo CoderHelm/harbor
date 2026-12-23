@@ -88,7 +88,7 @@ pub async fn folder(pool: &PgPool) -> anyhow::Result<(Folder, i64)> {
             let mut record = Vec::with_capacity(file.columns.len());
             for c in file.columns {
                 let mut value: String = row.try_get::<Option<String>, _>(c.name)?.unwrap_or_default();
-                if c.kind == Kind::Money {
+                if c.kind == Kind::Money && !value.is_empty() {
                     value = money::format(value.parse()?, &row.try_get::<String, _>("currency")?);
                 }
                 record.push(value);

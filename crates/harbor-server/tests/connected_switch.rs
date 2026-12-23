@@ -36,7 +36,7 @@ async fn club(pool: PgPool) -> Club {
     f.faults(system, &[]).await;
     let class = sqlx::query_scalar("SELECT id FROM bookings.session").fetch_one(&f.pool).await.unwrap();
     let staff = with_key(&f.app, &["bookings.write", "schedule.read", "people.read", "desk.use"]).await;
-    let boss = someone(&f.app, &["imports.run", "people.read", "billing.read", "billing.write", "memberships.read", "schedule.read"]).await;
+    let boss = someone(&f.app, &["settings.manage", "imports.run", "people.read", "billing.read", "billing.write", "memberships.read", "schedule.read"]).await;
     let move_id = sqlx::query_scalar::<_, Uuid>("SELECT id FROM platform.move").fetch_one(&f.pool).await.unwrap().to_string();
     Club { f, boss, staff, class, move_id }
 }

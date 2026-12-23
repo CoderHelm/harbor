@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::{Limits, Place, Places, Staff, ask_keeper};
 use crate::address::Address;
-use crate::app::{App, dress, routes};
+use crate::app::{App, dress, on, routes};
 use crate::auth::{self, Cookie, SAME_SITE_HEADER};
 use crate::error::{Error, Result};
 use crate::{db, demo, signin, web};
@@ -119,7 +119,7 @@ async fn pass_on(State(demo): State<Arc<Demo>>, mut request: Request) -> Result<
     };
     request.extensions_mut().insert(app.clone());
     // The answer is always one, because a router turns every failure into an answer.
-    Ok(demo.routes.clone().with_state(app).oneshot(request).await.unwrap_or_else(|never| match never {}))
+    Ok(on(demo.routes.clone(), app).oneshot(request).await.unwrap_or_else(|never| match never {}))
 }
 
 #[derive(Serialize)]

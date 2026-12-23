@@ -6,7 +6,7 @@ order: 1500
 
 # Memberships
 
-What a membership owes goes on the next bill, see [Billing](../spec/10-billing.md). No payment provider has been tried with a real account yet, so do not charge real people with it. See [what works today](../status.md).
+What a membership owes goes on the next bill, see [Billing](../spec/10-billing.md). Before you charge real people, make a test account at your payment provider and do a whole run with it.
 
 ## Sell one
 
@@ -21,6 +21,18 @@ What you can do stands above the membership on the person's page: **Freeze**, **
 Every change opens the same box. It asks for the days and a reason, and says **What changes** before you save: the price and from when, the next payment, and what the terms of the plan say. If the terms do not allow it, you tick that you do it anyway, and the history keeps your name.
 
 ![Freezing a membership: the kind, the days and a reason, and below them what changes and the next payment](images/freeze-light.webp)
+
+## Share the bill
+
+When two people pay for one membership, or a company pays a fixed amount of it, choose **More**, **Share the bill**.
+
+1. Press **Add a payer** and choose the person or company.
+2. Say how much: an amount of each bill, a percent of the price, or the rest. Then the first day and, if there is one, the last.
+3. Read what each one pays on the next bills, and press **Add**.
+
+A part counts for each bill that begins between its days. One that begins in the middle of a month starts with the next bill, and the box shows it. What was billed stays as it is. **Change** and **End** beside a payer work the same way, and every change stands at the end of the page with the name of who made it.
+
+A company that pays a percent does so by an agreement: choose **More**, **A company pays a part**.
 
 ## Take a change back
 

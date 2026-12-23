@@ -1,18 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test as plain } from "@playwright/test";
-import { link } from "./sign-in";
-
-/** Each worker signs in once and keeps the session for its tests. */
-const test = plain.extend<object, { session: Awaited<ReturnType<import("@playwright/test").BrowserContext["storageState"]>> }>({
-  session: [async ({ browser }, use) => {
-    const page = await browser.newPage();
-    await page.goto(link());
-    await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
-    await use(await page.context().storageState());
-    await page.close();
-  }, { scope: "worker" }],
-  storageState: ({ session }, use) => use(session),
-});
+import { expect, type Page } from "@playwright/test";
+import { test } from "./sign-in";
 
 type Row = { id: string; first_name: string; last_name: string };
 const read = async <T>(page: Page, path: string) => (await page.request.get(path)).json() as Promise<T>;
@@ -47,6 +35,21 @@ async function sell(page: Page, person: Row) {
   await page.getByRole("button", { name: "Start the membership" }).click();
   await expect(page.getByRole("heading", { level: 1, name: person.last_name })).toBeVisible();
   await expect(page.getByRole("button", { name: "Freeze", exact: true })).toBeVisible();
+}
+
+// One of these is on another day than the club at any hour.
+for (const timezoneId of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+  test.describe(() => {
+    test.use({ timezoneId });
+    test(`a membership begins on the club's own day when the desk's clock is in ${timezoneId}`, async ({ page }) => {
+      const person = await someone(page, "Tide");
+      const club = (await read<{ name: string; time_zone: string }[]>(page, "/v1/clubs")).find((c) => c.name === "Tidewater Harbour")!;
+      const sold = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/v1/memberships");
+      await sell(page, person);
+      const day = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: club.time_zone }).format(new Date());
+      expect(((await sold).postDataJSON() as { starts_on: string }).starts_on).toBe(day);
+    });
+  });
 }
 
 test("a membership is sold, frozen, seen ahead and the freeze is undone", async ({ page }) => {
@@ -141,9 +144,9 @@ test("what is out of sight below the buttons is named there", async ({ page }) =
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(await active(page));
   await opened.freezing!(page);
-  const box = page.getByRole("dialog"), more = box.getByRole("button", { name: /^More below: next payment, billed too much/ });
+  const box = page.getByRole("dialog"), more = box.getByRole("button", { name: /^More below: .*lost/ });
   await more.click();
-  await expect(box.getByText("It does not come off the next payment")).toBeInViewport({ ratio: 1 });
+  await expect(box.getByText("Nobody on it can come in while it is frozen.")).toBeInViewport({ ratio: 1 });
   await expect(more).toBeHidden();
   await expect(box.locator("footer .main")).toBeInViewport({ ratio: 1 });
 });

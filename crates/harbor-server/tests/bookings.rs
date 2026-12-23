@@ -38,9 +38,14 @@ fn counted(answers: &[(u16, Value)], status: u16) -> usize {
     answers.iter().filter(|a| a.0 == status).count()
 }
 
-/// Nobody is left without a clear answer: a place, a reason why not, or that Harbor is busy and nothing was done.
+/// Nobody is left without a clear answer: a place, a reason why not, or that Harbor is busy.
 /// Answers how many were told that it is busy, which depends on the machine.
 fn busy(answers: &[(u16, Value)]) -> usize {
+    let mut told = std::collections::BTreeMap::new();
+    for (status, body) in answers {
+        *told.entry((*status, body["type"].as_str().unwrap_or("a place").to_string())).or_insert(0) += 1;
+    }
+    println!("they were told: {told:?}");
     let odd: Vec<_> = answers.iter().filter(|a| ![201, 409].contains(&a.0) && (a.0, &a.1["type"]) != (503, &json!("busy"))).collect();
     assert!(odd.is_empty(), "{} were told something else, such as {:?}", odd.len(), &odd[..odd.len().min(3)]);
     counted(answers, 503)

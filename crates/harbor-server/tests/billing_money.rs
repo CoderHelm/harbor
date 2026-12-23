@@ -6,7 +6,7 @@ mod common;
 
 use axum::http::StatusCode;
 use billing_help::{dispute, month, paid, send, world};
-use common::{actor, app, folder, with_key};
+use common::{actor, app, folder, with_key, with_person};
 use harbor::billing::provider::{About, Outcome, Payout, PayoutLine, RefundOutcome};
 use harbor::billing::{debts, payments, runs, stops};
 use harbor::imports::run_folder;
@@ -84,7 +84,7 @@ async fn a_large_refund_needs_somebody_who_may(pool: PgPool) {
     invoice(&w, 0, 30_000).await;
     let payment = id(&charge(&w, 0, 30_000).await);
     let path = format!("/v1/payments/{payment}/refunds");
-    let desk = with_key(&w.app, &["billing.read", "billing.write"]).await;
+    let desk = with_person(&w.app, &["billing.read", "billing.write"]).await;
     let ask = |amount: i64| json!({ "amount_minor": amount, "reason": "Closed pool" });
     assert_eq!(send(&desk, "POST", &path, ask(10_001), None).await.status, StatusCode::FORBIDDEN);
     assert!(send(&desk, "POST", &path, ask(6_000), None).await.status.is_success());
@@ -150,7 +150,7 @@ async fn a_notice_that_is_not_from_the_provider_changes_nothing(pool: PgPool) {
     charge(&w, 0, 5_000).await;
     let (payment, ..) = w.last(0).await;
     let good = serde_json::to_vec(&harbor::billing::provider::Notice { id: "x".into(), kind: "test".into(), about: paid(payment, 5_000) }).unwrap();
-    let signature = harbor::billing::provider::sign_demo_notice(&good);
+    let signature = w.sign(&good).await;
     let mut dice = 7_u64;
     let mut roll = |n: usize| {
         dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
@@ -172,12 +172,52 @@ async fn a_notice_that_is_not_from_the_provider_changes_nothing(pool: PgPool) {
     assert_eq!(w.raw_notice(good.clone(), "").await, StatusCode::BAD_REQUEST);
     // Signed, and about nothing Harbor knows or can use.
     for (n, body) in ["{}", "[]", "null", "{\"id\":5}", "{\"id\":\"y\",\"kind\":\"k\",\"about\":{\"charge\":{}}}"].iter().enumerate() {
-        let status = w.raw_notice(body.as_bytes().to_vec(), &harbor::billing::provider::sign_demo_notice(body.as_bytes())).await;
+        let status = w.raw_notice(body.as_bytes().to_vec(), &w.sign(body.as_bytes()).await).await;
         assert!(status == StatusCode::OK || status == StatusCode::BAD_REQUEST, "{n}: {status}");
     }
     assert_eq!(w.notice(paid(Uuid::now_v7(), 5_000), "stranger").await, StatusCode::OK);
     assert_eq!((w.last(0).await.1.as_str(), w.owes(0).await), ("unknown", 5_000));
     assert_eq!(w.raw_notice(good, &signature).await, StatusCode::OK);
+    assert_eq!((w.last(0).await.1.as_str(), w.owes(0).await), ("paid", 0));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_pretend_notice_needs_the_key_of_its_own_account(pool: PgPool) {
+    use harbor::billing::provider::{Notice, sign_demo_notice};
+    let w = world(app(pool), &["silent"]).await;
+    let settings = format!("/v1/clubs/{}/billing", w.club);
+    let first = w.get(&settings).await["providers"][0]["id"].clone();
+    let part = |id: Value, kind: &str| json!({ "provider": { "id": id, "provider": "demo", "name": kind, "kinds": [kind], "key_name": "", "settings": {}, "on": true } });
+    w.set(part(first, "card")).await;
+    w.set(part(Value::Null, "bank")).await;
+    let accounts: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, pretend_key FROM billing.provider_account ORDER BY id").fetch_all(&w.pool).await.unwrap();
+    let [(cards, theirs), (bank, other)] = accounts.try_into().unwrap();
+    assert_ne!(theirs, other);
+    let shown = w.get(&settings).await.to_string();
+    assert!(!shown.contains(&theirs) && !shown.contains(&other) && !shown.contains("pretend_key"));
+
+    invoice(&w, 0, 5_000).await;
+    charge(&w, 0, 5_000).await;
+    let (payment, ..) = w.last(0).await;
+    let body = |id: &str| serde_json::to_vec(&Notice { id: id.into(), kind: "test".into(), about: paid(payment, 5_000) }).unwrap();
+    // Keys that anybody could guess, none at all, and the one of the account next to it.
+    for key in ["demo", "", other.as_str()] {
+        assert_eq!(w.notice_to(cards, body("x"), &sign_demo_notice(key, &body("x"))).await, StatusCode::BAD_REQUEST);
+    }
+    // One that is signed as it should be, about a payment that went through the other account.
+    let provider_ref = format!("demo_{}", payment.simple());
+    let unnamed = About::Charge {
+        reference: None,
+        provider_ref: provider_ref.clone(),
+        outcome: Outcome::Paid { provider_ref, amount_minor: 5_000, currency: "USD".into() },
+    };
+    for (id, about) in [("a", paid(payment, 5_000)), ("b", unnamed), ("c", dispute(payment, 5_000, "lost"))] {
+        let body = serde_json::to_vec(&Notice { id: id.into(), kind: "test".into(), about }).unwrap();
+        assert_eq!(w.notice_to(bank, body.clone(), &sign_demo_notice(&other, &body)).await, StatusCode::OK);
+        assert_eq!((w.last(0).await.1.as_str(), w.owes(0).await), ("unknown", 5_000), "{id}");
+    }
+    assert_eq!(w.notice_to(cards, body("x"), &sign_demo_notice(&theirs, &body("x"))).await, StatusCode::OK);
     assert_eq!((w.last(0).await.1.as_str(), w.owes(0).await), ("paid", 0));
     w.sound().await;
 }
@@ -248,7 +288,7 @@ async fn money_paid_ahead_is_credit_and_pays_the_next_bill(pool: PgPool) {
 
     // Goodwill is limited like a refund, and pays what is owed first.
     invoice(&w, 0, 1_500).await;
-    let desk = with_key(&w.app, &["billing.read", "billing.write"]).await;
+    let desk = with_person(&w.app, &["billing.read", "billing.write"]).await;
     let path = format!("/v1/billing/accounts/{}/credit", w.accounts[0]);
     assert_eq!(send(&desk, "POST", &path, json!({ "amount_minor": 10_001, "reason": "Sorry" }), None).await.status, StatusCode::FORBIDDEN);
     let r = send(&desk, "POST", &path, json!({ "amount_minor": 2_000, "reason": "Broken shower" }), None).await;
@@ -387,9 +427,9 @@ async fn nobody_approves_the_write_off_they_asked_for(pool: PgPool) {
     let asked = w.done("POST", &format!("/v1/billing/debts/{}/write-off", id(&debt)), json!({ "reason": "Moved abroad" })).await;
     let path = format!("/v1/billing/write-offs/{}", asked["debt"]["write_off"]["id"].as_str().unwrap());
     assert_eq!(w.ask("POST", &path, json!({ "approve": true })).await.status, StatusCode::FORBIDDEN);
-    let desk = with_key(&w.app, &["billing.read", "billing.write"]).await;
+    let desk = with_person(&w.app, &["billing.read", "billing.write"]).await;
     assert_eq!(send(&desk, "POST", &path, json!({ "approve": true }), None).await.status, StatusCode::FORBIDDEN);
-    let other = with_key(&w.app, &["billing.read", "billing.refund"]).await;
+    let other = with_person(&w.app, &["billing.read", "billing.refund"]).await;
     let r = send(&other, "POST", &path, json!({ "approve": true }), None).await;
     assert_eq!((r.status, r.body["debt"].is_null()), (StatusCode::OK, true), "{}", r.body);
     assert_eq!(w.owes(0).await, 0);

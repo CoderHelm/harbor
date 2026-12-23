@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::front::{Front, followed_with};
+use common::front::{Front, followed_with, nobody_knows_yet};
 use common::{A_NEW_KEY, Client, Reply, actor, folder, with_key};
 use harbor::connected::command::due;
 use harbor::imports::run_folder;
@@ -184,4 +184,24 @@ async fn a_membership_is_sold_there_at_the_price_that_was_shown(pool: PgPool) {
     let no = c.staff.send("POST", "/v1/memberships", Some(cheaper)).await;
     assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("not_possible_there")), "{}", no.body);
     assert_eq!(c.f.system().await.other.memberships.len(), 2);
+}
+
+/// Harbor itself fails after it was sent. Nobody hears that nothing was done.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_was_sent_about_people_and_memberships_is_never_told_as_nothing_done(pool: PgPool) {
+    let c = club(pool).await;
+    c.f.fail_after_sending().await;
+    let cleo = json!({ "first_name": "Cleo", "last_name": "Hart", "home_club_id": c.f.club });
+    nobody_knows_yet("a new person", &c.staff.send("POST", "/v1/people", Some(cleo)).await);
+    nobody_knows_yet("a new name", &c.rename(json!({ "last_name": "Reed" })).await);
+    let last = common::day() + chrono::Duration::days(60);
+    nobody_knows_yet("a cancelled membership", &c.change(json!({ "kind": "cancel", "last_day": last })).await);
+}
+
+/// The same for somebody new, who has nothing open about money.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_membership_whose_sale_was_sent_is_never_told_as_not_sold(pool: PgPool) {
+    let c = club(pool).await;
+    c.f.fail_after_sending().await;
+    nobody_knows_yet("a sale", &c.staff.send("POST", "/v1/memberships", Some(c.sale(c.f.ada))).await);
 }

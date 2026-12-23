@@ -979,10 +979,47 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Let somebody else pay a part of a membership. The rest stays with its own payer.
+         * Let somebody else pay a part of a membership. Its own payer pays what is left. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["splitBill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/splits/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** See what a new part, a change or an end would do to the next bills. Nothing is written. */
+        post: operations["previewSplit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/splits/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change what somebody pays, from a day on that is not billed yet. The days before keep what they had. Only a person can.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["changeSplit"];
         delete?: never;
         options?: never;
         head?: never;
@@ -999,7 +1036,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * End a shared bill. From the next bill after that day its own payer pays all of it.
+         * End a shared bill. From the next bill after that day its own payer pays all of it. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["endSplit"];
@@ -1019,7 +1056,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Approve or refuse a write off that somebody else asked for.
+         * Approve or refuse a write off that somebody else asked for. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["decideWriteOff"];
@@ -1233,7 +1270,7 @@ export interface paths {
         get: operations["readBillingSettings"];
         put?: never;
         /**
-         * Add or replace one part of a club's billing settings.
+         * Add or replace one part of a club's billing settings. Only a person can change the payment provider.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["setBillingPart"];
@@ -1344,7 +1381,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Write down what a company agreed to pay, and for whom. */
+        /** Write down what a company agreed to pay, and for whom. Takes a person who just signed in. */
         post: operations["addAgreement"];
         delete?: never;
         options?: never;
@@ -1405,7 +1442,7 @@ export interface paths {
         /**
          * Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:
          *     for another one, end this and add a new one. Memberships under it lose the company's part on the
-         *     day after a new, sooner last day.
+         *     day after a new, sooner last day. A later last day, or more memberships of family, takes a person who just signed in.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         patch: operations["changeAgreement"];
@@ -3078,7 +3115,10 @@ export interface paths {
         /** The member's memberships, and those that cover their children. */
         get: operations["listMyMemberships"];
         put?: never;
-        /** Join. When there is something to pay, send the member to `pay_url`. */
+        /**
+         * Join. When there is something to pay, send the member to `pay_url`.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["joinPlan"];
         delete?: never;
         options?: never;
@@ -3112,7 +3152,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Freeze or cancel, where the plan allows it. */
+        /**
+         * Freeze or cancel, where the plan allows it.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["changeMyMembership"];
         delete?: never;
         options?: never;
@@ -3163,7 +3206,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A page of the payment provider's own, to pay or to store a card. Send the member there. Card details never reach the app or Harbor. */
+        /**
+         * A page of the payment provider's own, to pay or to store a card. Send the member there. Card details never reach the app or Harbor.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["makeMyPaymentPage"];
         delete?: never;
         options?: never;
@@ -3319,7 +3365,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version.
+         * Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can change who pays.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["undoMembershipChange"];
@@ -3356,7 +3402,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sell a membership.
+         * Sell a membership. A key can name somebody else as the payer only when they pay for a membership of the holder already.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["joinMembership"];
@@ -3410,7 +3456,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make or schedule a change. Needs `If-Match` with the version its preview gave.
+         * Make or schedule a change. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["changeMembership"];
@@ -3431,6 +3477,23 @@ export interface paths {
         put?: never;
         /** See exactly what a change would do. Nothing is saved. */
         post: operations["previewMembershipChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memberships/{id}/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everybody who pays for a membership, what each pays on the next bills, and who changed it. */
+        get: operations["readShares"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7027,6 +7090,18 @@ export interface components {
             family_allowed: number;
             who_qualifies: string;
         };
+        AgreementPart: {
+            /**
+             * Format: int32
+             * @description In hundredths of a percent, so 5000 is half.
+             */
+            basis_points: number;
+            company: string;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: date */
+            starts_on: string;
+        };
         AllHours: {
             hours: components["schemas"]["Hours"][];
         };
@@ -7350,6 +7425,25 @@ export interface components {
              */
             person_id?: string | null;
         };
+        BillPayer: {
+            /** Format: uuid */
+            account_id: string;
+            lines: components["schemas"]["BillPayerLine"][];
+            payer?: string | null;
+            /** Format: int64 */
+            tax_minor: number;
+            /** Format: int64 */
+            total_minor: number;
+        };
+        BillPayerLine: {
+            description: string;
+            detail?: string | null;
+            /**
+             * Format: int64
+             * @description Before tax.
+             */
+            net_minor: number;
+        };
         /** @description Days of a membership Harbor billed to one payer. With several payers there is a row for each. */
         BilledHere: {
             /**
@@ -7360,6 +7454,11 @@ export interface components {
             currency: string;
             /** Format: date */
             from: string;
+            /** @description Whose membership it is, which may be somebody else than the payer: everybody it covered on these days. */
+            members: components["schemas"]["PaidFor"][];
+            /** @description The number of the membership in the current system. Nothing for one that was sold in Harbor. */
+            membership_old_id?: string | null;
+            /** @description The number of the payer in the current system. */
             old_id?: string | null;
             payer: string;
             plan: string;
@@ -8638,9 +8737,10 @@ export interface components {
         EndSplit: {
             /**
              * Format: date
-             * @description The last day they pay it.
+             * @description The last day they pay it. Without one the part is taken away as if it had never been, which
+             *     works until Harbor has billed days of it.
              */
-            ends_on: string;
+            ends_on?: string | null;
         };
         /** @description A membership that is frozen now, with nothing that says until when. */
         EndlessFreeze: {
@@ -9946,7 +10046,11 @@ export interface components {
         LeftOver: {
             /** Format: uuid */
             account_id: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description For `not_paid`, `unknown` and `paid_too_much` what the bill comes to. When several here are on one bill it is with the
+             *     first of them, and zero with the others, so the amounts can be added up.
+             */
             amount_minor: number;
             /**
              * Format: uuid
@@ -10380,6 +10484,56 @@ export interface components {
             waived: boolean;
             /** @description Why it will not happen, for one that is set aside. */
             why_not?: string | null;
+        };
+        /** @description Everybody who pays for one membership, and what each pays on the next bills. */
+        MembershipShares: {
+            /**
+             * Format: uuid
+             * @description The membership's own payer, who pays what the others leave.
+             */
+            account_id: string;
+            /** @description What companies pay by an agreement. Those days cannot be shared in another way. */
+            agreements: components["schemas"]["AgreementPart"][];
+            /**
+             * Format: date
+             * @description The last day Harbor has billed. Nothing up to it can be shared differently any more.
+             */
+            billed_until?: string | null;
+            /** @description The next bill, and each one after it that is shared differently or has another price. */
+            bills: components["schemas"]["NextBill"][];
+            /** @description `monthly`, `yearly` or `once`. */
+            cadence: string;
+            /** @description Who changed what, the latest first. Empty in a preview. */
+            changes: components["schemas"]["ShareChange"][];
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            currency: string;
+            /** Format: date */
+            ends_on?: string | null;
+            member?: string | null;
+            /** Format: uuid */
+            membership_id: string;
+            /**
+             * Format: date
+             * @description The first day that nobody has billed yet.
+             */
+            opens_on: string;
+            parts: components["schemas"]["SharePart"][];
+            payer?: string | null;
+            /** Format: uuid */
+            payer_id?: string | null;
+            /**
+             * Format: uuid
+             * @description Who holds it.
+             */
+            person_id?: string | null;
+            plan: string;
+            /**
+             * Format: int64
+             * @description The price of a whole period on `opens_on`.
+             */
+            price_minor: number;
         };
         MembershipTerms: {
             /** Format: int64 */
@@ -11672,11 +11826,14 @@ export interface components {
             person_id?: string | null;
             /**
              * Format: int32
-             * @description A share in millionths, for a person, or a fixed amount for each bill. A company that pays a
-             *     share does so by an agreement.
+             * @description A share in millionths, for a person, or a fixed amount for each bill. 1000000 is whatever the
+             *     others leave. A company that pays a share does so by an agreement.
              */
             share_ppm?: number | null;
-            /** Format: date */
+            /**
+             * Format: date
+             * @description The part counts for every bill that begins on this day or later.
+             */
             starts_on: string;
         };
         NewStaff: {
@@ -11742,6 +11899,14 @@ export interface components {
             club?: string | null;
             /** @description They get no more news. */
             stopped: boolean;
+        };
+        /** @description One bill ahead, for this membership only. */
+        NextBill: {
+            /** Format: date */
+            on: string;
+            payers: components["schemas"]["BillPayer"][];
+            /** Format: int64 */
+            total_minor: number;
         };
         NextDelivery: {
             /**
@@ -12062,6 +12227,12 @@ export interface components {
             /** Format: uuid */
             invoice_id: string;
             number: string;
+        };
+        /** @description Somebody a membership covers. */
+        PaidFor: {
+            name: string;
+            /** @description Their number in the current system. Nothing for somebody who joined in Harbor. */
+            old_id?: string | null;
         };
         Pair: {
             /** @description Worth a second look, such as two different birth dates. */
@@ -13454,7 +13625,7 @@ export interface components {
             who: string;
         };
         RunAction: {
-            /** @description `approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`. */
+            /** @description `approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`. Only a person can approve, start or resume. */
             action: string;
             /**
              * Format: int64
@@ -13802,6 +13973,11 @@ export interface components {
         ScheduleSetup: {
             activities: components["schemas"]["Activity"][];
             activity_kinds: components["schemas"]["ActivityKind"][];
+            /**
+             * Format: uuid
+             * @description The club with the most classes today. A schedule opens there for someone who has not chosen a club.
+             */
+            busiest_club_id?: string | null;
             entitlements: components["schemas"]["ScheduleKind"][];
             groups: components["schemas"]["Group"][];
             hold_kinds: components["schemas"]["ScheduleKind"][];
@@ -14152,6 +14328,49 @@ export interface components {
             /** Format: uuid */
             source_id?: string | null;
         };
+        ShareChange: {
+            /** Format: int64 */
+            amount_minor?: number | null;
+            /** Format: date-time */
+            at: string;
+            by?: string | null;
+            /** Format: date */
+            ends_on?: string | null;
+            note?: string | null;
+            payer?: string | null;
+            /** Format: int32 */
+            share_ppm?: number | null;
+            /** Format: date */
+            starts_on?: string | null;
+            /** @description `added`, `changed`, `ended` or `removed`. */
+            what: string;
+        };
+        /** @description A part that somebody pays. */
+        SharePart: {
+            /** Format: uuid */
+            account_id: string;
+            /** Format: int64 */
+            amount_minor?: number | null;
+            /** Format: uuid */
+            company_id?: string | null;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: uuid */
+            id: string;
+            note?: string | null;
+            payer?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            /**
+             * Format: int32
+             * @description In millionths. 1000000 is whatever the others leave.
+             */
+            share_ppm?: number | null;
+            /** Format: date */
+            starts_on: string;
+            /** Format: int32 */
+            version: number;
+        };
         /** @description What one of several payers pays of one membership. */
         SharedBill: {
             /**
@@ -14460,6 +14679,21 @@ export interface components {
             /** @description Every seat, bike or mat. Left as they are when this is left out. */
             spots?: components["schemas"]["SpotPlace"][] | null;
         };
+        /** @description What somebody pays from a day on. Every field is replaced. */
+        SplitChange: {
+            /** Format: int64 */
+            amount_minor?: number | null;
+            /** Format: date */
+            ends_on?: string | null;
+            /**
+             * Format: date
+             * @description The first day of the new part. The days before it stay as they were.
+             */
+            from: string;
+            note?: string | null;
+            /** Format: int32 */
+            share_ppm?: number | null;
+        };
         /** @description A part of a membership that one account pays for another, or has paid for it. */
         SplitRow: {
             /** Format: uuid */
@@ -14484,6 +14718,14 @@ export interface components {
             share_ppm?: number | null;
             /** Format: date */
             starts_on: string;
+        };
+        /** @description One thing to look at before it is done: a new part, or the change or end of the one named in `split_id`. */
+        SplitWish: {
+            add?: components["schemas"]["NewSplit"] | null;
+            change?: components["schemas"]["SplitChange"] | null;
+            end?: components["schemas"]["EndSplit"] | null;
+            /** Format: uuid */
+            split_id?: string | null;
         };
         Spot: {
             /** Format: int32 */
@@ -18949,6 +19191,158 @@ export interface operations {
             };
             /** @description It does not fit with how things are now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewSplit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitWish"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipShares"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeSplit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The version of the part you read */
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitChange"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingAccount"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -27746,6 +28140,55 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readShares: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipShares"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

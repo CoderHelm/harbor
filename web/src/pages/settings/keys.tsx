@@ -6,7 +6,7 @@ import { moment } from "../../format";
 import { useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Section, TextButton, toast } from "../../ui";
 import { ClubPicker, Copy, RightsPicker, useClubs, when } from "./parts";
-import { clubNames, right, sensitive } from "./rights";
+import { clubNames, rightOfKey, sensitive } from "./rights";
 
 type Key = Schemas["ApiKey"];
 /** Only a person decides who comes in, so a key is not offered these. */
@@ -28,7 +28,7 @@ export function Keys() {
     <List
       label={label} rows={rows} id={(k) => k.id} name={(k) => k.name} sub={(k) => <><span className="code">{k.key_prefix}…</span> made by {String((k.made_by as { name?: string } | null)?.name ?? "the command line")}</>}
       columns={[
-        { name: "Can do", cell: (k) => k.permissions.map((p) => <span key={p} className="own-line">{right(p)}{sensitive.includes(p) && <small>Sensitive</small>}</span>) },
+        { name: "Can do", cell: (k) => k.permissions.map((p) => <span key={p} className="own-line">{rightOfKey(p)}{sensitive.includes(p) && <small>Sensitive</small>}</span>) },
         { name: "Clubs", cell: (k) => clubNames(k.clubs, clubs.data ?? []) },
         { name: "Last used", cell: (k) => <span title={k.last_used_at ? moment(k.last_used_at) : undefined}>{when(k.last_used_at)}</span> },
         { name: "Ends", phone: off, cell: (k) => (k.revoked_at ? `Turned off ${when(k.revoked_at)}` : when(k.expires_at)) },
@@ -90,7 +90,10 @@ export function NewKey() {
         <Field label="What it is for" hint="Such as the name of the program." value={form.name} error={wrong("name")} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <Choose label="Works for" value={form.days} error={wrong("expires_at")} onChange={(e) => setForm({ ...form, days: e.target.value })}><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option><option value="">Until you turn it off</option></Choose>
         <ClubPicker clubs={clubs.data} at={form.clubs} error={wrong("clubs")} onChange={(at) => setForm({ ...form, clubs: at })} />
-        <Section title="Can do"><RightsPicker forKey every={every} chosen={form.permissions} session={session.data} onChange={(permissions) => setForm({ ...form, permissions })} /></Section>
+        <Section title="Can do">
+          {(every.includes("billing.write") || every.includes("memberships.write") || every.includes("people.write")) && <p>Whatever you choose, a person who just signed in has to approve, start or go on with a billing run, approve a write-off, change the payment provider or who pays or shares a bill, write down what a company agreed to pay, and give back more than the limit of the club.</p>}
+          <RightsPicker forKey every={every} chosen={form.permissions} session={session.data} onChange={(permissions) => setForm({ ...form, permissions })} />
+        </Section>
         {make.error && !wrong("name") && !wrong("clubs") && !wrong("expires_at") && <Failed error={make.error} />}
         <div className="actions end"><LinkButton to="/settings/keys">Cancel</LinkButton><Button type="submit" kind="main" busy={make.isPending}>Add key</Button></div>
       </form>

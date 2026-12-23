@@ -22,7 +22,7 @@ The host name has to be in a public Route 53 zone of the same account. You need 
 node infra/deploy-demo.mjs --host demo.example.com --email you@example.com
 ```
 
-That takes the newest release. To deploy something that is not released, build it first and give the folder. Each deploy needs a higher version than the one before:
+That takes the newest release. To deploy something that is not released, build it first and give the folder. Each deploy needs another version than the one that runs:
 
 ```sh
 npm --prefix web ci && npm --prefix web run build
@@ -31,6 +31,8 @@ node infra/deploy-demo.mjs --host demo.example.com --email you@example.com --dis
 ```
 
 The stack is `harbor-demo` in `us-east-1`. It makes its certificate and its records itself. If you already have a certificate for the name in `us-east-1`, add `--certificate` and its ARN. A deploy ends every copy that is open.
+
+GitHub can do this by itself every night: [Deploying from GitHub](running/from-github.md).
 
 The same can be done in the CloudFormation console with `Demo` set to `on`, and `Hostname` and `HostedZone` filled in.
 
@@ -41,12 +43,28 @@ They come in as the invented general manager, and can become a club manager, som
 - Change who comes in. Users, roles, sign-in, API keys, websites and apps, and updates can be looked at. Harbor refuses every change to them, and so does the database of the copy.
 - Sign in as anyone who is not invented.
 - Use a copy from another website or app. The publishable key a visitor sees there opens nothing, no member can sign in, and no code is sent.
-- Send anything out. No event, email, text message or webhook leaves a copy, and Harbor says so where a visitor tries. A link to sign opens only in the browser that has the copy.
+- Send anything out. No event, email, text message, webhook or call leaves a copy, and Harbor says so where a visitor tries. A link to sign opens only in the browser that has the copy.
 - Change how messages are sent or how long papers are kept, or delete a person's papers.
 - Add photos of members or files of their own. A paper signed in a copy is kept with it and deleted with it.
-- Use much. Up to 40 copies are open at once and 4 from one address. One import takes 10 files and 5 MB, and a copy takes 10 imports and 10 exports.
+- Move real money. The next section says what billing does.
+- Use much. Up to 40 copies are open at once and 4 from one address. One import takes 10 files and 5 MB, and a copy takes 10 imports, 10 exports and 10 files to compare a billing run with.
 
 An address is kept only as a hash, until its copy ends. The firewall limits how often one address may call. Visitors are told on every page that it is a demo, and at the upload box never to send real members.
+
+## What billing does in a demo
+
+All of it can be tried, with the pretend provider. No real card is ever asked for.
+
+| Part | In a demo |
+| --- | --- |
+| Payment provider | Only the pretend one. Others are not in the list, choosing one is refused, and the database of the copy refuses it as well |
+| Charges and refunds | The pretend provider answers inside the program and keeps its books in the copy's own files. A question for any other provider is refused before it is sent |
+| Storing a card | A page asks how the card should behave, and never for a number |
+| Provider keys | There are none. A demo on AWS has neither the secret for them nor the function that calls providers |
+| Notices from providers | Only a visitor's own browser reaches their copy, so a provider's notice is turned away |
+| Billing runs | A visitor can look at, start, pause and finish one. The worker does it inside the copy |
+| Debts, installments and payouts | The nightly work does not run, because a copy lasts three hours. The invented clubs come with some of each |
+| Invoices, statements and the journal | Shown and downloaded. Harbor sends none of them by itself, in a demo or anywhere else |
 
 ## What it costs
 

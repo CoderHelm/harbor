@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::Asks::May;
 use super::Where::{Every, Its, Named};
-use super::{NOBODY, Route, none};
+use super::{NOBODY, Route, none, person};
 
 pub fn routes() -> Vec<Route> {
     let club = || json!(format!("club_id={NOBODY}"));
@@ -18,7 +18,7 @@ pub fn routes() -> Vec<Route> {
         ("listBillingRuns", May("billing.read", Its), none()),
         ("previewBillingRun", May("billing.write", Named), json!({ "club_id": NOBODY, "month": "2030-01-01" })),
         ("readBillingRun", May("billing.read", Its), none()),
-        ("changeBillingRun", May("billing.write", Its), json!({ "action": "start" })),
+        ("changeBillingRun", person(May("billing.write", Its)), json!({ "action": "start" })),
         ("checkBillingRun", May("billing.read", Its), none()),
         ("listBillingRunItems", May("billing.read", Its), none()),
         ("compareBillingRun", May("billing.write", Its), json!({ "file_name": "x", "csv": "x", "with_tax": true })),
@@ -30,8 +30,11 @@ pub fn routes() -> Vec<Route> {
         ("listPayingCompanies", May("billing.read", Its), none()),
         // A company is the same at every club.
         ("changeCompanyBilling", May("billing.write", Every), none()),
-        ("splitBill", May("billing.write", Its), split),
-        ("endSplit", May("billing.write", Its), json!({ "ends_on": day })),
+        ("readShares", May("billing.read", Its), none()),
+        ("splitBill", person(May("billing.write", Its)), split.clone()),
+        ("previewSplit", May("billing.write", Its), json!({ "add": split })),
+        ("changeSplit", person(May("billing.write", Its)), json!({ "from": day, "amount_minor": 1 })),
+        ("endSplit", person(May("billing.write", Its)), json!({ "ends_on": day })),
         ("storePaymentMethod", May("billing.write", Its), json!({ "kind": "card" })),
         ("changePaymentMethod", May("billing.write", Its), json!({ "action": "use" })),
         ("readSetup", May("billing.read", Its), none()),
@@ -44,7 +47,7 @@ pub fn routes() -> Vec<Route> {
         ("promiseToPay", May("billing.write", Its), none()),
         ("chargeDebt", May("billing.write", Its), none()),
         ("askToWriteOff", May("billing.write", Its), x.clone()),
-        ("decideWriteOff", May("billing.refund", Its), json!({ "approve": true })),
+        ("decideWriteOff", person(May("billing.refund", Its)), json!({ "approve": true })),
         ("findInvoices", May("billing.read", Its), none()),
         ("createInvoice", May("billing.write", Its), json!({ "account_id": NOBODY, "lines": [{ "description": "x", "amount_minor": 1 }] })),
         ("readInvoice", May("billing.read", Its), none()),
@@ -65,7 +68,8 @@ pub fn routes() -> Vec<Route> {
         ("waiveBookingFee", May("bookings.write", Its), x),
         // The club is named in the path.
         ("readBillingSettings", May("billing.read", Named), none()),
-        ("changeBillingSettings", May("settings.manage", Named), none()),
-        ("setBillingPart", May("settings.manage", Named), json!({ "tax_category": { "code": "x", "name": "x" } })),
+        ("changeBillingSettings", person(May("settings.manage", Named)), none()),
+        // Its other parts are open to a key as well.
+        ("setBillingPart", person(May("settings.manage", Named)), json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } })),
     ]
 }

@@ -1872,7 +1872,12 @@ pub(crate) async fn check_folder(app: &App, folder: &Folder) -> Result<(Checked,
 pub async fn preview_folder(app: &App, folder: &Folder, overwrite: bool) -> Result<(Checked, Vec<Counts>)> {
     let (checked, _) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
-    let around = Around { stands: Stands::read(&mut db, &checked, None, None).await?, open: Open::read(&mut db, &checked.source).await?, whole: true, taken: Utc::now() };
+    let around = Around {
+        stands: Stands::read(&mut db, &checked, None, None).await?,
+        open: Open::read(&mut db, &checked.source).await?,
+        whole: true,
+        taken: Utc::now(),
+    };
     let counts = Box::pin(preview(&mut db, &checked, overwrite, &around)).await?;
     Ok((checked, counts))
 }
@@ -2253,7 +2258,7 @@ pub async fn nobody_shares(
     Json(body): Json<SayNobodyShares>,
 ) -> Result<Answer> {
     caller.need("imports.run")?;
-    crate::moves::decides(&caller)?;
+    caller.proved_person()?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/imports/{id}/nobody-shares"));
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 200 {

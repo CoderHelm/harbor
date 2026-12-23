@@ -234,6 +234,13 @@ pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<Ne
     Ok(Json(ready.quote))
 }
 
+async fn pays_for(db: &mut PgConnection, payer: Uuid, holder: Uuid) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN memberships.membership_person mp ON mp.membership_id = m.id
+               WHERE a.person_id = $1 AND mp.person_id = $2 AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= current_date)
+                 AND (mp.ends_on IS NULL OR mp.ends_on >= current_date))";
+    Ok(sqlx::query_scalar(sql).bind(payer).bind(holder).fetch_one(db).await?)
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct Joined {
     pub id: Uuid,
@@ -242,7 +249,7 @@ pub struct Joined {
     pub starts_on: NaiveDate,
 }
 
-/// Sell a membership.
+/// Sell a membership. A key can name somebody else as the payer only when they pay for a membership of the holder already.
 #[utoipa::path(post, path = "/v1/memberships", operation_id = "joinMembership", tag = "Memberships", request_body = NewMembership,
     responses((status = 201, body = Joined), (status = 202, description = "The club's current system was asked, and its answer is not here yet", body = SentRequest),
         (status = 409, body = Problem), (status = 422, body = Problem)))]
@@ -252,6 +259,9 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let mut change = reply::begin!(&app, &caller, &headers, &body, "POST /v1/memberships");
     let tx = &mut change.tx;
     let ready = prepare(tx, &caller, &body).await?;
+    if caller.person().is_err() && body.payer_id != body.holder_id && !pays_for(tx, body.payer_id, body.holder_id).await? {
+        return Err(Error::forbidden("They do not pay for this person yet, so a person has to decide it. A key cannot."));
+    }
     if let Some(asked) = pass_on(tx, &caller, &body, &ready.quote).await? {
         return reply::finish(&app, change, &[asked]).await;
     }

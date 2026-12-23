@@ -2,10 +2,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use axum::Router;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderValue, header};
 use axum::routing::get;
-use axum::{Extension, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -246,7 +246,7 @@ impl App {
                 if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
                     self.queue(Job::Memberships).await?;
                 }
-                billing::daily(self).await;
+                Box::pin(billing::daily(self)).await;
                 self.keep_schedule(deadline).await?;
             }
             Job::Route => routing::route(self).await?,
@@ -257,15 +257,15 @@ impl App {
             Job::Word(id) => routing::take_word(self, id).await?,
             Job::Remind => messages::remind::run(self).await?,
             Job::Sender(id) => routing::check_sender(self, id).await?,
-            Job::Schedule => self.keep_schedule(deadline).await?,
-            Job::Preview(id) => billing::runs::preview(self, id).await?,
+            Job::Preview(id) => Box::pin(billing::runs::preview(self, id)).await?,
             Job::Bill(id) => {
-                if !billing::runs::bill(self, id, deadline).await? {
+                if !Box::pin(billing::runs::bill(self, id, deadline)).await? {
                     self.queue(job).await?;
                 }
             }
-            Job::Heard(id) => billing::payments::heard_file(self, id).await?,
+            Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)).await?,
             Job::Keep => keeping::sweep(self).await?,
+            Job::Schedule => self.keep_schedule(deadline).await?,
         }
         self.publish().await;
         Ok(())
@@ -497,10 +497,13 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::accounts::sell_gift_card))
         .routes(routes!(billing::accounts::companies))
         .routes(routes!(billing::accounts::company_billing))
-        .routes(routes!(billing::accounts::split))
+        .routes(routes!(billing::shares::read))
+        .routes(routes!(billing::shares::split))
+        .routes(routes!(billing::shares::preview))
+        .routes(routes!(billing::shares::change))
+        .routes(routes!(billing::shares::end))
         .routes(routes!(billing::fees::waive))
         .routes(routes!(billing::fees::bill))
-        .routes(routes!(billing::accounts::end_split))
         .routes(routes!(billing::matching::read))
         .routes(routes!(billing::matching::payout))
         .routes(routes!(billing::matching::settle_line))
@@ -660,15 +663,14 @@ pub fn router(app: App) -> Router {
 /// The same, with what answers for classes, prices and bills on a club's own site.
 pub fn router_with(app: App, parts: parts::Shared) -> Router {
     let calls = app.may_call.clone();
-    let routes = routes().layer(axum::middleware::from_fn_with_state(app.clone(), developer::door::stand)).layer(Extension(parts));
-    dress(routes, &calls).layer(Extension(app.clone())).with_state(app)
+    let routes = on(routes(), app.clone());
+    dress(routes.layer(axum::middleware::from_fn_with_state(app, developer::door::stand)).layer(axum::Extension(parts)), &calls)
 }
 
 /// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
 pub(crate) fn routes() -> Router<App> {
     let (routes, spec) = described();
     developer::pages(routes)
-        .route_layer(axum::middleware::from_fn(change::needs_key))
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
         // Called by payment providers, who sign what they send.
@@ -676,6 +678,11 @@ pub(crate) fn routes() -> Router<App> {
         .route("/v1/openapi.json", get(move || async move { ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], axum::Json(spec)) }))
         .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
         .fallback(web::page)
+}
+
+/// The routes on one database, with what stands before each of them.
+pub(crate) fn on(routes: Router<App>, app: App) -> Router {
+    routes.route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key)).with_state(app)
 }
 
 /// What every answer carries, whoever gives it.

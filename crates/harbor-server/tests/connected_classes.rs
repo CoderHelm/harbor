@@ -4,7 +4,7 @@
 mod common;
 
 use chrono::{DateTime, Duration, SubsecRound, Utc};
-use common::front::{Front, followed_with};
+use common::front::{Front, followed_with, nobody_knows_yet};
 use common::{Client, Reply, actor, folder, with_key};
 use harbor::connected::command::due;
 use harbor::imports::run_folder;
@@ -216,4 +216,28 @@ async fn what_harbor_cannot_pass_on_is_said_and_not_left_out(pool: PgPool) {
     let no = c.staff.send("POST", &path, Some(json!({ "waive": "Sick" }))).await;
     assert_eq!(no.body["type"], "not_possible_there", "{}", no.body);
     assert_eq!(c.there().await, ["P1 booked"]);
+}
+
+/// Harbor itself fails after it was sent. Nobody hears that nothing was done.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_booking_or_a_cancel_that_was_sent_is_never_told_as_nothing_done(pool: PgPool) {
+    let c = class(pool).await;
+    let ada = c.book(c.f.ada).await;
+    assert_eq!(ada.status, 201, "{}", ada.body);
+    c.f.fail_after_sending().await;
+    nobody_knows_yet("a cancel", &c.cancel(&ada.body).await);
+    nobody_knows_yet("a booking", &c.book(c.ben).await);
+    assert_eq!(c.here().await, ["Ada booked"], "nothing is shown that nobody knows");
+    let open: Vec<String> =
+        sqlx::query_scalar("SELECT kind || ' ' || state FROM platform.command WHERE decided_at IS NULL ORDER BY 1").fetch_all(&c.f.pool).await.unwrap();
+    assert_eq!(open, ["book sent", "cancel_booking sent"], "both are looked for");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_mark_in_the_roster_that_was_sent_is_never_told_as_nothing_done(pool: PgPool) {
+    let c = class(pool).await;
+    let ada = c.book(c.f.ada).await.body;
+    c.f.fail_after_sending().await;
+    let marks = json!({ "marks": [{ "booking_id": ada["id"], "state": "attended" }] });
+    nobody_knows_yet("a mark", &c.staff.send("POST", &format!("/v1/schedule/sessions/{}/attendance", c.id), Some(marks)).await);
 }
