@@ -1,0 +1,93 @@
+//! What every number of a report means. A number, the rows behind it and the sentence beside it all come from here,
+//! so they cannot say different things.
+
+use serde::Serialize;
+use utoipa::ToSchema;
+
+/// One number of the overview.
+#[derive(Serialize, ToSchema)]
+#[schema(as = ReportNumber)]
+pub struct Number {
+    pub code: &'static str,
+    pub name: &'static str,
+    /// What is counted, in one or two sentences to show beside the number.
+    pub about: &'static str,
+    /// The permission it takes, at every club it counts.
+    pub needs: &'static str,
+    /// What comes with it.
+    pub also: &'static [Also],
+    #[serde(skip)]
+    pub(super) counted: &'static str,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = ReportNumberPart)]
+pub struct Also {
+    pub code: &'static str,
+    pub name: &'static str,
+}
+
+const fn also(code: &'static str, name: &'static str) -> Also {
+    Also { code, name }
+}
+
+pub const JOINED: &str = "joined";
+pub const CANCELLED: &str = "cancelled";
+pub const ATTENDANCE: &str = "attendance";
+
+/// Each query takes the clubs as $1 and the days as $2. It answers one row for every thing it counts: what it is about,
+/// the club, the day, what it adds to the number, and what it adds to the parts, in their order.
+pub static NUMBERS: [Number; 3] = [
+    Number {
+        code: JOINED,
+        name: "Joined",
+        about: "Memberships that began on this day, at the club where they began. One that was called off or taken back within the days allowed is not counted.",
+        needs: "memberships.read",
+        also: &[],
+        counted: "SELECT m.id AS about, at.club_id, m.starts_on AS day, 1::bigint AS value, '{}'::bigint[] AS parts
+            FROM memberships.membership m
+            CROSS JOIN LATERAL (SELECT coalesce((SELECT (c.details ->> 'from_club')::uuid FROM memberships.membership_change c
+              WHERE c.membership_id = m.id AND c.kind = 'transfer_club' AND c.state = 'done' ORDER BY c.number LIMIT 1), m.club_id) AS club_id) at
+            WHERE m.starts_on = ANY($2) AND m.void_from IS NULL AND at.club_id = ANY($1)",
+    },
+    Number {
+        code: CANCELLED,
+        name: "Cancelled",
+        about: "Memberships somebody asked to end on this day, whatever their last day is. It stays counted when it is taken back later.",
+        needs: "memberships.read",
+        also: &[also("taken_back", "Taken back")],
+        // The day of the club is looked at last: the first condition only keeps the search to two days around it.
+        counted: "SELECT DISTINCT ON (c.membership_id, d.day) c.membership_id AS about, k.id AS club_id, d.day, 1::bigint AS value,
+              ARRAY[(c.state = 'undone')::int]::bigint[] AS parts
+            FROM unnest($2::date[]) d (day)
+            JOIN memberships.membership_change c ON c.kind IN ('cancel', 'buy_out', 'cool_off')
+              AND c.made_at >= (d.day::timestamp AT TIME ZONE 'UTC') - interval '14 hours' AND c.made_at < (d.day::timestamp AT TIME ZONE 'UTC') + interval '36 hours'
+            JOIN memberships.membership m ON m.id = c.membership_id
+            JOIN platform.club k ON k.id = coalesce((SELECT (t.details ->> 'from_club')::uuid FROM memberships.membership_change t
+              WHERE t.membership_id = m.id AND t.kind = 'transfer_club' AND t.state = 'done' AND t.settled_at > c.made_at ORDER BY t.number LIMIT 1), m.club_id)
+            WHERE (c.made_at AT TIME ZONE k.time_zone)::date = d.day AND k.id = ANY($1)
+            ORDER BY c.membership_id, d.day, c.number DESC",
+    },
+    Number {
+        code: ATTENDANCE,
+        name: "Class attendance",
+        about: "People marked as there, in the classes, courses, camps, leagues and open times of this day. Appointments are not counted. Somebody in two classes counts twice.",
+        needs: "schedule.read",
+        also: &[
+            also("classes", "Classes"),
+            also("places", "Places"),
+            also("booked", "Booked"),
+            also("no_shows", "No-shows"),
+            also("late_cancellations", "Late cancellations"),
+            also("not_marked", "Classes not marked"),
+        ],
+        counted: "SELECT s.id AS about, s.club_id, s.on_date AS day, s.came::bigint AS value,
+              ARRAY[1, s.capacity, s.taken, s.missed, s.cancelled_late, (s.taken > 0 AND s.came + s.missed = 0 AND s.ends_at < now())::int]::bigint[] AS parts
+            FROM bookings.session s JOIN bookings.activity a ON a.id = s.activity_id JOIN bookings.activity_kind k ON k.code = a.kind AND k.books = 'place'
+            WHERE s.club_id = ANY($1) AND s.on_date = ANY($2) AND s.state = 'published'",
+    },
+];
+
+pub fn find(code: &str) -> Option<&'static Number> {
+    NUMBERS.iter().find(|n| n.code == code)
+}

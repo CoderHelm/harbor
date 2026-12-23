@@ -1,0 +1,421 @@
+#![allow(clippy::unwrap_used)]
+//! Every number of a report against a sum worked out by hand, and against the rows behind it.
+
+mod common;
+mod town;
+
+use chrono::{Duration, NaiveDate, Utc};
+use common::{Browser, with_key};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use town::{Town, at, id, today};
+use uuid::Uuid;
+
+const ALL: &[&str] = &["schedule.read", "memberships.read", "people.read"];
+
+fn ago(days: i64) -> NaiveDate {
+    today() - Duration::days(days)
+}
+
+fn figure<'a>(of: &'a Value, code: &str) -> &'a Value {
+    of["numbers"].as_array().unwrap().iter().find(|n| n["code"] == code).unwrap_or_else(|| panic!("no {code} in {of}"))
+}
+
+fn club(report: &Value, id: Uuid) -> &Value {
+    report["clubs"].as_array().unwrap().iter().find(|c| c["id"] == json!(id)).unwrap_or_else(|| panic!("no club {id} in {report}"))
+}
+
+/// A class that was, on the club's own day, with this many marked as there, as not there, cancelled late, and not marked.
+async fn class(t: &Town, at_club: Uuid, days_ago: i64, places: i32, [came, missed, late, open]: [i32; 4]) -> Uuid {
+    let session = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO bookings.session (id, activity_id, club_id, starts_at, ends_at, on_date, capacity, state, published_at)
+         SELECT $1, $2::uuid, c.id, ($4::date + time '09:00') AT TIME ZONE c.time_zone, ($4::date + time '10:00') AT TIME ZONE c.time_zone, $4, $5, 'published', now()
+         FROM platform.club c WHERE c.id = $3",
+    )
+    .bind(session)
+    .bind(&t.class)
+    .bind(at_club)
+    .bind(ago(days_ago))
+    .bind(places)
+    .execute(&t.app.pool)
+    .await
+    .unwrap();
+    for (many, state, is_late) in [(came, "attended", false), (missed, "no_show", false), (late, "cancelled", true), (open, "booked", false)] {
+        for person in t.people(many, "1990-05-06", false).await {
+            sqlx::query("INSERT INTO bookings.booking (id, session_id, person_id, state, late) VALUES ($1, $2, $3, $4, $5)")
+                .bind(Uuid::now_v7())
+                .bind(session)
+                .bind(person)
+                .bind(state)
+                .bind(is_late)
+                .execute(&t.app.pool)
+                .await
+                .unwrap();
+        }
+    }
+    session
+}
+
+async fn membership(t: &Town, at_club: Uuid, days_ago: i64) -> Uuid {
+    let (person, account, membership) = (t.people(1, "1990-05-06", false).await[0], Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query("INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ($1, $2, $3, 'USD')")
+        .bind(account)
+        .bind(person)
+        .bind(at_club)
+        .execute(&t.app.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on) VALUES ($1, $2, $3, $4, 'active', $5)")
+        .bind(membership)
+        .bind(account)
+        .bind(t.plan)
+        .bind(at_club)
+        .bind(ago(days_ago))
+        .execute(&t.app.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO memberships.membership_person (id, membership_id, person_id, starts_on) VALUES (gen_random_uuid(), $1, $2, $3)")
+        .bind(membership)
+        .bind(person)
+        .bind(ago(days_ago))
+        .execute(&t.app.pool)
+        .await
+        .unwrap();
+    membership
+}
+
+/// A change made at a time on the clock of a club.
+async fn change(t: &Town, membership: Uuid, number: i32, kind: &str, state: &str, made: (NaiveDate, &str, &str), details: Value) {
+    let sql = format!(
+        "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by, made_at, settled_at, undone_by, undone_at)
+         SELECT gen_random_uuid(), $1, $2, $3, $4, $5, 'Asked at the desk', $6, '{{}}', x.at, CASE WHEN $6 = 'done' THEN x.at END,
+           CASE WHEN $6 = 'undone' THEN '{{}}'::jsonb END, CASE WHEN $6 = 'undone' THEN now() END
+         FROM (SELECT ($4::date + time '{}') AT TIME ZONE '{}' AS at) x",
+        made.1, made.2
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql)).bind(membership).bind(number).bind(kind).bind(made.0).bind(details).bind(state).execute(&t.app.pool).await.unwrap();
+}
+
+/// The clubs were in this Harbor for a long time.
+async fn long_open(t: &Town) {
+    t.sql("UPDATE platform.club SET created_at = now() - interval '3 years'").await.unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_day_of_classes_adds_up(pool: PgPool) {
+    let t = Town::new(pool).await;
+    long_open(&t).await;
+    // Yesterday: 60 and 7 came at the first club, 5 at the second. A week before 50 and 8. A year before only the first club had a class.
+    class(&t, t.club, 1, 80, [60, 3, 2, 1]).await;
+    class(&t, t.club, 1, 20, [7, 0, 0, 0]).await;
+    class(&t, t.other, 1, 10, [5, 1, 0, 0]).await;
+    let open = class(&t, t.other, 1, 10, [0, 0, 1, 4]).await;
+    class(&t, t.club, 8, 80, [50, 0, 0, 0]).await;
+    class(&t, t.other, 8, 10, [8, 0, 0, 0]).await;
+    class(&t, t.club, 365, 80, [40, 0, 0, 0]).await;
+    // None of these count: another day, one that was called off, one that nobody published.
+    class(&t, t.club, 2, 80, [9, 0, 0, 0]).await;
+    let off = class(&t, t.club, 1, 80, [9, 0, 0, 0]).await;
+    let plan = class(&t, t.club, 1, 80, [9, 0, 0, 0]).await;
+    t.sql(&format!("UPDATE bookings.session SET state = 'cancelled', cancel_reason = 'No coach' WHERE id = '{off}'; UPDATE bookings.session SET state = 'planned' WHERE id = '{plan}'"))
+        .await
+        .unwrap();
+    let me = with_key(&t.app, ALL).await;
+    let report = me.get(&format!("/v1/reports/overview?day={}", ago(1))).await.body;
+    assert_eq!((report["day"].clone(), report["week_before"].clone(), report["year_before"].clone()), (json!(ago(1)), json!(ago(8)), json!(ago(365))));
+    let all = figure(&report, "attendance");
+    assert_eq!((all["value"].as_i64(), all["clubs"].as_i64()), (Some(72), Some(2)));
+    assert_eq!(all["also"], json!({ "classes": 4, "places": 120, "booked": 81, "no_shows": 4, "late_cancellations": 3, "not_marked": 1 }));
+    assert_eq!(all["week"], json!({ "on": ago(8), "now": 72, "before": 58, "percent": 24.1, "clubs": 2, "why": null }));
+    // Only the club that had classes on both days is compared, and 40 is too few for a percentage.
+    assert_eq!(all["year"], json!({ "on": ago(365), "now": 67, "before": 40, "percent": null, "clubs": 1, "why": null }));
+    let second = figure(club(&report, t.other), "attendance");
+    assert_eq!((second["value"].as_i64(), &second["year"]["before"], &second["year"]["why"]), (Some(5), &json!(null), &json!("before_harbor")));
+
+    // The rows are the number, page by page, and they say which class nobody marked.
+    let (mut rows, mut next) = (Vec::new(), String::new());
+    loop {
+        let page = me.get(&format!("/v1/reports/rows/page?number=attendance&day={}&limit=3{next}", ago(1))).await.body;
+        if next.is_empty() {
+            assert_eq!(page["total"], json!({ "count": 4, "exact": true, "value": 72 }));
+        } else {
+            assert_eq!(page["total"], json!(null));
+        }
+        rows.extend(page["rows"].as_array().unwrap().clone());
+        match page["next"].as_str() {
+            Some(after) => next = format!("&after={after}"),
+            None => break,
+        }
+    }
+    assert_eq!((rows.len(), rows.iter().map(|r| r["value"].as_i64().unwrap()).sum::<i64>()), (4, 72));
+    let unmarked: Vec<_> = rows.iter().filter(|r| r["not_marked"] == true).map(id).collect();
+    assert_eq!(unmarked, [open.to_string()]);
+    assert_eq!(rows[0]["starts_local"].as_str().unwrap(), format!("{}T09:00", ago(1)));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn who_came_follows_every_change_to_a_booking(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let s = t.add(&at(1, "18:00"), json!({ "capacity": 5 })).await;
+    let people = t.members(3).await;
+    let mut booked = Vec::new();
+    for person in &people {
+        booked.push(t.made("/v1/bookings", json!({ "session_id": s["id"], "person_id": person })).await);
+    }
+    let counts = async || -> (i32, i32, i32, i32) {
+        sqlx::query_as("SELECT taken, came, missed, cancelled_late FROM bookings.session WHERE id = $1::uuid")
+            .bind(id(&s))
+            .fetch_one(&t.app.pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(counts().await, (3, 0, 0, 0));
+    t.went_by(&s).await;
+    let path = format!("/v1/schedule/sessions/{}/attendance", id(&s));
+    let mark = |n: usize, state: &str| json!({ "marks": [{ "booking_id": booked[n]["id"], "state": state }] });
+    t.made(&path, mark(0, "attended")).await;
+    t.made(&path, mark(1, "attended")).await;
+    t.made(&path, mark(2, "no_show")).await;
+    assert_eq!(counts().await, (3, 2, 1, 0));
+    t.made(&path, mark(1, "no_show")).await;
+    assert_eq!(counts().await, (3, 1, 2, 0));
+    let first = id(&booked[0]);
+    t.sql(&format!("UPDATE bookings.booking SET state = 'cancelled', late = true WHERE id = '{first}'")).await.unwrap();
+    assert_eq!(counts().await, (2, 0, 2, 1));
+    // The mark for late alone counts too.
+    t.sql(&format!("UPDATE bookings.booking SET late = false WHERE id = '{first}'")).await.unwrap();
+    assert_eq!(counts().await, (2, 0, 2, 0));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_count_that_is_off_is_put_right_and_said(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let (right, wrong) = (class(&t, t.club, 1, 10, [3, 1, 0, 0]).await, class(&t, t.club, 1, 10, [4, 0, 1, 0]).await);
+    let now = Utc::now();
+    assert_eq!(harbor::reports::mend(&t.app, now).await.unwrap(), 0);
+    t.sql(&format!("UPDATE bookings.session SET came = 9, cancelled_late = 0 WHERE id = '{wrong}'")).await.unwrap();
+    assert_eq!(harbor::reports::mend(&t.app, now).await.unwrap(), 1);
+    let sums: Vec<(Uuid, i32, i32, i32)> =
+        sqlx::query_as("SELECT id, came, missed, cancelled_late FROM bookings.session ORDER BY id").fetch_all(&t.app.pool).await.unwrap();
+    assert_eq!(sums, [(right, 3, 1, 0), (wrong, 4, 0, 1)]);
+    let log = t.get("/v1/audit-log").await;
+    let said = log["entries"].as_array().unwrap().iter().find(|e| e["action"] == "session.counted_again").unwrap();
+    assert_eq!((said["before"]["came"].as_i64(), said["after"]["came"].as_i64()), (Some(9), Some(4)));
+    assert_eq!(harbor::reports::mend(&t.app, now).await.unwrap(), 0);
+    // An older day has its turn within 400 hours.
+    let old = class(&t, t.club, 200, 10, [2, 0, 0, 0]).await;
+    t.sql(&format!("UPDATE bookings.session SET came = 1 WHERE id = '{old}'")).await.unwrap();
+    let mut mended = 0;
+    for hour in 0..400 {
+        mended += harbor::reports::mend(&t.app, now + Duration::hours(hour)).await.unwrap();
+    }
+    assert_eq!(mended, 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn who_joined_counts_where_it_began(pool: PgPool) {
+    let t = Town::new(pool).await;
+    long_open(&t).await;
+    // One long ago at each, so that both clubs have a past.
+    membership(&t, t.club, 900).await;
+    membership(&t, t.other, 100).await;
+    for _ in 0..3 {
+        membership(&t, t.club, 1).await;
+    }
+    membership(&t, t.club, 8).await;
+    let moved = membership(&t, t.other, 1).await;
+    change(&t, moved, 1, "transfer_club", "done", (ago(1), "12:00", "America/Denver"), json!({ "what": "transfer_club", "from_club": t.club })).await;
+    let back = membership(&t, t.club, 1).await;
+    t.sql(&format!("UPDATE memberships.membership SET state = 'ended', ends_on = starts_on, void_from = starts_on WHERE id = '{back}'")).await.unwrap();
+
+    let me = with_key(&t.app, ALL).await;
+    let report = me.get(&format!("/v1/reports/overview?day={}", ago(1))).await.body;
+    let all = figure(&report, "joined");
+    assert_eq!((all["value"].as_i64(), all["week"]["before"].as_i64(), all["week"]["clubs"].as_i64()), (Some(4), Some(1), Some(2)));
+    // The second club had nobody a year ago. It is left out, and not counted as nothing.
+    assert_eq!((all["year"]["before"].as_i64(), all["year"]["clubs"].as_i64()), (Some(0), Some(1)));
+    assert_eq!(figure(club(&report, t.club), "joined")["value"], 4, "the one that moved began here");
+    assert_eq!(figure(club(&report, t.other), "joined")["value"], 0);
+    let rows = me.get(&format!("/v1/reports/rows/page?number=joined&day={}&scope=club:{}", ago(1), t.club)).await.body;
+    assert_eq!(rows["total"], json!({ "count": 4, "exact": true, "value": 4 }));
+    assert!(rows["rows"].as_array().unwrap().iter().any(|r| r["id"] == json!(moved)));
+    assert!(rows["rows"].as_array().unwrap().iter().all(|r| r["plan"] == "One Club" && r["name"] == "Ada Moss 1"));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_cancellation_counts_on_the_day_of_the_club(pool: PgPool) {
+    let t = Town::new(pool).await;
+    long_open(&t).await;
+    let (a, b, c, d, e) = (
+        membership(&t, t.club, 500).await,
+        membership(&t, t.other, 500).await,
+        membership(&t, t.club, 500).await,
+        membership(&t, t.club, 500).await,
+        membership(&t, t.other, 500).await,
+    );
+    let (new_york, denver) = ("America/New_York", "America/Denver");
+    // A minute before midnight in New York, and the same minute in Denver, where it is another moment.
+    change(&t, a, 1, "cancel", "scheduled", (ago(2), "23:59", new_york), json!({})).await;
+    change(&t, b, 1, "cancel", "scheduled", (ago(2), "23:59", denver), json!({})).await;
+    // Asked, taken back and asked again on one day is one. Taken back for good stays counted and is said.
+    change(&t, c, 1, "cancel", "undone", (ago(2), "09:00", new_york), json!({})).await;
+    change(&t, c, 2, "buy_out", "scheduled", (ago(2), "10:00", new_york), json!({})).await;
+    change(&t, d, 1, "cool_off", "undone", (ago(2), "00:00", new_york), json!({})).await;
+    // A freeze is not leaving.
+    change(&t, e, 1, "freeze", "scheduled", (ago(2), "10:00", denver), json!({})).await;
+    let me = with_key(&t.app, ALL).await;
+    for (day, all, here, there) in [(3, 0, 0, 0), (2, 4, 3, 1), (1, 0, 0, 0)] {
+        let report = me.get(&format!("/v1/reports/overview?day={}", ago(day))).await.body;
+        let values = [figure(&report, "cancelled"), figure(club(&report, t.club), "cancelled"), figure(club(&report, t.other), "cancelled")];
+        assert_eq!(values.map(|f| f["value"].as_i64().unwrap()), [all, here, there], "{day} days ago");
+        let rows = me.get(&format!("/v1/reports/rows/page?number=cancelled&day={}", ago(day))).await.body;
+        assert_eq!((rows["total"]["value"].as_i64(), rows["rows"].as_array().unwrap().len() as i64), (Some(all), all));
+        if day == 2 {
+            assert_eq!(values[0]["also"]["taken_back"], 1);
+            let back: Vec<_> = rows["rows"].as_array().unwrap().iter().filter(|r| r["taken_back"] == true).map(id).collect();
+            assert_eq!(back, [d.to_string()]);
+        }
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_closed_day_is_said_and_not_compared(pool: PgPool) {
+    let t = Town::new(pool).await;
+    long_open(&t).await;
+    membership(&t, t.club, 900).await;
+    for n in [1, 8, 365] {
+        membership(&t, t.club, n).await;
+        class(&t, t.club, n, 10, [4, 0, 0, 0]).await;
+    }
+    let every = json!(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
+    let body = json!({ "name": "Tidewater Harbour", "clubs": [t.club], "hours": [{ "days": every, "opens": "06:00", "closes": "22:00" }],
+        "other_days": [{ "on": ago(8), "closed": true, "why": "Holiday" }, { "on": ago(365), "opens": "08:00", "closes": "12:00" }] });
+    let item = Uuid::now_v7();
+    t.sql(&format!(
+        "INSERT INTO catalog.item (id, kind) VALUES ('{item}', 'club_details');
+         INSERT INTO catalog.version (id, item_id, number, title, body, clubs, origin, written_by, published_by)
+           VALUES (gen_random_uuid(), '{item}', 1, 'Tidewater Harbour', '{body}', ARRAY['{}']::uuid[], 'import', '[]', '{{}}')",
+        t.club
+    ))
+    .await
+    .unwrap();
+    let me = with_key(&t.app, ALL).await;
+    let report = me.get(&format!("/v1/reports/overview?day={}", ago(1))).await.body;
+    for code in ["joined", "attendance"] {
+        let here = figure(club(&report, t.club), code);
+        assert_eq!((&here["week"]["before"], &here["week"]["why"]), (&json!(null), &json!("closed_then")), "{code}");
+        assert_eq!((here["year"]["before"].is_null(), &here["year"]["why"]), (false, &json!(null)), "{code}: open for half a day is open");
+    }
+    let shut = me.get(&format!("/v1/reports/overview?day={}&scope=club:{}", ago(8), t.club)).await.body;
+    assert_eq!(figure(&shut, "joined")["week"]["why"], "closed");
+    // Hours that leave a weekday out say that it is closed on it.
+    let day = ago(8).format("%a").to_string().to_lowercase();
+    let days: Vec<_> = every.as_array().unwrap().iter().filter(|d| **d != json!(day)).collect();
+    let body = json!({ "hours": [{ "days": days, "opens": "06:00", "closes": "22:00" }] });
+    t.sql(&format!(
+        "INSERT INTO catalog.version (id, item_id, number, title, body, clubs, origin, written_by, published_by)
+           VALUES (gen_random_uuid(), '{item}', 2, 'Tidewater Harbour', '{body}', ARRAY['{}']::uuid[], 'import', '[]', '{{}}')",
+        t.club
+    ))
+    .await
+    .unwrap();
+    let report = me.get(&format!("/v1/reports/overview?day={}", ago(1))).await.body;
+    assert_eq!(figure(club(&report, t.club), "joined")["week"]["why"], "closed");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_was_never_so_in_a_year_is_unusual(pool: PgPool) {
+    let t = Town::new(pool).await;
+    long_open(&t).await;
+    for week in 0..30 {
+        // Between four and six came each week, and twelve yesterday.
+        let came = if week == 0 { 12 } else { 4 + week % 3 };
+        class(&t, t.club, 1 + 7 * i64::from(week), 20, [came, 0, 0, 0]).await;
+    }
+    for week in 0..20 {
+        let came = if week == 0 { 12 } else { 4 };
+        class(&t, t.other, 1 + 7 * i64::from(week), 20, [came, 0, 0, 0]).await;
+    }
+    let me = with_key(&t.app, ALL).await;
+    let report = me.get(&format!("/v1/reports/overview?day={}", ago(1))).await.body;
+    assert_eq!(figure(club(&report, t.club), "attendance")["unusual"], "high");
+    assert_eq!(figure(club(&report, t.other), "attendance")["unusual"], json!(null), "less than half a year says nothing");
+    assert_eq!(figure(&report, "attendance")["unusual"], "high");
+    let before = me.get(&format!("/v1/reports/overview?day={}", ago(8))).await.body;
+    assert_eq!(figure(club(&before, t.club), "attendance")["unusual"], json!(null));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn everyone_sees_the_numbers_of_their_own_clubs(pool: PgPool) {
+    let t = Town::new(pool).await;
+    long_open(&t).await;
+    class(&t, t.club, 1, 10, [3, 0, 0, 0]).await;
+    class(&t, t.other, 1, 10, [5, 0, 0, 0]).await;
+    membership(&t, t.club, 1).await;
+    membership(&t, t.other, 1).await;
+    for (role, rights) in [("Classes", vec!["schedule.read"]), ("Members", vec!["memberships.read"]), ("People", vec!["people.read"])] {
+        sqlx::query("INSERT INTO platform.role (id, name, permissions) VALUES (gen_random_uuid(), $1, $2)")
+            .bind(role)
+            .bind(rights)
+            .execute(&t.app.pool)
+            .await
+            .unwrap();
+    }
+    let here = Some(vec![t.club]);
+    let day = ago(1);
+    let codes = |r: &Value| r["numbers"].as_array().unwrap().iter().map(|n| n["code"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+
+    let one = Browser::staff(&t.app, "ada@example.com", &[("Classes", here.clone())]).await;
+    let report = one.get(&format!("/v1/reports/overview?day={day}")).await.body;
+    assert_eq!(
+        (codes(&report), report["clubs"].as_array().unwrap().len(), figure(&report, "attendance")["value"].as_i64()),
+        (vec!["attendance".into()], 1, Some(3))
+    );
+    // Another club is answered like one that is not there.
+    let other = one.get(&format!("/v1/reports/overview?scope=club:{}", t.other)).await;
+    let nowhere = one.get(&format!("/v1/reports/overview?scope=club:{}", Uuid::now_v7())).await;
+    assert_eq!((other.status.as_u16(), &other.body), (422, &nowhere.body));
+    assert_eq!(other.body["field"], "scope");
+    assert_eq!(one.get(&format!("/v1/reports/rows/page?number=joined&day={day}")).await.status, 403);
+
+    // Members at every club, classes at one: each number counts its own clubs and says how many.
+    let both = Browser::staff(&t.app, "ben@example.com", &[("Classes", here.clone()), ("Members", None)]).await;
+    let report = both.get(&format!("/v1/reports/overview?day={day}")).await.body;
+    assert_eq!((figure(&report, "joined")["clubs"].as_i64(), figure(&report, "attendance")["clubs"].as_i64()), (Some(2), Some(1)));
+    assert_eq!((figure(&report, "joined")["value"].as_i64(), figure(&report, "attendance")["value"].as_i64()), (Some(2), Some(3)));
+    assert_eq!(codes(club(&report, t.other)), ["joined", "cancelled"]);
+    // Names take the right to see people as well, at that club.
+    assert_eq!(both.get(&format!("/v1/reports/rows/page?number=joined&day={day}")).await.status, 403);
+    let names = Browser::staff(&t.app, "cam@example.com", &[("Members", None), ("People", here)]).await;
+    let rows = names.get(&format!("/v1/reports/rows/page?number=joined&day={day}")).await.body;
+    assert_eq!((rows["rows"].as_array().unwrap().len(), rows["rows"][0]["club_id"].clone()), (1, json!(t.club)));
+    let numbers = names.get("/v1/reports").await.body;
+    assert_eq!(numbers.as_array().unwrap().iter().map(|n| n["code"].as_str().unwrap()).collect::<Vec<_>>(), ["joined", "cancelled"]);
+    assert!(numbers[0]["about"].as_str().unwrap().len() > 20 && numbers[0].get("counted").is_none());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_day_that_is_not_over_is_not_compared(pool: PgPool) {
+    let t = Town::new(pool).await;
+    long_open(&t).await;
+    class(&t, t.club, 0, 10, [3, 0, 0, 0]).await;
+    class(&t, t.club, 7, 10, [3, 0, 0, 0]).await;
+    let me = with_key(&t.app, ALL).await;
+    let report = me.get(&format!("/v1/reports/overview?day={}", ago(0))).await.body;
+    let here = club(&report, t.club);
+    assert_eq!((&here["day_over"], &figure(here, "attendance")["week"]["why"]), (&json!(false), &json!("day_not_over")));
+    // Without a day it is the last one that is over at every club.
+    let report = me.get("/v1/reports/overview").await.body;
+    assert!(report["clubs"].as_array().unwrap().iter().all(|c| c["day_over"] == true), "{report}");
+    for (asked, field) in [("day=2999-01-01", "day"), ("day=0001-01-01", "day"), ("year=leap", "year"), ("scope=region:x", "scope"), ("scope=club:x", "scope")]
+    {
+        let r = me.get(&format!("/v1/reports/overview?{asked}")).await;
+        assert_eq!((r.status.as_u16(), r.body["field"].as_str()), (422, Some(field)), "{asked}");
+    }
+    let same_date = me.get("/v1/reports/overview?day=2026-03-01&year=date").await.body;
+    assert_eq!(same_date["year_before"], "2025-03-01");
+    for asked in ["number=nothing&day=2026-03-01", "number=joined&day=2026-03-01&after=x"] {
+        assert_eq!(me.get(&format!("/v1/reports/rows/page?{asked}")).await.status, 422, "{asked}");
+    }
+}

@@ -107,7 +107,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `space_kind`, `space`, `spot` | A room, court, rink or pool, and a bike or mat in it | built |
 | `booking_rule` | When booking opens and closes, until when it can be cancelled, what a late cancellation or a missed session costs, when the waitlist stops moving | built |
 | `pattern`, `pattern_staff`, `pattern_gap` | A weekly pattern, who teaches it, and a date it could not fill with the reason | built |
-| `session`, `session_staff` | One date with its time, room and places, and who leads, assists or covers it with the pay agreed that day | built |
+| `session`, `session_staff` | One date with its time, room and places, how many came, did not come or cancelled late, and who leads, assists or covers it with the pay agreed that day | built |
 | `hold_kind`, `space_hold`, `rental_request` | A room kept for upkeep, own use or a rental, and somebody asking to rent one | built |
 | `booking` | One person's place or wait in one session, how it is covered, and whether they came | built |
 | `pack`, `booking_block`, `document_on_file` | Sessions paid for ahead, a stop on booking, a paper handed in. These stand in until the catalog and documents modules own them | built |
