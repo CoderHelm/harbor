@@ -200,6 +200,16 @@ The bucket can announce one file twice, also at the same moment, and a question 
 - **Each answer has a file of its own.** What is certain stays, in whichever order answers are recorded.
 - **At Stripe, "it is not there" counts only at the account that was asked.** Accounts of one organization can share payers and cards. Harbor keeps Stripe's own id of the account, or a print of the key, before it asks for money. With a key that may belong to another account nothing is asked again, and the payment stays open for a person. A restricted key needs permission to read its account for this. Without it, a new key cannot answer for the old one.
 
+### On a server with many teams
+
+No payment provider can be switched on there yet. What keeps the teams apart is built, and tried with pretend providers:
+
+- **Keys belong to a team and one of its provider accounts.** The server finds them by those two ids. On AWS each is a secret `<name>-payments-teams/<team>/<provider account>`, read with credentials for that team alone. On a plain machine it is a file `<team>/<provider account>.json` in the folder of `HARBOR_TEAM_PAYMENT_KEYS`. Each holds one entry, such as `{ "api_key": "...", "notice_secret": "..." }`, and whoever runs the server puts it there.
+- **An account is claimed before it is used.** Harbor asks the provider whose keys these are, and writes the account down for this team in the main database. A second team that comes with the same account is refused. So is one whose provider does not say.
+- **Only the database a team works with asks a provider.** A copy, one that is kept after a restore and one to practice in do not.
+- **After a restore, or when a closed team is opened again,** payments wait for a person, as above.
+- **Closing a team** ends every open page to pay first. Its keys are thrown away only when the team is deleted.
+
 ### In the demo
 
 A copy of [the public demo](../demo.md#what-billing-does-in-a-demo) has only the pretend provider. Its questions are answered inside the program and none is written to `payments/asks/`. On AWS a demo is made without the function that calls providers and without the secret for their keys.

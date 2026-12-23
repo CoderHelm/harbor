@@ -4,8 +4,6 @@
 mod billing_help;
 mod common;
 
-use std::collections::HashMap;
-
 use axum::http::StatusCode;
 use billing_help::{dispute, month, paid, send, world};
 use common::{actor, app, folder, with_key, with_person};
@@ -892,7 +890,8 @@ async fn a_charge_asks_again_whether_it_may_be_sent(pool: PgPool) {
     // The question of the last one arrives between two rounds. That of the other never left.
     may_be_charged(&w.pool, false).await;
     let ask = asks.pop().unwrap();
-    let said = provider::answer(&app.files, &HashMap::new(), &ask).await;
+    let said = provider::answer(&app.files, None, &ask).await;
+    assert!(matches!(said, provider::Answer::Charge(provider::Outcome::Paid { .. })), "the pretend provider was asked, and took it");
     payments::heard(&app, &payments::Heard { ask, said }).await.unwrap();
     for _ in 0..2 {
         payments::loose_ends(&app, w.club, None).await.unwrap();

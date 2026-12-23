@@ -82,7 +82,7 @@ impl Bucket {
     }
 
     async fn tell(&self, key: &str) {
-        tell(self.files(), &HashMap::new(), key).await.unwrap();
+        tell(self.files(), None, key).await.unwrap();
     }
 
     /// The function stops after Adyen has done what it was asked, and before its answer is stored. The question comes back.
@@ -90,7 +90,7 @@ impl Bucket {
         let Files::Folder(root) = self.files() else { unreachable!() };
         let _ = std::fs::remove_dir(root.join("payments/answers"));
         self.files().put("payments/answers", Vec::new()).await.unwrap();
-        assert!(tell(self.files(), &HashMap::new(), key).await.is_err());
+        assert!(tell(self.files(), None, key).await.is_err());
         self.files().remove("payments/answers").await.unwrap();
         assert_eq!(self.waiting().await, key);
     }
@@ -326,7 +326,7 @@ async fn nothing_is_sent_when_the_mark_cannot_be_written(pool: PgPool) {
     let b = bucket(pool).await;
     let (payment, key) = b.charge().await;
     b.files().put("payments/begun", Vec::new()).await.unwrap();
-    assert!(tell(b.files(), &HashMap::new(), &key).await.is_err());
+    assert!(tell(b.files(), None, &key).await.is_err());
     assert_eq!((b.fake.taken().len(), b.state(payment).await.as_str(), b.waiting().await), (0, "sent", key.clone()));
     b.files().remove("payments/begun").await.unwrap();
     b.tell(&key).await;
@@ -433,7 +433,8 @@ impl Bucket {
         sqlx::query("UPDATE billing.refund SET created_at = created_at - interval '11 minutes'").execute(&self.w.pool).await.unwrap();
         payments::loose_ends(&self.w.app, self.w.club, None).await.unwrap();
         for key in self.files().list("payments/asks").await.unwrap() {
-            tell(self.files(), keys, &key).await.unwrap();
+            let name = payments::name_of_keys(self.files(), &key).await.unwrap();
+            tell(self.files(), name.and_then(|n| keys.get(&n)), &key).await.unwrap();
         }
         self.record().await;
     }
@@ -511,7 +512,16 @@ async fn a_mark_that_is_gone_lets_no_old_question_ask_for_money() {
 
 async fn adyen(fake: &Fake, what: What) -> Ask {
     let settings = json!({ "merchant_account": ACCOUNT, "environment": "test", "test_host": fake.host, "test_keys": { "api_key": "test-key" } });
-    Ask { id: Uuid::now_v7(), provider_account: Uuid::now_v7(), provider: "adyen".into(), key_name: "pretend".into(), settings, what }
+    Ask {
+        id: Uuid::now_v7(),
+        provider_account: Uuid::now_v7(),
+        provider: "adyen".into(),
+        key_name: "pretend".into(),
+        settings,
+        team: None,
+        claimed: None,
+        what,
+    }
 }
 
 fn charge(asked_at: chrono::DateTime<Utc>) -> Charge {
@@ -531,7 +541,7 @@ fn charge(asked_at: chrono::DateTime<Utc>) -> Charge {
 async fn told(files: &Files, ask: &Ask) -> (What, Answer) {
     let key = format!("payments/asks/{}.json", ask.id);
     files.put(&key, serde_json::to_vec(ask).unwrap()).await.unwrap();
-    tell(files, &HashMap::new(), &key).await.unwrap();
+    tell(files, None, &key).await.unwrap();
     let answers = files.list("payments/answers").await.unwrap();
     assert_eq!(answers.len(), 1);
     let h: Heard = serde_json::from_slice(&files.get(&answers[0]).await.unwrap().unwrap()).unwrap();
@@ -646,6 +656,8 @@ async fn stripe_is_only_believed_at_the_account_that_was_asked() {
         provider: "stripe".into(),
         key_name: "pretend".into(),
         settings: json!({ "test_host": host, "test_keys": { "api_key": key } }),
+        team: None,
+        claimed: None,
         what,
     };
     let days_ago = |what: &What| match what {
@@ -657,25 +669,24 @@ async fn stripe_is_only_believed_at_the_account_that_was_asked() {
         let back = Refund { reference: Uuid::now_v7(), payment_ref: "pi_1".into(), amount_minor: OWED, currency: "USD".into(), asked_at: Utc::now() };
         [What::Charge(charge(Utc::now())), What::Refund(back)]
     };
-    let none = HashMap::new();
     let count = || books.lock().unwrap().paid.len();
     let never = |a: &Answer| matches!(a, Answer::Charge(Outcome::Never) | Answer::Refund(RefundOutcome::Never));
     let done = |a: &Answer| matches!(a, Answer::Charge(Outcome::Paid { .. }) | Answer::Refund(RefundOutcome::Done { .. }));
     for what in money() {
         let before = count();
         books.lock().unwrap().silent = true;
-        assert!(matches!(answer(&files, &none, &ask("sk_test_one_1", what.clone())).await, Answer::Unknown { .. }));
+        assert!(matches!(answer(&files, None, &ask("sk_test_one_1", what.clone())).await, Answer::Unknown { .. }));
         books.lock().unwrap().silent = false;
         assert_eq!(count(), before + 1);
         // The key of another account that knows the same payer and card.
         for what in [what.once_more(), days_ago(&what)] {
-            let said = answer(&files, &none, &ask("sk_test_two_1", what)).await;
+            let said = answer(&files, None, &ask("sk_test_two_1", what)).await;
             assert!(matches!(&said, Answer::Unknown { why } if why.contains("acct_one")), "{said:?}");
         }
         assert_eq!(count(), before + 1, "the other account took nothing");
         // A new key of the same account finds it.
         for what in [what.once_more(), days_ago(&what)] {
-            assert!(done(&answer(&files, &none, &ask("sk_test_one_2", what)).await));
+            assert!(done(&answer(&files, None, &ask("sk_test_one_2", what)).await));
         }
         assert_eq!(count(), before + 1);
     }
@@ -683,7 +694,7 @@ async fn stripe_is_only_believed_at_the_account_that_was_asked() {
     for what in money() {
         let first = ask("sk_test_one_1", what.clone());
         books.lock().unwrap().silent = true;
-        answer(&files, &none, &first).await;
+        answer(&files, None, &first).await;
         books.lock().unwrap().silent = false;
         let last = |b: &mut Shared| {
             let reference = match &what {
@@ -694,20 +705,20 @@ async fn stripe_is_only_believed_at_the_account_that_was_asked() {
             b.paid.remove(&("one".into(), reference.to_string()))
         };
         assert!(last(&mut books.lock().unwrap()).is_some());
-        assert!(never(&answer(&files, &none, &ask("sk_test_one_2", days_ago(&what))).await));
-        assert!(!never(&answer(&files, &none, &ask("sk_test_two_1", days_ago(&what))).await));
+        assert!(never(&answer(&files, None, &ask("sk_test_one_2", days_ago(&what))).await));
+        assert!(!never(&answer(&files, None, &ask("sk_test_two_1", days_ago(&what))).await));
     }
     // A key that may not say whose it is counts for itself only.
     books.lock().unwrap().blind.extend(["sk_test_one_8".to_string(), "sk_test_one_9".to_string()]);
     let [what, _] = money();
     books.lock().unwrap().silent = true;
-    answer(&files, &none, &ask("sk_test_one_8", what.clone())).await;
+    answer(&files, None, &ask("sk_test_one_8", what.clone())).await;
     books.lock().unwrap().silent = false;
-    assert!(done(&answer(&files, &none, &ask("sk_test_one_8", days_ago(&what))).await));
-    assert!(matches!(answer(&files, &none, &ask("sk_test_one_9", days_ago(&what))).await, Answer::Unknown { .. }));
+    assert!(done(&answer(&files, None, &ask("sk_test_one_8", days_ago(&what))).await));
+    assert!(matches!(answer(&files, None, &ask("sk_test_one_9", days_ago(&what))).await, Answer::Unknown { .. }));
     // Nothing was kept from the start, as for a question of an earlier release.
     let [what, _] = money();
-    let said = answer(&files, &none, &ask("sk_test_one_1", days_ago(&what))).await;
+    let said = answer(&files, None, &ask("sk_test_one_1", days_ago(&what))).await;
     assert!(matches!(said, Answer::Unknown { .. }), "{said:?}");
 }
 

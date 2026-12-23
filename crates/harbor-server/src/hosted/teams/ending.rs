@@ -9,6 +9,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{ROW, Teams, person};
+use crate::billing::put_back;
 use crate::change::audit;
 use crate::directory::{self, Question};
 use crate::error::{Error, Result};
@@ -69,6 +70,7 @@ impl Teams {
         .fetch_optional(self.main())
         .await?;
         let (name, ends_at, owner) = closed.ok_or_else(|| Error::conflict("This organization is closed already."))?;
+        self.end_pages_or_later(id).await;
         let text = format!(
             "{name} is closed. Nobody can sign in any more.\n\nOn {} everything in it is deleted. Until then an administrator can open it again, here:\n{}\n",
             day(ends_at),
@@ -106,6 +108,7 @@ impl Teams {
         if opened.rows_affected() == 1 {
             let mut db = app.pool.acquire().await?;
             audit(&mut db, &json!({ "kind": "staff", "id": staff, "name": name }), "team.opened", ("team", id), None, None, None).await?;
+            put_back::wait(&mut db, "closed").await?;
         }
         Ok(())
     }
@@ -131,6 +134,16 @@ impl Teams {
         )
         .execute(self.main())
         .await?;
+        // What could not be ended when a team was closed.
+        let paying: Vec<Uuid> = sqlx::query_scalar(
+            "UPDATE platform.team SET try_after = now() + interval '1 hour' WHERE state = 'closed' AND try_after <= now()
+               AND EXISTS (SELECT 1 FROM platform.provider_claim c WHERE c.team_id = team.id) RETURNING id",
+        )
+        .fetch_all(self.main())
+        .await?;
+        for id in paying {
+            self.end_pages_or_later(id).await;
+        }
         let ending: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.team WHERE state = 'ending' AND try_after <= now() ORDER BY try_after LIMIT 20")
             .fetch_all(self.main())
             .await?;
@@ -151,6 +164,13 @@ impl Teams {
             }
         }
         Ok(())
+    }
+
+    /// What cannot be asked now is tried again every hour.
+    pub(super) async fn end_pages_or_later(&self, id: Uuid) {
+        if let Err(e) = Box::pin(self.end_pages(id)).await {
+            tracing::error!(team = %id, error = %e, "the pages to pay on of a closed team are not all ended yet");
+        }
     }
 
     /// A team without a club of its own that nobody opened for weeks is told, and then closed.
@@ -179,6 +199,7 @@ impl Teams {
             self.write_to(&team.owner_email, format!("Do you still need {}?", team.name), text).await?;
         } else {
             self.close_down(team.id, "Harbor", &team.owner_email).await?;
+            self.with_word(team.id, "team.closed", "Harbor", self.main().begin().await?).await?;
         }
         Ok(())
     }
@@ -203,6 +224,7 @@ impl Teams {
             let known: super::Row = sqlx::query_as(db::fixed(format!("{ROW} WHERE t.id = $1"))).bind(id).fetch_one(&mut *tx).await?;
             let team = self.team(known)?.ok_or_else(|| Error::Broken(anyhow::anyhow!("a team has no database")))?;
             let app = self.app(team).await?;
+            self.forget_keys(&app, id).await?;
             let Some(asked) = row.asked else {
                 let asked = Uuid::now_v7();
                 sqlx::query("UPDATE platform.team SET asked = $2, asked_at = now() WHERE id = $1").bind(id).bind(asked).execute(&mut *tx).await?;

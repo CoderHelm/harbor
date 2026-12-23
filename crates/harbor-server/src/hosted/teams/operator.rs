@@ -187,7 +187,10 @@ impl Teams {
         .await?;
         let (id,) = id.ok_or_else(|| Error::conflict(format!("There is no team {team} that is {from}.")))?;
         write_down(&mut tx, id, &by, to).await?;
-        tx.commit().await?;
+        self.with_word(id, if to == "open" { "team.opened" } else { "team.closed" }, &by, tx).await?;
+        if to == "closed" {
+            self.end_pages_or_later(id).await;
+        }
         Ok(Told::Done { team, state: to })
     }
 

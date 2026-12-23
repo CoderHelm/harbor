@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    About, Answer, AtDesk, Charge, Held, Keys, Look, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, Seen,
-    StorePage, account_print, hmac_sha256, same, send, text,
+    About, Account, Answer, AtDesk, Charge, Held, Keys, Look, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply,
+    Seen, StorePage, account_print, hmac_sha256, same, send, text,
 };
 
 const VERSION: &str = "v72";
@@ -34,6 +34,10 @@ pub struct Place {
 }
 
 impl Place {
+    pub fn account(&self) -> Account {
+        Account { reference: self.merchant_account.clone(), live: self.live }
+    }
+
     /// None when a live account has no prefix, or one that could lead somewhere else.
     pub fn read(settings: &Value) -> Option<Self> {
         let merchant_account = text(settings, "/merchant_account")?;
@@ -69,6 +73,7 @@ pub struct Adyen {
     pub keys: Keys,
     pub http: reqwest::Client,
     pub place: Place,
+    pub team: Option<Uuid>,
 }
 
 /// Safe inside a path or a query.
@@ -218,6 +223,7 @@ fn seen(item: &Value) -> Seen {
         amount_minor: item.pointer("/amount/value").and_then(Value::as_i64),
         at: text(item, "/eventDate").and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
         on_file: extra(item, "shopperInteraction").map(|i| i == "ContAuth"),
+        no_account: text(item, "/merchantAccountCode").is_none(),
     }
 }
 
@@ -601,7 +607,7 @@ impl Adyen {
             let code = text(v, "/data/notificationOfChange/reasonCode").unwrap_or_else(|| "changed".into());
             let id = format!("{kind}:{}:{code}", payment_ref.as_deref().unwrap_or_default());
             let about = About::NewDetails { payment_ref, payer: text(v, "/data/shopperReference"), code };
-            return Answer::Notices(vec![Notice { id, kind, about, seen: Seen::default() }]);
+            return Answer::Notices(vec![Notice { id, kind, about, seen: Seen { no_account: true, ..Seen::default() } }]);
         }
         if text(v, "/data/merchantAccount").as_deref() != Some(&self.place.merchant_account) {
             return Answer::Refused { why: "The notice is about another merchant account.".into() };
@@ -685,7 +691,7 @@ impl Provider for Adyen {
             "amount": { "value": 0, "currency": p.currency },
             "reference": p.reference,
             "countryCode": p.country,
-            "shopperReference": p.payer.clone().unwrap_or_else(|| p.account.to_string()),
+            "shopperReference": p.payer.clone().unwrap_or_else(|| self.team.map_or(p.account.to_string(), |team| format!("{team}-{}", p.account))),
             "shopperInteraction": "Ecommerce",
             "recurringProcessingModel": "Subscription",
             "storePaymentMethodMode": "enabled",
@@ -759,7 +765,9 @@ impl Provider for Adyen {
     async fn cancel(&self, c: &Charge) -> Answer {
         let body = json!({ "merchantAccount": self.place.merchant_account, "paymentReference": c.reference, "reference": format!("cancel-{}", c.reference) });
         match self.post(format!("{}/cancels", self.place.checkout), &body, Some(format!("cancel-{}", c.reference)), None).await {
-            Ok(reply) if (200..300).contains(&reply.status) => Answer::Works { note: "Adyen has taken the request and will say what came of it.".into() },
+            Ok(reply) if (200..300).contains(&reply.status) => {
+                Answer::Works { note: "Adyen has taken the request and will say what came of it.".into(), account: None }
+            }
             Ok(reply) => trouble(&reply),
             Err(answer) => answer,
         }
@@ -795,7 +803,7 @@ impl Provider for Adyen {
 
     async fn works(&self) -> Answer {
         match self.held(&self.place.merchant_account, "harbor-connection-test").await {
-            Ok(_) => Answer::Works { note: format!("Adyen knows the merchant account {}.", self.place.merchant_account) },
+            Ok(_) => Answer::Works { note: format!("Adyen knows the merchant account {}.", self.place.merchant_account), account: Some(self.place.account()) },
             Err(answer) => answer,
         }
     }
@@ -863,6 +871,16 @@ mod tests {
         assert!(!signed(payload(&other).as_bytes(), good, KEY));
         assert!(!signed(payload(&example()).as_bytes(), good, ""));
         assert!(!signed(payload(&example()).as_bytes(), "", KEY));
+    }
+
+    #[test]
+    fn a_notice_says_whether_it_names_an_account() {
+        assert!(!seen(&example()).no_account);
+        for account in [Value::Null, json!("")] {
+            let mut bare = example();
+            bare["merchantAccountCode"] = account;
+            assert!(seen(&bare).no_account);
+        }
     }
 
     #[test]
