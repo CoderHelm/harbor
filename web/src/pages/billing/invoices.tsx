@@ -2,8 +2,8 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
-import { choose, useClub, useOnly } from "../../club";
-import { date, dayOf, many, money, today } from "../../format";
+import { choose, useClub, useOnly, useToday } from "../../club";
+import { date, dayOf, many, money } from "../../format";
 import { addMonths } from "../../ui/dates";
 import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, List, Loading, Menu, MoneyField, Page, Problem, Search, Section, Sum, toast, Views } from "../../ui";
 import { TakePayment } from "./payment";
@@ -53,7 +53,7 @@ export function InvoicePage() {
   const account = useQuery({ queryKey: ["billing", "account", q.data?.account_id], enabled: Boolean(q.data), queryFn: () => ask(api.GET("/v1/billing/accounts/{id}", { params: { path: { id: q.data!.account_id } } })) });
   const go = useNavigate();
   useOnly(q.data?.club_id ?? "", (id) => { choose(id); go("/invoices"); });
-  const writes = useCan(q.data?.club_id ?? "")("billing.write");
+  const writes = useCan(q.data?.club_id ?? "")("billing.write"), today = useToday(q.data?.club_id);
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such invoice" action={<LinkButton to="/invoices">Go to invoices</LinkButton>} /></Page>;
   if (q.error) return <Page title="Invoice"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Invoice"><Loading rows={8} /></Page>;
@@ -69,7 +69,7 @@ export function InvoicePage() {
       </>
     }>
       {bill && i.state !== "credited" && <WhoCan to={open ? "take a payment or change what is owed" : "take an amount off"} needs={["billing.write"]} club={i.club_id} />}
-      {i.installments.length > 0 && <Section title="Paid in parts"><Facts rows={i.installments.map((p) => [date(p.due_on), <>{money(p.amount_minor, i.currency)}<small>{p.paid_minor >= p.amount_minor ? "Paid" : p.paid_minor > 0 ? `${money(p.paid_minor, i.currency)} paid` : p.due_on < today() ? <Problem>Overdue</Problem> : "Not due yet"}</small></>])} /></Section>}
+      {i.installments.length > 0 && <Section title="Paid in parts"><Facts rows={i.installments.map((p) => [date(p.due_on), <>{money(p.amount_minor, i.currency)}<small>{p.paid_minor >= p.amount_minor ? "Paid" : p.paid_minor > 0 ? `${money(p.paid_minor, i.currency)} paid` : p.due_on < today ? <Problem>Overdue</Problem> : "Not due yet"}</small></>])} /></Section>}
       {(i.settlements.length > 0 || i.credit_notes.length > 0) && (
         <Section title="What was paid">
           <Facts rows={[
@@ -142,7 +142,8 @@ function Credit({ invoice: i, onClose }: { invoice: Invoice; onClose: () => void
 
 /** Shares what is left over some months. The cents that do not divide go on the first part. */
 function Parts({ invoice: i, onClose }: { invoice: Invoice; onClose: () => void }) {
-  const [n, setN] = useState(3), [from, setFrom] = useState<string | null>(today());
+  const today = useToday(i.club_id);
+  const [n, setN] = useState(3), [from, setFrom] = useState<string | null>(today);
   const each = Math.floor(i.open_minor / n);
   const parts = from ? Array.from({ length: n }, (_, k) => ({ due_on: addMonths(from, k), amount_minor: k ? each : i.open_minor - each * (n - 1) })) : [];
   const save = useDo((_: void, key) => ask(api.POST("/v1/invoices/{id}/installments", { params: { path: { id: i.id } }, headers: key, body: { parts } })), () => { toast("Agreed. Each part is charged on its day."); onClose(); });
@@ -151,7 +152,7 @@ function Parts({ invoice: i, onClose }: { invoice: Invoice; onClose: () => void 
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!save.isPending && parts.length) save.mutate(); }}>
         <div className="two">
           <div className="field"><label htmlFor="parts">How many</label><select id="parts" value={n} onChange={(e) => setN(Number(e.target.value))}>{[2, 3, 4, 6, 9, 12].map((x) => <option key={x} value={x}>{x} parts</option>)}</select></div>
-          <DateField label="First on" value={from} onChange={setFrom} />
+          <DateField label="First on" from={today} value={from} onChange={setFrom} />
         </div>
         <Sum lines={parts.map((p) => [date(p.due_on), money(p.amount_minor, i.currency)])} total={["Total", money(i.open_minor, i.currency)]} />
         <Wrong error={save.error} />

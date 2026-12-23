@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { date, many, money, today } from "../../format";
+import { useToday } from "../../club";
+import { date, many, money } from "../../format";
 import { Area, Button, Choose, type Column, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, MoneyField, Page, type Someone, PersonField, Problem, Section, Sum, Tick, toast } from "../../ui";
 import { type ClubLine, how, OneClub, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
@@ -119,17 +120,18 @@ function Whose({ deposit: d, onClose }: { deposit: Deposit; onClose: () => void 
 
 /** Cash or checks brought to the bank, or a wire that arrived. */
 function Add({ club, waiting, onClose }: { club: Schemas["Club"]; waiting: Schemas["Waiting"][]; onClose: () => void }) {
-  const [kind, setKind] = useState("cash"), [picked, setPicked] = useState<string[]>(), [minor, setMinor] = useState<number | null>(null), [on, setOn] = useState<string | null>(today()), [reference, setReference] = useState(""), [reason, setReason] = useState("");
+  const today = useToday(club.id);
+  const [kind, setKind] = useState("cash"), [picked, setPicked] = useState<string[]>(), [minor, setMinor] = useState<number | null>(null), [on, setOn] = useState<string | null>(today), [reference, setReference] = useState(""), [reason, setReason] = useState("");
   const here = waiting.filter((w) => w.how === kind), chosen = here.filter((w) => (picked ? picked.includes(w.payment_id) : true)), sum = chosen.reduce((s, w) => s + w.amount_minor, 0);
   const amount = minor ?? (sum || null), off = kind !== "wire" && amount !== null && chosen.length > 0 && amount !== sum;
-  const save = useDo((_: void, key) => ask(api.POST("/v1/billing/deposits", { headers: key, body: { club_id: club.id, kind, amount_minor: amount ?? 0, received_on: on ?? today(), reference: reference.trim() || null, payment_ids: kind === "wire" ? [] : chosen.map((c) => c.payment_id), difference_reason: off ? reason : null } })), () => { toast("Deposit recorded."); onClose(); });
+  const save = useDo((_: void, key) => ask(api.POST("/v1/billing/deposits", { headers: key, body: { club_id: club.id, kind, amount_minor: amount ?? 0, received_on: on ?? today, reference: reference.trim() || null, payment_ids: kind === "wire" ? [] : chosen.map((c) => c.payment_id), difference_reason: off ? reason : null } })), () => { toast("Deposit recorded."); onClose(); });
   const fields = ["amount_minor", "received_on", "reference", "difference_reason"];
   return (
     <Dialog title="Record a deposit" onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!save.isPending && amount) save.mutate(); }}>
         <Choose label="What reached the bank" value={kind} onChange={(e) => { setKind(e.target.value); setPicked(undefined); setMinor(null); }}><option value="cash">Cash</option><option value="check">Checks</option><option value="wire">A wire</option></Choose>
         {kind !== "wire" && here.length > 0 && <fieldset><legend>Payments in it</legend>{here.map((w) => <Tick key={w.payment_id} label={`${w.payer ?? "Unknown"}, ${money(w.amount_minor, w.currency)}`} checked={chosen.includes(w)} onChange={(e) => setPicked(e.target.checked ? [...chosen.map((c) => c.payment_id), w.payment_id] : chosen.filter((c) => c !== w).map((c) => c.payment_id))} />)}</fieldset>}
-        <div className="two"><MoneyField label="Amount" currency={club.currency} value={amount} onChange={setMinor} error={wrong(save.error, "amount_minor")} /><DateField label="Reached the bank on" value={on} onChange={setOn} error={wrong(save.error, "received_on")} /></div>
+        <div className="two"><MoneyField label="Amount" currency={club.currency} value={amount} onChange={setMinor} error={wrong(save.error, "amount_minor")} /><DateField label="Reached the bank on" from={today} value={on} onChange={setOn} error={wrong(save.error, "received_on")} /></div>
         {off && <Field label={`Why it is ${money(Math.abs(amount - sum), club.currency)} ${amount < sum ? "less" : "more"}`} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(save.error, "difference_reason")} />}
         <Field label="Bank reference" optional value={reference} onChange={(e) => setReference(e.target.value)} error={wrong(save.error, "reference")} />
         <Wrong error={save.error} fields={fields} />

@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { useParams } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
-import { ago, count, date, many, money, today } from "../../format";
+import { useToday } from "../../club";
+import { ago, count, date, many, money } from "../../format";
 import { Area, Button, Choose, type Column, DateField, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, TextButton, Tick, toast, Views } from "../../ui";
 import { type ClubLine, OneClub, useCan, useDo, useSettings, WhoCan, wrong, Wrong } from "./shared";
 
@@ -170,12 +171,12 @@ function EditSteps({ all, onClose }: Shown & { onClose: () => void }) {
 function Accounts({ all }: Shown) {
   const [asking, setAsking] = useState<ReactNode>(null), close = () => setAsking(null), sets = useCan(all.club_id)("settings.manage");
   const account = (code: string) => all.accounts.find((a) => a.code === code)?.name ?? code, tax = (code: string) => all.tax_categories.find((t) => t.code === code)?.name ?? code;
-  const now = all.tax_rates.filter((r) => !r.ends_on || r.ends_on >= today());
+  const today = useToday(all.club_id), now = all.tax_rates.filter((r) => !r.ends_on || r.ends_on >= today);
   return (
     <>
       <Section title="Plans"><div className="listed"><List label="Plans" first="Plan" rows={all.plans} id={(p) => p.plan_id} name={(p) => p.plan} open={sets ? (p) => setAsking(<EditPlan all={all} plan={p} onClose={close} />) : undefined} columns={[{ name: "Income goes to", cell: (p) => account(p.ledger_code) }, { name: "Tax", right: true, phone: true, cell: (p) => tax(p.tax_category) }]} /></div></Section>
       <Section title="Tax" aside={sets && <><TextButton onClick={() => setAsking(<EditCategory all={all} onClose={close} />)}>Add a kind of tax</TextButton><TextButton onClick={() => setAsking(<EditRate all={all} onClose={close} />)}>Add a rate</TextButton></>}>
-        {now.length ? <Facts rows={now.map((r) => [tax(r.category), <>{r.name}, {percent(r.rate_ppm)}<small>{r.starts_on > today() ? `From ${date(r.starts_on)}` : r.ends_on ? `Until ${date(r.ends_on)}` : `Since ${date(r.starts_on)}`}</small></>])} /> : <p className="quiet">No tax is added.</p>}
+        {now.length ? <Facts rows={now.map((r) => [tax(r.category), <>{r.name}, {percent(r.rate_ppm)}<small>{r.starts_on > today ? `From ${date(r.starts_on)}` : r.ends_on ? `Until ${date(r.ends_on)}` : `Since ${date(r.starts_on)}`}</small></>])} /> : <p className="quiet">No tax is added.</p>}
       </Section>
       {Object.entries(kinds).map(([kind, name]) => {
         const rows = all.accounts.filter((a) => a.kind === kind);
@@ -210,11 +211,12 @@ const codeOf = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_").
 const EditCategory = ({ all, onClose }: Closes) => (
   <One all={all} title="Add a kind of tax" fields={["name", "code"]} onClose={onClose} read={(get) => ({ tax_category: { code: codeOf(get("name")), name: get("name") } })}>{(bad) => <Field label="Name" name="name" error={bad("name") ?? bad("code")} />}</One>
 );
-const EditRate = ({ all, onClose }: Closes) => (
-  <One all={all} title="Add a rate" fields={["name", "rate_ppm", "starts_on"]} onClose={onClose} read={(get) => ({ tax_rate: { category: get("category"), name: get("name"), rate_ppm: Math.round(Number(get("rate").replace(",", ".")) * 10_000), starts_on: get("starts_on") } })}>
-    {(bad) => <><Choose label="Kind of tax" name="category">{all.tax_categories.filter((t) => t.code !== "none").map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}</Choose><div className="two"><Field label="Name" name="name" placeholder="State" error={bad("name")} hint="Printed on the invoice." /><Field label="Percent" name="rate" inputMode="decimal" error={bad("rate_ppm")} /></div><DateField label="From" name="starts_on" start={today()} error={bad("starts_on")} hint="A new rate with the same name takes over on this day." /></>}
-  </One>
-);
+const EditRate = ({ all, onClose }: Closes) => {
+  const today = useToday(all.club_id);
+  return <One all={all} title="Add a rate" fields={["name", "rate_ppm", "starts_on"]} onClose={onClose} read={(get) => ({ tax_rate: { category: get("category"), name: get("name"), rate_ppm: Math.round(Number(get("rate").replace(",", ".")) * 10_000), starts_on: get("starts_on") } })}>
+    {(bad) => <><Choose label="Kind of tax" name="category">{all.tax_categories.filter((t) => t.code !== "none").map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}</Choose><div className="two"><Field label="Name" name="name" placeholder="State" error={bad("name")} hint="Printed on the invoice." /><Field label="Percent" name="rate" inputMode="decimal" error={bad("rate_ppm")} /></div><DateField label="From" name="starts_on" from={today} start={today} error={bad("starts_on")} hint="A new rate with the same name takes over on this day." /></>}
+  </One>;
+};
 const EditAccount = ({ all, account, onClose }: Closes & { account: Schemas["LedgerAccount"] }) => (
   <One all={all} title={account.name} fields={["name"]} onClose={onClose} read={(get) => ({ account: { code: account.code, name: get("name"), export_code: get("export_code") || null } })}>
     {(bad) => <><Field label="Name" name="name" defaultValue={account.name} error={bad("name")} /><Field label="Number in your accounting" optional name="export_code" defaultValue={account.export_code ?? ""} /></>}
@@ -222,8 +224,9 @@ const EditAccount = ({ all, account, onClose }: Closes & { account: Schemas["Led
 );
 
 function Journal({ club }: { club: Schemas["Club"] }) {
-  const month = today().slice(0, 8);
-  const [from, setFrom] = useState<string | null>(`${month}01`), [to, setTo] = useState<string | null>(today());
+  const today = useToday(club.id);
+  const [first, setFrom] = useState<string | null>(), [last, setTo] = useState<string | null>();
+  const from = first === undefined ? `${today.slice(0, 8)}01` : first, to = last === undefined ? today : last;
   const query = { club_id: club.id, from: from ?? "", to: to ?? "" };
   const q = useQuery({ queryKey: ["billing", "journal", query], enabled: Boolean(from && to), queryFn: () => ask(api.GET("/v1/billing/journal", { params: { query } })) });
   return (

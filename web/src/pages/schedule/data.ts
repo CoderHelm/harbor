@@ -113,6 +113,14 @@ export function clubMoment(text: string, zone?: string) {
   const [day = "", time] = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "short", timeZone: zone }).format(new Date(text)).split(" ");
   return `${shortDay(day)}, ${sayTime(time!)}`;
 }
+const wall = (at: number, zone?: string) => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "short", timeZone: zone }).format(at).replace(" ", "T");
+/** A moment as 2030-01-31T09:00 on the clock of the club, and back. */
+export const clubLocal = (text: string, zone?: string) => wall(Date.parse(text), zone);
+export function momentOf(local: string, zone?: string) {
+  const meant = Date.parse(`${local}Z`), off = (at: number) => Date.parse(`${wall(at, zone)}Z`) - at;
+  // Twice, since the clock may have changed between the two.
+  return new Date(meant - off(meant - off(meant))).toISOString();
+}
 /** Monday is 1. January 4, 1971 was a Monday. */
 export const weekdayName = (n: number, short = false) => dayName(new Date(Date.UTC(1971, 0, 3 + n)).toISOString().slice(0, 10), short);
 /** Weekdays as people say them: Monday to Friday, or Tuesday and Thursday. */

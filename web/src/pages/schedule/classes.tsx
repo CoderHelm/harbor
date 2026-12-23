@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { useToday } from "../../club";
 import { length, many } from "../../format";
 import { useMay } from "../../session";
 import { Button, Dialog, Either, Empty, Failed, Filters, IconButton, LinkButton, Loading, Page, Problem, Section, TextButton, toast, useKeys } from "../../ui";
@@ -19,7 +20,7 @@ export function Classes() {
   const { club, id } = useOneClub();
   const [query, setQuery] = useSearchParams();
   const set = (name: string, value?: string) => setQuery((q) => { if (value) q.set(name, value); else q.delete(name); return q; }, { replace: true });
-  const here = useMemo(() => localOf(Date.now() / 60_000 - new Date().getTimezoneOffset()).slice(0, 10), []);
+  const here = useToday(id);
   const day = query.get("day") ?? here, view = query.get("view") === "week" ? "week" : "day";
   const coach = query.get("coach") ?? "", room = query.get("room") ?? "", open = query.get("class") ?? undefined;
   const days = week(day), from = days[0]!, to = days[6]!;

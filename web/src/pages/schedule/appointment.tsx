@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api from "../../api";
-import { today } from "../../format";
+import { useToday } from "../../club";
 import { Button, Choose, Dialog, Failed, Field, Loading } from "../../ui";
 import { ask, longDay, loose, useChange, useLists, useFirstClub, wrong } from "./data";
 import { clockOf, dayOf, shift } from "./plan";
@@ -19,7 +19,7 @@ export function AppointmentForm({ person, onClose }: { person: { id: string; fir
   const [coach, setCoach] = useState("");
   const [at, setAt] = useState("");
   const [reason, setReason] = useState("");
-  const from = today();
+  const from = useToday(club);
   const q = useQuery({ queryKey: ["schedule", "openings", club, what], enabled: Boolean(club && what), queryFn: () => ask(api.GET("/v1/appointments/openings", { params: { query: { club_id: club, activity_id: what, from, to: shift(from, 13) } } })) });
   const coaches = [...new Map((q.data ?? []).map((o) => [o.instructor_id, o.instructor]))];
   const times = (q.data ?? []).filter((o) => !coach || o.instructor_id === coach);

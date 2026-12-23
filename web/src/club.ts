@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import api, { ask } from "./api";
+import api, { ask, type Schemas } from "./api";
+import { today } from "./format";
 
 const KEY = "harbor-club";
 const LAST = "harbor-club-last";
@@ -41,4 +42,13 @@ export function useClub() {
   const before = useSyncExternalStore(listen, () => localStorage.getItem(LAST));
   const last = clubs.data?.find((c) => c.id === before);
   return { clubs: clubs.data ?? [], club, last, id: clubs.data && !club ? "" : kept, choose };
+}
+
+/** The day it is at a club, by its own clock and never by the clock of this device. Without one it is the earliest day at any of them, as the server has it. */
+export const todayAt = (clubs: Schemas["Club"][], club?: Schemas["Club"]) => today(club ? club.time_zone : clubs.toSorted((a, b) => today(a.time_zone).localeCompare(today(b.time_zone)))[0]?.time_zone);
+
+/** The day it is at the club chosen at the top, or at the one that is named. Empty is every club. */
+export function useToday(id?: string) {
+  const { clubs, club } = useClub();
+  return todayAt(clubs, id === undefined ? club : clubs.find((c) => c.id === id));
 }

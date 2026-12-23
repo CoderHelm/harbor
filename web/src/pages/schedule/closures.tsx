@@ -1,13 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link, useParams } from "react-router";
 import api, { type Schemas } from "../../api";
+import { useToday } from "../../club";
 import { many } from "../../format";
 import { useMay } from "../../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, Field, List, Loading, Page, PersonField, Problem, type Someone, Views } from "../../ui";
 import { ask, longDay, loose, useChange, useLists, useOneClub, useSpan, wrong } from "./data";
 import { HoldForm, NewHold } from "./hold-form";
-import { dayOf, localOf, shift, span } from "./plan";
+import { dayOf, shift, span } from "./plan";
 import "../schedule.css";
 
 type Rental = Schemas["Rental"];
@@ -18,7 +19,7 @@ export function Closures() {
   const { "*": view = "" } = useParams();
   const { club, id } = useOneClub();
   const rentals = useQuery({ queryKey: ["schedule", "rentals", id], enabled: id !== "", queryFn: () => ask(api.GET("/v1/rentals", { params: { query: { club_id: id } } })) });
-  const today = useMemo(() => localOf(Date.now() / 60_000 - new Date().getTimezoneOffset()).slice(0, 10), []);
+  const today = useToday(id);
   const [adding, setAdding] = useState(false);
   const waiting = rentals.data?.filter((r) => r.state === "asked").length;
   const asks = view === "requests";

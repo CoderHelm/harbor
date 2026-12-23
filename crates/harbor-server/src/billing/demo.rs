@@ -121,7 +121,7 @@ async fn behave(tx: &mut PgConnection, club: Uuid) -> Result<()> {
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "UPDATE billing.payment_method m SET token_ref = m.token_ref || x.word, expires_on = CASE WHEN x.word = '_expired' THEN date_trunc('month', current_date)::date - 1 ELSE m.expires_on END FROM (
+        "UPDATE billing.payment_method m SET token_ref = m.token_ref || x.word, expires_on = CASE WHEN x.word = '_expired' THEN date_trunc('month', platform.today($1))::date - 1 ELSE m.expires_on END FROM (
            SELECT m.id, CASE WHEN kind = 'bank' THEN CASE WHEN n <= 2 THEN '_pending' END WHEN n = 20 THEN '_silent' WHEN n % 97 = 11 THEN '_stolen'
              WHEN n = 31 OR n % 53 = 13 THEN '_expired' WHEN n % 16 = 7 THEN '_declined' END AS word
            FROM (SELECT m.id, m.kind, row_number() OVER (PARTITION BY m.kind ORDER BY a.created_at, a.id) AS n FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id
