@@ -145,6 +145,14 @@ test("the worker can send the payments of a monthly run and take in the answers"
   assert.ok(may("s3:GetObject").includes("/payments/answers/*"));
 });
 
+test("the function that calls providers marks a question before it asks, where nothing announces the mark", () => {
+  const may = (action) => statements(t.Resources.TellerRole).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
+  for (const action of ["s3:PutObject", "s3:GetObject"]) assert.ok(may(action).includes("/payments/begun/*"), action);
+  assert.ok(!may("s3:DeleteObject").includes("/payments/begun/*"));
+  const announced = t.Resources.Files.Properties.NotificationConfiguration.QueueConfigurations;
+  assert.ok(text(announced).includes("payments/asks/") && !text(announced).includes("payments/begun"));
+});
+
 test("photos can be stored, shown and replaced, and go with a copy of the demo", () => {
   const may = (role) => statements(t.Resources[role]).filter((s) => [s.Resource].flat().some((r) => text(r).includes("/photos/*"))).flatMap((s) => s.Action).toSorted();
   assert.deepEqual([...new Set(may("ApiRole"))], ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"]);

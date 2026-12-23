@@ -6,7 +6,7 @@
 
 **You need:** permission to read the database, or a copy of it that is kept for reports. [What to ask for](what-to-ask-for.md#the-best-answer-let-us-read-it) has a letter for that. If the answer is no, [files](06-current.md) work just as well. They are only more work.
 
-> **Honest first.** This is new and has not been proven with any database yet, not with PostgreSQL and not with MySQL or MariaDB. Databases that only speak the PostgreSQL language, such as older ones made for large reports, may need changes. Try yours with `--write` first, and tell us what it said.
+> **Honest first.** This is new, and no club has moved with it yet. It has been tried with PostgreSQL 16, MariaDB 11.8 and MySQL 8.4, on databases made up for the test. Databases that only speak the PostgreSQL language, such as older ones made for large reports, have not been tried and may need changes. Try yours with `--write` first, and tell us what it said.
 
 ## Two ways
 
@@ -17,12 +17,6 @@
 | **Costs** | Nothing much, or about $37 a month if your provider only lets in known addresses | Nothing |
 
 Both read the same way, with the same recipe, and both only read. What they bring goes through the same checks as any file.
-
-```mermaid
-flowchart LR
-  db[(Your current system)] -- reads only --> reader[Harbor's reader, or harbor bring on your computer]
-  reader -- files --> check[The same checks as for any file] --> data[(Members, memberships, balances, classes)]
-```
 
 ## Harbor reads by itself
 
@@ -45,11 +39,11 @@ flowchart LR
 
 Without one, Harbor calls from a different address each time. Many providers let in only addresses on a list. **Get an address** makes one that stays, in your AWS account, for [about $37 a month](../costs.md#only-while-you-read-another-system). It takes up to half an hour to appear.
 
-Give it back when you have switched. If you forget, Harbor gives it back two weeks after nothing uses it. Another one later has another number, so tell your provider again.
+Press **Release address** when you have switched. If you forget, Harbor releases it two weeks after nothing uses it. Another one later has another number, so tell your provider again.
 
 On a server that many teams share, whoever runs the server decides about the address, and it is the same for every team. Harbor reads there once an hour at most.
 
-This part has not been tried in a real AWS account yet.
+This part is untested in a real AWS account.
 
 ## A computer of yours reads
 

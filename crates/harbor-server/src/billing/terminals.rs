@@ -12,7 +12,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::invoices::hold;
-use super::payments::{self, Pay, Payment, fresh, provider_account, question, send};
+use super::payments::{self, Pay, Payment, fresh, provider_account, question, send_saved};
 use super::provider::{AtDesk, Charge, What};
 use super::settings;
 use crate::app::App;
@@ -165,10 +165,7 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     if body.invoice_id.is_none() {
         payments::as_seen(tx, &payer, &payments::Meant { amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again }).await?;
     }
-    payments::not_too_much(tx, &at, &payer, body.amount_minor, body.more_than_owed, &actor).await?;
-    if let Some(invoice) = body.invoice_id {
-        payments::within_bill(tx, &payer, invoice, body.amount_minor).await?;
-    }
+    payments::not_too_much(tx, &at, &payer, body.invoice_id, body.amount_minor, body.more_than_owed, &actor).await?;
     let account = provider_account(tx, account).await?;
     let payment = Uuid::now_v7();
     let asked_at: Option<DateTime<Utc>> = sqlx::query_scalar(
@@ -187,7 +184,7 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     .bind(&actor)
     .fetch_optional(&mut **tx)
     .await?;
-    let asked_at = asked_at.ok_or_else(|| Error::conflict("Another payment of this payer is still on its way."))?;
+    let Some(asked_at) = asked_at else { return Err(Error::conflict(payments::not_saved(tx, payer.id).await?)) };
     let charge = Charge {
         reference: payment,
         token: String::new(),
@@ -204,13 +201,13 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     let shown = payments::one(tx, payment).await?;
     let answer = Answer::new(StatusCode::CREATED, shown.row.version, &shown)?;
     let answer = change.finish(&app, answer).await?;
-    send(&app, ask).await?;
+    send_saved(&app, ask).await;
     fresh(&app, answer).await
 }
 
 /// Ask the provider to stop a payment nobody has an answer for. It says later whether that worked.
 #[utoipa::path(post, path = "/v1/payments/{id}/cancel", operation_id = "cancelPayment", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Payment), (status = 409, body = Problem)))]
-pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Payment>> {
+pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     let mut tx = app.pool.begin().await?;
     let (payer, pay) = payments::held(&mut tx, id).await?;
@@ -218,7 +215,7 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let (true, Some(account)) = (matches!(pay.state.as_str(), "sent" | "unknown"), pay.provider_account_id) else {
         return Err(Error::conflict("Only a payment without an answer can be stopped. Refund this one instead."));
     };
-    let account = provider_account(&mut tx, account).await?;
+    let account = payments::where_it_was_asked(&mut tx, account, id).await?;
     let charge = Charge {
         reference: pay.id,
         token: String::new(),
@@ -240,7 +237,9 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         Some(json!({ "amount_minor": pay.amount_minor, "currency": pay.currency })),
     )
     .await?;
+    let shown = payments::one(&mut tx, id).await?;
+    let answer = Answer::new(StatusCode::OK, shown.row.version, &shown)?;
     tx.commit().await?;
-    send(&app, ask).await?;
-    Ok(Json(payments::one(&mut *app.pool.acquire().await?, id).await?))
+    send_saved(&app, ask).await;
+    fresh(&app, answer).await
 }

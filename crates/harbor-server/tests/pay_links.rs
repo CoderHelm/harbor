@@ -456,7 +456,7 @@ async fn nobody_goes_back_to_the_old_system_with_a_page_open(options: PgPoolOpti
     assert_eq!(open().await.status, StatusCode::CONFLICT, "and no new page gets in between");
     m.back(&turn).await;
     assert_eq!(m.chargeable().await, [""; 0]);
-    sqlx::query("UPDATE billing.club_settings SET pages_stopped_until = NULL").execute(&m.pool).await.unwrap();
+    sqlx::query("DELETE FROM billing.pages_stopped").execute(&m.pool).await.unwrap();
     assert_eq!(open().await.status, StatusCode::CONFLICT, "the old system charges now");
     harbor::billing::daily(&m.app).await;
     let pages = m.fake.books.lock().unwrap().pages.len();
@@ -537,6 +537,11 @@ async fn a_page_a_company_has_open_holds_up_everybody_it_pays_for(pool: PgPool) 
     pay_links::close_all(&m.app, m.club).await.unwrap();
     let closing = back(&turns[0]).await;
     assert!(waits(&closing), "it may be paid until it is known to be closed: {}", closing.body);
+    let who_pays = format!("{}/who-pays", turns[0].split_once("/turns/").unwrap().0);
+    for apart in m.lead.get(&who_pays).await.body["memberships"].as_array().unwrap() {
+        let right = json!({ "keys": [apart["key"]], "reason": "The company pays from now on" });
+        assert_eq!(billing_help::send(&m.lead, "POST", &who_pays, right, None).await.status, StatusCode::OK);
+    }
     let whole = m.turn(json!({ "what": "club" })).await;
     let club = back(&whole).await;
     assert!(waits(&club), "{}", club.body);
@@ -721,6 +726,26 @@ async fn a_bill_that_is_paid_is_not_charged_again_when_something_else_is_owed(po
         assert!(again.body.to_string().contains("paid already"), "{}", again.body);
     }
     assert_eq!((tries(&w).await, w.provider_took().await, w.owes(0).await), (1, 0, PRICE));
+    w.sound().await;
+}
+
+/// Nothing else is owed either, and it is still the bill that is named.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_bill_that_was_all_they_owed_is_not_paid_again(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let locker = bill(&w, LOCKER).await;
+    w.done("POST", "/v1/payments", for_bill(&w, locker, "stored")).await;
+    assert_eq!(w.owes(0).await, 0);
+    for how in ["stored", "cash"] {
+        for more in [false, true] {
+            let mut ask = for_bill(&w, locker, how);
+            ask["more_than_owed"] = json!(more);
+            let again = w.ask("POST", "/v1/payments", ask).await;
+            assert_eq!(again.status, StatusCode::CONFLICT, "{how} {more}: {}", again.body);
+            assert_eq!(again.body["detail"], "This bill has been paid already. Nothing was taken.", "{how} {more}");
+        }
+    }
+    assert_eq!((tries(&w).await, w.provider_took().await, w.credit(0).await), (1, LOCKER, 0));
     w.sound().await;
 }
 

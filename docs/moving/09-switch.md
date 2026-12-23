@@ -29,18 +29,18 @@ If payments or invoices show more than one payer, only the file counts. Harbor n
 
 **Who pays how much has to be the same on both sides** as well. Harbor compares the payers, the price and the currency of every membership with your last complete import, from the first day that is not billed yet. This matters most for an export that comes after the switch: it changes nothing here. A second payer who is only in that file would pay nothing, and a price that was raised there last week would be charged as it was.
 
-Harbor lists each one under **Who pays how much is not the same**. Beside each other stand what the import asks of everybody, from its own price, and what Harbor would charge. The list names the import it was compared with and its day. If a newer one was only checked, or holds only what changed, the list says that too, because it was not compared.
+Harbor lists each one under **Billing differences**. Beside each other stand what the import asks of everybody, from its own price, and what Harbor would charge. The list names the import it was compared with and its day. If a newer one was only checked, or holds only what changed, the list says that too, because it was not compared.
 
 For each membership, do one of these:
 
 - **Change who pays.** The link leads to the member. Open the membership there and press **Share the bill** to add a second payer, change a part or end one.
 - **Change the price** on the membership, from the first day that is not billed.
-- Tick **Harbor is right** and say why. You can tick several that differ for the same cause and answer them together. Each is kept by itself with your name, and Harbor asks again when either side changes. Only a person can say this, never a program with a key.
+- Tick **Keep Harbor's amount** and add a reason. Where the difference is not about money, it is **Keep Harbor's value**. You can tick several that differ for the same cause and answer them together. Each is kept by itself with your name, and Harbor asks again when either side changes. Only a person can say this, never a program with a key.
 
-**Nobody would be billed** stands beside a membership that is not in Harbor, because its rows were refused: a price that cannot be read, a plan that is not there, no plan at all beside a price, no payer, or two rows for one membership that differ in the payer, the price, the state or the dates. A row you left out in the matching, by a word such as "Former", is on the list too when it has a price and no last day that has passed. Your current system is paid for it, and after the switch nobody would be. The list has the name, the plan, the price and the line in your file.
+**Billed by neither system** stands beside a membership that is not in Harbor, because its rows were refused: a price that cannot be read, a plan that is not there, no plan at all beside a price, no payer, or two rows for one membership that differ in the payer, the price, the state or the dates. A row you left out in the matching, by a word such as "Former", is on the list too when it has a price and no last day that has passed. Your current system is paid for it, and after the switch nobody would be. The list has the name, the plan, the price and the line in your file.
 
 - **Correct the file and load it again.** When many have one cause, the list says so above. That is most likely one thing to correct.
-- **Say why nobody pays**, for what should stay out. That is one membership at a time.
+- **Mark as not billed** and add a reason, for what should stay out. That is one membership at a time.
 
 Until each is corrected or has a reason, the club cannot switch, and Harbor charges nobody. A membership that is free or has ended is not on the list. One whose row is too broken to tell counts as paid.
 

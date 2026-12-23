@@ -1,9 +1,11 @@
 //! Stripe, written against its public documentation for the API version below.
 //! It has not been tried with a real account.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Mutex;
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -11,17 +13,33 @@ use super::{
     About, Answer, Charge, Keys, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage, hmac_sha256, same,
     send, text,
 };
+use crate::files::Files;
 
 const VERSION: &str = "2026-12-16.endive";
-const HOST: &str = "https://api.stripe.com/v1";
-/// Stripe forgets a key after 24 hours. Before that, asking again is always safe.
+pub const HOST: &str = "https://api.stripe.com/v1";
+/// Stripe forgets a key after 24 hours. Before that, the same charge sent again is taken once at most. Whether it may still
+/// be taken at all is asked before a question leaves.
 const KEY_LASTS: Duration = Duration::hours(23);
 /// How old a signed notice may be.
 const TOLERANCE: i64 = 300;
 
-pub struct Stripe {
+pub struct Stripe<'a> {
     pub keys: Keys,
     pub http: reqwest::Client,
+    pub host: String,
+    pub files: &'a Files,
+}
+
+/// Where money was asked for, kept from before the first request. Accounts of one organization can share payers and
+/// their cards, and none knows what another was asked: the same question there would take the money again.
+#[derive(Serialize, Deserialize)]
+struct AskedAt {
+    /// A print of the key, which cannot be turned back into it.
+    key: String,
+    /// Stripe's own id for the account, with live or test. None when the key may not read it.
+    account: Option<String>,
+    /// Whether nothing was asked before this was written down.
+    from_the_start: bool,
 }
 
 type Form = Vec<(&'static str, String)>;
@@ -234,16 +252,66 @@ fn method_label(m: &Value) -> Option<(String, String, Option<NaiveDate>)> {
     Some(("bank".into(), format!("Bank account ending {}", text(bank, "/last4")?), None))
 }
 
-impl Stripe {
+/// Where that is kept. On AWS the bucket throws it away after some days.
+pub fn place(reference: Uuid) -> String {
+    format!("payments/begun/{reference}.stripe.json")
+}
+
+impl Stripe<'_> {
     async fn post(&self, path: &str, form: &Form, key: String) -> Result<Reply, Answer> {
         send(
-            self.http.post(format!("{HOST}{path}")).bearer_auth(&self.keys.api_key).header("Stripe-Version", VERSION).header("Idempotency-Key", key).form(form),
+            self.http
+                .post(format!("{}{path}", self.host))
+                .bearer_auth(&self.keys.api_key)
+                .header("Stripe-Version", VERSION)
+                .header("Idempotency-Key", key)
+                .form(form),
         )
         .await
     }
     async fn get(&self, path: &str, query: &[(&str, String)]) -> Result<Reply, Answer> {
         let query: Vec<String> = query.iter().map(|(k, v)| format!("{k}={v}")).collect();
-        send(self.http.get(format!("{HOST}{path}?{}", query.join("&"))).bearer_auth(&self.keys.api_key).header("Stripe-Version", VERSION)).await
+        send(self.http.get(format!("{}{path}?{}", self.host, query.join("&"))).bearer_auth(&self.keys.api_key).header("Stripe-Version", VERSION)).await
+    }
+
+    /// The account the key belongs to, with live or test, since both can go by one id.
+    async fn account(&self, key: &str) -> Option<String> {
+        static KNOWN: Mutex<BTreeMap<String, Option<String>>> = Mutex::new(BTreeMap::new());
+        let known = |k: &str| KNOWN.lock().ok()?.get(k).cloned();
+        if let Some(account) = known(key) {
+            return account;
+        }
+        let reply = self.get("/account", &[]).await.ok()?;
+        let mode = self.keys.api_key.split('_').nth(1).unwrap_or_default();
+        let account = if reply.status == 200 { text(&reply.body, "/id").map(|id| format!("{id} {mode}")) } else { None };
+        if let (200 | 403, Ok(mut known)) = (reply.status, KNOWN.lock()) {
+            known.insert(key.into(), account.clone());
+        }
+        account
+    }
+
+    /// Makes sure that money is only ever asked for, and looked for, at one account. Says whether everything that was
+    /// ever asked for under this reference was asked there, so that what is not there never happened.
+    async fn at_its_account(&self, reference: Uuid, first: bool) -> Result<bool, Answer> {
+        let unsure = |_| Answer::Refused { why: "Harbor could not write down which Stripe account this is asked at, so it was not sent.".into() };
+        let place = place(reference);
+        let key = hex::encode(hmac_sha256(self.keys.api_key.as_bytes(), b"harbor"));
+        if self.files.get(&place).await.map_err(unsure)?.is_none() {
+            let now = AskedAt { key: key.clone(), account: self.account(&key).await, from_the_start: first };
+            let bytes = serde_json::to_vec(&now).map_err(|e| unsure(e.into()))?;
+            if self.files.put_new(&place, bytes).await.map_err(unsure)? {
+                return Ok(first);
+            }
+        }
+        let kept = self.files.get(&place).await.map_err(unsure)?.unwrap_or_default();
+        let kept: AskedAt = serde_json::from_slice(&kept).map_err(|e| unsure(e.into()))?;
+        if kept.key == key || (kept.account.is_some() && kept.account == self.account(&key).await) {
+            return Ok(kept.from_the_start);
+        }
+        let there = kept.account.as_deref().and_then(|a| a.split(' ').next()).unwrap_or("that is not known");
+        Err(Answer::Refused {
+            why: format!("This was asked at the Stripe account {there}, and the key in Harbor may belong to another one. Nothing was asked again."),
+        })
     }
 
     /// Every item of a list, page after page.
@@ -267,6 +335,32 @@ impl Stripe {
                 return Ok(out);
             }
         }
+    }
+
+    async fn take(&self, c: &Charge) -> Answer {
+        or(self.post("/payment_intents", &charge_form(c), c.reference.to_string()).await, |r| read_charge(&r))
+    }
+
+    async fn look_for_charge(&self, c: &Charge, sure: bool) -> Answer {
+        let mut query = vec![("created[gte]", (c.asked_at - Duration::hours(1)).timestamp().to_string())];
+        if let Some(payer) = &c.payer {
+            query.push(("customer", payer.clone()));
+        }
+        or(self.all("/payment_intents", &query).await, |list| {
+            let never = || if sure { Answer::Charge(Outcome::Never) } else { not_there() };
+            list.iter().find(|v| our(v, "harbor_payment") == Some(c.reference)).map_or_else(never, intent)
+        })
+    }
+
+    async fn look_for_refund(&self, r: &Refund, sure: bool) -> Answer {
+        or(self.all("/refunds", &[("payment_intent", r.payment_ref.clone())]).await, |list| {
+            let never = || if sure { Answer::Refund(RefundOutcome::Never) } else { not_there() };
+            list.iter().find(|v| our(v, "harbor_refund") == Some(r.reference)).map_or_else(never, refund_outcome)
+        })
+    }
+
+    async fn give_back(&self, r: &Refund) -> Answer {
+        or(self.post("/refunds", &refund_form(r), r.reference.to_string()).await, |r| read_refund(&r))
     }
 
     async fn find_payouts(&self, since: NaiveDate, until: NaiveDate) -> Result<Vec<Payout>, Answer> {
@@ -359,6 +453,11 @@ impl Stripe {
     }
 }
 
+/// Not in the list of an account, when it is not certain that it was only ever asked for there.
+fn not_there() -> Answer {
+    Answer::Unknown { why: "It is not at the Stripe account Harbor has a key for, and Harbor cannot show that it was asked for nowhere else.".into() }
+}
+
 fn or<T>(result: Result<T, Answer>, then: impl FnOnce(T) -> Answer) -> Answer {
     match result {
         Ok(v) => then(v),
@@ -366,36 +465,56 @@ fn or<T>(result: Result<T, Answer>, then: impl FnOnce(T) -> Answer) -> Answer {
     }
 }
 
-impl Provider for Stripe {
+impl Provider for Stripe<'_> {
     async fn charge(&self, c: &Charge) -> Answer {
-        or(self.post("/payment_intents", &charge_form(c), c.reference.to_string()).await, |r| read_charge(&r))
+        match self.at_its_account(c.reference, true).await {
+            Ok(_) => self.take(c).await,
+            Err(answer) => answer,
+        }
     }
 
     async fn charge_state(&self, c: &Charge) -> Answer {
+        let sure = match self.at_its_account(c.reference, false).await {
+            Ok(sure) => sure,
+            Err(answer) => return answer,
+        };
         if Utc::now() - c.asked_at < KEY_LASTS {
             // The same key gives the first answer again, or charges now if the first never arrived.
-            return self.charge(c).await;
+            return self.take(c).await;
         }
-        let mut query = vec![("created[gte]", (c.asked_at - Duration::hours(1)).timestamp().to_string())];
-        if let Some(payer) = &c.payer {
-            query.push(("customer", payer.clone()));
+        self.look_for_charge(c, sure).await
+    }
+
+    async fn find_charge(&self, c: &Charge) -> Answer {
+        match self.at_its_account(c.reference, false).await {
+            Ok(sure) => self.look_for_charge(c, sure).await,
+            Err(answer) => answer,
         }
-        or(self.all("/payment_intents", &query).await, |list| {
-            list.iter().find(|v| our(v, "harbor_payment") == Some(c.reference)).map_or(Answer::Charge(Outcome::Never), intent)
-        })
     }
 
     async fn refund(&self, r: &Refund) -> Answer {
-        or(self.post("/refunds", &refund_form(r), r.reference.to_string()).await, |r| read_refund(&r))
+        match self.at_its_account(r.reference, true).await {
+            Ok(_) => self.give_back(r).await,
+            Err(answer) => answer,
+        }
     }
 
     async fn refund_state(&self, r: &Refund) -> Answer {
+        let sure = match self.at_its_account(r.reference, false).await {
+            Ok(sure) => sure,
+            Err(answer) => return answer,
+        };
         if Utc::now() - r.asked_at < KEY_LASTS {
-            return self.refund(r).await;
+            return self.give_back(r).await;
         }
-        or(self.all("/refunds", &[("payment_intent", r.payment_ref.clone())]).await, |list| {
-            list.iter().find(|v| our(v, "harbor_refund") == Some(r.reference)).map_or(Answer::Refund(RefundOutcome::Never), refund_outcome)
-        })
+        self.look_for_refund(r, sure).await
+    }
+
+    async fn find_refund(&self, r: &Refund) -> Answer {
+        match self.at_its_account(r.reference, false).await {
+            Ok(sure) => self.look_for_refund(r, sure).await,
+            Err(answer) => answer,
+        }
     }
 
     async fn store_page(&self, p: &StorePage) -> Answer {

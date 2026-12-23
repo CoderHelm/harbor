@@ -23,6 +23,8 @@ pub struct InTheWay {
     pub message: String,
     /// Where to deal with it: the key of a step.
     pub step: String,
+    /// The import to open, when it is dealt with there.
+    pub import_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -116,7 +118,7 @@ fn found(done: bool, evidence: impl Into<String>) -> Found {
 }
 
 fn way(found: &mut Found, step: &str, message: impl Into<String>) {
-    found.way.push(InTheWay { message: message.into(), step: step.into() });
+    found.way.push(InTheWay { message: message.into(), step: step.into(), import_id: None });
 }
 
 fn count(n: i64, one: &str, many: &str) -> String {
@@ -174,7 +176,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     .await?;
     let mut check = match (&last, open.len()) {
         (None, _) => found(false, "Nothing was loaded yet."),
-        (_, 0) if nobody > 0 => found(false, format!("{} would be billed by nobody.", count(nobody, "membership", "memberships"))),
+        (_, 0) if nobody > 0 => found(false, format!("{} would not be billed by either system.", count(nobody, "membership", "memberships"))),
         (_, 0) if refused.is_empty() => found(true, "No row was refused."),
         (_, 0) => found(true, format!("{} refused, each with a reason.", count(refused.iter().map(|r| r.rows).sum(), "row was", "rows were"))),
         (_, n) => found(
@@ -187,7 +189,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         ),
     };
     if nobody > 0 && last.is_some() {
-        way(&mut check, "switch", format!("{} would be billed by nobody. Look at each under Switch.", count(nobody, "membership", "memberships")));
+        way(&mut check, "switch", format!("{} would not be billed by either system. Look at each under Switch.", count(nobody, "membership", "memberships")));
     }
     for r in open.iter().take(3) {
         way(&mut check, "check", format!("{}: {} ({}).", r.file, r.message.trim_end_matches('.'), count(r.rows, "row", "rows")));
@@ -323,6 +325,9 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         }
         if let Some(why) = shares::unsettled(db, about.source.as_deref()).await? {
             way(&mut switch, "check", why);
+            if let Some(w) = switch.way.last_mut() {
+                w.import_id = shares::where_to_say(db, about.source.as_deref()).await?;
+            }
         } else if let Some(why) = payers::changes_since(db, about.source.as_deref(), true).await? {
             way(&mut switch, "check", why);
         } else if let Some(why) = payers::in_words(&apart) {

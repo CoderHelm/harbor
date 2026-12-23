@@ -4,11 +4,11 @@ needs: The files your current system exports
 also: import upload migrate spreadsheet excel csv switch
 ---
 
-# Bring your data in
+# Import data
 
-At the end your members, families, memberships and balances are in Harbor, and you have seen that every row and every amount is accounted for. Send the spreadsheets your current system exports, as they are. Harbor works out what the columns mean, you correct it, and nothing is saved until every row has been read and you say so.
+An import brings your members, families, memberships and balances into Harbor, and shows you that every row and every amount is accounted for. Send the spreadsheets your current system exports, as they are. Harbor works out what the columns mean, you correct it, and nothing is saved until every row has been read and you say so.
 
-This page is the walk through. [How a move goes](how-a-move-goes.md) is the plan around it, from the first test to the day you switch.
+This page is the walk through. [How migration works](how-a-move-goes.md) is the plan around it, from the first test to the day you switch.
 
 ## What to export
 
@@ -65,14 +65,14 @@ When it is done, Harbor compares what it holds with your files, row by row, and 
 
 If anything is missing, this page says exactly what.
 
-## Do it again
+## Import again
 
 Send a newer export whenever you like. Your answers are remembered, only what changed is loaded, and a file that has not changed does nothing.
 
 - **Work done in Harbor is kept.** If staff changed a record since it was loaded, a new import leaves it alone and says so. Replacing it is a box you tick.
 - **Nothing is deleted.** A row that is gone from a newer file is reported.
 
-## Without the screens
+## Import from a script
 
 Match the files once on screen, then save the answers beside the next export as `mapping.json`. From then on the whole move can run from a script:
 

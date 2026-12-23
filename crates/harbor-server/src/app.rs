@@ -107,6 +107,7 @@ impl App {
 
     /// Asks the directory something. The answer is found under this id.
     pub async fn ask(&self, id: Uuid, question: Question) -> Result<()> {
+        change::something_left();
         let Some(directory) = self.directory.clone() else { return Ok(directory::send(&self.files, id, &question).await?) };
         if self.work == Work::Caller {
             return Ok(directory.act(&self.files, id, question).await?);
@@ -597,7 +598,10 @@ pub(crate) fn routes() -> Router<App> {
 
 /// The routes on one database, with what stands before each of them.
 pub(crate) fn on(routes: Router<App>, app: App) -> Router {
-    routes.route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key)).with_state(app)
+    routes
+        .route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key))
+        .route_layer(axum::middleware::from_fn(change::once_more))
+        .with_state(app)
 }
 
 /// What every answer carries, whoever gives it.

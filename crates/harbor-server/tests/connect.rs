@@ -414,7 +414,7 @@ async fn the_key_hands_over_one_system_and_nothing_else(pool: PgPool) {
     assert_eq!(key.get("/v1/feeds/harbour-desk/next").await.status, 401);
 }
 
-/// Tables in a new MariaDB database, and a user who may read them. `connect/mariadb.sh` starts the server.
+/// Tables in a new MariaDB or MySQL database, and a user who may read them. `connect/mariadb.sh` starts the server.
 async fn courts(pool: PgPool) -> (Place, sqlx::MySqlPool) {
     let port = std::env::var("HARBOR_TEST_MARIADB_PORT").map_or(53306, |p| p.parse().unwrap());
     let dir = std::env::var("HARBOR_TEST_MARIADB_DIR").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/test-mariadb").into());
@@ -440,8 +440,8 @@ async fn courts(pool: PgPool) -> (Place, sqlx::MySqlPool) {
 }
 
 #[sqlx::test]
-#[ignore = "needs MariaDB: run connect/mariadb.sh first"]
-async fn a_mariadb_is_read_the_same_way(pool: PgPool) {
+#[ignore = "needs MariaDB or MySQL: run connect/mariadb.sh first"]
+async fn mariadb_and_mysql_are_read_the_same_way(pool: PgPool) {
     let (p, theirs) = courts(pool).await;
     p.bring().await;
     assert_eq!((p.count("people.person").await, p.count("memberships.membership").await, p.count("people.person_note").await), (90, 90, 0));

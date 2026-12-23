@@ -70,11 +70,14 @@ jobs:
       - run: cargo clippy --locked --all-targets --features aws -- -D warnings
       - run: cargo test --locked --features aws --no-fail-fast
         if: ${{ !cancelled() }}
-      - name: Reading a MariaDB
+      - name: Reading a MariaDB and a MySQL
         if: ${{ !cancelled() }}
         run: |
-          sh crates/harbor-server/tests/connect/mariadb.sh
-          cargo test --locked --features aws --test connect -- --ignored
+          for image in mariadb:11.8 mysql:8.4; do
+            MARIADB_IMAGE=$image sh crates/harbor-server/tests/connect/mariadb.sh
+            cargo test --locked --features aws --test connect -- --ignored
+            docker rm -f harbor-test-mariadb
+          done
       - name: The written format and the API description are current
         if: ${{ !cancelled() }}
         run: |

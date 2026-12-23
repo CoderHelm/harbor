@@ -693,6 +693,10 @@ async fn nobody_is_switched_or_charged_while_it_is_open_who_shares_a_bill(pool: 
     let real: String = sqlx::query_scalar("SELECT pg_get_functiondef('platform.shares_open(text)'::regprocedure)").fetch_one(&pool).await.unwrap();
     let (n, ada, fay) = (id(&pool, "clubs", "N").await, id(&pool, "people", "ada").await, id(&pool, "people", "fay").await);
     let path = format!("/v1/moves/{north}/turns");
+    let last: Uuid = sqlx::query_scalar("SELECT id FROM platform.import_batch WHERE state = 'done' AND whole ORDER BY finished_at DESC LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
 
     for (why, sql, says) in SHARES_OPEN {
         sqlx::raw_sql(*sql).execute(&pool).await.unwrap();
@@ -704,7 +708,9 @@ async fn nobody_is_switched_or_charged_while_it_is_open_who_shares_a_bill(pool: 
         }
         let steps = boss.get(&format!("/v1/moves/{north}")).await.body["steps"].clone();
         let way = steps.as_array().unwrap().iter().find(|s| s["key"] == "switch").unwrap()["in_the_way"].clone();
-        assert!(way.as_array().unwrap().iter().any(|w| w["step"] == "check" && w["message"].as_str().unwrap().contains(says)), "{why}: {way}");
+        let open = way.as_array().unwrap().iter().find(|w| w["step"] == "check" && w["message"].as_str().unwrap().contains(says));
+        let to = if *why == "not_said" { json!(last) } else { Value::Null };
+        assert_eq!(open.unwrap_or_else(|| panic!("{why}: {way}"))["import_id"], to, "{why}");
         settle_shares(&pool, &real).await;
     }
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.move_turn").fetch_one(&pool).await.unwrap(), 0);
@@ -1985,6 +1991,7 @@ async fn a_payer_who_is_only_in_a_later_file_stops_the_first_charge_until_harbor
     assert_eq!(set.status, 201, "{}", set.body);
 
     assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
+    accept(&boss, &north, path.rsplit('/').next().unwrap()).await;
     let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 3 }))).await;
     assert_eq!(yes.status, 200, "{}", yes.body);
     let run = bill_month(&app, n, month(0)).await;
@@ -2031,6 +2038,7 @@ async fn saying_that_harbor_is_right_counts_until_either_side_changes(pool: PgPo
     assert!(not_confirmed(&boss, &path, 3).await.contains("Harbor has Cy Moss 26.40 and Fay Lund 53.60"));
     sqlx::query("DELETE FROM billing.split").execute(&pool).await.unwrap();
 
+    accept(&boss, &north, path.rsplit('/').next().unwrap()).await;
     let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2 }))).await;
     assert_eq!(yes.status, 200, "{}", yes.body);
     bill_month(&app, id(&pool, "clubs", "N").await, month(0)).await;
@@ -2167,7 +2175,7 @@ async fn nobody_is_switched_while_a_member_listed_with_two_payers_would_be_bille
     assert_eq!(open[0]["rows"], json!([{ "file": "memberships", "line": 6 }, { "file": "memberships", "line": 7 }]));
     assert!(open[0]["why"].as_str().unwrap().contains("they do not name the same payer: cy or fay."), "{open:?}");
     assert_eq!(boss.get(&format!("/v1/moves/{north}/refused")).await.body, json!([]));
-    assert_eq!(step(&boss, &north, "check").await["evidence"], "1 membership would be billed by nobody.");
+    assert_eq!(step(&boss, &north, "check").await["evidence"], "1 membership would not be billed by either system.");
 
     // Every gate was passed over, and that is not an answer to this.
     let says = "One membership is paid for in your current system and not in Harbor, so nobody would be billed. Solo of Cy Moss or Fay Lund (m5), memberships line 6, memberships line 7:";
@@ -2372,6 +2380,7 @@ async fn nobody_is_charged_while_a_later_file_has_a_member_with_two_payers(pool:
     nobody_shares(&boss, &north).await;
     assert!(not_confirmed(&boss, &path, 2).await.contains("Solo of Cy Moss or Fay Lund (m5)"));
     harbor_is_right(&boss, &north, &who_pays(&boss, &north).await[0]).await;
+    accept(&boss, &north, path.rsplit('/').next().unwrap()).await;
     let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2 }))).await;
     assert_eq!(yes.status, 200, "{}", yes.body);
 }
@@ -3305,17 +3314,7 @@ async fn waits_for(pool: PgPool, name: &str, of_a_company: bool, by_agreement: b
     let company = if of_a_company { Some(company(&pool, name).await) } else { None };
     if by_agreement {
         let half = half_for_fay(&pool, company.unwrap()).await;
-        // Said before either of them moved, so nobody was asked who charges the company.
-        let what = json!({ "what": "start_share", "agreement_id": half, "company_id": company, "company": name, "basis_points": 5_000, "until": null });
-        sqlx::query(
-            "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by) VALUES (gen_random_uuid(), $1, 1, 'start_share', $2, $3, 'Works there', 'done', '{}')",
-        )
-        .bind(m4)
-        .bind(month(0))
-        .bind(what)
-        .execute(&pool)
-        .await
-        .unwrap();
+        // It came with the files, so nobody was asked who charges the company.
         sqlx::query(
             "INSERT INTO memberships.membership_share (membership_id, agreement_id, company_id, basis_points, starts_on) VALUES ($1, $2, $3, 5000, $4)",
         )
@@ -3593,6 +3592,7 @@ async fn a_price_that_changed_there_since_stops_the_first_charge_until_it_is_rig
 
     this_month_was_billed_there(&boss, &path, m4).await;
     assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
+    accept(&boss, &north, path.rsplit('/').next().unwrap()).await;
     let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2 }))).await;
     assert_eq!(yes.status, 200, "{}", yes.body);
     bill_month(&app, id(&pool, "clubs", "N").await, month(1)).await;

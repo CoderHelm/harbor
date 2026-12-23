@@ -20,12 +20,16 @@ use harbor_core::check::Folder;
 use hmac::{KeyInit, Mac};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::billing_help::{EVERYTHING, month, send};
 use crate::common::{Client, Reply, actor, folder, with_person};
 
 pub const ACCOUNT: &str = "TidewaterCards";
+/// A merchant account of another company, which knows nothing of the keys of requests at the first.
+pub const OTHER_ACCOUNT: &str = "TidewaterNew";
+pub const OTHER_KEY: &str = "other-company";
 const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
 
 /// One charge the bank really made.
@@ -33,6 +37,7 @@ const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec
 pub struct Taken {
     pub reference: String,
     pub psp: String,
+    pub account: String,
     pub payer: String,
     pub token: String,
     pub amount: i64,
@@ -63,6 +68,8 @@ pub struct Books {
     pub looks: HashMap<String, usize>,
     pub report: String,
     pub down: bool,
+    /// The next charge says that it arrived, and waits here before anything is taken.
+    pub wait: Option<Arc<(Notify, Notify)>>,
     /// No charge gets an answer, and none is made.
     pub mute: bool,
     pub terminal: HashMap<String, Value>,
@@ -93,10 +100,25 @@ fn may(headers: &HeaderMap) -> Result<(), Said> {
     }
 }
 
+/// The key of another company opens its own merchant account and no other.
+fn may_at(headers: &HeaderMap, account: &Value) -> Result<(), Said> {
+    let account = account.as_str().unwrap();
+    if headers.get("x-api-key").is_some_and(|k| k == OTHER_KEY) {
+        return if account == OTHER_ACCOUNT { Ok(()) } else { Err(no(StatusCode::FORBIDDEN, "901", "Invalid Merchant Account")) };
+    }
+    may(headers)
+}
+
 async fn payments(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Said, Said> {
-    may(&headers)?;
-    let key = headers["idempotency-key"].to_str().unwrap().to_string();
+    let wait = books.lock().unwrap().wait.take();
+    if let Some(wait) = wait {
+        wait.0.notify_one();
+        wait.1.notified().await;
+    }
+    may_at(&headers, &body["merchantAccount"])?;
+    let key = headers["idempotency-key"].to_str().unwrap();
     assert!(key.len() <= 64);
+    let key = format!("{} {key}", body["merchantAccount"]);
     let mut b = books.lock().unwrap();
     if let Some(said) = b.answers.get(&key) {
         return Ok((StatusCode::OK, Json(said.clone())));
@@ -108,7 +130,7 @@ async fn payments(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Js
     let token = body["paymentMethod"]["storedPaymentMethodId"].as_str().unwrap().to_string();
     let amount = body["amount"]["value"].as_i64().unwrap();
     assert_eq!((body["shopperInteraction"].as_str(), body["recurringProcessingModel"].as_str().is_some()), (Some("ContAuth"), true));
-    let there = b.stored.get(&(account, payer.clone())).is_some_and(|l| l.iter().any(|m| m["id"] == token.as_str()));
+    let there = b.stored.get(&(account.clone(), payer.clone())).is_some_and(|l| l.iter().any(|m| m["id"] == token.as_str()));
     if !there {
         return Err(no(StatusCode::UNPROCESSABLE_ENTITY, "800", "Contract not found"));
     }
@@ -116,7 +138,14 @@ async fn payments(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Js
     let said = if token.contains("poor") {
         json!({ "pspReference": psp, "resultCode": "Refused", "refusalReason": "Not enough balance", "refusalReasonCode": "12", "merchantReference": body["reference"] })
     } else {
-        b.taken.push(Taken { reference: body["reference"].as_str().unwrap().into(), psp: psp.clone(), payer: payer.clone(), token, amount });
+        b.taken.push(Taken {
+            reference: body["reference"].as_str().unwrap().into(),
+            psp: psp.clone(),
+            account: account.clone(),
+            payer: payer.clone(),
+            token,
+            amount,
+        });
         json!({ "pspReference": psp, "resultCode": "Authorised", "amount": body["amount"], "merchantReference": body["reference"] })
     };
     b.answers.insert(key, said.clone());
@@ -142,11 +171,14 @@ async fn stored(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Quer
 }
 
 async fn refund(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Path(psp): Path<String>, Json(body): Json<Value>) -> Result<Said, Said> {
-    may(&headers)?;
+    may_at(&headers, &body["merchantAccount"])?;
     let mut b = books.lock().unwrap();
-    let key = headers["idempotency-key"].to_str().unwrap().to_string();
+    let key = format!("{} {}", body["merchantAccount"], headers["idempotency-key"].to_str().unwrap());
     if let Some(said) = b.answers.get(&key) {
         return Ok((StatusCode::CREATED, Json(said.clone())));
+    }
+    if b.taken.iter().any(|t| t.psp == psp && body["merchantAccount"] != t.account.as_str()) {
+        return Err(no(StatusCode::UNPROCESSABLE_ENTITY, "167", "Original pspReference required for this operation"));
     }
     b.refunds.push((psp.clone(), body["amount"]["value"].as_i64().unwrap()));
     let said =
@@ -156,7 +188,8 @@ async fn refund(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Path
 }
 
 async fn cancel(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Said, Said> {
-    may(&headers)?;
+    may_at(&headers, &body["merchantAccount"])?;
+    assert_eq!(body["merchantAccount"], ACCOUNT);
     books.lock().unwrap().cancels.push(body["paymentReference"].as_str().unwrap().into());
     Ok((StatusCode::CREATED, Json(json!({ "pspReference": "CAN1", "status": "received", "paymentReference": body["paymentReference"] }))))
 }
@@ -506,9 +539,23 @@ impl Mover {
         format!("/v1/moves/{}", self.leads("POST", "/v1/moves", body).await["id"].as_str().unwrap())
     }
 
+    /// Says that nobody shares a bill, when no file does.
+    async fn nobody_shares(&self) {
+        let last: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM platform.import_batch WHERE source = 'old' AND state = 'done' AND whole AND platform.shares_open('old') = 'not_said' ORDER BY finished_at DESC, id DESC LIMIT 1",
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .unwrap();
+        if let Some(last) = last {
+            self.leads("POST", &format!("/v1/imports/{last}/nobody-shares"), json!({ "name": "Rosa Hale" })).await;
+        }
+    }
+
     /// Switches a club or some people. Nobody is charged by it.
     pub async fn turn(&self, body: Value) -> String {
         let path = self.the_move().await;
+        self.nobody_shares().await;
         if body["what"] == "club" {
             for gate in ["data", "billing", "payments", "staff", "back"] {
                 self.leads("PUT", &format!("{path}/gates/{gate}/pass"), json!({ "reason": "This is only a test club." })).await;

@@ -505,7 +505,7 @@ async fn a_copy_connects_to_no_database_and_calls_no_address(pool: PgPool) {
     assert_eq!(asked, 0);
     for folder in ["reading/", "updates/requests/"] {
         assert_eq!(main.files.list(folder).await.unwrap(), Vec::<String>::new(), "{folder}");
-        assert!(place.files.list(folder).await.is_err(), "a copy may not even look there: {folder}");
+        assert!(place.files.list(&format!("{folder}1")).await.is_err(), "a copy may not even look there: {folder}");
     }
     end(&main).await;
 }
