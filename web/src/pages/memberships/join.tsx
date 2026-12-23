@@ -28,7 +28,9 @@ export function Join() {
   const plans = usePlans().filter((p) => !p.currency || !club || p.currency === club.currency);
   const [planId, setPlan] = useState("");
   const plan = plans.find((p) => p.id === planId);
-  const [from, setFrom] = useState<string | null>(today());
+  const now = today(club?.time_zone);
+  const [picked, setFrom] = useState<string | null>();
+  const from = picked === undefined ? now : picked;
   const [covers, setCovers] = useState<Someone[]>([]);
   const [payer, setPayer] = useState<Someone | null>(null);
   const [by, setBy] = useState(false);
@@ -36,7 +38,7 @@ export function Join() {
   const [agreement, setAgreement] = useState("");
   const [reason, setReason] = useState("");
   const [adding, setAdding] = useState<{ typed: string; as: "holder" | "covered" }>();
-  const agreements = useAgreements(holder?.id ?? "", planId, from ?? today());
+  const agreements = useAgreements(holder?.id ?? "", planId, from ?? now);
 
   useEffect(() => { if (asked) setHolder({ id: asked.id, name: `${asked.first_name} ${asked.last_name}` }); }, [asked]);
   const home = (family?.homes ?? []).flatMap((h) => h.people).filter((p) => p.person_id !== holder?.id);
@@ -94,7 +96,7 @@ export function Join() {
                 </label>
               ))}
             </fieldset>
-            <DateField label="First day" value={from} onChange={setFrom} min={addMonths(today(), -1)} quick={[{ name: "Today", day: today() }, { name: `${date(`${addMonths(today(), 1).slice(0, 8)}01`)}`, day: `${addMonths(today(), 1).slice(0, 8)}01` }]} error={wrong("starts_on")} />
+            <DateField label="First day" value={from} onChange={setFrom} from={now} min={addMonths(now, -1)} quick={[{ name: "Today", day: now }, { name: `${date(`${addMonths(now, 1).slice(0, 8)}01`)}`, day: `${addMonths(now, 1).slice(0, 8)}01` }]} error={wrong("starts_on")} />
             {holder && room > 0 && (
               <fieldset>
                 <legend>Who else it covers, up to {room} more</legend>

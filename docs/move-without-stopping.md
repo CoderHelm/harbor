@@ -34,16 +34,12 @@ Harbor saves each request before it sends it, and sends it once. If no answer co
 
 ## Before the switch
 
-For each booking Harbor also works out what it would have said itself. Every difference is on a list, and an open one stops the switch. Doors are not compared yet.
+For each booking Harbor also works out what it would have said itself. Every difference is on a list, and an open one stops the switch.
 
 ## Switching, and going back
 
 The switch is for one club at a time. It waits for the last answers, for a minute at most. If something is still open, nothing changes and the page says what it was.
 
 Going back is one press until Harbor has billed or taken any money there. After that it is a handover, member by member.
-
-## Where it stands
-
-This is not released yet. It works against a pretend system that comes with Harbor and has not been tried with a real one. [What works today](status.md) has the rest.
 
 [How a move goes](spec/05-moving-your-data.md) has the steps before this one.
