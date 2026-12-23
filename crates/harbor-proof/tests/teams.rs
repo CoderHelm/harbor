@@ -17,13 +17,15 @@ async fn two_teams() -> Result<(World, World)> {
 }
 
 /// Everybody of both teams has one bill, pays it at the desk, and is never sent another.
-async fn both_paid_once(teams: [World; 2]) -> Result<()> {
-    for mut w in teams {
+async fn both_paid_once(mut teams: [World; 2]) -> Result<()> {
+    for w in &mut teams {
         assert_eq!(w.bills_sent().await?, EACH_ONCE, "how many bills each member has");
         w.holds().await?;
         for n in 0..3 {
             ensure!(w.cash(n, PRICE).await?, "the desk could not take what they owe");
         }
+    }
+    for mut w in teams {
         w.bill().await?;
         w.rest().await?;
         assert_eq!(w.bills_sent().await?, EACH_ONCE, "how many bills each member has after some days");

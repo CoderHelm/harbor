@@ -341,6 +341,69 @@ async fn one_worker_is_at_a_run(pool: PgPool) {
     all_once(&w, run).await;
 }
 
+/// The connections that hold the lock of a run.
+async fn holders(w: &World) -> Vec<i32> {
+    let sql = "SELECT a.pid FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE a.datname = current_database() AND l.locktype = 'advisory' AND l.mode = 'ExclusiveLock' AND l.granted";
+    sqlx::query_scalar(sql).fetch_all(&w.pool).await.unwrap()
+}
+
+/// Nothing is said on the connection that holds the lock while a payer is waited for. The database closes quiet
+/// connections of a team, here after a second.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_run_that_is_quiet_for_long_keeps_its_lock(pool: PgPool) {
+    let quiet = pool.connect_options().as_ref().clone().options([("idle_session_timeout", "1s")]);
+    let pool = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect_with(quiet).await.unwrap();
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    let run = w.started().await;
+    let mut tx = w.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(w.accounts[0]).execute(&mut *tx).await.unwrap();
+    let others = async {
+        until_one_waits(&w, "any").await;
+        let before = holders(&w).await;
+        assert_eq!(before.len(), 1);
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert_eq!(holders(&w).await, before, "the lock was lost");
+        assert!(seen(&w, run).await["failure"].is_null());
+        tx.rollback().await.unwrap();
+    };
+    tokio::join!(bill(&w, run), others);
+    all_once(&w, run).await;
+    let tries: i32 = sqlx::query_scalar("SELECT tries FROM billing.run_work WHERE run_id = $1").bind(run).fetch_one(&w.pool).await.unwrap();
+    assert_eq!((tries, troubles(&w, run).await), (1, 0));
+}
+
+/// Then two workers are at the run for a moment, and each payer is still held by one of them at a time.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn another_worker_takes_over_when_the_lock_is_lost_and_nobody_is_charged_twice(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    let run = w.started().await;
+    let mut tx = w.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(w.accounts[0]).execute(&mut *tx).await.unwrap();
+    let others = async {
+        until_one_waits(&w, "any").await;
+        let first = holders(&w).await;
+        assert_eq!(first.len(), 1);
+        sqlx::query("SELECT pg_terminate_backend($1)").bind(first[0]).execute(&w.pool).await.unwrap();
+        let free = async {
+            for _ in 0..400 {
+                if holders(&w).await.iter().any(|pid| *pid != first[0]) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let second = holders(&w).await;
+            assert!(second.len() == 1 && second != first, "nobody took the run over: {second:?}");
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            tx.rollback().await.unwrap();
+        };
+        tokio::join!(bill(&w, run), free);
+    };
+    tokio::join!(bill(&w, run), others);
+    bill(&w, run).await;
+    all_once(&w, run).await;
+    assert_eq!(troubles(&w, run).await, 0);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_run_that_stops_the_server_each_time_waits_for_a_person(pool: PgPool) {
     let app = app(pool);
