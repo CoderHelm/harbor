@@ -1002,6 +1002,7 @@ pub async fn who_billed(
         return Err(Error::invalid("only", "Say who was billed there for one membership at a time, and through which day."));
     }
     let open = unbilled(tx, &about, &now).await?;
+    let today = crate::db::today(tx, Some(about.club()?)).await?;
     for membership in &body.memberships {
         let Some(due) = open.iter().find(|d| d.membership_id == *membership) else {
             return Err(Error::invalid("memberships", "One of these is not on the list any more. Read it again."));
@@ -1011,7 +1012,7 @@ pub async fn who_billed(
                 return Err(Error::invalid("through", format!("{} is billed until the day before {} already.", due.payer, due.from)));
             }
             if let Some(only) = &body.only {
-                if due.from > Utc::now().date_naive() {
+                if due.from > today {
                     return Err(Error::invalid("only", "These days have not begun yet. Answer for everyone who pays, or once they have."));
                 }
                 if through != due.to {

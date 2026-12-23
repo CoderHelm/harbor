@@ -11,7 +11,7 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(() => page.close());
 
 const saved = () => expect(page.locator(".saving")).toContainText("Saved");
-const title = `Night swim ${Date.now()}`;
+const title = `Night swim ${Date.now() % 1000}`;
 
 test("a page is written beside its preview, published, changed and brought back", async () => {
   await page.goto("/website");
@@ -28,6 +28,19 @@ test("a page is written beside its preview, published, changed and brought back"
 
   await text.pressSequentially("Lanes by lamplight until ten.");
   await expect(page.getByRole("complementary", { name: "Preview" })).toContainText("Lanes by lamplight until ten.");
+  await saved();
+
+  // Only a link that leads to a page is taken.
+  await page.getByRole("button", { name: "Link", exact: true }).click();
+  const linking = page.getByRole("dialog");
+  for (const bad of ["javascript:alert(1)", "//example.com", "/\\example.com"]) {
+    await linking.getByLabel("Address").fill(bad);
+    await linking.getByRole("button", { name: "Add link" }).click();
+    await expect(linking).toContainText("Write a web address");
+  }
+  await linking.getByLabel("Address").fill("example.com/lanes");
+  await linking.getByRole("button", { name: "Add link" }).click();
+  await expect(text.getByRole("link", { name: "example.com/lanes" })).toHaveAttribute("href", "https://example.com/lanes");
   await saved();
   await page.getByRole("button", { name: "Publish" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
@@ -64,12 +77,41 @@ test("what two people type at once is never lost", async ({ browser }) => {
   await expect(other.getByLabel("Title")).toHaveValue("The sauna is being rebuilt");
   await other.getByLabel("In one sentence").fill("Back in spring.");
   await expect(other.locator(".saving")).toContainText("Saved");
-  await other.getByLabel("Title").fill("A new sauna");
+  // Both write the same field, and the other's words arrive first, whatever the clock does.
+  let arrive = () => {};
+  const held = new Promise<void>((done) => { arrive = done; });
+  const draft = /\/v1\/content\/[^/]+\/draft$/;
+  await page.route(draft, async (route) => { await held; await route.continue(); });
+  const sending = page.waitForRequest(draft);
   await page.getByLabel("Title").fill("The sauna closes");
-  await expect(page.getByRole("alert").or(other.getByRole("alert")).first()).toBeVisible();
+  await sending;
+  await other.getByLabel("Title").fill("A new sauna");
+  await expect(other.locator(".saving")).toContainText("Saved");
+  arrive();
+  // Whoever comes second is told, keeps their words and chooses. The first has nothing to decide.
+  const both = page.getByRole("alert");
+  await expect(both).toContainText("Theirs: A new sauna");
+  await expect(page.getByLabel("Title")).toHaveValue("The sauna closes");
+  await expect(other.getByRole("alert")).toHaveCount(0);
+  await expect(other.getByLabel("Title")).toHaveValue("A new sauna");
   // Another field from the other person comes in by itself.
-  await expect(page.getByLabel("In one sentence")).toHaveValue("Back in spring.", { timeout: 20_000 });
+  await expect(page.getByLabel("In one sentence")).toHaveValue("Back in spring.");
+  await both.getByRole("button", { name: "Keep mine" }).click();
+  await expect(both).toHaveCount(0);
+  await saved();
+  await other.reload();
+  await expect(other.getByLabel("Title")).toHaveValue("The sauna closes");
+  await page.unroute(draft);
   await other.close();
+});
+
+test("a plan says what it will cost, from when and who has to approve it", async () => {
+  await page.goto("/plans");
+  await page.getByRole("link", { name: "One Club", exact: true }).click();
+  const change = page.locator(".around li").filter({ hasText: "Waits for approval by" });
+  await expect(change).toContainText("Live");
+  await expect(change).toContainText(/\$134\.00 from .*20\d\d/);
+  await expect(change).toContainText("Petra Novak");
 });
 
 test("a change waits for a second person, and goes out once it is approved", async () => {
@@ -87,12 +129,12 @@ test("a change waits for a second person, and goes out once it is approved", asy
 test("nobody approves what they wrote", async () => {
   await page.goto("/prices/offer");
   await page.getByRole("button", { name: "New price rule or offer" }).click();
-  await page.getByLabel("Name").fill(`Rowers ${Date.now()}`);
+  await page.getByLabel("Name").fill("Rowers");
   await page.getByLabel("Percentage off").fill("10");
   await page.getByRole("button", { name: "Start a draft" }).click();
   await page.getByRole("button", { name: "Send for review" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Send" }).click();
-  await expect(page.getByRole("region").filter({ hasText: "asks for a review" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Review" })).toContainText("Grace Lin asks for a review");
   await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
 });
 
@@ -147,6 +189,8 @@ test("an image is described before it is added", async () => {
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAEklEQVR4nGP4z8CAB+GTG8HSALfKY52fTcuYAAAAAElFTkSuQmCC", "base64");
   await page.locator("input[type=file]").setInputFiles({ name: "IMG_2041.png", mimeType: "image/png", buffer: png });
   const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("canvas.sending")).toBeVisible();
+  expect(await dialog.locator("canvas.sending").evaluate((c: HTMLCanvasElement) => [c.width, c.height, c.getContext("2d")!.getImageData(5, 5, 1, 1).data[3]])).toEqual([10, 10, 255]);
   await dialog.getByRole("button", { name: "Add image" }).click();
   await expect(dialog).toContainText("Say in a few words what it shows.");
   await dialog.getByLabel("What it shows").fill("A red lane marker");

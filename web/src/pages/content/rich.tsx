@@ -3,7 +3,7 @@ import { Button, Dialog, Field as Input } from "../../ui";
 import { type Block, image, type Span } from "./data";
 
 const tags = { text: "p", heading: "h2", subheading: "h3", quote: "blockquote" } as const;
-const safe = (link: string) => /^(https?:|mailto:|tel:|\/(?!\/))/i.test(link);
+const safe = (link: string) => /^(https?:|mailto:|tel:|\/(?![/\\]))/i.test(link);
 
 /** Running text as people see it. Made from its parts and never from HTML. */
 export function Rich({ blocks, fill, show = image }: { blocks: Block[] | undefined; fill?: (text: string) => ReactNode; show?: (id: string) => string }) {
@@ -210,10 +210,8 @@ export function RichEditor({ label, blocks, onChange, onImage, fill = [], descri
         setLinking(false);
         back();
         if (document.getSelection()?.isCollapsed) {
-          const a = document.createElement("a");
-          a.href = to;
-          a.textContent = to.replace(/^(https?:\/\/|mailto:|tel:)/, "");
-          document.getSelection()?.getRangeAt(0).insertNode(a);
+          const a = draw([{ type: "text", text: [{ text: to.replace(/^(https?:\/\/|mailto:|tel:)/, ""), link: to }] }]).querySelector("a");
+          if (a) document.getSelection()?.getRangeAt(0).insertNode(a);
           tell();
         } else run("createLink", to);
       }} />}

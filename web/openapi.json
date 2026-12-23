@@ -19699,6 +19699,63 @@
           }
         }
       },
+      "ContentNext": {
+        "type": "object",
+        "description": "What something will be, from when, and who has to agree.",
+        "required": [
+          "summary",
+          "retires"
+        ],
+        "properties": {
+          "approvers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ContentBy"
+            },
+            "description": "Who can approve it. Missing when nobody has to, and for a key."
+          },
+          "release": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the release it goes out with."
+          },
+          "retires": {
+            "type": "boolean",
+            "description": "It goes away instead."
+          },
+          "starts_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Missing when it starts as soon as somebody publishes it."
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ContentStatus",
+                "description": "How far its draft is. Missing when it is published and only waits for its day."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The same parts as the summary of what it is now."
+          }
+        }
+      },
       "ContentPage": {
         "type": "object",
         "required": [
@@ -19905,13 +19962,9 @@
           "title",
           "summary",
           "field",
-          "live",
-          "draft"
+          "live"
         ],
         "properties": {
-          "draft": {
-            "type": "boolean"
-          },
           "field": {
             "type": "string",
             "description": "The field that points here."
@@ -19925,6 +19978,17 @@
           },
           "live": {
             "type": "boolean"
+          },
+          "next": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ContentNext",
+                "description": "What is on its way to it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "summary": {
             "type": "array",
@@ -20268,8 +20332,7 @@
       "ContentSending": {
         "type": "object",
         "required": [
-          "id",
-          "url"
+          "id"
         ],
         "properties": {
           "id": {
@@ -20277,8 +20340,15 @@
             "format": "uuid"
           },
           "url": {
-            "type": "string",
-            "description": "Where to PUT the file."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Secret",
+                "description": "Send the file here with PUT. None when the request is repeated: announce the image again then."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

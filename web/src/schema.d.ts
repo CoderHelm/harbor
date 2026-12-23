@@ -6157,6 +6157,23 @@ export interface components {
              */
             starts_on?: string | null;
         };
+        /** @description What something will be, from when, and who has to agree. */
+        ContentNext: {
+            /** @description Who can approve it. Missing when nobody has to, and for a key. */
+            approvers?: components["schemas"]["ContentBy"][] | null;
+            /** @description The name of the release it goes out with. */
+            release?: string | null;
+            /** @description It goes away instead. */
+            retires: boolean;
+            /**
+             * Format: date
+             * @description Missing when it starts as soon as somebody publishes it.
+             */
+            starts_on?: string | null;
+            status?: components["schemas"]["ContentStatus"] | null;
+            /** @description The same parts as the summary of what it is now. */
+            summary: string[];
+        };
         ContentPage: {
             /** @description How many of each kind there are for you to see, by its code. */
             counts: {
@@ -6223,13 +6240,13 @@ export interface components {
         };
         /** @description Something that points at this record. */
         ContentRelated: {
-            draft: boolean;
             /** @description The field that points here. */
             field: string;
             /** Format: uuid */
             id: string;
             kind: string;
             live: boolean;
+            next?: components["schemas"]["ContentNext"] | null;
             summary: string[];
             title: string;
         };
@@ -6331,8 +6348,7 @@ export interface components {
         ContentSending: {
             /** Format: uuid */
             id: string;
-            /** @description Where to PUT the file. */
-            url: string;
+            url?: components["schemas"]["Secret"] | null;
         };
         /** @description Shown only while another field has one of these values. */
         ContentShowWhen: {

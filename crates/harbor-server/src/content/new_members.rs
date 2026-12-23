@@ -16,8 +16,8 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::draft::{answer, cannot_answer, insert};
-use super::publish::{alone, costs, go};
-use super::{STORED, Status, Stored, by_code, covers, drafts, hold, ids_in, kind_of, names, reach, sees, stored, title};
+use super::publish::{alone, go};
+use super::{STORED, Status, Stored, by_code, covers, drafts, hold, ids_in, kind_of, names, reach, said, sees, stored, title};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit};
@@ -186,8 +186,8 @@ pub(crate) async fn write_new_member_prices(tx: &mut PgConnection, actor: &Value
             }
         };
         if let Some(draft) = stored(tx, item, false).await? {
-            let said = costs(&draft, json!({ "kind": "price", "title": title, "part_of": import }));
-            audit(tx, actor, "price.taken_from_members", ("content", item), None, None, Some(said)).await?;
+            let after = said("price", &title, &draft.body, json!({ "part_of": import }));
+            audit(tx, actor, "price.taken_from_members", ("content", item), None, None, Some(after)).await?;
         }
         written += 1;
     }

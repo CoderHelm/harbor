@@ -109,8 +109,8 @@ fn covers(caller: &Caller, permission: &str, clubs: &[Uuid]) -> Result<()> {
 async fn seen(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<Vec<Vec<Uuid>>> {
     let bodies: Vec<Value> = sqlx::query_scalar(
         "WITH standing AS (SELECT body, number, starts_on FROM catalog.standing_version WHERE item_id = $1),
-           live AS (SELECT body FROM standing WHERE starts_on IS NULL OR starts_on <= current_date ORDER BY starts_on DESC NULLS LAST, number DESC LIMIT 1)
-         SELECT body FROM catalog.draft WHERE item_id = $1 UNION SELECT body FROM live UNION SELECT body FROM standing WHERE starts_on > current_date
+           live AS (SELECT body FROM standing WHERE starts_on IS NULL OR starts_on <= platform.today(NULL) ORDER BY starts_on DESC NULLS LAST, number DESC LIMIT 1)
+         SELECT body FROM catalog.draft WHERE item_id = $1 UNION SELECT body FROM live UNION SELECT body FROM standing WHERE starts_on > platform.today(NULL)
          UNION SELECT body FROM catalog.version WHERE item_id = $1 AND NOT EXISTS (SELECT 1 FROM standing)",
     )
     .bind(id)
@@ -139,6 +139,24 @@ async fn known_links(db: &mut PgConnection, caller: &Caller, kind: &Kind, values
         })?;
     }
     Ok(())
+}
+
+/// What the log says about a change to a record: what it is, its amount, its club when it has
+/// one of its own, and `more`.
+fn said(kind: &str, title: &str, values: &Values, more: Value) -> Value {
+    let mut after = json!({ "kind": kind, "title": title });
+    let amount = values.get("amount").unwrap_or(&Value::Null);
+    if let (Some(minor), Some(currency)) = (amount["amount_minor"].as_i64(), amount["currency"].as_str()) {
+        after["amount_minor"] = json!(minor);
+        after["currency"] = json!(currency);
+    }
+    if let [club] = content::clubs(values)[..] {
+        after["club_id"] = json!(club);
+    }
+    for (name, value) in more.as_object().into_iter().flatten().filter(|(_, v)| !v.is_null()) {
+        after[name.as_str()] = value.clone();
+    }
+    after
 }
 
 /// The few words kept about somebody beside what they did.

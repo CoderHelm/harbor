@@ -1,6 +1,7 @@
 //! What Tidewater sells and says. All of it invented, and written the way a club would write it.
 
 use std::collections::HashMap;
+use std::pin::Pin;
 
 use chrono::{Datelike, Days, Months, NaiveDate, Utc};
 use harbor_core::content::{self, Values};
@@ -66,19 +67,21 @@ impl Demo<'_> {
     }
 
     /// Something published so many days ago, or to come when that is below zero.
-    async fn live(&mut self, word: &'static str, kind: &str, days_ago: i64, values: Value) -> Result<()> {
-        let id = self.item(word, kind).await?;
-        let (values, title) = self.values(kind, values).await?;
-        let needs = kind_of(&self.kinds, kind)?.needs_review;
-        let number: i32 =
-            sqlx::query_scalar("SELECT coalesce(max(number), 0) + 1 FROM catalog.version WHERE item_id = $1").bind(id).fetch_one(&mut *self.db).await?;
-        let (version, approval) = (Uuid::now_v7(), needs.then(Uuid::now_v7));
-        let written = self.today - Days::new(days_ago.max(2) as u64);
-        let starts = if days_ago < 0 { self.today + Days::new(days_ago.unsigned_abs()) } else { written };
-        let clubs = content::clubs(&values);
-        let body = Value::Object(values);
-        if let Some(a) = approval {
-            sqlx::query(
+    /// On the heap, as `draft` is, because the lists below call them so often that they would fill the stack.
+    fn live(&mut self, word: &'static str, kind: &str, days_ago: i64, values: Value) -> Pin<Box<impl Future<Output = Result<()>>>> {
+        Box::pin(async move {
+            let id = self.item(word, kind).await?;
+            let (values, title) = self.values(kind, values).await?;
+            let needs = kind_of(&self.kinds, kind)?.needs_review;
+            let number: i32 =
+                sqlx::query_scalar("SELECT coalesce(max(number), 0) + 1 FROM catalog.version WHERE item_id = $1").bind(id).fetch_one(&mut *self.db).await?;
+            let (version, approval) = (Uuid::now_v7(), needs.then(Uuid::now_v7));
+            let written = self.today - Days::new(days_ago.max(2) as u64);
+            let starts = if days_ago < 0 { self.today + Days::new(days_ago.unsigned_abs()) } else { written };
+            let clubs = content::clubs(&values);
+            let body = Value::Object(values);
+            if let Some(a) = approval {
+                sqlx::query(
                 "INSERT INTO catalog.approval (id, item_id, draft_version, approved, body, retires, by, created_at) VALUES ($1, $2, 1, true, $3, false, $4, $5::date + time '15:10')",
             )
             .bind(a)
@@ -88,25 +91,25 @@ impl Demo<'_> {
             .bind(written)
             .execute(&mut *self.db)
             .await?;
-        }
-        sqlx::query(
-            "INSERT INTO catalog.version (id, item_id, number, title, body, clubs, starts_on, origin, written_by, approval_id, published_by, published_at)
+            }
+            sqlx::query(
+                "INSERT INTO catalog.version (id, item_id, number, title, body, clubs, starts_on, origin, written_by, approval_id, published_by, published_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, 'harbor', $8, $9, $10, $11::date + time '15:30')",
-        )
-        .bind(version)
-        .bind(id)
-        .bind(number)
-        .bind(title)
-        .bind(body)
-        .bind(&clubs)
-        .bind(starts)
-        .bind(json!([self.writer]))
-        .bind(approval)
-        .bind(&self.second)
-        .bind(written)
-        .execute(&mut *self.db)
-        .await?;
-        sqlx::query(
+            )
+            .bind(version)
+            .bind(id)
+            .bind(number)
+            .bind(title)
+            .bind(body)
+            .bind(&clubs)
+            .bind(starts)
+            .bind(json!([self.writer]))
+            .bind(approval)
+            .bind(&self.second)
+            .bind(written)
+            .execute(&mut *self.db)
+            .await?;
+            sqlx::query(
             "INSERT INTO catalog.due (version_id, club_id, starts_on) SELECT $1, id, $2 FROM platform.club WHERE cardinality($3::uuid[]) = 0 OR id = ANY($3)",
         )
         .bind(version)
@@ -114,28 +117,32 @@ impl Demo<'_> {
         .bind(&clubs)
         .execute(&mut *self.db)
         .await?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Something somebody is working on. Of a published record, only what differs is given.
-    async fn draft(&mut self, word: &'static str, kind: &str, changed: Value) -> Result<()> {
-        let id = self.item(word, kind).await?;
-        let last: Option<(Value, i32)> = sqlx::query_as("SELECT body, number FROM catalog.standing_version WHERE item_id = $1 ORDER BY number DESC LIMIT 1")
-            .bind(id)
-            .fetch_optional(&mut *self.db)
-            .await?;
-        let mut body = last.as_ref().and_then(|l| l.0.as_object().cloned()).unwrap_or_default();
-        body.extend(changed.as_object().cloned().unwrap_or_default());
-        let (values, title) = self.values(kind, Value::Object(body)).await?;
-        sqlx::query("INSERT INTO catalog.draft (item_id, title, body, based_on, writers) VALUES ($1, $2, $3, $4, $5)")
-            .bind(id)
-            .bind(title)
-            .bind(Value::Object(values))
-            .bind(last.map(|l| l.1))
-            .bind(json!([self.writer]))
-            .execute(&mut *self.db)
-            .await?;
-        Ok(())
+    fn draft(&mut self, word: &'static str, kind: &str, changed: Value) -> Pin<Box<impl Future<Output = Result<()>>>> {
+        Box::pin(async move {
+            let id = self.item(word, kind).await?;
+            let last: Option<(Value, i32)> =
+                sqlx::query_as("SELECT body, number FROM catalog.standing_version WHERE item_id = $1 ORDER BY number DESC LIMIT 1")
+                    .bind(id)
+                    .fetch_optional(&mut *self.db)
+                    .await?;
+            let mut body = last.as_ref().and_then(|l| l.0.as_object().cloned()).unwrap_or_default();
+            body.extend(changed.as_object().cloned().unwrap_or_default());
+            let (values, title) = self.values(kind, Value::Object(body)).await?;
+            sqlx::query("INSERT INTO catalog.draft (item_id, title, body, based_on, writers) VALUES ($1, $2, $3, $4, $5)")
+                .bind(id)
+                .bind(title)
+                .bind(Value::Object(values))
+                .bind(last.map(|l| l.1))
+                .bind(json!([self.writer]))
+                .execute(&mut *self.db)
+                .await?;
+            Ok(())
+        })
     }
 
     async fn ask(&mut self, word: &str, note: &str) -> Result<()> {
@@ -201,7 +208,8 @@ pub async fn prices(app: &App) -> Result<()> {
     let (writer, second) = staff(&mut tx).await?;
     let ids = brought(&mut tx).await?;
     let kinds = by_code(&mut tx).await?;
-    let mut d = Demo { db: &mut tx, kinds, ids, writer, second, today: Utc::now().date_naive() };
+    let today = super::today(&mut tx, &[]).await?;
+    let mut d = Demo { db: &mut tx, kinds, ids, writer, second, today };
     for (word, plan, minor) in PLAN_PRICES {
         d.live(word, "price", 139, json!({ "product": d.id(plan), "amount": usd(minor) })).await?;
     }
@@ -242,12 +250,13 @@ pub async fn tidewater(app: &App) -> Result<()> {
         ids.insert(photo.word, id);
     }
     let kinds = by_code(&mut tx).await?;
-    let mut d = Demo { db: &mut tx, kinds, ids, writer: kofi, second: petra, today: Utc::now().date_naive() };
-    sold(&mut d).await?;
-    rules(&mut d).await?;
-    paperwork(&mut d).await?;
-    words(&mut d).await?;
-    under_way(&mut d).await?;
+    let today = super::today(&mut tx, &[]).await?;
+    let mut d = Demo { db: &mut tx, kinds, ids, writer: kofi, second: petra, today };
+    Box::pin(sold(&mut d)).await?;
+    Box::pin(rules(&mut d)).await?;
+    Box::pin(paperwork(&mut d)).await?;
+    Box::pin(words(&mut d)).await?;
+    Box::pin(under_way(&mut d)).await?;
     tx.commit().await?;
     arrive(app).await?;
     Ok(())
@@ -265,7 +274,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         ),
         (
             "one",
-            "gym",
+            "lockers",
             "One Club",
             "Your home club, every day.",
             ("monthly", 1, None, 30),
@@ -283,7 +292,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         ("annual", "court_photo", "Annual", "All clubs, paid once a year.", ("yearly", 1, Some(12), 30), "Twelve months for the price of ten."),
         (
             "swim",
-            "dive",
+            "hall",
             "Junior Swim Team",
             "Coached swimming three times a week.",
             ("monthly", 1, None, 14),
@@ -297,8 +306,8 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
     }
     let courts = d.all(&["lakeside", "foundry"]);
     for (word, picture, name, about, minutes, people, clubs) in [
-        ("lesson", "dive", "Swim lesson, one to one", "Half an hour in the teaching pool with a coach.", 30, 1, None),
-        ("training", "gym", "Personal training", "An hour with a coach who knows your plan.", 60, 1, None),
+        ("lesson", "hall", "Swim lesson, one to one", "Half an hour in the teaching pool with a coach.", 30, 1, None),
+        ("training", "studio", "Personal training", "An hour with a coach who knows your plan.", 60, 1, None),
         ("court", "court_photo", "Tennis court", "An indoor court, rackets included.", 60, 4, Some(courts)),
     ] {
         let image = d.id(picture);
@@ -306,7 +315,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
             .await?;
     }
     for (word, picture, name, about, sessions, service, days, share) in [
-        ("pack10", "gym", "Ten training sessions", "One to one, at times you agree with your coach.", 10, "training", 180, false),
+        ("pack10", "studio", "Ten training sessions", "One to one, at times you agree with your coach.", 10, "training", 180, false),
         ("pack5", "pool", "Five swim lessons", "Enough to go from the steps to the deep end.", 5, "lesson", 90, true),
     ] {
         let values = json!({ "name": name, "description": about, "image": d.id(picture), "sessions": sessions, "services": [d.id(service)], "good_for_days": days, "can_share": share });
@@ -553,7 +562,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
         (
             "c_foundry",
             "foundry",
-            "gym",
+            "lockers",
             "Tidewater Foundry",
             "Free weights, racks and a studio in the old iron works.",
             "77 Saltbox Way\nFoundry, CO 80202",
@@ -586,7 +595,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
         "lanes",
         "news",
         20,
-        json!({ "title": "Two more lanes before breakfast", "summary": "The pool at Harbour now opens all six lanes at six.", "image": d.id("dive"),
+        json!({ "title": "Two more lanes before breakfast", "summary": "The pool at Harbour now opens all six lanes at six.", "image": d.id("hall"),
             "clubs": [d.id("harbour")], "body": body }),
     )
     .await?;
@@ -668,7 +677,7 @@ async fn under_way(d: &mut Demo<'_>) -> Result<()> {
     d.draft("student", "offer", json!({ "name": "Students", "change": "percent", "percent": 20, "products": d.all(&["one", "offpeak"]), "max_age": 26 }))
         .await?;
     d.answer("student", false, Some("Everybody of 26 and under would get this, student or not. Can we ask for a code instead?")).await?;
-    d.draft("sauna", "news", json!({ "title": "The sauna is being rebuilt", "image": d.id("gym"), "clubs": [d.id("harbour")] })).await?;
+    d.draft("sauna", "news", json!({ "title": "The sauna is being rebuilt", "image": d.id("lockers"), "clubs": [d.id("harbour")] })).await?;
     let summary = "We close early on Christmas Eve and take one day off. The pool opens an hour later than the gym.";
     d.draft("holiday", "news", json!({ "summary": summary })).await
 }

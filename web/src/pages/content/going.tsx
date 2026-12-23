@@ -2,8 +2,8 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { type ReactNode, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, once, type Schemas } from "../../api";
-import { useClub } from "../../club";
-import { ago, date, local, many, month, moment, today, weekdayDate } from "../../format";
+import { useClub, useToday } from "../../club";
+import { ago, date, local, many, month, moment, weekdayDate } from "../../format";
 import { useMay } from "../../session";
 import { Button, DateField, Dialog, Effect, Empty, Failed, Field, Finish, IconButton, LinkButton, List, Loading, type Option, Options, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
 import { addDays, addMonths, weekdayOf } from "../../ui/dates";
@@ -52,11 +52,12 @@ function Named({ release, onClose, onDone }: { release?: Release; onClose: () =>
       : ask(api.POST("/v1/content/releases", { headers: once(), body: { name, starts_on: on ?? undefined } })),
     onSuccess: (r) => { onDone(r); onClose(); },
   });
+  const now = useToday();
   return (
     <Dialog title={release ? "Name and day" : "New release"} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
         <Field label="Name" required maxLength={120} placeholder="Such as Spring prices" value={name} onChange={(e) => setName(e.target.value)} />
-        <DateField label="Day it goes out" optional value={on} min={today()} onChange={setOn} hint="It starts at midnight at each club. Empty is the moment it is published." />
+        <DateField label="Day it goes out" optional value={on} min={now} onChange={setOn} hint="It starts at midnight at each club. Empty is the moment it is published." />
         {save.error && <p className="wrong" role="alert">{save.error.message}</p>}
         <footer><Button onClick={onClose}>Cancel</Button><Button kind="main" type="submit" busy={save.isPending}>{release ? "Save" : "Start a release"}</Button></footer>
       </form>
@@ -117,7 +118,7 @@ export function OneRelease() {
                 <div>
                   <h3><Link to={address(i.kind, i.id)}>{i.title || "Unnamed"}</Link></h3>
                   <small>{listed([kindName(i.kind), ...i.summary.map(local)])}</small>
-                  {i.retires ? <p>Not offered any more.</p> : i.changes.length > 0 && <Changes changes={i.changes} />}
+                  {i.retires ? <p>Not offered any more.</p> : i.changes.length > 0 && <Changes changes={i.changes} as="h4" />}
                 </div>
                 {!out && <p>{i.to_fix ? <Problem>{many(i.to_fix, "thing")} to put right</Problem> : <span>{draftWord(i.status ?? "")}</span>}{writes && <TextButton aria-label={`Take out ${i.title}`} disabled={change.isPending} onClick={() => change.mutate({ remove: [i.id] }, { onSuccess: () => toast(`${i.title} is out of the release. Its draft stays.`, () => ask(api.GET("/v1/content/releases/{id}", { params: { path: { id } } })).then((now) => ask(api.PATCH("/v1/content/releases/{id}", { params: { path: { id }, header: { "If-Match": `"${now.version}"` } }, body: { add: [i.id] } }))).then(keep)) })}>Take out</TextButton>}</p>}
               </li>
@@ -144,7 +145,7 @@ export function Calendar() {
   const [params, setParams] = useSearchParams();
   const address = useAddress(), kindName = useKindName();
   const { clubs, id: club } = useClub();
-  const now = today(), asked = params.get("month") ?? "";
+  const now = useToday(club), asked = params.get("month") ?? "";
   const first = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked) ? `${asked}-01` : `${now.slice(0, 8)}01`;
   const begin = addDays(first, -weekdayOf(first)), end = addDays(addMonths(first, 1), -1);
   const q = useQuery({ queryKey: ["content", "calendar", first], placeholderData: keepPreviousData, queryFn: () => ask(api.GET("/v1/content/calendar", { params: { query: { from: first, to: end } } })) });

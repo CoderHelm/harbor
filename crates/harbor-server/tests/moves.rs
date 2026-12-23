@@ -279,6 +279,24 @@ async fn a_club_that_is_followed_is_read_only_and_says_where_to_change_it(pool: 
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_plans_with_one_name_and_price_are_told_apart_by_their_old_numbers(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let two = [
+        ("plans", "solo,Solo,monthly\n", "solo,Solo,monthly\nother,Solo,monthly\n"),
+        ("memberships", "m2,solo,N,ada,active,2020-01-01,50.00", "m2,other,N,ada,active,2020-01-01,80.00"),
+    ];
+    load(&app, &clubs(&two)).await;
+    let made = Uuid::now_v7();
+    sqlx::query("INSERT INTO catalog.plan (id, name, billing_cadence) VALUES ($1, 'Solo', 'monthly')").bind(made).execute(&pool).await.unwrap();
+
+    let plans = boss.get("/v1/plans").await.body;
+    let mut told: Vec<_> = plans.as_array().unwrap().iter().map(|p| (p["old_id"].as_str(), p["name"].as_str().unwrap(), p["usual_minor"].as_i64())).collect();
+    told.sort();
+    assert_eq!(told, [(None, "Solo", None), (Some("other"), "Solo", Some(8000)), (Some("solo"), "Solo", Some(8000))]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_database_itself_refuses_a_write_in_the_wrong_place(pool: PgPool) {
     let app = app(pool.clone());
     let boss = someone(&app, ALL).await;

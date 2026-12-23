@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{self, Answer, Begin, audit, event};
+use crate::change::{self, Answer, Begin, Secret, audit, event};
 use crate::error::{Error, Problem, Result};
 use crate::files::Upload;
 
@@ -177,8 +177,8 @@ pub struct NewImage {
 #[schema(as = ContentSending)]
 pub struct Sending {
     pub id: Uuid,
-    /// Where to PUT the file.
-    pub url: String,
+    /// Send the file here with PUT. None when the request is repeated: announce the image again then.
+    pub url: Option<Secret>,
 }
 
 fn alt(text: &str) -> Result<&str> {
@@ -223,7 +223,7 @@ pub async fn add_image(State(app): State<App>, caller: Caller, headers: HeaderMa
         Upload::Url(url) => url,
         Upload::Here => format!("/v1/content/images/{id}/file"),
     };
-    let answer = Answer::new(StatusCode::CREATED, 1, &Sending { id, url })?;
+    let answer = Answer::new(StatusCode::CREATED, 1, &Sending { id, url: Some(Secret(url)) })?;
     change.finish(&app, answer).await
 }
 

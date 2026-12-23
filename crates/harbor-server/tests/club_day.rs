@@ -357,7 +357,7 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/demo_memberships.rs", &[]),
     ("src/hosted/front.rs", &["demo::old_system("]),
     ("src/hosted/keeper.rs", &[]),
-    ("src/main.rs", &["demo::tidewater(", "moving::example("]),
+    ("src/main.rs", &["demo::tidewater(", "moving::example(", "chrono::Local::now()"]),
     ("src/moves/demo.rs", &[]),
     ("src/overview.rs", &[]),
     ("src/people.rs", &["$5 = 'no_guardian'", "to_person_id = p.id AND 'sign_for'", "$5 = 'ending_soon'", "Duration::hours(14)"]),

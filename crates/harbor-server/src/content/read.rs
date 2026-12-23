@@ -284,7 +284,70 @@ pub struct Related {
     /// The field that points here.
     pub field: String,
     pub live: bool,
-    pub draft: bool,
+    /// What is on its way to it.
+    pub next: Option<Next>,
+}
+
+/// What something will be, from when, and who has to agree.
+#[derive(Serialize, ToSchema)]
+#[schema(as = ContentNext)]
+pub struct Next {
+    /// The same parts as the summary of what it is now.
+    pub summary: Vec<String>,
+    /// It goes away instead.
+    pub retires: bool,
+    /// How far its draft is. Missing when it is published and only waits for its day.
+    pub status: Option<Status>,
+    /// Missing when it starts as soon as somebody publishes it.
+    pub starts_on: Option<NaiveDate>,
+    /// The name of the release it goes out with.
+    pub release: Option<String>,
+    /// Who can approve it. Missing when nobody has to, and for a key.
+    pub approvers: Option<Vec<By>>,
+}
+
+/// A published version whose day has not come.
+#[derive(FromRow)]
+struct Later {
+    item_id: Uuid,
+    kind: String,
+    #[sqlx(json)]
+    body: Values,
+    starts_on: NaiveDate,
+    retires: bool,
+}
+
+/// Somebody whose role lets them approve, and where. None is every club.
+type Approver = (Uuid, String, Option<Vec<Uuid>>);
+
+async fn approvers(db: &mut PgConnection) -> Result<Vec<Approver>> {
+    Ok(sqlx::query_as(
+        "WITH held AS (
+           SELECT staff_user_id, role_id, clubs FROM platform.role_grant
+           UNION ALL
+           SELECT i.staff_user_id, g.role_id, g.clubs FROM platform.staff_identity i JOIN platform.sign_in_provider p ON p.id = i.provider_id AND p.on_at IS NOT NULL
+           JOIN platform.group_rule g ON g.provider_id = p.id AND g.group_value = ANY(i.groups))
+         SELECT u.id, u.name, h.clubs FROM held h JOIN platform.role r ON r.id = h.role_id JOIN platform.staff_user u ON u.id = h.staff_user_id
+         WHERE u.disabled_at IS NULL AND (r.everything OR 'content.publish' = ANY(r.permissions)) ORDER BY lower(u.name), u.id",
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Those who wrote no part of a draft and cover every place it is for, or was for.
+fn who_can_approve(all: &[Approver], draft: &Stored, places: &[Vec<Uuid>]) -> Vec<By> {
+    let mut found: Vec<By> = Vec::new();
+    for (id, name, _) in all {
+        if draft.wrote(*id) || found.iter().any(|b| b.id == Some(*id)) {
+            continue;
+        }
+        let everywhere = all.iter().any(|a| a.0 == *id && a.2.is_none());
+        let at = |club: &Uuid| all.iter().any(|a| a.0 == *id && a.2.as_ref().is_some_and(|c| c.contains(club)));
+        if everywhere || places.iter().all(|p| !p.is_empty() && p.iter().all(at)) {
+            found.push(By { id: Some(*id), kind: "staff".into(), name: name.clone() });
+        }
+    }
+    found
 }
 
 /// What something that is sold cannot do without.
@@ -441,7 +504,7 @@ pub(super) async fn item(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Re
         not_approve: draft.as_ref().and_then(|d| cannot_answer(caller, d)),
     };
     let known = names(db, &ids_in(&values)).await?;
-    let (related, missing) = around(db, &kinds, kind, id, &clubs, &allowed).await?;
+    let (related, missing) = around(db, caller, &kinds, kind, id, &clubs, &allowed).await?;
     let held_by = sqlx::query_scalar("SELECT count(*) FROM memberships.membership WHERE plan_id = $1 AND state IN ('active', 'frozen', 'pending') AND ($2::uuid[] IS NULL OR club_id = ANY($2))")
         .bind(id)
         .bind(&allowed)
@@ -472,6 +535,7 @@ pub(super) async fn item(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Re
 /// What points at a record, and what it still needs before it can be sold.
 async fn around(
     db: &mut PgConnection,
+    caller: &Caller,
     kinds: &Kinds,
     kind: &Kind,
     id: Uuid,
@@ -481,13 +545,19 @@ async fn around(
     let on = today(db, clubs).await?;
     let live = catalog::in_effect(db, &[], None, on).await?;
     let drafts: Vec<Stored> = sqlx::query_as(STORED).fetch_all(&mut *db).await?;
+    let later: Vec<Later> = sqlx::query_as(
+        "SELECT DISTINCT ON (item_id) item_id, kind, body, starts_on, retires FROM catalog.standing_version WHERE starts_on > $1 ORDER BY item_id, starts_on, number DESC",
+    )
+    .bind(on)
+    .fetch_all(&mut *db)
+    .await?;
     let mut related: Vec<Related> = Vec::new();
-    let known = names(db, &live.iter().flat_map(|v| ids_in(&v.values)).chain(drafts.iter().flat_map(|d| ids_in(&d.body))).collect::<Vec<_>>()).await?;
-    let mut look = |item: Uuid, code: &str, values: &Values, is_draft: bool| {
+    let written = live.iter().map(|v| &v.values).chain(later.iter().map(|v| &v.body)).chain(drafts.iter().map(|d| &d.body));
+    let known = names(db, &written.flat_map(ids_in).collect::<Vec<_>>()).await?;
+    let mut look = |item: Uuid, code: &str, values: &Values, is_live: bool| {
         let Some(k) = kinds.get(code).filter(|_| overlaps(allowed, &content::clubs(values))) else { return };
         let Some((field, ..)) = content::links(k, values).into_iter().find(|(_, _, to)| *to == id) else { return };
-        if let Some(seen) = related.iter_mut().find(|r| r.id == item) {
-            seen.draft |= is_draft;
+        if related.iter().any(|r| r.id == item) {
             return;
         }
         related.push(Related {
@@ -496,12 +566,40 @@ async fn around(
             title: title(k, values, &known),
             summary: summary(k, values, &known),
             field,
-            live: !is_draft,
-            draft: is_draft,
+            live: is_live,
+            next: None,
         });
     };
-    live.iter().for_each(|v| look(v.item_id, &v.kind, &v.values, false));
-    drafts.iter().for_each(|d| look(d.item_id, &d.kind, &d.body, true));
+    live.iter().for_each(|v| look(v.item_id, &v.kind, &v.values, true));
+    later.iter().for_each(|v| look(v.item_id, &v.kind, &v.body, false));
+    drafts.iter().for_each(|d| look(d.item_id, &d.kind, &d.body, false));
+    let releases: Vec<(Uuid, String, Option<NaiveDate>)> = sqlx::query_as("SELECT id, name, starts_on FROM catalog.release WHERE id = ANY($1)")
+        .bind(drafts.iter().filter_map(|d| d.release_id).collect::<Vec<_>>())
+        .fetch_all(&mut *db)
+        .await?;
+    let people = if matches!(caller, Caller::Staff { .. }) { Some(approvers(db).await?) } else { None };
+    for r in &mut related {
+        let Some(k) = kinds.get(&r.kind) else { continue };
+        let version = later.iter().find(|v| v.item_id == r.id);
+        if let Some(d) = drafts.iter().find(|d| d.item_id == r.id).filter(|d| overlaps(allowed, &d.clubs())) {
+            let release = releases.iter().find(|x| Some(x.0) == d.release_id);
+            let status = d.status();
+            let mut places = vec![d.clubs()];
+            places.extend(live.iter().filter(|v| v.item_id == r.id).map(|v| v.clubs.clone()));
+            places.extend(version.map(|v| content::clubs(&v.body)));
+            r.next = Some(Next {
+                summary: summary(k, &d.body, &known),
+                retires: d.retires,
+                status: Some(status),
+                starts_on: release.and_then(|x| x.2).filter(|day| *day > on),
+                release: release.map(|x| x.1.clone()),
+                approvers: people.as_ref().filter(|_| k.needs_review && status != Status::Approved).map(|all| who_can_approve(all, d, &places)),
+            });
+        } else if let Some(v) = version.filter(|v| overlaps(allowed, &content::clubs(&v.body))) {
+            let summary = summary(k, &v.body, &known);
+            r.next = Some(Next { summary, retires: v.retires, status: None, starts_on: Some(v.starts_on), release: None, approvers: None });
+        }
+    }
     related.sort_by(|a, b| (&a.kind, &a.title, a.id).cmp(&(&b.kind, &b.title, b.id)));
     let mut missing = Vec::new();
     if kind.sold {

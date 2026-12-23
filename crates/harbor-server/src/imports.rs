@@ -1951,7 +1951,7 @@ pub(crate) async fn check_folder(app: &App, folder: &Folder) -> Result<(Checked,
     let mut db = app.pool.acquire().await?;
     let links = Links::read(&mut db, &source).await?;
     let mut known = links.known();
-    billed::made_on(&mut known, Utc::now().date_naive());
+    billed::made_on(&mut known, crate::db::today(&mut db, None).await?);
     Ok((check::check(folder, &known).map_err(told)?, links))
 }
 

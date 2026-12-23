@@ -207,7 +207,7 @@ pub async fn pays_for_who_stays(db: &mut PgConnection, club: Uuid, turn: Uuid) -
         "WITH these AS (SELECT person_id FROM platform.person_here WHERE turn_id = $2)
          SELECT w.name, p.first_name || ' ' || p.last_name FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id
          JOIN people.person p ON p.id = o.person_id
-         WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date) AND w.person_id IN (SELECT person_id FROM these) AND p.id NOT IN (SELECT person_id FROM these)
+         WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= platform.today($1)) AND w.person_id IN (SELECT person_id FROM these) AND p.id NOT IN (SELECT person_id FROM these)
            AND platform.runner($1, 'payments', p.id) = 'here' ORDER BY 1, 2 LIMIT 1",
     )
     .bind(club)

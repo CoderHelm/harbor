@@ -11,24 +11,12 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::check::{first_day, look, pass};
-use super::{Going, ItemAnswer, Stored, by_code, covers, hold, item, reach, who};
+use super::{Going, ItemAnswer, Stored, by_code, covers, hold, item, reach, said, who};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::lock_key;
 use crate::error::{Error, Problem, Result};
-
-/// What the log says about the amount of a draft and the one club it is for, when it has them.
-pub(super) fn costs(d: &Stored, mut said: Value) -> Value {
-    if let Some(amount) = d.body.get("amount") {
-        said["amount_minor"] = amount["amount_minor"].clone();
-        said["currency"] = amount["currency"].clone();
-    }
-    if let [club] = d.clubs().as_slice() {
-        said["club_id"] = json!(club);
-    }
-    said
-}
 
 /// Publishes these drafts as one. The caller holds them, and has checked nothing yet. With `part_of`, the
 /// caller writes the line in the log that stands for all of them.
@@ -75,11 +63,9 @@ pub(super) async fn go(
         .execute(&mut *tx)
         .await?;
         sqlx::query("DELETE FROM catalog.draft WHERE item_id = $1").bind(d.item_id).execute(&mut *tx).await?;
-        let mut said = costs(d, json!({ "kind": d.kind, "title": d.title, "number": number, "starts_on": on, "retires": d.retires }));
-        if let Some(whole) = part_of {
-            said["part_of"] = json!(whole);
-        }
-        audit(tx, &actor, "content.published", ("content", d.item_id), None, None, Some(said)).await?;
+        let what = if d.retires { "content.taken_away" } else { "content.published" };
+        let more = json!({ "number": number, "starts_on": on, "part_of": part_of, "count": part_of.map(|_| set.len()) });
+        audit(tx, &actor, what, ("content", d.item_id), None, None, Some(said(&d.kind, &d.title, &d.body, more))).await?;
         event(
             tx,
             &actor,
@@ -229,7 +215,7 @@ pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uui
             ("content", id),
             None,
             None,
-            Some(json!({ "kind": old.kind, "title": old.title, "number": old.number, "starts_on": old.starts_on })),
+            Some(said(&old.kind, &old.title, &old.values, json!({ "number": old.number, "starts_on": old.starts_on }))),
         )
         .await?;
         event(tx, &actor, "content.called_off", ("content", id), old.number, json!({ "kind": old.kind, "version_id": old.version_id, "number": old.number }))

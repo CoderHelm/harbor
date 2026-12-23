@@ -20,16 +20,39 @@ const useImages = (search: string) =>
 const readable = (name: string) => { const words = name.replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " ").trim(); return /\d{4}|^(img|dsc|image|photo)\b/i.test(words) ? "" : words.charAt(0).toUpperCase() + words.slice(1); };
 const needsWords = "Say in a few words what it shows.";
 
+/** The chosen image, drawn from its own bytes: the page's rules let no other address be shown. */
+function Drawn({ file }: { file: File }) {
+  const at = useRef<HTMLCanvasElement>(null);
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => {
+    let gone = false;
+    setDrawn(false);
+    // A file that is no image shows nothing here, and is refused when it is sent.
+    createImageBitmap(file).then((image) => {
+      const on = at.current;
+      if (on && !gone) {
+        const scale = Math.min(1, 1200 / Math.max(image.width, image.height));
+        on.width = Math.max(1, Math.round(image.width * scale));
+        on.height = Math.max(1, Math.round(image.height * scale));
+        on.getContext("2d")?.drawImage(image, 0, 0, on.width, on.height);
+        setDrawn(true);
+      }
+      image.close();
+    }).catch(() => undefined);
+    return () => { gone = true; };
+  }, [file]);
+  return <canvas ref={at} className="sending" hidden={!drawn} aria-hidden="true" />;
+}
+
 /** One image on its way in. What it shows is asked for before it is sent. */
 function Send({ file, onClose, onDone }: { file: File; onClose: () => void; onDone: (image: Image) => void }) {
   const client = useQueryClient();
   const [alt, setAlt] = useState(readable(file.name));
   const [error, setError] = useState<string>();
-  const [src, setSrc] = useState("");
-  useEffect(() => { const url = URL.createObjectURL(file); setSrc(url); return () => URL.revokeObjectURL(url); }, [file]);
   const send = useMutation({
     mutationFn: async () => {
       const made = await ask(api.POST("/v1/content/images", { headers: once(), body: { name: file.name, size: file.size, alt } }));
+      if (!made.url) throw new Failure("This image was announced before. Add it again.", 0);
       const reply = await fetch(made.url, { method: "PUT", body: file, headers: made.url.startsWith("/") ? { "x-harbor-request": "1" } : {} }).catch(() => undefined);
       if (!reply?.ok) throw new Failure("The image did not arrive. Check your connection and try again.", 0);
       return ask(api.POST("/v1/content/images/{id}/finish", { params: { path: { id: made.id } } }));
@@ -39,7 +62,7 @@ function Send({ file, onClose, onDone }: { file: File; onClose: () => void; onDo
   return (
     <Dialog title="Add an image" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!alt.trim()) setError(needsWords); else send.mutate(); }}>
-        {src && <img className="sending" src={src} alt="" />}
+        <Drawn file={file} />
         <Area label="What it shows" rows={2} value={alt} maxLength={300} error={error} hint="Read aloud to people who cannot see it, and used to find it again." onChange={(e) => { setAlt(e.target.value); setError(undefined); }} />
         {send.error && <p className="wrong" role="alert">{send.error.message}</p>}
         <footer><Button onClick={onClose}>Cancel</Button><Button kind="main" type="submit" busy={send.isPending}>Add image</Button></footer>
@@ -79,7 +102,7 @@ export function ImagePicker({ onClose, onPick }: { onClose: () => void; onPick: 
   return (
     <>
       <Dialog title="Choose an image" onClose={onClose} wide>
-        <div className="search"><input type="search" aria-label="Search images" placeholder="What does it show?" value={search} onChange={(e) => setSearch(e.target.value)} /><Button onClick={sending.choose}>Add an image</Button></div>
+        <div className="search"><input type="search" aria-label="Search images" placeholder="Search images" value={search} onChange={(e) => setSearch(e.target.value)} /><Button onClick={sending.choose}>Add an image</Button></div>
         {sending.error && <p className="wrong" role="alert">{sending.error}</p>}
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : (
           <ul className={sending.over ? "pictures small aimed" : "pictures small"} {...sending.drop}>
@@ -107,7 +130,7 @@ export function Images() {
   return (
     <Page title="Images" about={writes ? `JPEG, PNG, WebP or GIF${largest ? `, up to ${megabytes(largest)}` : ""}. Drop one anywhere on this page.` : "What your pages and plans show."} actions={!none && add}>
       <div {...(writes ? sending.drop : {})} className={sending.over ? "library aimed" : "library"}>
-        {!none && <Search label="Search images" hint="What does it show?" value={search} onChange={setSearch} />}
+        {!none && <Search label="Search images" hint="Search images" value={search} onChange={setSearch} />}
         {sending.error && <p className="wrong" role="alert">{sending.error}</p>}
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={5} /> : !all.length ? <Empty title={search ? `No image shows "${search}"` : "No images yet"} action={search ? <Button onClick={() => setSearch("")}>Show all images</Button> : add} /> : (
           <ul className="pictures">

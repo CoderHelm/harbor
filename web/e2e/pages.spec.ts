@@ -13,7 +13,7 @@ const places: Record<string, string | ((get: Get) => Promise<string>)> = {
   "a frozen member": async (get) => `/members/${((await get("/v1/people?standing=frozen&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "the history of a member": async (get) => `/members/${((await get("/v1/people?limit=1")) as { people: Row[] }).people[0]!.id}/history`,
   plans: "/plans", prices: "/prices", "prices after a move": "/prices/new-members", "price rules": "/prices/offer", rules: "/rules", paperwork: "/paperwork", website: "/website", images: "/images",
-  "waiting for review": "/changes", releases: "/changes/releases", calendar: "/changes/calendar",
+  "waiting for review": "/changes", "a review with a code in its name": "/changes", releases: "/changes/releases", calendar: "/changes/calendar",
   "a release": async (get) => `/changes/releases/${((await get("/v1/content/releases")) as Row[])[0]!.id}`,
   "a plan": record("plan", "/plans"), "a price rule": record("offer", "/prices"), "a freeze rule": record("freeze_policy", "/rules"), "a document": record("document", "/paperwork"), "a form": record("form", "/paperwork"),
   "a message": record("message", "/paperwork"), "a page": record("page", "/website"), "a club": record("club_details", "/website"), "the versions of a plan": record("plan", "/plans", "/history"), "a change to look at": record("freeze_policy", "/rules", "/changes"),
@@ -65,11 +65,16 @@ const afterMove = {
   no_draft: [{ plan_id: "00000004-0000-7000-8000-00000000000b", plan: "Founders", club_id: "00000000-0000-7000-8000-00000000000c", club: "Tidewater Harbour", members: 6, why: "Somebody threw its draft away, or took its price away." }],
   no_members: ["Summer Trial"],
 };
+/** Codes are pasted into names, from a till or an old system. */
+const coded = [{ id: "00000000-0000-7000-8000-000000000031", kind: "offer", title: "Rowers 4006381333931", summary: ["10 %", "Every club"], draft: {
+  version: 1, values: {}, retires: false, status: "asked", problems: [], changes: [{ field: "name", label: "Name", after: "Rowers 4006381333931", long: false }], writers: [],
+  asked: { by: { kind: "staff", name: "Kofi Mensah" }, at: "2030-03-01T15:04:00Z", note: "The code is the one on the voucher, so the desk can scan it." }, outdated: false, updated_at: "2030-03-01T15:04:00Z" } }];
 
 /** What the server would say, for pictures of a Harbor that is set up in another way. */
 const said: Record<string, [path: string, answer: object]> = {
   "signing in with a company account": ["**/v1/session/options", { links: false, ways: [{ id: "microsoft", kind: "microsoft", name: "Microsoft" }, { id: "password", kind: "password", name: "Email and password" }] }],
   "prices after a move": ["**/v1/prices-for-new-members*", afterMove],
+  "a review with a code in its name": ["**/v1/content/reviews", coded],
   "activity with long addresses": ["**/v1/audit-log*", { entries: refused, next: null }],
 };
 
@@ -99,6 +104,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page.locator(".loading")).toHaveCount(0);
       await opened[name]?.[1](page);
+      // What opens beside a list leaves the list where it was, which can be further down.
+      await page.evaluate(() => window.scrollTo(0, 0));
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
         // The open page and the open view are in sight, also where their line scrolls.

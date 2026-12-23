@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{By, ItemAnswer, Kinds, Stored, by_code, covers, hold, ids_in, item, kind_of, known_links, names, reach, stored, title, who};
+use super::{By, ItemAnswer, Kinds, Stored, by_code, covers, hold, ids_in, item, kind_of, known_links, names, reach, said, stored, title, who};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
@@ -304,7 +304,8 @@ pub async fn ask_review(State(app): State<App>, caller: Caller, Path(id): Path<U
         .bind(json!({ "by": who(&actor), "at": Utc::now(), "note": note, "draft_version": draft.version }))
         .execute(&mut **tx)
         .await?;
-    audit(tx, &actor, "content.review_asked", ("content", id), None, None, Some(json!({ "kind": draft.kind, "title": draft.title }))).await?;
+    audit(tx, &actor, "content.review_asked", ("content", id), None, None, Some(said(&draft.kind, &draft.title, &draft.body, json!({ "reason": note }))))
+        .await?;
     event(tx, &actor, "content.review_asked", ("content", id), draft.version, json!({ "kind": draft.kind })).await?;
     let made = item(tx, &caller, id).await?;
     let answer = Answer::new(StatusCode::OK, draft.version, &made)?;
@@ -346,7 +347,7 @@ pub(super) async fn answer(tx: &mut PgConnection, draft: &Stored, actor: &Value,
     .execute(&mut *tx)
     .await?;
     let what = if approved { "content.approved" } else { "content.sent_back" };
-    audit(tx, actor, what, ("content", draft.item_id), None, None, Some(json!({ "kind": draft.kind, "title": draft.title, "note": note }))).await?;
+    audit(tx, actor, what, ("content", draft.item_id), None, None, Some(said(&draft.kind, &draft.title, &draft.body, json!({ "reason": note })))).await?;
     event(tx, actor, what, ("content", draft.item_id), draft.version, json!({ "kind": draft.kind })).await
 }
 
@@ -420,7 +421,8 @@ pub async fn restore(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
             1
         }
     };
-    audit(tx, &actor, "content.brought_back", ("content", id), None, None, Some(json!({ "kind": old.kind, "title": old.title, "number": old.number }))).await?;
+    audit(tx, &actor, "content.brought_back", ("content", id), None, None, Some(said(&old.kind, &old.title, &old.values, json!({ "number": old.number }))))
+        .await?;
     let made = item(tx, &caller, id).await?;
     let answer = Answer::new(StatusCode::OK, version, &made)?;
     change.finish(&app, answer).await
