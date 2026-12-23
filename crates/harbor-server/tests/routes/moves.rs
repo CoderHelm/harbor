@@ -64,6 +64,6 @@ pub fn routes() -> Vec<Route> {
         ("listUnbilled", May("billing.read", Every), none()),
         ("sayWhoBilled", person(May("billing.write", Every)), json!({"memberships": [], "reason": "x"})),
         // Who runs a club is shown to whoever works there.
-        ("listRunBy", May("people.read", Its), none()),
+        ("listRunBy", Any(&["people.read", "billing.read"]), none()),
     ]
 }

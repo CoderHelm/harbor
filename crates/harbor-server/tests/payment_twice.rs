@@ -309,14 +309,15 @@ async fn two_records_become_one_while_money_moves(pool: PgPool) {
     let w = world(app(pool), &["good", "good"]).await;
     let people: Vec<Uuid> =
         sqlx::query_scalar("SELECT person_id FROM billing.account ORDER BY array_position($1, id)").bind(&w.accounts).fetch_all(&w.pool).await.unwrap();
-    let both = w.get(&format!("/v1/people/{}/merge/{}", people[0], people[1])).await;
+    let editor = common::with_person(&w.app, &["people.read", "people.write"]).await;
+    let both = editor.get(&format!("/v1/people/{}/merge/{}", people[0], people[1])).await.body;
     let body = json!({ "other_id": people[1], "other_version": both["other"]["version"], "reason": "Same birth date and address" });
     let path = format!("/v1/people/{}/merge", people[0]);
 
     // Somebody bills the second account, and has to look at the person before they are done.
     let mut tx = w.pool.begin().await.unwrap();
     sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(w.accounts[1]).execute(&mut *tx).await.unwrap();
-    let merge = billing_help::send(&w.desk, "POST", &path, body, both["keep"]["version"].as_i64());
+    let merge = billing_help::send(&editor, "POST", &path, body, both["keep"]["version"].as_i64());
     let work = async {
         tokio::time::sleep(Duration::from_millis(500)).await;
         sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut *tx).await.unwrap();
@@ -435,7 +436,8 @@ async fn a_member_with_two_ways_to_pay_is_told_what_all_bills_come_to(pool: PgPo
     .unwrap();
     sqlx::query("UPDATE memberships.membership SET payment_method_id = $1").bind(other).execute(&w.pool).await.unwrap();
     let person: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
-    let told = w.get(&format!("/v1/people/{person}/memberships")).await[0]["outlook"]["next_payment"]["amount_minor"].as_i64();
+    let desk = common::with_person(&w.app, &["people.read", "memberships.read", "billing.read"]).await;
+    let told = desk.get(&format!("/v1/people/{person}/memberships")).await.body[0]["outlook"]["next_payment"]["amount_minor"].as_i64();
     w.billed().await;
     let took: i64 = w.number("SELECT sum(amount_minor)::bigint FROM billing.payment WHERE club_id = $1 AND state = 'paid'").await;
     assert_eq!((told, took), (Some(PRICE), PRICE));

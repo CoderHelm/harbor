@@ -819,11 +819,8 @@ async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     );
     let post = |save: bool| {
         let path = m.at(&format!("moving/stored-file?provider=adyen&save={save}"));
-        let r = axum::http::Request::post(path)
-            .header("x-api-key", m.desk.headers[0].1.clone())
-            .header("content-type", "text/csv")
-            .body(axum::body::Body::from(file.clone()))
-            .unwrap();
+        let r = m.desk.headers.iter().fold(axum::http::Request::post(path), |r, (name, value)| r.header(name, value));
+        let r = r.header("content-type", "text/csv").body(axum::body::Body::from(file.clone())).unwrap();
         let app = m.app.clone();
         async move {
             use http_body_util::BodyExt;
@@ -1332,7 +1329,7 @@ async fn payments_do_not_move_while_the_old_system_could_charge_unseen(pool: PgP
     m.proved().await;
     assert_eq!(unseen(&m).await, None);
     let old = |psp: &str, more: Value| item("AUTHORISATION", psp, "", "old-system-9", PRICE, true, json!({ "additionalData": more }));
-    let waits = || [("old_charges_unseen".to_string(), 1, 0)];
+    let waits = |others: &[&str]| ["old_charges_unseen"].iter().chain(others).map(|p| (p.to_string(), 1, 0)).collect::<Vec<_>>();
     // The confirmation has to refuse this by itself, whatever was asked in the steps before it.
     let refused = "Harbor cannot charge these members yet. One thing about their payments is still to be looked at.";
 
@@ -1340,18 +1337,20 @@ async fn payments_do_not_move_while_the_old_system_could_charge_unseen(pool: PgP
     sqlx::query("DELETE FROM billing.provider_notice").execute(&m.pool).await.unwrap();
     assert!(unseen(&m).await.unwrap().starts_with("No notice about a payment of the old system came from Adyen"));
     let no = m.take_over().await;
-    assert_eq!((m.blockers().await, no.status, no.body["detail"].as_str()), (waits().to_vec(), StatusCode::CONFLICT, Some(refused)), "{}", no.body);
-    for (psp, more, says) in
-        [("HEARD1", json!({}), "does not say who paid"), ("HEARD2", json!({ "shopperReference": "SHOP1" }), "does not say how somebody paid")]
-    {
+    assert_eq!((m.blockers().await, no.status, no.body["detail"].as_str()), (waits(&[]), StatusCode::CONFLICT, Some(refused)), "{}", no.body);
+    // Once one of them paid there this month, Harbor would charge the other one too many.
+    for (psp, more, says, others) in [
+        ("HEARD1", json!({}), "does not say who paid", &[][..]),
+        ("HEARD2", json!({ "shopperReference": "SHOP1" }), "does not say how somebody paid", &["one_too_many"]),
+    ] {
         assert_eq!(m.notice(&[old(psp, more)]).await, StatusCode::OK);
         assert!(unseen(&m).await.unwrap().contains(says));
-        assert_eq!((m.blockers().await, m.take_over().await.status), (waits().to_vec(), StatusCode::CONFLICT));
+        assert_eq!((m.blockers().await, m.take_over().await.status), (waits(others), StatusCode::CONFLICT));
     }
     assert_eq!(m.chargeable().await, [""; 0]);
 
-    // The settings at the provider are turned on.
-    assert_eq!(m.notice(&[there(1, "HEARD3", chrono::Utc::now())]).await, StatusCode::OK);
+    // The settings at the provider are turned on, and the other one paid as well.
+    assert_eq!(m.notice(&[there(2, "HEARD3", chrono::Utc::now())]).await, StatusCode::OK);
     assert_eq!((unseen(&m).await, m.blockers().await), (None, vec![]));
     assert_eq!(m.take_over().await.status, StatusCode::OK);
     assert_eq!(m.get("/v1/billing/unseen").await, json!([]));

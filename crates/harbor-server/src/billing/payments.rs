@@ -1721,7 +1721,7 @@ pub struct PaymentRow {
 
 impl PaymentRow {
     /// Says what goes for a payment that was not collected on the day it is read.
-    fn as_of(mut self, now: DateTime<Utc>) -> Self {
+    fn told_at(mut self, now: DateTime<Utc>) -> Self {
         let Some(until) = self.collects_until else { return self };
         if until <= now {
             let reference = self.provider_ref.as_deref().unwrap_or_default();
@@ -1786,7 +1786,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Paymen
     payments.truncate(limit as usize);
     let next = payments.last().filter(|_| more).map(|p| p.id);
     let now = Utc::now();
-    Ok(Json(PaymentPage { payments: payments.into_iter().map(|p| p.as_of(now)).collect(), next }))
+    Ok(Json(PaymentPage { payments: payments.into_iter().map(|p| p.told_at(now)).collect(), next }))
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -1867,7 +1867,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Payment> {
     .bind(id)
     .fetch_one(db)
     .await?;
-    Ok(Payment { row: row.as_of(Utc::now()), paid, to_credit_minor, refunds, disputes, in_bank_on })
+    Ok(Payment { row: row.told_at(Utc::now()), paid, to_credit_minor, refunds, disputes, in_bank_on })
 }
 
 /// One payment, with what it paid for and what was given back.

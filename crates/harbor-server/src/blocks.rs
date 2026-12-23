@@ -71,9 +71,6 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     if reason.is_empty() || reason.chars().count() > 500 {
         return Err(Error::invalid("reason", "Say why, in up to 500 characters. The desk sees it."));
     }
-    if body.ends_on.is_some_and(|d| d < Utc::now().date_naive()) {
-        return Err(Error::invalid("ends_on", "Choose today or a later day."));
-    }
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/blocks")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
@@ -84,19 +81,27 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         let known: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM platform.club WHERE id = $1").bind(club).fetch_optional(&mut **tx).await?;
         known.ok_or_else(|| Error::invalid("club_id", "There is no such club."))?;
     }
+    // One for every club holds from now on where the day began last.
+    let today: NaiveDate =
+        sqlx::query_scalar("SELECT coalesce(min((now() AT TIME ZONE time_zone)::date), current_date) FROM platform.club WHERE id = coalesce($1, id)")
+            .bind(body.club_id)
+            .fetch_one(&mut **tx)
+            .await?;
+    if body.ends_on.is_some_and(|d| d < today) {
+        return Err(Error::invalid("ends_on", "Choose today or a later day."));
+    }
     let (block, actor) = (Uuid::now_v7(), caller.actor());
-    sqlx::query(
-        "INSERT INTO people.block (id, person_id, club_id, scope, reason, starts_on, ends_on, made_by) VALUES ($1, $2, $3, $4, $5, current_date, $6, $7)",
-    )
-    .bind(block)
-    .bind(person)
-    .bind(body.club_id)
-    .bind(&scope)
-    .bind(reason)
-    .bind(body.ends_on)
-    .bind(&actor)
-    .execute(&mut **tx)
-    .await?;
+    sqlx::query("INSERT INTO people.block (id, person_id, club_id, scope, reason, starts_on, ends_on, made_by) VALUES ($1, $2, $3, $4, $5, $8, $6, $7)")
+        .bind(block)
+        .bind(person)
+        .bind(body.club_id)
+        .bind(&scope)
+        .bind(reason)
+        .bind(body.ends_on)
+        .bind(&actor)
+        .bind(today)
+        .execute(&mut **tx)
+        .await?;
     let made: Block = sqlx::query_as(crate::db::fixed(format!("{ROWS} WHERE b.id = $1"))).bind(block).fetch_one(&mut **tx).await?;
     let what: Vec<&str> = SCOPE.iter().filter(|s| scope.contains(&s.0)).map(|s| s.1).collect();
     let until = made.ends_on.map_or(String::new(), |d| format!(" until {d}"));

@@ -5,7 +5,7 @@ mod billing_help;
 mod common;
 
 use billing_help::{World, club, dispute, world};
-use common::{Browser, Client, app};
+use common::{Browser, Client, app, with_person};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -212,8 +212,7 @@ async fn what_could_charge_somebody_twice_needs_a_person_who_just_signed_in(pool
         .execute(&w.pool)
         .await
         .unwrap();
-    let ada = Browser::new(&w.app);
-    ada.link("ada@example.com").await;
+    let ada = with_person(&w.app, harbor::auth::PERMISSIONS).await.with("idempotency-key", "a person");
     let actions = [
         (format!("/v1/clubs/{}/moving/exceptions", w.club), json!({ "accept": [], "note": "x" })),
         (format!("/v1/clubs/{}/moving/stored-file?provider=adyen&save=true", w.club), json!({})),
@@ -236,7 +235,7 @@ async fn what_could_charge_somebody_twice_needs_a_person_who_just_signed_in(pool
         let r = desk.post(path, body.clone()).await;
         assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("prove_again")), "{path}");
     }
-    assert_eq!(ada.post(&load, json!({})).await.body["type"], "prove_again");
+    assert_eq!(ada.send("POST", &load, Some(json!({}))).await.body["type"], "prove_again");
     assert_eq!(all(&w).await, before);
     let state: String = sqlx::query_scalar("SELECT state FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&w.pool).await.unwrap();
     assert_eq!(state, "ready");
