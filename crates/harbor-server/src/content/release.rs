@@ -392,16 +392,7 @@ pub async fn publish_release(State(app): State<App>, caller: Caller, Path(id): P
         .bind(json!(super::who(&actor)))
         .execute(&mut **tx)
         .await?;
-    audit(
-        tx,
-        &actor,
-        "release.published",
-        ("release", id),
-        None,
-        None,
-        Some(json!({ "title": before.name, "part_of": id, "count": set.len(), "starts_on": on })),
-    )
-    .await?;
+    audit(tx, &actor, "release.published", ("release", id), None, None, Some(json!({ "title": before.name, "count": set.len(), "starts_on": on }))).await?;
     event(
         tx,
         &actor,

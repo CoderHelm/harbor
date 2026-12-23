@@ -39056,10 +39056,6 @@
               },
               {
                 "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/FoundThere",
-                "description": "What the last trial found. Nothing of it was kept."
               }
             ]
           },

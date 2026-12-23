@@ -12505,7 +12505,7 @@ export interface components {
             doing: string;
             /** @description `postgres` or `mysql`. */
             engine: string;
-            found?: components["schemas"]["WhatWasRead"] | null | components["schemas"]["FoundThere"];
+            found?: components["schemas"]["WhatWasRead"] | null;
             host: string;
             /** @description Harbor reads there again and again by itself. */
             keeps: boolean;

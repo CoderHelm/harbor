@@ -45,6 +45,10 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 `conflict`: it cannot be done as things are now, such as booking somebody twice. `detail` says why. Show it. Do not repeat the request without a change.
 
+`no_price`: the plan has no published price for that club on that day, so it cannot be sold there. `GET /v1/plans-for-sale` lists the ones that can.
+
+`price_changed`: a newer price was published since you looked at a sale, a change of plan or a move to another club. Ask for the preview again, show the new price, and send its `plan_price` back as `shown`.
+
 `terms`: the terms of the plan say no. A person can decide to do it anyway.
 
 ## 412

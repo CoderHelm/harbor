@@ -72,8 +72,8 @@ await rec("liftBlock", { path: "/v1/blocks/{block}/lift", version: block.version
 
 // A membership from its first day to its last.
 const wanted = { plan_id: "{plan}", club_id: "{club}", holder_id: "{person}", payer_id: "{person}", reason: "Came for a visit" };
-await rec("previewMembership", { body: wanted });
-await rec("joinMembership", { body: wanted });
+const quote = await rec("previewMembership", { body: wanted });
+await rec("joinMembership", { body: { ...wanted, shown: quote.plan_price } });
 const held = await rec("readPersonMemberships", { path: "/v1/people/{person}/memberships" }); id.membership = held[0]?.id;
 const at = async () => (await get("/v1/memberships/{membership}")).version;
 await rec("readMembership", { path: "/v1/memberships/{membership}" });

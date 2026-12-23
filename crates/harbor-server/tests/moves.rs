@@ -5,6 +5,7 @@ mod common;
 
 use axum::http::StatusCode;
 use chrono::{DateTime, Datelike, TimeZone, Utc};
+use common::club::Club;
 use common::{A_NEW_KEY, Browser, Client, actor, app, day, someone};
 use harbor::app::{App, Job, Work};
 use harbor::imports::{Import, run_folder};
@@ -3820,6 +3821,8 @@ async fn nobody_becomes_a_payer_here_while_the_other_system_charges_them(pool: P
         assert_eq!(said(&changes, given).await, a_person);
     }
     let solo = id(&pool, "plans", "solo").await;
+    let desk = Club { app: app.clone(), pool: pool.clone(), desk: Client::new(&app) };
+    desk.price(&solo.to_string(), &[], 8_000, -30).await;
     let sale = json!({ "plan_id": solo, "club_id": n, "holder_id": fay, "payer_id": fay, "price_minor": 5_000, "price_reason": "staff_override", "agreement_id": half, "reason": "Asked at the desk" });
     assert_eq!(said("/v1/memberships", sale).await, a_company);
 

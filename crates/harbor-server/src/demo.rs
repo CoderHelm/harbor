@@ -115,7 +115,7 @@ pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Res
         demo_staff::load(&app.pool).await?;
     }
     // Before the stories of the members, because a plan without a published price cannot be sold or changed to.
-    content::demo::prices(app).await?;
+    Box::pin(content::demo::prices(app)).await?;
     if !mistakes {
         Box::pin(demo_memberships::more(app, staff)).await?;
     }
