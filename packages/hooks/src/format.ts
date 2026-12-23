@@ -26,6 +26,8 @@ export function writer(locale: string, hour12?: boolean) {
     weekdayShort: (date: string) => day(date, { weekday: shortFits(locale) ? "short" : "narrow" }),
     /** Of a whole month above its days. */
     monthAndYear: (date: string) => day(date, { month: "long", year: "numeric" }),
+    /** The shortest there is, above the days of a month. */
+    weekdayLetter: (date: string) => day(date, { weekday: "narrow" }),
     dayNumber: (date: string) => day(date, { day: "numeric" }),
     monthName: (date: string) => day(date, { month: "long" }),
     longDay: (date: string) => day(date, { weekday: "long", month: "long", day: "numeric" }),

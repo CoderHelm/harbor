@@ -265,13 +265,14 @@ export function Bookings(props: SectionProps) {
           <ul {...p("list")}>
             {all.slice(0, many).map((b) => {
               const when = write.dayAndTime(b.starts_at, b.time_zone);
-              const under = [name(b.person_id), b.coach && words.withCoach(b.coach)].filter(Boolean).join(", ");
+              const child = name(b.person_id);
               return (
                 <li key={b.id} {...p("row")}>
                   <div {...p("cell")}>{when}</div>
                   <div {...p("cell")}>
                     <span {...p("strong")}>{b.name}</span>
-                    {under && <Quiet>{under}</Quiet>}
+                    {child && <Quiet>{words.forPerson(child)}</Quiet>}
+                    {b.coach && <Quiet>{words.withCoach(b.coach)}</Quiet>}
                   </div>
                   <div {...p("cell")}>
                     {b.room}

@@ -4,7 +4,7 @@ import {
   useProfileForm, useReceipts, useSignIn, useSignLink, yearsSince,
 } from "@harborforclubs/hooks";
 import { type ReactNode, useContext, useState } from "react";
-import { Text, type TextInputProps, View } from "react-native";
+import { Platform, Text, type TextInputProps, View } from "react-native";
 import { Block, Facts, Item, Section, type SectionProps, Within } from "./block.tsx";
 import { CancelAsk } from "./book.tsx";
 import { DayField, Field } from "./field.tsx";
@@ -17,6 +17,9 @@ function useNames(): (id: string) => string | undefined {
   const children = useHousehold().data ?? [];
   return (id) => children.find((c) => c.id === id)?.first_name;
 }
+
+// A phone and a browser have different names for it.
+const TOWN = (Platform.OS === "web" ? "address-level2" : "postal-address-locality") as TextInputProps["autoComplete"];
 
 /** A line of plain words. */
 function Line({ children }: { children: string }) {
@@ -244,7 +247,8 @@ export function Bookings(props: SectionProps) {
         <>
           {all.slice(0, many).map((b) => {
             const when = write.dayAndTime(b.starts_at, b.time_zone);
-            const under = [name(b.person_id), b.coach && words.withCoach(b.coach), b.room].filter(Boolean).join(", ");
+            const child = name(b.person_id);
+            const under = [b.coach && words.withCoach(b.coach), b.room].filter(Boolean).join(", ");
             return (
               <Item
                 key={b.id}
@@ -262,6 +266,7 @@ export function Bookings(props: SectionProps) {
               >
                 <Strong>{b.name}</Strong>
                 <Quiet>{when}</Quiet>
+                {child && <Quiet>{words.forPerson(child)}</Quiet>}
                 {under ? <Quiet>{under}</Quiet> : null}
                 {b.in_line != null && <Quiet>{words.waiting(b.in_line)}</Quiet>}
               </Item>
@@ -334,7 +339,7 @@ function EditProfile({ me, onClose }: { me: Schemas["Me"]; onClose: () => void }
       {field("preferred_name", words.preferredName, "nickname")}
       {field("phone", words.phone, "tel", true)}
       {field("line1", words.street, "address-line1")}
-      {field("city", words.town, "postal-address-locality")}
+      {field("city", words.town, TOWN)}
       {field("postal_code", words.postalCode, "postal-code")}
       <Quiet>{words.emailAtDesk}</Quiet>
       {form.error && <parts.Problem error={form.error} />}

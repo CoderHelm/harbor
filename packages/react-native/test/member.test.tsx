@@ -87,7 +87,7 @@ test("a freeze from days chosen in a calendar, seen first and then done", async 
   expect(await button("Last day, Feb 1, 2030")).toBeTruthy();
   const [, freeze] = await screen.findAllByRole("button", { name: "Freeze" });
   await fireEvent.press(freeze!);
-  expect(await screen.findByText("Your last day is February 6.")).toBeTruthy();
+  expect(await screen.findByText("Frozen from January 8 to February 1.")).toBeTruthy();
   expect(w.asked("POST /v1/me/memberships/m1/changes")).toHaveLength(0);
   await press("Freeze the membership");
   expect(await screen.findByText("Done. We have sent it to the club.")).toBeTruthy();

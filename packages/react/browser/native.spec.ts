@@ -49,7 +49,7 @@ test("native questions: a day from a calendar, joining, and what the club checks
   await page.getByRole("button", { name: "Later month" }).click();
   await page.getByRole("button", { name: "1", exact: true }).click();
   await page.getByRole("button", { name: "Freeze" }).last().click();
-  await expect(page.getByText("Your last day is February 6.")).toBeVisible();
+  await expect(page.getByText("Frozen from January 8 to February 1.")).toBeVisible();
   await look(page, "native-memberships-freeze", phone);
   await open(page, "memberships-checking");
   await page.getByRole("button", { name: "Cancel membership" }).click();

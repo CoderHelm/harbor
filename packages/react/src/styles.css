@@ -31,7 +31,7 @@
 .hb :focus-visible { outline: 2px solid var(--_accent); outline-offset: 2px; }
 .hb [tabindex="-1"]:focus { outline: none; }
 
-.hb .hb-title { font-size: 36px; line-height: 42px; font-weight: 700; letter-spacing: -.022em; color: var(--_ink); }
+.hb .hb-title { font-size: 36px; line-height: 42px; font-weight: 700; letter-spacing: -.022em; color: var(--_ink); min-width: 0; overflow-wrap: anywhere; }
 .hb .hb-lead { font-size: 17px; line-height: 26px; color: var(--_quiet); margin-top: 6px; }
 .hb .hb-strong { display: block; font-size: 16px; line-height: 22px; font-weight: 600; color: var(--_ink); }
 .hb .hb-quiet { display: block; font-size: 14px; line-height: 20px; color: var(--_quiet); }

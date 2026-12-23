@@ -1,6 +1,6 @@
 import type { HarborError } from "@harborforclubs/client";
 import { useAge } from "@harborforclubs/hooks";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, createContext, useEffect } from "react";
 import { AccessibilityInfo, Platform, type StyleProp, Text, type TextStyle, View, type ViewStyle } from "react-native";
 import { useInside } from "./provider.tsx";
 
@@ -71,6 +71,13 @@ export function Age({ of }: { of: { asOf?: string; error?: HarborError; reload?:
   );
 }
 
+/** Whether something stands beside others, where a link has their middle. */
+export const InRow = createContext(false);
+
 export function Row({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
-  return <View style={[{ flexDirection: "row", flexWrap: "wrap", gap: 10, alignItems: "center" }, style]}>{children}</View>;
+  return (
+    <InRow.Provider value>
+      <View style={[{ flexDirection: "row", flexWrap: "wrap", gap: 10, alignItems: "center" }, style]}>{children}</View>
+    </InRow.Provider>
+  );
 }

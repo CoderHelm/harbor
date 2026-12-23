@@ -67,6 +67,9 @@ export function DayField({ label, value, onChange, min, help }: DayFieldProps) {
             <Text accessibilityLiveRegion="polite" style={[type(16, 600), { color: c.ink }]}>{write.monthAndYear(first)}</Text>
             {arrow(4, words.laterMonth, false, words.later)}
           </Row>
+          <View style={{ flexDirection: "row" }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden>
+            {(monthOf(first, locale)[1] as string[]).map((date) => <Text key={date} style={[type(14), { flex: 1, color: c.quiet, textAlign: "center" }]}>{write.weekdayLetter(date)}</Text>)}
+          </View>
           {monthOf(first, locale).map((week, n) => (
             <View key={n} style={{ flexDirection: "row" }}>
               {week.map((date, day) => {

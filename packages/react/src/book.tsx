@@ -23,7 +23,7 @@ export function BookAction({ item, timeZone, booking, large }: { item: Class; ti
   return (
     <parts.Button
       small={!large}
-      kind={large ? "main" : "plain"}
+      kind={waits && !large ? "plain" : "main"}
       busy={booking.busy}
       aria-label={(waits ? words.joinWaitlistNamed : words.bookNamed)(item.name, time)}
       aria-expanded={booking.signedIn && booking.people.length > 1 ? open === "who" : undefined}

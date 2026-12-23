@@ -91,7 +91,9 @@ export function fake(options: { signedIn?: boolean; clubs?: number; children?: b
       case "POST /v1/me/memberships/ID/changes":
         if (state.slow) return [ask("change_membership", "m1", () => {}), 202];
       // falls through
-      case "POST /v1/me/memberships/ID/changes/preview": return [{ says: ["Your last day is February 6."], from: "2030-02-06", fee: null }];
+      case "POST /v1/me/memberships/ID/changes/preview": return body?.kind === "freeze"
+        ? [{ says: ["Frozen from January 8 to February 1.", "You pay nothing for these days."], from: "2030-01-08", fee: null }]
+        : [{ says: ["Your last day is February 6."], from: "2030-02-06", fee: null }];
       case "POST /v1/me/memberships/quote": return [{ plan: "Family", starts_on: "2030-01-07", due_now: usd(14900), then: usd(28900), billing_cadence: "monthly", commitment_ends_on: "2031-01-07", notice_days: 30, cool_off_until: "2030-01-10" }];
       case "POST /v1/me/memberships": if (state.slow) return [ask("join", "m2", () => {}), 202];
         return [{ membership_id: "m2", state: "pending", starts_on: "2030-01-07", pay_url: "https://pay.example.com/1" }, 201];

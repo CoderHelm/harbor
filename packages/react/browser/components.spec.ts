@@ -70,7 +70,7 @@ test("the questions of the member's own things, and what the club checks", async
   const freeze = page.getByRole("group", { name: "Freeze" });
   await freeze.getByLabel("Last day").fill("2030-02-01");
   await freeze.getByRole("button", { name: "Freeze" }).click();
-  await expect(freeze.getByText("Your last day is February 6.")).toBeVisible();
+  await expect(freeze.getByText("Frozen from January 8 to February 1.")).toBeVisible();
   await look(page, "memberships-freeze");
   await open(page, "memberships-checking");
   await page.getByRole("button", { name: "Cancel membership" }).click();
@@ -113,8 +113,15 @@ test("a scanner reads the code from the screen: dim, out of focus, turned, dark 
   await page.emulateMedia({ colorScheme: "light" });
   await open(page, "card");
   await expect(page.getByRole("img")).toBeVisible();
+  // With room around it, or a corner of a turned code is off the screen.
+  await page.setViewportSize({ width: 1000, height: 1000 });
   for (const turned of [90, 180, 30]) {
-    await page.evaluate((d) => void (document.body.style.transform = `rotate(${d}deg)`), turned);
+    await page.evaluate((d) => {
+      const { body } = document;
+      Object.assign(body.style, { transform: "", padding: "250px" });
+      const at = document.querySelector(".hb-code")!.getBoundingClientRect();
+      Object.assign(body.style, { transformOrigin: `${at.x + at.width / 2}px ${at.y + at.height / 2}px`, transform: `rotate(${d}deg)` });
+    }, turned);
     expect(await scan(page), `turned by ${turned}`).toHaveLength(1);
   }
 });

@@ -1,8 +1,8 @@
 import type { HarborError, Schemas } from "@harborforclubs/client";
 import { minutes } from "@harborforclubs/hooks";
-import type { ComponentType, ReactNode } from "react";
+import { type ComponentType, type ReactNode, useContext } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
-import { Quiet, Strong, chosenProps, useType } from "./frame.tsx";
+import { InRow, Quiet, Strong, chosenProps, useType } from "./frame.tsx";
 import { useInside } from "./provider.tsx";
 
 export type ButtonProps = {
@@ -43,6 +43,7 @@ function Button({ children, kind = "plain", small, busy, disabled, onClick, ...r
   const chosen = rest["aria-pressed"];
   const [back, edge, ink] = kind === "main" ? [c.main, c.main, c.onMain] : kind === "finish" ? [c.accent, c.accent, c.onAccent] : chosen ? [c.chosen, c.chosen, c.onChosen] : [c.page, disabled ? c.line : c.edge, disabled ? c.quiet : c.ink];
   const link = kind === "link";
+  const inRow = useContext(InRow);
   const said = chosenProps(chosen);
   return (
     <Pressable
@@ -56,7 +57,7 @@ function Button({ children, kind = "plain", small, busy, disabled, onClick, ...r
       hitSlop={link ? 10 : small ? 5 : 2}
       style={({ pressed }) => [
         link
-          ? { minHeight: 28, justifyContent: "center", alignSelf: "flex-start" }
+          ? { minHeight: 28, justifyContent: "center", alignSelf: inRow ? "center" : "flex-start" }
           : { minHeight: small ? 34 : 40, justifyContent: "center", alignItems: "center", paddingHorizontal: small ? 15 : 20, paddingVertical: 4, borderWidth: 1, borderColor: edge, borderRadius: theme.round ?? 20, backgroundColor: back },
         { maxWidth: "100%", opacity: pressed ? 0.7 : 1 },
         own(link ? "link" : "button"),
