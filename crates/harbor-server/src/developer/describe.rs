@@ -130,7 +130,7 @@ fn describe(path: &str, o: &mut Operation) {
 /// The one that a route names among its headers.
 fn own_way(o: &Operation) -> Option<&'static str> {
     let headers = o.parameters.as_ref()?;
-    OWN_WAYS.iter().find(|way| headers.iter().any(|h| h.name == way.1)).map(|way| way.0)
+    OWN_WAYS.iter().find(|way| headers.iter().any(|h| matches!(h, RefOr::T(p) if p.name == way.1))).map(|way| way.0)
 }
 
 fn scope(path: &str) -> Vec<&'static str> {
