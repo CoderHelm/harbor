@@ -307,10 +307,10 @@ async fn what_was_signed_stays_what_it_was(pool: PgPool) {
     let ada = c.old(SOLO, ADA, 7900, -40, None).await;
     let (phone, before) = to_sign(&p, ADA).await;
     agrees(&phone).await;
-    let price = |minor: i64| json!({ "kind": "price", "price_minor": minor, "price_reason": "staff_override", "on": day(0) });
+    let price = |minor: i64, on: i64| json!({ "kind": "price", "price_minor": minor, "price_reason": "staff_override", "on": day(on) });
 
     // A price changed while the page was open: what is signed is what was read, or nothing is.
-    c.made(&ada, price(8900)).await;
+    c.made(&ada, price(8900, 0)).await;
     assert_eq!(phone.send("POST", "/v1/sign", Some(signature(&before, json!({})))).await.status, 409);
     let paper = phone.get("/v1/sign").await.body["papers"][0].clone();
     assert_eq!(paper["title"], "Solo at 89.00 USD");
@@ -324,7 +324,7 @@ async fn what_was_signed_stays_what_it_was(pool: PgPool) {
     assert_eq!((was.0.as_str(), was.1.contains("pays 89.00 USD a month"), &json!(was.2)), ("Solo at 89.00 USD", true, &paper["text_sha256"]));
 
     // Then the price, the name and the text of the contract all change.
-    c.made(&ada, price(9900)).await;
+    c.made(&ada, price(9900, 1)).await;
     sqlx::query("UPDATE people.person SET first_name = 'Adele' WHERE id = $1::uuid").bind(ADA).execute(&c.pool).await.unwrap();
     let path = format!("/v1/document-templates/{contract}");
     let saved = p.if_match(0, "PUT", &format!("{path}/draft"), json!({ "title": "New at {{price}}", "body": "{{price}}, and other words." })).await;
