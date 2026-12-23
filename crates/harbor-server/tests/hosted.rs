@@ -1038,7 +1038,7 @@ async fn a_copy_sends_no_mail_and_calls_no_webhook(pool: PgPool) {
     let url = format!("http://{}/hook", listener.local_addr().unwrap());
     let hook = a.send("POST", "/v1/webhooks", json!({ "name": "Mine", "url": url, "events": [] })).await;
     assert_eq!(hook.status, 201, "{}", hook.body);
-    let hook = id(&hook);
+    let hook: Uuid = hook.body["endpoint"]["id"].as_str().unwrap().parse().unwrap();
     let child: Uuid =
         sqlx::query_scalar("SELECT to_person_id FROM people.relationship WHERE 'sign_for' = ANY(rights) LIMIT 1").fetch_one(&of_a.pool).await.unwrap();
     let old: Uuid = sqlx::query_scalar("SELECT id FROM platform.webhook_delivery LIMIT 1").fetch_one(&of_a.pool).await.unwrap();
