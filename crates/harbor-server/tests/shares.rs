@@ -616,6 +616,28 @@ async fn an_import_that_stopped_before_the_payers_bills_nobody(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_database_itself_refuses_a_bill_while_an_import_is_open(pool: PgPool) {
+    let app = app(pool.clone());
+    billed_here_before(&app).await;
+    stopped(&app, &files("ada", Some(THREE)), 5).await;
+    let bill = async || {
+        // Rolled back, because it has no lines.
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query(
+            "INSERT INTO billing.invoice (id, club_id, account_id, prefix, currency, net_minor, tax_minor, total_minor, issued_on, due_on, period_start, period_end, bill_to, bill_from, actor)
+             SELECT gen_random_uuid(), club_id, id, 'T-', 'USD', 100, 0, 100, current_date, current_date, current_date, current_date, '{}', '{}', '{}' FROM billing.account LIMIT 1",
+        )
+        .execute(&mut *tx)
+        .await
+        .map(|done| done.rows_affected())
+        .map_err(|e| e.into_database_error().unwrap().code().unwrap().to_string())
+    };
+    assert_eq!(bill().await, Err("HB015".into()));
+    sqlx::query("UPDATE platform.import_batch SET half_written = false").execute(&pool).await.unwrap();
+    assert_eq!(bill().await, Ok(1));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_import_that_begins_after_the_preview_bills_nobody(pool: PgPool) {
     let app = app(pool.clone());
     billed_here_before(&app).await;

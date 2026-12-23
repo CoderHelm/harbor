@@ -80,25 +80,6 @@ CREATE FUNCTION platform.import_open(club uuid) RETURNS boolean LANGUAGE sql STA
     AND NOT EXISTS (SELECT 1 FROM platform.run_by WHERE club_id = $1 AND area = 'payments' AND activity_id IS NULL)
 $$;
 
--- The same guard as before, and no bill for a membership is made while an import is open.
-CREATE OR REPLACE FUNCTION platform.guard_charge() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE payer uuid; r jsonb := to_jsonb(NEW);
-BEGIN
-  IF TG_TABLE_NAME = 'invoice' AND (r ->> 'kind' <> 'invoice' OR r ->> 'period_start' IS NULL AND r ->> 'run_id' IS NULL)
-    OR TG_TABLE_NAME = 'payment' AND (r ->> 'how' NOT IN ('card', 'bank') OR r ->> 'cause' IN ('desk', 'history') OR r ->> 'cause' = 'link' AND r ->> 'state' = 'paid') THEN
-    RETURN NEW;
-  END IF;
-  IF TG_TABLE_NAME = 'invoice' AND platform.import_open(NEW.club_id) THEN
-    RAISE EXCEPTION 'an import into this club is not finished' USING ERRCODE = 'HB015';
-  END IF;
-  PERFORM platform.steady();
-  SELECT person_id INTO payer FROM billing.account WHERE id = NEW.account_id;
-  IF NOT platform.may_charge(NEW.club_id, payer) THEN
-    RAISE EXCEPTION 'this payer may still be billed by the current system' USING ERRCODE = 'HB014';
-  END IF;
-  RETURN NEW;
-END $$;
-
 -- Somebody said in writing that no bill of this system is shared.
 CREATE TABLE platform.nobody_shares (
   id        uuid PRIMARY KEY,
