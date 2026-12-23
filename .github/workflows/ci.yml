@@ -170,7 +170,7 @@ jobs:
           printf 'not a program' > "$RUNNER_TEMP/harbor.zip"
           node infra/build.mjs --version v0.0.0 --program "$RUNNER_TEMP/harbor.zip" --out "$RUNNER_TEMP/dist"
           cfn-lint -r us-east-1 -r eu-west-1 -t "$RUNNER_TEMP/dist/harbor.json"
-          cfn-lint -r us-east-1 -t infra/deploys/template.yaml
+          cfn-lint -r us-east-1 -t infra/deploys/template.yaml infra/releases/template.yaml
 
   site:
     name: Website

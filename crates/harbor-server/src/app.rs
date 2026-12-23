@@ -24,7 +24,7 @@ use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps,
 use crate::signin::{self, Install};
 use crate::{
     billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers,
-    schedule, staff, updates, web,
+    schedule, setup, staff, updates, web,
 };
 
 #[derive(Clone)]
@@ -365,6 +365,9 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .routes(routes!(setup::read))
+        .routes(routes!(setup::ask))
+        .routes(routes!(setup::leave))
         .routes(routes!(content::list_kinds))
         .routes(routes!(content::list_items, content::add))
         .routes(routes!(content::read_item))

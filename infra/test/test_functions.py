@@ -6,6 +6,7 @@ import io
 import json
 import os
 import pathlib
+import ssl
 import sys
 import types
 import unittest
@@ -167,7 +168,7 @@ class Updater(unittest.TestCase):
     template = b'{"new": "template"}'
 
     def setUp(self):
-        self.it, self.aws = load("updater", STACK="arn:stack", VERSION="v1.0.0", FILES="files", RELEASE="release", DEPLOY_ROLE="arn:role", AUTO="off", DAY="sun", HOUR="3", TIMEZONE="America/New_York", AWS_REGION="us-east-1")
+        self.it, self.aws = load("updater", STACK="arn:stack", VERSION="v1.0.0", FILES="files", RELEASE="release", DEPLOY_ROLE="arn:role", AUTO="off", DAY="sun", HOUR="3", TIMEZONE="America/New_York", AWS_REGION="us-east-1", NAME="harbor-test", HOST="harbor.example.com", ALERTS="arn:alerts")
         self.cfn = self.aws["cloudformation"]
         self.cfn.describe_stacks.return_value = {"Stacks": [{"StackStatus": "UPDATE_COMPLETE", "Parameters": [{"ParameterKey": "AdminEmail"}], "Outputs": [{"OutputKey": "FailingAlarm", "OutputValue": "arn:alarm"}]}]}
         self.cfn.get_template_summary.return_value = {"Parameters": [{"ParameterKey": "AdminEmail"}, {"ParameterKey": "NewOne"}]}
@@ -176,9 +177,57 @@ class Updater(unittest.TestCase):
         fetch = mock.patch.object(self.it, "fetch", side_effect=lambda url, _: json.dumps(self.latest).encode() if url.endswith("latest.json") else self.template)
         fetch.start()
         self.addCleanup(fetch.stop)
+        self.line = mock.MagicMock()
+        self.line.sock.getpeercert.return_value = {"notAfter": "Jan 31 00:00:00 2030 GMT"}
+        self.line.getresponse.return_value = types.SimpleNamespace(status=200, read=lambda *_: b'{"version": "v1.0.0"}')
+        line = mock.patch.object(self.it.http.client, "HTTPSConnection", return_value=self.line)
+        line.start()
+        self.addCleanup(line.stop)
+        self.subscribed = ["arn:aws:sns:one", "PendingConfirmation", "Deleted"]
+        sns, rds = mock.MagicMock(), mock.MagicMock()
+        sns.get_paginator.return_value.paginate.side_effect = lambda **_: [{"Subscriptions": [{"SubscriptionArn": s} for s in self.subscribed]}]
+        moment = datetime.datetime(2030, 1, 6, 8, 7, tzinfo=datetime.timezone.utc)
+        rds.describe_db_clusters.return_value = {"DBClusters": [{"EarliestRestorableTime": moment, "LatestRestorableTime": moment, "BackupRetentionPeriod": 35}]}
+        self.aws.update(sns=sns, rds=rds)
+
+    def installed(self):
+        return json.loads(self.aws["s3"].files[("files", "updates/install.json")])
+
+    def test_what_aws_knows_about_the_install_is_written_down(self):
+        self.it.handler({}, None)
+        found = self.installed()
+        self.assertEqual(found["address"], {"problem": None, "host": "harbor.example.com", "answers": True, "certificate_until": "2030-01-31T00:00:00+00:00"})
+        self.assertEqual(found["alarms"], {"problem": None, "confirmed": 1, "waiting": 1})
+        self.assertEqual(found["backups"], {"problem": None, "oldest": "2030-01-06T08:07:00+00:00", "newest": "2030-01-06T08:07:00+00:00", "days": 35})
+        self.assertNotIn("@", json.dumps(found))
+
+    def test_one_thing_that_is_not_known_hides_nothing_else(self):
+        self.aws["sns"].get_paginator.side_effect = Missing("AccessDenied")
+        self.line.connect.side_effect = ssl.SSLCertVerificationError("certificate has expired")
+        self.it.handler({}, None)
+        found = self.installed()
+        self.assertEqual(found["alarms"], {"problem": "AccessDenied"})
+        self.assertFalse(found["address"]["answers"])
+        self.assertIn("expired", found["address"]["problem"])
+        self.assertEqual(found["backups"]["days"], 35)
+        self.assertEqual(self.it.read_status()["state"], "available")
+
+    def test_an_address_that_belongs_to_something_else_is_not_harbor(self):
+        self.line.getresponse.return_value = types.SimpleNamespace(status=200, read=lambda *_: b"<html>")
+        self.it.handler({}, None)
+        self.assertFalse(self.installed()["address"]["answers"])
+
+    def test_asking_for_a_look_never_starts_an_update(self):
+        with mock.patch.dict(os.environ, AUTO="on"), mock.patch.object(self.it, "window_is_open", return_value=True):
+            self.request({"look": True})
+        self.assertEqual(self.installed()["alarms"]["confirmed"], 1)
+        self.cfn.create_change_set.assert_not_called()
 
     def ask(self, version):
-        self.aws["s3"].files[("files", "updates/requests/1.json")] = json.dumps({"version": version, "by": "Ada"}).encode()
+        return self.request({"version": version, "by": "Ada"})
+
+    def request(self, body):
+        self.aws["s3"].files[("files", "updates/requests/1.json")] = json.dumps(body).encode()
         note = {"Records": [{"s3": {"object": {"key": "updates/requests/1.json"}}}]}
         self.it.handler({"Records": [{"body": json.dumps(note)}]}, None)
         return self.it.read_status()

@@ -8,7 +8,7 @@ import { where } from "./where.mjs";
 
 const ACCOUNT = "111122223333";
 const usual = {
-  "AWS::Partition": "aws", "AWS::AccountId": ACCOUNT, "AWS::Region": "us-east-1", Owner: "CoderHelm@272026698", Repository: "harbor@1506397005", MakeProvider: "no", Making: "none", Zone: "Z0EXAMPLE", SiteDistribution: "E2EXAMPLE",
+  "AWS::Partition": "aws", "AWS::AccountId": ACCOUNT, "AWS::Region": "us-east-1", Owner: "CoderHelm@272026698", Repository: "harbor@1506397005", MakeProvider: "no", Releases: "yes", Making: "none", Zone: "Z0EXAMPLE", SiteDistribution: "E2EXAMPLE",
   DemoHost: "demo.example.com", DemoGateway: "demogate01", DemoSecret: `arn:aws:secretsmanager:us-east-1:${ACCOUNT}:secret:rds!cluster-demo-abc`,
   HostedHost: "app.example.com", HostedGateway: "hostgate01", HostedSecret: `arn:aws:secretsmanager:us-east-1:${ACCOUNT}:secret:rds!cluster-hosted-abc`,
 };
@@ -64,7 +64,7 @@ const request = (name) => ({ "aws:RequestTag/harbor:install": name });
 function faults(from) {
   const found = [], r = filled({}, from), making = STAGES.map((Making) => filled({ Making }, from));
   const GITHUB = "token.actions.githubusercontent.com";
-  for (const [id, stage] of [["Website", "website"], ["Demo", "demo"], ["Hosted", "hosted"]]) {
+  for (const [id, stage] of [["Website", "website"], ["Demo", "demo"], ["Hosted", "hosted"], ["Releases", "releases"]]) {
     const [s, ...more] = r[id].AssumeRolePolicyDocument.Statement;
     const wanted = { StringEquals: { [`${GITHUB}:aud`]: "sts.amazonaws.com", [`${GITHUB}:sub`]: `repo:CoderHelm@272026698/harbor@1506397005:environment:${stage}` } };
     if (more.length || JSON.stringify(s.Condition) !== JSON.stringify(wanted) || s.Principal.Federated !== `arn:aws:iam::${ACCOUNT}:oidc-provider/${GITHUB}`) found.push(`trust of ${id}`);
@@ -74,7 +74,7 @@ function faults(from) {
 
   // A name says harbor-, or the thing has an id. What has an id needs the tag, or is one that was filled in.
   const ids = Object.entries(usual).filter(([k]) => /Gateway|Secret|Zone|Distribution|Host/.test(k)).map(([, v]) => v);
-  const theirs = /default|managedruleset|security-group-rule|route53:::change|harbor-|aws-service-role/;
+  const theirs = /default|harborforclubs-releases|managedruleset|security-group-rule|route53:::change|harbor-|aws-service-role/;
   const looks = /^(ec2:(Describe\*|\w*NetworkInterfaces?|\w*PrivateIpAddresses)|rds:Describe\*|logs:Describe\*|cloudwatch:DescribeAlarms|cognito-idp:(DescribeUserPoolDomain|ListUserPools)|logs:(Create|Get|List|Update)LogDeliver(y|ies)|cloudfront:(CreateFunction|CreateCachePolicy|GetCachePolicy\*|GetOriginAccessControl|GetResponseHeadersPolicy)|cloudformation:GetTemplateSummary)$/;
   const documents = Object.entries(r).flatMap(([id, x]) => (x.PolicyDocument ? [[id, x.PolicyDocument]] : (x.Policies ?? []).map((p) => [id, p.PolicyDocument])));
   for (const [id, document] of documents) for (const s of document.Statement.filter((x) => x.Effect === "Allow")) {

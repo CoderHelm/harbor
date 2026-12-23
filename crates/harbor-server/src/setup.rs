@@ -1,0 +1,591 @@
+//! Setting Harbor up, step by step. Whether a step is done is worked out from what is true now.
+//! Only that somebody left one for later is written down.
+
+use std::collections::HashMap;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use chrono::{DateTime, TimeDelta, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sqlx::PgConnection;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::app::{App, Work};
+use crate::auth::Caller;
+use crate::billing::provider::{PRETEND, refused};
+use crate::change::audit;
+use crate::error::{Error, Problem, Result};
+
+/// Written by the updater function, which is the only one that can ask AWS and see this install from outside.
+const FOUND: &str = "updates/install.json";
+/// One name for every ask, so that pressing twice asks once.
+const LOOK: &str = "updates/requests/look.json";
+/// The function looks every hour. After this long it is not looking any more.
+const STALE: TimeDelta = TimeDelta::hours(3);
+
+/// Every step, in the order to do them.
+const STEPS: [&str; 12] =
+    ["password", "address", "administrator", "sign_in", "alarms", "backups", "club", "plans", "data", "payments", "test_payment", "website"];
+
+/// These stay on the first page until they are done, also when they are left for later.
+const STAY: [&str; 2] = ["administrator", "alarms"];
+
+#[derive(Serialize, ToSchema)]
+pub struct SetupStep {
+    /// Such as `address` or `club`.
+    pub code: String,
+    /// `done`, `todo`, `waiting` for somebody or something, `wrong`, `unknown`, or `not_yet` when this Harbor cannot do it yet.
+    pub state: String,
+    /// The part of the step to go on with, where it has more than one.
+    pub part: Option<String>,
+    /// What was found.
+    pub found: String,
+    /// How to go on, or how to mend it.
+    pub mend: Option<String>,
+    /// Who can do it.
+    pub who: String,
+    /// Whether you may do it yourself.
+    pub may: bool,
+    /// Somebody left it for later.
+    pub later: Option<SetupLater>,
+    /// Whether the first page still speaks of it.
+    pub on_today: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SetupLater {
+    pub by: Option<String>,
+    pub at: DateTime<Utc>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Setup {
+    pub steps: Vec<SetupStep>,
+    /// The first step that is neither done nor left for later.
+    pub next: Option<String>,
+    /// When the address, the alarms and the backups were last looked at. Only an install on AWS does.
+    pub checked_at: Option<DateTime<Utc>>,
+    /// Whether you can ask for another look at them.
+    pub can_look: bool,
+}
+
+/// What a check found.
+struct Seen {
+    state: &'static str,
+    part: Option<&'static str>,
+    found: String,
+    mend: Option<String>,
+}
+
+fn seen(state: &'static str, found: impl Into<String>, mend: impl Into<String>) -> Seen {
+    Seen { state, part: None, found: found.into(), mend: Some(mend.into()).filter(|m| !m.is_empty()) }
+}
+
+impl Seen {
+    fn part(self, part: &'static str) -> Self {
+        Self { part: Some(part), ..self }
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct Install {
+    checked_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    address: Address,
+    #[serde(default)]
+    alarms: Alarms,
+    #[serde(default)]
+    backups: Backups,
+}
+
+#[derive(Default, Deserialize)]
+struct Address {
+    host: Option<String>,
+    #[serde(default)]
+    answers: bool,
+    certificate_until: Option<DateTime<Utc>>,
+    problem: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct Alarms {
+    confirmed: Option<i64>,
+    waiting: Option<i64>,
+}
+
+#[derive(Default, Deserialize)]
+struct Backups {
+    newest: Option<DateTime<Utc>>,
+    days: Option<i64>,
+    problem: Option<String>,
+}
+
+fn day(at: DateTime<Utc>) -> String {
+    at.format("%-d %B %Y").to_string()
+}
+
+fn address(a: &Address, now: DateTime<Utc>) -> Seen {
+    let Some(host) = &a.host else { return not_known("the address") };
+    if a.answers {
+        return match a.certificate_until {
+            Some(until) if until < now + TimeDelta::days(14) => seen(
+                "wrong",
+                format!("Harbor answers at {host}, but its certificate runs out on {}.", day(until)),
+                "AWS renews a certificate by itself as long as its CNAME record is there. Open Certificate Manager in us-east-1, and put back the record it shows.",
+            ),
+            Some(until) => seen("done", format!("Harbor answers at {host}. Its certificate is good until {}.", day(until)), ""),
+            None => seen("done", format!("Harbor answers at {host}."), ""),
+        };
+    }
+    let why = a.problem.clone().unwrap_or_default();
+    let low = why.to_lowercase();
+    if ["not known", "nodename", "name resolution", "no address"].iter().any(|w| low.contains(w)) {
+        return seen(
+            "wrong",
+            format!("The internet does not know {host} yet."),
+            format!(
+                "Where your domain is managed, add a CNAME record for {host}. Its value is HostnameTarget, under Outputs of the stack. It can take an hour to be seen."
+            ),
+        );
+    }
+    if low.contains("certificate") {
+        return seen(
+            "wrong",
+            format!("{host} answers with a certificate for another name."),
+            "Look where the record of your address points. It has to be HostnameTarget, under Outputs of the stack.",
+        );
+    }
+    seen(
+        "wrong",
+        format!("Harbor does not answer at {host}. {why}").trim().to_string(),
+        "Look at the record of your address, and whether the stack in CloudFormation is complete.",
+    )
+}
+
+fn alarms(a: &Alarms) -> Seen {
+    match (a.confirmed, a.waiting) {
+        (Some(n), _) if n > 0 => seen("done", if n == 1 { "Alarms reach one address.".into() } else { format!("Alarms reach {n} addresses.") }, ""),
+        (Some(_), Some(w)) if w > 0 => seen(
+            "waiting",
+            "Nobody has confirmed the email address yet, so no alarm reaches anybody.",
+            "Open the email \"AWS Notification - Subscription Confirmation\" and follow its link. Look in the spam folder too. After three days the link no longer works, and then you make a new subscription in Amazon SNS.",
+        ),
+        (Some(_), _) => seen(
+            "wrong",
+            "No email address gets the alarms.",
+            "In Amazon SNS, open the topic whose name ends in alerts and create a subscription of the kind Email. Then follow the link in the email.",
+        ),
+        _ => seen(
+            "unknown",
+            "Harbor could not ask AWS whether alarms reach anybody.",
+            "In Amazon SNS, open the topic whose name ends in alerts. A subscription has to say Confirmed.",
+        ),
+    }
+}
+
+fn backups(b: &Backups, now: DateTime<Utc>) -> Seen {
+    let look = "Open Amazon RDS, choose the database of this Harbor and look under Maintenance and backups.";
+    match b.newest {
+        _ if b.problem.is_some() || b.days.is_none() => seen("unknown", "Harbor could not ask AWS about the backups.", look),
+        None => seen("waiting", "The first backup is not there yet.", "AWS makes it by itself within a day."),
+        Some(at) if at < now - TimeDelta::days(1) => seen("wrong", format!("The newest backup is from {}.", day(at)), look),
+        Some(_) => seen("done", format!("You can go back to any minute of the last {} days.", b.days.unwrap_or_default()), ""),
+    }
+}
+
+fn not_known(what: &str) -> Seen {
+    seen(
+        "unknown",
+        format!("Harbor has not looked at {what} lately."),
+        "Press Check again. If nothing changes in five minutes, look at the function whose name ends in updater, in AWS Lambda.",
+    )
+}
+
+async fn administrators(db: &mut PgConnection) -> Result<Seen> {
+    let all: Vec<(String, bool, Option<String>)> = sqlx::query_as(
+        "SELECT u.name, u.last_sign_in_at IS NOT NULL, u.problem FROM platform.administrator a JOIN platform.staff_user u ON u.id = a.id WHERE NOT u.support ORDER BY u.created_at",
+    )
+    .fetch_all(db)
+    .await?;
+    let in_already = all.iter().filter(|a| a.1).count();
+    if in_already > 1 {
+        return Ok(seen("done", format!("{in_already} administrators have signed in."), ""));
+    }
+    let lost = "If you lose your password and your phone, somebody else has to let you back in.";
+    Ok(match all.iter().find(|a| !a.1) {
+        Some((name, _, Some(problem))) => {
+            seen("wrong", format!("The account of {name} was not made. {problem}"), "Open Users and send the invitation again.").part("users")
+        }
+        Some((name, _, None)) => {
+            seen("waiting", format!("{name} has not signed in yet."), "The invitation went out by email. You can send it again under Users.").part("users")
+        }
+        None => seen("todo", "You are the only administrator.", lost),
+    })
+}
+
+async fn sign_in(db: &mut PgConnection) -> Result<Seen> {
+    let all: Vec<(String, bool, bool, Option<String>)> = sqlx::query_as(
+        "SELECT name, on_at IS NOT NULL, tried_at IS NOT NULL, problem FROM platform.sign_in_provider WHERE removed_at IS NULL ORDER BY on_at IS NULL, created_at DESC",
+    )
+    .fetch_all(db)
+    .await?;
+    if let Some((name, _, _, Some(problem))) = all.iter().find(|p| p.3.is_some()) {
+        return Ok(seen("wrong", format!("{name}: {problem}"), "Open Sign-in and correct it. Nobody is locked out in the meantime.").part("ways"));
+    }
+    Ok(match all.first() {
+        Some((name, true, ..)) => seen("done", format!("Staff can sign in with {name}."), ""),
+        Some((name, false, true, _)) => seen("todo", format!("{name} works, and is not on yet."), "Open Sign-in and switch it on.").part("ways"),
+        Some((name, false, false, _)) => {
+            seen("waiting", format!("Nobody has tried {name} yet."), "Open Sign-in and sign in with it once yourself.").part("ways")
+        }
+        None => seen(
+            "todo",
+            "Staff sign in with a password kept for Harbor alone.",
+            "With the accounts they already have, somebody who leaves your organization loses Harbor at once.",
+        ),
+    })
+}
+
+/// Clubs that are open, with whether they have opening hours, something to sell in their own currency, and a payment provider.
+#[derive(sqlx::FromRow)]
+struct ClubNow {
+    name: String,
+    hours: bool,
+    sells: bool,
+    provider: Option<String>,
+    real: bool,
+}
+
+/// What counts today. A record that was taken away does not.
+const NOW: &str = "WITH now AS (SELECT * FROM (
+    SELECT DISTINCT ON (item_id) item_id, kind, title, body, clubs, retires FROM catalog.standing_version
+    WHERE kind IN ('club_details', 'plan', 'price', 'page') AND (starts_on IS NULL OR starts_on <= (SELECT max((now() AT TIME ZONE time_zone)::date) FROM platform.club))
+    ORDER BY item_id, starts_on DESC NULLS LAST, number DESC) v WHERE NOT retires)";
+
+async fn clubs(db: &mut PgConnection) -> Result<Vec<ClubNow>> {
+    let sql = format!(
+        "{NOW} SELECT c.name,
+           EXISTS (SELECT 1 FROM now d WHERE d.kind = 'club_details' AND (d.clubs = '{{}}' OR c.id = ANY(d.clubs)) AND jsonb_typeof(d.body -> 'hours') = 'array' AND d.body -> 'hours' <> '[]') AS hours,
+           EXISTS (SELECT 1 FROM now p JOIN now a ON a.kind = 'price' AND a.body ->> 'product' = p.item_id::text
+             WHERE p.kind = 'plan' AND (p.clubs = '{{}}' OR c.id = ANY(p.clubs)) AND (a.clubs = '{{}}' OR c.id = ANY(a.clubs)) AND a.body -> 'amount' ->> 'currency' = c.currency::text
+               AND (a.body ->> 'starts_on' IS NULL OR (a.body ->> 'starts_on')::date <= (now() AT TIME ZONE c.time_zone)::date)
+               AND (a.body ->> 'ends_on' IS NULL OR (a.body ->> 'ends_on')::date >= (now() AT TIME ZONE c.time_zone)::date)) AS sells,
+           (SELECT min(provider) FROM billing.provider_account WHERE club_id = c.id AND state = 'on') AS provider,
+           EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = c.id AND state = 'on' AND provider <> $1) AS real
+         FROM platform.club c WHERE c.state <> 'closed' ORDER BY c.name, c.id"
+    );
+    Ok(sqlx::query_as(crate::db::fixed(sql)).bind(PRETEND).fetch_all(db).await?)
+}
+
+/// Tidewater North, or Tidewater North and 2 more.
+fn some(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).into(),
+        [one, more @ ..] => format!("{one} and {} more", more.len()),
+    }
+}
+
+fn without(clubs: &[ClubNow], has: impl Fn(&ClubNow) -> bool) -> Vec<&str> {
+    clubs.iter().filter(|c| !has(c)).map(|c| c.name.as_str()).collect()
+}
+
+fn club(clubs: &[ClubNow]) -> Seen {
+    if clubs.is_empty() {
+        return seen(
+            "todo",
+            "There is no club yet.",
+            "Add the first one with its country, currency and time zone. If you move from another system, bring your data first: your clubs are in it.",
+        );
+    }
+    match &without(clubs, |c| c.hours)[..] {
+        [] => seen(
+            "done",
+            if clubs.len() == 1 { format!("{} has its opening hours.", clubs[0].name) } else { format!("{} clubs have their opening hours.", clubs.len()) },
+            "",
+        ),
+        none => seen("todo", format!("No opening hours yet: {}.", some(none)), "Write them once. Your website and app read them from here.").part("hours"),
+    }
+}
+
+async fn plans(db: &mut PgConnection, clubs: &[ClubNow]) -> Result<Seen> {
+    let sql = format!(
+        "{NOW} SELECT (SELECT count(*) FROM now WHERE kind = 'plan'), (SELECT count(*) FROM catalog.draft d JOIN catalog.item i ON i.id = d.item_id WHERE i.kind IN ('plan', 'price') AND NOT d.retires)"
+    );
+    let (live, drafts): (i64, i64) = sqlx::query_as(crate::db::fixed(sql)).fetch_one(db).await?;
+    let missing = without(clubs, |c| c.sells);
+    Ok(if live > 0 && !clubs.is_empty() && missing.is_empty() {
+        seen("done", if live == 1 { "One plan can be sold.".into() } else { format!("{live} plans can be sold.") }, "")
+    } else if drafts > 0 {
+        seen(
+            "waiting",
+            "A plan or a price is written and not published yet.",
+            "Ask for a review. Somebody else approves it, never the one who wrote it, and then it can be published.",
+        )
+        .part("changes")
+    } else if live == 0 {
+        seen("todo", "There is no plan yet.", "Write a plan, then its price. Somebody else has to approve both, so a second administrator comes first.")
+    } else {
+        seen(
+            "wrong",
+            format!("No plan has a price at {}.", if clubs.is_empty() { "any club".into() } else { some(&missing) }),
+            "Give a plan a price in the currency of the club.",
+        )
+        .part("prices")
+    })
+}
+
+async fn data(db: &mut PgConnection) -> Result<Seen> {
+    let (done, moving): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM platform.import_batch WHERE state = 'done'), EXISTS (SELECT 1 FROM platform.move WHERE state = 'preparing')",
+    )
+    .fetch_one(&mut *db)
+    .await?;
+    let last: Option<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT name, state, failure FROM platform.import_batch ORDER BY created_at DESC, id DESC LIMIT 1").fetch_optional(db).await?;
+    Ok(match last {
+        Some((name, state, failure)) if state == "failed" => seen(
+            "wrong",
+            format!("{name} did not come in. {}", failure.unwrap_or_default()).trim().to_string(),
+            "Open it to see what to correct, and bring it again. Nothing is saved twice.",
+        ),
+        _ if moving => seen("waiting", "A club is on its way from another system.", "Go on where you left it."),
+        _ if done => seen("done", "Your data is here.", ""),
+        Some((name, ..)) => seen("waiting", format!("{name} is not saved yet."), "Open it, look at what was found and load it."),
+        None => seen(
+            "todo",
+            "Nothing was brought from another system.",
+            "Bring clubs, people and memberships as files. Nothing is saved until you have looked at it. A new club without members leaves this for later.",
+        ),
+    })
+}
+
+async fn payments(app: &App, db: &mut PgConnection, clubs: &[ClubNow]) -> Result<Seen> {
+    if let Some(why) = refused(app, PRETEND) {
+        return Ok(seen("not_yet", why, ""));
+    }
+    let last: Option<(Option<String>,)> = sqlx::query_as(
+        "SELECT a.answer FROM billing.provider_ask a JOIN billing.provider_account p ON p.id = a.provider_account_id WHERE p.state = 'on' AND a.answered_at IS NOT NULL ORDER BY a.answered_at DESC LIMIT 1",
+    )
+    .fetch_optional(db)
+    .await?;
+    let keys = "The keys go into AWS Secrets Manager by hand, never through this page. Here you only choose the name they are kept under.";
+    let missing = without(clubs, |c| c.provider.is_some());
+    Ok(if clubs.is_empty() {
+        seen("todo", "Add a club first. Every club has its own account with a provider.", keys).part("club")
+    } else if missing.len() == clubs.len() {
+        seen("todo", "No payment provider is connected. Cash, checks and wires can be written down.", keys)
+    } else if last.and_then(|l| l.0).as_deref() == Some("refused") {
+        seen(
+            "wrong",
+            "The provider did not take the last question Harbor asked.",
+            "Look whether the keys are stored under the name you chose, and whether they are still good.",
+        )
+    } else if !missing.is_empty() {
+        seen("todo", format!("Not connected yet: {}.", some(&missing)), keys)
+    } else if clubs.iter().any(|c| c.real) {
+        seen("done", "A payment provider is connected. The next step shows whether it works.", "")
+    } else if app.work == Work::Queue {
+        seen("todo", "Only the demo provider is connected, and it takes no real money.", keys)
+    } else {
+        seen("done", "The demo provider is connected. It takes no real money.", "")
+    })
+}
+
+async fn test_payment(app: &App, db: &mut PgConnection) -> Result<Seen> {
+    if let Some(why) = refused(app, PRETEND) {
+        return Ok(seen("not_yet", why, ""));
+    }
+    let from = "FROM billing.payment p JOIN billing.provider_account a ON a.id = p.provider_account_id WHERE a.state = 'on'";
+    let paid: Option<(String, bool)> = sqlx::query_as(crate::db::fixed(format!(
+        "SELECT a.provider, EXISTS (SELECT 1 FROM billing.refund r WHERE r.payment_id = p.id AND r.state = 'done') {from} AND p.state = 'paid' ORDER BY a.provider = '{PRETEND}', 2 DESC LIMIT 1"
+    )))
+    .fetch_optional(&mut *db)
+    .await?;
+    if let Some((provider, back)) = paid {
+        let with = if provider == PRETEND { " It was not real money." } else { "" };
+        return Ok(seen("done", format!("A payment went through{}.{with}", if back { " and was given back" } else { "" }), ""));
+    }
+    let last: Option<(String, Option<String>)> =
+        sqlx::query_as(crate::db::fixed(format!("SELECT p.state, coalesce(p.decline_text, p.look) {from} ORDER BY p.created_at DESC, p.id DESC LIMIT 1")))
+            .fetch_optional(db)
+            .await?;
+    let how = "Sell a membership to somebody made up, store a card and charge it. Then give the money back. Use a test account of the provider.";
+    Ok(match last {
+        None => seen("todo", "No payment was taken through a provider yet.", how),
+        Some((state, why)) if state == "declined" || state == "missed" => seen(
+            "wrong",
+            format!("The last payment did not go through. {}", why.unwrap_or_default()).trim().to_string(),
+            "Open Payments and look at it, then try again.",
+        )
+        .part("payments"),
+        Some(_) => seen("waiting", "A payment is on its way.", "A card takes seconds and a bank payment takes days. Open Payments to look.").part("payments"),
+    })
+}
+
+async fn website(db: &mut PgConnection) -> Result<Seen> {
+    let sql = format!(
+        "{NOW} SELECT (SELECT count(*) FROM now WHERE kind = 'page'), (SELECT count(*) FROM catalog.draft d JOIN catalog.item i ON i.id = d.item_id WHERE i.kind = 'page' AND NOT d.retires)"
+    );
+    let (live, drafts): (i64, i64) = sqlx::query_as(crate::db::fixed(sql)).fetch_one(db).await?;
+    let how = "Your website and app read pages, news, plans and opening hours from Harbor. Your developer connects them once.";
+    Ok(match (live, drafts) {
+        (0, 0) => seen("todo", "No page is published yet.", how),
+        (0, _) => seen("waiting", "A page is written and not published yet.", "Open it and publish it."),
+        (1, _) => seen("done", "One page is published.", ""),
+        (n, _) => seen("done", format!("{n} pages are published."), ""),
+    })
+}
+
+async fn password(db: &mut PgConnection, me: Uuid) -> Result<Seen> {
+    let (set,): (bool,) =
+        sqlx::query_as("SELECT EXISTS (SELECT 1 FROM platform.staff_identity WHERE staff_user_id = $1 AND provider_id IS NULL)").bind(me).fetch_one(db).await?;
+    Ok(if set {
+        seen("done", "You have signed in with your password.", "")
+    } else {
+        seen("todo", "You came in with a link from an email.", "An email with a first password is on its way to you. Sign in with it once and choose your own.")
+    })
+}
+
+/// Who can do a step, and the permission it asks for. Nothing where it is done outside Harbor.
+fn who(step: &str) -> (&'static str, Option<&'static str>) {
+    match step {
+        "password" => ("You", None),
+        "address" => ("Whoever manages your domain, and an administrator of the AWS account", None),
+        "administrator" => ("An administrator", Some("staff.manage")),
+        "sign_in" => ("An administrator, with whoever runs Microsoft, Okta or Google for your staff", Some("settings.manage")),
+        "alarms" => ("Whoever reads the email the alarms go to", None),
+        "backups" => ("An administrator of the AWS account", None),
+        "club" => ("An administrator", Some("settings.manage")),
+        "plans" => ("Somebody who writes plans, and somebody else who approves them", Some("content.write")),
+        "data" => ("An administrator, with the files of your old system", Some("imports.run")),
+        "payments" => ("An administrator. The keys need an administrator of the AWS account", Some("settings.manage")),
+        "test_payment" => ("Somebody who takes payments", Some("billing.write")),
+        _ => ("Somebody who writes pages", Some("content.write")),
+    }
+}
+
+/// Which steps this Harbor has. Whoever runs a server with many teams looks after its address, alarms and backups.
+fn here(app: &App, step: &str) -> bool {
+    match step {
+        _ if app.place.is_some() => false,
+        "password" => app.team.is_some() && app.sign_in.password.is_some(),
+        "address" | "alarms" | "backups" => app.team.is_none() && app.work == Work::Queue,
+        _ => true,
+    }
+}
+
+fn staff_only(caller: &Caller) -> Result<Uuid> {
+    caller.need("settings.manage")?;
+    caller.person()
+}
+
+async fn look(app: &App, caller: &Caller, me: Uuid) -> Result<Setup> {
+    let on_aws = here(app, "address");
+    let mut install: Install = match on_aws {
+        true => app.files.get(FOUND).await?.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(),
+        false => Install::default(),
+    };
+    let (now, checked_at) = (Utc::now(), install.checked_at);
+    if checked_at.is_none_or(|at| at < now - STALE) {
+        install = Install::default();
+    }
+    let known = install.checked_at.is_some();
+    let mut db = app.pool.acquire().await?;
+    let db = &mut *db;
+    let left: Vec<(String, Option<String>, DateTime<Utc>)> =
+        sqlx::query_as("SELECT step, by ->> 'name', at FROM platform.setup_later WHERE later").fetch_all(&mut *db).await?;
+    let mut left: HashMap<String, SetupLater> = left.into_iter().map(|(step, by, at)| (step, SetupLater { by, at })).collect();
+    let open = clubs(db).await?;
+    let mut steps = vec![];
+    for code in STEPS.into_iter().filter(|s| here(app, s)) {
+        let s = match code {
+            "password" => password(db, me).await?,
+            "address" if !known => not_known("the address"),
+            "address" => address(&install.address, now),
+            "administrator" => administrators(db).await?,
+            "sign_in" => sign_in(db).await?,
+            "alarms" if !known => not_known("the alarms"),
+            "alarms" => alarms(&install.alarms),
+            "backups" if !known => not_known("the backups"),
+            "backups" => backups(&install.backups, now),
+            "club" => club(&open),
+            "plans" => plans(db, &open).await?,
+            "data" => data(db).await?,
+            "payments" => payments(app, db, &open).await?,
+            "test_payment" => test_payment(app, db).await?,
+            _ => website(db).await?,
+        };
+        let (who, needs) = who(code);
+        let settled = matches!(s.state, "done" | "not_yet");
+        let later = left.remove(code).filter(|_| !settled);
+        steps.push(SetupStep {
+            code: code.into(),
+            state: s.state.into(),
+            part: s.part.map(Into::into),
+            found: s.found,
+            mend: s.mend,
+            who: who.into(),
+            may: needs.is_none_or(|p| caller.need(p).is_ok()),
+            on_today: !settled && (later.is_none() || STAY.contains(&code)),
+            later,
+        });
+    }
+    let next = steps.iter().find(|s| !matches!(s.state.as_str(), "done" | "not_yet") && s.later.is_none()).map(|s| s.code.clone());
+    Ok(Setup { steps, next, checked_at, can_look: on_aws })
+}
+
+/// Every step of setting Harbor up, and how each one stands now.
+#[utoipa::path(get, path = "/v1/setup", operation_id = "readSetup", tag = "Setup", responses((status = 200, body = Setup)))]
+pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<Setup>> {
+    let me = staff_only(&caller)?;
+    Ok(Json(look(&app, &caller, me).await?))
+}
+
+/// Look at the address, the alarms and the backups again. The answer is there within a minute, under a later `checked_at`.
+#[utoipa::path(post, path = "/v1/setup/look", operation_id = "checkSetup", tag = "Setup", responses((status = 202), (status = 409, body = Problem)))]
+pub async fn ask(State(app): State<App>, caller: Caller) -> Result<StatusCode> {
+    staff_only(&caller)?;
+    if !here(&app, "address") {
+        return Err(Error::conflict("This copy of Harbor is not installed on AWS, so there is nothing to look at from outside."));
+    }
+    app.files.put(LOOK, serde_json::to_vec(&json!({ "look": true }))?).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LeaveStep {
+    /// True to leave it for later, false to take it up again.
+    pub later: bool,
+}
+
+/// Leave a step for later, or take it up again.
+#[utoipa::path(put, path = "/v1/setup/steps/{step}", operation_id = "leaveSetupStep", tag = "Setup", params(("step" = String, Path)), request_body = LeaveStep,
+    responses((status = 200, body = Setup), (status = 404, body = Problem)))]
+pub async fn leave(State(app): State<App>, caller: Caller, Path(step): Path<String>, Json(body): Json<LeaveStep>) -> Result<Json<Setup>> {
+    let me = staff_only(&caller)?;
+    if !STEPS.contains(&step.as_str()) || !here(&app, &step) {
+        return Err(Error::not_found("step"));
+    }
+    let actor = caller.actor();
+    let mut tx = app.pool.begin().await?;
+    let changed = sqlx::query(
+        "INSERT INTO platform.setup_later AS s (step, later, by) VALUES ($1, $2, $3)
+         ON CONFLICT (step) DO UPDATE SET later = excluded.later, by = excluded.by, at = now() WHERE s.later <> excluded.later",
+    )
+    .bind(&step)
+    .bind(body.later)
+    .bind(&actor)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if changed > 0 {
+        let action = if body.later { "setup.left" } else { "setup.taken_up" };
+        audit(&mut tx, &actor, action, ("setup", Uuid::now_v7()), None, None, Some(json!({ "step": step }))).await?;
+    }
+    tx.commit().await?;
+    Ok(Json(look(&app, &caller, me).await?))
+}

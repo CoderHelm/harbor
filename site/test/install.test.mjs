@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { build } from "../../infra/build.mjs";
+import { ADDRESS, BUCKET, REGION } from "../../infra/lib/releases.mjs";
+import { costs, launchLink, newest, parameters, PRICE, wrong } from "../client/install.js";
+import { install, REGIONS } from "../pages/install.mjs";
+
+const page = install({ asset: (n) => `/assets/${n}`, code: (text) => `<pre><code>${text}</code></pre>` });
+const template = build({ version: "v1.2.3", program: "a".repeat(64) }).Parameters;
+const usual = { region: "us-east-1", address: "aws", host: "", zone: "", certificate: "", size: "0.5", standby: "off", updates: "off", day: "sun", hour: "3", timezone: "UTC", stage: "prod" };
+const zone = { ...usual, address: "zone", host: "harbor.example.com", zone: "Z0EXAMPLE" };
+const certificate = { ...usual, address: "certificate", host: "harbor.example.com", certificate: "arn:aws:acm:us-east-1:123456789012:certificate/0a1b2c3d-0000" };
+const given = (link) => new Map([...new URLSearchParams(link.split("?").at(-1))]);
+/** What CloudFormation would refuse. */
+const refused = (values) => Object.entries(values).filter(([name, value]) => {
+  const p = template[name];
+  return !p || (p.AllowedValues && !p.AllowedValues.includes(value)) || (p.AllowedPattern && !new RegExp(p.AllowedPattern).test(value))
+    || (p.MaxLength && value.length > p.MaxLength) || (p.Type === "Number" && !(Number(value) >= p.MinValue && Number(value) <= p.MaxValue));
+}).map(([name]) => name);
+
+test("the link names only parameters the template has, with values it takes, and the email is all that is left to type", () => {
+  for (const a of [usual, zone, certificate, { ...usual, region: "eu-west-1", standby: "on", updates: "on", hour: "23", timezone: "America/New_York" }]) {
+    assert.deepEqual(wrong(a), {});
+    const link = launchLink(a, ADDRESS, "v1.2.3"), found = given(link), names = [...found.keys()].filter((k) => k.startsWith("param_")).map((k) => k.slice(6));
+    assert.deepEqual(names, Object.keys(parameters(a)));
+    assert.deepEqual(refused(Object.fromEntries(names.map((n) => [n, found.get(`param_${n}`)]))), []);
+    const typed = Object.entries(template).filter(([n, p]) => p.Default === undefined && !names.includes(n)).map(([n]) => n);
+    assert.deepEqual(typed, ["AdminEmail"], "A parameter without a default has to be asked on the page.");
+  }
+});
+
+test("a parameter that is renamed is found", () => {
+  assert.deepEqual(refused({ ...parameters(usual), Standbye: "on" }), ["Standbye"]);
+  assert.deepEqual(refused({ ...parameters(usual), Standby: "yes" }), ["Standby"]);
+});
+
+test("the link is the one AWS documents, for the region and the version that were chosen", () => {
+  const link = launchLink({ ...zone, stage: "club" }, ADDRESS, "v1.2.3");
+  assert.ok(link.startsWith("https://us-east-1.console.aws.amazon.com/cloudformation/home?region=us-east-1#/stacks/create/review?templateURL=https%3A%2F%2F"), link);
+  assert.equal(given(link).get("templateURL"), `https://${BUCKET}.s3.${REGION}.amazonaws.com/v1.2.3/harbor.json`);
+  assert.equal(given(link).get("stackName"), "harbor-club");
+  assert.equal(given(link).get("param_AccountInNames"), "off");
+  // The template is in one region, and a stack in any other can use it.
+  assert.equal(given(launchLink({ ...usual, region: "eu-west-1" }, ADDRESS, "v1.2.3")).get("templateURL"), given(link).get("templateURL"));
+});
+
+test("an answer that would stop the install is refused before AWS sees it", () => {
+  assert.deepEqual(Object.keys(wrong({ ...zone, region: "eu-west-1" })), ["zone"]);
+  assert.deepEqual(Object.keys(wrong({ ...zone, zone: "harbor.example.com" })), ["zone"]);
+  assert.deepEqual(Object.keys(wrong({ ...zone, host: "https://harbor.example.com/" })), ["host"]);
+  assert.deepEqual(Object.keys(wrong({ ...certificate, certificate: certificate.certificate.replace("us-east-1", "eu-west-1") })), ["certificate"]);
+  assert.deepEqual(Object.keys(wrong({ ...usual, stage: "Prod 1" })), ["stage"]);
+  assert.equal(parameters({ ...usual, region: "eu-west-1" }).Firewall, "off");
+  // What was typed for another answer does not go along.
+  assert.deepEqual([parameters({ ...zone, address: "aws" }).Hostname, parameters({ ...zone, address: "certificate" }).HostedZone], ["", ""]);
+});
+
+test("the cost is the one the docs work out", () => {
+  const docs = readFileSync(new URL("../../docs/costs.md", import.meta.url), "utf8");
+  for (const said of [`$${PRICE.unit} an hour`, `${PRICE.hours} hours = **$43.80**`, "**$87.60**", "so $8,", "so $0.80"]) assert.ok(docs.includes(said), said);
+  assert.equal(costs(usual).total.toFixed(2), "52.60");
+  assert.ok(page.includes('<span id="total">$52.60</span>'), "what is shown without a script");
+  assert.equal(costs({ ...usual, size: "1", standby: "on" }).total.toFixed(2), "184.00");
+  assert.equal(costs({ ...usual, region: "eu-west-1", size: "0" }).total.toFixed(2), "0.80");
+});
+
+test("only a version is taken from the list of releases, and nothing when it does not look like one", async () => {
+  const says = (body, ok = true) => () => Promise.resolve({ ok, json: async () => { if (body instanceof Error) throw body; return body; } });
+  assert.equal(await newest(ADDRESS, says({ version: "v1.2.3", templateUrl: "https://elsewhere.example/x.json" })), "v1.2.3");
+  for (const body of [{}, { version: "v1.2" }, { version: "v1.2.3/../x" }, { version: ["v1.2.3"] }, { version: "v1.2.3\n" }, new SyntaxError("not JSON")]) assert.equal(await newest(ADDRESS, says(body)), undefined, JSON.stringify(body));
+  assert.equal(await newest(ADDRESS, says({ version: "v1.2.3" }, false)), undefined);
+  assert.equal(await newest(ADDRESS, () => Promise.reject(new Error("no network"))), undefined);
+});
+
+test("the page offers what the template knows, and holds no email field", () => {
+  const offered = (name) => [...page.matchAll(new RegExp(`name="${name}" value="([^"]+)"`, "g"))].map((m) => m[1]);
+  assert.ok(offered("size").every((v) => template.DatabaseMin.AllowedValues.includes(v)));
+  for (const [name, parameter] of [["standby", "Standby"], ["updates", "AutoUpdate"]]) assert.deepEqual(offered(name).sort(), template[parameter].AllowedValues.toSorted());
+  for (const day of template.UpdateDay.AllowedValues) assert.ok(page.includes(`<option value="${day}"`), day);
+  assert.ok(REGIONS.some(([id]) => id === REGION));
+  assert.doesNotMatch(page, /type="email"|name="email"/);
+});

@@ -17,7 +17,7 @@ test("only the email has to be filled in", () => {
 });
 
 test("the template fits CloudFormation's limits", () => {
-  assert.ok(JSON.stringify(t).length < 900_000);
+  assert.ok(JSON.stringify(t).length < 800_000);
   assert.ok(Object.keys(t.Resources).length < 400);
   for (const [id, f] of of("AWS::Lambda::Function")) assert.ok(JSON.stringify(f.Properties.Environment).length < 4096, id);
 });

@@ -3,12 +3,17 @@
 An update is a CloudFormation change set of this same stack, applied with the deploy
 role. CloudFormation watches the failing alarm for ten minutes and takes the update
 back by itself if it goes off.
+
+It also looks at what only AWS and the internet can say about the install, for the setup
+guide in Harbor: whether the address answers, whether alarms reach anybody, and the backups.
 """
 import datetime
 import hashlib
+import http.client
 import json
 import os
 import re
+import ssl
 import time
 import urllib.request
 import zoneinfo
@@ -18,6 +23,7 @@ import boto3
 s3 = boto3.client("s3")
 stacks = boto3.client("cloudformation")
 STATUS = "updates/status.json"
+INSTALL = "updates/install.json"
 LATEST = "https://github.com/CoderHelm/harbor/releases/latest/download/latest.json"
 FROM = "https://github.com/CoderHelm/harbor/releases/download/"
 BUSY = "_IN_PROGRESS"
@@ -129,12 +135,58 @@ def settle(status):
     return write_status(state="taken_back", detail=f"The update to {status.get('target')} did not go well and was taken back. Harbor is running {os.environ['VERSION']}.", failed=status.get("target"))
 
 
+def address():
+    host = os.environ["HOST"]
+    found = {"host": host, "answers": False, "certificate_until": None}
+    line = http.client.HTTPSConnection(host, timeout=20, context=ssl.create_default_context())
+    try:
+        line.connect()
+        until = ssl.cert_time_to_seconds(line.sock.getpeercert()["notAfter"])
+        found["certificate_until"] = datetime.datetime.fromtimestamp(until, datetime.timezone.utc).isoformat()
+        line.request("GET", "/v1/health")
+        reply = line.getresponse()
+        found["answers"] = reply.status == 200 and "version" in json.loads(reply.read(20_000))
+        return found if found["answers"] else {**found, "problem": f"It answered with {reply.status}, and not as Harbor does."}
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        return {**found, "problem": str(error)[:300]}
+    finally:
+        line.close()
+
+
+def alarms():
+    pages = boto3.client("sns").get_paginator("list_subscriptions_by_topic").paginate(TopicArn=os.environ["ALERTS"])
+    states = [s["SubscriptionArn"] for page in pages for s in page["Subscriptions"]]
+    return {"confirmed": sum(s.startswith("arn:") for s in states), "waiting": states.count("PendingConfirmation")}
+
+
+def backups():
+    cluster = boto3.client("rds").describe_db_clusters(DBClusterIdentifier=os.environ["NAME"])["DBClusters"][0]
+    first, last = (cluster.get(k) for k in ("EarliestRestorableTime", "LatestRestorableTime"))
+    return {"oldest": first and first.isoformat(), "newest": last and last.isoformat(), "days": cluster["BackupRetentionPeriod"]}
+
+
+def look():
+    """Each part on its own, so that one AWS does not answer hides nothing else. What is not known is said as a problem."""
+    found = {"checked_at": now().isoformat(timespec="seconds")}
+    for name, ask in (("address", address), ("alarms", alarms), ("backups", backups)):
+        try:
+            found[name] = {"problem": None, **ask()}
+        except Exception as error:
+            print(json.dumps({"failed": name, "why": str(error)}))
+            found[name] = {"problem": str(error)[:300]}
+    s3.put_object(Bucket=os.environ["FILES"], Key=INSTALL, Body=json.dumps(found).encode(), ContentType="application/json")
+
+
 def handler(event, _context):
     asked = []
     for message in event.get("Records", []):
         for record in json.loads(message["body"]).get("Records", []):
             body = s3.get_object(Bucket=os.environ["FILES"], Key=record["s3"]["object"]["key"])["Body"].read()
             asked.append(json.loads(body))
+    look()
+    asks_to_look, asked = any(a.get("look") for a in asked), [a for a in asked if not a.get("look")]
+    if asks_to_look and not asked:
+        return
     if not os.environ["DEPLOY_ROLE"]:
         # A pipeline outside this stack does it, and this function may not touch the stack.
         if asked:

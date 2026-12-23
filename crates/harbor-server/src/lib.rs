@@ -40,6 +40,7 @@ pub mod plans;
 pub mod providers;
 pub mod schedule;
 pub mod sealed;
+pub mod setup;
 pub mod signin;
 pub mod staff;
 pub mod updates;

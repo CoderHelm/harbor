@@ -12,6 +12,7 @@ import { codeBlock } from "./lib/code.mjs";
 import { page as render, twin } from "./lib/markdown.mjs";
 import { MENU, PAGES, WAITING } from "./lib/pages.mjs";
 import { home } from "./pages/home.mjs";
+import { install } from "./pages/install.mjs";
 import { docs, docsHome, shell } from "./pages/shell.mjs";
 import { BEFORE } from "./reference.mjs";
 
@@ -27,7 +28,8 @@ export function build(dist = join(HERE, "dist")) {
   const asset = (name) => names[name];
   // fonts/README.md says where the typefaces come from and under which license.
   for (const f of ["inter.woff2", "jetbrains-mono.woff2"]) names[f] = files.keep(f, readFileSync(join(HERE, "fonts", f)));
-  names["site.css"] = files.keep("site.css", ["base", "home", "docs"].map((f) => read(`styles/${f}.css`)).concat(rules()).join("\n").replace("INTER", asset("inter.woff2")).replace("MONO", asset("jetbrains-mono.woff2")));
+  names["site.css"] = files.keep("site.css", ["base", "home", "install", "docs"].map((f) => read(`styles/${f}.css`)).concat(rules()).join("\n").replace("INTER", asset("inter.woff2")).replace("MONO", asset("jetbrains-mono.woff2")));
+  names["install.js"] = files.keep("install.js", read("client/install.js"));
   /** A few words of Markdown, without the paragraph around them. */
   const inline = (file) => (text) => render(text, file, { picture }).html.trim().replace(/^<p>|<\/p>$/g, "");
   write("openapi.json", SPEC_TEXT);
@@ -35,6 +37,7 @@ export function build(dist = join(HERE, "dist")) {
   const pages = [], index = [], whole = [];
   const add = (path, options) => { pages.push({ path, ...options }); };
   add("/", { title: "Harbor: club management software for members, billing and classes", front: true, kind: "home-page", about: "Members, families, memberships, billing and classes for every club you run, in one system. Open source, in your own AWS account.", body: home({ file: files.file, code: codeBlock }) });
+  add("/install/", { title: "Install Harbor on AWS", about: "Answer a few questions and open AWS CloudFormation with every setting filled in. Harbor runs in your own account.", kind: "install-page", body: install({ asset, code: codeBlock }) });
   add("/docs/", { title: "Docs", about: "How to use Harbor at a club, move to it, run it on AWS and build on its API.", kind: "docs-page docs-front", body: docsHome() });
   for (const p of PAGES) {
     const out = p.route ? routePage(p.route) : p.api ? resourcePage(p.resource) : render(p.body, p.file, { picture });

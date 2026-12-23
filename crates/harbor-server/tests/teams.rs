@@ -1147,6 +1147,27 @@ async fn no_payment_provider_can_be_switched_on_for_a_team(pool: PgPool) {
     s.end().await;
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_team_sets_up_what_is_its_own_and_nothing_of_the_server(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut a = s.team("tidewater", "ada@example.com").await;
+    let r = a.at("tidewater").get("/v1/setup").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let steps = r.body["steps"].as_array().unwrap();
+    let has = |code: &str| steps.iter().find(|s| s["code"] == code);
+    // Whoever runs the server looks after these.
+    for code in ["address", "alarms", "backups"] {
+        assert!(has(code).is_none(), "{code}");
+    }
+    for code in ["payments", "test_payment"] {
+        let step = has(code).unwrap();
+        assert_eq!((&step["state"], &step["on_today"]), (&json!("not_yet"), &json!(false)), "{step}");
+    }
+    assert_eq!((&r.body["next"], &r.body["can_look"]), (&json!("administrator"), &json!(false)));
+    assert_eq!(a.post("/v1/setup/look", json!({})).await.status, 409);
+    s.end().await;
+}
+
 /// The hardest case: one person, one email, and one directory that both teams use in the same way.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn one_person_in_two_teams_has_nothing_of_one_at_the_other(pool: PgPool) {

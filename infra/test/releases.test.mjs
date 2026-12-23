@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { build, sha256 } from "../build.mjs";
+import { deploys } from "../lib/deploys.mjs";
+import { ADDRESS, BUCKET, FILES, publisher, releases } from "../lib/releases.mjs";
+import { file, written } from "../releases/build.mjs";
+import { publish } from "../releases/publish.mjs";
+
+const list = (v) => [v].flat();
+const text = (v) => (v["Fn::Sub"] ?? v).replace("${AWS::Partition}", "aws");
+const like = (pattern, value) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*")}$`, "i").test(value);
+const covers = (s, action, on, has) => list(s.Action).some((a) => like(a, action)) && list(s.Resource).some((r) => like(text(r), on)) && Object.entries(s.Condition ?? {}).every(([op, keys]) => Object.entries(keys).every(([key, want]) => {
+  if (op === "Null") return String(has[key] === undefined) === want;
+  if (op === "Bool") return String(has[key]) === want;
+  return assert.fail(op);
+}));
+const bucketPolicy = releases().Resources.BucketPolicy.Properties.PolicyDocument;
+/** What AWS answers inside one account: a refusal in either policy wins, then either may allow it. */
+const may = (own, action, on, has = {}) => {
+  const all = [...bucketPolicy.Statement, ...own.Statement].filter((s) => covers(s, action, on, { "aws:SecureTransport": true, ...has }));
+  return all.some((s) => s.Effect === "Allow") && !all.some((s) => s.Effect === "Deny");
+};
+const nobody = { Statement: [] }, root = { Statement: [{ Effect: "Allow", Action: "s3:*", Resource: "*" }] };
+const at = (key) => `arn:aws:s3:::${BUCKET}${key ? `/${key}` : ""}`;
+const once = { "s3:if-none-match": "*" };
+
+test("template.yaml is what the code writes", () => {
+  assert.equal(readFileSync(file, "utf8").replaceAll("\r\n", "\n"), written(), "Run node infra/releases/build.mjs. An administrator has to apply the change.");
+});
+
+test("the publishing role adds a release and points to it, and can do nothing else", () => {
+  assert.ok(may(publisher, "s3:PutObject", at("v1.2.3/harbor.json"), once));
+  assert.equal(may(publisher, "s3:PutObject", at("v1.2.3/harbor.json")), false, "a release could be replaced");
+  assert.ok(may(publisher, "s3:PutObject", at("latest.json")), "latest.json is the one key written twice");
+  for (const key of ["index.html", "latest.json.js", "other/harbor.json"]) assert.equal(may(publisher, "s3:PutObject", at(key), once), false, key);
+  for (const action of ["DeleteObject", "DeleteObjectVersion", "PutObjectAcl", "PutObjectTagging"]) for (const key of ["v1.2.3/harbor.json", "latest.json"]) assert.equal(may(publisher, `s3:${action}`, at(key), once), false, `${action} ${key}`);
+  for (const action of ["DeleteBucket", "PutBucketPolicy", "DeleteBucketPolicy", "PutBucketVersioning", "PutBucketPublicAccessBlock", "PutLifecycleConfiguration", "PutReplicationConfiguration", "PutBucketOwnershipControls", "PutBucketAcl", "PutBucketCORS", "PutEncryptionConfiguration", "ListBucket"]) {
+    assert.equal(may(publisher, `s3:${action}`, at()), false, action);
+  }
+});
+
+test("only a job in the environment releases can take the role, and it holds that one policy", () => {
+  const { Releases: role } = deploys().Resources;
+  assert.deepEqual(role.Properties.Policies.map((p) => p.PolicyDocument), [publisher]);
+  assert.equal(role.Properties.ManagedPolicyArns, undefined);
+  const [s, ...more] = role.Properties.AssumeRolePolicyDocument.Statement;
+  assert.equal(more.length, 0);
+  assert.deepEqual(s.Condition.StringEquals["token.actions.githubusercontent.com:sub"], { "Fn::Sub": "repo:${Owner}/${Repository}:environment:releases" });
+});
+
+test("anybody reads a file and nobody else writes one, not even without encryption or by an administrator's slip", () => {
+  assert.ok(may(nobody, "s3:GetObject", at("v1.2.3/harbor.json")));
+  assert.equal(may(nobody, "s3:GetObject", at("v1.2.3/harbor.json"), { "aws:SecureTransport": false }), false);
+  assert.equal(may(nobody, "s3:ListBucket", at()), false);
+  assert.equal(may(nobody, "s3:PutObject", at("v1.2.3/harbor.json"), once), false);
+  for (const action of ["s3:PutObject", "s3:DeleteObject", "s3:DeleteObjectVersion"]) assert.equal(may(root, action, at("v1.2.3/harbor.json")), false, action);
+  const { PublicAccessBlockConfiguration: block, VersioningConfiguration: kept } = releases().Resources.Bucket.Properties;
+  assert.deepEqual([block.BlockPublicAcls, block.IgnorePublicAcls, kept.Status], [true, true, "Enabled"]);
+});
+
+test("CloudFormation can take the template by its address, with room to grow", () => {
+  // AWS refuses one over 1 MB, and an install that updates itself one over 900 KB.
+  const size = JSON.stringify(build({ version: "v1.2.3", program: "a".repeat(64) })).length;
+  assert.ok(size < 800_000, `the template is ${size} bytes`);
+});
+
+test("the template holds the hash of the program, and refuses another one", () => {
+  const { Release, Migration } = build({ version: "v1.2.3", program: "a".repeat(64) }).Resources;
+  assert.deepEqual(Release.Properties.Files, [{ name: "harbor.zip", sha256: "a".repeat(64) }]);
+  assert.equal(Migration.Properties.Program, "a".repeat(64));
+});
+
+/** S3 as far as it matters here: a key that is there is not written with If-None-Match. */
+function made(version, there = {}) {
+  const files = { "harbor.json": `template of ${version}`, "SHA256SUMS": "sums", "SHA256SUMS.sigstore.json": "{}" };
+  files["latest.json"] = JSON.stringify({ version, sha256: sha256(files["harbor.json"]) });
+  const said = [], read = (path) => Buffer.from(files[path.replace("dist/", "")]);
+  const io = {
+    read, say: (t) => said.push(t),
+    aws: async (args) => {
+      const arg = (n) => args[args.indexOf(n) + 1];
+      if (args.includes("--if-none-match") && there[arg("--key")] !== undefined) throw new Error("An error occurred (PreconditionFailed) when calling the PutObject operation");
+      there[arg("--key")] = files[arg("--body").replace("dist/", "")];
+    },
+    fetch: async (url) => { const found = there[url.replace(`${ADDRESS}/`, "")]; if (found === undefined) throw new Error("404"); return Buffer.from(found); },
+  };
+  return { files, there, said, go: () => publish({ dist: "dist" }, io) };
+}
+
+test("a release goes up whole, and only then is it the newest", async () => {
+  const one = made("v1.2.3");
+  await one.go();
+  assert.deepEqual(Object.keys(one.there), [...FILES.map((f) => `v1.2.3/${f}`), "latest.json"]);
+  await one.go();
+  assert.match(one.said.at(-1), /stays v1.2.3/);
+  await made("v1.10.0", one.there).go();
+  assert.equal(JSON.parse(one.there["latest.json"]).version, "v1.10.0");
+  await made("v1.9.0", one.there).go();
+  assert.equal(JSON.parse(one.there["latest.json"]).version, "v1.10.0", "an older release never becomes the newest");
+});
+
+test("a file that is there and is another one stops it", async () => {
+  const one = made("v1.2.3", { "v1.2.3/harbor.json": "something else" });
+  await assert.rejects(one.go(), /not the file of this release/);
+  assert.equal(one.there["latest.json"], undefined);
+  const wrong = made("v1.2.3");
+  wrong.files["harbor.json"] = "changed";
+  await assert.rejects(wrong.go(), /Nothing was published/);
+  assert.deepEqual(wrong.there, {});
+});

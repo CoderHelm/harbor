@@ -133,6 +133,10 @@ export const rules = {
       { Assert: not(is("Terms", "")), AssertDescription: "SignUp needs Terms, the page that whoever signs up agrees to." },
     ],
   },
+  HostedZoneNeedsRegion: {
+    RuleCondition: not(is("HostedZone", "")),
+    Assertions: [{ Assert: is("AWS::Region", "us-east-1"), AssertDescription: "HostedZone works only in us-east-1. Change the region at the top right, or make a certificate there and fill in DomainCertificateArn instead." }],
+  },
   HostnameNeedsItsCertificate: {
     Assertions: [{
       Assert: { "Fn::Or": [

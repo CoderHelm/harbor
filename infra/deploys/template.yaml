@@ -12,6 +12,7 @@ Parameters:
   Making: { Type: String, Default: none, AllowedValues: [none, demo, hosted], Description: "The stack GitHub is about to make for the first time. Set it back to none when the stack is there." }
   Zone: { Type: String, Default: "", AllowedPattern: "^$|^Z[A-Z0-9]{1,31}$", Description: "The id of the Route 53 zone of the addresses below." }
   SiteDistribution: { Type: String, Default: "", AllowedPattern: "^$|^E[A-Z0-9]{5,31}$", Description: "The id of the website's CloudFront distribution. Empty: no role for the website." }
+  Releases: { Type: String, Default: "no", AllowedValues: ["no", "yes"], Description: "yes makes the role that puts the template of a release into its bucket (infra/releases)." }
   DemoHost:
     Type: String
     Default: ""
@@ -48,6 +49,7 @@ Rules:
 Conditions:
   MakesProvider: { "Fn::Equals": [{ Ref: MakeProvider }, "yes"] }
   HasWebsite: { "Fn::Not": [{ "Fn::Equals": [{ Ref: SiteDistribution }, ""] }] }
+  HasReleases: { "Fn::Equals": [{ Ref: Releases }, "yes"] }
   HasDemo: { "Fn::Not": [{ "Fn::Equals": [{ Ref: DemoHost }, ""] }] }
   DemoHasGateway: { "Fn::Not": [{ "Fn::Equals": [{ Ref: DemoGateway }, ""] }] }
   DemoHasSecret: { "Fn::Not": [{ "Fn::Equals": [{ Ref: DemoSecret }, ""] }] }
@@ -120,6 +122,32 @@ Resources:
                 Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/harbor-site-*" }]
               - { Effect: Allow, Action: ["cloudfront:GetOriginAccessControl", "cloudfront:GetResponseHeadersPolicy"], Resource: ["*"] }
       Tags: [{ Key: Name, Value: "harbor-deploys-website-github" }]
+  Releases:
+    Type: "AWS::IAM::Role"
+    Condition: HasReleases
+    Properties:
+      Path: "/harbor-deploys/"
+      RoleName: "harbor-deploys-releases-github"
+      Description: "GitHub adds the template of a release with this."
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: "sts:AssumeRoleWithWebIdentity"
+            Principal: { Federated: { "Fn::If": [MakesProvider, { Ref: Provider }, { "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com" }] } }
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+                "token.actions.githubusercontent.com:sub": { "Fn::Sub": "repo:${Owner}/${Repository}:environment:releases" }
+      Policies:
+        - PolicyName: releases
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["s3:PutObject", "s3:GetObject"]
+                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:s3:::harborforclubs-releases/v*/*" }, { "Fn::Sub": "arn:${AWS::Partition}:s3:::harborforclubs-releases/latest.json" }]
+      Tags: [{ Key: Name, Value: "harbor-deploys-releases-github" }]
   Demo:
     Type: "AWS::IAM::Role"
     Condition: HasDemo
@@ -360,7 +388,10 @@ Resources:
             Resource:
               - { "Fn::Sub": "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_app" }
               - { "Fn::Sub": "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_owner" }
-          - { Effect: Allow, Action: "rds-data:ExecuteStatement", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:harbor-demo" }] }
+          - Effect: Allow
+            Action: ["rds-data:ExecuteStatement", "rds:DescribeDBClusters"]
+            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:harbor-demo" }]
+          - { Effect: Allow, Action: "sns:ListSubscriptionsByTopic", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:harbor-demo-alerts" }] }
           - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-migrate" }] }
           - Effect: Allow
             Action: ["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"]
@@ -623,7 +654,10 @@ Resources:
             Resource:
               - { "Fn::Sub": "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_app" }
               - { "Fn::Sub": "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_owner" }
-          - { Effect: Allow, Action: "rds-data:ExecuteStatement", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:harbor-hosted" }] }
+          - Effect: Allow
+            Action: ["rds-data:ExecuteStatement", "rds:DescribeDBClusters"]
+            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:harbor-hosted" }]
+          - { Effect: Allow, Action: "sns:ListSubscriptionsByTopic", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:harbor-hosted-alerts" }] }
           - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-migrate" }] }
           - Effect: Allow
             Action: ["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"]
@@ -678,6 +712,7 @@ Resources:
           - { Effect: Allow, Action: "ses:SendEmail", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${HostedHost}" }] }
 Outputs:
   WebsiteRole: { Condition: HasWebsite, Description: "AWS_ROLE in the environment website", Value: { "Fn::GetAtt": [Website, Arn] } }
+  ReleasesRole: { Condition: HasReleases, Description: "AWS_ROLE in the environment releases", Value: { "Fn::GetAtt": [Releases, Arn] } }
   DemoRole: { Condition: HasDemo, Description: "AWS_ROLE in the environment demo", Value: { "Fn::GetAtt": [Demo, Arn] } }
   DemoServiceRole: { Condition: HasDemo, Description: "HARBOR_SERVICE_ROLE in the environment demo", Value: { "Fn::GetAtt": [DemoService, Arn] } }
   DemoBoundary: { Condition: HasDemo, Description: "HARBOR_BOUNDARY in the environment demo", Value: { Ref: DemoParts } }
