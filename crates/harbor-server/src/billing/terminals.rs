@@ -165,10 +165,7 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     if body.invoice_id.is_none() {
         payments::as_seen(tx, &payer, &payments::Meant { amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again }).await?;
     }
-    payments::not_too_much(tx, &at, &payer, body.amount_minor, body.more_than_owed, &actor).await?;
-    if let Some(invoice) = body.invoice_id {
-        payments::within_bill(tx, &payer, invoice, body.amount_minor).await?;
-    }
+    payments::not_too_much(tx, &at, &payer, body.invoice_id, body.amount_minor, body.more_than_owed, &actor).await?;
     let account = provider_account(tx, account).await?;
     let payment = Uuid::now_v7();
     let asked_at: Option<DateTime<Utc>> = sqlx::query_scalar(

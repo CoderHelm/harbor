@@ -2083,8 +2083,22 @@ pub struct NewPayment {
     pub even_if_open: bool,
 }
 
-/// Uses up account credit, and refuses to take more than is owed then unless that is meant.
-pub(crate) async fn not_too_much(tx: &mut PgConnection, club: &Club, payer: &Payer, amount: i64, meant: bool, actor: &Value) -> Result<()> {
+/// Uses up account credit, and refuses to take more than is owed then unless that is meant. For a bill it never takes more
+/// than the bill has open, whatever is meant.
+pub(crate) async fn not_too_much(tx: &mut PgConnection, club: &Club, payer: &Payer, bill: Option<Uuid>, amount: i64, meant: bool, actor: &Value) -> Result<()> {
+    // First, since nothing may be owed any more once the bill is paid, and that is no reason to take more.
+    if let Some(bill) = bill {
+        still_open(tx, payer, bill).await?;
+    }
+    owed_after_credit(tx, club, payer, amount, meant, actor).await?;
+    // Their credit may have paid it.
+    match bill {
+        Some(bill) => within_bill(tx, payer, bill, amount).await,
+        None => Ok(()),
+    }
+}
+
+async fn owed_after_credit(tx: &mut PgConnection, club: &Club, payer: &Payer, amount: i64, meant: bool, actor: &Value) -> Result<()> {
     let used = invoices::use_credit(tx, club, payer, actor).await?;
     let owed = ledger::owes(tx, payer.id).await?.max(0);
     if amount <= owed || meant {
@@ -2152,9 +2166,8 @@ pub(crate) async fn as_seen(tx: &mut PgConnection, payer: &Payer, m: &Meant) -> 
     Ok(())
 }
 
-/// Refuses to take more for a bill than it has open. When two people press at once, the second would
-/// otherwise pay for something else that is owed.
-pub(crate) async fn within_bill(tx: &mut PgConnection, payer: &Payer, bill: Uuid, amount: i64) -> Result<()> {
+/// What a bill still has open. Refuses one that has been paid.
+async fn still_open(tx: &mut PgConnection, payer: &Payer, bill: Uuid) -> Result<i64> {
     let open: Option<i64> = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1 AND account_id = $2")
         .bind(bill)
         .bind(payer.id)
@@ -2163,12 +2176,21 @@ pub(crate) async fn within_bill(tx: &mut PgConnection, payer: &Payer, bill: Uuid
     match open {
         None => Err(Error::invalid("invoice_id", "This invoice belongs to somebody else.")),
         Some(open) if open <= 0 => Err(Error::conflict("This bill has been paid already. Nothing was taken.")),
-        Some(open) if amount > open => Err(Error::invalid(
+        Some(open) => Ok(open),
+    }
+}
+
+/// Refuses to take more for a bill than it has open. When two people press at once, the second would
+/// otherwise pay for something else that is owed.
+pub(crate) async fn within_bill(tx: &mut PgConnection, payer: &Payer, bill: Uuid, amount: i64) -> Result<()> {
+    let open = still_open(tx, payer, bill).await?;
+    if amount > open {
+        return Err(Error::invalid(
             "amount_minor",
             format!("This bill has {} {} open. Take that or less, or leave the bill out.", harbor_core::money::format(open, &payer.currency), payer.currency),
-        )),
-        Some(_) => Ok(()),
+        ));
     }
+    Ok(())
 }
 
 /// Closes the page a payer may have open, so that they do not pay there as well.
@@ -2234,10 +2256,7 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     if body.invoice_id.is_none() {
         as_seen(tx, &payer, &Meant { amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again }).await?;
     }
-    not_too_much(tx, &club, &payer, body.amount_minor, body.more_than_owed, &actor).await?;
-    if let Some(bill) = body.invoice_id {
-        within_bill(tx, &payer, bill, body.amount_minor).await?;
-    }
+    not_too_much(tx, &club, &payer, body.invoice_id, body.amount_minor, body.more_than_owed, &actor).await?;
     let (id, ask) = if body.how == "stored" {
         let want = Want { amount: body.amount_minor, invoice: body.invoice_id, run_item: None, cause: "staff", method: body.method_id, actor: &actor };
         match begin_charge(tx, &payer, want).await? {

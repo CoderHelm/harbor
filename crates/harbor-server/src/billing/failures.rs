@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use harbor_core::paying::{Cause, Next, cause};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::{FromRow, PgConnection, PgPool};
+use sqlx::{Connection, FromRow, PgConnection, PgPool};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 

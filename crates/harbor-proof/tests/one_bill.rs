@@ -118,6 +118,30 @@ async fn a_paid_bill_takes_nothing_more_in_any_way() -> Result<()> {
     paid_and_never_again(w, &locker, Some(&lesson)).await
 }
 
+/// Whoever is late reads the same words whether or not something else is owed, by the card and by hand.
+#[tokio::test]
+async fn whoever_presses_for_a_paid_bill_reads_that_it_is_paid() -> Result<()> {
+    for beside in [false, true] {
+        let mut w = a_member().await?;
+        let locker = w.rents_a_locker(0, LOCKER).await?;
+        let lesson = if beside { Some(w.rents_a_locker(0, LESSON).await?) } else { None };
+        w.charge(0, LOCKER, Some(&locker)).await?.done()?;
+        w.deliver().await?;
+        for wait in [0, 11] {
+            w.minutes(wait)?;
+            for more in [json!({ "how": "stored" }), json!({ "how": "stored", "more_than_owed": true }), json!({ "how": "cash" })] {
+                let mut press = more.clone();
+                press["invoice_id"] = json!(locker);
+                let said = w.charge_also(0, LOCKER, &key(), press).await?;
+                let right = said.status == 409 && said.body.to_string().contains("This bill has been paid already. Nothing was taken.");
+                ensure!(right, "{more} for a paid bill, with another open: {beside}, was answered {}: {}", said.status, said.body);
+            }
+        }
+        paid_and_never_again(w, &locker, lesson.as_deref()).await?;
+    }
+    Ok(())
+}
+
 /// A charge was saved and its request got lost, so Harbor sends it again later. Until then the bill is
 /// paid in cash, and something else is owed.
 #[tokio::test]
