@@ -169,14 +169,16 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
   const r = i.reconcile!;
   const off = r.files.filter((f) => f.unaccounted > 0);
   const unbilled = sum(i.counts.filter((c) => c.file === "memberships"), "refused");
+  const agrees = `Every row is accounted for${r.money.length > 0 ? " and all money agrees" : ""}`, differs = "Harbor does not agree with your files";
+  const what = `${off.map((f) => `${title(f.file)}: ${many(f.unaccounted, "row")} missing. `).join("")}Load again, and ask for help if it stays.`;
   return (
     <>
       <div role="status">
         {unbilled > 0
-          ? <Now problem title={`${many(unbilled, "membership")} did not come in`}><p>Harbor would not bill {unbilled === 1 ? "it" : "them"}. The reasons are listed below. Fix {unbilled === 1 ? "it" : "them"} in your old system's export and send the files again.</p></Now>
+          ? <Now problem title={`${many(unbilled, "membership")} did not come in`}><p>Harbor would not bill {unbilled === 1 ? "it" : "them"}. The reasons are listed below. Fix {unbilled === 1 ? "it" : "them"} in your old system's export and send the files again.</p><p>{r.agrees ? `${agrees}.` : <Problem>{differs}. {what}</Problem>}</p></Now>
           : r.agrees
-          ? <Now title={`Every row is accounted for${r.money.length > 0 ? " and all money agrees" : ""}`} action={<LinkButton to="/members">See your members</LinkButton>}><p>{refused ? `${many(refused, "row was", "rows were")} refused. They are listed below.` : "Nothing was refused."}</p></Now>
-          : <Now problem title="Harbor does not agree with your files"><p>{off.map((f) => `${title(f.file)}: ${many(f.unaccounted, "row")} missing. `)}Load again, and ask for help if it stays.</p></Now>}
+          ? <Now title={agrees} action={<LinkButton to="/members">See your members</LinkButton>}><p>{refused ? `${many(refused, "row was", "rows were")} refused. They are listed below.` : "Nothing was refused."}</p></Now>
+          : <Now problem title={differs}><p>{what}</p></Now>}
       </div>
       {r.money.length > 0 && (
         <Section title="Money, in your files and in Harbor">

@@ -96,6 +96,8 @@ test("the exports are matched, checked and loaded, and the money agrees", async 
   await expect(page.getByRole("heading", { name: /are refused/ })).toBeVisible({ timeout: 20_000 });
   await page.getByRole("button", { name: /^Load/ }).click();
   await expect(page.getByText("Every row is accounted for and all money agrees")).toBeVisible({ timeout: 30_000 });
+  // What was refused is what somebody has to act on, so it comes first.
+  await expect(page.getByRole("heading", { name: /memberships? did not come in/ })).toBeVisible();
   await fine("trial");
 });
 
