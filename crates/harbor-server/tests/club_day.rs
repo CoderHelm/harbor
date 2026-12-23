@@ -366,6 +366,7 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/schedule/demo.rs", &[]),
     ("src/schedule/instructors.rs", &["SET warned_at = now()"]),
     ("migrations/0026_club_day.sql", &["platform.club c WHERE at_club IS NULL"]),
+    ("migrations/0028_one_home.sql", &["current_date) FROM platform.club c"]),
 ];
 
 fn files(folder: &Path, out: &mut Vec<PathBuf>) {
