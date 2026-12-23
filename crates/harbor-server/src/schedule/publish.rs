@@ -9,7 +9,7 @@ use serde_json::json;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::sessions::{SESSION, Session};
+use super::sessions::{SESSION, Session, kept_there};
 use super::{By, begin, event, lock_schedule};
 use crate::app::App;
 use crate::auth::{self, Caller};
@@ -49,7 +49,7 @@ pub struct Review {
     pub published: bool,
 }
 
-/// Publish planned sessions, or with `dry_run` see which they are.
+/// Publish planned sessions, or with `dry_run` see which they are. Classes that another system still runs are never among them.
 #[utoipa::path(post, path = "/v1/schedule/publish", operation_id = "publishSchedule", tag = "Schedule", request_body = Publishing,
     responses((status = 200, body = Review), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn publish(State(app): State<App>, caller: Caller, mut headers: HeaderMap, Json(body): Json<Publishing>) -> Result<Answer> {
@@ -67,7 +67,9 @@ pub async fn publish(State(app): State<App>, caller: Caller, mut headers: Header
         "{SESSION} WHERE s.club_id = $1 AND s.on_date BETWEEN $2 AND $3 AND s.state = 'planned' AND s.starts_at > now()
            AND ($4::uuid IS NULL OR a.group_id = $4) AND ($5::uuid IS NULL OR s.space_id = $5) AND ($6::uuid IS NULL OR s.offering_id = $6)
            AND ($7::uuid IS NULL OR EXISTS (SELECT 1 FROM bookings.session_staff WHERE session_id = s.id AND instructor_id = $7 AND removed_at IS NULL))
-         ORDER BY s.starts_at, s.id"
+           AND NOT {}
+         ORDER BY s.starts_at, s.id",
+        kept_there()
     );
     let sessions: Vec<Session> = sqlx::query_as(fixed(sql))
         .bind(body.club_id)
