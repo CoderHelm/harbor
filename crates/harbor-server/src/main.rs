@@ -243,6 +243,14 @@ async fn run(command: Command) -> anyhow::Result<()> {
             });
             harbor::billing::runs::carry_on(&app).await?;
             harbor::moving_payments::proving::carry_on(&app).await?;
+            // A version published for a later day starts at midnight at its club, whether or not anybody is working then.
+            let clock = app.clone();
+            tokio::spawn(async move {
+                loop {
+                    clock.publish().await;
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                }
+            });
             app.ask(uuid::Uuid::now_v7(), Question::Ready).await?;
             // Changes to memberships take effect soon after midnight in each club. A day that was missed is caught up.
             let clock = app.clone();
@@ -270,7 +278,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
         }
         Command::Demo { store, write, people, moving, mistakes } => {
             if let Some(path) = write {
-                write_folder(&path, &demo::tidewater(people, mistakes, chrono::Utc::now().date_naive()))?;
+                write_folder(&path, &demo::tidewater_now(people, mistakes))?;
                 println!("Wrote the files to {}.", path.display());
                 return Ok(());
             }
