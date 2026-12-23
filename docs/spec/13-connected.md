@@ -129,6 +129,7 @@ The usual answer is a [time-based code](https://www.rfc-editor.org/rfc/rfc6238) 
 
 - **A pass only says who somebody is, never that they may come in.** A reader with network asks each time. So a block counts at once, however long the phone was offline.
 - **A reader without network goes by its list,** which is good for 24 hours at first. A block made while the reader is cut off is late there, and nowhere else.
+- **The code of an app opens only the clubs of that app,** at a reader with network and without.
 - **A pass ends** with the sign-in it belongs to, with a new phone, with the right to act for a child, on the child's 18th birthday, or after 30 days in which the phone did not reach Harbor. It can move to another phone three times a day.
 - **A door without network cannot hear of a sign-out.** Somebody who signed out or left can still come in until its list ends. That is 24 hours at most, a club can make it shorter, and the page of doors shows how old each list is.
 - **What stays possible:** a live video of the screen. The member's photo at the desk is the answer to that.
@@ -218,6 +219,8 @@ The last column is the test that proves it. A row without one is not proven yet.
 | Cash taken here and charged there? | Harbor refuses it while the other system bills, also at the front desk | `the_front_desk_takes_no_cash_for_a_debt_of_the_other_system`, `money_in_the_hand_is_refused_wherever_the_other_system_bills`, `money_that_harbor_cannot_write_there_is_refused` |
 | It arrives after somebody said that it was not done? | Harbor goes on looking, and a person hears of it | `a_payment_that_arrives_after_it_was_called_not_done_is_shown_to_a_person` |
 | Somebody says too early that nothing was taken? | A person says it, never a key, and Harbor looks there first | `harbor_looks_there_before_it_believes_that_nothing_was_taken`, `a_debit_the_bank_returned_is_owed_again_and_ended_by_a_person` |
+| Somebody says how it ended without the right to ask for it? | It takes the permission for the same thing, and for money a person who signed in just now | `a_payer_has_one_request_about_money_at_a_time` |
+| Two records of a person made one while something of theirs is open? | It waits until the end is known | `two_records_become_one_only_when_nothing_of_theirs_is_open` |
 | Money carried over a switch? | It is never held, and a switch waits until its end is known | `nothing_about_money_waits_for_a_switch`, `a_switch_waits_for_money_and_names_the_payer` |
 | A debit still open there, and a bill from Harbor? | Harbor bills nobody whose last payment there is open, or of whom nobody has said it | `nobody_is_billed_while_their_last_payment_there_is_open`, `the_other_system_fills_the_list_of_last_payments` |
 | A payment missed? | Whoever is charged by neither side is listed with the days and the amount, and whoever is held with what has fallen due | `nobody_is_billed_while_their_last_payment_there_is_open` |

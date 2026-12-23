@@ -97,11 +97,15 @@ pub async fn end(tx: &mut PgConnection, actor: &Value, by: Holder) -> Result<()>
     Ok(())
 }
 
-/// Whose code this is. A reader notes it as used, so that a picture of it opens nothing. Without a reader nothing is noted.
-pub async fn who(db: &mut PgConnection, text: &str, reader: Option<Uuid>, now: DateTime<Utc>) -> Result<Found> {
+/// Whose code this is. The code of an app opens only the clubs of that app. A reader notes it as used, so that a picture of it opens nothing. Without a reader nothing is noted.
+pub async fn who(db: &mut PgConnection, text: &str, club: Uuid, reader: Option<Uuid>, now: DateTime<Utc>) -> Result<Found> {
     let Some(code) = PhoneCode::read(text) else { return Ok(Found::No(None, phone_code::unknown())) };
     let pass: Option<(Uuid, Vec<u8>)> =
-        sqlx::query_as("SELECT person_id, key_point FROM access.live_pass WHERE id = $1").bind(code.pass).fetch_optional(&mut *db).await?;
+        sqlx::query_as("SELECT person_id, key_point FROM access.live_pass WHERE id = $1 AND (clubs IS NULL OR $2 = ANY (clubs))")
+            .bind(code.pass)
+            .bind(club)
+            .fetch_optional(&mut *db)
+            .await?;
     let Some((person, key)) = pass else { return Ok(Found::No(None, phone_code::ended())) };
     if let Err(no) = code.check(&key, now) {
         // Without the right signature anybody may have made it, so it says nothing about this person.
@@ -134,12 +138,14 @@ async fn first_use(db: &mut PgConnection, code: &PhoneCode, reader: Uuid, now: D
 }
 
 /// The phones that may show a code for these people, for a door without its link. Each says until when.
-pub async fn phones(db: &mut PgConnection, people: &[Uuid], list_ends: DateTime<Utc>) -> Result<Vec<(Uuid, Phone)>> {
-    let rows: Vec<(Uuid, Uuid, Vec<u8>, DateTime<Utc>)> =
-        sqlx::query_as("SELECT person_id, id, key_point, least(until, $2) FROM access.live_pass WHERE person_id = ANY($1) ORDER BY id")
-            .bind(people)
-            .bind(list_ends)
-            .fetch_all(db)
-            .await?;
+pub async fn phones(db: &mut PgConnection, club: Uuid, people: &[Uuid], list_ends: DateTime<Utc>) -> Result<Vec<(Uuid, Phone)>> {
+    let rows: Vec<(Uuid, Uuid, Vec<u8>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT person_id, id, key_point, least(until, $2) FROM access.live_pass WHERE person_id = ANY($1) AND (clubs IS NULL OR $3 = ANY (clubs)) ORDER BY id",
+    )
+    .bind(people)
+    .bind(list_ends)
+    .bind(club)
+    .fetch_all(db)
+    .await?;
     Ok(rows.into_iter().map(|(person, pass, key, until)| (person, Phone { pass, key: hex::encode(key), until })).collect())
 }

@@ -179,16 +179,10 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
     let reader = Outside::new(Keep::Folder(store.files.join("secrets/connections")), store.files.join("reading/work"), true);
     let sign_in = Install { links: true, ..Install::default() };
     Ok(App {
-        pool,
-        files: Files::Folder(store.files.clone()),
-        work,
-        secure_cookie: false,
         sign_in: Arc::new(sign_in),
         directory: Some(Arc::new(directory)),
         reader: Some(Arc::new(reader)),
-        reads_from: None,
-        may_call: Arc::default(),
-        place: None,
+        ..App::new(pool, Files::Folder(store.files.clone()), work)
     })
 }
 

@@ -422,7 +422,7 @@ pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<Si
         good_until = good_until.min(end);
     }
     let mut phones: std::collections::HashMap<Uuid, Vec<Phone>> = Default::default();
-    for (person, phone) in pass::phones(&mut db, &people, good_until).await? {
+    for (person, phone) in pass::phones(&mut db, at.club.id, &people, good_until).await? {
         phones.entry(person).or_default().push(phone);
     }
     // Someone who must first speak to the desk is left off. So a door without its link sends them there.

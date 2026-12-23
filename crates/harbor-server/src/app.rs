@@ -50,6 +50,24 @@ pub struct App {
     pub place: Option<Arc<Place>>,
 }
 
+impl App {
+    /// With nothing around it. Whoever has more to give sets it: `App { reader, ..App::new(pool, files, work) }`.
+    pub fn new(pool: PgPool, files: Files, work: Work) -> Self {
+        Self {
+            pool,
+            files,
+            work,
+            secure_cookie: false,
+            sign_in: Arc::default(),
+            directory: None,
+            reader: None,
+            reads_from: None,
+            may_call: Arc::default(),
+            place: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Work {
     /// In this program.

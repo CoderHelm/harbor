@@ -227,3 +227,16 @@ async fn a_right_taken_back_ends_the_code_of_that_child_and_no_other(pool: PgPoo
     }
     assert_eq!(says, ["ok", "ok", "ok", "ok", "pass_ended", "ok"]);
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_code_of_an_app_opens_only_the_clubs_of_that_app(pool: PgPool) {
+    let p = family(pool).await;
+    let (phone, side) = (Phone::of(&p, p.ada).await, door(&p).await);
+    let pass = phone.pass(&p, p.ada).await;
+    for (club, says, phones) in [(p.club, "ok", 1), (p.other_club, "pass_ended", 0)] {
+        sqlx::query("UPDATE members.app SET clubs = ARRAY[$1::uuid]").bind(club).execute(&p.app.pool).await.unwrap();
+        assert_eq!(check(&side, &phone.code(pass, Utc::now())).await, says);
+        let kept = list(&p, &side).await;
+        assert_eq!(kept.people.iter().find(|l| l.id == p.ada).unwrap().phones.len(), phones);
+    }
+}

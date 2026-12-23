@@ -721,6 +721,17 @@ pub async fn told(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     change.finish(&app, answer).await
 }
 
+/// What it takes to ask for this. Whoever says how it ended needs the same, because that changes the same things here.
+fn takes(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Book | Kind::CancelBooking | Kind::ShowUp => "bookings.write",
+        Kind::WriteVisit => "desk.use",
+        Kind::AddPerson | Kind::ChangePerson => "people.write",
+        Kind::Join | Kind::Freeze | Kind::EndFreeze | Kind::CancelMembership => "memberships.write",
+        Kind::Pay => "billing.write",
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SettleRequest {
     /// Whether it is there.
@@ -729,8 +740,9 @@ pub struct SettleRequest {
     pub note: String,
 }
 
-/// Say how a request ended after looking in the other system. For one about money it takes a person who signed in within
-/// the last 10 minutes, and nobody can say it while a bank is still at it.
+/// Say how a request ended after looking in the other system. It takes `desk.use` and the permission to ask for the same
+/// thing. For one about money it takes a person who signed in within the last 10 minutes, and nobody can say it while a
+/// bank is still at it.
 #[utoipa::path(post, path = "/v1/requests/{id}/settle", operation_id = "settleRequest", tag = "Working in front", params(("id" = Uuid, Path)), request_body = SettleRequest,
     responses((status = 200, body = SentRequest), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettleRequest>) -> Result<Answer> {
@@ -738,6 +750,7 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let before = read(&mut *app.pool.acquire().await?, id).await?;
     let club = before.club_id;
     caller.need_of("desk.use", club, "request")?;
+    caller.need_at(takes(before.act.kind()), club)?;
     let money = before.act.kind().is_money();
     if money {
         caller.person()?;

@@ -95,8 +95,10 @@ CREATE INDEX command_member ON platform.command (member_id, asked_at DESC) WHERE
 CREATE FUNCTION platform.command_goes_forward() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'UPDATE' THEN
-    IF (OLD.id, OLD.club_id, OLD.area, OLD.kind, OLD.about, OLD.subject_id, OLD.asked, OLD.actor, OLD.asked_at, OLD.payer_id)
-      IS DISTINCT FROM (NEW.id, NEW.club_id, NEW.area, NEW.kind, NEW.about, NEW.subject_id, NEW.asked, NEW.actor, NEW.asked_at, NEW.payer_id) THEN
+    IF (OLD.id, OLD.club_id, OLD.area, OLD.kind, OLD.about, OLD.subject_id, OLD.asked, OLD.actor, OLD.asked_at)
+      IS DISTINCT FROM (NEW.id, NEW.club_id, NEW.area, NEW.kind, NEW.about, NEW.subject_id, NEW.asked, NEW.actor, NEW.asked_at)
+      -- two records of one person become one only when nothing of theirs is open
+      OR (NEW.payer_id IS DISTINCT FROM OLD.payer_id AND (OLD.state NOT IN ('done', 'refused') OR NEW.state <> OLD.state OR (OLD.payer_id IS NULL) <> (NEW.payer_id IS NULL))) THEN
       RAISE EXCEPTION 'what was asked does not change' USING ERRCODE = 'HB017';
     END IF;
     IF OLD.state <> NEW.state AND NOT (CASE OLD.state
@@ -199,9 +201,12 @@ CREATE INDEX pass_session ON access.pass (session_id);
 -- its key, and for a child the right of the adult and the child's age. A child who turns 18 needs a sign-in of their own.
 CREATE VIEW access.live_pass AS
   SELECT p.id, p.session_id, p.holder_id, p.person_id, s.key_point,
-    least(p.good_until, s.live_until, CASE WHEN p.person_id <> p.holder_id THEN least((SELECT a.adult_from FROM people.adult_now a WHERE a.person_id = c.id), t.until) END) AS until
+    least(p.good_until, s.live_until, CASE WHEN p.person_id <> p.holder_id THEN least((SELECT a.adult_from FROM people.adult_now a WHERE a.person_id = c.id), t.until) END) AS until,
+    -- the clubs of the app it is in. Nothing means every club
+    a.clubs
   FROM access.pass p
   JOIN members.live_sign_in s ON s.session_id = p.session_id AND s.person_id = p.holder_id AND s.key_point IS NOT NULL
+  JOIN members.app a ON a.id = s.app_id
   JOIN people.person c ON c.id = p.person_id
   -- A right begins and ends with the day at the club of the child. Without one it is the club where the day begins last.
   CROSS JOIN LATERAL (SELECT coalesce((SELECT b.time_zone FROM platform.club b WHERE c.home_club_id IS NULL OR b.id = c.home_club_id

@@ -28,16 +28,10 @@ pub fn app(pool: PgPool) -> App {
     let directory = Directory::new(Keep::Folder(dir.join("secrets")), Accounts::None, None, true).unwrap();
     let reader = Outside::new(Keep::Folder(dir.join("secrets/connections")), dir.join("reading/work"), true);
     App {
-        pool,
-        files: Files::Folder(dir),
-        work: Work::Caller,
-        secure_cookie: false,
         sign_in: Arc::new(Install { links: true, ..Install::default() }),
         directory: Some(Arc::new(directory)),
         reader: Some(Arc::new(reader)),
-        reads_from: None,
-        may_call: Arc::default(),
-        place: None,
+        ..App::new(pool, Files::Folder(dir), Work::Caller)
     }
 }
 

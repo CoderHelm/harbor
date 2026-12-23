@@ -290,7 +290,7 @@ pub enum Found {
 pub async fn who(db: &mut PgConnection, text: &str, club: Uuid, reader: Option<Uuid>, now: DateTime<Utc>) -> Result<Option<Found>> {
     let text = text.trim();
     if is_phone_code(text) {
-        return pass::who(db, text, reader, now).await.map(Some);
+        return pass::who(db, text, club, reader, now).await.map(Some);
     }
     if rules::is_code(text) {
         let seconds = rule(&mut *db, club).await?.code_seconds;

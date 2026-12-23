@@ -401,8 +401,12 @@ async fn a_payer_has_one_request_about_money_at_a_time(pool: PgPool) {
     assert_eq!(kind(freeze(&f, "M1", f.ada, 14).await), (409, "still_checking".into()));
     let said = json!({ "done": false, "note": "It is not there" });
     let path = format!("/v1/requests/{}/settle", first.id);
-    assert_eq!(f.boss.send("POST", &path, Some(said.clone())).await.status, 403, "a key says nothing about money");
-    let person = common::someone(&f.app, &["desk.use"]).await;
+    let key = common::with_key(&f.app, &["desk.use", "memberships.write"]).await;
+    let no = key.send("POST", &path, Some(said.clone())).await;
+    assert_eq!(no.status, 403, "a key says nothing about money: {}", no.body);
+    let desk = common::someone(&f.app, &["desk.use"]).await;
+    assert_eq!(desk.send("POST", &path, Some(said.clone())).await.status, 403, "whoever may not freeze a membership does not say that it was done");
+    let person = common::someone(&f.app, &["desk.use", "memberships.write"]).await;
     let settled_by_hand = person.send("POST", &path, Some(said)).await;
     assert_eq!(settled_by_hand.status, 200, "{}", settled_by_hand.body);
     assert_ne!(freeze(&f, "M1", f.ada, 14).await.unwrap().id, first.id);
@@ -447,4 +451,25 @@ async fn a_switch_waits_for_money_and_names_the_payer(pool: PgPool) {
     later(&f, 6).await;
     assert_eq!(now(&f, made.id).await.state, "done");
     assert_eq!(take(&f).await, Ok(()));
+}
+
+#[sqlx::test]
+async fn two_records_become_one_only_when_nothing_of_theirs_is_open(pool: PgPool) {
+    let (f, other) = with_memberships(pool).await;
+    f.next(&[Fault::AnswerLost]).await;
+    let made = freeze(&f, "M1", f.ada, 7).await.unwrap();
+    settled(&f.app, made.id).await.unwrap();
+    let staff = common::with_key(&f.app, &["people.write"]).await;
+    let stops = async || staff.get(&format!("/v1/people/{other}/merge/{}", f.ada)).await.body["stops"].to_string();
+    let one = stops().await;
+    assert!(one.contains("nobody knows yet how it ended") && one.contains(&f.ada.to_string()), "{one}");
+    let moves = "UPDATE platform.command SET payer_id = $2, person_id = $2 WHERE id = $1";
+    let early = sqlx::query(moves).bind(made.id).bind(other).execute(&f.pool).await.unwrap_err();
+    assert_eq!(early.as_database_error().unwrap().code().unwrap(), "HB017");
+    for _ in 0..4 {
+        later(&f, 4000).await;
+    }
+    assert_eq!(now(&f, made.id).await.state, "done", "it was found there");
+    assert_eq!(stops().await, "[]");
+    sqlx::query(moves).bind(made.id).bind(other).execute(&f.pool).await.unwrap();
 }

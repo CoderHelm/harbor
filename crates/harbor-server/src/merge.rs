@@ -113,6 +113,19 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
     stops.extend(twice.stops.into_iter().map(|(text, program)| MergeStop { text, person_id: None, program_id: Some(program) }));
     let papers = keeping::twice(db, keep.id, other.id).await?;
     stops.extend(papers.stop.map(|(text, person)| MergeStop { text, person_id: Some(person), program_id: None }));
+    let asked: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT CASE WHEN $2 IN (person_id, payer_id, member_id) THEN $2 ELSE $1 END FROM platform.command
+         WHERE state IN ('held', 'saved', 'sent', 'not_known') AND (person_id IN ($1, $2) OR payer_id IN ($1, $2) OR member_id IN ($1, $2)) ORDER BY asked_at LIMIT 1",
+    )
+    .bind(keep.id)
+    .bind(other.id)
+    .fetch_optional(&mut *db)
+    .await?;
+    stops.extend(asked.map(|(person,)| MergeStop {
+        text: "Harbor asked your current system for something about them, and nobody knows yet how it ended. Wait for that first.".into(),
+        person_id: Some(person),
+        program_id: None,
+    }));
     let settles = [twice.settles, papers.settles].concat();
     let mut doubts = Vec::new();
     if let (Some(a), Some(b)) = (keep.birth_date, other.birth_date)
