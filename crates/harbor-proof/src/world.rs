@@ -909,9 +909,15 @@ impl World {
         self.quiet().await
     }
 
+    /// Whether Harbor still does not know how a payment ended.
+    pub async fn is_open(&self, payment: &str) -> Result<bool> {
+        Ok(matches!(string(&self.get(&format!("/v1/payments/{payment}")).await?, "/state").as_str(), "sent" | "unknown"))
+    }
+
     /// Minutes later the regular work asks a reader what became of a payment, and staff press for the
     /// same twice before it answers. Then the reader answers all of them at once.
     pub async fn all_ask_at_once(&self, device: &str, payment: &str) -> Result<()> {
+        ensure!(self.is_open(payment).await?, "Harbor knows already how it ended, so this story shows nothing");
         self.bank(Event::ReaderHoldsAnswers { device: device.into(), until: 3 }).await?;
         self.minutes(6)?;
         let by_itself = async { if self.cloud().is_some() { self.regular_work().await } else { Ok(()) } };
@@ -950,6 +956,11 @@ impl World {
 
     pub async fn next(&self, n: usize, what: Vec<Next>) -> Result<()> {
         self.bank(Event::Next { token: token(n), what }).await
+    }
+
+    /// No request to charge a member arrives at the provider, however often Harbor sends it, or they do again.
+    pub async fn charges_are_lost(&self, n: usize, lost: bool) -> Result<()> {
+        self.bank(Event::ChargesLost { token: token(n), lost }).await
     }
 
     pub async fn book(&self) -> Result<Book> {

@@ -2,7 +2,7 @@
 //! thing. It keeps a book of its own of what every card was charged. What the documentation
 //! leaves open is said where it is decided.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
@@ -198,6 +198,11 @@ pub enum Event {
     ReaderForgets {
         device: String,
     },
+    /// No request to charge this method arrives any more, or they do again.
+    ChargesLost {
+        token: String,
+        lost: bool,
+    },
     /// A reader is off the network and answers nothing, or is back. What it knows stays.
     ReaderSilent {
         device: String,
@@ -242,6 +247,7 @@ pub struct Bank {
     pages: Vec<Page>,
     pub(crate) pay_pages: Pages,
     pub(crate) next: HashMap<String, VecDeque<Next>>,
+    lost: HashSet<String>,
     pub(crate) readers: Readers,
     keys: HashMap<String, Answered>,
     keys_refused: bool,
@@ -263,6 +269,7 @@ impl Default for Bank {
             pages: Vec::new(),
             pay_pages: Pages::default(),
             next: HashMap::new(),
+            lost: HashSet::new(),
             readers: Readers::default(),
             keys: HashMap::new(),
             keys_refused: false,
@@ -409,6 +416,9 @@ impl Bank {
     /// `POST /payments` with a stored method.
     pub fn pay(&mut self, asked_by: &str, key: &str, request: &Value, now: DateTime<Utc>) -> Said {
         let token = text(request, "/paymentMethod/storedPaymentMethodId");
+        if self.lost.contains(&token) {
+            return None;
+        }
         let next = self.next.get_mut(&token).and_then(VecDeque::pop_front);
         if next == Some(Next::LoseRequest) {
             return None;
@@ -656,6 +666,12 @@ impl Bank {
             Event::Store(s) => self.stored.push(s),
             Event::StoredOnPage { token, method, last_four } => self.stored_on_page(token, method, last_four, now)?,
             Event::Next { token, what } => self.next.entry(token).or_default().extend(what),
+            Event::ChargesLost { token, lost: true } => {
+                self.lost.insert(token);
+            }
+            Event::ChargesLost { token, lost: false } => {
+                self.lost.remove(&token);
+            }
             Event::KeysRefused(refused) => self.keys_refused = refused,
             Event::NameOriginals(named) => self.name_originals = named,
             Event::OnPage { url, how } => self.on_page(&url, how, now)?,
@@ -856,6 +872,18 @@ mod tests {
         assert_eq!((b.pay("k", "a", &ask("CARD", "R1"), now), b.book.charges.len()), (None, 0));
         assert_eq!((b.pay("k", "a", &ask("CARD", "R1"), now), b.book.charges.len()), (None, 1));
         assert!(b.pay("k", "a", &ask("CARD", "R1"), now).is_some_and(|s| s.1["resultCode"] == "Authorised"));
+        assert_eq!(b.book.charges.len(), 1);
+    }
+
+    #[test]
+    fn requests_are_lost_for_as_long_as_it_is_said() {
+        let (mut b, now) = (bank(), Utc::now());
+        b.happen(Event::ChargesLost { token: "CARD".into(), lost: true }, now).unwrap();
+        for _ in 0..5 {
+            assert_eq!((b.pay("k", "a", &ask("CARD", "R1"), now), b.book.charges.len()), (None, 0));
+        }
+        b.happen(Event::ChargesLost { token: "CARD".into(), lost: false }, now).unwrap();
+        assert!(b.pay("k", "a", &ask("CARD", "R1"), now).is_some());
         assert_eq!(b.book.charges.len(), 1);
     }
 

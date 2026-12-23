@@ -27,6 +27,8 @@ pub enum AtReader {
     Waits,
     /// The card is taken, and the answer gets lost.
     PaysUnheard { shopper: String },
+    /// The card is taken, and then the reader is off the network until it is said to be back.
+    PaysAndIsGone { shopper: String },
     /// The request never reaches the reader.
     Unreached,
     /// The request is under way for so long that the connection gives up before it arrives.
@@ -232,7 +234,7 @@ impl Bank {
                     return None;
                 }
                 let said = match &next {
-                    AtReader::Pays { shopper } | AtReader::PaysUnheard { shopper } => {
+                    AtReader::Pays { shopper } | AtReader::PaysUnheard { shopper } | AtReader::PaysAndIsGone { shopper } => {
                         let psp = self.taken_at_reader(&asked, shopper, now);
                         Some(ended(&asked, now, Ok(&psp)))
                     }
@@ -242,6 +244,10 @@ impl Bank {
                 };
                 asked.said.clone_from(&said);
                 self.readers.asked.insert(key, asked);
+                if matches!(next, AtReader::PaysAndIsGone { .. }) {
+                    self.readers.silent.insert(device.into());
+                    return None;
+                }
                 if matches!(next, AtReader::PaysUnheard { .. }) {
                     return None;
                 }
@@ -361,6 +367,16 @@ mod tests {
         assert_eq!(status(&mut b, "P1"), Value::Null);
         b.reader_silent("R1".into(), false);
         assert_eq!(status(&mut b, "P1")["Response"]["ErrorCondition"], "InProgress");
+    }
+
+    #[test]
+    fn a_reader_that_took_the_money_and_is_gone_says_so_once_it_is_back() {
+        let mut b = Bank::default();
+        b.at_reader("R1".into(), vec![AtReader::PaysAndIsGone { shopper: "S1".into() }]);
+        assert_eq!(pay(&mut b, "P1", json!(12)), None);
+        assert_eq!((status(&mut b, "P1"), b.book.charges.len()), (Value::Null, 1));
+        b.reader_silent("R1".into(), false);
+        assert_eq!(status(&mut b, "P1")["RepeatedMessageResponse"]["RepeatedResponseMessageBody"]["PaymentResponse"]["Response"]["Result"], "Success");
     }
 
     #[test]

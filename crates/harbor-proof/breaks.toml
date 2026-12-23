@@ -147,7 +147,7 @@ instead = '> super::READER_HEARS => Answer::Charge(Outcome::Never)'
 [[break]]
 name = "nobody asks a reader again unless somebody presses"
 on = "server"
-stories = ["an_answer_that_many_ask_for_at_once_counts_once"]
+stories = ["harbor_asks_a_reader_by_itself_what_became_of_a_payment", "an_answer_that_many_ask_for_at_once_counts_once"]
 says = "did not ask the reader by itself"
 [[break.change]]
 file = "crates/harbor-server/src/billing/payments.rs"

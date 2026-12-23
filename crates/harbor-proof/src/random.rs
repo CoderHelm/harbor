@@ -233,7 +233,7 @@ impl World {
             }
             Step::CardRefuses(n) => self.next(n, vec![Next::Refuse("12".into())]).await?,
             Step::AnswersGetLost(n) => self.next(n, vec![Next::LoseAnswer; 3]).await?,
-            Step::RequestGetsLost(n) => self.next(n, vec![Next::LoseRequest]).await?,
+            Step::RequestGetsLost(n) => self.next(n, vec![Next::LoseRequest; 3]).await?,
             Step::KeysRefusedForANight => {
                 self.bank(Event::KeysRefused(true)).await?;
                 self.live_on(1, true).await?;
