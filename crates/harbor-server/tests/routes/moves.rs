@@ -70,6 +70,7 @@ pub fn routes() -> Vec<Route> {
         ("payersToTakeOffFile", May("billing.read", Every), none()),
         ("listSharedBills", May("billing.read", Every), none()),
         ("sharedBillsFile", May("billing.read", Every), none()),
+        ("goOnWithSwitch", person(May("imports.run", Every)), none()),
         ("stopSwitch", person(May("imports.run", Every)), none()),
         ("listPayersApart", May("billing.read", Every), none()),
         ("sayHarborIsRight", person(May("billing.write", Every)), json!({"keys": [], "reason": "x"})),

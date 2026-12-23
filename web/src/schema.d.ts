@@ -5479,6 +5479,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/moves/{id}/turns/{turn}/go-on": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Go on with a switch or a way back that stands still. It does what was asked for before, and nothing twice.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["goOnWithSwitch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -7685,6 +7705,8 @@ export interface components {
              * @description Deliveries that wait for a person.
              */
             waiting: number;
+            late_why?: string | null;
+            not_taken?: string | null;
         };
         FeedChoice: {
             chosen?: components["schemas"]["Chosen"] | null;
@@ -10243,6 +10265,7 @@ export interface components {
             /** @description Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well. */
             nobody_charges: components["schemas"]["NobodyCharges"][];
             totals: components["schemas"]["Totals"];
+            stands_still: components["schemas"]["StandsStill"][];
         };
         OwnRole: {
             about: string;
@@ -12831,6 +12854,7 @@ export interface components {
             /** @description `club`, `people` or `classes`. */
             what: string;
             why_back?: string | null;
+            stands_still: boolean;
         };
         /** @description A bill that has fallen due and that neither system is known to have made. */
         Unbilled: {
@@ -13250,6 +13274,15 @@ export interface components {
             text: string;
             /** @description Sent back to say that the payer agreed to these words and no others. */
             version: string;
+        };
+        StandsStill: {
+            move_id: string;
+            turn_id: string;
+            club: string;
+            state: string;
+            since: string;
+            rehearsal: boolean;
+            failure?: string | null;
         };
     };
     responses: never;
@@ -25178,6 +25211,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Updates"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    goOnWithSwitch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Turn"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             409: {

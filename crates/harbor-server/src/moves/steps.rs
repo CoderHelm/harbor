@@ -390,7 +390,15 @@ async fn current(db: &mut PgConnection, about: &MoveRow, explained: bool) -> Res
         format!("{good} of the last three deliveries went through. {old}"),
     );
     if feed.late {
-        way(&mut out, "current", "The next delivery is overdue.");
+        way(
+            &mut out,
+            "current",
+            match feed.late_why.as_deref() {
+                Some("waits") => "The next delivery is overdue. One came and waits for you.",
+                Some("not_checked") => "The next delivery is overdue. One came, and Harbor did not come to the end of checking or loading it.",
+                _ => "The next delivery is overdue. None came.",
+            },
+        );
     }
     if feed.full_late {
         way(&mut out, "current", "A complete delivery is overdue, so somebody who was deleted there may still be shown.");

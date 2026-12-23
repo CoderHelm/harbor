@@ -61,7 +61,7 @@ The third question is answered under [Moving payments](payments.md). Passing ove
 3. Press **Stop the regular updates**.
 4. Make the last export. Send it, and say that it is the last one for this club.
 5. Read the five questions. All of them say yes, or somebody has written why not. Harbor also has nothing open about shared bills.
-6. Press **Switch**. If you signed in more than ten minutes ago, Harbor asks you to do it again. It takes a few seconds. If the power fails in the middle, nothing has changed, and you can press again.
+6. Press **Switch**. If you signed in more than ten minutes ago, Harbor asks you to do it again. It takes a few seconds. If the power fails in the middle, nothing has changed, and Harbor begins it again by itself within ten minutes, or within an hour on a server that many teams share.
 7. Do the desk checks on the sheet: look three members up, let one in at the door, change a phone number, compare what three people owe.
 8. Open the doors.
 9. Before the next billing day, take the payers out of your current system's billing. Harbor has the list under **Take them off the old billing**. It names everyone who pays, also a second person or a company who pays a part of a bill. Work through it, then press **They are all off**. **Until then Harbor charges nobody.**
@@ -79,6 +79,7 @@ The club says **Run by Harbor**. A member's page lets you change a phone number.
 | **A question says no** | The page says why, and leads you to where it is dealt with |
 | **The last export refuses new rows** | Stop. Find out why. You can switch tomorrow |
 | **You find a mistake at half past six** | One member: correct it in Harbor. Everybody: [go back](going-back.md) |
+| **The switch stands still** | Harbor begins it again by itself, twice. Until it is done your current system goes on, and nobody is charged twice. If Harbor gives up, the start page and the switch say why. Press **Go on** |
 | **An export of the old system still arrives** | It changes nothing here. Harbor lists it, so that you see somebody is still working there |
 
 ## Days nobody has billed

@@ -105,11 +105,12 @@ A reader that keeps its own copy of members needs `person.merged`.
 
 | Event | Written when |
 | --- | --- |
-| `import.held`, `import.late` | A delivery looks odd and waits for a person, or none came in twice the expected time. The second is written once for each silence |
+| `import.held`, `import.late` | A delivery looks odd and waits for a person, or none was loaded in twice the expected time. The second is written once for each silence, and `why` says `none_came`, `not_checked` when one came whose check or load did not come to its end, or `waits` for a person |
 | `move.started`, `move.closed` | A club's move begins and ends |
 | `move.gate_passed_over` | A club may switch without one of the five gates |
 | `move.billing_compared` | A month was compared |
 | `move.switched`, `move.rehearsed`, `move.returned` | Harbor runs a club, some people or some classes, practised it, or gave them back |
+| `move.stands_still` | A switch or a way back was cut off three times, and a person has to go on with it |
 | `move.off_billing_confirmed` | Somebody confirmed that the old system bills these payers no more. Harbor may charge from here |
 
 ### What the schedule tells

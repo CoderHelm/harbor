@@ -206,7 +206,8 @@ pub async fn look(app: &App) -> Result<()> {
     .await?;
     let actor = json!({ "kind": "system", "name": "Harbor" });
     for (id, source) in late {
-        event(&mut tx, &actor, "import.late", ("feed", id), 1, json!({ "source": source })).await?;
+        let why = fetch(&mut tx, &source).await?.and_then(|f| f.late_why).unwrap_or_else(|| "none_came".into());
+        event(&mut tx, &actor, "import.late", ("feed", id), 1, json!({ "source": source, "why": why })).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -266,6 +267,7 @@ async fn collect(app: &App) -> Result<()> {
             folders.entry(folder.into()).or_default().push(key);
         }
     }
+    let mut not_taken: BTreeMap<String, String> = BTreeMap::new();
     for (folder, mut keys) in folders {
         let ready = format!("{folder}/{READY}");
         let mut parts = folder[INCOMING.len() - 1..].trim_start_matches('/').split('/');
@@ -278,6 +280,7 @@ async fn collect(app: &App) -> Result<()> {
             Ok(told) => told,
             Err(e) => {
                 tracing::warn!(%folder, error = %e, "a delivery says something that cannot be read");
+                not_taken.insert(source.into(), format!("The file {READY} in {name} cannot be read: {e}."));
                 continue;
             }
         };
@@ -309,6 +312,7 @@ async fn collect(app: &App) -> Result<()> {
             // Left where it is, so nothing is lost while nobody follows this source.
             Err(Error::Told(p)) => {
                 tracing::warn!(%folder, why = %p.detail, "a delivery was not taken");
+                not_taken.insert(source.into(), p.detail);
                 continue;
             }
             Err(e) => return Err(e),
@@ -324,6 +328,10 @@ async fn collect(app: &App) -> Result<()> {
                 .await?;
         }
     }
+    sqlx::query("UPDATE platform.feed SET not_taken = $1 ->> source WHERE not_taken IS DISTINCT FROM ($1 ->> source)")
+        .bind(json!(not_taken))
+        .execute(&app.pool)
+        .await?;
     Ok(())
 }
 
@@ -392,6 +400,11 @@ pub struct Feed {
     pub last_whole: Option<DateTime<Utc>>,
     /// No delivery was loaded for more than twice the expected time.
     pub late: bool,
+    /// Why it is late: `none_came`, `not_checked` when one came whose check or load did not come to its end, or `waits` when one
+    /// waits for a person.
+    pub late_why: Option<String>,
+    /// Why a delivery that lies in the folder could not be taken.
+    pub not_taken: Option<String>,
     /// A full comparison is overdue, so a deleted member may still be shown.
     pub full_late: bool,
     /// Deliveries that wait for a person.
@@ -401,11 +414,15 @@ pub struct Feed {
 
 const FEEDS: &str = "SELECT f.id, f.source, f.every_minutes, f.full_every_days, f.shrink_percent, f.chosen, f.stopped_at, f.version, l.data_from, l.last_whole,
       f.stopped_at IS NULL AND coalesce(l.loaded, f.created_at) < now() - make_interval(mins => f.every_minutes * 2) AS late,
+      CASE WHEN f.stopped_at IS NULL AND coalesce(l.loaded, f.created_at) < now() - make_interval(mins => f.every_minutes * 2)
+        THEN coalesce(n.why, CASE WHEN f.not_taken IS NOT NULL THEN 'not_checked' END, 'none_came') END AS late_why, f.not_taken,
       f.stopped_at IS NULL AND coalesce(l.last_whole, f.created_at) < now() - make_interval(days => f.full_every_days, mins => f.every_minutes) AS full_late,
       (SELECT count(*) FROM platform.import_batch w WHERE w.feed_id = f.id AND (w.state IN ('mapping', 'failed') OR w.state = 'ready' AND w.held_why <> '{}')
          AND w.created_at > coalesce(l.loaded, '-infinity')) AS waiting
     FROM platform.feed f LEFT JOIN LATERAL (SELECT max(b.finished_at) AS loaded, max(coalesce(b.taken_at, b.created_at)) AS data_from,
-      max(coalesce(b.taken_at, b.created_at)) FILTER (WHERE b.whole) AS last_whole FROM platform.import_batch b WHERE b.source = f.source AND b.state = 'done') l ON true";
+      max(coalesce(b.taken_at, b.created_at)) FILTER (WHERE b.whole) AS last_whole FROM platform.import_batch b WHERE b.source = f.source AND b.state = 'done') l ON true
+    LEFT JOIN LATERAL (SELECT CASE WHEN w.state = 'mapping' OR w.state = 'ready' AND w.held_why <> '{}' THEN 'waits' ELSE 'not_checked' END AS why FROM platform.import_batch w
+      WHERE w.feed_id = f.id AND w.state NOT IN ('receiving', 'done') AND w.created_at > coalesce(l.loaded, '-infinity') ORDER BY w.created_at DESC LIMIT 1) n ON true";
 
 pub(crate) async fn fetch(db: &mut PgConnection, source: &str) -> Result<Option<Feed>> {
     Ok(sqlx::query_as(crate::db::fixed(format!("{FEEDS} WHERE f.source = $1"))).bind(source).fetch_optional(db).await?)

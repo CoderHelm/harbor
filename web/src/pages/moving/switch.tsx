@@ -7,6 +7,7 @@ import { Button, Dialog, Effect, Failed, Field, LinkButton, List, Loading, Now, 
 import { WhoPays } from "./apart";
 import { SavedTick } from "./saved-tick";
 import { match, type Move, turnWords, useDo, viewOf } from "./use";
+import { UnderWay } from "./under-way";
 import { Why } from "./why";
 
 type Line = Schemas["SheetLine"];
@@ -17,7 +18,6 @@ export function Switch({ move: m }: { move: Move }) {
   const [asking, setAsking] = useState<"switch" | "rehearse">();
   const start = useDo((rehearsal: boolean, key) => sure(() => api.POST("/v1/moves/{id}/turns", { params: { path: { id: m.id } }, headers: key, body: { what: "club", rehearsal, activities: [], who: { people: [], plans: [], leave_out: [] } } })), () => setAsking(undefined));
   const freeze = useDo((frozen: boolean, key) => ask(api.PUT("/v1/moves/{id}/freeze", { params: { path: { id: m.id } }, headers: key, body: { frozen } })));
-  const stop = useDo((turn: string, key) => ask(api.POST("/v1/moves/{id}/turns/{turn}/stop", { params: { path: { id: m.id, turn } }, headers: key })));
   const live = m.turns.find((t) => t.what === "club" && ["switching", "switched", "returning"].includes(t.state));
   const shut = m.gates.filter((g) => !g.passed && !g.passed_over);
   // What nobody can pass over, such as not knowing who shares a bill.
@@ -25,13 +25,13 @@ export function Switch({ move: m }: { move: Move }) {
   const failed = m.turns[0]?.state === "stopped" ? m.turns[0] : undefined;
   return (
     <>
-      {live ? (
+      {live && live.state !== "switched" ? <UnderWay move={m} turn={live} label="Where it stands" title={turnWords[live.state]!} /> : live ? (
         <Now
-          label="Where it stands" problem={live.state === "switched" && !live.rehearsal && !live.confirmed_at}
-          title={live.state === "switched" ? (live.rehearsal ? "The rehearsal is on" : live.confirmed_at ? "Harbor runs this club" : "Harbor runs this club, and charges nobody yet") : turnWords[live.state]!}
-          action={live.state === "switching" ? <Button busy={stop.isPending} onClick={() => stop.mutate(live.id)}>Stop</Button> : live.state === "switched" && <LinkButton kind="main" to={`/move/club/${m.id}/switch/${live.id}`}>{live.rehearsal ? "Go on with it" : live.confirmed_at ? "Open it" : "Take them off the old billing"}</LinkButton>}
+          label="Where it stands" problem={!live.rehearsal && !live.confirmed_at}
+          title={live.rehearsal ? "The rehearsal is on" : live.confirmed_at ? "Harbor runs this club" : "Harbor runs this club, and charges nobody yet"}
+          action={<LinkButton kind="main" to={`/move/club/${m.id}/switch/${live.id}`}>{live.rehearsal ? "Go on with it" : live.confirmed_at ? "Open it" : "Take them off the old billing"}</LinkButton>}
         >
-          <p role="status">{live.state === "switched" ? (live.rehearsal ? "Do the desk checks on the sheet, then go back. Your current system goes on billing." : live.confirmed_at ? `Since ${ago(live.switched_at!)}.` : "Somebody has to confirm that your current system stopped billing the people who pay here.") : "This takes a few seconds. You can leave this page."}</p>
+          <p role="status">{live.rehearsal ? "Do the desk checks on the sheet, then go back. Your current system goes on billing." : live.confirmed_at ? `Since ${ago(live.switched_at!)}.` : "Somebody has to confirm that your current system stopped billing the people who pay here."}</p>
         </Now>
       ) : m.state === "preparing" && (
         <Now label="Where it stands" title={shut.length ? `${many(shut.length, "question")} still ${shut.length === 1 ? "says" : "say"} no` : first.length ? "One thing comes first" : "Ready to switch"} action={<><Button onClick={() => setAsking("rehearse")}>Rehearse</Button><Button kind="blue" disabled={shut.length > 0 || first.length > 0} onClick={() => setAsking("switch")}>Switch</Button></>}>
@@ -40,7 +40,6 @@ export function Switch({ move: m }: { move: Move }) {
           {failed && <p><Problem>The last try was stopped, and changed nothing. {failed.failure}</Problem></p>}
         </Now>
       )}
-      {stop.error && <Failed error={stop.error} />}
       {m.state === "preparing" && <WhoPays move={m} />}
       <Gates move={m} />
       {m.state === "preparing" && (

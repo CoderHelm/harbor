@@ -15,7 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::handback::{self, Scope, Snapshot};
-use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, hold, joins, no_load, one, payers, shares, steps};
+use super::{MoveRow, again, alone, changing_hands, choose, classes, csv_file, hold, joins, no_load, one, payers, shares, steps};
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::billing::{debts, invoices, payments, settings};
@@ -37,6 +37,8 @@ pub struct Turn {
     /// `switching`, `switched`, `returning`, `back`, `stopped` or `closed`.
     pub state: String,
     pub failure: Option<String>,
+    /// It takes longer than it should, or Harbor could not come to its end. A person can go on with it.
+    pub stands_still: bool,
     pub started_by: Option<String>,
     pub started_at: DateTime<Utc>,
     pub switched_at: Option<DateTime<Utc>>,
@@ -51,7 +53,7 @@ pub struct Turn {
     pub open_changes: i64,
 }
 
-const TURN: &str = "SELECT t.id, t.what, t.name, t.rehearsal, t.activities, t.state, t.failure, t.started_by ->> 'name' AS started_by, t.started_at, t.switched_at,
+const TURN: &str = "SELECT t.id, t.what, t.name, t.rehearsal, t.activities, t.state, t.failure, platform.stands_still(t) AS stands_still, t.started_by ->> 'name' AS started_by, t.started_at, t.switched_at,
       t.confirmed_by ->> 'name' AS confirmed_by, t.confirmed_at, t.why_back, t.returned_at, (SELECT count(*) FROM platform.person_here h WHERE h.turn_id = t.id) AS people,
       (SELECT count(*) FROM platform.move_change c WHERE c.turn_id = t.id AND c.state = 'open') AS open_changes FROM platform.move_turn t";
 
@@ -373,7 +375,8 @@ struct Work {
 /// one transaction, so it is either done or not begun.
 pub async fn run(app: &App, id: Uuid) -> Result<()> {
     match Box::pin(run_now(app, id)).await {
-        Err(Error::Told(p)) => {
+        // A database that is busy says nothing about the switch, so that is tried again.
+        Err(Error::Told(p)) if p.status < 500 => {
             // Something it depends on changed since it was asked for.
             let mut tx = app.pool.begin().await?;
             alone(&mut tx, false).await?;
@@ -393,6 +396,7 @@ pub async fn run(app: &App, id: Uuid) -> Result<()> {
 
 async fn run_now(app: &App, id: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
+    again::at_it(&mut tx, id).await?;
     alone(&mut tx, false).await?;
     let work: Option<Work> = sqlx::query_as(
         "SELECT move_id, what, rehearsal, activities, state, snapshot_key, started_by, returned_by FROM platform.move_turn WHERE id = $1 FOR UPDATE",
@@ -583,7 +587,7 @@ pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
         .execute(&mut **tx)
         .await?;
     sqlx::query("UPDATE platform.person_here SET ended_at = now() WHERE turn_id = $1 AND ended_at IS NULL").bind(at).execute(&mut **tx).await?;
-    sqlx::query("UPDATE platform.move_turn SET state = 'returning', returned_by = $2, why_back = $3 WHERE id = $1")
+    sqlx::query("UPDATE platform.move_turn SET state = 'returning', returned_by = $2, why_back = $3, taken_up = 0, begun_at = now() WHERE id = $1")
         .bind(at)
         .bind(caller.actor())
         .bind(&why)

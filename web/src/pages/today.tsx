@@ -8,6 +8,7 @@ import { may, useSession } from "../session";
 import { Empty, Failed, LinkButton, List, Loading, Page, Section } from "../ui";
 import { Entries } from "./activity";
 import { NobodyCharges } from "./billing/nobody";
+import { StandsStill } from "./moving/under-way";
 import { WhoCharges } from "./who-charges";
 import { FirstSteps } from "./team";
 import { attention, counting, problemOf, useOverview } from "./people";
@@ -34,6 +35,7 @@ export function Today() {
   const now = one ?? totals;
   return (
     <Page title={title()} about={`${count(now.active)} active and ${count(now.frozen)} frozen memberships ${one ? `at ${one.name}` : `in ${many(clubs.length, "club")}`}.`}>
+      {q.data.stands_still.map((s) => <StandsStill key={s.turn_id} of={s} />)}
       {q.data.nobody_charges.filter((n) => !id || n.club_id === id).map((n) => <NobodyCharges key={n.club_id} of={n} />)}
       <WhoCharges alarms />
       <Attention club={club?.id ?? ""} />

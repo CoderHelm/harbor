@@ -17750,6 +17750,66 @@
           }
         }
       }
+    },
+    "/v1/moves/{id}/turns/{turn}/go-on": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Go on with a switch or a way back that stands still. It does what was asked for before, and nothing twice.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "goOnWithSwitch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Turn"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -24371,6 +24431,18 @@
             "type": "integer",
             "format": "int64",
             "description": "Deliveries that wait for a person."
+          },
+          "late_why": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "not_taken": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -31926,7 +31998,8 @@
           "clubs",
           "months",
           "attention",
-          "nobody_charges"
+          "nobody_charges",
+          "stands_still"
         ],
         "properties": {
           "attention": {
@@ -31957,6 +32030,12 @@
           },
           "totals": {
             "$ref": "#/components/schemas/Totals"
+          },
+          "stands_still": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StandsStill"
+            }
           }
         }
       },
@@ -39973,7 +40052,8 @@
           "state",
           "started_at",
           "people",
-          "open_changes"
+          "open_changes",
+          "stands_still"
         ],
         "properties": {
           "activities": {
@@ -40060,6 +40140,9 @@
               "string",
               "null"
             ]
+          },
+          "stands_still": {
+            "type": "boolean"
           }
         }
       },
@@ -41290,6 +41373,43 @@
           "version": {
             "type": "string",
             "description": "Sent back to say that the payer agreed to these words and no others."
+          }
+        }
+      },
+      "StandsStill": {
+        "type": "object",
+        "required": [
+          "move_id",
+          "turn_id",
+          "club",
+          "state",
+          "rehearsal",
+          "since"
+        ],
+        "properties": {
+          "move_id": {
+            "type": "string"
+          },
+          "turn_id": {
+            "type": "string"
+          },
+          "club": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string"
+          },
+          "rehearsal": {
+            "type": "boolean"
+          },
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       }
