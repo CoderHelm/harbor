@@ -181,8 +181,9 @@ function Memberships({ returnUrl }: { returnUrl?: string }) {
   const now = all.data?.filter((m) => m.state !== "ended") ?? [];
   if (all.error) return <parts.Problem error={all.error} onRetry={all.reload} />;
   if (!all.data) return <Section title={words.membership}><parts.Loading /></Section>;
-  if (now.length === 0) return <Section title={words.membership}><parts.Empty>{words.noMembership}</parts.Empty></Section>;
-  return now.map((m) => <One key={m.id} m={m} returnUrl={returnUrl} />);
+  const refused = all.data.filter((m) => m.payment === "refused").map((m) => <p key={m.id} role="status">{words.paymentRefused(m.plan, m.refused ?? "")}</p>);
+  if (now.length === 0) return <Section title={words.membership}>{refused.length > 0 ? refused : <parts.Empty>{words.noMembership}</parts.Empty>}</Section>;
+  return <>{now.map((m) => <One key={m.id} m={m} returnUrl={returnUrl} />)}{refused.length > 0 && <Section title={words.membership}>{refused}</Section>}</>;
 }
 
 function One({ m, returnUrl }: { m: Schemas["MyMembership"]; returnUrl?: string }) {

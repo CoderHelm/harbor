@@ -60,7 +60,7 @@ fn allowed(kind: &str, currency: &str) -> &'static str {
 
 fn pay_form(p: &PayPage) -> Form {
     let id = p.reference.to_string();
-    vec![
+    let mut form = vec![
         ("mode", "payment".into()),
         ("line_items[0][quantity]", "1".into()),
         ("line_items[0][price_data][currency]", p.currency.to_lowercase()),
@@ -72,7 +72,17 @@ fn pay_form(p: &PayPage) -> Form {
         ("expires_at", p.ends_at().timestamp().to_string()),
         ("success_url", p.return_url.clone()),
         ("cancel_url", p.return_url.clone()),
-    ]
+    ];
+    if let Some(keep) = &p.keep {
+        form.push(("payment_intent_data[setup_future_usage]", "off_session".into()));
+        form.push(("metadata[harbor_keep]", "card".into()));
+        form.push(customer(keep.payer.as_ref()));
+    }
+    form
+}
+
+fn customer(known: Option<&String>) -> (&'static str, String) {
+    known.map_or_else(|| ("customer_creation", "always".into()), |c| ("customer", c.clone()))
 }
 
 fn page_form(p: &StorePage) -> Form {
@@ -86,10 +96,7 @@ fn page_form(p: &StorePage) -> Form {
         ("cancel_url", p.return_url.clone()),
     ];
     form.push(("payment_method_types[0]", allowed(&p.kind, &p.currency).into()));
-    form.push(match &p.payer {
-        Some(payer) => ("customer", payer.clone()),
-        None => ("customer_creation", "always".into()),
-    });
+    form.push(customer(p.payer.as_ref()));
     form
 }
 
@@ -234,6 +241,18 @@ fn method_label(m: &Value) -> Option<(String, String, Option<NaiveDate>)> {
     Some(("bank".into(), format!("Bank account ending {}", text(bank, "/last4")?), None))
 }
 
+/// The card a payment was made with, if Stripe stored it for later.
+fn kept_card(payment: &Value, payer: Option<String>) -> About {
+    let method = payment.get("payment_method").unwrap_or(&Value::Null);
+    let later = text(payment, "/setup_future_usage").as_deref() == Some("off_session") && text(payment, "/status").as_deref() == Some("succeeded");
+    match (text(payment, "/id"), text(method, "/id"), method_label(method)) {
+        (Some(payment_ref), Some(token), Some((kind, label, expires_on))) if later && kind == "card" => {
+            About::Kept { payment_ref, token, payer: payer.or_else(|| text(payment, "/customer")), label, expires_on }
+        }
+        _ => About::Other,
+    }
+}
+
 impl Stripe {
     async fn post(&self, path: &str, form: &Form, key: String) -> Result<Reply, Answer> {
         send(
@@ -312,6 +331,16 @@ impl Stripe {
         })
     }
 
+    /// The same for a page that took a payment and stored the card with it.
+    async fn kept(&self, session: &Value) -> Result<About, Answer> {
+        let Some(payment) = text(session, "/payment_intent") else { return Ok(About::Other) };
+        let reply = self.get(&format!("/payment_intents/{payment}"), &[("expand[]", "payment_method".into())]).await?;
+        if reply.status != 200 {
+            return Err(trouble(&reply));
+        }
+        Ok(kept_card(&reply.body, text(session, "/customer")))
+    }
+
     async fn about(&self, kind: &str, object: &Value) -> Result<About, Answer> {
         Ok(match kind {
             "payment_intent.succeeded" | "payment_intent.payment_failed" | "payment_intent.processing" | "payment_intent.canceled" => {
@@ -353,6 +382,7 @@ impl Stripe {
                 }
             }
             "checkout.session.completed" if text(object, "/mode").as_deref() == Some("setup") => self.stored(object).await?,
+            "checkout.session.completed" if text(object, "/metadata/harbor_keep").is_some() => self.kept(object).await?,
             "payout.paid" => About::PayoutReady,
             _ => About::Other,
         })
@@ -457,12 +487,37 @@ mod tests {
             return_url: "https://harbor.example.com/pay".into(),
             opened_at,
             page_ref: None,
+            keep: None,
         };
         let form: HashMap<_, _> = pay_form(&page).into_iter().collect();
+        assert!(!form.contains_key("payment_intent_data[setup_future_usage]") && !form.contains_key("customer_creation"));
         assert_eq!(form["payment_intent_data[metadata][harbor_payment]"], reference.to_string());
         assert_eq!(form["line_items[0][price_data][unit_amount]"], "12900");
         assert_eq!(form["payment_method_types[0]"], "us_bank_account");
         assert_eq!(form["expires_at"], "1800086400");
+        for (payer, field) in [(None, ("customer_creation", "always")), (Some("cus_1".to_string()), ("customer", "cus_1"))] {
+            let keep = Some(crate::billing::provider::KeepFor { payer, account: Uuid::from_u128(8) });
+            let form: HashMap<_, _> = pay_form(&PayPage { kind: "card".into(), keep, ..page.clone() }).into_iter().collect();
+            assert_eq!((form["payment_intent_data[setup_future_usage]"].as_str(), form[field.0].as_str()), ("off_session", field.1));
+            assert_eq!((form["metadata[harbor_keep]"].as_str(), form["mode"].as_str()), ("card", "payment"));
+        }
+    }
+
+    #[test]
+    fn only_a_card_that_was_paid_with_and_stored_for_later_is_kept() {
+        let method = json!({ "id": "pm_1", "card": { "brand": "visa", "last4": "4242", "exp_month": 1, "exp_year": 2030 } });
+        let payment = |status: &str, usage: Value, method: &Value| json!({ "id": "pi_1", "status": status, "setup_future_usage": usage, "payment_method": method, "customer": "cus_1" });
+        let kept = kept_card(&payment("succeeded", json!("off_session"), &method), None);
+        let About::Kept { payment_ref, token, payer, label, expires_on } = kept else { panic!("{kept:?}") };
+        assert_eq!((payment_ref.as_str(), token.as_str(), payer.as_deref(), label.as_str()), ("pi_1", "pm_1", Some("cus_1"), "Visa ending 4242"));
+        assert_eq!(expires_on, NaiveDate::from_ymd_opt(2030, 1, 31));
+        for other in [
+            payment("requires_payment_method", json!("off_session"), &method),
+            payment("succeeded", Value::Null, &method),
+            payment("succeeded", json!("off_session"), &json!({ "id": "pm_2", "us_bank_account": { "last4": "6789" } })),
+        ] {
+            assert_eq!(kept_card(&other, None), About::Other);
+        }
     }
 
     #[test]

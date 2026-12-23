@@ -23,10 +23,12 @@ use super::way_back::{PurchaseLine, PurchaseTax};
 use crate::auth;
 use crate::billing::agreements::Wording;
 use crate::billing::invoices::{self, Line, New, Payer, hold};
+use crate::billing::keeping::WORKS;
 use crate::billing::owed::{self, Since, month_of};
 use crate::billing::settings::Club;
 use crate::billing::{pay_links, payments, runs, settings, stops};
 use crate::change::{Secret, audit, event};
+use crate::db::fixed;
 use crate::error::{Error, Result};
 use crate::memberships::join::{self, NewMembership, Ready};
 
@@ -141,7 +143,8 @@ impl FirstBill {
 }
 
 /// Writes the membership under this id, and its first bill. A quote does the same and undoes it, so it always says what joining
-/// costs. With `agreed` the bill comes to what somebody was shown before, whatever the club has changed since.
+/// costs. With `agreed` the bill comes to what somebody was shown before, whatever the club has changed since. Only when it begins
+/// `later` than that, because the money was on its way, is the bill for the days from then on.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn write(
     tx: &mut PgConnection,
@@ -152,6 +155,7 @@ pub(super) async fn write(
     life: Life,
     new: &NewMembership,
     agreed: Option<&FirstBill>,
+    later: bool,
 ) -> Result<Sold> {
     let (starts_on, price_minor, cadence) = (life.starts_on, life.prices[0].amount_minor, life.terms[0].cadence);
     let joined = Box::pin(join::save(tx, actor, id, life, club.today, new)).await?;
@@ -160,8 +164,8 @@ pub(super) async fn write(
     let (mut club, rates) = (
         club.clone(),
         match agreed {
-            Some(a) => a.rates.clone(),
-            None => settings::rates(tx, club.id, month).await?,
+            Some(a) if a.days().is_none_or(|d| month_of(d.0).0 == month) => a.rates.clone(),
+            _ => settings::rates(tx, club.id, month).await?,
         },
     );
     club.settings.prices_include_tax = agreed.map_or(club.settings.prices_include_tax, |a| a.with_tax);
@@ -195,7 +199,7 @@ pub(super) async fn write(
     let priced = invoices::priced(&lines, &first.rates, with_tax);
     first.total_minor = priced.total();
     first.taxes = PurchaseTax::of(&priced.taxes);
-    if agreed.is_some_and(|a| a.total_minor != first.total_minor) {
+    if agreed.is_some_and(|a| !later && a.total_minor != first.total_minor) {
         return Err(Error::conflict("Its first bill would not come to what they agreed to."));
     }
     if first.total_minor != 0 {
@@ -286,32 +290,37 @@ async fn pays_by(db: &mut PgConnection, club: Uuid) -> Result<&'static str> {
     kind.ok_or_else(|| Error::conflict("The club takes no payments online yet. Ask the club how to pay."))
 }
 
-/// What the payer agrees to for the time after the first bill. None for what is paid once.
-async fn after_it(db: &mut PgConnection, payer: &Payer, life: &Life, sold: &Sold) -> Result<Option<Wording>> {
+/// What the payer agrees to for the time after the first bill, and whether that is to have their card kept. None for what is paid once.
+async fn after_it(db: &mut PgConnection, payer: &Payer, life: &Life, sold: &Sold) -> Result<Option<(Wording, bool)>> {
     let (Some(on), Some(term)) = (sold.first.next_on, life.terms.first()) else { return Ok(None) };
-    let (club, invoiced, stored): (String, bool, Option<String>) = sqlx::query_as(
-        "SELECT c.name, a.collect = 'invoice', (SELECT m.label FROM billing.payment_method m WHERE m.account_id = a.id AND m.is_default AND m.ended_at IS NULL)
-         FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1",
-    )
-    .bind(payer.id)
-    .fetch_one(&mut *db)
-    .await?;
+    // One that cannot be charged any more counts as none.
+    let sql = format!(
+        "SELECT c.name, a.collect = 'invoice', (SELECT m.label FROM billing.payment_method m WHERE m.account_id = a.id AND m.is_default AND m.ended_at IS NULL AND {WORKS})
+         FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1"
+    );
+    let (club, invoiced, stored): (String, bool, Option<String>) = sqlx::query_as(fixed(sql)).bind(payer.id).fetch_one(&mut *db).await?;
+    let kind = pays_by(db, payer.club_id).await?;
+    let collects = match &stored {
+        _ if invoiced => Collects::Invoice,
+        Some(label) => Collects::Stored(label),
+        // A bank account is only stored on a page of its own, with the words a bank asks for.
+        None if kind == "bank" => Collects::Nothing,
+        None => Collects::Kept,
+    };
+    let keeps = matches!(collects, Collects::Kept);
     let after = After {
         club: &club,
+        starts_on: life.starts_on,
         on,
         amount_minor: sold.then,
         currency: &payer.currency,
         cadence: term.cadence,
-        collects: match &stored {
-            _ if invoiced => Collects::Invoice,
-            Some(label) => Collects::Stored(label),
-            None => Collects::Nothing,
-        },
-        kind: pays_by(db, payer.club_id).await?,
+        collects,
+        kind,
         notice_days: i32::try_from(term.notice_days).unwrap_or(i32::MAX),
         commitment_ends_on: life.commitment_ends_on,
     };
-    Ok(Some(Wording { version: AFTER_VERSION.into(), text: after.words() }))
+    Ok(Some((Wording { version: AFTER_VERSION.into(), text: after.words() }, keeps)))
 }
 
 /// Makes a link to Harbor's own page to pay or to store a way to pay, and remembers where the payer came from.
@@ -406,7 +415,7 @@ impl Parts for Billed {
             }
             let o = self.order(db, &by, ask).await?;
             let q = o.ready.quote;
-            let Sold { due, then, first, .. } = write(db, by.actor, Uuid::now_v7(), &o.club, &o.payer, o.ready.life, &o.new, None).await?;
+            let Sold { due, then, first, .. } = write(db, by.actor, Uuid::now_v7(), &o.club, &o.payer, o.ready.life, &o.new, None, false).await?;
             let money = |amount_minor| Money { amount_minor, currency: q.currency.clone() };
             Ok(JoinQuote {
                 due_now: money(due),
@@ -436,7 +445,7 @@ impl Parts for Billed {
             let id = Uuid::now_v7();
             let mut inner = tx.begin().await?;
             let (life, quote) = (o.ready.life, o.ready.quote);
-            let sold = write(&mut inner, by.actor, id, &o.club, &o.payer, life.clone(), &o.new, None).await?;
+            let sold = write(&mut inner, by.actor, id, &o.club, &o.payer, life.clone(), &o.new, None, false).await?;
             if sold.due <= 0 {
                 inner.commit().await?;
                 stops::here().await;
@@ -445,7 +454,7 @@ impl Parts for Billed {
             // It showed what is due. Nothing of it stays before that is paid.
             inner.rollback().await?;
             stops::here().await;
-            let words = after_it(tx, &o.payer, &life, &sold).await?;
+            let (words, keeps) = after_it(tx, &o.payer, &life, &sold).await?.map_or((None, false), |(words, keeps)| (Some(words), keeps));
             let w = Waiting {
                 id,
                 account_id: o.payer.id,
@@ -463,6 +472,8 @@ impl Parts for Billed {
                     first: sold.first,
                     cool_off_until: Some(quote.cool_off_until),
                     words,
+                    keeps,
+                    given: None,
                 }),
                 state: "waiting".into(),
                 payment_id: None,

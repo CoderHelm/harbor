@@ -1298,6 +1298,29 @@ async fn no_payment_provider_can_be_switched_on_for_a_team(pool: PgPool) {
     }
     assert!(said.iter().all(|s| *s == said[0]) && said[0].as_str().unwrap().contains("not switched on here yet"), "{said:?}");
     assert_eq!((everything(&app.pool).await, everything(&other.pool).await), before);
+    // The word that a card came with a first payment is refused the same way, also when it is signed right.
+    let kept = harbor::billing::provider::About::Kept {
+        payment_ref: "demo_1".into(),
+        token: "tok_good".into(),
+        payer: None,
+        label: "Visa ending 4242".into(),
+        expires_on: None,
+    };
+    let kept = json!({ "id": "kept", "kind": "kept", "about": kept });
+    let signature = harbor::billing::provider::sign_demo_notice(&"k".repeat(32), kept.to_string().as_bytes());
+    sqlx::query("UPDATE billing.provider_account SET provider = 'demo', pretend_key = repeat('k', 32) WHERE id = $1")
+        .bind(account)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    a.extra = vec![("x-demo-signature".into(), signature)];
+    let r = a.at("tidewater").post(&format!("/v1/payments/notices/{account}"), kept).await;
+    assert_eq!((r.status.as_u16(), &r.body["detail"]), (403, &said[0]));
+    let there: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM billing.provider_notice) + (SELECT count(*) FROM billing.payment_method)")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(there, 0);
     s.end().await;
 }
 

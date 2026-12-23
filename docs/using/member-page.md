@@ -15,7 +15,7 @@ Look at the top first. **If something is wrong, it is there in red**, above the 
 
 | Part | What it says |
 | --- | --- |
-| Membership | The plan and its price, since when, who it covers, the next payment, the commitment and the club |
+| Membership | The plan and its price, since when, who it covers, the next payment, the commitment and the club. One that was bought online also has the words the member agreed to, with their version and the time |
 | Contact | Emails, phones and addresses |
 | Household | The family, and who may do what for whom |
 | Pays with | The card or bank account, by its last digits, and what is owed or in credit |

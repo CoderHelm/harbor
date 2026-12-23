@@ -16852,6 +16852,76 @@
         ]
       }
     },
+    "/v1/memberships/{id}/agreement": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Read what a member agreed to when they bought a membership online.",
+        "operationId": "readMembershipAgreement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipAgreement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/memberships/{id}/changes": {
       "post": {
         "tags": [
@@ -37820,7 +37890,7 @@
               "string",
               "null"
             ],
-            "description": "The address the request came from, as Harbor saw it. Never one the caller wrote."
+            "description": "The address the request came from, as Harbor saw it. Never one the caller wrote. For what was agreed to when a membership\nwas bought online, this and the browser are only there for whoever may read the log."
           },
           "how": {
             "type": "string",
@@ -40553,6 +40623,14 @@
             "format": "int64",
             "description": "What the club has given back of it."
           },
+          "kept": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The card that was kept with it and that the club charges next. Null when none was kept, and once another one is charged.",
+            "example": "Visa ending 4242"
+          },
           "late": {
             "type": "boolean",
             "description": "It arrived after the time to pay was over."
@@ -41261,6 +41339,52 @@
             }
           }
         ]
+      },
+      "MembershipAgreement": {
+        "type": "object",
+        "description": "What somebody agreed to when they bought a membership online. Everything is null for one that was not bought that way.",
+        "required": [
+          "keeps_card"
+        ],
+        "properties": {
+          "agreed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "browser": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "came_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address the request came from, as Harbor saw it. This and the browser are only there for whoever may read the log."
+          },
+          "keeps_card": {
+            "type": "boolean",
+            "description": "Whether they agreed that the card they paid with is kept and charged."
+          },
+          "words": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Exactly what they read before they went on to pay."
+          },
+          "words_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "MembershipEntry": {
         "type": "object",
@@ -42319,7 +42443,7 @@
               "string",
               "null"
             ],
-            "description": "Only for one that is `waiting`: `to_pay`, `on_its_way`, or `closing` while its page to pay is being closed."
+            "description": "Only for one that is `waiting`: `to_pay`, `on_its_way`, or `closing` while its page to pay is being closed. `refused` for one\nthat `ended` before it began, because the bank refused a payment that was on its way."
           },
           "pays": {
             "type": "boolean",
@@ -42339,6 +42463,14 @@
                 "type": "null"
               }
             ]
+          },
+          "refused": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the bank refused it, in words for the member.",
+            "example": "There was not enough money in the account."
           },
           "starts_on": {
             "type": "string",
@@ -48483,6 +48615,7 @@
           "due_minor",
           "currency",
           "starts_on",
+          "keeps_card",
           "then_minor",
           "billing_cadence",
           "notice_days"
@@ -48517,6 +48650,10 @@
           "due_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "keeps_card": {
+            "type": "boolean",
+            "description": "Whether they agreed that the club keeps the card they pay with and charges it from then on."
           },
           "lines": {
             "type": "array",
@@ -54399,7 +54536,7 @@
           "starts_on": {
             "type": "string",
             "format": "date",
-            "description": "The first day they chose. It holds also when the payment arrives a little later."
+            "description": "The first day they chose. When the payment is on its way for longer, the membership begins when it arrives."
           }
         }
       },
@@ -55015,6 +55152,13 @@
               }
             ]
           },
+          "payment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How far a purchase is that waits: `to_pay`, `on_its_way`, or `closing` while its page to pay is being closed."
+          },
           "purchase": {
             "oneOf": [
               {
@@ -55025,6 +55169,14 @@
                 "type": "null"
               }
             ]
+          },
+          "refused": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why nothing began, when the bank refused a payment that was on its way.",
+            "example": "There was not enough money in the account."
           },
           "url": {
             "type": [

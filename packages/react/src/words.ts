@@ -71,6 +71,7 @@ export const english = {
   goOn: (plan: string) => `Continue with ${plan}`,
   chooseElse: "Choose something else",
   paymentOnItsWay: (plan: string) => `Your payment for ${plan} is on its way. You do not need to do anything.`,
+  paymentRefused: (plan: string, why: string) => `Your payment for ${plan} was refused. ${why ? `${why} ` : ""}It has not begun, and you owe nothing for it. You can choose again.`,
   pageClosing: (plan: string, at: string | null) =>
     `The page to pay for ${plan} is being closed, so that nobody pays twice. You owe nothing for it. ${at ? `You can choose again at ${at}.` : "You can choose again as soon as that is done."}`,
   payElsewhere: "You pay on our payment provider's own page.",

@@ -13,7 +13,7 @@ Card numbers are typed into Adyen's own page and never reach Harbor. Harbor keep
 | A merchant account for each way to pay | Often one for cards and one for bank debits. Harbor takes one for each kind, for each club |
 | An API credential | Its key goes in your keys. Give it the roles below |
 | A standard webhook with an HMAC key | Tells Harbor what became of payments, refunds and disputes |
-| A webhook for stored methods, with its own HMAC key | Tells Harbor when a stored card was replaced or is no longer there, and when a bank account has new details |
+| A webhook for stored methods, with its own HMAC key | Tells Harbor when a card was stored with a first payment, when a stored one was replaced or is no longer there, and when a bank account has new details |
 | The settlement details report, made for every batch, as CSV | Matches what reached your bank with what was charged |
 | The prefix of your live address | Only for live accounts. Adyen shows it under **Developers**, **API URLs** |
 
@@ -66,6 +66,7 @@ The credential has to have access to every merchant account you name. Leave out 
 | **The same charge is never made twice** | Harbor's own id of the payment is the idempotency key. If no answer comes, the same request goes again with the same key, and Adyen gives the first answer |
 | **After 20 hours** | Nothing is sent again, because Adyen forgets a key after some days and would charge once more. The payment stays open until a notice or a person says what became of it |
 | **A link to pay** | `POST /paymentLinks` for one payment. Harbor asks for the link by its id, closes it after an hour, and charges nothing else until Adyen has said twice that it is `expired`. [What happens in between](../spec/10-billing.md#a-link-to-pay) |
+| **The card of a first payment** | When somebody buys a membership online and agreed to it, the same link asks Adyen to store the card for `Subscription`. There is one request and one payment |
 | **Refund** | Adyen first says only that it has the request. The refund counts once the `REFUND` notice arrives |
 | **Notices** | The signature is checked over Adyen's eight fields before anything is read. A copy counts once, and any order works |
 | **Payments that fail** | [What follows from each reason](when-a-payment-fails.md) is the same for every provider |

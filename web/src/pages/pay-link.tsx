@@ -32,8 +32,10 @@ const cadence: Record<string, string> = { monthly: "a month", yearly: "a year" }
 function arrived(buys: string, club: string, paid: Schemas["LinkPaid"], { begun, purchase }: Back): Words {
   const amount = money(paid.amount_minor, paid.currency), how = `on ${date(paid.on)}${paid.with ? ` with ${paid.with}` : ""}`;
   if (begun) {
-    const later = purchase && purchase.starts_on > paid.on;
-    return { title: "Thank you, this is paid", says: `You paid ${amount} for ${buys} at ${club} ${how}. Your membership ${later ? `begins on ${date(purchase.starts_on)}` : "has begun"}. You can close this page.`, more: purchase ? after(purchase) : undefined };
+    const later = purchase && purchase.starts_on > paid.on, shown = purchase?.lines.find((l) => l.from)?.from;
+    // The money was on its way when the first day came, so it began when the money did.
+    if (purchase && shown && shown < purchase.starts_on) return { title: "Thank you, this is paid", says: `You paid ${amount} for ${buys} at ${club} ${how}. Your membership has begun on that day and is billed from then. You can close this page.`, more: next(purchase, club, paid.kept) };
+    return { title: "Thank you, this is paid", says: `You paid ${amount} for ${buys} at ${club} ${how}. Your membership ${later ? `begins on ${date(purchase.starts_on)}` : "has begun"}. You can close this page.`, more: purchase ? next(purchase, club, paid.kept) : undefined };
   }
   const title = paid.late ? "Your payment came too late" : `${buys} has not begun`;
   const why = paid.late ? `${buys} has not begun, because the time to pay for it was over.` : "Your payment arrived, but the membership could not begin.";
@@ -41,6 +43,14 @@ function arrived(buys: string, club: string, paid: Schemas["LinkPaid"], { begun,
   if (!paid.still_credit) return { title, says: `${why} You did not lose the money. The ${amount} you paid ${how} became your credit at ${club}, and it has been used since.` };
   return { title, says: `${why} You did not lose the money. The ${amount} you paid ${how} is your credit at ${club}.`, more: "The club has been told. It gives the money back or starts the membership." };
 }
+
+const onItsWay = (buys: string, club: string, amount: string, starts?: string): Words => ({ title: "Your payment is on its way", says: `${buys} at ${club} begins ${byBank(starts)} Please do not pay again.`, more: `Until the ${amount} has arrived you owe nothing.` });
+
+/** When a membership begins that is paid from a bank account. */
+const byBank = (starts?: string) => `${starts && starts > today() ? `on ${date(starts)}, or when the payment has arrived if that is later.` : "when the payment has arrived."} A payment from a bank account takes some days.`;
+
+/** The bank said no after the payer had left. */
+const turnedDown = (buys: string, club: string, why: string): Words => ({ title: "Your payment was refused", says: `${why} ${buys} has not begun, and you owe nothing for it.`, more: `You can choose again on the club's site, or ask ${club}.` });
 
 /** What the page says before the payer goes on, or once there is nothing left to do. */
 function words(l: Schemas["LinkPage"], from: Back = {}): Words {
@@ -52,6 +62,8 @@ function words(l: Schemas["LinkPage"], from: Back = {}): Words {
       : { title: `Add your ${what}`, says: `${l.club} asks you to add a ${what} for your membership. Nothing is charged now.`, more: "You type it on the page of the club's payment provider. The club never sees the full number.", go: "Agree and continue" };
   }
   if (buys && paid) return arrived(buys, l.club, paid, from);
+  if (buys && from.refused) return turnedDown(buys, l.club, from.refused);
+  if (l.state === "on_its_way" && buys && bank) return onItsWay(buys, l.club, amount, purchase?.starts_on);
   if (l.state === "done") return { title: "Thank you, this is paid", says: `${paid ? `You paid ${money(paid.amount_minor, paid.currency)} to ${l.club} on ${date(paid.on)}${paid.with ? ` with ${paid.with}` : ""}. ` : ""}Nothing else is due at ${l.club}. You can close this page.` };
   if (l.state === "settled") return { title: "Nothing is due", says: `You owe ${l.club} nothing right now. You can close this page.` };
   if (l.state === "on_its_way") return { title: "Your payment is on its way", says: `${l.club} waits for the bank to confirm ${amount}. Please do not pay again.` };
@@ -61,12 +73,19 @@ function words(l: Schemas["LinkPage"], from: Back = {}): Words {
   if (purchase && (purchase.changed || purchase.due_minor !== l.amount_minor)) return { title: "You cannot pay for this any more", says: `${purchase.changed ?? "The amount is not the one you agreed to any more."} Nothing was taken, and you owe nothing for ${buys}.`, more: `Choose again on the club's site, or ask ${l.club}.` };
   const where = `You pay by ${what} on the page of the club's payment provider. The club never sees the full number.`;
   if (l.state === "refused") return { title: bank ? "Your bank refused the payment" : "Your card was refused", says: `Nothing was taken. You can try again or use another ${what}.`, more: where, go: "Try again" };
-  const begins = purchase && purchase.starts_on > today() ? `on ${date(purchase.starts_on)}, if the payment has arrived by then. If it has not, you owe nothing.` : "when the payment has arrived. Until then you owe nothing.";
+  const begins = bank ? `${byBank(purchase?.starts_on)} Until it has arrived you owe nothing.` : purchase && purchase.starts_on > today() ? `on ${date(purchase.starts_on)}, if the payment has arrived by then. If it has not, you owe nothing.` : "when the payment has arrived. Until then you owe nothing.";
   return { title: `Pay ${amount}`, says: buys ? `This is your first payment for ${buys} at ${l.club}. Your membership begins ${begins}` : `This is what you owe ${l.club} today.`, more: where, go: `Pay ${amount}` };
 }
 
 /** What a membership costs after its first bill. */
-const after = (p: Schemas["Purchase"]) => (p.then_on ? `After that you pay ${money(p.then_minor, p.currency)} ${cadence[p.billing_cadence] ?? ""}, from ${date(p.then_on)}.` : undefined);
+const after = (p: Schemas["Purchase"]) => (p.then_on && p.then_on > today() ? `After that you pay ${money(p.then_minor, p.currency)} ${cadence[p.billing_cadence] ?? ""}, from ${date(p.then_on)}.` : undefined);
+
+/** What comes next once it is paid: which card is charged, how much and when. Without a saved card it says what to do. */
+function next(p: Schemas["Purchase"], club: string, card?: string | null) {
+  if (!p.keeps_card || !p.then_on || p.then_on <= today()) return after(p);
+  const amount = money(p.then_minor, p.currency), day = date(p.then_on);
+  return card ? `${club} charges your ${card} ${amount} ${cadence[p.billing_cadence] ?? ""}, next on ${day}.` : `The next ${amount} is due on ${day}. If the club's site asks you for a card, add one there before then.`;
+}
 
 /** What is paid for, line by line, as it was shown to whoever agreed to it. */
 function Sum({ purchase: p }: { purchase: Schemas["Purchase"] }) {
@@ -80,6 +99,13 @@ function Sum({ purchase: p }: { purchase: Schemas["Purchase"] }) {
       <div><dt>To pay now{tax > 0 && p.tax_included && <small>With {money(tax, p.currency)} tax</small>}</dt><dd>{money(p.due_minor, p.currency)}</dd></div>
     </dl>
   );
+}
+
+/** What a link says that is too old to be read, by what is known of its purchase. */
+function old(buys: string, club: string, from: Back) {
+  if (from.paid) return arrived(buys, club, from.paid, from);
+  if (from.refused) return turnedDown(buys, club, from.refused);
+  if (from.payment === "on_its_way" && from.purchase) return onItsWay(buys, club, money(from.purchase.due_minor, from.purchase.currency), from.purchase.starts_on);
 }
 
 /** Where a member lands who was sent a link to add a card or to pay. It says which club, and nothing about the member. */
@@ -102,7 +128,7 @@ export function PayLink() {
   // What came of a payment is known there, so it is read again whenever this page hears something new.
   useEffect(() => { if (l?.state) void refetch(); }, [l?.state, refetch]);
   const gone = link.error instanceof Failure && link.error.status === 404;
-  const said = l ? words(l, from) : gone && buys && from.paid && club ? arrived(buys, club, from.paid, from) : undefined;
+  const said = l ? words(l, from) : gone && buys && club ? old(buys, club, from) : undefined;
   const title = said?.title ?? (gone ? "This link no longer works" : "Your payment");
   useEffect(() => { document.title = club ? `${title} · ${club}` : title; }, [title, club]);
   useEffect(() => { if (url) window.location.assign(url); }, [url]);

@@ -27,12 +27,14 @@ pub fn words(kind: &str, club: &str) -> String {
 }
 
 /// Changes with every change to the words of [`After`].
-pub const AFTER_VERSION: &str = "2026-12-23";
+pub const AFTER_VERSION: &str = "2026-12-24";
 
 /// How a club gets what is due after the first bill.
 pub enum Collects<'a> {
     /// The payer pays each bill, since nothing is stored to charge.
     Nothing,
+    /// The club keeps the card that the first bill is paid with, and charges that.
+    Kept,
     /// The club charges what the payer has stored, by its label.
     Stored(&'a str),
     Invoice,
@@ -41,6 +43,8 @@ pub enum Collects<'a> {
 /// What somebody agrees to who buys a membership online: what comes after the first bill.
 pub struct After<'a> {
     pub club: &'a str,
+    pub starts_on: NaiveDate,
+    /// The first day after the first bill.
     pub on: NaiveDate,
     /// With tax.
     pub amount_minor: i64,
@@ -64,6 +68,13 @@ impl After<'_> {
                 format!("you pay {amount}"),
                 format!(" The {what} you pay with now is not kept, and {club} does not charge it again. You pay each bill on the club's site or at the club."),
             ),
+            Collects::Kept => (
+                format!("{club} charges the {what} you pay with now {amount}"),
+                format!(
+                    " The payment provider stores the {what} for that. {club} also charges it for what you add to your membership, on the day it is due. \
+                     You can end this by telling {club}. What was due before is still owed."
+                ),
+            ),
             Collects::Stored(label) => (format!("{club} charges your {label} {amount}"), format!(" The {what} you pay with now is not kept.")),
             Collects::Invoice => (format!("{club} sends you an invoice for {amount}"), format!(" The {what} you pay with now is not kept.")),
         };
@@ -73,7 +84,15 @@ impl After<'_> {
             n => format!("To leave, tell {club} {n} days before."),
         };
         let stays = self.commitment_ends_on.map(|d| format!(" You stay until {} at least.", day(d))).unwrap_or_default();
-        format!("From {} {who}, until you leave.{then} {leave}{stays}", day(self.on))
+        let late = if self.kind == "bank" {
+            format!(
+                " A payment from a bank account takes some days, and your membership begins when it has arrived. If that is after {}, it begins on the day the payment arrives and is billed from then.",
+                day(self.starts_on)
+            )
+        } else {
+            String::new()
+        };
+        format!("From {} {who}, until you leave.{then} {leave}{stays}{late}", day(self.on))
     }
 }
 
@@ -88,6 +107,7 @@ mod tests {
         let first = "2027-01-01".parse().unwrap();
         let after = |collects, notice_days| After {
             club: "Tidewater",
+            starts_on: "2026-12-24".parse().unwrap(),
             on: first,
             amount_minor: 13_997,
             currency: "USD",
@@ -103,6 +123,12 @@ mod tests {
              You pay each bill on the club's site or at the club. To leave, tell Tidewater 30 days before."
         );
         assert_eq!(
+            after(Collects::Kept, 30).words(),
+            "From Jan 1, 2027 Tidewater charges the card you pay with now $139.97 a month, until you leave. The payment provider stores the card for that. \
+             Tidewater also charges it for what you add to your membership, on the day it is due. You can end this by telling Tidewater. What was due before is still owed. \
+             To leave, tell Tidewater 30 days before."
+        );
+        assert_eq!(
             after(Collects::Stored("Visa ending 4242"), 0).words(),
             "From Jan 1, 2027 Tidewater charges your Visa ending 4242 $139.97 a month, until you leave. The card you pay with now is not kept. You can leave on any day."
         );
@@ -110,7 +136,8 @@ mod tests {
         assert_eq!(
             yearly.words(),
             "From Jan 1, 2027 Tidewater sends you an invoice for $1,200.00 a year, until you leave. The bank account you pay with now is not kept. \
-             To leave, tell Tidewater 1 day before. You stay until Jan 1, 2027 at least."
+             To leave, tell Tidewater 1 day before. You stay until Jan 1, 2027 at least. A payment from a bank account takes some days, and your membership begins when it has arrived. \
+             If that is after Dec 24, 2026, it begins on the day the payment arrives and is billed from then."
         );
     }
 

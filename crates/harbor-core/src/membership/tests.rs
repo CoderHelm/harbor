@@ -648,3 +648,21 @@ fn whatever_was_billed_before_the_rest_adds_up_to_the_whole() {
         }
     }
 }
+
+#[test]
+fn what_begins_later_is_owed_from_then_and_keeps_the_end_that_was_agreed_to() {
+    let mut l = life("2030-01-10", 10_000);
+    l.commitment_ends_on = Some(d("2031-01-09"));
+    let same = serde_json::to_value(&l).unwrap();
+    for earlier in ["2030-01-01", "2030-01-10"] {
+        assert_eq!(serde_json::to_value(l.clone().beginning(d(earlier))).unwrap(), same, "it never begins earlier");
+    }
+    let later = l.beginning(d("2030-01-17"));
+    assert_eq!(
+        (later.starts_on, later.terms[0].from, later.prices[0].from, later.people[0].from),
+        (d("2030-01-17"), d("2030-01-17"), d("2030-01-17"), d("2030-01-17"))
+    );
+    assert_eq!(later.commitment_ends_on, Some(d("2031-01-09")));
+    assert_eq!(total(&later, "2030-01-01", "2030-01-31"), total(&life("2030-01-17", 10_000), "2030-01-01", "2030-01-31"));
+    assert_eq!(total(&later, "2030-02-01", "2030-02-28"), 10_000);
+}

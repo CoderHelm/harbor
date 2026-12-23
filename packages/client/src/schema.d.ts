@@ -3201,6 +3201,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/memberships/{id}/agreement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read what a member agreed to when they bought a membership online. */
+        get: operations["readMembershipAgreement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/memberships/{id}/changes": {
         parameters: {
             query?: never;
@@ -8399,7 +8416,10 @@ export interface components {
             /** Format: date */
             agreed_on: string;
             browser?: string | null;
-            /** @description The address the request came from, as Harbor saw it. Never one the caller wrote. */
+            /**
+             * @description The address the request came from, as Harbor saw it. Never one the caller wrote. For what was agreed to when a membership
+             *     was bought online, this and the browser are only there for whoever may read the log.
+             */
             came_from?: string | null;
             /**
              * @description `link` when the payer agreed on the page of a link, `desk` when they were there and staff
@@ -9320,6 +9340,11 @@ export interface components {
              * @description What the club has given back of it.
              */
             given_back_minor: number;
+            /**
+             * @description The card that was kept with it and that the club charges next. Null when none was kept, and once another one is charged.
+             * @example Visa ending 4242
+             */
+            kept?: string | null;
             /** @description It arrived after the time to pay was over. */
             late: boolean;
             /**
@@ -9552,6 +9577,19 @@ export interface components {
         Membership: components["schemas"]["MembershipTerms"] & {
             freezes: components["schemas"]["Freeze"][];
             people: components["schemas"]["Covered"][];
+        };
+        /** @description What somebody agreed to when they bought a membership online. Everything is null for one that was not bought that way. */
+        MembershipAgreement: {
+            /** Format: date-time */
+            agreed_at?: string | null;
+            browser?: string | null;
+            /** @description The address the request came from, as Harbor saw it. This and the browser are only there for whoever may read the log. */
+            came_from?: string | null;
+            /** @description Whether they agreed that the card they paid with is kept and charged. */
+            keeps_card: boolean;
+            /** @description Exactly what they read before they went on to pay. */
+            words?: string | null;
+            words_version?: string | null;
         };
         MembershipEntry: {
             /** Format: date-time */
@@ -9903,13 +9941,21 @@ export interface components {
             next_payment?: components["schemas"]["NextPayment"] | null;
             /** Format: int32 */
             notice_days?: number | null;
-            /** @description Only for one that is `waiting`: `to_pay`, `on_its_way`, or `closing` while its page to pay is being closed. */
+            /**
+             * @description Only for one that is `waiting`: `to_pay`, `on_its_way`, or `closing` while its page to pay is being closed. `refused` for one
+             *     that `ended` before it began, because the bank refused a payment that was on its way.
+             */
             payment?: string | null;
             /** @description Whether this member pays for it, and so may change it. */
             pays: boolean;
             /** @example Family */
             plan: string;
             price?: components["schemas"]["Money"] | null;
+            /**
+             * @description Why the bank refused it, in words for the member.
+             * @example There was not enough money in the account.
+             */
+            refused?: string | null;
             /** Format: date */
             starts_on: string;
             /**
@@ -11992,6 +12038,8 @@ export interface components {
             currency: string;
             /** Format: int64 */
             due_minor: number;
+            /** @description Whether they agreed that the club keeps the card they pay with and charges it from then on. */
+            keeps_card: boolean;
             lines: components["schemas"]["PurchaseLine"][];
             /** Format: int32 */
             notice_days: number;
@@ -13931,7 +13979,7 @@ export interface components {
             since: string;
             /**
              * Format: date
-             * @description The first day they chose. It holds also when the payment arrives a little later.
+             * @description The first day they chose. When the payment is on its way for longer, the membership begins when it arrives.
              */
             starts_on: string;
         };
@@ -14136,7 +14184,14 @@ export interface components {
             /** @description The club that asks for the money. Null for a link that does not work. */
             club?: string | null;
             paid?: components["schemas"]["LinkPaid"] | null;
+            /** @description How far a purchase is that waits: `to_pay`, `on_its_way`, or `closing` while its page to pay is being closed. */
+            payment?: string | null;
             purchase?: components["schemas"]["Purchase"] | null;
+            /**
+             * @description Why nothing began, when the bank refused a payment that was on its way.
+             * @example There was not enough money in the account.
+             */
+            refused?: string | null;
             /**
              * @description The page of the club's own site. Null for a link that staff sent, and for one that does not work.
              * @example https://www.example.com/account
@@ -25477,6 +25532,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HeldMembership"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMembershipAgreement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipAgreement"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */

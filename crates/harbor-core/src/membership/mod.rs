@@ -194,6 +194,17 @@ pub(crate) fn overlap(a: (Day, Option<Day>), b: (Day, Option<Day>)) -> bool {
 }
 
 impl Life {
+    /// The same terms from a later first day on. The last day of the commitment stays the one that was agreed to.
+    #[must_use]
+    pub fn beginning(mut self, day: Day) -> Self {
+        let from = [&mut self.starts_on].into_iter().chain(self.terms.iter_mut().map(|t| &mut t.from)).chain(self.prices.iter_mut().map(|p| &mut p.from));
+        let from = from.chain(self.people.iter_mut().map(|c| &mut c.from)).chain(self.addons.iter_mut().map(|a| &mut a.from));
+        for first in from.chain(self.shares.iter_mut().map(|s| &mut s.from)) {
+            *first = day.max(*first);
+        }
+        self
+    }
+
     pub fn state_on(&self, day: Day) -> State {
         if self.void_from.is_some_and(|v| day >= v) {
             State::Ended

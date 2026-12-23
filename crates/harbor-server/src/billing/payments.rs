@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use super::failures::COLLECTS_UNTIL;
 use super::invoices::{self, Payer, hold, limit, put, reason, settle};
+use super::keeping::{self, Way};
 use super::ledger::{self, PAYER, Post, post};
 use super::provider::{self, About, Answer as Said, Ask, Charge, Notice, Outcome, PageNow, Refund as RefundAsk, RefundOutcome, What};
 use super::settings::{self, Club};
@@ -720,6 +721,7 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
             // The page lets the payer try again, so only the page itself says when it is over.
             Said::Charge(Outcome::Paid { .. }) => {}
             Said::Charge(Outcome::Declined { code, .. }) => return pay_links::refused(tx, &pay, code).await,
+            Said::Charge(Outcome::Pending { .. }) => return pay_links::on_its_way(tx, &pay).await,
             _ => return Ok(()),
         }
     }
@@ -806,7 +808,7 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
                 Some(format!("The provider took this as {provider_ref}, and somebody had found it there as {found}. See whether both were paid."))
             } else if pay.state == "missed" || pay.state == "declined" {
                 Some("The provider took this after it had said it would not.".into())
-            } else if pay.cause == "link" && ledger::owes(tx, payer.id).await? < *amount_minor {
+            } else if pay.cause == "link" && first.bill.is_none() && ledger::owes(tx, payer.id).await? < *amount_minor {
                 Some("They paid with a link, and less was owed by then. The rest is their credit. See whether it has to be given back.".into())
             } else if pay.cause == "link" && paid_beside(tx, &pay).await? {
                 Some("They paid with a link, and something else was taken from them while it was open. See whether the same was paid twice.".into())
@@ -1372,6 +1374,10 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
             }
             return Ok(outcome);
         }
+        About::Kept { payment_ref, token, payer, label, expires_on } => {
+            let way = Way { token, payer: payer.as_deref(), kind: "card", label, expires_on: *expires_on };
+            return keeping::kept(tx, &same, payment_ref, &way).await;
+        }
         About::Gone { token, payer } => return gone(tx, account, token, payer.as_deref()).await,
         About::Renewed { token, label, last_four, expires_on } => return renewed(tx, &same, token, label.as_deref(), last_four.as_deref(), *expires_on).await,
         About::NewDetails { payment_ref, payer, code } => return new_details(tx, &same, payment_ref.as_deref(), payer.as_deref(), code).await,
@@ -1385,7 +1391,7 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
 async fn waiting(tx: &mut PgConnection, account: Uuid, provider_ref: &str, payment: Uuid) -> Result<()> {
     let same = same_place(tx, account).await?;
     let rows: Vec<(Uuid, String, Value)> = sqlx::query_as(
-        "SELECT provider_account_id, notice_id, about FROM billing.provider_notice WHERE provider_account_id = ANY($1) AND outcome = 'waiting' AND coalesce(about -> 'dispute' ->> 'payment_ref', about -> 'warned' ->> 'payment_ref') IN ($2, $3::text) ORDER BY received_at",
+        "SELECT provider_account_id, notice_id, about FROM billing.provider_notice WHERE provider_account_id = ANY($1) AND outcome = 'waiting' AND coalesce(about -> 'dispute' ->> 'payment_ref', about -> 'warned' ->> 'payment_ref', about -> 'kept' ->> 'payment_ref') IN ($2, $3::text) ORDER BY received_at",
     )
     .bind(&same)
     .bind(provider_ref)
@@ -1828,44 +1834,14 @@ async fn stored(
         return Ok("not_needed");
     }
     let account = hold(tx, account).await?;
-    let theirs: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.payment_method WHERE provider = $1 AND token_ref = $2 AND account_id <> $3")
-        .bind(&provider)
-        .bind(token)
-        .bind(account.id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    if theirs.is_some() {
-        return Ok("not_ours");
-    }
-    sqlx::query("UPDATE billing.payment_method SET is_default = false, said_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND (is_default OR said_default)")
-        .bind(account.id)
-        .execute(&mut *tx)
-        .await?;
-    let id: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO billing.payment_method AS m (id, account_id, provider, token_ref, payer_ref, kind, label, expires_on, is_default, last_four, proof, proved_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, substring($7 from '([0-9]{4})$'), 'matched', now())
-         ON CONFLICT (provider, token_ref) DO UPDATE SET is_default = true, ended_at = NULL, ended_on = NULL, finished = NULL, finished_cause = NULL, new_details = NULL, expires_on = excluded.expires_on, proof = 'matched', proved_at = now(), version = m.version + 1 WHERE m.account_id = $2 RETURNING id",
-    )
-    .bind(Uuid::now_v7())
-    .bind(account.id)
-    .bind(provider)
-    .bind(token)
-    .bind(payer)
-    .bind(if kind == "bank" { "bank" } else { "card" })
-    .bind(label)
-    .bind(expires_on)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(id) = id else { return Ok("not_ours") };
+    let way = Way { token, payer, kind, label, expires_on };
+    let Some(id) = keeping::save(tx, &account, &provider, &way, true).await? else { return Ok("not_ours") };
     sqlx::query("UPDATE billing.method_setup SET state = 'done', method_id = $2, updated_at = now() WHERE id = $1")
         .bind(setup)
         .bind(id)
         .execute(&mut *tx)
         .await?;
     sqlx::query("UPDATE billing.agreement SET method_id = $2 WHERE setup_id = $1").bind(setup).bind(id).execute(&mut *tx).await?;
-    let actor = harbor();
-    audit(tx, &actor, "payment_method.added", ("account", account.id), account.person_id, None, Some(json!({ "label": label, "with_id": id }))).await?;
-    event(tx, &actor, "payment_method.added", ("account", account.id), 1, json!({ "payment_method_id": id })).await?;
     Ok("taken")
 }
 

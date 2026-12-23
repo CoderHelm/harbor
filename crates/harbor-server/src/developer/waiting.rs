@@ -7,6 +7,7 @@
 use axum::http::HeaderMap;
 use chrono::{DateTime, NaiveDate, SubsecRound, TimeDelta, Timelike, Utc};
 use harbor_core::membership::Life;
+use harbor_core::paying::{Cause, cause};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::types::Json;
@@ -73,6 +74,36 @@ pub(super) struct Agreed {
     /// What comes after the first bill, as it was written on the page to pay. [`agree`] adds when and from where they went on.
     #[serde(default)]
     pub words: Option<Wording>,
+    /// Whether those words say that the club keeps the card and charges it. Never true for a purchase made under older words.
+    #[serde(default)]
+    pub keeps: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given: Option<Given>,
+}
+
+/// When the payer went on to pay after reading the words, and from where.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Given {
+    pub version: String,
+    pub at: DateTime<Utc>,
+    pub came_from: Option<String>,
+    pub browser: Option<String>,
+}
+
+/// What a payer agreed to on the page to pay.
+pub(crate) struct AgreedOnline {
+    pub membership_id: Uuid,
+    pub words: Wording,
+    pub given: Given,
+    pub keeps: bool,
+}
+
+impl Agreed {
+    /// The words with the moment somebody agreed to them. None when nobody did, or when they agreed to others.
+    fn by_the_payer(self, membership_id: Uuid) -> Option<AgreedOnline> {
+        let (words, given) = self.words.zip(self.given)?;
+        (words.version == given.version).then_some(AgreedOnline { membership_id, words, given, keeps: self.keeps })
+    }
 }
 
 const ROW: &str = "SELECT w.id, w.account_id, w.club_id, w.plan_id, w.agreed #>> '{life,terms,0,plan}' AS plan, w.children, w.starts_on, w.price_minor, w.due_minor, w.currency::text AS currency, w.state,
@@ -100,7 +131,12 @@ pub(super) async fn same(tx: &mut PgConnection, payer: &Payer, ask: &JoinAsk) ->
         return Ok(None);
     }
     if open {
-        return Err(Error::because(409, "still_paying", format!("You have begun to pay for {}, and that page is not closed yet.", w.plan)));
+        let said = if stage(tx, payer).await?.payment == "on_its_way" {
+            format!("Your payment for {} is on its way. It begins when the payment has arrived, so you cannot choose something else now.", w.plan)
+        } else {
+            format!("You have begun to pay for {}, and that page is not closed yet.", w.plan)
+        };
+        return Err(Error::because(409, "still_paying", said));
     }
     end(tx, payer, &w, "Another membership was chosen before this one was paid.").await?;
     Ok(None)
@@ -265,20 +301,55 @@ pub(crate) async fn words(db: &mut PgConnection, link: Uuid) -> Result<Option<Wo
 pub(crate) async fn agree(tx: &mut PgConnection, link: Uuid, version: Option<&str>, from: &Address, headers: &HeaderMap) -> Result<()> {
     let Some(w) = of_link(tx, link).await?.filter(|w| w.state == "waiting") else { return Ok(()) };
     let Some(words) = &w.agreed.words else { return Ok(()) };
-    let given = json!({ "version": words.version, "at": Utc::now(), "came_from": from.known(), "browser": agreements::browser(headers) });
-    let sql = "SELECT agreed ? 'given' FROM members.waiting_membership WHERE id = $1";
-    if sqlx::query_scalar(sql).bind(w.id).fetch_one(&mut *tx).await? {
+    if w.agreed.given.is_some() {
         return Ok(());
     }
     if version != Some(words.version.as_str()) {
         return Err(Error::invalid("agreed", "Read what comes after the first payment, and agree to it."));
     }
+    let given = Given { version: words.version.clone(), at: Utc::now(), came_from: from.known().map(str::to_string), browser: agreements::browser(headers) };
     sqlx::query("UPDATE members.waiting_membership SET agreed = agreed || jsonb_build_object('given', $2::jsonb) WHERE id = $1")
         .bind(w.id)
-        .bind(given)
+        .bind(Json(given))
         .execute(tx)
         .await?;
     Ok(())
+}
+
+/// Whether the page to pay for a link stores the card too, because its words say so.
+pub(crate) async fn keeps(db: &mut PgConnection, link: Uuid) -> Result<bool> {
+    Ok(of_link(db, link).await?.is_some_and(|w| w.state == "waiting" && w.agreed.keeps && w.agreed.words.is_some()))
+}
+
+/// What allows the club to keep the card of a payment that has arrived: words that say so, read before the payer went on, for a
+/// membership that has begun and is not over. None when any of that is missing.
+pub(crate) async fn agreed_to_keep(tx: &mut PgConnection, payment: Uuid) -> Result<Option<AgreedOnline>> {
+    let Some(w) = of_payment(tx, payment).await?.filter(|w| w.state == "begun" && w.agreed.keeps) else { return Ok(None) };
+    let id = w.id;
+    let there: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM memberships.membership WHERE id = $1 AND state <> 'ended')").bind(id).fetch_one(tx).await?;
+    Ok(w.agreed.0.by_the_payer(id).filter(|_| there))
+}
+
+/// What the payer of a membership agreed to when it was bought online. None for one that was not, or that has not begun.
+pub(crate) async fn agreed_online(db: &mut PgConnection, membership: Uuid) -> Result<Option<AgreedOnline>> {
+    let agreed: Option<Json<Agreed>> =
+        sqlx::query_scalar("SELECT agreed FROM members.waiting_membership WHERE id = $1 AND state = 'begun'").bind(membership).fetch_optional(db).await?;
+    Ok(agreed.and_then(|a| a.0.by_the_payer(membership)))
+}
+
+/// The payment that a payer has a page open for, by how the provider knows them. Only one with which a card is stored.
+pub(crate) async fn pays_now(db: &mut PgConnection, same: &[Uuid], payer: Option<&str>) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT p.id FROM members.waiting_membership w JOIN billing.payment p ON p.id = w.payment_id
+         WHERE p.provider_account_id = ANY($1) AND w.agreed ->> 'keeps' = 'true' AND w.state = 'waiting'
+           AND (p.account_id::text = $2 OR EXISTS (SELECT 1 FROM billing.payment_method m WHERE m.account_id = p.account_id AND m.provider = p.provider AND m.payer_ref = $2))
+         ORDER BY p.id DESC LIMIT 1",
+    )
+    .bind(same)
+    .bind(payer)
+    .fetch_optional(db)
+    .await?)
 }
 
 /// The page to pay was asked for, so from now on only the provider's word ends the wait.
@@ -310,18 +381,19 @@ pub(crate) struct Arrived {
 /// whatever comes of that: when it cannot begin, it is the payer's credit and a person is told.
 pub(crate) async fn paid(tx: &mut PgConnection, payer: &Payer, payment: Uuid, amount_minor: i64) -> Result<Arrived> {
     let Some(w) = of_payment(tx, payment).await?.filter(|w| w.state != "begun") else { return Ok(Arrived::default()) };
+    let (way, today) = (way(tx, payment).await?, today(tx, Some(w.club_id)).await?);
     let why = if w.state == "ended" {
         "The page to pay was over by then, so it had been taken back.".to_string()
-    } else if too_late(tx, payment).await? {
+    } else if way.old && !way.on_it {
         "The money came more than a day after the page to pay was over.".to_string()
-    } else if w.missed(today(tx, Some(w.club_id)).await?) {
+    } else if w.missed(today) && !way.on_it {
         format!("It was to begin on {}, and the money came after that day.", w.starts_on.format("%b %-d, %Y"))
     } else if amount_minor < w.due_minor {
         "Less was taken than its first bill comes to.".to_string()
     } else {
         // Whatever this writes is undone when it cannot begin, and the payment is recorded all the same.
         let mut inner = tx.begin().await?;
-        match Box::pin(start(&mut inner, payer, &w)).await {
+        match Box::pin(start(&mut inner, payer, &w, way.first_day(&w, today))).await {
             Ok(bill) => {
                 inner.commit().await?;
                 stops::here().await;
@@ -350,19 +422,77 @@ pub(crate) async fn paid(tx: &mut PgConnection, payer: &Payer, payment: Uuid, am
     Ok(Arrived { bill: None, look: Some(look) })
 }
 
-/// A page can be paid on for an hour, and Harbor waits a day for an answer after that. What was agreed holds for that long.
-async fn too_late(db: &mut PgConnection, payment: Uuid) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT created_at < now() - interval '25 hours' FROM billing.payment WHERE id = $1").bind(payment).fetch_one(db).await?)
+/// How a payment came here.
+#[derive(FromRow)]
+struct Way {
+    /// The provider had said that the payer was done, so it was only waited for. A debit takes the bank days.
+    on_it: bool,
+    /// A page can be paid on for an hour, and Harbor waits a day for an answer after that. What was agreed holds for that long
+    /// when nothing is heard.
+    old: bool,
+    bank: bool,
 }
 
-async fn start(tx: &mut PgConnection, payer: &Payer, w: &Waiting) -> Result<Option<Uuid>> {
+async fn way(db: &mut PgConnection, payment: Uuid) -> Result<Way> {
+    Ok(sqlx::query_as(
+        "SELECT p.state = 'pending' OR coalesce(l.page_state IN ('paying', 'done'), false) AS on_it, p.created_at < now() - interval '25 hours' AS old, p.how = 'bank' AS bank
+         FROM billing.payment p LEFT JOIN billing.method_link l ON l.payment_id = p.id WHERE p.id = $1",
+    )
+    .bind(payment)
+    .fetch_one(db)
+    .await?)
+}
+
+impl Way {
+    /// The day a membership begins: the one they chose, or today when that went by while the money was on its way. A card that
+    /// was paid with just before midnight still begins on the day it was bought.
+    fn first_day(&self, w: &Waiting, today: NaiveDate) -> NaiveDate {
+        let as_shown = !self.bank && !self.old && w.starts_on == w.bought_on;
+        if self.on_it && !as_shown { w.starts_on.max(today) } else { w.starts_on }
+    }
+}
+
+/// The bank said no. That is only news for whoever had gone and waited for the payment to arrive.
+pub(crate) async fn refused(tx: &mut PgConnection, payment: Uuid, code: &str) -> Result<()> {
+    if way(tx, payment).await?.on_it {
+        sqlx::query("UPDATE members.waiting_membership SET refused = $2 WHERE payment_id = $1 AND state <> 'begun'")
+            .bind(payment)
+            .bind(code)
+            .execute(tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Why a payment that was on its way did not arrive, in words for the payer. None while it may still, and for a purchase that
+/// ended otherwise.
+pub(super) async fn why_refused(db: &mut PgConnection, id: Uuid) -> Result<Option<&'static str>> {
+    let found: Option<(String, String)> = sqlx::query_as(
+        "SELECT p.how, w.refused FROM members.waiting_membership w JOIN billing.payment p ON p.id = w.payment_id
+         WHERE w.id = $1 AND w.state = 'ended' AND w.refused IS NOT NULL AND p.state <> 'paid'",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    Ok(found.map(|(how, code)| match cause(&how, &code) {
+        Cause::NoMoney => "There was not enough money in the account.",
+        Cause::WrongDetails => "The bank could not find the account.",
+        Cause::Closed => "This account cannot be used for payments.",
+        Cause::Expired => "The card has expired.",
+        Cause::NoPermission => "The bank was told that this payment was not agreed to.",
+        Cause::BankAway => "The bank could not be reached.",
+        _ => "The bank did not say why.",
+    }))
+}
+
+async fn start(tx: &mut PgConnection, payer: &Payer, w: &Waiting, starts_on: NaiveDate) -> Result<Option<Uuid>> {
     sqlx::query("SELECT platform.steady()").execute(&mut *tx).await?;
     if !payments::may_charge(tx, payer.id).await? {
         return Err(Error::conflict("Another system charges this payer by now."));
     }
     let person = payer.person_id.ok_or_else(|| Error::not_found("person"))?;
     let club = settings::club(tx, w.club_id).await?;
-    let mut life = w.agreed.life.clone();
+    let mut life = w.agreed.life.clone().beginning(starts_on);
     for term in &mut life.terms {
         term.account_id = w.account_id;
     }
@@ -378,7 +508,7 @@ async fn start(tx: &mut PgConnection, payer: &Payer, w: &Waiting) -> Result<Opti
         holder_id: person,
         covers: people.iter().copied().filter(|p| *p != person).collect(),
         payer_id: person,
-        starts_on: Some(w.starts_on),
+        starts_on: Some(starts_on),
         price: None,
         agreement_id: None,
         reason: "Joined online".into(),
@@ -386,13 +516,17 @@ async fn start(tx: &mut PgConnection, payer: &Payer, w: &Waiting) -> Result<Opti
     if blocked(tx, w.club_id, &people).await? {
         return Err(Error::conflict("Somebody it covers is blocked from buying by now."));
     }
-    no_other(tx, w.plan_id, &people, w.starts_on).await?;
+    no_other(tx, w.plan_id, &people, starts_on).await?;
     give_back(tx, payer, w).await?;
-    let sold = Box::pin(write(tx, &w.made_by, w.id, &club, payer, life, &new, Some(&w.agreed.first))).await?;
-    sqlx::query("UPDATE members.waiting_membership SET state = 'begun', settled_at = now() WHERE id = $1").bind(w.id).execute(&mut *tx).await?;
+    let sold = Box::pin(write(tx, &w.made_by, w.id, &club, payer, life, &new, Some(&w.agreed.first), starts_on != w.starts_on)).await?;
+    sqlx::query("UPDATE members.waiting_membership SET state = 'begun', starts_on = $2, settled_at = now() WHERE id = $1")
+        .bind(w.id)
+        .bind(starts_on)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("UPDATE billing.payment SET invoice_id = $2 WHERE id = $1").bind(w.payment_id).bind(sold.bill).execute(&mut *tx).await?;
     let month = month_of(club.today).0;
-    if w.starts_on < month {
+    if starts_on < month {
         // The run for this month may be over already, and then somebody has to bill the month. Its check names the membership.
         sqlx::query(
             "UPDATE billing.run SET left_over = coalesce(left_over, 0) + 1, version = version + 1, updated_at = now()
@@ -420,7 +554,9 @@ pub(crate) async fn gone(tx: &mut PgConnection, payment: Uuid) -> Result<()> {
         return Ok(());
     }
     let payer = hold(tx, w.account_id).await?;
-    end(tx, &payer, &w, "The page to pay was over, and nothing was paid.").await?;
+    let refused: bool = sqlx::query_scalar("SELECT refused IS NOT NULL FROM members.waiting_membership WHERE id = $1").bind(w.id).fetch_one(&mut *tx).await?;
+    let why = if refused { "The bank refused the payment. Nothing was taken." } else { "The page to pay was over, and nothing was paid." };
+    end(tx, &payer, &w, why).await?;
     stops::here().await;
     Ok(())
 }
@@ -500,7 +636,7 @@ pub(super) async fn stage_of(db: &mut PgConnection, id: Uuid) -> Result<Stage> {
 /// Somebody wants to choose something else. What no page was opened for ends at once. A page that is open is closed the way staff
 /// close one, and the purchase ends when the provider has said for certain that nobody paid.
 pub(super) async fn give_up(app: &App, person: Uuid, by: &Value, id: Uuid) -> Result<(&'static str, Option<DateTime<Utc>>)> {
-    let paying = || Error::because(409, "on_its_way", "Your payment is on its way, so this cannot be given up now. Look again in a few minutes.");
+    let paying = || Error::because(409, "on_its_way", "Your payment is on its way, so this cannot be given up now. From a bank account it can take some days.");
     let mut tx = app.pool.begin().await?;
     not_long(&mut tx).await?;
     let (payer, w) = held(&mut tx, person, id).await?;
@@ -616,7 +752,7 @@ pub struct WaitingMembership {
     pub billing_cadence: String,
     pub club_id: Uuid,
     pub club: String,
-    /// The first day they chose. It holds also when the payment arrives a little later.
+    /// The first day they chose. When the payment is on its way for longer, the membership begins when it arrives.
     pub starts_on: NaiveDate,
     /// Who it will cover, by first name.
     pub covers: Vec<String>,
@@ -644,6 +780,21 @@ pub(crate) async fn of_person(db: &mut PgConnection, person: Uuid, clubs: Option
     )
     .bind(person)
     .bind(clubs)
+    .fetch_all(db)
+    .await?)
+}
+
+/// The last thing somebody wanted to buy, when the bank refused its payment within a month. It is shown until they buy again.
+pub(super) async fn refused_lately(db: &mut PgConnection, person: Uuid) -> Result<Vec<WaitingMembership>> {
+    Ok(sqlx::query_as(
+        "SELECT w.id, w.agreed #>> '{life,terms,0,plan}' AS plan, w.agreed #>> '{life,terms,0,cadence}' AS billing_cadence, w.club_id, c.name AS club, w.starts_on, w.price_minor, w.due_minor, w.currency::text AS currency, payer.id AS payer_id,
+           payer.first_name || ' ' || payer.last_name AS payer_name, true AS opened, w.created_at AS since, ARRAY[payer.first_name] AS covers
+         FROM members.waiting_membership w JOIN platform.club c ON c.id = w.club_id JOIN billing.payment p ON p.id = w.payment_id
+           JOIN billing.account a ON a.id = w.account_id JOIN people.person payer ON payer.id = a.person_id
+         WHERE a.person_id = $1 AND w.state = 'ended' AND w.refused IS NOT NULL AND p.state <> 'paid' AND w.settled_at > now() - interval '30 days'
+           AND NOT EXISTS (SELECT 1 FROM members.waiting_membership n WHERE n.account_id = w.account_id AND n.created_at > w.created_at) ORDER BY w.created_at DESC",
+    )
+    .bind(person)
     .fetch_all(db)
     .await?)
 }

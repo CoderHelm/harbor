@@ -35,7 +35,7 @@ Every element also takes `className`.
 
 ## Plans
 
-`<Plans />` lists the plans with prices. Join opens the terms and what is due now, and then goes to the payment provider's own page. Card details are never typed in your site or in Harbor. The membership begins when the payment has arrived. Until then `<Account />` shows it as waiting for the first payment, and joining again leads back to the same page. Somebody who wants another plan meanwhile can go on with the first one or choose something else. An open page is then closed first, which takes a little over half an hour. The element says at what time they can choose again, and lets them then without a reload. Without a payment it is taken back, and nothing is owed.
+`<Plans />` lists the plans with prices. Join opens the terms and what is due now, and then goes to the payment provider's own page. Card details are never typed in your site or in Harbor. The membership begins when the payment has arrived, which takes some days from a bank account. Until then `<Account />` shows it as waiting for the first payment, and joining again leads back to the same page. Somebody who wants another plan meanwhile can go on with the first one or choose something else. An open page is then closed first, which takes a little over half an hour. The element says at what time they can choose again, and lets them then without a reload. Without a payment it is taken back, and nothing is owed. When the bank refuses a payment that was on its way, `<Account />` says so and why.
 
 | Option | |
 |---|---|

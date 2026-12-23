@@ -46,7 +46,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     test.beforeEach(({ page }) => page.emulateMedia({ colorScheme, reducedMotion: "reduce" }));
 
     test("what is agreed is shown, a card is refused, and another one pays", async ({ page }) => {
-      const { id, url } = await joins(page);
+      const { id, url, person } = await joins(page);
       await page.goto(url);
       await heading(page, /^Pay \$\d+\.\d\d$/);
       await expect(page.getByRole("banner")).toHaveText("Tidewater Harbour");
@@ -60,7 +60,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       const cents = (t: string) => Math.round(Number(t.replace(/^.*\$/, "").replaceAll(",", "")) * 100);
       expect(rows.slice(0, -1).reduce((sum, r) => sum + cents(r), 0), "the rows come to the total").toBe(cents(due));
       const words = page.locator(".agree");
-      await expect(words).toHaveText(/^From [A-Z][a-z]{2} 1, \d{4} you pay \$[\d.]+ a month, until you leave\. The card you pay with now is not kept, .* To leave, tell Tidewater Harbour \d+ days before\./);
+      await expect(words).toHaveText(/^From [A-Z][a-z]{2} 1, \d{4} Tidewater Harbour charges the card you pay with now \$[\d.]+ a month, until you leave\. .* To leave, tell Tidewater Harbour \d+ days before\./);
       expect(sql(`SELECT agreed #>> '{words,text}' FROM members.waiting_membership WHERE id = '${id}'`), "what is read is what is kept").toBe(await words.textContent());
       await expect(page.getByText("Your membership begins when the payment has arrived. Until then you owe nothing.")).toBeVisible();
       await expect(page.getByText("Paid by")).toHaveCount(0);
@@ -80,9 +80,32 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.getByRole("link", { name: "Back to the link" }).click();
       await heading(page, "Thank you, this is paid");
       await expect(page.getByText(`You paid ${due} for One Club at Tidewater Harbour on `)).toContainText("with Visa ending 4242. Your membership has begun.");
+      await expect(page.getByText(/^Tidewater Harbour charges your Visa ending 4242 \$[\d.]+ a month, next on [A-Z][a-z]{2} 1, \d{4}\.$/)).toBeVisible();
       await expect(page.getByRole("button")).toHaveCount(0);
       await sound(page, `page to pay paid ${colorScheme}`);
+      // Staff read the same words on the membership.
+      const read = sql(`SELECT agreed #>> '{words,text}' FROM members.waiting_membership WHERE id = '${id}'`);
+      await page.goto(`/members/${person}`);
+      await expect(page.getByText(read)).toBeVisible();
+      await expect(page.getByText(/Version \d{4}-\d\d-\d\d$/)).toBeVisible();
+      await sound(page, `member who joined online ${colorScheme}`);
       expect(sql(`SELECT m.state || ' ' || count(p.id) FROM memberships.membership m JOIN billing.payment p ON p.account_id = m.account_id AND p.state = 'paid' WHERE m.id = '${id}' GROUP BY m.state`)).toBe("active 1");
+    });
+
+    test("a payment without its card says where to add one", async ({ page }) => {
+      const { id, url } = await joins(page);
+      await page.goto(url);
+      await page.getByRole("button", { name: /^Pay \$/ }).click();
+      await answers(page, "Pay");
+      await expect(page.getByRole("link", { name: "Back to the link" })).toBeVisible();
+      const cards = `billing.payment_method WHERE account_id = (SELECT account_id FROM members.waiting_membership WHERE id = '${id}')`;
+      await expect.poll(() => sql(`SELECT count(*) FROM ${cards}`)).toBe("1");
+      // As if no card had been stored with it.
+      sql(`UPDATE ${cards.replace(" WHERE", " SET is_default = false, ended_at = now() WHERE")}`);
+      await page.getByRole("link", { name: "Back to the link" }).click();
+      await heading(page, "Thank you, this is paid");
+      await expect(page.getByText(/^The next \$[\d.]+ is due on [A-Z][a-z]{2} 1, \d{4}\. If the club's site asks you for a card, add one there before then\.$/)).toBeVisible();
+      await sound(page, `page to pay paid without a card ${colorScheme}`);
     });
 
     test("a start next month says for which days the payment is, and who pays for somebody else", async ({ page }) => {
@@ -114,6 +137,37 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByText("The club has been told. It gives the money back or starts the membership.")).toBeVisible();
       expect(sql(`SELECT (SELECT count(*) FROM memberships.membership WHERE id = w.id) || ' ' || (p.look LIKE '%has not begun%') FROM members.waiting_membership w JOIN billing.payment p ON p.id = w.payment_id WHERE w.id = '${id}'`)).toBe("0 true");
       await sound(page, `page to pay paid too late ${colorScheme}`);
+    });
+
+    test("a bank payment says that it takes days, that it is on its way and why it was refused", async ({ page }) => {
+      const accounts = "billing.provider_account WHERE club_id = (SELECT id FROM platform.club WHERE name = 'Tidewater Harbour') AND state = 'on'";
+      const kinds = sql(`SELECT string_agg(id || '=' || kinds::text, ';') FROM ${accounts}`).split(";").map((k) => k.split("=") as [string, string]);
+      sql(`UPDATE billing.provider_account SET kinds = '{bank}' WHERE id = (SELECT id FROM ${accounts} LIMIT 1)`);
+      try {
+        const { id, url } = await joins(page);
+        await page.goto(url);
+        await heading(page, /^Pay \$/);
+        await expect(page.getByText("begins when the payment has arrived. A payment from a bank account takes some days. Until it has arrived you owe nothing.")).toBeVisible();
+        await expect(page.locator(".agree")).toContainText("it begins on the day the payment arrives and is billed from then.");
+        await sound(page, `page to pay by bank ${colorScheme}`);
+        await page.getByRole("button", { name: /^Pay \$/ }).click();
+        await expect(page).toHaveURL(/\/billing\/pretend-pay\//);
+        // As if the provider had said that the payer is done.
+        const payment = `(SELECT payment_id FROM members.waiting_membership WHERE id = '${id}')`;
+        sql(`UPDATE billing.payment SET state = 'pending' WHERE id = ${payment}; UPDATE billing.method_link SET page_state = 'paying' WHERE payment_id = ${payment}`);
+        await page.goto(url);
+        await heading(page, "Your payment is on its way");
+        await expect(page.getByText("Please do not pay again.")).toBeVisible();
+        await expect(page.getByRole("button")).toHaveCount(0);
+        await sound(page, `page to pay by bank on its way ${colorScheme}`);
+        sql(`UPDATE members.waiting_membership SET state = 'ended', refused = 'R01', settled_at = now(), why_ended = 'The bank refused the payment. Nothing was taken.' WHERE id = '${id}'; UPDATE billing.payment SET state = 'missed' WHERE id = ${payment}`);
+        await page.goto(url);
+        await heading(page, "Your payment was refused");
+        await expect(page.getByText("There was not enough money in the account. One Club has not begun, and you owe nothing for it.")).toBeVisible();
+        await sound(page, `page to pay by bank refused ${colorScheme}`);
+      } finally {
+        for (const [id, k] of kinds) sql(`UPDATE billing.provider_account SET kinds = '${k}' WHERE id = '${id}'`);
+      }
     });
 
     test("what no longer agrees is said, and nothing can be paid", async ({ page }) => {

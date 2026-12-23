@@ -256,6 +256,16 @@ test("signing out clears the page", async () => {
   expect(screen.getAllByRole("button", { name: "Sign in" })).toHaveLength(2);
 });
 
+test("a payment the bank refused after days is said once, with the reason", async () => {
+  const w = world({ signedIn: true });
+  w.state.refused = "There was not enough money in the account.";
+  render(<w.Wrap><Account /></w.Wrap>);
+  expect((await screen.findByText(/^Your payment for One Club was refused\./)).textContent).toBe(
+    "Your payment for One Club was refused. There was not enough money in the account. It has not begun, and you owe nothing for it. You can choose again.",
+  );
+  expect(screen.queryByText("One Club")).toBeNull();
+});
+
 test("words, classes and parts can be your own", async () => {
   const w = world();
   render(

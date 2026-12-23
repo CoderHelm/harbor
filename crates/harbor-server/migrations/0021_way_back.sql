@@ -20,6 +20,8 @@ CREATE TABLE members.waiting_membership (
   -- the only payment asked for it. Null until somebody opens the page to pay
   payment_id    uuid UNIQUE REFERENCES billing.payment (id),
   why_ended     text,
+  -- what the bank said when it refused a payment that was on its way
+  refused       text,
   made_by       jsonb NOT NULL,
   created_at    timestamptz NOT NULL DEFAULT now(),
   -- until when the page to pay can be opened
@@ -49,3 +51,10 @@ CREATE INDEX way_back_waiting ON members.way_back (waiting_id) WHERE waiting_id 
 ALTER TABLE billing.method_link ADD COLUMN refused_at timestamptz;
 -- the card or account, as the payer knows it: Visa ending 4242. Null when the provider did not say
 ALTER TABLE billing.payment ADD COLUMN paid_with text;
+
+-- A card can be kept with the first payment of a membership. What was agreed to for that is proof in the same way, and names the
+-- payment in place of a page for storing.
+ALTER TABLE billing.agreement
+  ALTER COLUMN setup_id DROP NOT NULL,
+  ADD COLUMN payment_id uuid UNIQUE REFERENCES billing.payment (id),
+  ADD CONSTRAINT agreed_for_one_thing CHECK ((setup_id IS NULL) <> (payment_id IS NULL));

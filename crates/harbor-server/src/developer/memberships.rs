@@ -50,8 +50,12 @@ pub struct MyMembership {
     /// Only for the member who pays.
     pub commitment_ends_on: Option<NaiveDate>,
     pub notice_days: Option<i32>,
-    /// Only for one that is `waiting`: `to_pay`, `on_its_way`, or `closing` while its page to pay is being closed.
+    /// Only for one that is `waiting`: `to_pay`, `on_its_way`, or `closing` while its page to pay is being closed. `refused` for one
+    /// that `ended` before it began, because the bank refused a payment that was on its way.
     pub payment: Option<String>,
+    /// Why the bank refused it, in words for the member.
+    #[schema(example = "There was not enough money in the account.")]
+    pub refused: Option<String>,
     /// While that page is being closed: when something else can be chosen. Null until the provider has said that it is closed.
     pub choose_at: Option<DateTime<Utc>>,
     /// What the next bill takes for it, by how it stands today. Only for the member who pays. Null when nothing more is billed.
@@ -141,7 +145,31 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
             commitment_ends_on: None,
             notice_days: None,
             payment: Some(stage.payment.into()),
+            refused: None,
             choose_at: stage.choose_at,
+            next_payment: None,
+        });
+    }
+    for w in waiting::refused_lately(&mut db, me.id).await? {
+        let refused = waiting::why_refused(&mut db, w.id).await?.map(Into::into);
+        all.push(MyMembership {
+            id: w.id,
+            plan: w.plan,
+            club_id: w.club_id,
+            club: w.club,
+            state: "ended".into(),
+            starts_on: w.starts_on,
+            ends_on: None,
+            freeze: None,
+            covers: w.covers,
+            pays: true,
+            price: Some(Money { amount_minor: w.price_minor, currency: w.currency }),
+            billing_cadence: w.billing_cadence,
+            commitment_ends_on: None,
+            notice_days: None,
+            payment: Some("refused".into()),
+            refused,
+            choose_at: None,
             next_payment: None,
         });
     }
@@ -193,6 +221,7 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
             commitment_ends_on: r.commitment_ends_on.filter(|_| r.pays),
             notice_days: r.notice_days.filter(|_| r.pays),
             payment: None,
+            refused: None,
             choose_at: None,
             next_payment,
         });

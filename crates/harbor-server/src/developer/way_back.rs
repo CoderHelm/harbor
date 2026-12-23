@@ -29,6 +29,11 @@ pub struct WayBack {
     pub buys: Option<String>,
     /// Whether that membership has begun. A payment that comes too late begins nothing, and the club looks at it.
     pub begun: bool,
+    /// How far a purchase is that waits: `to_pay`, `on_its_way`, or `closing` while its page to pay is being closed.
+    pub payment: Option<String>,
+    /// Why nothing began, when the bank refused a payment that was on its way.
+    #[schema(example = "There was not enough money in the account.")]
+    pub refused: Option<String>,
     /// While the page to pay for it is being closed: when they can choose again on the site. Null until the provider has said that it is closed.
     pub choose_at: Option<DateTime<Utc>>,
     /// What they agreed to. Null for a link to pay what is owed.
@@ -49,6 +54,8 @@ pub struct Purchase {
     pub due_minor: i64,
     pub currency: String,
     pub starts_on: NaiveDate,
+    /// Whether they agreed that the club keeps the card they pay with and charges it from then on.
+    pub keeps_card: bool,
     /// What a whole period costs after that, with tax.
     pub then_minor: i64,
     /// The first day of the next bill. Null for what is paid once.
@@ -109,6 +116,9 @@ pub struct LinkPaid {
     /// The card or account. Null when the provider did not say.
     #[schema(example = "Visa ending 4242")]
     pub with: Option<String>,
+    /// The card that was kept with it and that the club charges next. Null when none was kept, and once another one is charged.
+    #[schema(example = "Visa ending 4242")]
+    pub kept: Option<String>,
     /// It arrived after the time to pay was over.
     pub late: bool,
     /// What the club has given back of it.
@@ -141,8 +151,12 @@ pub async fn read(State(app): State<App>, Json(body): Json<LinkSecret>) -> Resul
     let Some(link) = link else { return Ok(Json(WayBack::default())) };
     let bought = waiting::of_link(&mut db, link.id).await?;
     let waits = bought.as_ref().filter(|w| w.state == "waiting");
-    let choose_at = match waits {
-        Some(w) => waiting::stage_of(&mut db, w.id).await?.choose_at,
+    let stage = match waits {
+        Some(w) => Some(waiting::stage_of(&mut db, w.id).await?),
+        None => None,
+    };
+    let refused = match &bought {
+        Some(w) => waiting::why_refused(&mut db, w.id).await?,
         None => None,
     };
     let payment = bought.as_ref().map_or(link.payment_id, |w| w.payment_id);
@@ -158,7 +172,9 @@ pub async fn read(State(app): State<App>, Json(body): Json<LinkSecret>) -> Resul
         url: link.url,
         buys: bought.as_ref().map(|w| w.plan.clone()),
         begun: bought.as_ref().is_some_and(|w| w.state == "begun"),
-        choose_at,
+        payment: stage.as_ref().map(|s| s.payment.into()),
+        refused: refused.map(Into::into),
+        choose_at: stage.and_then(|s| s.choose_at),
         purchase: match &bought {
             Some(w) => Some(purchase(&mut db, w).await?),
             None => None,
@@ -187,6 +203,7 @@ async fn purchase(db: &mut PgConnection, w: &Waiting) -> Result<Purchase> {
         due_minor: w.due_minor,
         currency: w.currency.clone(),
         starts_on: w.starts_on,
+        keeps_card: w.agreed.keeps,
         then_minor: quote.then.amount_minor,
         then_on: first.next_on,
         billing_cadence: quote.billing_cadence,
@@ -200,8 +217,9 @@ async fn purchase(db: &mut PgConnection, w: &Waiting) -> Result<Purchase> {
 async fn paid(db: &mut PgConnection, payment: Uuid) -> Result<Option<LinkPaid>> {
     Ok(sqlx::query_as(
         "SELECT p.taken_minor AS amount_minor, p.currency::text AS currency, (p.settled_at AT TIME ZONE c.time_zone)::date AS \"on\", p.paid_with AS \"with\",
-           p.settled_at > p.created_at + interval '25 hours' OR coalesce(w.state = 'ended' AND (w.settled_at < p.settled_at
-             OR w.starts_on < (p.settled_at AT TIME ZONE c.time_zone)::date AND w.starts_on > (w.created_at AT TIME ZONE c.time_zone)::date), false) AS late,
+           (SELECT m.label FROM billing.payment_method m JOIN billing.agreement g ON g.method_id = m.id AND g.payment_id = p.id WHERE m.is_default AND m.finished IS NULL) AS kept,
+           w.state IS DISTINCT FROM 'begun' AND (p.settled_at > p.created_at + interval '25 hours' OR coalesce(w.state = 'ended' AND (w.settled_at < p.settled_at
+             OR w.starts_on < (p.settled_at AT TIME ZONE c.time_zone)::date AND w.starts_on > (w.created_at AT TIME ZONE c.time_zone)::date), false)) AS late,
            (SELECT coalesce(sum(r.amount_minor), 0) FROM billing.refund r WHERE r.payment_id = p.id AND r.state = 'done')::bigint AS given_back_minor
          FROM billing.payment p JOIN platform.club c ON c.id = p.club_id LEFT JOIN members.waiting_membership w ON w.payment_id = p.id
          WHERE p.id = $1 AND p.state = 'paid'",

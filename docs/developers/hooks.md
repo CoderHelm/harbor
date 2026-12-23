@@ -36,7 +36,7 @@ Those about a member wait until somebody has signed in and agreed to it.
 |---|---|
 | `useBook()`, `useCancelBooking()` | `run({ class_id, person_id, or_wait })`, `run(bookingId)` |
 | `useJoin()` | `run({ plan_id, club_id, children, return_url })`, then send the member to `pay_url` |
-| `useGoOnPaying(id)`, `useGiveUpPaying(id)` | For a membership that is `waiting`: `run({ return_url })` gives its page to pay, `run()` gives it up and answers with `choose_at`, the time something else can be chosen. `useMemberships()` asks again by itself then |
+| `useGoOnPaying(id)`, `useGiveUpPaying(id)` | For a membership that is `waiting`: `run({ return_url })` gives its page to pay, `run()` gives it up and answers with `choose_at`, the time something else can be chosen. `useMemberships()` asks again by itself then. One whose bank payment was refused is `ended`, with `payment` as `refused` and the reason in `refused` |
 | `usePreviewChange(id)`, `useChangeMembership(id)` | `run({ kind: "freeze", from, until })` or `run({ kind: "cancel", last_day })` |
 | `useChangeMember()` | `run(version, { phone })` |
 | `usePaymentPage()`, `useSignLink()` | A page to send the member to |

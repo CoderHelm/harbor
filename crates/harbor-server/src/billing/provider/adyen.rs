@@ -107,6 +107,25 @@ fn charge_body(account: &str, c: &Charge) -> Value {
     })
 }
 
+fn link_body(account: &str, p: &PayPage) -> Value {
+    let mut body = json!({
+        "merchantAccount": account,
+        "amount": { "value": p.amount_minor, "currency": p.currency },
+        "reference": p.reference,
+        "countryCode": p.country,
+        "reusable": false,
+        "returnUrl": p.return_url,
+        "expiresAt": p.ends_at().to_rfc3339_opts(SecondsFormat::Secs, true),
+        "allowedPaymentMethods": [allowed(&p.kind, &p.currency)],
+    });
+    if let Some(keep) = &p.keep {
+        body["shopperReference"] = json!(keep.payer.clone().unwrap_or_else(|| keep.account.to_string()));
+        body["recurringProcessingModel"] = json!("Subscription");
+        body["storePaymentMethodMode"] = json!("enabled");
+    }
+    body
+}
+
 fn declined(v: &Value, provider_ref: Option<String>) -> Outcome {
     let said = text(v, "/refusalReason").unwrap_or_else(|| "The bank said no.".into());
     Outcome::Declined { provider_ref, code: codes(v), text: said }
@@ -202,6 +221,26 @@ fn signed(over: &[u8], signature: &str, key: &str) -> bool {
 
 fn extra(item: &Value, name: &str) -> Option<String> {
     item.get("additionalData")?.get(name)?.as_str().filter(|t| !t.is_empty()).map(Into::into)
+}
+
+/// The card that was stored with a payment, when the notice of the payment says so itself.
+fn stored_with(item: &Value) -> Option<Notice> {
+    let yes = item.get("success").is_some_and(|v| v == "true" || v == &json!(true));
+    let paid = item.pointer("/amount/value").and_then(Value::as_i64).is_some_and(|minor| minor > 0);
+    let new = matches!(extra(item, "tokenization.store.operationType").as_deref(), Some("created" | "updated" | "alreadyExisting"));
+    let seen = seen(item);
+    if text(item, "/eventCode").as_deref() != Some("AUTHORISATION") || !yes || !paid || !new || seen.kind.as_deref() == Some("bank") {
+        return None;
+    }
+    let (payment_ref, token) = (text(item, "/pspReference")?, extra(item, "tokenization.storedPaymentMethodId")?);
+    let label = seen.paid_with.unwrap_or_else(|| word(&text(item, "/paymentMethod").unwrap_or_default()));
+    let expires_on = extra(item, "expiryDate").as_deref().and_then(expiry);
+    Some(Notice {
+        id: format!("kept:{payment_ref}:{token}"),
+        kind: "kept".into(),
+        about: About::Kept { payment_ref, token, payer: seen.payer, label, expires_on },
+        seen: Seen::default(),
+    })
 }
 
 fn seen(item: &Value) -> Seen {
@@ -588,6 +627,21 @@ impl Adyen {
         let id = format!("{kind}:{}:{}", text(v, "/eventId").unwrap_or_default(), text(v, "/data/storedPaymentMethodId").unwrap_or_default());
         let about = match (kind.as_str(), text(v, "/data/storedPaymentMethodId")) {
             ("recurring.token.disabled", Some(token)) => About::Gone { token, payer: text(v, "/data/shopperReference") },
+            // It is named after the payment the card was stored with, and does not say which card it is.
+            ("recurring.token.created" | "recurring.token.alreadyExisting", Some(token)) => match (text(v, "/eventId"), text(v, "/data/shopperReference")) {
+                (Some(payment_ref), Some(payer)) => match self.held(&self.place.merchant_account, &payer).await {
+                    Ok(list) => match list.into_iter().find(|l| l.token == token) {
+                        Some(l) if l.kind != "card" => About::Other,
+                        Some(l) => About::Kept { payment_ref, token, payer: Some(payer), label: l.label, expires_on: l.expires_on },
+                        None => {
+                            let label = word(&text(v, "/data/type").unwrap_or_else(|| "card".into()));
+                            About::Kept { payment_ref, token, payer: Some(payer), label, expires_on: None }
+                        }
+                    },
+                    Err(answer) => return answer,
+                },
+                _ => About::Other,
+            },
             // It says that something changed and not what, so that is asked for.
             ("recurring.token.updated", Some(token)) => match text(v, "/data/shopperReference") {
                 Some(payer) => match self.held(&self.place.merchant_account, &payer).await {
@@ -676,17 +730,7 @@ impl Provider for Adyen {
     }
 
     async fn pay_page(&self, p: &PayPage) -> Answer {
-        let body = json!({
-            "merchantAccount": self.place.merchant_account,
-            "amount": { "value": p.amount_minor, "currency": p.currency },
-            "reference": p.reference,
-            "countryCode": p.country,
-            "reusable": false,
-            "returnUrl": p.return_url,
-            "expiresAt": p.ends_at().to_rfc3339_opts(SecondsFormat::Secs, true),
-            "allowedPaymentMethods": [allowed(&p.kind, &p.currency)],
-        });
-        self.page("paymentLinks", &body, p.reference).await
+        self.page("paymentLinks", &link_body(&self.place.merchant_account, p), p.reference).await
     }
 
     async fn pay_page_state(&self, p: &PayPage) -> Answer {
@@ -727,8 +771,9 @@ impl Provider for Adyen {
         let Some(items) = v.get("notificationItems").and_then(Value::as_array) else { return self.token_notice(headers, body, &v).await };
         let mut out = Vec::with_capacity(items.len());
         for item in items {
-            match self.item(item.get("NotificationRequestItem").unwrap_or(&Value::Null)).await {
-                Ok(notice) => out.push(notice),
+            let item = item.get("NotificationRequestItem").unwrap_or(&Value::Null);
+            match self.item(item).await {
+                Ok(notice) => out.extend(std::iter::once(notice).chain(stored_with(item))),
                 Err(answer) => return answer,
             }
         }
@@ -881,6 +926,31 @@ mod tests {
         );
         let v = json!({ "id": "T2", "type": "ach", "supportedRecurringProcessingModels": ["CardOnFile"] });
         assert_eq!(stored_method(&v).map(|m| (m.kind, m.recurring)), Some(("bank".into(), false)));
+    }
+
+    #[test]
+    fn a_card_stored_with_a_payment_is_told_beside_it() {
+        let notice = |event: &str, success: &str, minor: i64, operation: &str| {
+            json!({ "eventCode": event, "success": success, "pspReference": "PSP1", "paymentMethod": "visa", "amount": { "value": minor, "currency": "USD" },
+                "additionalData": { "tokenization.store.operationType": operation, "tokenization.storedPaymentMethodId": "TOK1", "tokenization.shopperReference": "SHOP1", "cardSummary": "4242", "expiryDate": "01/2030" } })
+        };
+        let kept = stored_with(&notice("AUTHORISATION", "true", 12_900, "created")).unwrap();
+        let expected = About::Kept {
+            payment_ref: "PSP1".into(),
+            token: "TOK1".into(),
+            payer: Some("SHOP1".into()),
+            label: "Visa ending 4242".into(),
+            expires_on: NaiveDate::from_ymd_opt(2030, 1, 31),
+        };
+        assert_eq!((kept.about, kept.id.as_str()), (expected, "kept:PSP1:TOK1"));
+        for other in [
+            notice("AUTHORISATION", "false", 12_900, "created"),
+            notice("AUTHORISATION", "true", 0, "created"),
+            notice("REFUND", "true", 1, "created"),
+            notice("AUTHORISATION", "true", 1, ""),
+        ] {
+            assert_eq!(stored_with(&other), None, "{other}");
+        }
     }
 
     #[test]

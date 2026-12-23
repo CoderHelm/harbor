@@ -12,6 +12,7 @@ pub mod elsewhere;
 pub mod failures;
 pub mod fees;
 pub mod invoices;
+pub mod keeping;
 pub mod ledger;
 pub mod matching;
 pub mod overview;

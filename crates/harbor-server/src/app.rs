@@ -437,6 +437,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::failures::unplaced))
         .routes(routes!(billing::failures::return_rates))
         .routes(routes!(billing::agreements::read))
+        .routes(routes!(billing::agreements::of_membership))
         .routes(routes!(moving_payments::nobody::list))
         .routes(routes!(billing::failures::decide))
         .routes(routes!(billing::debts::find))

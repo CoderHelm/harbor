@@ -18,7 +18,7 @@ use super::invoices::{self, Line, New, Payer, hold, limit, put, reason};
 use super::ledger::{self, PAYER, Post, post};
 use super::payments::{self, ByHand, by_hand, question, send};
 use super::provider::{About, Ask, Notice, StorePage, What};
-use super::{agreements, settings};
+use super::{agreements, keeping, settings};
 use crate::address::Address;
 use crate::app::App;
 use crate::auth::Caller;
@@ -499,13 +499,7 @@ pub(super) async fn provider_for(db: &mut PgConnection, club: Uuid, kind: &str) 
 pub(crate) async fn begin_store(tx: &mut PgConnection, payer: &Payer, kind: &str, back: impl FnOnce(Uuid) -> String) -> Result<(Uuid, Ask)> {
     let club = settings::club(tx, payer.club_id).await?;
     let provider = provider_for(tx, club.id, kind).await?;
-    let known: Option<String> = sqlx::query_scalar(
-        "SELECT payer_ref FROM billing.payment_method WHERE account_id = $1 AND provider = $2 AND payer_ref IS NOT NULL ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(payer.id)
-    .bind(&provider.provider)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let known = keeping::known_as(tx, payer.id, &provider.provider).await?;
     let setup = Uuid::now_v7();
     sqlx::query("INSERT INTO billing.method_setup (id, account_id, provider_account_id) VALUES ($1, $2, $3)")
         .bind(setup)

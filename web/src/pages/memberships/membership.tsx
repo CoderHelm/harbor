@@ -1,7 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
 import { type ComponentType, type ReactNode, useState } from "react";
 import { Link } from "react-router";
+import api, { ask } from "../../api";
 import { useClub } from "../../club";
-import { date, local, many, money } from "../../format";
+import { date, local, many, moment, money } from "../../format";
 import { useMay, useSession } from "../../session";
 import { type Action, Facts, Failed, List, Loading, Menu, Problem, Section, TextButton } from "../../ui";
 import { AddExtra, AddPerson, ChangePayer, ChangePlan, ChangePrice, CompanyPays, CompanyStops, End, EndExtra, extras, FreeDays, Freeze, GiveTo, LastDay, MoveClub, RemovePerson, Unfreeze } from "./changes";
@@ -65,9 +67,21 @@ function Membership({ held: m, person }: { held: Held; person: string }) {
       </>
     )}>
       <Facts rows={rows(m, person, can("billing.read"))} />
+      <Agreed to={m.id} />
       {doing && <doing.it held={m} onClose={() => setDoing(undefined)} />}
     </Section>
   );
+}
+
+/** What the member read and agreed to when they bought it online. Nothing for one that was sold at the desk. */
+function Agreed({ to: id }: { to: string }) {
+  const { data: a, error, refetch } = useQuery({ queryKey: ["agreed", id], queryFn: () => ask(api.GET("/v1/memberships/{id}/agreement", { params: { path: { id } } })) });
+  if (error) return <Failed error={error} again={() => refetch()} />;
+  if (!a?.words) return null;
+  return <Facts rows={[
+    ["Agreed online", <>{a.words}<small>{a.agreed_at && moment(a.agreed_at)}. Version {a.words_version}</small></>],
+    ["Agreed from", (a.came_from || a.browser) && <>{a.came_from ?? "Address not known"}{a.browser && <small>{a.browser}</small>}</>],
+  ]} />;
 }
 
 function rows(m: Held, person: string, bills: boolean): [string, ReactNode][] {

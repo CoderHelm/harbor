@@ -175,6 +175,18 @@ pub struct PayPage {
     pub opened_at: DateTime<Utc>,
     /// How the provider knows the page, once it does.
     pub page_ref: Option<String>,
+    /// Set when the payer has agreed that the card they pay with is stored too. It is one question with the payment.
+    #[serde(default)]
+    pub keep: Option<KeepFor>,
+}
+
+/// Whose card is stored together with a payment.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct KeepFor {
+    /// How the provider knows this payer, once it does.
+    pub payer: Option<String>,
+    /// Harbor's own id for the payer, which says nothing about who they are.
+    pub account: Uuid,
 }
 
 impl PayPage {
@@ -337,6 +349,14 @@ pub enum About {
         /// The same for everybody who pays with this bank account.
         #[serde(default)]
         same_account: Option<String>,
+    },
+    /// A card that the provider stored while its owner paid with it.
+    Kept {
+        payment_ref: String,
+        token: String,
+        payer: Option<String>,
+        label: String,
+        expires_on: Option<NaiveDate>,
     },
     /// A stored way to pay that the provider no longer has.
     Gone {
