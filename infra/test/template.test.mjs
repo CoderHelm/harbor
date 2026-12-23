@@ -256,6 +256,8 @@ test("with a boundary from outside, nothing in the stack can change the stack", 
 
 test("the demo is off unless asked for, and leaves nothing of itself in a club's install", () => {
   assert.equal(t.Parameters.Demo.Default, "off");
+  // A database that sleeps lets the first person at the door wait.
+  assert.equal(t.Parameters.DatabaseMin.Default, "0.5");
   const only = Object.entries(t.Resources).filter(([, r]) => ["IsDemo", "MakesDatabases"].includes(r.Condition)).map(([id]) => id).toSorted();
   assert.deepEqual(t.Conditions.MakesDatabases, { "Fn::Or": [{ "Fn::Equals": [{ Ref: "Demo" }, "on"] }, { "Fn::Equals": [{ Ref: "Hosting" }, "many"] }] });
   assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFeed", "KeeperLog", "KeeperRole", "SayAddress"]);

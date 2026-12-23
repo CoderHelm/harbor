@@ -13,7 +13,7 @@
 | Formats | Times in ISO 8601 UTC, dates as `YYYY-MM-DD`, money as `amount_minor` and `currency` |
 | Compatibility | Within `/v1` fields are only added. Removing or changing one needs `/v2`, with the old version kept for at least twelve months |
 
-A read only GraphQL endpoint for screens that need many related records is planned. Changes will always go through the routes above, so there is one path to audit.
+Every change goes through these routes, so there is one path to audit.
 
 ## Permissions
 
@@ -111,8 +111,4 @@ A reader that keeps its own copy of members needs `person.merged`.
 | `instructor.qualification_expiring` | A qualification runs out soon. Written once |
 | `rental.asked`, `rental.answered` | Somebody asks for a room, and gets an answer |
 
-Harbor does not send messages yet. These events are what a message will start from.
-
-### Webhooks
-
-Planned. Each delivery is a `POST` of the event, signed with HMAC SHA-256 over the time and the body. An answer in the 200s within ten seconds counts as delivered. Anything else is tried again with growing gaps for about a day, and staff can send any delivery again.
+Harbor sends no messages itself. A rule on the event bus can start one from these events.

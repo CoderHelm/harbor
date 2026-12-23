@@ -1,3 +1,7 @@
+---
+also: cli terminal command line options environment variables installer
+---
+
 # Commands
 
 There are two programs. `harbor` is Harbor itself, on your machine or beside its database. The installer puts Harbor in your AWS account and needs nothing but Node.js and the AWS CLI.
@@ -8,7 +12,7 @@ Every command prints its own help with `--help`.
 
 | Command | What it does |
 | --- | --- |
-| `harbor serve` | Runs Harbor on this machine, and applies database changes first |
+| `harbor serve` | Runs Harbor on this machine, and applies database changes first. With `--demo` it runs [a public demo](demo.md) |
 | `harbor migrate` | Applies database changes and stops |
 | `harbor demo` | Loads Tidewater, an invented group of clubs |
 | `harbor serve --teams <address>` | The same for [many teams](spec/09-hosted-clubs.md), each at a name below that address |
@@ -19,7 +23,7 @@ Every command prints its own help with `--help`.
 | `harbor import ...` | Moves data in. See below |
 | `harbor export <folder>` | Writes everything out to a new folder |
 | `harbor openapi` | Prints the API description |
-| `harbor tidy` | Removes old uploads, answers and sessions. On AWS this runs every day by itself |
+| `harbor tidy` | Removes old uploads, answers and sessions. On AWS this runs every hour by itself |
 
 ### Settings
 
@@ -62,7 +66,7 @@ The folder holds Harbor's own files, or another system's files with the `mapping
 harbor api-key "Reports" people.read audit.read
 ```
 
-[API and events](spec/04-api-and-events.md) lists the permissions and what each allows.
+[Keys, permissions, repeats and pages](developers/keys-and-rules.md) lists the permissions and what each allows.
 
 This needs to reach the database, so on AWS make the key on screen instead, under **Settings, API keys**. There you can also give it clubs and a last day.
 
@@ -90,6 +94,7 @@ npx -y github:CoderHelm/harbor
 | `--region us-east-1` | The AWS region |
 | `--version v1.2.3` | A release other than the newest |
 | `--email you@example.com` | The first admin, who also gets the alarms |
+| `--restore <snapshot>` | Installs with the database kept from an earlier install |
 | `--by "Your name"` | Who closes, opens or helps a team. The team sees it |
 | `--from <copy>` | For `teams restore`: the id of a copy, `before` to take back the last restore, or the address of a server that AWS brought back |
 | `--yes` | Answers yes, for a script. Installing with it needs `--email` too |
