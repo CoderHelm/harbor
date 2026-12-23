@@ -135,6 +135,8 @@ impl World {
     pub async fn live(steps: &[Step]) -> Result<()> {
         let mut w = Self::open(vec![Member::card(), Member::with_a_spare_card(), Member::debit(), Member::card()]).await?;
         w.company_pays(3, PRICE - 2_900, "visa").await?;
+        // Many worlds are lived through to make one shorter, and a broken rule says by itself what was paid.
+        w.told_all.store(true, std::sync::atomic::Ordering::Relaxed);
         let mut m =
             Memory { reader: w.add_reader(DESK).await?, forgiven: HashSet::new(), by_invoice: HashSet::new(), removed: HashSet::new(), done: HashSet::new() };
         for (at, step) in steps.iter().enumerate() {

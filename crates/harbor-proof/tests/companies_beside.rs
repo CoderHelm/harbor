@@ -173,8 +173,15 @@ async fn a_child_comes_while_the_old_system_still_charges_the_parent() -> Result
     ensure!(still_charged_there(said, "Ada1 Moss")?, "a parent the old system still charges began to pay for a child who moved");
     w.unswitch(&turn).await?;
     w.split(0, 1, 2_900).await?;
-    let said = w.switch(Some(&[0])).await.map(drop);
-    ensure!(somebody_else_pays(said, "Ada1 Moss")?, "a child moved without the parent who pays a part");
+    // The parent comes along, or Harbor says that they have to.
+    match w.switch(Some(&[0])).await {
+        Ok(turn) => {
+            let theirs = w.comes_with(&turn).await?;
+            ensure!(theirs.iter().any(|p| p == "Ada1 Moss"), "a child moved without the parent who pays a part, and with {theirs:?}");
+            w.unswitch(&turn).await?;
+        }
+        said => ensure!(somebody_else_pays(said.map(drop), "Ada1 Moss")?, "nobody said why the child cannot move"),
+    }
     w.hand_over(Some(&[0, 1]), Stop::Really).await?;
     w.until("2031-04-02", true).await?;
     w.old_run().await?;

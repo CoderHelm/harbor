@@ -67,6 +67,10 @@ name = "letting_go"
 required-features = ["stories"]
 
 [[test]]
+name = "one_bill"
+required-features = ["stories"]
+
+[[test]]
 name = "worlds"
 required-features = ["stories"]
 

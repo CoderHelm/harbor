@@ -1,0 +1,249 @@
+//! Stories of a payer who has more than one bill. What they owe altogether says nothing about the one
+//! they pay now, so a second payment for it would take the money of the next.
+
+use anyhow::{Context, Result, ensure};
+use harbor_proof::bank::Next;
+use harbor_proof::page::{Habits, OnPage};
+use harbor_proof::world::{Member, Reply, World};
+use serde_json::json;
+
+const LOCKER: i64 = 5_000;
+const LESSON: i64 = 7_000;
+const OPEN: Habits = Habits { shows_begun: true, remembers_begun: true };
+
+/// A member whose month is paid. Everything here is about what they buy besides.
+async fn a_member() -> Result<World> {
+    let mut w = World::open(vec![Member::card()]).await?;
+    w.bill().await?;
+    w.deliver().await?;
+    ensure!(w.times_taken().await? == 1, "the month was not paid");
+    Ok(w)
+}
+
+fn key() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// How many of them were done.
+fn went(said: &[Reply]) -> Result<usize> {
+    let mut done = 0;
+    for one in said {
+        done += usize::from(one.went()?);
+    }
+    Ok(done)
+}
+
+/// The locker was paid once. Whatever somebody presses for it now, nothing more is taken, and the other bill can still be paid.
+async fn paid_and_never_again(mut w: World, locker: &str, lesson: Option<&str>) -> Result<()> {
+    w.holds().await?;
+    w.charge(0, LOCKER, Some(locker)).await?.went()?;
+    w.deliver().await?;
+    w.holds().await?;
+    ensure!(w.times_taken().await? == 2, "the locker was not paid once");
+    if let Some(lesson) = lesson {
+        w.minutes(11)?;
+        ensure!(w.charge(0, LESSON, Some(lesson)).await?.went()?, "the other bill cannot be paid");
+    }
+    w.deliver().await?;
+    w.days(2).await?;
+    w.proven().await
+}
+
+/// Red until a payment for a bill is held against that bill.
+#[tokio::test]
+async fn many_presses_at_once_pay_one_bill_once() -> Result<()> {
+    for beside in [false, true] {
+        let mut w = a_member().await?;
+        let locker = w.rents_a_locker(0, LOCKER).await?;
+        let lesson = if beside { Some(w.rents_a_locker(0, LESSON).await?) } else { None };
+        let mut pressed = Vec::new();
+        for _ in 0..if w.cloud().is_some() { 6 } else { 20 } {
+            pressed.push(w.charge(0, LOCKER, Some(&locker)));
+        }
+        let said = together(pressed).await?;
+        ensure!(went(&said)? > 0, "nobody could charge it");
+        w.deliver().await?;
+        paid_and_never_again(w, &locker, lesson.as_deref()).await.with_context(|| format!("with another bill open: {beside}"))?;
+    }
+    Ok(())
+}
+
+/// Does all of it at the same time.
+async fn together<T>(does: Vec<impl Future<Output = Result<T>>>) -> Result<Vec<T>> {
+    let mut left: Vec<_> = does.into_iter().map(Box::pin).collect();
+    let mut said = Vec::new();
+    std::future::poll_fn(|now| {
+        left.retain_mut(|one| match one.as_mut().poll(now) {
+            std::task::Poll::Pending => true,
+            std::task::Poll::Ready(answer) => {
+                said.push(answer);
+                false
+            }
+        });
+        if left.is_empty() { std::task::Poll::Ready(()) } else { std::task::Poll::Pending }
+    })
+    .await;
+    said.into_iter().collect()
+}
+
+/// The payer has a page open for the locker, and buys something else before they pay on it.
+/// Red until a payment for a bill is held against that bill.
+#[tokio::test]
+async fn a_page_and_the_desk_pay_one_bill_once() -> Result<()> {
+    for beside in [false, true] {
+        let mut w = a_member().await?;
+        let locker = w.rents_a_locker(0, LOCKER).await?;
+        let link = w.link_to_pay(0, "card", OPEN).await?;
+        let page = w.page_behind(&link).await?;
+        let lesson = if beside { Some(w.rents_a_locker(0, LESSON).await?) } else { None };
+        let (paid, desk) = tokio::join!(w.on_page(&page, OnPage::Pays), w.charge(0, LOCKER, Some(&locker)));
+        eprintln!("with another bill open: {beside}, paid on the page: {}, charged at the desk: {}", paid?, desk?.went()?);
+        w.deliver().await?;
+        w.half_hours(3).await?;
+        paid_and_never_again(w, &locker, lesson.as_deref()).await.with_context(|| format!("with another bill open: {beside}"))?;
+    }
+    Ok(())
+}
+
+/// Somebody still has the paid bill on their screen, and the next one is open. No way to pay may take it.
+/// Red until a payment for a bill is held against that bill.
+#[tokio::test]
+async fn a_paid_bill_takes_nothing_more_in_any_way() -> Result<()> {
+    let mut w = a_member().await?;
+    let locker = w.rents_a_locker(0, LOCKER).await?;
+    let lesson = w.rents_a_locker(0, LESSON).await?;
+    w.charge(0, LOCKER, Some(&locker)).await?.done()?;
+    w.deliver().await?;
+    w.minutes(11)?;
+    for how in ["cash", "check", "wire"] {
+        let said = w.press(0, LOCKER, &key(), json!({ "how": how, "reference": "1044", "invoice_id": locker })).await?;
+        ensure!(!said.went()?, "a paid bill was paid again by {how}, and the money went to another");
+    }
+    paid_and_never_again(w, &locker, Some(&lesson)).await
+}
+
+/// A charge was saved and its request got lost, so Harbor sends it again later. Until then the bill is
+/// paid in cash, and something else is owed. Red until a charge looks at its bill again before it leaves.
+#[tokio::test]
+async fn a_bill_paid_in_cash_before_its_charge_leaves_is_not_charged() -> Result<()> {
+    let mut w = a_member().await?;
+    let locker = w.rents_a_locker(0, LOCKER).await?;
+    let lesson = w.rents_a_locker(0, LESSON).await?;
+    w.next(0, vec![Next::LoseRequest]).await?;
+    let charge = w.charge(0, LOCKER, Some(&locker)).await?.done()?;
+    let charge = charge["id"].as_str().context("the charge has no number")?.to_string();
+    ensure!(w.times_taken().await? == 1, "the request was not lost, so this story shows nothing");
+    w.cash_all_the_same(0, LOCKER, &locker).await?;
+    w.minutes(11)?;
+    if let Err(why) = w.ask_again(&charge).await {
+        // Harbor may have ended it already, and says so.
+        ensure!(format!("{why:#}").contains("was answered 409"), "{why:#}");
+    }
+    w.deliver().await?;
+    w.holds().await?;
+    ensure!(w.times_taken().await? == 1, "the card was charged for a bill that was paid in cash");
+    w.cash_all_the_same(0, LESSON, &lesson).await?;
+    w.days(2).await?;
+    ensure!(w.times_taken().await? == 1, "the card was charged after everything was paid in cash");
+    w.proven().await
+}
+
+/// Two people see that something is owed and both charge a part of it, without naming a bill. The second
+/// did not mean it. What is owed altogether would allow both, so only the story can say that it was once.
+async fn a_part_is_charged_once(says_what_it_saw: bool, at_once: bool) -> Result<()> {
+    let mut w = a_member().await?;
+    w.rents_a_locker(0, LOCKER).await?;
+    let lesson = w.rents_a_locker(0, LESSON).await?;
+    let saw = if says_what_it_saw { json!({ "owed_minor": LOCKER + LESSON }) } else { json!({}) };
+    let (one, other) = (key(), key());
+    if at_once {
+        let (a, b) = tokio::join!(w.press(0, LOCKER, &one, saw.clone()), w.press(0, LOCKER, &other, saw));
+        ensure!(went(&[a?, b?])? == 1, "two pressed at once, and it was not taken once");
+    } else {
+        w.press(0, LOCKER, &one, saw.clone()).await?.done()?;
+        let said = w.press(0, LOCKER, &other, saw).await?;
+        let right = if says_what_it_saw { said.status == 409 } else { said.status == 422 && said.body["field"] == "again" };
+        ensure!(right, "the second was answered {}: {}", said.status, said.body);
+    }
+    w.deliver().await?;
+    ensure!(w.times_taken().await? == 2, "a part of the debt was not charged once");
+    w.minutes(11)?;
+    ensure!(w.charge(0, LESSON, Some(&lesson)).await?.went()?, "the rest cannot be charged");
+    w.deliver().await?;
+    w.days(2).await?;
+    w.proven().await
+}
+
+/// Red until Harbor compares what is owed with what was on the screen.
+#[tokio::test]
+async fn two_people_who_say_what_they_saw_charge_once() -> Result<()> {
+    for at_once in [false, true] {
+        a_part_is_charged_once(true, at_once).await.with_context(|| format!("at once: {at_once}"))?;
+    }
+    Ok(())
+}
+
+/// Red until Harbor asks before it takes the same amount again within ten minutes.
+#[tokio::test]
+async fn two_people_who_do_not_say_what_they_saw_charge_once() -> Result<()> {
+    for at_once in [false, true] {
+        a_part_is_charged_once(false, at_once).await.with_context(|| format!("at once: {at_once}"))?;
+    }
+    Ok(())
+}
+
+/// Somebody takes the same amount again on purpose, and the button is pressed twice. Enough is owed
+/// for both, so only the key says that it is one request.
+#[tokio::test]
+async fn on_purpose_and_under_one_key_is_once() -> Result<()> {
+    let mut w = a_member().await?;
+    for _ in 0..3 {
+        w.rents_a_locker(0, LOCKER).await?;
+    }
+    w.charge(0, LOCKER, None).await?.done()?;
+    let one = key();
+    let press = || w.press(0, LOCKER, &one, json!({ "again": true }));
+    let (a, b) = tokio::join!(press(), press());
+    let said = [a?, b?];
+    ensure!(went(&said)? > 0, "it was not taken on purpose either");
+    ensure!(press().await?.went()?, "the same request has no answer afterwards");
+    w.deliver().await?;
+    ensure!(w.times_taken().await? == 3, "one request was not taken once");
+    w.minutes(11)?;
+    ensure!(w.charge(0, LOCKER, None).await?.went()?, "the last one cannot be charged");
+    w.deliver().await?;
+    w.days(2).await?;
+    w.proven().await
+}
+
+/// The same under two keys, and only one of them is still owed. Saying `again` does not allow more than that.
+#[tokio::test]
+async fn on_purpose_under_two_keys_takes_no_more_than_is_owed() -> Result<()> {
+    let mut w = a_member().await?;
+    for _ in 0..2 {
+        w.rents_a_locker(0, LOCKER).await?;
+    }
+    w.charge(0, LOCKER, None).await?.done()?;
+    let (one, other) = (key(), key());
+    let again = json!({ "again": true });
+    let (a, b) = tokio::join!(w.press(0, LOCKER, &one, again.clone()), w.press(0, LOCKER, &other, again));
+    ensure!(went(&[a?, b?])? == 1, "two took it on purpose at once, and it was owed once");
+    w.deliver().await?;
+    ensure!(w.times_taken().await? == 3, "it was not taken once more");
+    w.days(2).await?;
+    w.proven().await
+}
+
+/// Two things of one price are no repeat, since each has a bill.
+#[tokio::test]
+async fn two_things_of_one_price_are_both_paid() -> Result<()> {
+    let mut w = a_member().await?;
+    let (one, other) = (w.rents_a_locker(0, LOCKER).await?, w.rents_a_locker(0, LOCKER).await?);
+    for bill in [&one, &other] {
+        ensure!(w.charge(0, LOCKER, Some(bill)).await?.went()?, "one of two things of the same price cannot be paid");
+    }
+    w.deliver().await?;
+    ensure!(w.times_taken().await? == 3, "they were not paid once each");
+    w.days(2).await?;
+    w.proven().await
+}

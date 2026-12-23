@@ -238,6 +238,12 @@ impl World {
         Ok(())
     }
 
+    /// The payers somebody has to take off the old system before they confirm.
+    pub async fn comes_with(&self, turn: &str) -> Result<Vec<String>> {
+        let off = self.get(&format!("/v1/moves/{}/turns/{turn}/payers", self.before()?.the_move)).await?;
+        Ok(list(&off).iter().map(|p| string(p, "/name")).collect())
+    }
+
     /// Takes back a switch that nobody confirmed. The old system never stopped.
     pub async fn unswitch(&self, turn: &str) -> Result<()> {
         let the_move = format!("/v1/moves/{}", self.before()?.the_move);
