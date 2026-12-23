@@ -162,13 +162,17 @@ impl Move {
     }
 
     /// Deals with what was changed while Harbor ran the club. What somebody owes stays with Harbor, and the other system is right about the rest.
-    async fn deals_with_changes(&self, turn: &str) {
+    async fn deals_with_changes(&self, turn: &str) -> Vec<String> {
+        let mut dealt = Vec::new();
         for c in self.sees(&format!("{}/turns/{turn}/changes", self.path)).await.as_array().unwrap().iter().filter(|c| c["state"] == "open") {
-            let state = if c["file"] == "debts" { "harbor" } else { "theirs" };
+            let state = if c["file"] == "debts" || c["file"] == "balances" { "harbor" } else { "theirs" };
             let path = format!("{}/changes/{}", self.path, c["id"].as_str().unwrap());
             let r = send(&self.lead, "PUT", &path, json!({ "state": state }), c["version"].as_i64()).await;
             assert_eq!(r.status, StatusCode::OK, "{c}: {}", r.body);
+            dealt.push(format!("{} {} {}", c["file"], c["kind"], c["after"]["amount"]).replace('"', ""));
         }
+        dealt.sort();
+        dealt
     }
 }
 
@@ -463,9 +467,14 @@ async fn a_club_that_went_back_brings_new_parts_and_keeps_what_was_billed(pool: 
     let done = run_folder(&app, &other, "files", true, &actor()).await.unwrap();
     assert!(agrees(&done), "{:?} {:?}", done.reconcile, problems(&pool, &done).await);
     assert_ne!(held(&pool).await, parts);
-    to_harbor.deals_with_changes(&turn).await;
+    assert_eq!(to_harbor.deals_with_changes(&turn).await, ["balances added 3225", "debts added 5675"], "what is still owed to Harbor");
     to_harbor.switched(&other).await;
-    run(&app).await;
+    let w = desk(&app).await;
+    let again = w.looked(false).await;
+    let asks: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM billing.run_item WHERE run_id = $1 AND total_minor <> 0").bind(again).fetch_one(&pool).await.unwrap();
+    assert_eq!(asks, 0, "this month was billed before it went back");
+    w.sound().await;
     assert_eq!((ledger(&pool).await, asked(&pool).await), (before, first), "what was billed before stays with whoever was billed");
 }
 
