@@ -446,6 +446,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::invoices::installments))
         .routes(routes!(billing::payments::find, billing::payments::take))
         .routes(routes!(billing::payments::read))
+        .routes(routes!(billing::reason::why))
         .routes(routes!(billing::payments::ask_again))
         .routes(routes!(billing::payments::looked))
         .routes(routes!(billing::payments::refund))

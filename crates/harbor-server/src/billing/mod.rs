@@ -20,6 +20,7 @@ pub mod owed;
 pub mod pay_links;
 pub mod payments;
 pub mod provider;
+pub mod reason;
 pub mod runs;
 pub mod settings;
 pub mod shares;

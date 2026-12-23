@@ -59,6 +59,7 @@ pub fn routes() -> Vec<Route> {
         ("findPayments", May("billing.read", Its), none()),
         ("takePayment", May("billing.write", Its), json!({ "account_id": NOBODY, "amount_minor": 1, "how": "cash" })),
         ("readPayment", May("billing.read", Its), none()),
+        ("explainPayment", May("billing.read", Its), none()),
         ("askAboutPayment", May("billing.write", Its), none()),
         ("refundPayment", May("billing.write", Its), x.clone()),
         ("markPaymentLookedAt", May("billing.write", Its), none()),
