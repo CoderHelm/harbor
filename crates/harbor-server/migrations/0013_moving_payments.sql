@@ -495,6 +495,17 @@ END $$;
 CREATE TRIGGER taken_on_for_this_turn AFTER INSERT ON platform.move_turn FOR EACH ROW
   WHEN (NEW.what = 'people' AND NOT NEW.rehearsal) EXECUTE FUNCTION billing.taken_on_for_this_turn();
 
+-- What was taken on was about one switch. Whoever goes back and moves again is looked at anew.
+CREATE FUNCTION billing.taken_on_for_one_switch() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE billing.switch_exception e SET settled_at = now(), settled_by = '{"kind": "harbor", "name": "Harbor"}', settled_why = 'They went back to the old system.' FROM platform.move m
+    WHERE m.id = NEW.move_id AND e.club_id = m.club_id AND e.settled_at IS NULL AND (NEW.what = 'club' OR e.turn_id = NEW.id
+      OR e.account_id IN (SELECT a.id FROM billing.account a JOIN platform.person_here h ON h.person_id = a.person_id AND h.club_id = a.club_id WHERE h.turn_id = NEW.id));
+  RETURN NULL;
+END $$;
+CREATE TRIGGER taken_on_for_one_switch AFTER UPDATE OF state ON platform.move_turn FOR EACH ROW
+  WHEN (NEW.state = 'back' AND OLD.state <> 'back' AND NEW.what <> 'classes' AND NOT NEW.rehearsal) EXECUTE FUNCTION billing.taken_on_for_one_switch();
+
 -- Why Harbor may not see whom the old system still charges, or null when the newest notice of
 -- every provider account that is used leaves nothing out.
 CREATE FUNCTION billing.old_charges_unseen(club uuid) RETURNS text LANGUAGE sql STABLE AS $$

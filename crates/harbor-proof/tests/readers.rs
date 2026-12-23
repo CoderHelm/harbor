@@ -2,8 +2,10 @@
 
 use anyhow::Result;
 use harbor_proof::bank::{Event, Next, State};
+use harbor_proof::person::Press;
 use harbor_proof::reader::AtReader;
 use harbor_proof::world::{Member, PRICE, World, shopper};
+use serde_json::json;
 
 const DESK: &str = "V400m-100000001";
 const DOOR: &str = "V400m-100000002";
@@ -85,17 +87,25 @@ async fn nothing_else_is_taken_while_a_member_stands_at_the_reader() -> Result<(
     w.proven().await
 }
 
-/// The request got lost before the reader. Once that is certain, the member pays as usual.
+/// The request got lost before the reader. That it does not know the payment is no proof, so somebody looks
+/// at the provider and lets go of it. Then the member pays as usual.
 #[tokio::test]
 async fn a_request_that_never_reached_the_reader_takes_nothing() -> Result<()> {
     let (mut w, reader) = somebody_owes().await?;
     w.at_reader(DESK, vec![AtReader::Unreached, pays()]).await?;
     let payment = id(&w.pay_at_reader(&reader, 0, PRICE).await?.done()?);
     w.ask_again(&payment).await?;
-    let now = w.get(&format!("/v1/payments/{payment}")).await?["state"].clone();
-    assert!(now == "sent" || now == "unknown", "it may still reach the reader, and Harbor calls it {now}");
+    let now = w.get(&format!("/v1/payments/{payment}")).await?;
+    let waits = (now["state"] == "sent" || now["state"] == "unknown") && now["look"].is_null();
+    assert!(waits, "it may still reach the reader, and Harbor gives it up: {now}");
     w.minutes(6)?;
     w.ask_again(&payment).await?;
+    let now = w.get(&format!("/v1/payments/{payment}")).await?;
+    assert!(now["state"] == "unknown" && now["look"].is_string(), "nobody is told that the reader does not know it: {now}");
+    assert!(!w.pay_at_reader(&reader, 0, PRICE).await?.went()?, "the reader was asked again before anybody looked");
+    let let_go = Press::new(format!("/v1/payments/{payment}/let-go"), json!({ "looked_there": true, "reason": "It is not in the provider's records" }));
+    let who = w.sign_in().await?;
+    w.press(&who, &let_go).await?.done()?;
     w.pay_at_reader(&reader, 0, PRICE).await?.done()?;
     w.days(8).await?;
     assert_eq!(taken(&w).await?, PRICE);
@@ -171,7 +181,6 @@ async fn a_reader_takes_nothing_while_a_debit_is_on_its_way() -> Result<()> {
 }
 
 /// Harbor heard that the member was at it. Then they paid, the reader was reset, and the notice is late.
-/// Red until "not found" from a reader is no longer taken for "not paid" once it had begun the payment.
 #[tokio::test]
 async fn a_reader_that_was_reset_after_it_began_does_not_say_that_nothing_was_paid() -> Result<()> {
     let (mut w, reader) = somebody_owes().await?;

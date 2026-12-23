@@ -107,7 +107,7 @@ Download the list, correct it in the old system, bring it in again, and look up 
 
 One payer may rightly have several charges in a month. Harbor therefore looks for doubles by membership and days, and not by counting a person's charges.
 
-**3. Look at what is left.** The page says what still stands in the way. Fix it, or take it on: somebody with the right to refund accepts each person by name, with a reason, and that is kept in the activity log. There is no button for all at once.
+**3. Look at what is left.** The page says what still stands in the way. Fix it, or take it on: somebody with the right to refund accepts each person by name, with a reason, and that is kept in the activity log. There is no button for all at once. It counts for one move. If the club or the group goes back to the old system and moves again later, everything is asked again.
 
 ## Watching the old system
 

@@ -2736,6 +2736,150 @@
         }
       }
     },
+    "/v1/billing/splits/preview": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "See what a new part, a change or an end would do to the next bills. Nothing is written.",
+        "operationId": "previewSplit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitWish"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipShares"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/splits/{id}": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Change what somebody pays, from a day on that is not billed yet. The days before keep what they had. Only a person can.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "changeSplit",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The version of the part you read",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingAccount"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/billing/splits/{id}/end": {
       "post": {
         "tags": [
@@ -7763,6 +7907,46 @@
         }
       }
     },
+    "/v1/memberships/{id}/shares": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Everybody who pays for a membership, what each pays on the next bills, and who changed it.",
+        "operationId": "readShares",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipShares"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/method-links/back": {
       "post": {
         "tags": [
@@ -10767,7 +10951,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Stop waiting for a page, after looking in the provider's own records. Until then nothing else is charged. It is possible once the payment is listed, which is after a day.",
+        "summary": "Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A stored way to pay is then not charged by itself until somebody allows it.",
         "operationId": "letGoOfPayment",
         "parameters": [
           {
@@ -15388,190 +15572,6 @@
           }
         }
       }
-    },
-    "/v1/billing/splits/preview": {
-      "post": {
-        "tags": [
-          "Billing"
-        ],
-        "summary": "See what a new part, a change or an end would do to the next bills. Nothing is written.",
-        "operationId": "previewSplit",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SplitWish"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MembershipShares"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/billing/splits/{id}": {
-      "post": {
-        "tags": [
-          "Billing"
-        ],
-        "summary": "Change what somebody pays, from a day on that is not billed yet. The days before keep what they had. Only a person can.",
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
-        "operationId": "changeSplit",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "If-Match",
-            "in": "header",
-            "description": "The version of the part you read",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SplitChange"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BillingAccount"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/memberships/{id}/shares": {
-      "get": {
-        "tags": [
-          "Billing"
-        ],
-        "summary": "Everybody who pays for a membership, what each pays on the next bills, and who changed it.",
-        "operationId": "readShares",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MembershipShares"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
     }
   },
   "components": {
@@ -16070,6 +16070,36 @@
           },
           "who_qualifies": {
             "type": "string"
+          }
+        }
+      },
+      "AgreementPart": {
+        "type": "object",
+        "required": [
+          "company",
+          "basis_points",
+          "starts_on"
+        ],
+        "properties": {
+          "basis_points": {
+            "type": "integer",
+            "format": "int32",
+            "description": "In hundredths of a percent, so 5000 is half.",
+            "minimum": 0
+          },
+          "company": {
+            "type": "string"
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
           }
         }
       },
@@ -16636,6 +16666,64 @@
             ],
             "format": "uuid",
             "description": "Nothing for a company."
+          }
+        }
+      },
+      "BillPayer": {
+        "type": "object",
+        "required": [
+          "account_id",
+          "lines",
+          "tax_minor",
+          "total_minor"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillPayerLine"
+            }
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tax_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "BillPayerLine": {
+        "type": "object",
+        "required": [
+          "description",
+          "net_minor"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "net_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Before tax."
           }
         }
       },
@@ -22751,6 +22839,13 @@
             "format": "int64",
             "description": "The days of the month nobody was billed for."
           },
+          "in_the_way": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OtherPayer"
+            },
+            "description": "Who else pays a part and keeps all of it from being billed. The payer of this row can do nothing about it."
+          },
           "membership_id": {
             "type": "string",
             "format": "uuid"
@@ -22780,13 +22875,6 @@
           "reason": {
             "type": "string",
             "description": "`not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,\n`not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. For billed days that cost something\nelse now and are not corrected: `credit_unclear` when a person may have given it back already, `payment_open` when the payment for\nthem is disputed, was taken back or has no answer, `other_club` when the membership has moved, or `cost_changed`. The amount is then\nwhat is still owed, or below zero what is to be given back.\nThe lists of their own have `endless_freeze`, `corrected_next`, `credit_left` and `old_days`."
-          },
-          "in_the_way": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/OtherPayer"
-            },
-            "description": "Who else pays a part and keeps all of it from being billed. The payer of this row can do nothing about it."
           }
         }
       },
@@ -22797,6 +22885,10 @@
           "reason"
         ],
         "properties": {
+          "given_back": {
+            "type": "boolean",
+            "description": "When the provider took something else than it was asked for, such as another currency: it was given back there."
+          },
           "looked_there": {
             "type": "boolean",
             "description": "Whoever lets go has looked in the provider's own records and found no payment."
@@ -23520,6 +23612,132 @@
               "null"
             ],
             "description": "Why it will not happen, for one that is set aside."
+          }
+        }
+      },
+      "MembershipShares": {
+        "type": "object",
+        "description": "Everybody who pays for one membership, and what each pays on the next bills.",
+        "required": [
+          "membership_id",
+          "club_id",
+          "club",
+          "plan",
+          "currency",
+          "account_id",
+          "price_minor",
+          "cadence",
+          "opens_on",
+          "agreements",
+          "parts",
+          "bills",
+          "changes"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The membership's own payer, who pays what the others leave."
+          },
+          "agreements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgreementPart"
+            },
+            "description": "What companies pay by an agreement. Those days cannot be shared in another way."
+          },
+          "billed_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day Harbor has billed. Nothing up to it can be shared differently any more."
+          },
+          "bills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NextBill"
+            },
+            "description": "The next bill, and each one after it that is shared differently or has another price."
+          },
+          "cadence": {
+            "type": "string",
+            "description": "`monthly`, `yearly` or `once`."
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShareChange"
+            },
+            "description": "Who changed what, the latest first. Empty in a preview."
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "member": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "opens_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day that nobody has billed yet."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharePart"
+            }
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payer_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Who holds it."
+          },
+          "plan": {
+            "type": "string"
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The price of a whole period on `opens_on`."
           }
         }
       },
@@ -26081,6 +26299,31 @@
           }
         }
       },
+      "NextBill": {
+        "type": "object",
+        "description": "One bill ahead, for this membership only.",
+        "required": [
+          "on",
+          "total_minor",
+          "payers"
+        ],
+        "properties": {
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "payers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillPayer"
+            }
+          },
+          "total_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "NobodyCharges": {
         "type": "object",
         "required": [
@@ -27037,6 +27280,39 @@
           },
           "starts_local": {
             "type": "string"
+          }
+        }
+      },
+      "OtherPayer": {
+        "type": "object",
+        "description": "Somebody who pays a part of a membership and keeps all of it from being billed.",
+        "required": [
+          "name",
+          "reason"
+        ],
+        "properties": {
+          "company_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "None for a person."
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "None for a company."
+          },
+          "reason": {
+            "type": "string",
+            "description": "`other_system` when the current system still charges them, or `paid_there` when it took a payment beside\nHarbor that nobody has explained yet."
           }
         }
       },
@@ -32693,6 +32969,145 @@
           }
         }
       },
+      "ShareChange": {
+        "type": "object",
+        "required": [
+          "at",
+          "what"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "share_ppm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "starts_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "what": {
+            "type": "string",
+            "description": "`added`, `changed`, `ended` or `removed`."
+          }
+        }
+      },
+      "SharePart": {
+        "type": "object",
+        "description": "A part that somebody pays.",
+        "required": [
+          "id",
+          "account_id",
+          "starts_on",
+          "version"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "company_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "share_ppm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "In millionths. 1000000 is whatever the others leave."
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "SharedBill": {
         "type": "object",
         "description": "What one of several payers pays of one membership.",
@@ -33197,6 +33612,47 @@
           }
         }
       },
+      "SplitChange": {
+        "type": "object",
+        "description": "What somebody pays from a day on. Every field is replaced.",
+        "required": [
+          "from"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of the new part. The days before it stay as they were."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "share_ppm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "SplitRow": {
         "type": "object",
         "description": "A part of a membership that one account pays for another, or has paid for it.",
@@ -33267,6 +33723,49 @@
           "starts_on": {
             "type": "string",
             "format": "date"
+          }
+        }
+      },
+      "SplitWish": {
+        "type": "object",
+        "description": "One thing to look at before it is done: a new part, or the change or end of the one named in `split_id`.",
+        "properties": {
+          "add": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NewSplit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SplitChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EndSplit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "split_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -35642,501 +36141,6 @@
           "version": {
             "type": "string",
             "description": "Sent back to say that the payer agreed to these words and no others."
-          }
-        }
-      },
-      "AgreementPart": {
-        "type": "object",
-        "required": [
-          "company",
-          "basis_points",
-          "starts_on"
-        ],
-        "properties": {
-          "basis_points": {
-            "type": "integer",
-            "format": "int32",
-            "description": "In hundredths of a percent, so 5000 is half.",
-            "minimum": 0
-          },
-          "company": {
-            "type": "string"
-          },
-          "ends_on": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date"
-          },
-          "starts_on": {
-            "type": "string",
-            "format": "date"
-          }
-        }
-      },
-      "BillPayer": {
-        "type": "object",
-        "required": [
-          "account_id",
-          "lines",
-          "tax_minor",
-          "total_minor"
-        ],
-        "properties": {
-          "account_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "lines": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BillPayerLine"
-            }
-          },
-          "payer": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "tax_minor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "total_minor": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
-      "BillPayerLine": {
-        "type": "object",
-        "required": [
-          "description",
-          "net_minor"
-        ],
-        "properties": {
-          "description": {
-            "type": "string"
-          },
-          "detail": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "net_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Before tax."
-          }
-        }
-      },
-      "MembershipShares": {
-        "type": "object",
-        "description": "Everybody who pays for one membership, and what each pays on the next bills.",
-        "required": [
-          "membership_id",
-          "club_id",
-          "club",
-          "plan",
-          "currency",
-          "account_id",
-          "price_minor",
-          "cadence",
-          "opens_on",
-          "agreements",
-          "parts",
-          "bills",
-          "changes"
-        ],
-        "properties": {
-          "account_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The membership's own payer, who pays what the others leave."
-          },
-          "agreements": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AgreementPart"
-            },
-            "description": "What companies pay by an agreement. Those days cannot be shared in another way."
-          },
-          "billed_until": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date",
-            "description": "The last day Harbor has billed. Nothing up to it can be shared differently any more."
-          },
-          "bills": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/NextBill"
-            },
-            "description": "The next bill, and each one after it that is shared differently or has another price."
-          },
-          "cadence": {
-            "type": "string",
-            "description": "`monthly`, `yearly` or `once`."
-          },
-          "changes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ShareChange"
-            },
-            "description": "Who changed what, the latest first. Empty in a preview."
-          },
-          "club": {
-            "type": "string"
-          },
-          "club_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "currency": {
-            "type": "string"
-          },
-          "ends_on": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date"
-          },
-          "member": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "membership_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "opens_on": {
-            "type": "string",
-            "format": "date",
-            "description": "The first day that nobody has billed yet."
-          },
-          "parts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SharePart"
-            }
-          },
-          "payer": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "payer_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "person_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Who holds it."
-          },
-          "plan": {
-            "type": "string"
-          },
-          "price_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The price of a whole period on `opens_on`."
-          }
-        }
-      },
-      "NextBill": {
-        "type": "object",
-        "description": "One bill ahead, for this membership only.",
-        "required": [
-          "on",
-          "total_minor",
-          "payers"
-        ],
-        "properties": {
-          "on": {
-            "type": "string",
-            "format": "date"
-          },
-          "payers": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BillPayer"
-            }
-          },
-          "total_minor": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
-      "ShareChange": {
-        "type": "object",
-        "required": [
-          "at",
-          "what"
-        ],
-        "properties": {
-          "amount_minor": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "by": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "ends_on": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date"
-          },
-          "note": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "payer": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "share_ppm": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32"
-          },
-          "starts_on": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date"
-          },
-          "what": {
-            "type": "string",
-            "description": "`added`, `changed`, `ended` or `removed`."
-          }
-        }
-      },
-      "SharePart": {
-        "type": "object",
-        "description": "A part that somebody pays.",
-        "required": [
-          "id",
-          "account_id",
-          "starts_on",
-          "version"
-        ],
-        "properties": {
-          "account_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "amount_minor": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "company_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "ends_on": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "note": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "payer": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "person_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "share_ppm": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "In millionths. 1000000 is whatever the others leave."
-          },
-          "starts_on": {
-            "type": "string",
-            "format": "date"
-          },
-          "version": {
-            "type": "integer",
-            "format": "int32"
-          }
-        }
-      },
-      "SplitChange": {
-        "type": "object",
-        "description": "What somebody pays from a day on. Every field is replaced.",
-        "required": [
-          "from"
-        ],
-        "properties": {
-          "amount_minor": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "ends_on": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date"
-          },
-          "from": {
-            "type": "string",
-            "format": "date",
-            "description": "The first day of the new part. The days before it stay as they were."
-          },
-          "note": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "share_ppm": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32"
-          }
-        }
-      },
-      "SplitWish": {
-        "type": "object",
-        "description": "One thing to look at before it is done: a new part, or the change or end of the one named in `split_id`.",
-        "properties": {
-          "add": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/NewSplit"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "change": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/SplitChange"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "end": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/EndSplit"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "split_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          }
-        }
-      },
-      "OtherPayer": {
-        "type": "object",
-        "description": "Somebody who pays a part of a membership and keeps all of it from being billed.",
-        "required": [
-          "name",
-          "reason"
-        ],
-        "properties": {
-          "company_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "None for a person."
-          },
-          "name": {
-            "type": "string"
-          },
-          "person_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "None for a company."
-          },
-          "reason": {
-            "type": "string",
-            "description": "`other_system` when the current system still charges them, or `paid_there` when it took a payment beside\nHarbor that nobody has explained yet."
           }
         }
       }

@@ -195,8 +195,8 @@ async fn a_card_rests_after_six_refusals_whoever_asked(pool: PgPool) {
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_is_charged_by_itself_from_the_moment_a_payment_is_questioned(pool: PgPool) {
-    for state in ["warned", "open", "back", "lost", "won"] {
-        let w = billing_help::club(app(pool.clone()), state, &["good"]).await;
+    for (n, state) in ["warned", "open", "back", "lost", "won"].into_iter().enumerate() {
+        let w = billing_help::club(app(pool.clone()), &format!("club{n}"), &["good"]).await;
         w.billed().await;
         let payment = w.last(0).await.0;
         let warned = About::Warned { payment_ref: format!("demo_{}", payment.simple()), kind: "inquiry".into(), code: Some("28".into()), answer_by: None };
@@ -329,9 +329,10 @@ async fn a_return_months_later_finds_its_payer_whatever_happened_since(pool: PgP
         .unwrap();
     let people: Vec<Uuid> =
         sqlx::query_scalar("SELECT person_id FROM billing.account ORDER BY array_position($1, id)").bind(&w.accounts).fetch_all(&w.pool).await.unwrap();
-    let both = w.get(&format!("/v1/people/{}/merge/{}", people[4], people[1])).await;
+    let editor = common::with_person(&w.app, &["people.read", "people.write"]).await;
+    let both = editor.get(&format!("/v1/people/{}/merge/{}", people[4], people[1])).await.body;
     let body = json!({ "other_id": people[1], "other_version": both["other"]["version"], "reason": "Same birth date and address" });
-    let merged = billing_help::send(&w.desk, "POST", &format!("/v1/people/{}/merge", people[4]), body, both["keep"]["version"].as_i64()).await;
+    let merged = billing_help::send(&editor, "POST", &format!("/v1/people/{}/merge", people[4]), body, both["keep"]["version"].as_i64()).await;
     assert_eq!(merged.status, StatusCode::OK, "{}", merged.body);
     // The third one's bill was taken back, and the fourth one got all of the money back.
     let bill: Uuid = sqlx::query_scalar("SELECT id FROM billing.invoice WHERE account_id = $1").bind(w.accounts[2]).fetch_one(&w.pool).await.unwrap();
@@ -394,7 +395,7 @@ async fn new_details_from_a_bank_or_card_network_are_no_failure(pool: PgPool) {
 
     // A card that ran out is good again when the network sends the new date, and stays one card.
     let token: String = sqlx::query_scalar(
-        "UPDATE billing.payment_method SET kind = 'card', finished = now(), finished_cause = 'expired', expires_on = current_date - 1 WHERE account_id = $1 RETURNING token_ref",
+        "UPDATE billing.payment_method SET kind = 'card', finished = 'another', finished_cause = 'expired', expires_on = current_date - 1 WHERE account_id = $1 RETURNING token_ref",
     )
     .bind(w.accounts[1])
     .fetch_one(&w.pool)

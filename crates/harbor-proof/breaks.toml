@@ -131,8 +131,18 @@ stories = ["a_request_that_never_reached_the_reader_takes_nothing"]
 says = "may still reach the reader"
 [[break.change]]
 file = "crates/harbor-server/src/billing/provider/adyen.rs"
-line = 'chrono::TimeDelta::minutes(5) => Answer::Charge(Outcome::Never)'
-instead = 'chrono::TimeDelta::zero() => Answer::Charge(Outcome::Never)'
+line = 'const TERMINAL_HEARS: TimeDelta = TimeDelta::minutes(5);'
+instead = 'const TERMINAL_HEARS: TimeDelta = TimeDelta::zero();'
+
+[[break]]
+name = "a reader that forgot a payment is taken for a no"
+on = "server"
+stories = ["a_reader_that_was_reset_after_it_began_does_not_say_that_nothing_was_paid"]
+says = "left: 25800"
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/adyen.rs"
+line = '> TERMINAL_HEARS => Answer::Charge(Outcome::NotKnown)'
+instead = '> TERMINAL_HEARS => Answer::Charge(Outcome::Never)'
 
 [[break]]
 name = "a payment can be given back again"

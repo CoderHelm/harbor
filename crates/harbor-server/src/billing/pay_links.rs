@@ -477,9 +477,30 @@ pub struct LetGo {
     pub looked_there: bool,
     /// What they found there.
     pub reason: String,
+    /// When the provider took something else than it was asked for, such as another currency: it was given back there.
+    #[serde(default)]
+    pub given_back: bool,
 }
 
-/// Stop waiting for a page, after looking in the provider's own records. Until then nothing else is charged. It is possible once the payment is listed, which is after a day.
+const LET_GO: &str = "Somebody looked at the provider and let go of it.";
+
+async fn may_let_go(tx: &mut PgConnection, pay: &Pay) -> Result<()> {
+    let page: Option<(Option<String>, Option<DateTime<Utc>>)> =
+        sqlx::query_as("SELECT page_state, listed_at FROM billing.method_link WHERE payment_id = $1").bind(pay.id).fetch_optional(&mut *tx).await?;
+    let Some((page_state, listed_at)) = page.filter(|_| matches!(pay.state.as_str(), "sent" | "unknown" | "pending")) else {
+        return Err(Error::conflict("Nothing waits for this payment."));
+    };
+    // One that is unknown was paid in another currency, and is given back at the provider.
+    if pay.state != "unknown" && page_state.as_deref() == Some("done") {
+        return Err(Error::conflict("The provider says that this was paid. Have it send its notice again."));
+    }
+    if pay.state != "unknown" && listed_at.is_none() {
+        return Err(Error::conflict("Harbor still asks the provider about this. A person can let go of it after a day."));
+    }
+    Ok(())
+}
+
+/// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A stored way to pay is then not charged by itself until somebody allows it.
 #[utoipa::path(post, path = "/v1/payments/{id}/let-go", operation_id = "letGoOfPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = LetGo,
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LetGo>) -> Result<Json<Payment>> {
@@ -493,20 +514,30 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::invalid("looked_there", "Look for this payment at the provider first. If it was paid there, letting go could charge them twice."));
     }
     let found = super::invoices::reason(&body.reason)?;
-    let page: Option<(Option<String>, Option<DateTime<Utc>>)> =
-        sqlx::query_as("SELECT page_state, listed_at FROM billing.method_link WHERE payment_id = $1").bind(id).fetch_optional(&mut *tx).await?;
-    let Some((page_state, listed_at)) = page.filter(|_| pay.cause == "link" && matches!(pay.state.as_str(), "sent" | "unknown" | "pending")) else {
-        return Err(Error::conflict("Nothing waits for this payment."));
-    };
-    // One that is unknown was paid in another currency, and is given back at the provider.
-    if pay.state != "unknown" && page_state.as_deref() == Some("done") {
-        return Err(Error::conflict("The provider says that this was paid. Have it send its notice again."));
+    let look: Option<String> = sqlx::query_scalar("SELECT look FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
+    if pay.took_other() && !body.given_back {
+        return Err(Error::conflict("The provider took money for this. Give it back there first, and then say so here."));
     }
-    if pay.state != "unknown" && listed_at.is_none() {
-        return Err(Error::conflict("Harbor still asks the provider about this. A person can let go of it after a day."));
+    let why = if pay.took_other() { format!("{} It was given back at the provider.", look.as_deref().unwrap_or_default()) } else { LET_GO.into() };
+    if pay.cause == "link" {
+        may_let_go(&mut tx, &pay).await?;
+        over(&mut tx, id, &why).await?;
+    } else {
+        let ago = Utc::now() - pay.created_at;
+        let still = match pay.state.as_str() {
+            "sent" | "unknown" if pay.took_other() || look.as_deref() == Some(payments::READER_LOST_IT) || ago >= payments::NO_ANSWER => None,
+            "sent" | "unknown" => Some("Harbor still asks the provider about this. A person can let go of it after two days."),
+            "pending" if ago >= payments::ON_ITS_WAY_AT_MOST => None,
+            "pending" => Some("The bank is still working on this, and Harbor waits to hear how it ends. A person can let go of it after ten days."),
+            _ => Some("Nothing waits for this payment."),
+        };
+        if let Some(still) = still {
+            return Err(Error::conflict(still));
+        }
+        let club = settings::club(&mut tx, pay.club_id).await?;
+        payments::not_taken(&mut tx, &club, &pay, &why, "let_go").await?;
     }
-    over(&mut tx, id, "Somebody looked at the provider and let go of it.").await?;
-    let what = json!({ "looked_there": true, "reason": found, "amount_minor": pay.amount_minor, "currency": pay.currency });
+    let what = json!({ "looked_there": true, "given_back": pay.took_other(), "club_id": pay.club_id, "reason": found, "amount_minor": pay.amount_minor, "currency": pay.currency });
     audit(&mut tx, &caller.actor(), "payment.let_go", ("payment", id), payer.person_id, None, Some(what)).await?;
     event(&mut tx, &caller.actor(), "payment.let_go", ("payment", id), pay.version + 1, json!({ "account_id": payer.id })).await?;
     let payment = payments::one(&mut tx, id).await?;

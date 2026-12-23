@@ -62,10 +62,14 @@ pub struct Books {
     pub looks: HashMap<String, usize>,
     pub report: String,
     pub down: bool,
+    /// No charge gets an answer, and none is made.
+    pub mute: bool,
     pub terminal: HashMap<String, Value>,
     pub terminal_silent: bool,
     /// The reader answers nothing at all, whatever it did.
     pub terminal_away: bool,
+    /// Somebody is still at the reader.
+    pub terminal_busy: bool,
 }
 
 #[derive(Clone)]
@@ -95,6 +99,9 @@ async fn payments(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Js
     let mut b = books.lock().unwrap();
     if let Some(said) = b.answers.get(&key) {
         return Ok((StatusCode::OK, Json(said.clone())));
+    }
+    if b.mute {
+        return Err((StatusCode::BAD_GATEWAY, Json(Value::Null)));
     }
     let (account, payer) = (body["merchantAccount"].as_str().unwrap().to_string(), body["shopperReference"].as_str().unwrap_or_default().to_string());
     let token = body["paymentMethod"]["storedPaymentMethodId"].as_str().unwrap().to_string();
@@ -243,6 +250,10 @@ async fn device(
             if b.terminal_away {
                 return Err((StatusCode::GATEWAY_TIMEOUT, Json(Value::Null)));
             }
+            if b.terminal_busy {
+                let said = json!({ "TransactionStatusResponse": { "Response": { "Result": "Failure", "ErrorCondition": "InProgress" } } });
+                return Ok((StatusCode::OK, Json(json!({ "SaleToPOIResponse": said }))));
+            }
             let of = ask["TransactionStatusRequest"]["MessageReference"]["ServiceID"].as_str().unwrap();
             match b.terminal.get(of) {
                 Some(said) => {
@@ -321,13 +332,14 @@ impl Fake {
 
 /// One item of a standard notice, signed as Adyen signs it.
 pub fn item(event: &str, psp: &str, original: &str, reference: &str, amount: i64, success: bool, more: Value) -> Value {
-    let over = format!("{psp}:{original}:{ACCOUNT}:{reference}:{amount}:USD:{event}:{success}");
+    let currency = more["currency"].as_str().unwrap_or("USD").to_string();
+    let over = format!("{psp}:{original}:{ACCOUNT}:{reference}:{amount}:{currency}:{event}:{success}");
     let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&hex::decode(NOTICE_KEY).unwrap()).unwrap();
     mac.update(over.as_bytes());
     let signature = base64::prelude::BASE64_STANDARD.encode(mac.finalize().into_bytes());
     let mut item = json!({
         "additionalData": { "hmacSignature": signature }, "pspReference": psp, "originalReference": original, "merchantAccountCode": ACCOUNT, "merchantReference": reference,
-        "amount": { "value": amount, "currency": "USD" }, "eventCode": event, "success": success.to_string(), "eventDate": chrono::Utc::now().to_rfc3339(), "paymentMethod": "visa",
+        "amount": { "value": amount, "currency": currency }, "eventCode": event, "success": success.to_string(), "eventDate": chrono::Utc::now().to_rfc3339(), "paymentMethod": "visa",
     });
     for (k, v) in more.as_object().into_iter().flatten() {
         if k == "additionalData" {

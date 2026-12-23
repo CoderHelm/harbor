@@ -117,7 +117,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       await told(page);
       await page.goto(address);
-      await expect(page.getByText(shows).first()).toBeVisible();
+      await expect(page.getByText(shows).filter({ visible: true }).first()).toBeVisible();
       await sound(page, `${name} ${colorScheme}`);
     });
   }

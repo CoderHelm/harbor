@@ -1563,7 +1563,7 @@ async fn everyone_who_pays_a_part_is_on_every_list_and_billed_to_the_cent(pool: 
     assert_eq!(states().await, of(json!("unproven"), json!("missing"), json!("unproven"), json!("missing")));
     sqlx::query("UPDATE billing.account SET collect = 'invoice' WHERE company_id = $1").bind(foods).execute(&pool).await.unwrap();
     let card = "INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind, is_default, expires_on)
-      SELECT gen_random_uuid(), id, 'demo', 'tok_cy', 'card', true, current_date - 1 FROM billing.account WHERE person_id = $1 AND club_id = $2";
+      SELECT gen_random_uuid(), id, 'demo', 'tok_cy', 'card', true, billing.today(club_id) - 1 FROM billing.account WHERE person_id = $1 AND club_id = $2";
     sqlx::query(card).bind(cy).bind(n).execute(&pool).await.unwrap();
     assert_eq!(states().await[1].1, "missing", "that card has expired");
     sqlx::query("UPDATE billing.payment_method SET expires_on = NULL WHERE token_ref = 'tok_cy'").execute(&pool).await.unwrap();
@@ -2500,15 +2500,15 @@ async fn only_fay_is_here(app: &App, boss: &Client, pool: &PgPool) -> String {
     let (n, fay) = (id(pool, "clubs", "N").await, id(pool, "people", "fay").await);
     let on = json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } });
     assert_eq!(boss.send("POST", &format!("/v1/clubs/{n}/billing"), Some(on)).await.status, 200);
-    comes(app, boss, &north, fay, &[]).await;
+    comes(app, boss, &north, fay).await;
     assert!(may_charge(pool, n, fay).await);
     north
 }
 
-async fn comes(app: &App, boss: &Client, north: &str, person: Uuid, leave_out: &[Uuid]) {
+async fn comes(app: &App, boss: &Client, north: &str, person: Uuid) {
     let reason = json!({ "about": "payer", "key": person, "reason": "Pays at the desk by check." });
     assert_eq!(boss.send("POST", &format!("/v1/moves/{north}/reasons"), Some(reason)).await.status, 201);
-    let moved = turn(app, boss, north, json!({ "what": "people", "who": { "people": [person], "leave_out": leave_out } })).await;
+    let moved = turn(app, boss, north, json!({ "what": "people", "who": { "people": [person] } })).await;
     assert_eq!((&moved["state"], &moved["people"]), (&json!("switched"), &json!(1)), "{moved}");
     here_from_now_on(boss, north, &moved).await;
 }
@@ -2585,13 +2585,27 @@ async fn waits_for(pool: PgPool, name: &str, of_a_company: bool, by_agreement: b
     let company = if of_a_company { Some(company(&pool, name).await) } else { None };
     if by_agreement {
         let half = half_for_fay(&pool, company.unwrap()).await;
-        sqlx::query("INSERT INTO memberships.membership_share (membership_id, agreement_id, company_id, basis_points, starts_on) VALUES ($1, $2, $3, 5000, '2020-01-01')")
-            .bind(m4)
-            .bind(half)
-            .bind(company)
-            .execute(&pool)
-            .await
-            .unwrap();
+        // Said before either of them moved, so nobody was asked who charges the company.
+        let what = json!({ "what": "start_share", "agreement_id": half, "company_id": company, "company": name, "basis_points": 5_000, "until": null });
+        sqlx::query(
+            "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by) VALUES (gen_random_uuid(), $1, 1, 'start_share', $2, $3, 'Works there', 'done', '{}')",
+        )
+        .bind(m4)
+        .bind(month(0))
+        .bind(what)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO memberships.membership_share (membership_id, agreement_id, company_id, basis_points, starts_on) VALUES ($1, $2, $3, 5000, $4)",
+        )
+        .bind(m4)
+        .bind(half)
+        .bind(company)
+        .bind(month(0))
+        .execute(&pool)
+        .await
+        .unwrap();
     } else {
         shared_anyway(&pool, company).await;
     }
@@ -2619,15 +2633,10 @@ async fn waits_for(pool: PgPool, name: &str, of_a_company: bool, by_agreement: b
     assert_eq!(note("Fay Lund"), Some("Harbor may not charge somebody else who pays a part of this yet. The check names them."));
     assert_eq!((note(name), notes.len()), (Some("Harbor does not charge this payer yet."), 2));
 
-    if of_a_company {
-        pass(&boss, &north).await;
-        let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
-        assert_eq!(switched["state"], "switched", "{switched}");
-        here_from_now_on(&boss, &north, &switched).await;
-    } else {
-        let family = [id(&pool, "people", "ada").await, id(&pool, "people", "ben").await];
-        comes(&app, &boss, &north, cy, &family).await;
-    }
+    pass(&boss, &north).await;
+    let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
+    assert_eq!(switched["state"], "switched", "{switched}");
+    here_from_now_on(&boss, &north, &switched).await;
     let runs = vec![bill_month(&app, n, month(0)).await, bill_month(&app, n, month(0)).await];
     let mut billed: Vec<_> = bills(&pool).await.into_iter().map(|(who, _, total, _)| (who, total)).collect();
     billed.sort();
@@ -2640,7 +2649,7 @@ async fn waits_for(pool: PgPool, name: &str, of_a_company: bool, by_agreement: b
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_month_waits_for_a_parent_who_comes_later_and_is_billed_once(pool: PgPool) {
+async fn a_month_waits_for_a_parent_who_comes_with_the_club_and_is_billed_once(pool: PgPool) {
     waits_for(pool, "Cy Moss", false, false, [("Cy", 2_640), ("Fay", 5_360)]).await;
 }
 
@@ -2736,6 +2745,7 @@ async fn what_a_company_owes_is_collected_by_one_system_that_a_person_names(pool
     let fay = due["parts"].as_array().unwrap().iter().find(|p| p["payer"] == "Fay Lund").unwrap()["id"].clone();
     let said = json!({ "memberships": [membership], "through": due["to"], "only": [fay], "reason": "Report 12 has Fay only" });
     assert_eq!(boss.send("PUT", &format!("{path}/unbilled"), Some(said)).await.status, 200);
+    accept(&boss, &north, path.rsplit('/').next().unwrap()).await;
     assert_eq!(boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 4 }))).await.status, 200);
     let parts = boss.get(&format!("/v1/moves/{north}/parts")).await.body;
     for p in parts.as_array().unwrap() {
