@@ -2841,3 +2841,89 @@ async fn a_bill_of_somebody_who_goes_back_is_named_although_another_pays_now(poo
     pays_instead(&pool, n, fay, Some(company(&pool, "Tidewater Foods").await)).await;
     assert_eq!(billed().await, [("Fay Lund".to_string(), 8_000)]);
 }
+
+/// What each membership is charged to by the function as it was written first, beside what it says now for one and for all of them at once.
+const PAYS_WITH: &str = "SELECT b.rule, count(*), count(*) FILTER (WHERE b IS DISTINCT FROM o OR e.membership_id IS NULL OR (b.method_id, b.kind, b.rule) IS DISTINCT FROM (e.method_id, e.kind, e.rule))
+    FROM memberships.membership m CROSS JOIN LATERAL billing.pays_with_before(m.id) b CROSS JOIN LATERAL billing.pays_with(m.id) o
+    LEFT JOIN billing.pays_with_each(ARRAY(SELECT id FROM memberships.membership)) e ON e.membership_id = m.id GROUP BY 1 ORDER BY 1";
+
+/// Each way a membership can name a method, by each state of the usual one, by how many others are stored, at clubs a day apart.
+const EVERY_WAY: &str = "WITH plan AS (
+      INSERT INTO catalog.plan (id, name, billing_cadence) VALUES (gen_random_uuid(), 'Every Way', 'monthly') RETURNING id
+    ), way AS MATERIALIZED (
+      SELECT gen_random_uuid() AS person, gen_random_uuid() AS account, gen_random_uuid() AS membership, gen_random_uuid() AS method, c.id AS club, billing.today(c.id) AS today, n.*, u.*, o.*, w.*
+      FROM platform.club c, unnest(ARRAY['none', 'works', 'removed', 'ends today', 'ends tomorrow', 'expired', 'expires today', 'finished', 'not found', 'of another']) n(named),
+        unnest(ARRAY['none', 'works', 'removed', 'ends today', 'ends tomorrow', 'expired', 'finished', 'not found']) u(usual), generate_series(0, 2) o(others), unnest(ARRAY[NULL, 'old-7']) w(was)
+      WHERE c.name IN ('Tidewater East', 'Tidewater West')
+    ), person AS (
+      INSERT INTO people.person (id, first_name, last_name) SELECT person, 'Ada', 'Moss' FROM way
+    ), account AS (
+      INSERT INTO billing.account (id, person_id, club_id, currency) SELECT account, person, club, 'USD' FROM way
+    ), stored AS (
+      SELECT method AS id, account, today, named AS state, false AS usual, false AS said FROM way WHERE named NOT IN ('none', 'of another')
+      UNION ALL SELECT gen_random_uuid(), account, today, usual, usual <> 'removed', false FROM way WHERE usual <> 'none'
+      UNION ALL SELECT gen_random_uuid(), account, today, 'works', false, others = 2 FROM way, generate_series(1, others)
+    ), methods AS (
+      INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind, is_default, said_default, ended_at, ended_on, expires_on, finished, proof)
+      SELECT id, account, 'demo', id::text, CASE WHEN usual THEN 'bank' ELSE 'card' END, usual, said, CASE WHEN state = 'removed' THEN now() END,
+        CASE state WHEN 'ends today' THEN today WHEN 'ends tomorrow' THEN today + 1 END, CASE state WHEN 'expired' THEN today - 1 WHEN 'expires today' THEN today END,
+        CASE WHEN state = 'finished' THEN 'stop' END, CASE WHEN state = 'not found' THEN 'not_found' END
+      FROM stored
+    )
+    INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on, payment_method_id, payment_method_was)
+    SELECT membership, account, plan.id, club, 'active', '2030-01-01', CASE named WHEN 'none' THEN NULL WHEN 'of another' THEN (SELECT x.method FROM way x WHERE x.named = 'works' LIMIT 1) ELSE method END, was FROM way, plan";
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_many_are_charged_to_is_what_each_of_them_is_charged_to(pool: PgPool) {
+    let first =
+        include_str!("../migrations/0013_moving_payments.sql").split_once("CREATE FUNCTION billing.pays_with(").unwrap().1.split_once("END $$;").unwrap().0;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE FUNCTION billing.pays_with_before({first}END $$;"))).execute(&pool).await.unwrap();
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+
+    // Fay is in Harbor already while the club is not, and a company pays a part. Ada pays for Ben, who is a child, and the card was removed.
+    let foods = company(&pool, "Tidewater Foods").await;
+    let (path, _, _) = fay_first(&app, &boss, &pool, Some(foods)).await;
+    let (ada, di, s) = (id(&pool, "people", "ada").await, id(&pool, "people", "di").await, id(&pool, "clubs", "S").await);
+    let removed =
+        "UPDATE billing.payment_method p SET ended_at = now(), is_default = false FROM billing.account a WHERE a.id = p.account_id AND a.person_id = $1";
+    assert_eq!(sqlx::query(removed).bind(ada).execute(&pool).await.unwrap().rows_affected(), 1);
+    // The company pays all of Di's membership. Di is there twice, and the second record has a card and a membership of its own.
+    pays_instead(&pool, s, di, Some(foods)).await;
+    let twin: Uuid = sqlx::query_scalar(
+        "WITH p AS (INSERT INTO people.person (id, first_name, last_name, birth_date) VALUES (gen_random_uuid(), 'Dina', 'Reed', '1990-04-05') RETURNING id),
+           a AS (INSERT INTO billing.account (id, person_id, club_id, currency) SELECT gen_random_uuid(), p.id, $1, 'USD' FROM p RETURNING id),
+           c AS (INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind, is_default) SELECT gen_random_uuid(), a.id, 'demo', 'tok_dina', 'card', true FROM a RETURNING id),
+           m AS (INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on, payment_method_id)
+             SELECT gen_random_uuid(), a.id, l.id, $1, 'active', '2020-01-01', c.id FROM a, c, catalog.plan l)
+         SELECT id FROM p",
+    )
+    .bind(s)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let both = boss.get(&format!("/v1/people/{di}/merge/{twin}")).await.body;
+    let mut editor = Client::new(&app);
+    editor.headers = boss.headers.clone();
+    let body = json!({ "other_id": twin, "other_version": both["other"]["version"], "reason": "Same birth date" });
+    let merged = editor.with("if-match", &format!("\"{}\"", both["keep"]["version"])).send("POST", &format!("/v1/people/{di}/merge"), Some(body)).await;
+    assert_eq!(merged.status, 200, "{}", merged.body);
+
+    let rules = async || sqlx::query_as::<_, (String, i64, i64)>(PAYS_WITH).fetch_all(&pool).await.unwrap();
+    let of = |rule: &str, how_many: i64| (rule.to_string(), how_many, 0);
+    assert_eq!(rules().await, [of("named", 1), of("no_method", 3), of("usual", 1)]);
+    let ready = boss.get(&format!("{}/payers", path.split_once("/turns/").unwrap().0)).await.body;
+    let ready: Vec<_> = ready.as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap(), p["state"].as_str().unwrap())).collect();
+    assert_eq!(ready, [("Ada Moss", "missing"), ("Fay Lund", "unproven"), ("Tidewater Foods", "invoice")]);
+
+    let clubs = "INSERT INTO platform.club (id, name, time_zone, currency, country)
+        VALUES (gen_random_uuid(), 'Tidewater East', 'Pacific/Kiritimati', 'USD', 'US'), (gen_random_uuid(), 'Tidewater West', 'Pacific/Pago_Pago', 'USD', 'US')";
+    sqlx::query(clubs).execute(&pool).await.unwrap();
+    assert_eq!(sqlx::query(EVERY_WAY).execute(&pool).await.unwrap().rows_affected(), 960);
+    let rules = rules().await;
+    assert_eq!(
+        rules.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+        ["named", "no_method", "no_usual", "other_payer", "several_usual", "usual", "usual_instead"]
+    );
+    assert_eq!(rules.iter().map(|r| r.2).sum::<i64>(), 0, "{rules:?}");
+}

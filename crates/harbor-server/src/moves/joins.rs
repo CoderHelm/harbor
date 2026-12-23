@@ -338,13 +338,17 @@ impl PayerReady {
 /// Every active payer of a club, also of a part of a bill. One who pays with several is only `matched` when all of them are.
 pub async fn payers(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<Vec<PayerReady>> {
     Ok(sqlx::query_as(
-        "WITH paid AS (
-           SELECT w.payer, w.account_id, w.person_id, w.name, w.sorted_by, w.collect, CASE WHEN w.own THEN (billing.pays_with(w.membership_id)).method_id ELSE u.id END AS method_id
-           FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
-             LEFT JOIN billing.payment_method u ON u.account_id = w.account_id AND u.is_default AND billing.usable(u, billing.today($1))
-           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= billing.today($1)) AND c.billing_cadence <> 'once'
+        // A full join, because it can only be done in one pass. With a left join the database may look through the whole answer for each payer.
+        "WITH day AS MATERIALIZED (SELECT billing.today($1) AS today), held AS (
+           SELECT w.membership_id, w.payer, w.account_id, w.person_id, w.name, w.sorted_by, w.collect, w.own, u.id AS usual
+           FROM day d CROSS JOIN platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
+             LEFT JOIN billing.payment_method u ON u.account_id = w.account_id AND u.is_default AND billing.usable(u, d.today)
+           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= d.today) AND c.billing_cadence <> 'once'
              AND ((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.ends_on IS NULL) > 0
-               OR EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.membership_id = m.id AND b.amount_minor > 0 AND (b.ends_on IS NULL OR b.ends_on >= billing.today($1)))))
+               OR EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.membership_id = m.id AND b.amount_minor > 0 AND (b.ends_on IS NULL OR b.ends_on >= d.today)))),
+         paid AS (
+           SELECT h.*, CASE WHEN h.own THEN y.method_id ELSE h.usual END AS method_id
+           FROM held h FULL JOIN billing.pays_with_each(ARRAY(SELECT membership_id FROM held WHERE own)) y ON y.membership_id = h.membership_id)
          SELECT w.payer AS id, w.person_id, w.name, w.state, w.label, r.reason, r.actor ->> 'name' AS reason_by
          FROM (SELECT DISTINCT ON (p.payer, p.account_id) p.*, t.label,
              CASE WHEN p.collect = 'invoice' THEN 'invoice' WHEN t.id IS NULL THEN 'missing' WHEN t.proof = 'matched' THEN 'matched' ELSE 'unproven' END AS state
