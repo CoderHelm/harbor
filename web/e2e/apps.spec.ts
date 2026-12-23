@@ -72,6 +72,24 @@ test("somebody finds the app they use, or is told what to do without it", async 
   await page.unroute("**/v1/connectors");
 });
 
+test("the line under the name says where the move stands, and is left out when there is nothing to say", async () => {
+  await page.goto(files);
+  const line = page.locator(".top p");
+  await expect(line).toContainText("Moves to Harbor on");
+  const address = `**/v1${new URL(page.url()).pathname.replace("/move/club/", "/moves/").replace("/files", "")}`;
+  const move = (await (await page.request.get(address.slice(2))).json()) as object;
+  let now = {};
+  await page.route(address, (route) => route.fulfill({ json: { ...move, ...now } }));
+  for (const [state, words] of [["closed", "Moved."], ["dropped", "Given up."], ["", ""]] as const) {
+    now = { state };
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1, name: "Harbour Lane" })).toBeVisible();
+    if (words) await expect(line).toHaveText(words);
+    else await expect(line).toHaveCount(0);
+  }
+  await page.unroute(address);
+});
+
 test("a key is tried, refused, corrected, and then the app is followed", async () => {
   await page.goto(`${files}/app`);
   await page.getByRole("link", { name: "Harbour Cloud" }).click();
@@ -94,6 +112,10 @@ test("a key is tried, refused, corrected, and then the app is followed", async (
   await page.getByRole("button", { name: "Save and try it" }).click();
   await expect(page.getByRole("table", { name: "What we found" }).getByRole("row", { name: /People/ })).toBeVisible({ timeout: 30_000 });
   await works("found");
+  const top = async (name: string) => (await page.getByRole("heading", { name }).boundingBox())!.y;
+  await page.setViewportSize({ width: 390, height: 900 });
+  expect(await top("What it cannot bring"), "read before the buttons on a phone").toBeLessThan(await top("Keep current"));
+  await page.setViewportSize({ width: 1440, height: 900 });
   // Not loaded: this Harbor is shared with the other tests.
   await expect(page.getByRole("button", { name: "Start reading" })).toBeEnabled();
   const now = (await (await page.request.get("/v1/apps")).json()) as object[], soon = new Date(Date.now() + 3_600_000).toISOString();

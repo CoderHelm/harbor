@@ -6,6 +6,7 @@ import { currencyOf, likelyCountry } from "../../countries";
 import { count, month } from "../../format";
 import { countries, currencies, zones } from "../../places";
 import { Aside, Button, Choose, Columns, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, Now, Problem, Search, Section, TextButton } from "../../ui";
+import { useNarrow } from "../schedule/data";
 import { useClubs } from "../settings/parts";
 import { failure, match, type Move, other, useDo, when } from "./use";
 
@@ -66,12 +67,14 @@ function Pick({ apps, to }: { apps: App[]; to: string }) {
   );
 }
 
+const Cannot = ({ app: a }: { app: App }) => a.lacks.length > 0 && <Aside title="What it cannot bring"><div className="apart">{a.lacks.map((l) => <p key={l.what}><strong>{l.what}.</strong> {l.why}</p>)}</div></Aside>;
+
 /** What a connector brings and what it cannot, before anybody types a key. */
-function Beside({ app: a }: { app: App }) {
+function Beside({ app: a, cannot = true }: { app: App; cannot?: boolean }) {
   return (
     <>
       <Aside title="What it brings"><div className="apart"><p>{brings(a)}.</p><p>{tried(a)}.</p></div></Aside>
-      {a.lacks.length > 0 && <Aside title="What it cannot bring"><div className="apart">{a.lacks.map((l) => <p key={l.what}><strong>{l.what}.</strong> {l.why}</p>)}</div></Aside>}
+      {cannot && <Cannot app={a} />}
     </>
   );
 }
@@ -135,11 +138,12 @@ const use = (c: Connection, act: Schemas["ConnectionAct"], key: Record<string, s
 
 function Connected({ app: a, connection: c, files }: { app?: App; connection: Connection; files: string }) {
   const [leaving, setLeaving] = useState(false);
+  const narrow = useNarrow();
   const act = useDo((what: Schemas["ConnectionAct"], key) => use(c, what, key));
   const quiet = c.doing === "quiet", found = c.found;
   const refused = found?.files.reduce((n, f) => n + f.refused, 0) ?? 0;
   return (
-    <Columns aside={a && <Beside app={a} />}>
+    <Columns aside={a && <Beside app={a} cannot={!narrow} />}>
       {c.problem && quiet && <Now problem title="Harbor could not read it"><p>{c.problem}</p>{c.read_at && <p>What was brought before is still in Harbor.</p>}</Now>}
       <Section title={c.name} aside={<Link to={`${files}/app/${c.connector}`}>Change</Link>}>
         <Facts rows={[...(a?.asks.map((x): [string, string | undefined] => [x.label, said(x, c.settings[x.name])]) ?? []), [a?.key ?? "Key", "Kept encrypted, and never shown"]]} />
@@ -156,6 +160,8 @@ function Connected({ app: a, connection: c, files }: { app?: App; connection: Co
           </>
         )}
       </Section>
+      {/* On a phone the column beside is below the buttons, and this is to be read before they are pressed. */}
+      {a && narrow && <Cannot app={a} />}
       <Section title="Keep current">
         {c.keeps || c.read_at || c.doing === "reading" ? (
           <Facts rows={[

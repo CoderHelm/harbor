@@ -15,8 +15,15 @@ import { Look } from "./look";
 import { Steps } from "./steps";
 import { Switch } from "./switch";
 import { TurnView } from "./turn";
-import { stateWords, useMove } from "./use";
+import { type Move, stateWords, useMove } from "./use";
 import "./moving.css";
+
+/** Where the move stands, in one line. Nothing when there is nothing to say. */
+function about(m: Move) {
+  if (m.state === "preparing" && m.switch_on) return `Moves to Harbor on ${date(m.switch_on)}. Your current system runs it until then.`;
+  if (m.state === "switched") return "Run by Harbor. The move is still open.";
+  return stateWords[m.state] && `${stateWords[m.state]}.`;
+}
 
 /** One club on its way to Harbor. */
 export function MoveOf() {
@@ -31,7 +38,7 @@ export function MoveOf() {
     switch: inner ? <TurnView move={m} turn={inner} /> : <Switch move={m} />, after: <After move={m} />,
   }[view];
   return (
-    <Page title={m.name} about={m.state === "preparing" ? `Moves to Harbor on ${date(m.switch_on)}. Your current system runs it until then.` : m.state === "switched" ? "Run by Harbor. The move is still open." : `${stateWords[m.state] ?? m.state}.`}>
+    <Page title={m.name} about={about(m)}>
       <Views label="Move" items={[
         { to, name: "Steps", end: true }, { to: `${to}/ask`, name: "Ask" }, { to: `${to}/files`, name: "Files" }, { to: `${to}/look`, name: "Look" }, { to: `${to}/billing`, name: "Billing" },
         { to: `${to}/classes`, name: "Classes" }, { to: `${to}/switch`, name: "Switch" }, { to: `${to}/after`, name: "After" },
