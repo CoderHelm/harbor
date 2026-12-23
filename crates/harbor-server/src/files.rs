@@ -127,6 +127,51 @@ impl Files {
         }
     }
 
+    /// The file with its tag, which is another one after every change.
+    pub async fn tagged(&self, key: &str) -> anyhow::Result<Option<(Vec<u8>, String)>> {
+        match self {
+            Files::Within { files, place, kinds } => Box::pin(files.tagged(&Self::within(place, kinds, key)?)).await,
+            Files::Folder(_) => Ok(self.get(key).await?.map(|bytes| {
+                let tag = tag(&bytes);
+                (bytes, tag)
+            })),
+            #[cfg(feature = "aws")]
+            Files::Bucket { client, bucket, lists } => match client.get_object().bucket(bucket).key(key).send().await {
+                Ok(object) => {
+                    let tag = object.e_tag().context("a file has no tag")?.to_string();
+                    Ok(Some((object.body.collect().await?.to_vec(), tag)))
+                }
+                Err(e) if e.as_service_error().is_some_and(|s| s.is_no_such_key()) => Ok(None),
+                Err(e) if !lists && e.code() == Some("AccessDenied") => Ok(None),
+                Err(e) => Err(e).context("could not read a file"),
+            },
+        }
+    }
+
+    /// Stores a file only when it is still the one with this tag, or still missing without one. False when it is not.
+    pub async fn swap(&self, key: &str, bytes: Vec<u8>, was: Option<&str>) -> anyhow::Result<bool> {
+        match self {
+            Files::Within { files, place, kinds } => Box::pin(files.swap(&Self::within(place, kinds, key)?, bytes, was)).await,
+            Files::Folder(folder) => {
+                let (path, was) = (Self::path(folder, key)?, was.map(String::from));
+                tokio::task::spawn_blocking(move || swap_here(&path, &bytes, was.as_deref())).await?
+            }
+            #[cfg(feature = "aws")]
+            Files::Bucket { client, bucket, .. } => {
+                let put = client.put_object().bucket(bucket).key(key).body(bytes.into());
+                let put = match was {
+                    Some(tag) => put.if_match(tag),
+                    None => put.if_none_match("*"),
+                };
+                match put.send().await {
+                    Ok(_) => Ok(true),
+                    Err(e) if matches!(e.code(), Some("PreconditionFailed" | "ConditionalRequestConflict" | "NoSuchKey")) => Ok(false),
+                    Err(e) => Err(e).context("could not store a file"),
+                }
+            }
+        }
+    }
+
     /// The keys of all files in a folder and in the folders inside it.
     pub async fn list(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
         match self {
@@ -237,6 +282,29 @@ impl Files {
     }
 }
 
+fn tag(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(bytes))
+}
+
+/// The lock is a file of its own, so that two programs on one machine take turns.
+fn swap_here(path: &Path, bytes: &[u8], was: Option<&str>) -> anyhow::Result<bool> {
+    std::fs::create_dir_all(path.parent().context("not a file key")?)?;
+    let lock = std::fs::File::create(path.with_extension("lock"))?;
+    lock.lock()?;
+    let there = match std::fs::read(path) {
+        Ok(bytes) => Some(tag(&bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e).context("could not read a file"),
+    };
+    if there.as_deref() != was {
+        return Ok(false);
+    }
+    let new = path.with_extension("new");
+    std::fs::write(&new, bytes).and_then(|()| std::fs::rename(&new, path)).context("could not store a file")?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,6 +322,16 @@ mod tests {
         let kept = files.get("payments/begun/1.json").await.unwrap().unwrap();
         assert!(kept.len() == 1000 && kept.iter().all(|b| *b == kept[0]));
         assert_eq!(files.list("payments").await.unwrap(), ["payments/begun/1.json"]);
+    }
+
+    #[tokio::test]
+    async fn of_two_who_change_the_same_file_one_is_told_no() {
+        let files = Files::Folder(tempfile::tempdir().unwrap().keep());
+        assert!(files.swap("asked/now.json", b"1".to_vec(), None).await.unwrap());
+        assert!(!files.swap("asked/now.json", b"2".to_vec(), None).await.unwrap());
+        let (_, tag) = files.tagged("asked/now.json").await.unwrap().unwrap();
+        let both = futures_util::future::join_all((2..10).map(|n| files.swap("asked/now.json", vec![n], Some(&tag)))).await;
+        assert_eq!(both.into_iter().filter(|b| *b.as_ref().unwrap()).count(), 1);
     }
 
     #[tokio::test]

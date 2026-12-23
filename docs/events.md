@@ -45,6 +45,8 @@ An event has ids and says which fields changed. It has no name, email, address o
 - **The order is not promised.** Keep the highest `sequence` you have seen for each subject, and drop what is older.
 - **An import is one event**, `import.finished`, and not one for each row.
 
+`debt.message_due` asks you to write to somebody who owes. Its `data` has the `debt_id`, the name of the `message` from your steps, the `cause` of the last failure, and `will_try_again`. That is `true` when Harbor charges this debt again by itself, and `false` when no such try is planned. Only announce another try when it is `true`.
+
 ## Event types
 
 | About | Types |
@@ -56,7 +58,7 @@ An event has ids and says which fields changed. It has no name, email, address o
 | Bookings | `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled`, `booking.attended`, `booking.missed` |
 | Programs | `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` |
 | Cover | `cover.asked`, `cover.taken`, `cover.withdrawn` |
-| Bills and payments | `invoice.issued`, `invoice.credited`, `payment.paid`, `payment.declined`, `payment.refunded`, `debt.opened` |
+| Bills and payments | `invoice.issued`, `invoice.credited`, `payment.paid`, `payment.declined`, `payment.refunded`, `debt.opened`, `debt.message_due` |
 | Moving in | `import.finished` |
 
 If you keep your own copy of members, listen for `person.merged` too. [API and events](spec/04-api-and-events.md#events) says what is in `data` for each, and names the rarer ones.

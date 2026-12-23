@@ -30,6 +30,7 @@ use super::invoices::{self, Line, New, hold, use_credit};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
 use super::payments::{self, Began, NOT_OURS, NOT_SAVED, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send};
+use super::put_back::{self, STOPPED};
 use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops, tries};
 use crate::app::{App, Job};
@@ -686,6 +687,10 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
 /// Bills and charges whoever is left in a run. False when time ran out before the end.
 /// Only one worker is at a run. Another one leaves it alone.
 pub async fn bill(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool> {
+    if Box::pin(put_back::look(app)).await? {
+        // It goes on by itself once a person has said that payments are taken again.
+        return Ok(true);
+    }
     let Some(mut mine) = tries::take(app, id).await? else { return Ok(true) };
     let went = Box::pin(bill_alone(app, id, deadline, &mut mine)).await;
     mine.let_go().await;
@@ -1301,9 +1306,9 @@ impl Run<'_> {
                     held_back = true;
                     ("declined", Some(PAID_THERE))
                 }
-                Began::No(UNREAD) => {
+                Began::No(why @ (UNREAD | STOPPED)) => {
                     held_back = true;
-                    ("declined", Some(UNREAD))
+                    ("declined", Some(why))
                 }
                 Began::No(NOT_SAVED) => {
                     held_back = true;
@@ -1772,6 +1777,9 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     .bind(&actor)
     .execute(&mut **tx)
     .await?;
+    if to == "running" && put_back::is_put_back(tx).await? {
+        return Err(Error::conflict(STOPPED));
+    }
     if to == "running" {
         sqlx::query("UPDATE billing.run_work SET tries = 0, updated_at = now() WHERE run_id = $1").bind(id).execute(&mut **tx).await?;
     }

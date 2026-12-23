@@ -723,6 +723,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/put-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether payments wait because the database was put back to an earlier time. */
+        get: operations["readPutBack"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/put-back/asks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What was asked for before the database was put back and has no end yet, page by page. Those that only a person can look up come first. */
+        get: operations["listPutBackAsks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/put-back/asks/{id}/looked-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say what became of a payment or refund whose payer or payment is not in this database. It is then off the list. Takes a person who just signed in. */
+        post: operations["lookedUpPutBackAsk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/put-back/{id}/go-on": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take payments again after the database was put back. From then on no other copy of it does. Takes a person who just signed in. */
+        post: operations["goOnAfterPutBack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/return-rates": {
         parameters: {
             query?: never;
@@ -3904,7 +3972,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it. */
+        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment, or when it was asked for before the database was put back. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it. */
         post: operations["letGoOfPayment"];
         delete?: never;
         options?: never;
@@ -5616,6 +5684,14 @@ export interface components {
             instructor_id: string;
             note?: string | null;
         };
+        AskLookedUp: {
+            /** @description The provider's number for it, when it is there. */
+            provider_ref?: string | null;
+            /** @description What was found, and what was done about it. */
+            reason: string;
+            /** @description Whether the provider has it: the payment was taken, or the refund went out. */
+            there: boolean;
+        };
         AskNow: {
             /** @description What the report is usually called. */
             called: string;
@@ -5825,6 +5901,11 @@ export interface components {
             way_to_pay: string;
         };
         BillingOverview: components["schemas"]["Waits"] & {
+            /**
+             * Format: int64
+             * @description Payments and refunds from before the database was put back that only a person can look up.
+             */
+            asked_before: number;
             currency: string;
             has_provider: boolean;
             /** @description Whoever a run left out because something went wrong, until they are billed or owe nothing for these days. */
@@ -7086,7 +7167,8 @@ export interface components {
         Decide: {
             /**
              * @description `allow` to charge this way to pay again. For a payment the provider could not collect at first,
-             *     `collected` when it did after all, or `not_collected` when it will not try again.
+             *     `collected` when it did after all, or `not_collected` when it will not try again. For one that counts only
+             *     because a person found it at the provider, `not_collected` says that it was not taken after all: it is owed again.
              */
             action: string;
             /** @description For `not_collected` within ten days: the provider said that it will not try again. */
@@ -7453,6 +7535,8 @@ export interface components {
              */
             collects_until?: string | null;
             currency: string;
+            /** @description What the person wrote who decided about it. */
+            decided_why?: string | null;
             /** Format: date-time */
             happened_at: string;
             /** @description Whether charging by itself is held back until somebody decides. */
@@ -7467,7 +7551,7 @@ export interface components {
             payment_id: string;
             /** Format: uuid */
             person_id?: string | null;
-            /** @description What the payer can be told. */
+            /** @description What the payer can be told. Empty once somebody has decided and Harbor does not try again by itself, or has tried since. */
             to_say: string;
         };
         Family: {
@@ -10306,6 +10390,16 @@ export interface components {
             account_id: string;
             /** Format: int64 */
             amount_minor: number;
+            /**
+             * @description Whether it was asked for before the database was put back. The provider told that database what became of it, so a
+             *     person who finds it there says so, and it counts at once.
+             */
+            asked_before: boolean;
+            /**
+             * @description Whether it counts only because a person found it at the provider. Until the provider says it too, a person can say
+             *     that it was not taken after all, as `not_collected` to `/v1/billing/failures/{id}`.
+             */
+            by_word: boolean;
             /** @description `run`, `retry`, `staff`, `installment`, `deposit`, `desk`, or `history` for one an old system took. */
             cause: string;
             /** Format: uuid */
@@ -10329,6 +10423,13 @@ export interface components {
             label?: string | null;
             /** @description Why a person should look at it. */
             look?: string | null;
+            /**
+             * @description Whether Harbor gives nothing back for it yet, because only a person has said so far that the provider has it. It can be
+             *     given back at the provider directly.
+             */
+            not_confirmed: boolean;
+            /** @description Whether a person said that it was not taken after all. It paid nothing, whatever `state` says, and is owed again. */
+            not_taken: boolean;
             payer?: string | null;
             /** Format: uuid */
             person_id?: string | null;
@@ -10345,6 +10446,9 @@ export interface components {
             taken_minor?: number | null;
             /** Format: int32 */
             version: number;
+        };
+        PaymentsNow: {
+            put_back?: components["schemas"]["PutBack"] | null;
         };
         PaymentsReady: {
             blockers: components["schemas"]["Blocker"][];
@@ -10881,6 +10985,78 @@ export interface components {
         };
         /** @enum {string} */
         Purpose: "sign_in" | "again" | "try" | "link";
+        PutBack: {
+            /** @description Whether Harbor could read everything that was asked for since. */
+            all_known: boolean;
+            /** @description The first 200 of them. The others are read with `listPutBackAsks`. */
+            asked: components["schemas"]["PutBackAsk"][];
+            /** @description Whether this database is from before Harbor kept a list at all. What was asked for before that is not on it. */
+            before_first: boolean;
+            /** Format: date-time */
+            found_at: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description The last thing this database knows is from then. What was done since, such as cash that was taken, is not in it.
+             */
+            knows_until?: string | null;
+            /** Format: int64 */
+            open: number;
+            /**
+             * Format: int64
+             * @description How many there are at the clubs of whoever asks, and how many of them have no end yet.
+             */
+            total: number;
+            /**
+             * Format: int64
+             * @description Payments and refunds that wait for another one of the same payer to end.
+             */
+            waiting: number;
+            /**
+             * @description `older` when payments were asked for after the time this database is from, or `elsewhere` when it
+             *     is not beside the files it was used with, so that Harbor cannot tell.
+             */
+            why: string;
+        };
+        PutBackAsk: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** Format: date-time */
+            asked_at: string;
+            currency: string;
+            /**
+             * Format: uuid
+             * @description The payment or refund.
+             */
+            id: string;
+            is_refund: boolean;
+            /** @description What a person found out about one that is `by_hand`: `done` or `not_done`. */
+            outcome?: string | null;
+            /** @description Who was asked to pay, or got it back. Nobody when they are not in this database. */
+            payer?: string | null;
+            /**
+             * Format: uuid
+             * @description The payment to open, when it is on the list.
+             */
+            payment_id?: string | null;
+            /** @description How the payment or refund stands, when it is on the list. */
+            stands?: string | null;
+            /** @description `waiting`, `listed`, or `by_hand` when only a person can look for it at the provider. */
+            state: string;
+            /** @description Whether this database knew it already, and only not what became of it. */
+            was_open: boolean;
+        };
+        PutBackAsks: {
+            asks: components["schemas"]["PutBackAsk"][];
+            /** Format: uuid */
+            next?: string | null;
+            /**
+             * Format: int64
+             * @description How many there are in all, whichever page this is.
+             */
+            total: number;
+        };
         Qualification: {
             /** Format: uuid */
             id: string;
@@ -14219,6 +14395,162 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectionTest"];
+                };
+            };
+        };
+    };
+    readPutBack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsNow"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPutBackAsks: {
+        parameters: {
+            query?: {
+                club_id?: string;
+                /** @description Those that have an end too. */
+                all?: boolean;
+                /** @description The last one of the page before. */
+                after?: string;
+                /** @description Up to 200. Without it 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PutBackAsks"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lookedUpPutBackAsk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskLookedUp"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PutBackAsk"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    goOnAfterPutBack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsNow"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -20831,7 +21163,7 @@ export interface operations {
             query?: {
                 club_id?: string;
                 account_id?: string;
-                /** @description `paid`, `declined`, `open` for ones without an answer, or `look` for ones a person should look at. */
+                /** @description `paid`, `declined` with the ones that were not taken after all, `open` for ones without an answer, or `look` for ones a person should look at. */
                 state?: string;
                 search?: string;
                 after?: string;

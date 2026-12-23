@@ -110,6 +110,11 @@ async fn place(tx: &mut PgConnection, account: Uuid, line: &SentLine, except: Op
         ),
         _ => return Ok(unknown),
     };
+    // A number that a person typed does not say yet whose money this is.
+    let typed = format!("SELECT EXISTS (SELECT 1 FROM billing.payment p WHERE p.provider_account_id = $1 AND p.provider_ref = $2 AND {})", payments::TYPED);
+    if line.kind == "payment" && sqlx::query_scalar(fixed(typed)).bind(account).bind(provider_ref).fetch_one(&mut *tx).await? {
+        return Ok(unknown);
+    }
     let found: Option<(Uuid, i64, bool)> = sqlx::query_as(sql).bind(account).bind(provider_ref).fetch_optional(&mut *tx).await?;
     let Some((id, amount, settled)) = found else {
         return Ok(if taken_before(tx, account, line).await? { Placed { before: true, ..Placed::default() } } else { unknown });
@@ -167,6 +172,7 @@ pub async fn arrived(tx: &mut PgConnection, account: Uuid, payouts: &[Sent], unt
         if fresh == 0 {
             continue;
         }
+        payments::confirmed_by(tx, account, &p.lines).await?;
         let (mut clearing, mut fees, mut unmatched, mut opening) = (0, 0, 0, 0);
         let mut lines = p.lines.clone();
         let sum: i64 = lines.iter().map(|l| l.gross_minor - l.fee_minor).sum();
@@ -177,6 +183,7 @@ pub async fn arrived(tx: &mut PgConnection, account: Uuid, payouts: &[Sent], unt
                 kind: "other".into(),
                 provider_ref: None,
                 payment_ref: None,
+                reference: None,
                 gross_minor: p.net_minor - sum,
                 fee_minor: 0,
             });
@@ -199,8 +206,8 @@ pub async fn arrived(tx: &mut PgConnection, account: Uuid, payouts: &[Sent], unt
             unmatched += held;
             fees += l.fee_minor;
             sqlx::query(
-                "INSERT INTO billing.payout_line (id, payout_id, line_ref, kind, provider_ref, gross_minor, fee_minor, payment_id, refund_id, problem, unmatched_minor, payment_ref, settled_note)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT DO NOTHING",
+                "INSERT INTO billing.payout_line (id, payout_id, line_ref, kind, provider_ref, gross_minor, fee_minor, payment_id, refund_id, problem, unmatched_minor, payment_ref, settled_note, reference)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT DO NOTHING",
             )
             .bind(Uuid::now_v7())
             .bind(id)
@@ -215,6 +222,7 @@ pub async fn arrived(tx: &mut PgConnection, account: Uuid, payouts: &[Sent], unt
             .bind(held)
             .bind(&l.payment_ref)
             .bind(placed.before.then_some(OLD_NOTE))
+            .bind(l.reference)
             .execute(&mut *tx)
             .await?;
         }
@@ -271,7 +279,7 @@ async fn place_later(tx: &mut PgConnection, club: &Club, id: Uuid) -> Result<()>
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-    let line = SentLine { line_ref: String::new(), kind, provider_ref, payment_ref, gross_minor, fee_minor: 0 };
+    let line = SentLine { line_ref: String::new(), kind, provider_ref, payment_ref, reference: None, gross_minor, fee_minor: 0 };
     let placed = place(tx, account, &line, Some(id)).await?;
     if placed.problem == Some("unknown") || placed.problem == problem.as_deref() {
         return Ok(());

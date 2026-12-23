@@ -4,9 +4,9 @@ import { useSearchParams } from "react-router";
 import api, { ask } from "../../api";
 import { useClub } from "../../club";
 import { date, dayOf, money } from "../../format";
-import { Failed, List, Loading, Page, Problem, Views } from "../../ui";
+import { Failed, List, Loading, Page, Views } from "../../ui";
 import { PaymentPanel } from "./payment";
-import { how, NothingHere, paymentWord } from "./shared";
+import { how, NothingHere, standing } from "./shared";
 
 const views: [string, string][] = [["", "All"], ["paid", "Paid"], ["declined", "Refused"], ["open", "Without an answer"], ["look", "To look at"]];
 
@@ -29,7 +29,7 @@ export function Payments() {
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? (state || search ? <NothingHere /> : <p className="quiet">None yet.</p>) : (
         <List label="Payments" first="Payer" rows={rows} id={(p) => p.id} name={(p) => p.payer ?? "Unknown"} sub={(p) => date(dayOf(p.created_at))} open={(p) => show(p.id)} current={open} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => q.fetchNextPage() } : undefined} columns={[
           { name: "Paid with", cell: (p) => <>{p.label ?? how[p.how]}{p.reference && <small>{p.reference}</small>}</> },
-          { name: "Status", cell: (p) => <>{["declined", "unknown"].includes(p.state) ? <Problem>{paymentWord[p.state]}</Problem> : paymentWord[p.state]}{(p.look ?? p.decline_text) && <small>{p.look ?? p.decline_text}</small>}</> },
+          { name: "Status", cell: (p) => <>{standing(p)}{(p.look ?? p.decline_text) && <small>{p.look ?? p.decline_text}</small>}</> },
           { name: "Amount", right: true, phone: true, cell: (p) => <>{money(p.taken_minor ?? p.amount_minor, p.currency)}{p.refunded_minor > 0 && <small>{money(p.refunded_minor, p.currency)} given back</small>}</> },
         ]} />
       )}

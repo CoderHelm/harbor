@@ -11,7 +11,7 @@ use super::failures::{self, COLLECTS_UNTIL, ReturnRate};
 use super::matching::MatchFind;
 use super::runs::{RunFind, RunRow};
 use super::tries::{self, LeftOutOfRun};
-use super::{owed, runs, settings};
+use super::{owed, put_back, runs, settings};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::db::fixed;
@@ -52,6 +52,8 @@ pub struct BillingOverview {
     pub returns: Option<ReturnRate>,
     /// Whoever a run left out because something went wrong, until they are billed or owe nothing for these days.
     pub left_out: Vec<LeftOutOfRun>,
+    /// Payments and refunds from before the database was put back that only a person can look up.
+    pub asked_before: i64,
     #[serde(flatten)]
     pub waits: Waits,
     pub runs: Vec<RunRow>,
@@ -93,8 +95,9 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
     let nobody_charges = nobody::found(&mut db, Some(&[club.id])).await?.pop();
     let returns = failures::rates(&mut db, Some(&[club.id])).await?.into_iter().find(|r| r.warning);
     let left_out = tries::left_out(&mut db, club.id).await?;
+    let asked_before = put_back::by_hand(&mut db, club.id).await?;
     drop(db);
     let Json(runs) = runs::list(State(app), caller, Query(RunFind { club_id: Some(club.id), kind: Some("bill".into()) })).await?;
     let next_month = last.map_or(first, |l| l + chrono::Months::new(1)).max(first);
-    Ok(Json(BillingOverview { currency: club.currency, next_month, has_provider, nobody_charges, returns, left_out, waits, runs }))
+    Ok(Json(BillingOverview { currency: club.currency, next_month, has_provider, nobody_charges, returns, left_out, asked_before, waits, runs }))
 }

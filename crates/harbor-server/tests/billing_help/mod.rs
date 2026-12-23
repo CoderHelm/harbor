@@ -331,6 +331,7 @@ pub fn paid(id: Uuid, amount_minor: i64) -> About {
 pub fn dispute(id: Uuid, amount_minor: i64, state: &str) -> About {
     About::Dispute {
         payment_ref: format!("demo_{}", id.simple()),
+        reference: None,
         provider_ref: format!("dp_{}", id.simple()),
         amount_minor,
         state: state.into(),

@@ -96,6 +96,8 @@ pub enum What {
     Cancel(Charge),
     /// Which ways to pay the provider holds for some payers. Charges nothing.
     Look(Look),
+    /// Whether the payment with a number that a person found is the one Harbor means. Charges nothing.
+    ByNumber(ByNumber),
     /// Whether the keys and the account work. Charges nothing.
     Works,
     /// A charge by whoever holds a card to the reader at the desk.
@@ -128,6 +130,15 @@ pub struct Charge {
 pub struct AtDesk {
     pub device: String,
     pub charge: Charge,
+}
+
+/// A payment as Harbor asked for it, and the number a person found for it at the provider.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ByNumber {
+    pub reference: Uuid,
+    pub number: String,
+    pub amount_minor: i64,
+    pub currency: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -339,6 +350,9 @@ pub enum About {
     },
     Dispute {
         payment_ref: String,
+        /// Harbor's own reference for that payment, when the provider says it.
+        #[serde(default)]
+        reference: Option<Uuid>,
         provider_ref: String,
         amount_minor: i64,
         /// `open`, `won` or `lost`. `back` when the money came back and the bank can still object,
@@ -352,6 +366,8 @@ pub enum About {
     /// The payer or the bank questions a payment, and no money has left yet.
     Warned {
         payment_ref: String,
+        #[serde(default)]
+        reference: Option<Uuid>,
         /// `inquiry`, `fraud_report`, or `incoming` for a dispute or return that is on its way.
         kind: String,
         code: Option<String>,
@@ -413,6 +429,9 @@ pub struct PayoutLine {
     /// The payment that was refunded or disputed, when the provider says so.
     #[serde(default)]
     pub payment_ref: Option<String>,
+    /// Harbor's own reference for the payment, when the provider says it.
+    #[serde(default)]
+    pub reference: Option<Uuid>,
     /// What it added to the payout before fees. Negative for a refund.
     pub gross_minor: i64,
     pub fee_minor: i64,
@@ -455,6 +474,10 @@ pub(crate) trait Provider {
     async fn find_refund(&self, _: &Refund) -> Answer {
         only_by_sending()
     }
+    /// Says that a payment with this number is the one Harbor means, or that it is not known.
+    async fn by_number(&self, _: &ByNumber) -> Answer {
+        cannot()
+    }
     async fn cancel(&self, _: &Charge) -> Answer {
         cannot()
     }
@@ -485,6 +508,7 @@ pub(crate) trait Provider {
             What::PayPageClose(p) => self.pay_page_close(p).await,
             What::Payouts { since, until } => self.payouts(*since, *until).await,
             What::Cancel(c) => self.cancel(c).await,
+            What::ByNumber(n) => self.by_number(n).await,
             What::Look(l) => self.look(l).await,
             What::Works => self.works().await,
             What::DeskCharge(d) => self.desk_charge(d).await,
@@ -539,9 +563,14 @@ impl What {
         match self {
             What::Charge(c) | What::ChargeState(c) => Moves::Charge(c),
             What::Refund(r) | What::RefundState(r) => Moves::Refund(r),
-            What::FindCharge(_) | What::FindRefund(_) | What::Cancel(_) | What::Look(_) | What::Works | What::Payouts { .. } | What::Notice { .. } => {
-                Moves::Nothing
-            }
+            What::FindCharge(_)
+            | What::FindRefund(_)
+            | What::ByNumber(_)
+            | What::Cancel(_)
+            | What::Look(_)
+            | What::Works
+            | What::Payouts { .. }
+            | What::Notice { .. } => Moves::Nothing,
             // Only the person in front of the page or the reader pays there. A reader is asked once, minutes after the checks at most.
             What::StorePage(_) | What::PayPage(_) | What::PayPageState(_) | What::PayPageClose(_) | What::DeskCharge(_) | What::DeskState(_) => Moves::Nothing,
         }
