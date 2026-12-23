@@ -1,7 +1,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { clock, count, date, dayOf, local, many, moment, today } from "../format";
+import { clock, count, date, dayOf, local, many, moment, money, today } from "../format";
 import { useAddress } from "./content/data";
 import { Addresses } from "./settings/email";
 import { moneyDetail, moneyWords } from "./billing/words";
@@ -13,6 +13,8 @@ type AuditEntry = Schemas["AuditEntry"];
 const fields: Record<string, string> = { first_name: "first name", last_name: "last name", preferred_name: "preferred name", birth_date: "birth date", category: "category", home_club: "home club" };
 const show = (field: string, v: unknown) => (v == null ? "empty" : field === "birth_date" ? date(String(v)) : String(v));
 
+const owing = (a: Record<string, number | string>) => (a.amount_minor == null ? `"${a.in_the_file}"` : `${money(Math.abs(Number(a.amount_minor)), String(a.currency))} ${Number(a.amount_minor) < 0 ? "in credit" : "owed"}`);
+
 function sentence(e: AuditEntry, own?: boolean) {
   const after = (e.after ?? {}) as Record<string, number | string>;
   switch (e.action) {
@@ -22,6 +24,9 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "session.started": return "Signed in";
     case "import.started": return "Sent files to move in";
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
+    case "import.balance_entered": return `Entered a balance by hand that did not come in: ${owing(after)}`;
+    case "import.balance_left_out": return `Left out a balance that did not come in: ${owing(after)}`;
+    case "import.balance_to_correct": return `Said that a balance is to be loaded again: ${owing(after)}`;
     case "export.started": return "Took a copy of everything";
     case "update.asked": return `Asked for the update to ${after.version}`;
     case "content.started": return "Began a draft of";

@@ -24,13 +24,29 @@ The step is done when every row that came in is accounted for and its money is t
 | What happens | What to do |
 | --- | --- |
 | It says that memberships **did not come in**. | Harbor bills nobody for them. Their price, and what is owed by whoever pays, stand beside it, and they are in no sum on the page. Put the rows right in your current system's export and send the files again, or press **Decide** and say why nobody pays. The club cannot switch before each has an answer. |
-| It says that a **balance did not come in**. | Harbor asks nobody for that money. Put the row right and send the files again. |
+| It says that a **balance did not come in**. | The club cannot switch before somebody decides about each one, and Harbor charges nobody whose credit may be missing. [Decide about it](#a-balance-that-did-not-come-in). |
 | The money is off by a round factor. | A price a year was read as a price a month. Look at how often it is billed under [Match](02-match.md). |
 | The balances have the wrong sign. | Owed and in credit were swapped. Change the answer under Match, and load again. |
 | Memberships are refused because of the last billed day. | Harbor bills nobody whose last billed day it does not know. Ask for [that column](matching.md#the-last-day-already-billed), and send the files again. |
 | There is a list called **Never billed**. | These began long ago, and your files say that nobody was ever billed for them. Look each one up in your current system. If it is right, tick it and sign. If not, send the last billed day. |
 | The load stopped halfway. | Press **Carry on**. It goes on where it was and saves nothing twice. |
 | You loaded the wrong files. | Send the right ones. They correct what is there. |
+
+## A balance that did not come in
+
+A lost credit would charge somebody too much on the first day, and nobody would ask for a lost debt. So the club cannot switch before each one has an answer. Until then Harbor does not charge anybody whose credit may be missing.
+
+![A balance that did not come in, with the amount as it is in the file, the line and the cause](../images/move-balances-light.webp)
+
+Press **Decide** beside it, choose one and say why. It is kept with your name, and needs a sign in from the last ten minutes.
+
+| Choose | When |
+| --- | --- |
+| **Load it again corrected** | It can be put right in your current system or in the file. The club waits until it has come in. |
+| **Enter it by hand** | You know the amount. It becomes the opening balance of this payer. |
+| **Leave it out** | The money is not owed, or was settled elsewhere. |
+
+If the next export says another amount for it, Harbor asks again.
 
 ## Next
 

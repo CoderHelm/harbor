@@ -1,3 +1,5 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { Link } from "react-router";
 import type { Schemas } from "../api";
 import { count, many, money } from "../format";
@@ -41,7 +43,7 @@ function Balances({ out }: { out: Out }) {
     over && `${over} in credit`,
     out.balances_unknown > 0 && `${count(out.balances_unknown)} with an amount that cannot be read`,
   ].filter(Boolean).join(", ");
-  return <p><Problem>{many(out.balances, "balance")} did not come in: {said}.</Problem> Harbor asks nobody for {out.balances === 1 ? "it" : "them"}.</p>;
+  return <p><Problem>{many(out.balances, "balance")} did not come in: {said}.</Problem> The club cannot switch until somebody decides about {out.balances === 1 ? "it" : "each"}. <a className="link" href="#balances">Go to {out.balances === 1 ? "it" : "them"}</a></p>;
 }
 
 /** What an import did, and the money of what it could not bring. */
@@ -51,6 +53,9 @@ export function Outcome({ import: i, refused, missing }: { import: Schemas["Impo
   // One from before the money was worked out says at least that memberships are missing.
   const unknown = !i.reconcile!.out && i.counts.some((c) => c.file === "memberships" && c.refused > 0);
   const moves = useMoves().data?.filter((m) => i.whole && m.source === i.source && m.state === "preparing" && (out.club_unknown || (m.club_id && out.club_ids.includes(m.club_id)))) ?? [];
+  // The first load of a club gives its move that club, after the moves were read.
+  const client = useQueryClient();
+  useEffect(() => { client.invalidateQueries({ queryKey: ["moves"] }); }, [client, i.id]);
   const every = agrees
     ? `Every ${refused ? "other " : ""}row is accounted for${compared.length === 0 ? "" : refused ? ", and its money agrees" : " and all money agrees"}`
     : "Harbor does not agree with your files";

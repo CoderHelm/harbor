@@ -67,6 +67,7 @@ Sit down together and decide to stay or to go back. The list of changes is short
 | This club cannot switch yet. | The page names the question that says no. |
 | The regular imports for this club still run. | Press **Stop the regular updates**. |
 | No file says who shares a bill. | Send a file that says it, or open the last import and press [Nobody shares a bill](who-pays-what.md#say-who-shares-a-bill). |
+| One balance did not come in. | Load it again corrected, or open the last import and [decide about it](04-trial.md#a-balance-that-did-not-come-in). No reason under a question passes this over. |
 | Harbor and the files do not agree. | Stop, and find out why. You can switch tomorrow. |
 | There are 212 payers on the list now, not 210. | Somebody was added. Open the list again, and go through what is new. |
 | This list is from Monday, before billing stopped there. | The last export is older than your **They are all off**. Make a new one, and send it. |

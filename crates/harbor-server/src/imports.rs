@@ -14,7 +14,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::bring::{self, Converted, Skipped};
 use harbor_core::check::{self, Checked, Folder, Known, Row, Severity};
 use harbor_core::format::{self, FILES, File, HARBOR_SOURCE, Kind};
-use harbor_core::shares::{self, Part, Payer, Pays, Prices, Unbilled, billed};
+use harbor_core::shares::{self, Listed, Owing, Part, Payer, Pays, Prices, Unbilled, billed};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, Row as _};
@@ -29,6 +29,7 @@ use crate::error::{Error, Problem, Result, Sent};
 use crate::files::Upload;
 use crate::hosted;
 use crate::memberships::today_in;
+use crate::moves::balances::{self, Lost};
 use crate::moves::choose::Chosen;
 use crate::moves::classes;
 use crate::moves::handback::{Merge, Open, entered};
@@ -1516,6 +1517,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     keep_payers(&mut tx, batch, &checked).await?;
     let left_out = left_out(&mut tx, batch, &checked, &origin).await?;
     let mut proof = reconcile(&mut tx, &checked, &around.stands).await?;
+    keep_balances(&mut tx, batch, &checked, &origin, around.whole).await?;
     proof.out = Some(money_out(&mut tx, batch, &checked, &around.stands, &left_out).await?);
     // Everything there was makes up for a load of the same system that was given up before.
     sqlx::query("UPDATE platform.import_batch SET half_written = false WHERE half_written AND (id = $1 OR ($2 AND source = $3))")
@@ -1748,6 +1750,113 @@ fn owe(sums: &mut Vec<OwedOut>, currency: &str, amount_minor: i64) {
     *sum = sum.saturating_add(amount_minor.saturating_abs());
 }
 
+/// The lines of a file that passed the check and that the database refused, with what is wrong with each.
+async fn late_lines(db: &mut PgConnection, batch: Uuid, file: &str) -> Result<HashMap<u64, String>> {
+    let late: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT line, message FROM platform.import_problem WHERE batch_id = $1 AND severity = 'refused' AND file = $2 AND line IS NOT NULL ORDER BY id DESC",
+    )
+    .bind(batch)
+    .bind(file)
+    .fetch_all(db)
+    .await?;
+    // The first thing wrong with a row comes last here, so it is the one that stays.
+    Ok(late.into_iter().map(|(line, message)| (line as u64, message)).collect())
+}
+
+/// Keeps the balances of the files that this import could not bring, for a person to decide about each.
+async fn keep_balances(db: &mut PgConnection, batch: Uuid, checked: &Checked, origin: &Origin, whole: bool) -> Result<()> {
+    let late = late_lines(db, batch, "balances").await?;
+    let mut said: HashMap<u64, &str> = HashMap::new();
+    for p in checked.problems.iter().filter(|p| p.severity == Severity::Refused && p.file == "balances") {
+        said.entry(p.line.unwrap_or_default()).or_insert(&p.message);
+    }
+    let rows = rows_of(checked, "balances");
+    let refused = rows.iter().filter(|r| late.contains_key(&r.line)).filter_map(|r| {
+        let currency = r.text("currency").unwrap_or_default().to_string();
+        let amount_minor = r.values.get("amount").and_then(Value::as_i64).filter(|n| *n != 0)?;
+        let payer = [("people", "person_id"), ("companies", "company_id")].into_iter().find_map(|(file, c)| Some((file, r.text(c)?)));
+        Some(Owing {
+            line: r.line,
+            id: r.id.clone(),
+            payer: payer.map(|(file, key)| Listed { file: file.into(), key: key.into() }),
+            club: r.text("club_id").unwrap_or_default().into(),
+            amount: harbor_core::money::format(amount_minor, &currency),
+            currency,
+            amount_minor: Some(amount_minor),
+        })
+    });
+    // A heading that cannot be used is the cause of every row under it.
+    let heading = said.get(&1).copied();
+    let lost: Vec<Lost> = checked
+        .owing
+        .iter()
+        .cloned()
+        .chain(refused)
+        .map(|it| {
+            let (file, line) = origin.sent("balances", it.line);
+            let why = said.get(&it.line).copied().or(late.get(&it.line).map(String::as_str)).or(heading).unwrap_or("Harbor could not read it.").to_string();
+            Lost { cause: in_common(&why), it, file, line, why }
+        })
+        .collect();
+    let here: Vec<&str> = rows.iter().filter(|r| !late.contains_key(&r.line)).map(|r| r.id.as_str()).collect();
+    // Files without any balances say nothing about those that wait.
+    let sent = checked.files.iter().any(|f| f.spec.name == "balances");
+    balances::keep(db, batch, &checked.source, whole && sent, &lost, &here).await
+}
+
+/// An opening balance that a person types in.
+pub(crate) struct ByHand<'a> {
+    pub club: Uuid,
+    pub person: Option<Uuid>,
+    pub company: Option<Uuid>,
+    pub currency: &'a str,
+    pub amount: i64,
+    pub actor: &'a Value,
+}
+
+/// Enters an opening balance in place of the one Harbor has, as an import would. `from` is the system, the import and the number of
+/// the row it stands for, so that the same row, once it is right, counts again.
+pub(crate) async fn enter_balance(db: &mut PgConnection, b: ByHand<'_>, from: (&str, Uuid, &str)) -> Result<()> {
+    let (source, batch, key) = from;
+    let there: bool =
+        sqlx::query_scalar("SELECT platform.runner($1, 'payments', $2) IS NOT DISTINCT FROM 'there'").bind(b.club).bind(b.person).fetch_one(&mut *db).await?;
+    if there {
+        follow(db).await?;
+    }
+    let had: Option<Uuid> = sqlx::query_scalar(
+        "SELECT o.id FROM billing.opening_balance o JOIN billing.account a ON a.id = o.account_id WHERE a.club_id = $1 AND a.currency = $2 AND (a.person_id = $3 OR a.company_id = $4)",
+    )
+    .bind(b.club)
+    .bind(b.currency)
+    .bind(b.person)
+    .bind(b.company)
+    .fetch_optional(&mut *db)
+    .await?;
+    let id = had.unwrap_or_else(Uuid::now_v7);
+    let data = json!([{ "id": id, "person_id": b.person, "company_id": b.company, "club_id": b.club, "currency": b.currency, "amount": b.amount,
+        "as_of": crate::db::today(db, Some(b.club)).await?, "actor": b.actor }]);
+    for sql in statements("balances") {
+        sqlx::query(*sql).bind(&data).execute(&mut *db).await?;
+    }
+    if there {
+        sqlx::query("SELECT set_config('harbor.follows', 'off', true)").execute(&mut *db).await?;
+    }
+    if had.is_none() && !key.is_empty() {
+        sqlx::query(
+            "INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, batch_id)
+             SELECT $1, 'balances', $2, '', id, version, $3 FROM billing.opening_balance WHERE id = $4
+             ON CONFLICT (source, file, source_key) DO UPDATE SET fingerprint = '', target_id = excluded.target_id, target_version = excluded.target_version, batch_id = excluded.batch_id, updated_at = now()",
+        )
+        .bind(source)
+        .bind(key)
+        .bind(batch)
+        .bind(id)
+        .execute(db)
+        .await?;
+    }
+    Ok(())
+}
+
 /// The money that this import could not bring. What cannot be read is counted and never taken for nothing.
 async fn money_out(db: &mut PgConnection, batch: Uuid, checked: &Checked, stands: &Stands, left: &[LeftOut]) -> Result<MoneyOut> {
     let mut out = MoneyOut::default();
@@ -1768,16 +1877,8 @@ async fn money_out(db: &mut PgConnection, batch: Uuid, checked: &Checked, stands
     .collect();
     cadences.extend(rows_of(checked, "plans").iter().filter_map(|r| Some((r.id.clone(), r.text("billing_cadence")?.to_string()))));
 
-    let refused: Vec<i64> = sqlx::query_scalar(
-        "SELECT DISTINCT line FROM platform.import_problem WHERE batch_id = $1 AND severity = 'refused' AND file = 'balances' AND line IS NOT NULL",
-    )
-    .bind(batch)
-    .fetch_all(&mut *db)
-    .await?;
-    let refused: HashSet<u64> = refused.into_iter().map(|l| l as u64).collect();
-    // Rows that passed the check and were refused by the database are still among the rows of the file.
-    let (late, came): (Vec<&Row>, Vec<&Row>) = rows_of(checked, "balances").iter().partition(|r| refused.contains(&r.line));
-    let came: Vec<&Row> = came.into_iter().filter(|r| stands.of("balances", r) == Stand::Take).collect();
+    let late = late_lines(db, batch, "balances").await?;
+    let came: Vec<&Row> = rows_of(checked, "balances").iter().filter(|r| !late.contains_key(&r.line) && stands.of("balances", r) == Stand::Take).collect();
     let amount = |r: &Row| r.values.get("amount").and_then(Value::as_i64).unwrap_or_default();
 
     let sent = checked.files.iter().any(|f| f.spec.name == "balances");
@@ -1815,8 +1916,9 @@ async fn money_out(db: &mut PgConnection, batch: Uuid, checked: &Checked, stands
     out.club_ids.sort();
     out.prices.sort_by(|a, b| (&a.cadence, &a.currency).cmp(&(&b.cadence, &b.currency)));
 
-    let late = late.into_iter().filter(|r| amount(r) != 0).map(|r| (r.text("currency").unwrap_or_default().to_string(), Some(amount(r))));
-    for (currency, amount_minor) in checked.owing.iter().map(|o| (o.currency.clone(), o.amount_minor)).chain(late) {
+    let lost: Vec<(String, Option<i64>)> =
+        sqlx::query_as("SELECT currency, amount_minor FROM platform.balance_out WHERE batch_id = $1 AND gone_at IS NULL").bind(batch).fetch_all(db).await?;
+    for (currency, amount_minor) in lost {
         out.balances += 1;
         match amount_minor {
             Some(n) => owe(&mut out.balances_sum, &currency, n),

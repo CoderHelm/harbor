@@ -1939,6 +1939,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/imports/{id}/balances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The balances that did not come in from the system of this import, and what was decided about each. One that a later import had right is not among them. */
+        get: operations["listBalancesOut"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/imports/{id}/balances/{balance}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide what becomes of a balance that did not come in. It is kept with your name and the reason. A key cannot decide it.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["decideBalanceOut"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/imports/{id}/check": {
         parameters: {
             query?: never;
@@ -5233,6 +5270,55 @@ export interface components {
          * @enum {string}
          */
         BalanceMeans: "owed" | "credit";
+        /** @description A balance that did not come in. */
+        BalanceOut: {
+            /**
+             * Format: int64
+             * @description Below zero is credit. Nothing when it cannot be read.
+             */
+            amount_minor?: number | null;
+            /** @description The amount as it is in the file. */
+            amount_text: string;
+            /** @description What several have in common. */
+            cause: string;
+            club?: string | null;
+            /** @description In what Harbor bills at that club. */
+            club_currency?: string | null;
+            /**
+             * Format: uuid
+             * @description Nothing when it cannot be told.
+             */
+            club_id?: string | null;
+            /** Format: uuid */
+            company_id?: string | null;
+            /** @description As the row says it. Empty when it does not. */
+            currency: string;
+            decided_by?: string | null;
+            /** @description `again` when it is to be loaded again corrected, `by_hand` when somebody entered it, and `left_out`. */
+            decision?: string | null;
+            /** Format: int64 */
+            entered_minor?: number | null;
+            file: string;
+            /**
+             * Format: int64
+             * @description What Harbor has as the opening balance of this payer there.
+             */
+            harbor_minor?: number | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            line: number;
+            /** @description The number of the row in the current system. Empty when it has none. */
+            old_id: string;
+            /** @description It holds the switch, and nobody charges its payer when it may be credit. */
+            open: boolean;
+            /** @description Whoever the row names, by name when Harbor has them. */
+            payer: string;
+            /** Format: uuid */
+            person_id?: string | null;
+            reason?: string | null;
+            why: string;
+        };
         Begin: {
             /** @description The address Harbor is open at, such as https://harbor.example.com */
             address: string;
@@ -5464,9 +5550,10 @@ export interface components {
              *     - `before_harbor`: from before Harbor began to charge this payer.
              *     - `went_back`: another system charges the payer again since.
              *     - `theirs`: another system runs and charges this payer.
+             *     - `credit_waits`: an import could not bring credit of this payer, and nobody has decided about it.
              *     - `give_back`: it was billed, and the booking has no fee any more.
              *
-             *     Harbor never bills the three in the middle by itself. Somebody bills them once, or lets them go.
+             *     Harbor never bills those in the middle by itself. Somebody bills them once, or lets them go.
              */
             reason: string;
             /** @description The class or court. */
@@ -6616,6 +6703,19 @@ export interface components {
             /** Format: uuid */
             id: string;
             message?: string | null;
+        };
+        DecideBalance: {
+            /**
+             * Format: int64
+             * @description Only with `by_hand`: all this payer owes at this club. Below zero is credit. It takes the place of an opening balance Harbor has.
+             */
+            amount_minor?: number | null;
+            /**
+             * @description `again`: it is corrected in the current system and loaded again. The switch waits for that. `by_hand`: enter it now.
+             *     `left_out`: nobody is asked for it, and nobody gets it as credit.
+             */
+            decision: string;
+            reason: string;
         };
         /** @description What the files do not say. */
         Defaults: {
@@ -16265,6 +16365,77 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBalancesOut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BalanceOut"][];
+                };
+            };
+        };
+    };
+    decideBalanceOut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                balance: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideBalance"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BalanceOut"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

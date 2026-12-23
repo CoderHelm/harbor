@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { picture, type Shows } from "./guide";
@@ -104,6 +104,29 @@ test("the exports are matched, checked and loaded, and the money agrees", async 
   await expect(page.getByText(/^Harbor bills nobody for them until somebody decides\./)).toBeVisible();
   await expect(page.getByRole("link", { name: "Decide" })).toBeVisible();
   await fine("trial", { high: 800 });
+});
+
+test("a balance that did not come in waits for a decision", async () => {
+  const files = exports().map((path) => ({ name: basename(path), mimeType: "text/csv", buffer: readFileSync(path) }));
+  const owing = files.find((f) => f.name.startsWith("Aged"))!;
+  owing.buffer = Buffer.from(owing.buffer.toString().replace("($20.00)", "see note"));
+  await page.goto("/move");
+  await page.getByTestId("files").setInputFiles(files);
+  await page.getByRole("button", { name: "Check every row" }).click();
+  await page.getByRole("button", { name: /^Load/ }).click({ timeout: 20_000 });
+  const lost = section("Balances that did not come in")(page);
+  await expect(lost.getByText("1 balance waits for a decision, and the club cannot switch before that.")).toBeVisible({ timeout: 30_000 });
+  await fine("balances", { part: section("Balances that did not come in") });
+  await lost.getByRole("button", { name: /^Decide/ }).click();
+  await page.getByRole("dialog").getByRole("radio", { name: "Enter it by hand" }).check();
+  await page.getByRole("dialog").getByLabel("Which way").selectOption({ label: "They have credit" });
+  await page.getByRole("dialog").getByLabel("All of it").fill("20");
+  await fine("balance-by-hand");
+  await page.getByRole("dialog").getByRole("radio", { name: "Load it again corrected" }).check();
+  await say("The note is about a refund. It is corrected in the next export.", "Load it again corrected");
+  await expect(lost.getByText("Waits for the corrected file.")).toBeVisible();
+  await page.goto(`${move}/switch`);
+  await expect(page.getByText(/^One balance did not come in\./).first()).toBeVisible();
 });
 
 test("what stays refused gets a reason", async () => {

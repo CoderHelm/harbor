@@ -11,7 +11,7 @@ use sqlx::{FromRow, PgConnection, Row as _};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{MoveRow, asks_now, feeds, hold, joins, noted, one, payers, proof, reasons, shares};
+use super::{MoveRow, asks_now, balances, feeds, hold, joins, noted, one, payers, proof, reasons, shares};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, begin_change, event};
@@ -81,14 +81,14 @@ pub struct Refused {
     pub reason_by: Option<String>,
 }
 
-/// Refused rows by what is wrong, without the rows of `apart`, which are answered there membership by membership.
+/// Refused rows by what is wrong, without the rows of `apart` and the balances, which are answered one by one.
 pub(crate) async fn refused_groups(db: &mut PgConnection, about: &MoveRow, apart: &[payers::PayersApart]) -> Result<Vec<Refused>> {
     let (files, lines): (Vec<&str>, Vec<i64>) = apart.iter().flat_map(|a| &a.rows).map(|r| (r.file.as_str(), r.line as i64)).unzip();
     let mut groups: Vec<Refused> = sqlx::query_as(
         "SELECT coalesce(their_file, file) AS file, column_name AS \"column\", message, count(*) AS rows, coalesce((array_agg(coalesce(their_line, line) ORDER BY line) FILTER (WHERE line IS NOT NULL))[1:10], '{}') AS lines
          -- A person who is refused takes the phone number on the same line along. That is one thing to look at, and the first problem is the cause.
          FROM (SELECT DISTINCT ON (coalesce(their_file, file), coalesce(their_line, line, -id)) * FROM platform.import_problem
-           WHERE severity = 'refused' AND batch_id = (SELECT id FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC, id DESC LIMIT 1)
+           WHERE severity = 'refused' AND file <> 'balances' AND batch_id = (SELECT id FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC, id DESC LIMIT 1)
              AND NOT EXISTS (SELECT 1 FROM unnest($2::text[], $3::bigint[]) a(file, line) WHERE a.file = coalesce(import_problem.their_file, import_problem.file) AND a.line = coalesce(import_problem.their_line, import_problem.line))
            ORDER BY coalesce(their_file, file), coalesce(their_line, line, -id), id) p
          GROUP BY 1, 2, 3 ORDER BY 4 DESC, 1, 3",
@@ -169,6 +169,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     let apart = payers::all(db, about, None).await?;
     let nobody = apart.iter().filter(|a| a.nobody_pays() && a.reason.is_none()).count() as i64;
     let refused = refused_groups(db, about, &apart).await?;
+    let lost = balances::waits(db, about, None).await?;
     let open: Vec<&Refused> = refused.iter().filter(|r| r.reason.is_none()).collect();
     let last = sqlx::query(
         "SELECT reconcile, finished_at FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC LIMIT 1",
@@ -179,6 +180,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     let mut check = match (&last, open.len()) {
         (None, _) => found(false, "Nothing was loaded yet."),
         (_, 0) if nobody > 0 => found(false, format!("{} would be billed by nobody.", count(nobody, "membership", "memberships"))),
+        (_, 0) if lost.is_some() => found(false, "Balances did not come in."),
         (_, 0) if refused.is_empty() => found(true, "No row was refused."),
         (_, 0) => found(true, format!("{} refused, each with a reason.", count(refused.iter().map(|r| r.rows).sum(), "row was", "rows were"))),
         (_, n) => found(
@@ -192,6 +194,9 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     };
     if nobody > 0 && last.is_some() {
         way(&mut check, "switch", format!("{} would be billed by nobody. Look at each under Switch.", count(nobody, "membership", "memberships")));
+    }
+    if let Some(why) = lost.as_ref().filter(|_| last.is_some()) {
+        way(&mut check, "balances", why.clone());
     }
     for r in open.iter().take(3) {
         way(&mut check, "check", format!("{}: {} ({}).", r.file, r.message.trim_end_matches('.'), count(r.rows, "row", "rows")));
@@ -343,6 +348,9 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         switch.warnings.extend(no_price);
         for g in gates.iter().filter(|g| !g.passed && g.passed_over.is_none()) {
             way(&mut switch, "switch", format!("{}: {}", g.title, g.evidence));
+        }
+        if let Some(why) = lost {
+            way(&mut switch, "balances", why);
         }
         if let Some(why) = shares::unsettled(db, about.source.as_deref()).await? {
             way(&mut switch, "check", why);

@@ -21,6 +21,7 @@ use crate::error::{Error, Result};
 /// Routes that move money or change what somebody owes. They refuse to run without an `Idempotency-Key`, because a program that
 /// repeats one after a timeout would otherwise do it twice.
 pub const NEEDS_KEY: &[(&str, &str)] = &[
+    ("POST", "/v1/imports/{id}/balances/{balance}"),
     ("PATCH", "/v1/billing/accounts/{id}"),
     ("POST", "/v1/billing/accounts/{id}/credit"),
     ("POST", "/v1/billing/accounts/{id}/gift-card"),

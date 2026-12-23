@@ -38,7 +38,7 @@ export function Switch({ move: m }: { move: Move }) {
       ) : m.state === "preparing" && (
         <Now label="Where it stands" title={shut.length ? `${many(shut.length, "question")} still ${shut.length === 1 ? "says" : "say"} no` : first.length ? "One thing comes first" : "Ready to switch"} action={<><Button onClick={() => setAsking("rehearse")}>Rehearse</Button><Button kind={shut.length || first.length ? "main" : "blue"} disabled={shut.length > 0 || first.length > 0} onClick={() => setAsking("switch")}>Switch</Button></>}>
           <p>Your current system runs this club. The switch is one press, and there is a way back.</p>
-          {first.map((w) => <p key={w.message}><Problem>{local(w.message)}</Problem> {w.step !== "who_pays" && <Link className="link" to={m.last_import_id ? `/move/${m.last_import_id}` : viewOf(m.id, w.step)}>{m.last_import_id ? "Open the last import" : "Go to the files"}</Link>}</p>)}
+          {first.map((w) => <p key={w.message}><Problem>{local(w.message)}</Problem> {w.step !== "who_pays" && <Link className="link" to={m.last_import_id ? `/move/${m.last_import_id}${w.step === "balances" ? "#balances" : ""}` : viewOf(m.id, w.step)}>{m.last_import_id ? "Open the last import" : "Go to the files"}</Link>}</p>)}
           {worth.map((w) => <p key={w}>{w} That does not stop the switch. <Link className="link" to={viewOf(m.id, "prices")}>Look at the prices</Link></p>)}
           {failed && <p><Problem>The last try was stopped, and changed nothing. {failed.failure}</Problem></p>}
         </Now>

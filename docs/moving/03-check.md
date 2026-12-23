@@ -18,7 +18,7 @@ At the end every refused row is corrected, or has a reason with a name under it.
 
 ![Refused rows, grouped by what is wrong, each with its reason](../images/move-refused-light.webp)
 
-A membership that somebody pays for, and that was refused, stands under **Switch** instead, because nobody would be billed for it. [Settle those one by one](who-pays-what.md#nobody-would-be-billed).
+A membership that somebody pays for, and that was refused, stands under **Switch** instead, because nobody would be billed for it. [Settle those one by one](who-pays-what.md#nobody-would-be-billed). A refused balance stands on the page of the import and [needs a decision of its own](04-trial.md#a-balance-that-did-not-come-in).
 
 In the invented files two people need you. Abe Nolan has a birth date that does not exist: correct it to 11/12/1986. The agreement of member 1999 belongs to nobody, and its reason is "test account".
 

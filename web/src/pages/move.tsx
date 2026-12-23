@@ -7,6 +7,7 @@ import { DEMO, InventedFiles, NoRealPeople } from "./demo";
 import { may, useSession } from "../session";
 import { useNewMemberPrices } from "./content/new-members";
 import { Outcome } from "./left-out";
+import { LostBalances } from "./lost-balances";
 import { Match } from "./match";
 import { Moves } from "./moving/list";
 import { NeverBilled } from "./never-billed";
@@ -155,6 +156,7 @@ export function Import() {
         </Now>
       )}
       {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
+      {i.state === "done" && <LostBalances import={i} />}
       {["ready", "done"].includes(i.state) && !matching && <><NeverBilled import={i} /><SharedBills import={i} /></>}
       {i.state === "done" && prices && prices.total > 0 && !prices.done && (
         <Section title="Prices for new members" aside={<Link className="link" to={prices.page}>Look at them</Link>}>

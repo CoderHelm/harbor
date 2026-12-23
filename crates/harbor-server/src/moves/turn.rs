@@ -15,7 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::handback::{self, Scope, Snapshot};
-use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, hold, joins, no_load, noted, one, payers, shares, steps};
+use super::{MoveRow, alone, balances, changing_hands, choose, classes, csv_file, hold, joins, no_load, noted, one, payers, shares, steps};
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::billing::{debts, invoices, payments, settings};
@@ -776,6 +776,7 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
             )));
         }
         let people = payers::people(tx, &now).await?;
+        balances::settled(tx, &about, people.as_deref()).await?;
         payers::agree(tx, &about, people.as_deref()).await?;
         as_listed(listed.len(), body.payers)?;
         let compared = made_since(tx, &about, &now, &listed, body.made_at).await?;

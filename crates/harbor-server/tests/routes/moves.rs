@@ -13,6 +13,8 @@ pub fn routes() -> Vec<Route> {
         ("makeDeliveryKey", person(May("imports.run", Every)), none()),
         // A key made for the source is enough as well, and only for that source.
         ("nextDelivery", May("imports.run", Every), none()),
+        ("listBalancesOut", May("imports.run", Every), none()),
+        ("decideBalanceOut", person(May("billing.write", Every)), json!({"decision": "left_out", "reason": "x"})),
         ("sayNeverBilled", May("imports.run", Every), json!({"name": "x", "memberships": ["x"]})),
         ("listConnections", May("imports.run", Every), none()),
         ("saveConnection", person(May("imports.run", Every)), json!({"engine": "postgres", "host": "x", "port": 0, "database": "x", "user": "x"})),

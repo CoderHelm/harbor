@@ -55,6 +55,9 @@ pub fn refused(e: &sqlx::Error) -> Option<Error> {
         "HB012" => Some(there(&area)),
         "HB013" => Some(Error::conflict(format!("{} at this club are run by Harbor now, so an import cannot change them.", area_name(&area)))),
         "HB014" => Some(Error::conflict("Your current system may still bill this payer. Confirm first, under Move data, that it no longer does.")),
+        "HB027" => Some(Error::conflict(
+            "An import could not bring a credit of this payer, and nobody has decided about it yet. Open the last import under Move data.",
+        )),
         "HB015" => Some(Error::conflict(crate::imports::HALF_WRITTEN)),
         _ => None,
     }

@@ -218,9 +218,10 @@ pub struct BookingFee {
     /// - `before_harbor`: from before Harbor began to charge this payer.
     /// - `went_back`: another system charges the payer again since.
     /// - `theirs`: another system runs and charges this payer.
+    /// - `credit_waits`: an import could not bring credit of this payer, and nobody has decided about it.
     /// - `give_back`: it was billed, and the booking has no fee any more.
     ///
-    /// Harbor never bills the three in the middle by itself. Somebody bills them once, or lets them go.
+    /// Harbor never bills those in the middle by itself. Somebody bills them once, or lets them go.
     pub reason: String,
 }
 

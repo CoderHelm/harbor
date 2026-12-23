@@ -6369,6 +6369,121 @@
         }
       }
     },
+    "/v1/imports/{id}/balances": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The balances that did not come in from the system of this import, and what was decided about each. One that a later import had right is not among them.",
+        "operationId": "listBalancesOut",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BalanceOut"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/imports/{id}/balances/{balance}": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Decide what becomes of a balance that did not come in. It is kept with your name and the reason. A key cannot decide it.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "decideBalanceOut",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "balance",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideBalance"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BalanceOut"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/imports/{id}/check": {
       "post": {
         "tags": [
@@ -16873,6 +16988,139 @@
           "credit"
         ]
       },
+      "BalanceOut": {
+        "type": "object",
+        "description": "A balance that did not come in.",
+        "required": [
+          "id",
+          "old_id",
+          "payer",
+          "currency",
+          "amount_text",
+          "file",
+          "line",
+          "cause",
+          "why",
+          "open"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Below zero is credit. Nothing when it cannot be read."
+          },
+          "amount_text": {
+            "type": "string",
+            "description": "The amount as it is in the file."
+          },
+          "cause": {
+            "type": "string",
+            "description": "What several have in common."
+          },
+          "club": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "club_currency": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "In what Harbor bills at that club."
+          },
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Nothing when it cannot be told."
+          },
+          "company_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string",
+            "description": "As the row says it. Empty when it does not."
+          },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`again` when it is to be loaded again corrected, `by_hand` when somebody entered it, and `left_out`."
+          },
+          "entered_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "file": {
+            "type": "string"
+          },
+          "harbor_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What Harbor has as the opening balance of this payer there."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "line": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "old_id": {
+            "type": "string",
+            "description": "The number of the row in the current system. Empty when it has none."
+          },
+          "open": {
+            "type": "boolean",
+            "description": "It holds the switch, and nobody charges its payer when it may be credit."
+          },
+          "payer": {
+            "type": "string",
+            "description": "Whoever the row names, by name when Harbor has them."
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      },
       "Begin": {
         "type": "object",
         "required": [
@@ -17580,7 +17828,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "- `not_billed`: the next bill has it.\n- `before_harbor`: from before Harbor began to charge this payer.\n- `went_back`: another system charges the payer again since.\n- `theirs`: another system runs and charges this payer.\n- `give_back`: it was billed, and the booking has no fee any more.\n\nHarbor never bills the three in the middle by itself. Somebody bills them once, or lets them go."
+            "description": "- `not_billed`: the next bill has it.\n- `before_harbor`: from before Harbor began to charge this payer.\n- `went_back`: another system charges the payer again since.\n- `theirs`: another system runs and charges this payer.\n- `credit_waits`: an import could not bring credit of this payer, and nobody has decided about it.\n- `give_back`: it was billed, and the booking has no fee any more.\n\nHarbor never bills those in the middle by itself. Somebody bills them once, or lets them go."
           },
           "what": {
             "type": "string",
@@ -21153,6 +21401,30 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "DecideBalance": {
+        "type": "object",
+        "required": [
+          "decision",
+          "reason"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only with `by_hand`: all this payer owes at this club. Below zero is credit. It takes the place of an opening balance Harbor has."
+          },
+          "decision": {
+            "type": "string",
+            "description": "`again`: it is corrected in the current system and loaded again. The switch waits for that. `by_hand`: enter it now.\n`left_out`: nobody is asked for it, and nobody gets it as credit."
+          },
+          "reason": {
+            "type": "string"
           }
         }
       },

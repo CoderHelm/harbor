@@ -19,7 +19,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::turn::{Turn, turn};
-use super::{MoveRow, Why, clock, explain, hold, one, reasons, shares};
+use super::{MoveRow, Why, balances, clock, explain, hold, one, reasons, shares};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::settings;
@@ -593,6 +593,7 @@ pub(super) async fn settled(db: &mut PgConnection, about: &MoveRow, people: Opti
     if let Some(why) = changes_since(db, about.source.as_deref(), people.is_none()).await? {
         return Err(Error::conflict(why));
     }
+    balances::settled(db, about, people).await?;
     agree(db, about, people).await
 }
 

@@ -87,7 +87,12 @@ pub const NOT_OURS: &str = "Harbor does not charge this payer yet.";
 
 /// Whether Harbor may take money from a payer at this moment.
 pub async fn may_charge(db: &mut PgConnection, account: Uuid) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT platform.may_charge(club_id, person_id) FROM billing.account WHERE id = $1").bind(account).fetch_one(db).await?)
+    Ok(sqlx::query_scalar(
+        "SELECT platform.may_charge(club_id, person_id) AND NOT platform.credit_waits(club_id, person_id, company_id) FROM billing.account WHERE id = $1",
+    )
+    .bind(account)
+    .fetch_one(db)
+    .await?)
 }
 
 /// Asks. Here the answer is recorded before this returns. On AWS the question goes to the

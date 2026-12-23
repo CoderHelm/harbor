@@ -19,7 +19,7 @@ use crate::directory::{self, Directory, Question};
 use crate::error::{Error, Result};
 use crate::files::Files;
 use crate::hosted::Place;
-use crate::moves::{self, after, connections, feeds, look, owner, payers, proof, shares, sheet, steps, turn};
+use crate::moves::{self, after, balances, connections, feeds, look, owner, payers, proof, shares, sheet, steps, turn};
 use crate::reader::outside::{self, Outside};
 use crate::signin::{self, Install};
 use crate::{
@@ -321,6 +321,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(imports::start_load))
         .routes(routes!(imports::nobody_shares))
         .routes(routes!(imports::never_billed))
+        .routes(routes!(balances::list))
+        .routes(routes!(balances::decide))
         .routes(routes!(mapping::read, mapping::save))
         .routes(routes!(mapping::attempt))
         .routes(routes!(mapping::file))

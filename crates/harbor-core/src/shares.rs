@@ -561,11 +561,17 @@ pub struct Unbilled {
     pub from: Option<NaiveDate>,
 }
 
-/// What a refused row of balances.csv says. Without an amount when that cannot be read.
+/// What a refused row of balances.csv says. What it does not say is empty.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Owing {
+    pub line: u64,
+    pub id: String,
+    pub payer: Option<Listed>,
+    pub club: String,
     pub currency: String,
-    /// Negative for credit.
+    /// As it was sent.
+    pub amount: String,
+    /// Negative for credit. Nothing when it cannot be read.
     pub amount_minor: Option<i64>,
 }
 

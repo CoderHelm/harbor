@@ -252,7 +252,7 @@ impl FileCheck<'_> {
                     let line = e.position().map(|p| p.line());
                     match self.spec.name {
                         "memberships" => self.seen.broken.push(Unbilled { lines: line.into_iter().collect(), ..Unbilled::default() }),
-                        "balances" => self.seen.owing.push(Owing::default()),
+                        "balances" => self.seen.owing.push(Owing { line: line.unwrap_or_default(), ..Owing::default() }),
                         _ => {}
                     }
                     self.report(Severity::Refused, line, None, None, "The file could not be read past this line.".into());
@@ -387,10 +387,20 @@ impl FileCheck<'_> {
             "balances" => {
                 let get = |c: &str| raw.and_then(|r| r.get(c)).copied().unwrap_or_default();
                 let currency = get("currency").to_uppercase();
-                let amount_minor = money::parse(get("amount"), &currency).ok().filter(|_| !currency.is_empty());
-                if amount_minor != Some(0) {
-                    self.seen.owing.push(Owing { currency, amount_minor });
+                let amount_minor = money::parse(get("amount"), &currency).ok().filter(|n| *n == 0 || !currency.is_empty());
+                if amount_minor == Some(0) {
+                    return;
                 }
+                let payer = [("people", "person_id"), ("companies", "company_id")].into_iter().find(|p| !get(p.1).is_empty());
+                self.seen.owing.push(Owing {
+                    line,
+                    id: id.into(),
+                    payer: payer.map(|(file, c)| Listed { file: file.into(), key: get(c).into() }),
+                    club: get("club_id").into(),
+                    currency,
+                    amount: clip(get("amount")),
+                    amount_minor,
+                });
             }
             _ => {}
         }
