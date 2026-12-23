@@ -68,8 +68,9 @@ fn key(run: Uuid) -> i64 {
 /// None when somebody else is at it and does not end within a few seconds.
 pub(super) async fn take(app: &App, run: Uuid) -> Result<Option<Mine>> {
     let mut held_by = app.pool.acquire().await?.detach();
-    // A server that lost its power says no goodbye, so the database has to find out by itself.
-    sqlx::raw_sql("SET tcp_keepalives_idle = 30; SET tcp_keepalives_interval = 10; SET tcp_keepalives_count = 3; SET lock_timeout = '5s'")
+    // A server that lost its power says no goodbye, so the database has to find out by itself. This connection is
+    // quiet while many payers are charged, which can take longer than a team's connections may be.
+    sqlx::raw_sql("SET idle_session_timeout = '20min'; SET tcp_keepalives_idle = 30; SET tcp_keepalives_interval = 10; SET tcp_keepalives_count = 3; SET lock_timeout = '5s'")
         .execute(&mut held_by)
         .await?;
     match sqlx::query("SELECT pg_advisory_lock($1)").bind(key(run)).execute(&mut held_by).await {
