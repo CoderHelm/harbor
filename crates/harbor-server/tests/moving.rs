@@ -136,8 +136,13 @@ async fn a_stopped_load_carries_on_with_the_same_counts(pool: PgPool) {
     let files = demo::tidewater(80, false, day());
     let whole = run_folder(&app, &files, "whole", false, &actor()).await.unwrap();
     sqlx::raw_sql(
-        "SET session_replication_role = replica;
+        // Emptying the clubs empties the imports too, and it is this one that carries on.
+        "CREATE TEMP TABLE batch AS TABLE platform.import_batch;
+         CREATE TEMP TABLE file AS TABLE platform.import_file;
+         SET session_replication_role = replica;
          TRUNCATE platform.club, people.person, catalog.plan, platform.import_record, platform.audit_log CASCADE;
+         INSERT INTO platform.import_batch TABLE batch;
+         INSERT INTO platform.import_file TABLE file;
          RESET session_replication_role;",
     )
     .execute(&pool)

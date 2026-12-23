@@ -35,6 +35,30 @@ const FREE: &[&str] = &[
     "POST /v1/enrolments/{id}/cancel",
     "POST /v1/programs/{id}/enrolments",
     "POST /v1/schedule/sessions/{id}/attendance",
+    // Moving a club. These find what the first one made or did, or write the same again, and none of them charges.
+    "POST /v1/moves",
+    "PUT /v1/moves/{id}",
+    "PUT /v1/moves/{id}/asks/{kind}",
+    "PUT /v1/moves/{id}/changes/{change}",
+    "POST /v1/moves/{id}/close",
+    "PUT /v1/moves/{id}/days/{day}",
+    "POST /v1/moves/{id}/drop",
+    "PUT /v1/moves/{id}/freeze",
+    "DELETE /v1/moves/{id}/gates/{gate}/pass",
+    "PUT /v1/moves/{id}/gates/{gate}/pass",
+    "POST /v1/moves/{id}/incoming/{change}/settle",
+    "POST /v1/moves/{id}/parts/{part}/waive",
+    "POST /v1/moves/{id}/people",
+    "POST /v1/moves/{id}/proofs",
+    "POST /v1/moves/{id}/reasons",
+    "POST /v1/moves/{id}/sample",
+    "PUT /v1/moves/{id}/sample/{person}",
+    "POST /v1/moves/{id}/sheet",
+    "PUT /v1/moves/{id}/sheet/{line}",
+    "PUT /v1/moves/{id}/staff",
+    "POST /v1/moves/{id}/turns/{turn}/stop",
+    "PUT /v1/moves/{id}/turns/{turn}/unbilled",
+    "PUT /v1/feeds/{source}",
     // Nothing is written.
     "POST /v1/billing/splits/preview",
     "POST /v1/imports/{id}/mapping/try",
@@ -176,7 +200,8 @@ async fn without_a_key_no_money_moves(pool: PgPool) {
     let app = app(pool);
     let desk = with_person(&app, harbor::auth::PERMISSIONS).await;
     for (method, path) in NEEDS_KEY {
-        let path = path.replace("{id}", "0190a000-0000-7000-8000-000000000000");
+        let part = |p: &str| if p.starts_with('{') { "0190a000-0000-7000-8000-000000000000".to_string() } else { p.to_string() };
+        let path = path.split('/').map(part).collect::<Vec<_>>().join("/");
         let desk = || Client { app: app.clone(), headers: desk.headers.clone() };
         for sent in [desk(), desk().with("idempotency-key", "")] {
             let r = sent.send(method, &path, Some(json!({}))).await;

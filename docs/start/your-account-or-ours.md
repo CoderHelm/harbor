@@ -9,9 +9,6 @@ order: 1
 
 It is the same program both ways, with the same screens and the same API. You can start one way and move to the other, because everything you can load can also be taken out as [plain files](../taking-data-out.md).
 
-> [!NOTE]
-> Hosted Harbor is not open yet. It opens soon, after an outside review of its security. This page will then say how to sign up.
-
 | | We run it | You run it |
 | --- | --- | --- |
 | Where | On our servers | In your own AWS account |

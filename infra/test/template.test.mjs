@@ -234,6 +234,13 @@ test("the sign-in settings are JSON, and hold no secret", () => {
   }
 });
 
+test("the worker can take deliveries away, and a clock tells it to look for them", () => {
+  const files = statements(t.Resources.WorkerRole).filter((s) => [s.Action].flat().includes("s3:DeleteObject"));
+  assert.ok(files.some((s) => JSON.stringify(s.Resource).includes("/incoming/*")));
+  assert.ok(files.every((s) => !JSON.stringify(s.Resource).includes("/moves/*")));
+  assert.equal(t.Resources.Follow.Properties.Targets[0].Input, '{"job":"follow"}');
+});
+
 test("with a boundary from outside, nothing in the stack can change the stack", () => {
   assert.equal(t.Parameters.RolesBoundary.Default, "");
   assert.deepEqual(t.Conditions.UpdatesItself, { "Fn::Equals": [{ Ref: "RolesBoundary" }, ""] });

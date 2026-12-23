@@ -120,7 +120,7 @@ test("a plan over weeks becomes rows with bars, and a line it cannot read stops 
 
 test("a folder that waits names each link and picture that is missing, and nothing in code", () => {
   const text = "[a](costs.md#x) [b](gone.md) ![c](images/gone.png) [d](https://example.com) [e](#here) `[f](no.md)`\n\n```md\n[g](no.md)\n```\n";
-  assert.deepEqual(gaps("docs/status.md", text), ["docs/status.md needs gone.md", "docs/status.md needs images/gone.png"]);
+  assert.deepEqual(gaps("docs/api.md", text), ["docs/api.md needs gone.md", "docs/api.md needs images/gone.png"]);
 });
 
 test("security.txt has not run out", () => {
@@ -151,4 +151,8 @@ test("the check of the live pages finds one that is old, and one that is missing
   const get = async (url) => (there[url] ? Buffer.from(there[url]) : undefined);
   assert.deepEqual(await different("https://x", folder, get), { looked: 3, wrong: ["/docs/", "/robots.txt"] });
   await assert.rejects(different("https://x", mkdtempSync(join(tmpdir(), "harbor-live-")), get), /Build the site first/);
+});
+
+test("a page says what is there, and keeps no list of what is missing or planned", () => {
+  for (const [path, text] of html) assert.doesNotMatch(text, /what works today|where harbor stands|roadmap|being built|not ready to run|not built yet|not open yet|before its first release/i, path);
 });
