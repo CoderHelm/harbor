@@ -113,15 +113,6 @@ CREATE TABLE memberships.brought_price (
 );
 CREATE INDEX brought_price_membership ON memberships.brought_price (membership_id);
 
--- The record an import wrote once for the price of a plan at a club. A line without a draft and without a
--- published version is one that somebody threw away, and it is not written again.
-CREATE TABLE catalog.price_from_import (
-  plan_id  uuid NOT NULL REFERENCES catalog.plan (id),
-  club_id  uuid NOT NULL REFERENCES platform.club (id),
-  item_id  uuid NOT NULL UNIQUE REFERENCES catalog.item (id),
-  PRIMARY KEY (plan_id, club_id)
-);
-
 ALTER TABLE memberships.membership_person
   ADD CONSTRAINT membership_person_once EXCLUDE USING gist (membership_id WITH =, person_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&);
 
