@@ -68,7 +68,7 @@ Every error has `type` and `detail`. Answers of `/v1/oauth/token` also have `err
 | `signed_out` (401) | Refresh. If that fails, show the sign-in button |
 | `invalid_grant` | The code, refresh token or signed token has run out, was used before or was taken back. Sign in again |
 | `prove_again` (403) | Money and memberships need a sign-in from the last ten minutes. Send the member to the sign-in page once more, with `prompt=login`, and repeat the request |
-| `prove_better` (403) | The same, and a code by email was not enough, because others share that email. Tell them to use their passkey or password |
+| `prove_better` (403) | The same, and a code by email was not enough, because other adults share that email. Tell them to use their passkey or password |
 | `email_unproven` (403) | The club has a new email for them. They sign in with that one once |
 | `scope_needed` (403) | Ask for the scope when signing in |
 | `invalid_client` (401) | The key or the secret is wrong, or the app was switched off |

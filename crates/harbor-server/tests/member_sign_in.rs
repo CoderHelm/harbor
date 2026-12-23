@@ -369,7 +369,7 @@ async fn whatever_ends_a_sign_in_ends_what_stands_on_it(pool: PgPool) {
     for sql in [
         "UPDATE people.person SET status = 'closed' WHERE first_name = 'Ada'",
         "UPDATE people.person_contact SET ended_at = now(), is_primary = false WHERE value = 'ada@example.com'",
-        "INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) SELECT gen_random_uuid(), id, '{sign_in}', 'x', current_date, '{}' FROM people.person WHERE first_name = 'Ada'",
+        "INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) SELECT gen_random_uuid(), id, '{sign_in}', 'x', platform.today(NULL), '{}' FROM people.person WHERE first_name = 'Ada'",
         "UPDATE members.app SET ended_at = now()",
         "UPDATE members.session SET idle_until = now()",
         "SELECT members.end_sessions(id, 'by_staff') FROM people.person WHERE first_name = 'Ada'",
@@ -431,7 +431,7 @@ async fn the_log_says_who_came_in_who_was_refused_and_who_left(pool: PgPool) {
     assert_eq!((out.len(), &out[0].0["kind"], &out[0].1["with_id"]), (1, &json!("member"), &json!(w.id)));
 
     // Whoever is blocked gets no code, and staff see that they tried.
-    w.run("INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) SELECT gen_random_uuid(), id, '{sign_in}', 'x', current_date, '{}' FROM people.person WHERE first_name = 'Ada'").await;
+    w.run("INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) SELECT gen_random_uuid(), id, '{sign_in}', 'x', platform.today(NULL), '{}' FROM people.person WHERE first_name = 'Ada'").await;
     let kept = w.open(&[]).await;
     kept.post("/v1/oauth/email", &[("email", "ada@example.com")]).await;
     assert_eq!(kept.mailed().await, None);

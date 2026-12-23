@@ -63,7 +63,7 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 ## 429
 
-`too_many`: too many requests from one visitor, or for one member. Wait as many seconds as `Retry-After` says. This is for websites, apps and signing in. For a secret key it is the `403` of the firewall above.
+`too_many`: too many requests from one visitor, or for one member. `Retry-After` says how many seconds to wait. `RateLimit` says with every answer how many are left. This is for websites, apps and signing in. For a secret key it is the `403` of the firewall above.
 
 ## 500
 

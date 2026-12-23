@@ -276,7 +276,7 @@ async fn directory() -> Result<(), lambda_runtime::Error> {
 /// Reads the databases of other systems. Runs outside the database's network and cannot reach the database.
 async fn reader() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let files = store(&config)?;
     let keep = Keep::Parameters { client: aws_sdk_ssm::Client::new(&config), prefix: var("HARBOR_SECRETS")? };
     let reader = Outside::new(keep, std::env::temp_dir().join("reading"), false);
     let (files, reader) = (&files, &reader);
