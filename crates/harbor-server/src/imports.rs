@@ -258,6 +258,8 @@ struct Here {
     gone: bool,
     /// Harbor holds more about it now than a file can say, so a file never replaces it.
     settled: bool,
+    /// It lies on a record that was made one with another, where nobody looks for it.
+    stray: bool,
 }
 
 async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lock: bool) -> Result<HashMap<String, Here>> {
@@ -286,8 +288,14 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
         .iter()
         .map(|r| {
             let loaded: Option<i32> = r.get("target_version");
-            let here =
-                Here { target: r.get("id"), fingerprint: r.get("fingerprint"), edited: loaded != Some(r.get("version")), gone: r.get("gone"), settled: false };
+            let here = Here {
+                target: r.get("id"),
+                fingerprint: r.get("fingerprint"),
+                edited: loaded != Some(r.get("version")),
+                gone: r.get("gone"),
+                settled: false,
+                stray: false,
+            };
             (r.get("key"), here)
         })
         .collect())
@@ -309,6 +317,8 @@ fn fate(source: &str, file: &str, here: Option<&Here>, fingerprint: &str, overwr
         Some(_) if classes::once(file) => Fate::Same,
         // It was taken back when it went missing, and here it is again.
         Some(h) if class && h.gone => Fate::Changed,
+        // The same row again, written to the record that was kept.
+        Some(h) if h.stray && !h.settled && !class && (!h.edited || overwrite) => Fate::Changed,
         Some(h) if h.fingerprint.as_deref() == Some(fingerprint) => Fate::Same,
         // Nobody can edit a class here while another system runs it.
         Some(h) if h.settled || (h.edited && !overwrite && !class) => Fate::Kept,
@@ -368,6 +378,41 @@ async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<Stri
     Ok(())
 }
 
+/// While another system runs a club, nobody changes here what its files say about a right. Two records made one can have
+/// written it again before that, and then its files count all the same.
+async fn mark_theirs(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
+    let ids: Vec<Uuid> = here.values().filter(|h| h.edited).map(|h| h.target).collect();
+    if file != "relationships" || ids.is_empty() {
+        return Ok(());
+    }
+    let sql = "SELECT id FROM people.relationship WHERE id = ANY($1) AND platform.person_runner(to_person_id, 'people') = 'there'";
+    let theirs: HashSet<Uuid> = sqlx::query_scalar(sql).bind(ids).fetch_all(db).await?.into_iter().collect();
+    here.values_mut().filter(|h| theirs.contains(&h.target)).for_each(|h| h.edited = false);
+    Ok(())
+}
+
+/// Rows that came in for somebody while their record was made one with another. A tie between the two stays behind on purpose.
+async fn mark_stray(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
+    let sql = match file {
+        "memberships" | "payment_methods" | "balances" => format!(
+            "SELECT t.id FROM {} t JOIN billing.account a ON a.id = t.account_id JOIN people.person p ON p.id = a.person_id
+             WHERE t.id = ANY($1) AND a.merged_into IS NULL AND p.merged_into IS NOT NULL",
+            table(file)
+        ),
+        "households" => {
+            "SELECT t.id FROM people.household t JOIN people.person p ON p.id = t.primary_person_id WHERE t.id = ANY($1) AND p.merged_into IS NOT NULL".into()
+        }
+        "old_ids" | "contacts" | "household_members" | "membership_people" | "notes" | "class_bookings" => {
+            format!("SELECT t.id FROM {} t JOIN people.person p ON p.id = t.person_id WHERE t.id = ANY($1) AND p.merged_into IS NOT NULL", table(file))
+        }
+        _ => return Ok(()),
+    };
+    let ids: Vec<Uuid> = here.values().map(|h| h.target).collect();
+    let stray: HashSet<Uuid> = sqlx::query_scalar(fixed(sql)).bind(ids).fetch_all(db).await?.into_iter().collect();
+    here.values_mut().for_each(|h| h.stray = stray.contains(&h.target));
+    Ok(())
+}
+
 /// What a load has to respect besides the files.
 struct Around {
     reach: Reach,
@@ -384,6 +429,8 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
             let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
             let mut here = here(db, &checked.source, file.spec.name, &keys, false).await?;
             mark_settled(db, file.spec.name, &mut here).await?;
+            mark_stray(db, file.spec.name, &mut here).await?;
+            mark_theirs(db, file.spec.name, &mut here).await?;
             for row in chunk {
                 let what = fate(&checked.source, file.spec.name, here.get(&row.id), &row.fingerprint(), overwrite);
                 match around.reach.of(file.spec.name, &row.id) {
@@ -549,8 +596,8 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             "INSERT INTO billing.account (id, person_id, club_id, currency)
              SELECT gen_random_uuid(), person_id, club_id, currency FROM jsonb_to_recordset($1) r(person_id uuid, club_id uuid, currency text)
              GROUP BY 2, 3, 4 ON CONFLICT DO NOTHING",
-            // What was posted before for this row is taken back in full, on the account it was posted to.
-            "WITH old AS (SELECT gen_random_uuid() AS txn, o.account_id, o.amount_minor, a.currency, r.as_of, r.actor
+            // What was posted before for this row is taken back in full, on the account it was posted to, or the one that took it over.
+            "WITH old AS (SELECT gen_random_uuid() AS txn, coalesce(a.merged_into, a.id) AS account_id, o.amount_minor, a.currency, r.as_of, r.actor
                FROM jsonb_to_recordset($1) r(id uuid, as_of date, actor jsonb) JOIN billing.opening_balance o ON o.id = r.id JOIN billing.account a ON a.id = o.account_id
                WHERE o.amount_minor <> 0)
              INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, memo, actor)
@@ -730,6 +777,34 @@ async fn targets(db: &mut PgConnection, w: &Writing<'_>, keys: &[&str]) -> Resul
     Ok(all)
 }
 
+/// Keeps everybody these rows name from being made one with somebody else until they are written. Accounts and classes come
+/// before people everywhere, and what is written later comes after them.
+async fn hold_named(db: &mut PgConnection, w: &Writing<'_>, chunk: &[Row], links: &Links, named: &[Uuid], there: &[Uuid]) -> Result<()> {
+    if named.is_empty() {
+        return Ok(());
+    }
+    if classes::kind(w.spec.name).is_some() {
+        let of = links.0.get("class_sessions");
+        let sessions: Vec<Uuid> = chunk.iter().filter_map(|row| of?.get(row.text("session_id")?).copied()).collect();
+        let clubs: Vec<Uuid> =
+            sqlx::query_scalar("SELECT DISTINCT club_id FROM bookings.session WHERE id = ANY($1) ORDER BY 1").bind(&sessions).fetch_all(&mut *db).await?;
+        for club in clubs {
+            crate::schedule::lock_schedule(db, club).await?;
+        }
+        sqlx::query("SELECT 1 FROM bookings.session WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(sessions).execute(&mut *db).await?;
+    }
+    if ["memberships", "payment_methods", "balances"].contains(&w.spec.name) {
+        let sql = format!(
+            "SELECT 1 FROM billing.account WHERE person_id = ANY($1) OR id IN (SELECT unnest(ARRAY[a.id, a.merged_into]) FROM {} t JOIN billing.account a ON a.id = t.account_id WHERE t.id = ANY($2))
+             ORDER BY id FOR KEY SHARE",
+            table(w.spec.name)
+        );
+        sqlx::query(fixed(sql)).bind(named).bind(there).execute(&mut *db).await?;
+    }
+    sqlx::query("SELECT 1 FROM people.person WHERE id = ANY($1) ORDER BY id FOR KEY SHARE").bind(named).execute(db).await?;
+    Ok(())
+}
+
 /// Loads one chunk in one transaction, together with the count of what was done.
 async fn load_chunk(
     db: &mut PgConnection,
@@ -745,11 +820,13 @@ async fn load_chunk(
     // Two records can be made one while this waits for them. Then the rows are about the one that was kept.
     loop {
         let named: Vec<Uuid> = chunk.iter().flat_map(|row| w.spec.columns.iter().filter_map(|c| links.person(c, row))).collect();
+        let there = targets(db, w, &keys).await?;
         let mut same = true;
         if asks::ASKED.contains(&w.spec.name) {
-            let there = targets(db, w, &keys).await?;
             asks::hold_people_of(db, w.spec.name, &named, &there).await?;
             same = targets(db, w, &keys).await? == there;
+        } else {
+            hold_named(db, w, chunk, links, &named, &there).await?;
         }
         if !links.follow_people(db, &named).await? && same {
             break;
@@ -757,6 +834,8 @@ async fn load_chunk(
     }
     let mut here = here(db, w.source, w.spec.name, &keys, true).await?;
     mark_settled(db, w.spec.name, &mut here).await?;
+    mark_stray(db, w.spec.name, &mut here).await?;
+    mark_theirs(db, w.spec.name, &mut here).await?;
     let mut refused = Vec::new();
     let mut told = Vec::new();
     let mut ready = Vec::new();
@@ -792,6 +871,12 @@ async fn load_chunk(
         let fingerprint = row.fingerprint();
         let found = here.get(&row.id);
         let mut what = fate(w.source, w.spec.name, found, &fingerprint, overwrite);
+        let mut stays = |what: Fate| {
+            if found.is_some_and(|h| h.stray) && matches!(what, Fate::Same | Fate::Kept) {
+                let message = "It is still on a closed record that was made one with another. This load left it there, because it was changed in Harbor or a file cannot move it.";
+                told.push(Told { line: sent.line, id: sent.id.clone(), message: message.into() });
+            }
+        };
         match around.reach.of(w.spec.name, &row.id) {
             Stand::NotChosen => {
                 counts.left += 1;
@@ -799,6 +884,7 @@ async fn load_chunk(
             }
             Stand::Here | Stand::Frozen if what == Fate::Same => {}
             stand @ (Stand::Here | Stand::Frozen) => {
+                stays(Fate::Kept);
                 counts.held += 1;
                 if stand == Stand::Here {
                     incoming.push(about(row, &fingerprint));
@@ -814,6 +900,7 @@ async fn load_chunk(
                 row
             }
             Some((_, false)) => {
+                stays(Fate::Same);
                 if let Some(h) = found {
                     says(sent, h.target, links);
                 }
@@ -823,6 +910,7 @@ async fn load_chunk(
             _ => row,
         };
         if matches!(what, Fate::Same | Fate::Kept) {
+            stays(what);
             if let Some(h) = found {
                 says(sent, h.target, links);
             }
@@ -1377,9 +1465,13 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, reach: &Reach) 
                 "SELECT m.club_id, l.currency::text, sum(l.amount_minor)::bigint FROM memberships.membership m
                  JOIN memberships.membership_price_line l ON l.membership_id = m.id AND l.reason = 'imported' WHERE m.id = ANY($1) GROUP BY 1, 2"
             } else {
-                "SELECT a.club_id, l.currency::text, sum(l.amount_minor)::bigint FROM billing.opening_balance o JOIN billing.account a ON a.id = o.account_id
-                 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE o.id = ANY($1)
-                   AND EXISTS (SELECT 1 FROM billing.ledger_entry s WHERE s.txn_id = l.txn_id AND s.ledger_code = 'opening') GROUP BY 1, 2"
+                // Two accounts made one keep what was posted before on the old one, and what replaces it is on the one that was kept.
+                "WITH own AS (SELECT account_id AS id FROM billing.opening_balance WHERE id = ANY($1)),
+                 of AS (SELECT id FROM own UNION SELECT a.id FROM billing.account a JOIN own ON own.id = a.merged_into
+                   WHERE NOT EXISTS (SELECT 1 FROM billing.opening_balance o WHERE o.account_id = a.id))
+                 SELECT a.club_id, l.currency::text, sum(l.amount_minor)::bigint FROM of JOIN billing.account a ON a.id = of.id
+                 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
+                 WHERE EXISTS (SELECT 1 FROM billing.ledger_entry s WHERE s.txn_id = l.txn_id AND s.ledger_code = 'opening') GROUP BY 1, 2"
             };
             let sums: Vec<(Uuid, String, i64)> = sqlx::query_as(sql).bind(&targets).fetch_all(&mut *db).await?;
             let held: HashMap<(Uuid, String), i64> = sums.into_iter().map(|(c, u, n)| ((c, u), n)).collect();

@@ -53,6 +53,8 @@ For every change you can choose one of three things:
 | **Only in Harbor** | Harbor keeps it. Your old system has no place for it |
 | **Keep theirs** | Your old system is right. Harbor takes its value, and takes out what was added in Harbor |
 
+A right over somebody can have become part of another one, when two records of the holder were made one. Then nobody can tell which part was added in Harbor, and **Keep theirs** says so and changes nothing. If that other right was given in Harbor, end it under **Household** and choose **Keep theirs** again. If your old system has it, choose **Keep theirs** on its own line, or change it there, load the next export, and choose **Only in Harbor** here.
+
 What was taken out does not come back by itself. If it was right after all, add it in your old system, and the next export brings it.
 
 For a new member or a new membership, press **Write its number there** and enter the number your old system gave. Harbor finds most of them by itself. **When it is not sure, it asks.** A membership sold on the 3rd and typed in there as the 20th could be one or two. Harbor does not load the second one, and names it under the refused rows, until you have said which it is.

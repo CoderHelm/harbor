@@ -622,23 +622,24 @@ pub async fn take_out(db: &mut PgConnection, turn: Uuid, club: Uuid, file: &str,
 }
 
 /// Two records made one also made one of their ties to the same person, and nobody can tell any more which rights came from
-/// which. So these are looked at before they end.
+/// which. So one that is empty already is not taken out as long as another of the same two stands.
 async fn still_apart(db: &mut PgConnection, id: Uuid) -> Result<()> {
-    let joined: Option<(String, String)> = sqlx::query_as(
-        "SELECT f.first_name || ' ' || f.last_name, t.first_name || ' ' || t.last_name FROM people.relationship g
+    let stands: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT f.first_name || ' ' || f.last_name, t.first_name || ' ' || t.last_name, people.tie_here(k) FROM people.relationship g
          JOIN people.relationship k ON k.from_person_id = g.from_person_id AND k.to_person_id = g.to_person_id AND k.kind = g.kind AND k.id <> g.id AND k.rights <> '{}'
            AND (k.ends_on IS NULL OR k.ends_on >= platform.today(NULL))
-         JOIN people.person f ON f.id = g.from_person_id JOIN people.person t ON t.id = g.to_person_id
-         WHERE g.id = $1 AND g.rights = '{}' AND EXISTS (SELECT 1 FROM people.person_merge m, jsonb_array_elements(m.before -> 'gone' -> 'relationships') was
-           WHERE m.kept_id IN (g.from_person_id, g.to_person_id) AND was ->> 'id' = g.id::text AND was -> 'rights' <> '[]') LIMIT 1",
+         JOIN people.person f ON f.id = g.from_person_id JOIN people.person t ON t.id = g.to_person_id WHERE g.id = $1 AND g.rights = '{}' LIMIT 1",
     )
     .bind(id)
     .fetch_optional(db)
     .await?;
-    let Some((from, to)) = joined else { return Ok(()) };
-    Err(Error::conflict(format!(
-        "Two records were made one since, and with them what {from} may do for {to}. Change or end that under Household on the page of either, then say here that it is only in Harbor."
-    )))
+    let Some((from, to, here)) = stands else { return Ok(()) };
+    let how = if here == "nothing" {
+        "Your current system has that one. If it has a line of its own here, choose Keep theirs on it. If it allows too much there, change or end it there. Load the next export, and then choose Only in Harbor on this line."
+    } else {
+        "End that one under Household on the page of either, and then choose Keep theirs here again."
+    };
+    Err(Error::conflict(format!("{from} still has a right over {to} that this one may have become part of. {how}")))
 }
 
 /// Without the freeze the membership is active, unless another one holds it.

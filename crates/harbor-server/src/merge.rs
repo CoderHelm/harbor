@@ -260,6 +260,8 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     };
     let tx = &mut change.tx;
     let gone = body.other_id;
+    // Whoever moves money holds the account first and then looks at the person, so the accounts come first here too.
+    sqlx::query("SELECT id FROM billing.account WHERE person_id = ANY($1) ORDER BY id FOR UPDATE").bind(vec![id, gone]).execute(&mut **tx).await?;
     joining::hold(tx, id, gone).await?;
     hold_family(tx, id, gone).await?;
     let locked: Vec<(Uuid, i32)> =
@@ -367,8 +369,8 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     change.finish(&app, answer).await
 }
 
-/// Takes both records and everybody they have a tie with, in the order everybody takes people. Whoever changes one of these
-/// ties holds both of its ends.
+/// Takes both records and everybody they have a tie with, in the order everybody takes people, and then the ties. Whoever
+/// changes one of these holds both of its ends, and a program from before that waits for the tie itself.
 async fn hold_family(db: &mut PgConnection, id: Uuid, gone: Uuid) -> Result<()> {
     let mut held = HashSet::new();
     loop {
@@ -383,6 +385,11 @@ async fn hold_family(db: &mut PgConnection, id: Uuid, gone: Uuid) -> Result<()> 
             return Ok(());
         }
         people::lock(db, &who).await?;
+        sqlx::query("SELECT 1 FROM people.relationship WHERE from_person_id IN ($1, $2) OR to_person_id IN ($1, $2) ORDER BY id FOR UPDATE")
+            .bind(id)
+            .bind(gone)
+            .execute(&mut *db)
+            .await?;
         held.extend(who);
     }
 }

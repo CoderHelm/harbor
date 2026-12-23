@@ -62,6 +62,9 @@ pub struct PersonTie {
     /// Nobody at the club gave these rights, as far as Harbor can tell. The holder cannot use them as a member until somebody
     /// confirms them with `confirmEmails`.
     pub unconfirmed: bool,
+    /// What staff can do with it here. `change` is everything. At a club that another system runs it is `end` for one that
+    /// was given in Harbor, and `nothing` for one that came from the files of that system.
+    pub here: String,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -137,7 +140,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     }
     let ties = sqlx::query_as(
         "SELECT r.id, r.version, r.kind, CASE WHEN r.from_person_id = $1 THEN k.name ELSE k.inverse_name END AS reads, p.id AS person_id, p.first_name || ' ' || p.last_name AS name,
-           r.rights, r.from_person_id = $1 AS holds, r.starts_on, r.ends_on, NOT r.confirmed AS unconfirmed
+           r.rights, r.from_person_id = $1 AS holds, r.starts_on, r.ends_on, NOT r.confirmed AS unconfirmed, people.tie_here(r) AS here
          FROM people.relationship r JOIN people.relationship_kind k ON k.code = r.kind
          JOIN people.person p ON p.id = CASE WHEN r.from_person_id = $1 THEN r.to_person_id ELSE r.from_person_id END
          WHERE $1 IN (r.from_person_id, r.to_person_id) AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL)) AND r.rights <> '{}' ORDER BY holds DESC, name, r.id",
@@ -690,6 +693,10 @@ async fn end_of(tx: &mut PgConnection, caller: &Caller, person: Uuid, ties: &[Uu
 
 /// No rights from this moment, whatever the day says.
 async fn stop(tx: &mut PgConnection, caller: &Caller, before: &TieMade) -> Result<TieMade> {
+    let here: String = sqlx::query_scalar("SELECT people.tie_here(r) FROM people.relationship r WHERE id = $1").bind(before.id).fetch_one(&mut *tx).await?;
+    if here == "nothing" {
+        return Err(Error::run_there("Your current system has this right. End it there, and it ends here with the next load."));
+    }
     sqlx::query("UPDATE people.relationship SET rights = '{}', ends_on = greatest(platform.today(NULL) - 1, starts_on), version = version + 1, updated_at = now() WHERE id = $1")
         .bind(before.id)
         .execute(&mut *tx)
@@ -857,9 +864,9 @@ pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<U
     change.finish(&app, answer).await
 }
 
-/// End a tie now. Its rights stop at once.
+/// End a tie now. Its rights stop at once. At a club that another system runs, one that came from its files ends there and with the next load.
 #[utoipa::path(post, path = "/v1/relationships/{id}/end", operation_id = "endRelationship", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
-    responses((status = 200, body = TieMade), (status = 412, body = Problem)))]
+    responses((status = 200, body = TieMade), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn end_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
     let expected = change::expected_version(&headers)?;

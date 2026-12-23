@@ -21728,7 +21728,7 @@
         "tags": [
           "People"
         ],
-        "summary": "End a tie now. Its rights stop at once.",
+        "summary": "End a tie now. Its rights stop at once. At a club that another system runs, one that came from its files ends there and with the next load.",
         "operationId": "endRelationship",
         "parameters": [
           {
@@ -21772,6 +21772,16 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -39442,7 +39452,8 @@
           "name",
           "rights",
           "holds",
-          "unconfirmed"
+          "unconfirmed",
+          "here"
         ],
         "properties": {
           "ends_on": {
@@ -39451,6 +39462,10 @@
               "null"
             ],
             "format": "date"
+          },
+          "here": {
+            "type": "string",
+            "description": "What staff can do with it here. `change` is everything. At a club that another system runs it is `end` for one that\nwas given in Harbor, and `nothing` for one that came from the files of that system."
           },
           "holds": {
             "type": "boolean",

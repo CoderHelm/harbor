@@ -197,3 +197,30 @@ test("staff look through the emails nobody has confirmed and confirm several", a
   await expect(page.getByText("1 person confirmed.")).toHaveCount(0);
   await key.dispose();
 });
+
+test("a right at a club that another system runs ends here only when it was given here", async ({ page }) => {
+  const now = Date.now(), last = `Brook ${now}`;
+  const staff = () => ({ headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() } });
+  const add = async (first_name: string, birth_date: string) => ((await (await page.request.post("/v1/people", { ...staff(), data: { first_name, last_name: last, birth_date } })).json()) as { id: string }).id;
+  const child = await add("Pia", "2018-02-03");
+  for (const first of ["Ines", "Otis"]) {
+    const made = await page.request.post("/v1/relationships", { ...staff(), data: { from_person_id: await add(first, "1985-04-01"), to_person_id: child, kind: "guardian", rights: ["view"] } });
+    expect(made.ok(), await made.text()).toBe(true);
+  }
+  await page.route(`**/v1/people/${child}/family`, async (route) => {
+    const answer = await route.fetch(), family = (await answer.json()) as { ties: { name: string; here: string }[] };
+    for (const t of family.ties) t.here = t.name.startsWith("Ines") ? "nothing" : "end";
+    await route.fulfill({ response: answer, json: family });
+  });
+  await page.goto(`/members/${child}/household`);
+  const ines = page.getByRole("row", { name: new RegExp(`Ines ${last}`) }), otis = page.getByRole("row", { name: new RegExp(`Otis ${last}`) });
+  await expect(ines.getByText("Your current system has this right. Change or end it there, and it comes with the next load.")).toBeVisible();
+  await expect(ines.getByRole("button")).toHaveCount(0);
+  await expect(otis.getByRole("button")).toHaveCount(1);
+  await look(page, "rights-at-a-followed-club");
+  await otis.getByRole("button", { name: `End what Otis ${last} may do for Pia ${last}` }).click();
+  await expect(page.getByRole("dialog").getByText("New rights are given in your current system.")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "End it now" }).click();
+  await expect(otis).toHaveCount(0);
+  await expect(ines).toBeVisible();
+});

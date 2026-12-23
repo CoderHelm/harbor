@@ -82,6 +82,22 @@ pub async fn club_today(db: &mut PgConnection, club: Uuid) -> Result<NaiveDate> 
     Ok(today_in(&zone, Utc::now()))
 }
 
+/// Keeps whoever pays for this membership or is on it, and everybody in `named`, from becoming one with somebody else until
+/// the end of the transaction. Accounts come first, then people, and then memberships, as when two records are made one.
+pub async fn hold(db: &mut PgConnection, membership: Option<Uuid>, named: &[Uuid]) -> Result<()> {
+    for sql in [
+        "WITH all_of AS (SELECT id, merged_into FROM billing.account WHERE person_id = ANY($2) OR id IN (SELECT account_id FROM memberships.membership WHERE id = $1
+             UNION SELECT (details ->> 'account_id')::uuid FROM memberships.membership_change WHERE membership_id = $1))
+         SELECT 1 FROM billing.account WHERE id IN (SELECT id FROM all_of UNION SELECT merged_into FROM all_of) ORDER BY id FOR KEY SHARE",
+        "WITH all_of AS (SELECT id, merged_into FROM people.person WHERE id = ANY($2) OR id IN (SELECT person_id FROM memberships.membership_person WHERE membership_id = $1
+             UNION SELECT unnest(ARRAY[details ->> 'person_id', details ->> 'to_person']::uuid[]) FROM memberships.membership_change WHERE membership_id = $1))
+         SELECT 1 FROM people.person WHERE id IN (SELECT id FROM all_of UNION SELECT merged_into FROM all_of) ORDER BY id FOR KEY SHARE",
+    ] {
+        sqlx::query(sql).bind(membership).bind(named).execute(&mut *db).await?;
+    }
+    Ok(())
+}
+
 /// One membership, held for this transaction so that two changes cannot pass each other.
 pub async fn open(db: &mut PgConnection, id: Uuid) -> Result<Record> {
     open_at(db, id, Utc::now()).await

@@ -77,6 +77,7 @@ struct Ready {
 }
 
 async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) -> Result<Ready> {
+    store::hold(db, None, &[&[ask.holder_id, ask.payer_id], ask.covers.as_slice()].concat()).await?;
     named(db, caller, "holder_id", ask.holder_id).await?;
     named(db, caller, "payer_id", ask.payer_id).await?;
     for p in &ask.covers {

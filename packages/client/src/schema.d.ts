@@ -4196,7 +4196,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** End a tie now. Its rights stop at once. */
+        /** End a tie now. Its rights stop at once. At a club that another system runs, one that came from its files ends there and with the next load. */
         post: operations["endRelationship"];
         delete?: never;
         options?: never;
@@ -9651,6 +9651,11 @@ export interface components {
         PersonTie: {
             /** Format: date */
             ends_on?: string | null;
+            /**
+             * @description What staff can do with it here. `change` is everything. At a club that another system runs it is `end` for one that
+             *     was given in Harbor, and `nothing` for one that came from the files of that system.
+             */
+            here: string;
             /** @description Whether this person holds the rights, or the other one does. */
             holds: boolean;
             /** Format: uuid */
@@ -26628,6 +26633,15 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

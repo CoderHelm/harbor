@@ -334,20 +334,40 @@ DROP FUNCTION members.right_ends();
 -- Rights that nobody at the club gave open nothing for whoever holds them until a person confirms them. Whatever writes a tie
 -- has to say that a person did, so one that says nothing leaves it unconfirmed.
 ALTER TABLE people.relationship ADD COLUMN confirmed boolean NOT NULL DEFAULT false;
+-- What may be done here with a tie. At a club that another system runs, one that its files have is changed there and nowhere
+-- else. One that they never had, or have no more, can end here, since nobody could end it otherwise.
+CREATE FUNCTION people.tie_here(tie people.relationship) RETURNS text LANGUAGE sql STABLE
+  RETURN CASE WHEN platform.person_runner(tie.to_person_id, 'people') IS DISTINCT FROM 'there' THEN 'change'
+    WHEN EXISTS (SELECT 1 FROM platform.import_record r JOIN platform.move m ON m.source = r.source AND m.state IN ('preparing', 'switched')
+      JOIN people.person p ON p.id = tie.to_person_id
+      WHERE r.file = 'relationships' AND r.target_id = tie.id AND r.gone_at IS NULL
+        AND (m.club_id = p.home_club_id OR p.home_club_id IS NULL AND m.club_id IN (SELECT a.club_id FROM billing.account a WHERE a.person_id = p.id))) THEN 'nothing'
+    ELSE 'end' END;
 -- Whether somebody confirmed a tie is Harbor's own, whoever runs the members of the club. Only what the tie says is guarded.
+CREATE FUNCTION people.guard_tie() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM platform.steady();
+  IF TG_OP = 'UPDATE' AND NEW.rights = '{}' AND (NEW.from_person_id, NEW.to_person_id, NEW.kind) = (OLD.from_person_id, OLD.to_person_id, OLD.kind)
+    AND coalesce(current_setting('harbor.follows', true), '') <> 'on' AND people.tie_here(OLD) = 'end' THEN
+    RETURN NEW;
+  END IF;
+  PERFORM platform.guard(platform.person_runner(NEW.to_person_id, 'people'), 'people');
+  RETURN NEW;
+END $$;
 DROP TRIGGER relationship_run_by ON people.relationship;
 CREATE TRIGGER relationship_run_by BEFORE INSERT OR UPDATE OF from_person_id, to_person_id, kind, rights, starts_on, ends_on ON people.relationship
-  FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people', 'to_person_id');
+  FOR EACH ROW EXECUTE FUNCTION people.guard_tie();
 -- A program from before this can run over the same database and gives more rights without a word about them. So a tie that
 -- becomes more than what somebody confirmed waits again, until a statement of its own says that a person stands behind it.
+-- Another first day gives more only while the one before is still to come.
 CREATE FUNCTION people.waits_again() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   NEW.confirmed := false;
   RETURN NEW;
 END $$;
 CREATE TRIGGER relationship_grows BEFORE UPDATE ON people.relationship FOR EACH ROW
-  WHEN (OLD.confirmed AND NEW.confirmed AND (NOT NEW.rights <@ OLD.rights OR NEW.from_person_id <> OLD.from_person_id OR NEW.to_person_id <> OLD.to_person_id
-    OR coalesce(NEW.starts_on, '-infinity') < coalesce(OLD.starts_on, '-infinity') OR coalesce(NEW.ends_on, 'infinity') > coalesce(OLD.ends_on, 'infinity')))
+  WHEN (NEW.confirmed AND (NOT NEW.rights <@ OLD.rights OR NEW.from_person_id <> OLD.from_person_id OR NEW.to_person_id <> OLD.to_person_id
+    OR OLD.starts_on > members.day(NULL) AND coalesce(NEW.starts_on, '-infinity') < OLD.starts_on OR coalesce(NEW.ends_on, 'infinity') > coalesce(OLD.ends_on, 'infinity')))
   EXECUTE FUNCTION people.waits_again();
 -- Of those that are here already, only what somebody at the club gave and that is as it was then.
 UPDATE people.relationship t SET confirmed = true WHERE rights <> '{}' AND version = 1 AND EXISTS (SELECT 1 FROM platform.audit_log l

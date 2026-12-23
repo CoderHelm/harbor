@@ -43,6 +43,7 @@ pub async fn run(app: &App, now: DateTime<Utc>, deadline: Option<Instant>) -> Re
 async fn one(app: &App, id: Uuid, now: DateTime<Utc>) -> Result<()> {
     let mut db = app.pool.acquire().await?;
     let mut tx = db.begin().await?;
+    store::hold(&mut tx, Some(id), &[]).await?;
     let r = store::open_at(&mut tx, id, now).await?;
     let new = r.row.next_on.is_none();
     // Someone may have changed it while this waited.

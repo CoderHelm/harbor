@@ -578,6 +578,13 @@ pub(super) fn may_touch(r: &Record) -> Result<()> {
 
 /// Everything up to saving. The same steps make the preview and the change, so they cannot differ.
 pub(super) async fn prepare(db: &mut PgConnection, caller: &Caller, id: Uuid, ask: &NewChange) -> Result<Prepared> {
+    let new = match &ask.change {
+        Wanted::AddPerson { person_id } => vec![*person_id],
+        Wanted::ChangePayer { payer_id } => vec![*payer_id],
+        Wanted::TransferPerson { person_id, payer_id } => [*person_id].into_iter().chain(*payer_id).collect(),
+        _ => vec![],
+    };
+    store::hold(db, Some(id), &new).await?;
     let record = store::open(db, id).await?;
     caller.need_of("memberships.write", record.row.club_id, "membership")?;
     match &ask.change {
@@ -787,6 +794,7 @@ pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let found: Option<(Uuid,)> =
         sqlx::query_as("SELECT membership_id FROM memberships.membership_change WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
     let (membership,) = found.ok_or_else(|| Error::not_found("change"))?;
+    store::hold(tx, Some(membership), &[]).await?;
     let mut r = store::open(tx, membership).await?;
     caller.need_of("memberships.write", r.row.club_id, "change")?;
     if r.row.version != expected {

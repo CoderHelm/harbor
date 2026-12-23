@@ -142,8 +142,9 @@ function TieRow({ tie: t, person, name }: { tie: Tie; person: string; name: stri
   return (
     <tr>
       <th scope="row"><Link className="link" to={`/members/${t.person_id}`}>{t.name}</Link><small>{name} is {t.reads.toLowerCase()} {t.name}</small></th>
-      <td>{t.rights.length ? <>{who} may {can(t.rights)} for {whom}.</> : <span className="quiet">Nothing</span>}{t.ends_on && <small>Until {date(t.ends_on)}</small>}{t.unconfirmed && <><small><Problem>{unconfirmed(t.rights)}</Problem></small><small>{who} cannot use it when they sign in.{writes && <> <Link className="link" to="/emails-to-confirm">Confirm it</Link></>}</small></>}</td>
-      <td className="right">{writes && <TextButton aria-label={`Change what ${who} may do for ${whom}`} onClick={() => setChanging(true)}>Change</TextButton>}{changing && <ChangeTie tie={t} holder={t.holds ? person : t.person_id} who={who} whom={whom} onClose={() => setChanging(false)} />}</td>
+      <td>{t.rights.length ? <>{who} may {can(t.rights)} for {whom}.</> : <span className="quiet">Nothing</span>}{t.ends_on && <small>Until {date(t.ends_on)}</small>}{t.unconfirmed && <><small><Problem>{unconfirmed(t.rights)}</Problem></small><small>{who} cannot use it when they sign in.{writes && <> <Link className="link" to="/emails-to-confirm">Confirm it</Link></>}</small></>}{writes && t.here === "nothing" && <small>Your current system has this right. Change or end it there, and it comes with the next load.</small>}</td>
+      <td className="right">{writes && t.here === "change" && <TextButton aria-label={`Change what ${who} may do for ${whom}`} onClick={() => setChanging(true)}>Change</TextButton>}{writes && t.here === "end" && <TextButton aria-label={`End what ${who} may do for ${whom}`} onClick={() => setChanging(true)}>End</TextButton>}
+        {changing && (t.here === "end" ? <EndTie tie={t} who={who} whom={whom} onClose={() => setChanging(false)} /> : <ChangeTie tie={t} holder={t.holds ? person : t.person_id} who={who} whom={whom} onClose={() => setChanging(false)} />)}</td>
     </tr>
   );
 }
@@ -151,12 +152,24 @@ function TieRow({ tie: t, person, name }: { tie: Tie; person: string; name: stri
 const Rights = ({ value, onChange, legend }: { value: string[]; onChange: (all: string[]) => void; legend: string }) =>
   <fieldset><legend>{legend}</legend>{Object.entries(rights).map(([code, word]) => <Tick key={code} label={word} checked={value.includes(code)} onChange={(e) => onChange(e.target.checked ? [...value, code] : value.filter((x) => x !== code))} />)}</fieldset>;
 
+const useEnd = (t: Tie, who: string, whom: string, onClose: () => void) =>
+  useSave((key) => ask(api.POST("/v1/relationships/{id}/end", { params: seen(t.id, t.version), headers: key })), onClose, () => `${who} may do nothing for ${whom} now.`);
+
+/** Another system runs the club and does not have this right, so it can only end here. */
+function EndTie({ tie: t, who, whom, onClose }: { tie: Tie; who: string; whom: string; onClose: () => void }) {
+  return (
+    <Ask title={`${who} for ${whom}`} button="End it now" save={useEnd(t, who, whom, onClose)} onClose={onClose}>
+      <p>{who} may {can(t.rights)} for {whom}. This was given in Harbor, and your current system does not have it. You can end it here. New rights are given in your current system.</p>
+    </Ask>
+  );
+}
+
 function ChangeTie({ tie: t, holder, who, whom, onClose }: { tie: Tie; holder: string; who: string; whom: string; onClose: () => void }) {
   const [all, setAll] = useState(t.rights);
   const [until, setUntil] = useState(t.ends_on ?? null);
   const save = useSave((key) => sure(() => api.PATCH("/v1/relationships/{id}", { params: seen(t.id, t.version), headers: key, body: { rights: all, ends_on: until, emails: doubts.emails } })), onClose, () => "Rights changed.");
   const doubts = useDoubts(holder, save.error);
-  const end = useSave((key) => ask(api.POST("/v1/relationships/{id}/end", { params: seen(t.id, t.version), headers: key })), onClose, () => `${who} may do nothing for ${whom} now.`);
+  const end = useEnd(t, who, whom, onClose);
   const wrong = wrongIn(save);
   return (
     <Ask title={`${who} for ${whom}`} button="Save" save={save.error ? save : { ...save, error: end.error }} onClose={onClose} fields={["ends_on"]}>

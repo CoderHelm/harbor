@@ -33,6 +33,8 @@ To take somebody out, open the menu beside them and choose **Take out of the hou
 
 You can give more rights only when both people are known at your clubs. Taking rights away needs neither.
 
+**While another system runs your club**, rights are given and changed there, and they come with the next load. One that was given in Harbor and is not in the files of that system has **End** beside it, because it can only end here. All others are ended in that system.
+
 A child whose parents live apart can be in one household, with both parents allowed to book and to pick up.
 
 ## What can go wrong
@@ -41,4 +43,5 @@ A child whose parents live apart can be in one household, with both parents allo
 | --- | --- |
 | Under 18 with nobody recorded who can sign for them. | Add a parent or guardian under **Who may do what**, with signing ticked. |
 | Someone under 18 cannot be the payer. Choose an adult. | A child can be on a membership and not pay for it. Choose a parent. |
+| Your current system has this right. End it there, and it ends here with the next load. | It came from the files of the system that runs your club. End it in that system. |
 | They have left this household already. | A colleague was faster. Load the page again. |
