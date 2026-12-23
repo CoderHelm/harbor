@@ -369,25 +369,11 @@ pub(super) async fn put_on_the_list(app: &App) -> Result<()> {
     .await?;
     let mut listed = Vec::new();
     for id in waiting {
-        let mut tx = app.pool.begin().await?;
-        // Somebody else may have put it there meanwhile.
-        let one: Option<(sqlx::types::Json<Asked>, bool)> =
-            sqlx::query_as("SELECT asked, was_open FROM billing.put_back_ask WHERE id = $1 AND state <> 'listed' FOR UPDATE")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let Some((sqlx::types::Json(a), was_open)) = one else { continue };
-        let state = if was_open {
-            "listed"
-        } else if a.refund_of.is_some() {
-            refund_listed(&mut tx, &a).await?
-        } else {
-            payment_listed(&mut tx, &a).await?
-        };
-        sqlx::query("UPDATE billing.put_back_ask SET state = $2 WHERE id = $1").bind(id).bind(state).execute(&mut *tx).await?;
-        tx.commit().await?;
-        if state == "listed" {
-            listed.push(id);
+        // One that cannot be written keeps its place and its payer held, and is tried again next time. The others go on.
+        match one_on_the_list(app, id).await {
+            Ok(true) => listed.push(id),
+            Ok(false) => {}
+            Err(e) => tracing::error!(payment = %id, error = %e, "could not put a payment from before on the list"),
         }
     }
     // Only now, because every answer comes back here for what was waiting for it.
@@ -397,6 +383,28 @@ pub(super) async fn put_on_the_list(app: &App) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Whether it came onto the list just now.
+async fn one_on_the_list(app: &App, id: Uuid) -> Result<bool> {
+    let mut tx = app.pool.begin().await?;
+    // Somebody else may have put it there meanwhile.
+    let one: Option<(sqlx::types::Json<Asked>, bool)> =
+        sqlx::query_as("SELECT asked, was_open FROM billing.put_back_ask WHERE id = $1 AND state <> 'listed' FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((sqlx::types::Json(a), was_open)) = one else { return Ok(false) };
+    let state = if was_open {
+        "listed"
+    } else if a.refund_of.is_some() {
+        refund_listed(&mut tx, &a).await?
+    } else {
+        payment_listed(&mut tx, &a).await?
+    };
+    sqlx::query("UPDATE billing.put_back_ask SET state = $2 WHERE id = $1").bind(id).bind(state).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(state == "listed")
 }
 
 async fn payment_listed(tx: &mut PgConnection, a: &Asked) -> Result<&'static str> {

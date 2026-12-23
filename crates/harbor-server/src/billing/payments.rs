@@ -833,6 +833,12 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
     let club = settings::club(tx, pay.club_id).await?;
     let actor = provider_said(tx, pay.provider_account_id).await?;
     let open = matches!(pay.state.as_str(), "sent" | "unknown");
+    if let Some(number) = pay.found_ref.as_deref().filter(|_| pay.state == "paid" && pay.found_ref == pay.provider_ref)
+        && put_back::from_before(tx, id).await?
+        && by_word(tx, &pay, number, said).await?
+    {
+        return Ok(());
+    }
     if pay.cause == "link" {
         match said {
             Said::Charge(Outcome::Paid { provider_ref, amount_minor, currency }) if pay.state == "paid" && pay.provider_ref.as_ref() != Some(provider_ref) => {
@@ -1059,6 +1065,40 @@ async fn paid_beside(tx: &mut PgConnection, page: &Pay) -> Result<bool> {
     .await?)
 }
 
+/// What the provider says about a payment that so far counts only because a person found it there as `number`. Its own
+/// word ends that. When it says something else, the payment goes on counting once and is listed for a person.
+async fn by_word(tx: &mut PgConnection, pay: &Pay, number: &str, said: &Said) -> Result<bool> {
+    let counts = format!("Harbor counts one payment, which somebody found there as {number}. Look at the provider again.");
+    let note = match said {
+        Said::Charge(Outcome::Paid { provider_ref, amount_minor, currency }) if provider_ref == number => {
+            if *currency == pay.currency && Some(*amount_minor) == pay.taken_minor {
+                sqlx::query("UPDATE billing.payment SET found_ref = NULL, version = version + 1 WHERE id = $1").bind(pay.id).execute(tx).await?;
+                return Ok(true);
+            }
+            // The same as when its own word had come first.
+            return Ok(false);
+        }
+        Said::Charge(Outcome::Paid { provider_ref, amount_minor, currency }) => {
+            format!("The provider says it took {} {currency} for this as {provider_ref}. {counts}", harbor_core::money::format(*amount_minor, currency))
+        }
+        // The bank sent it back, or it was cancelled, which has a way of its own.
+        Said::Charge(Outcome::Declined { provider_ref: Some(its), code, .. }) if its == number && (pay.how == "bank" || code == CANCELLED) => return Ok(false),
+        Said::Charge(Outcome::Declined { provider_ref, text, .. }) => {
+            format!("The provider says that {} was not taken: {text} {counts}", provider_ref.as_deref().unwrap_or("this"))
+        }
+        Said::Charge(Outcome::Never) => format!("The provider says that it does not have this. {counts}"),
+        _ => return Ok(true),
+    };
+    look_again(tx, pay.id, &note).await?;
+    Ok(true)
+}
+
+/// Lists a payment for a person, once for each thing there is to say.
+async fn look_again(tx: &mut PgConnection, id: Uuid, note: &str) -> Result<bool> {
+    let sql = "UPDATE billing.payment SET look = concat_ws(' ', look, $2), version = version + 1 WHERE id = $1 AND strpos(coalesce(look, ''), $2) = 0";
+    Ok(sqlx::query(sql).bind(id).bind(note).execute(tx).await?.rows_affected() > 0)
+}
+
 /// A payment counts once. When the provider reports it paid again and means another one, a person looks.
 async fn paid_already(tx: &mut PgConnection, payer: &Payer, pay: &Pay, provider_ref: &str, amount: i64, currency: &str) -> Result<()> {
     let took = format!("{} {currency}", harbor_core::money::format(amount, currency));
@@ -1071,13 +1111,7 @@ async fn paid_already(tx: &mut PgConnection, payer: &Payer, pay: &Pay, provider_
     } else {
         return Ok(());
     };
-    let new =
-        sqlx::query("UPDATE billing.payment SET look = concat_ws(' ', look, $2), version = version + 1 WHERE id = $1 AND strpos(coalesce(look, ''), $2) = 0")
-            .bind(pay.id)
-            .bind(note)
-            .execute(&mut *tx)
-            .await?;
-    if new.rows_affected() > 0 {
+    if look_again(tx, pay.id, &note).await? {
         event(tx, &harbor(), "payment.paid_twice", ("payment", pay.id), pay.version + 1, json!({ "account_id": payer.id })).await?;
     }
     Ok(())
