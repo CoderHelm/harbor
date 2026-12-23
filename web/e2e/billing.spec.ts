@@ -169,6 +169,31 @@ for (const [way, cents] of [["cash", 141], ["what is on file", 142]] as const) {
   });
 }
 
+test("the same part of one invoice is taken once more only by whoever says so", async ({ page }) => {
+  const cents = 143, { invoices } = await get<{ invoices: { id: string; account_id: string; open_minor: number }[] }>(page, "/v1/invoices?state=open&limit=100");
+  const busy = new Set((await debts(page)).filter((d) => d.in_flight).map((d) => d.account_id));
+  const invoice = invoices.find((i) => i.open_minor > 1000 && !busy.has(i.account_id))!;
+  const taken = async () => (await get<{ payments: { amount_minor: number; state: string }[] }>(page, `/v1/payments?account_id=${invoice.account_id}&limit=100`)).payments.filter((p) => p.amount_minor === cents && p.state === "paid").length;
+  const before = await taken(), dialog = page.getByRole("dialog");
+  const pay = async () => {
+    await page.getByRole("button", { name: "Take payment" }).click();
+    await dialog.getByLabel("How").selectOption("cash");
+    await dialog.getByLabel("Amount").fill("1.43");
+    await dialog.getByRole("button", { name: /^Record / }).click();
+  };
+  await page.goto(`/invoices/${invoice.id}`);
+  await pay();
+  await expect(dialog).toBeHidden();
+  expect(await taken()).toBe(before + 1);
+
+  await pay();
+  await expect(page.getByRole("dialog", { name: "Taken a moment ago" })).toContainText("Nothing was taken now.");
+  expect(await taken()).toBe(before + 1);
+  await dialog.getByRole("button", { name: "Take $1.43 once more" }).click();
+  await expect(dialog).toBeHidden();
+  expect(await taken()).toBe(before + 2);
+});
+
 test("who owes is one number on every page", async ({ page }) => {
   // Again when somebody pays in another test between two answers.
   await expect(async () => {
