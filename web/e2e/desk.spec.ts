@@ -571,6 +571,49 @@ test("what opens beside a list reads well", async () => {
   await pictures("delivery");
 });
 
+test("messages about prices planned before a club began to send wait for a person", async () => {
+  const write = async (method: "post" | "put", path: string, data: object, more = {}) => {
+    const reply = await page.request[method](path, { headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID(), ...more }, data });
+    expect(reply.ok(), `${path}: ${await reply.text()}`).toBeTruthy();
+    return (await reply.json()) as { version: number };
+  };
+  const day = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  const { entries } = await get<{ entries: { person_id: string | null }[] }>(`/v1/desk/entries?club_id=${club}&limit=100`);
+  let planned = 0;
+  for (const id of new Set(entries.flatMap((e) => e.person_id ?? []))) {
+    if (planned === 4) break;
+    const own = (await get<{ id: string; club_id: string; state: string; plan: string }[]>(`/v1/people/${id}/memberships`)).find((m) => m.club_id === club && m.state === "active");
+    if (!own) continue;
+    const change = { kind: "price", price_minor: 9900 + planned * 1000, price_reason: "promotion", on: day(planned ? 60 : 12), reason: "New prices" };
+    const seen = await page.request.post(`/v1/memberships/${own.id}/changes/preview`, { headers: { "x-harbor-request": "1" }, data: change });
+    if (!seen.ok()) continue;
+    await write("post", `/v1/memberships/${own.id}/changes`, change, { "If-Match": `"${((await seen.json()) as { version: number }).version}"` });
+    planned++;
+  }
+  expect(planned).toBeGreaterThan(1);
+  const rules = `/v1/message-rules?club_id=${club}`;
+  await write("put", "/v1/message-rules", { ...(await get<object>(rules)), sends_from: undefined });
+  await write("put", "/v1/message-rules", { ...(await get<object>(rules)), sends_from: new Date().toISOString() });
+
+  await page.goto("/messages");
+  const box = page.getByRole("region", { name: "Coming prices at Tidewater Foundry" });
+  await expect(box.getByRole("heading", { name: /^\d+ messages about coming prices wait for you$/ })).toBeVisible();
+  await expect(page.locator(".loading")).toHaveCount(0);
+  await axe();
+  await pictures("old-prices");
+  await box.getByRole("button", { name: "Look at them" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("table", { name: "Coming prices" })).toContainText("$99.00");
+  await axe();
+  await pictures("old-prices-open");
+  await dialog.getByRole("button", { name: "Send them" }).click();
+  await expect(page.getByText("The messages are on their way.")).toBeVisible();
+  await expect(box).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("table", { name: "Messages" })).toBeVisible();
+  await expect(box).toHaveCount(0);
+});
+
 test("a webhook is added, and its secret is shown once", async () => {
   await page.goto("/webhooks");
   await page.getByRole("button", { name: "Add an address" }).click();

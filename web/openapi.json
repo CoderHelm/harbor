@@ -22250,7 +22250,7 @@
         "tags": [
           "Messages"
         ],
-        "summary": "Every kind of message, on or off, and what is missing for it.",
+        "summary": "Every kind of message, on or off.",
         "operationId": "listMessageKinds",
         "responses": {
           "200": {
@@ -23245,6 +23245,147 @@
           },
           "422": {
             "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/message-rules/waiting-prices": {
+      "get": {
+        "tags": [
+          "Messages"
+        ],
+        "summary": "Messages about prices that were planned before a club sent this message. They wait until a person says whether to send\nthem. A price planned later is written about by itself. Clubs where nothing waits are left out.",
+        "operationId": "listWaitingPrices",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "description": "Empty is every club you may send for.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WaitingPrices"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Messages"
+        ],
+        "summary": "Say whether members hear about the prices that wait. Each message goes as many days ahead as the club writes, and at\nonce where that day has passed. Only a person who is signed in can say it.",
+        "operationId": "answerWaitingPrices",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricesAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricesAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -53599,13 +53740,6 @@
             "type": "string",
             "description": "Such as `booking_made`."
           },
-          "missing": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why it cannot go yet, when that is so."
-          },
           "name": {
             "type": "string"
           },
@@ -61309,6 +61443,34 @@
           "to_minor": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "PricesAnswer": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "send",
+          "seen_at",
+          "version"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "From the list you looked at. What came after it is asked about again."
+          },
+          "send": {
+            "type": "boolean",
+            "description": "Whether to write about them. Without it they are never written about."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -69357,6 +69519,102 @@
           "taken_on": {
             "type": "string",
             "format": "date"
+          }
+        }
+      },
+      "WaitingPrice": {
+        "type": "object",
+        "required": [
+          "membership_id",
+          "payer",
+          "now_minor",
+          "next_minor",
+          "currency",
+          "changes_on",
+          "goes_on"
+        ],
+        "properties": {
+          "changes_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The day the price changes."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "goes_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The day the message goes, once somebody said so."
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "next_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "now_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "payer": {
+            "type": "string",
+            "description": "Who pays for it."
+          }
+        }
+      },
+      "WaitingPrices": {
+        "type": "object",
+        "description": "Messages about coming prices that wait for a person at one club.",
+        "required": [
+          "club_id",
+          "club",
+          "count",
+          "at_once",
+          "price_days",
+          "prices",
+          "seen_at",
+          "version"
+        ],
+        "properties": {
+          "at_once": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them go at once."
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "price_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days ahead that this club writes about a new price."
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitingPrice"
+            },
+            "description": "The first hundred, by the day they go."
+          },
+          "seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Send both back with the answer."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },

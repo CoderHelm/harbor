@@ -4250,7 +4250,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every kind of message, on or off, and what is missing for it. */
+        /** Every kind of message, on or off. */
         get: operations["listMessageKinds"];
         put?: never;
         /** Add a message of your own for something that happens. It starts switched off, with a short text to change. */
@@ -4429,6 +4429,30 @@ export interface paths {
          */
         put: operations["changeMessageRule"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-rules/waiting-prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Messages about prices that were planned before a club sent this message. They wait until a person says whether to send
+         *     them. A price planned later is written about by itself. Clubs where nothing waits are left out.
+         */
+        get: operations["listWaitingPrices"];
+        put?: never;
+        /**
+         * Say whether members hear about the prices that wait. Each message goes as many days ahead as the club writes, and at
+         *     once where that day has passed. Only a person who is signed in can say it.
+         */
+        post: operations["answerWaitingPrices"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12161,8 +12185,6 @@ export interface components {
             group: string;
             /** @description Such as `booking_made`. */
             kind: string;
-            /** @description Why it cannot go yet, when that is so. */
-            missing?: string | null;
             name: string;
             /** @description Only to those who said yes to news. */
             news: boolean;
@@ -14766,6 +14788,19 @@ export interface components {
             from_minor: number;
             /** Format: int64 */
             to_minor: number;
+        };
+        PricesAnswer: {
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: date-time
+             * @description From the list you looked at. What came after it is asked about again.
+             */
+            seen_at: string;
+            /** @description Whether to write about them. Without it they are never written about. */
+            send: boolean;
+            /** Format: int32 */
+            version: number;
         };
         Problem: {
             /** @description What happened and what to do, in a plain sentence. */
@@ -17391,6 +17426,54 @@ export interface components {
             reference?: string | null;
             /** Format: date */
             taken_on: string;
+        };
+        WaitingPrice: {
+            /**
+             * Format: date
+             * @description The day the price changes.
+             */
+            changes_on: string;
+            currency: string;
+            /**
+             * Format: date
+             * @description The day the message goes, once somebody said so.
+             */
+            goes_on: string;
+            /** Format: uuid */
+            membership_id: string;
+            /** Format: int64 */
+            next_minor: number;
+            /** Format: int64 */
+            now_minor: number;
+            /** @description Who pays for it. */
+            payer: string;
+        };
+        /** @description Messages about coming prices that wait for a person at one club. */
+        WaitingPrices: {
+            /**
+             * Format: int64
+             * @description How many of them go at once.
+             */
+            at_once: number;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: int64 */
+            count: number;
+            /**
+             * Format: int32
+             * @description Days ahead that this club writes about a new price.
+             */
+            price_days: number;
+            /** @description The first hundred, by the day they go. */
+            prices: components["schemas"]["WaitingPrice"][];
+            /**
+             * Format: date-time
+             * @description Send both back with the answer.
+             */
+            seen_at: string;
+            /** Format: int32 */
+            version: number;
         };
         Waits: {
             /**
@@ -33399,6 +33482,107 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listWaitingPrices: {
+        parameters: {
+            query?: {
+                /** @description Empty is every club you may send for. */
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingPrices"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    answerWaitingPrices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PricesAnswer"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PricesAnswer"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };

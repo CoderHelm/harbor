@@ -425,14 +425,14 @@ async fn an_old_price_waits_for_a_person(pool: PgPool) {
     let answer = |send: bool, one: &Value| json!({ "club_id": NORTH, "send": send, "seen_at": one["seen_at"], "version": one["version"] });
     // A key is nobody, and another club is not theirs.
     assert_eq!(p.post(WAITING, answer(true, one)).await.status, 403);
-    let south = Browser::staff(&p.app, "south@example.com", &[("Club manager", Some(SOUTH))]).await;
+    let south = Browser::staff(&p.app, "south@example.com", &[("Club manager", Some(vec![of(SOUTH)]))]).await;
     assert_eq!(south.get(WAITING).await.body, json!([]));
     assert_eq!(south.get(&format!("{WAITING}?club_id={NORTH}")).await.status, 403);
-    assert_eq!(south.send("POST", WAITING, Some(answer(true, one))).await.status, 403);
+    assert_eq!(south.post(WAITING, answer(true, one)).await.status, 403);
 
     // Two people answer the same list, and one of them counts.
     let kai = Browser::staff(&p.app, "kai@example.com", &[("Administrator", None)]).await;
-    let (a, b) = tokio::join!(kai.send("POST", WAITING, Some(answer(true, one))), kai.send("POST", WAITING, Some(answer(true, one))));
+    let (a, b) = tokio::join!(kai.post(WAITING, answer(true, one)), kai.post(WAITING, answer(true, one)));
     let mut said = [a.status.as_u16(), b.status.as_u16()];
     said.sort_unstable();
     assert_eq!(said, [200, 412], "{} {}", a.body, b.body);
@@ -462,7 +462,7 @@ async fn an_answer_about_old_prices_counts_for_what_was_known(pool: PgPool) {
         all.get(0).cloned().unwrap_or_else(|| json!({ "count": 0 }))
     };
     let says = async |send: bool, one: &Value| {
-        let r = kai.send("POST", WAITING, Some(json!({ "club_id": NORTH, "send": send, "seen_at": one["seen_at"], "version": one["version"] }))).await;
+        let r = kai.post(WAITING, json!({ "club_id": NORTH, "send": send, "seen_at": one["seen_at"], "version": one["version"] })).await;
         assert_eq!(r.status, 200, "{}", r.body);
     };
     let told = async || -> i64 {
@@ -489,7 +489,7 @@ async fn an_answer_about_old_prices_counts_for_what_was_known(pool: PgPool) {
     sql(&p, "INSERT INTO platform.import_batch (id, name, state, started_by) VALUES (gen_random_uuid(), 'Move', 'loading', '{}')").await;
     assert_eq!(waits().await["count"], 0);
     let early = json!({ "club_id": NORTH, "send": true, "seen_at": brought["seen_at"], "version": brought["version"] });
-    assert_eq!(kai.send("POST", WAITING, Some(early)).await.status, 409);
+    assert_eq!(kai.post(WAITING, early).await.status, 409);
     sql(&p, "UPDATE platform.import_batch SET state = 'failed'").await;
     says(true, &waits().await).await;
     assert_eq!(told().await, 1, "the no before it still holds");
