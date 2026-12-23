@@ -411,9 +411,7 @@ pub async fn pass(State(app): State<App>, caller: Caller, Path((id, gate)): Path
     caller.need("settings.manage")?;
     caller.proved_person()?;
     let Json(body) = body?;
-    if !GATES.iter().any(|g| g.0 == gate) {
-        return Err(Error::not_found("gate"));
-    }
+    let title = GATES.iter().find(|g| g.0 == gate).ok_or_else(|| Error::not_found("gate"))?.1;
     if body.reason.trim().chars().count() < 10 {
         return Err(Error::invalid("reason", "Say why this club may switch without it, in a sentence."));
     }
@@ -433,7 +431,8 @@ pub async fn pass(State(app): State<App>, caller: Caller, Path((id, gate)): Path
         .bind(caller.actor())
         .execute(&mut **tx)
         .await?;
-    audit(tx, &caller.actor(), "move.gate_passed_over", ("move", id), None, None, Some(json!({ "gate": gate, "reason": body.reason.trim() }))).await?;
+    audit(tx, &caller.actor(), "move.gate_passed_over", ("move", id), None, None, Some(json!({ "gate": gate, "check": title, "reason": body.reason.trim() })))
+        .await?;
     event(tx, &caller.actor(), "move.gate_passed_over", ("move", id), 1, json!({ "gate": gate })).await?;
     let answer = Answer::new(StatusCode::OK, 1, &body)?;
     change.finish(&app, answer).await
@@ -450,7 +449,8 @@ pub async fn unpass(State(app): State<App>, caller: Caller, Path((id, gate)): Pa
         .execute(&mut *tx)
         .await?;
     if ended.rows_affected() > 0 {
-        audit(&mut tx, &caller.actor(), "move.gate_kept", ("move", id), None, None, Some(json!({ "gate": gate }))).await?;
+        let title = GATES.iter().find(|g| g.0 == gate).map(|g| g.1);
+        audit(&mut tx, &caller.actor(), "move.gate_kept", ("move", id), None, None, Some(json!({ "gate": gate, "check": title }))).await?;
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)

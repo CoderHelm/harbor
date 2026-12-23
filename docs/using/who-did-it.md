@@ -47,6 +47,10 @@ Many changes made at once are one line. Open it to see each of them.
 | **Harbor** | Something that happens by itself, such as a freeze that ends on its day |
 | **From your former system** | It was brought in with your data. Nobody here did it |
 
+## When a club moves to Harbor
+
+Each decision has its line, with the reason that was given: who chose the members who come first, who let the club switch without a check, who switched it, who confirmed that the former system stopped billing, and who gave it back. Ask **who switched Tidewater North** or choose **Switching to Harbor** under **What**. Members who were chosen have it in their own history too.
+
 ## Look where you are
 
 The same lines are on the page of what they are about.

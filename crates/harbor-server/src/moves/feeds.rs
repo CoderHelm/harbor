@@ -347,6 +347,12 @@ pub(crate) async fn fetch(db: &mut PgConnection, source: &str) -> Result<Option<
     Ok(sqlx::query_as(crate::db::fixed(format!("{FEEDS} WHERE f.source = $1"))).bind(source).fetch_optional(db).await?)
 }
 
+/// What was chosen, for the activity log.
+fn choices(f: &Feed) -> serde_json::Value {
+    json!({ "source": f.source, "every_minutes": f.every_minutes, "full_every_days": f.full_every_days, "shrink_percent": f.shrink_percent,
+        "only_chosen_people": f.chosen.is_some(), "chosen": f.chosen })
+}
+
 /// The systems Harbor follows, how old their data is, and what waits.
 #[utoipa::path(get, path = "/v1/feeds", operation_id = "listFeeds", tag = "Moving data", responses((status = 200, body = [Feed])))]
 pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Feed>>> {
@@ -407,7 +413,12 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<Str
     .execute(&mut **tx)
     .await?;
     let after = fetch(tx, &source).await?.ok_or_else(|| Error::not_found("source"))?;
-    audit(tx, &caller.actor(), "feed.saved", ("feed", after.id), None, before.map(|b| json!(b)), Some(json!(after))).await?;
+    let action = match before.as_ref().map(|b| b.stopped_at.is_some()) {
+        Some(false) if body.stopped => "feed.stopped",
+        None | Some(true) if !body.stopped => "feed.started",
+        _ => "feed.saved",
+    };
+    audit(tx, &caller.actor(), action, ("feed", after.id), None, before.as_ref().map(choices), Some(choices(&after))).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
 }

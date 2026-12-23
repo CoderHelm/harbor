@@ -33,6 +33,8 @@ pub const ROWS: &[super::Row] = &[
     ("membership.state_changed", "membership", "The {plan} membership of {person} is active", "[Since {on}. ][Was: {was.state}]"),
     ("membership.state_changed:frozen", "membership freeze", "The {plan} membership of {person} is frozen", "[Since {on}. ][Was: {was.state}]"),
     ("membership.state_changed:ended", "membership end", "The {plan} membership of {person} has ended", "[Since {on}. ][Was: {was.state}]"),
+    ("membership.billed_there", "membership payment switch", "Wrote down that the former system billed {payer} for the {plan} membership", "{from} to {to}"),
+    ("membership.billed_here", "membership payment switch", "Wrote down that Harbor bills {payer} for the {plan} membership", "{from} to {to}"),
     ("price_increase.drafted", "price", "Prepared a price increase for {plan}", "[From {on}]"),
     ("price_increase.committed", "price membership", "Raised the price of {count|n membership}", "[{plan}][, from {on}]"),
     ("price_increase.dropped", "price", "Dropped a price increase for {plan}", ""),

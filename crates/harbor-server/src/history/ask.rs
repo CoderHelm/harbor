@@ -214,6 +214,7 @@ const DEEDS: &[(&str, &[&str])] = &[
     ("give", &["give", "gave", "gives", "given", "grant", "granted", "grants"]),
     ("take", &["take", "took", "taken", "remove", "removed", "revoke", "revoked"]),
     ("move", &["move", "moved", "transferred", "transfer"]),
+    ("switch", &["switch", "switched", "switches", "switching"]),
     ("undo", &["undo", "undid", "undone"]),
     ("lift", &["lift", "lifted", "unblocked"]),
     ("attend", &["attended", "attendance", "checked"]),
