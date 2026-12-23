@@ -5,7 +5,9 @@ import api, { ask, Failure, once, type Schemas } from "../api";
 import { age, date, local, money, month, phone } from "../format";
 import { everywhere, may, useSession } from "../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, Problem, TextButton, toast, Views } from "../ui";
+import { AdultOrNot } from "./adult";
 import { MemberPayments } from "./billing/account";
+import { MemberMessages, MemberPapers, MemberVisits } from "./desk/member-parts";
 import { BlockDialog, Blocked } from "./memberships/blocks";
 import { History } from "./memberships/history";
 import { Household } from "./memberships/household";
@@ -13,6 +15,7 @@ import { Memberships } from "./memberships/membership";
 import { Merge } from "./memberships/merge";
 import { RunBy } from "./moving/run-by";
 import { MemberBookings } from "./schedule/member";
+import { SignedIn } from "./signed-in";
 
 type Person = Schemas["Person"];
 const rights: Record<string, string> = { book_for: "book", pay_for: "pay", sign_for: "sign", pick_up: "pick up" };
@@ -40,9 +43,9 @@ export function Member() {
   if (view === "merge") return <Merge person={p.id} name={name} />;
   return (
     <Page title={name} initials={name} about={about} actions={<>{more.length > 0 && <Menu words="More" items={more} />}{writes && <Button kind="main" onClick={() => setDoing("edit")}>Edit details</Button>}</>}>
-      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/household`, name: "Household" }, ...(may(session, ["schedule.read"]) ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(may(session, ["billing.read"]) ? [{ to: `/members/${id}/payments`, name: "Payments" }] : []), ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
+      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/household`, name: "Household" }, ...(may(session, ["desk.use"]) ? [{ to: `/members/${id}/visits`, name: "Visits" }] : []), ...(may(session, ["schedule.read"]) ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(may(session, ["billing.read"]) ? [{ to: `/members/${id}/payments`, name: "Payments" }] : []), ...(may(session, ["documents.read"]) ? [{ to: `/members/${id}/documents`, name: "Documents" }] : []), { to: `/members/${id}/messages`, name: "Messages" }, ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
       {!view && <RunBy person={id} club={p.home_club_id} />}
-      {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view === "payments" ? <MemberPayments person={p.id} /> : view ? <Empty title="There is nothing at this address" /> : (
+      {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view === "payments" ? <MemberPayments person={p.id} /> : view === "visits" ? <MemberVisits person={p} /> : view === "documents" ? <MemberPapers person={p} /> : view === "messages" ? <MemberMessages person={p} /> : view ? <Empty title="There is nothing at this address" /> : (
         <Columns aside={<Beside person={p} />}>
           <Blocked person={p.id} />
           <Attention person={p} />
@@ -104,7 +107,7 @@ function Beside({ person: p }: { person: Person }) {
       <Aside title="Details">
         <ul>
           {p.preferred_name && <li>Goes by {p.preferred_name}</li>}
-          <li>{p.birth_date ? `${age(p.birth_date)} years old, born ${date(p.birth_date)}` : "No birth date"}</li>
+          <li>{p.birth_date ? `${age(p.birth_date)} years old, born ${date(p.birth_date)}` : <AdultOrNot person={p} />}</li>
           <li>{p.home_club ?? "No home club"}</li>
         </ul>
       </Aside>
@@ -123,6 +126,7 @@ function Beside({ person: p }: { person: Person }) {
         </Aside>
       )}
       {p.old_ids.length > 0 && <Aside title="Numbers"><ul>{p.old_ids.map((o) => <li key={o.system + o.value}>{o.value}<small>{o.system === "card" ? "Card" : o.system}</small></li>)}</ul></Aside>}
+      <SignedIn id={p.id} name={p.first_name} />
       <Aside title="Notes">
         <ul className="notes">{p.notes.map((n) => <li key={n.id}><p>{n.body}</p><small>{n.author ?? "Unknown"}, {date(n.written_at.slice(0, 10))}</small></li>)}</ul>
         {writes && <TextButton onClick={() => setWriting(true)}>Add a note</TextButton>}
