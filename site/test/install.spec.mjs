@@ -22,7 +22,7 @@ test("answers become a link that opens AWS with everything filled in, and nothin
   await page.getByLabel("Hosted zone ID").fill("Z0EXAMPLE");
   await page.getByLabel("Your address").fill("Harbor.Example.com");
   await page.getByText("Keep a standby").click();
-  await expect(page.getByLabel("Hour")).toBeHidden();
+  await expect(page.getByLabel("Hour", { exact: true })).toBeHidden();
   await page.getByText("By itself", { exact: true }).click();
   await page.getByLabel("Day", { exact: true }).selectOption("mon");
   await expect(page.locator("#total")).toHaveText("$99.60");

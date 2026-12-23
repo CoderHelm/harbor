@@ -140,13 +140,6 @@ test("a plan is written, approved by somebody else and gets a price", async () =
   const release = await ask<{ id: string; version: number }>(ada, "POST", "/v1/content/releases", { name: "Opening", add: [plan, price, account] });
   await ask(ada, "POST", `/v1/content/releases/${release.id}/publish`, undefined, release.version);
   await opens("Your data");
-
-  const south = await ask<{ id: string }>(ada, "POST", "/v1/clubs", { name: "Tidewater South", time_zone: "America/New_York", currency: "USD", country: "US" });
-  await hours("Tidewater South", south.id);
-  await opens("Plans and prices", "No plan has a price at Tidewater South.");
-  await works("wrong");
-  await publish(await approved("price", { product: plan, clubs: [south.id], amount: { amount_minor: 9900, currency: "USD" } }));
-  await opens("Your data");
   await expect(state("Plans and prices")).toContainText("Done");
   await ada.getByRole("button", { name: "Leave for later" }).click();
 });
@@ -217,4 +210,16 @@ test("an install on AWS says what is wrong and how to mend it, and looks again",
   await expect(ada.locator(".facts")).toContainText("Alarms reach one address.", { timeout: 15_000 });
   expect(looked).toBe(1);
   await ada.unrouteAll();
+});
+
+test("a second club needs a price of its own", async () => {
+  const { items } = await ask<{ items: { id: string }[] }>(ada, "GET", "/v1/content?kind=plan&limit=1");
+  const south = await ask<{ id: string }>(ada, "POST", "/v1/clubs", { name: "Tidewater South", time_zone: "America/New_York", currency: "USD", country: "US" });
+  await hours("Tidewater South", south.id);
+  await ada.goto("/set-up/plans");
+  await expect(ada.locator(".facts")).toContainText("No plan has a price at Tidewater South.");
+  await works("wrong");
+  await publish(await approved("price", { product: items[0]!.id, clubs: [south.id], amount: { amount_minor: 9900, currency: "USD" } }));
+  await ada.goto("/set-up/plans");
+  await expect(ada.locator(".facts")).toContainText("One plan can be sold.");
 });

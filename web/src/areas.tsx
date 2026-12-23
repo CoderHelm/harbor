@@ -96,11 +96,11 @@ export const places: Place[] = [
   { area: "Settings", name: "Move data", to: "/move", page: MoveData, needs: ["imports.run", "export.read"], inner: { ":id": Import, "club/:id/*": MoveOf }, also: "import export files copy download" },
   { area: "Settings", name: "Moving payments", to: "/moving-payments", page: MovingPayments, needs: ["billing.read"], inner: { ":view": MovingPayments }, also: "cards switch provider old system charge import" },
   { area: "Settings", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
-  ...(DEMO ? [] : [{ area: "Settings" as const, name: "Set up Harbor", to: "/set-up", page: SetUp, needs: ["settings.manage"], inner: { ":step": SetUp }, also: "install guide steps begin check alarms backups address certificate" }]),
   ...(HOSTED ? [{ area: "Settings" as const, name: "Your organization", to: "/settings/team", page: YourTeam, needs: ["settings.manage"], also: "address delete close leave" }] : []),
   // Whoever runs a server with many teams updates it, and may be let in to help.
   HOSTED ? { area: "Settings", name: "Support", to: "/settings/support", page: Help, needs: ["settings.manage"], also: "help let in" }
     : { area: "Settings", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
+  ...(DEMO ? [] : [{ area: "Settings" as const, name: "Set up Harbor", to: "/set-up", page: SetUp, needs: ["settings.manage"], inner: { ":step": SetUp }, also: "install guide steps begin check alarms backups address certificate" }]),
 ];
 
 /** The areas and pages somebody may use. */

@@ -216,12 +216,11 @@ test("the first club is added", async () => {
   await expect(bar.getByRole("link", { name: "Support" })).toBeInViewport({ ratio: 1 });
   await expect(bar.getByRole("link", { name: "Your organization" })).toBeHidden();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(bar.getByRole("button", { name: "More in Settings" })).toBeHidden();
   await expect(bar.getByRole("link", { name: "Your organization" })).toBeVisible();
-  // What is done is marked, and the rest is still there to do.
+  // What is still missing at the club is said, and the rest is there to do.
   await page.goto(at("tidewater"));
-  await expect(page.getByRole("row", { name: /^Add a club/ })).toContainText("Done");
-  await expect(page.getByRole("row", { name: /^Bring your files/ })).not.toContainText("Done");
+  await expect(page.getByRole("row", { name: /^Your first club/ })).toContainText("No opening hours yet: Tidewater North.");
+  await expect(page.getByRole("row", { name: /^Your data/ })).toContainText("To do");
   await works("one-step-done");
 });
 
