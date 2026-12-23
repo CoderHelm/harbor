@@ -29,7 +29,7 @@ ${robots ? `<meta name="robots" content="${robots}">` : `<link rel="canonical" h
 <nav aria-label="Main"><a href="/docs/"${path.startsWith("/docs/") ? ' aria-current="true"' : ""}>Docs</a><a href="${REPO}">GitHub</a></nav>
 ${inDocs ? find : ""}<button class="theme" type="button" hidden>Dark</button>
 </div></header>${inDocs ? strip(path) : ""}
-${inDocs ? `<div class="frame ${kind.split(" ")[1] ?? "guide"}">${side(path)}<div><main id="main" tabindex="-1">${body}</main>${end}</div></div>` : `<main id="main" tabindex="-1">${body}</main>`}
+${inDocs ? `<div class="wrap frame ${kind.split(" ")[1] ?? "guide"}">${side(path)}<div><main id="main" tabindex="-1">${body}</main>${end}</div></div>` : `<main id="main" tabindex="-1">${body}</main>`}
 ${inDocs ? "" : `<footer class="foot"><div class="wrap">
 <p class="home">${mark}Harbor</p>
 <nav aria-label="More"><a href="/docs/">Docs</a><a href="${REPO}">GitHub</a><a href="/docs/reporting/">Report a security problem</a><a href="/privacy/">Privacy</a></nav>

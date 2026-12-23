@@ -8,4 +8,5 @@ pub mod membership;
 pub mod money;
 pub mod moving;
 pub mod paying;
+pub mod side;
 pub mod tax;
