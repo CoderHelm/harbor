@@ -63,6 +63,33 @@ async fn the_function_that_charges_is_stopped_anywhere() -> Result<()> {
     Ok(())
 }
 
+/// A charge that was saved right before a stop is asked for by the regular work once it is ten minutes old, and then the
+/// run ends with everybody paid once.
+async fn asked_for_after_all(w: &mut World, run: &str) -> Result<()> {
+    for _ in 0..2 {
+        w.minutes(11)?;
+        w.nightly().await?;
+    }
+    w.finished(run).await?;
+    ensure!(taken(w).await? == 3, "the provider took {} payments of 3", taken(w).await?);
+    Ok(())
+}
+
+/// The function has saved a charge and is stopped before it asks anybody for it.
+#[tokio::test]
+async fn a_run_is_stopped_between_saving_a_charge_and_asking_for_it() -> Result<()> {
+    let Some((mut w, cloud)) = club(3).await? else { return Ok(()) };
+    let run = w.preview().await?;
+    cloud.stop_before_asking();
+    w.act(&run, json!({ "action": "start" })).await?;
+    w.until_quiet(Duration::from_secs(1)).await?;
+    ensure!(cloud.stopped_before_saving() == 1, "no function was stopped, so this story shows nothing");
+    ensure!(taken(&w).await? < 3, "nobody was left to be asked for, so this story shows nothing");
+    asked_for_after_all(&mut w, &run).await?;
+    w.days(2).await?;
+    w.proven().await
+}
+
 #[tokio::test]
 async fn the_function_that_bills_is_stopped_anywhere() -> Result<()> {
     for after in [5, 20, 60, 120, 250, 500, 1000] {
@@ -72,7 +99,8 @@ async fn the_function_that_bills_is_stopped_anywhere() -> Result<()> {
             cloud.stop("worker", Duration::from_millis(after));
         }
         w.act(&run, json!({ "action": "start" })).await?;
-        w.finished(&run).await?;
+        w.until_quiet(Duration::from_secs(1)).await?;
+        asked_for_after_all(&mut w, &run).await?;
         w.days(2).await?;
         w.proven().await.with_context(|| format!("stopped after {after} ms"))?;
     }

@@ -86,8 +86,8 @@ pub struct Cloud {
     post: Mutex<HashMap<&'static str, VecDeque<Post>>>,
     /// How to stop each function that runs, by the name it signs its requests with.
     fallible: Mutex<HashMap<String, Arc<Notify>>>,
-    /// How many of the next answers are not saved, because the function stops right there.
-    falls: Mutex<usize>,
+    /// Where files are that the next functions do not save, because they stop right there, and how many more of them.
+    falls: Mutex<(&'static str, usize)>,
     fell: AtomicUsize,
     /// Messages a function failed on are not handed over again for now.
     kept_away: watch::Sender<bool>,
@@ -185,7 +185,7 @@ async fn never_began(body: Bytes) -> StatusCode {
 /// Every answer says the story's time, because a function takes the time from the service when the two differ.
 async fn services(State(cloud): State<Arc<Cloud>>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
     let Ok(now) = cloud.clock.now() else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
-    if method == Method::PUT && uri.path().contains("/payments/answers/") && cloud.falls_here(&headers) {
+    if method == Method::PUT && cloud.falls_here(uri.path(), &headers) {
         return std::future::pending().await;
     }
     let mut said = service(&cloud, method, uri, headers, body);
@@ -487,15 +487,20 @@ impl Cloud {
     /// With `keep_away` nobody gets its message until `hand_on`, as when a person takes it out of the holding
     /// queue later.
     pub fn stop_before_saving(&self, answers: usize, keep_away: bool) {
-        *hold(&self.falls) = answers;
+        *hold(&self.falls) = ("/payments/answers/", answers);
         self.kept_away.send_replace(keep_away);
+    }
+
+    /// Stops the function once it has saved a charge and is about to ask for it.
+    pub fn stop_before_asking(&self) {
+        *hold(&self.falls) = ("/payments/asks/", 1);
     }
 
     pub fn hand_on(&self) {
         self.kept_away.send_replace(false);
     }
 
-    /// How often a function was stopped right before it saved an answer.
+    /// How often a function was stopped right before it saved a file.
     pub fn stopped_before_saving(&self) -> usize {
         self.fell.load(Ordering::SeqCst)
     }
@@ -505,16 +510,16 @@ impl Cloud {
         hold(&self.files).keys().filter(|k| k.starts_with("payments/answers/")).count()
     }
 
-    fn falls_here(&self, headers: &HeaderMap) -> bool {
+    fn falls_here(&self, path: &str, headers: &HeaderMap) -> bool {
         let signed = headers.get("authorization").and_then(|a| a.to_str().ok()).unwrap_or_default();
         let name = signed.split_once("Credential=").and_then(|(_, rest)| rest.split('/').next()).unwrap_or_default();
         let Some(falls) = hold(&self.fallible).get(name).cloned() else { return false };
         {
             let mut left = hold(&self.falls);
-            if *left == 0 {
+            if left.1 == 0 || !path.contains(left.0) {
                 return false;
             }
-            *left -= 1;
+            left.1 -= 1;
         }
         self.fell.fetch_add(1, Ordering::SeqCst);
         falls.notify_one();
