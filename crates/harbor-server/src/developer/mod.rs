@@ -15,6 +15,7 @@ mod page;
 pub mod parts;
 pub mod public;
 pub mod sample;
+pub mod shelf;
 pub mod signed_in;
 
 use sqlx::PgPool;

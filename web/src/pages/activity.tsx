@@ -2,6 +2,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { clock, count, date, dayOf, local, moment, today } from "../format";
+import { useAddress } from "./content/data";
 import { Addresses } from "./settings/email";
 import { moneyDetail, moneyWords } from "./billing/words";
 import { detail, done } from "./settings/words";
@@ -26,6 +27,22 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "export.started": return "Took a copy of everything";
     case "update.asked": return `Asked for the update to ${after.version}`;
+    case "content.started": return "Began a draft of";
+    case "content.draft_started": return "Began a change to";
+    case "content.draft_changed": return "Went on writing";
+    case "content.draft_dropped": return "Threw away the draft of";
+    case "content.review_asked": return "Asked for a review of";
+    case "content.approved": return "Approved";
+    case "content.sent_back": return "Sent back";
+    case "content.published": return "Published";
+    case "content.taken_away": return "Took away";
+    case "content.called_off": return "Called off";
+    case "content.brought_back": return `Brought back version ${after.number} of`;
+    case "release.started": return "Began the release";
+    case "release.changed": return "Changed the release";
+    case "release.published": return "Published the release";
+    case "image.added": return "Added the image";
+    case "image.described": return "Changed the words for an image";
     case "membership.joined": return `Sold ${after.plan ?? "a membership"} to`;
     case "membership.changed": return "Changed the membership of";
     case "membership.change_undone": return "Took back a change for";
@@ -47,6 +64,15 @@ function sentence(e: AuditEntry, own?: boolean) {
 /** What a change to a membership said it would do. */
 const says = (after: unknown) => (after && typeof after === "object" && "says" in after && typeof after.says === "string" ? after.says : undefined);
 
+/** The record or the release an entry is about. */
+function About({ entry: e }: { entry: AuditEntry }) {
+  const address = useAddress();
+  const { title, kind, reason } = ((e.after ?? e.before ?? {}) as Record<string, string | undefined>);
+  if (!title || !/^(content|release|image)$/.test(e.subject_type)) return null;
+  const to = e.subject_type === "content" ? address(kind ?? "", e.subject_id) : e.subject_type === "release" ? `/changes/releases/${e.subject_id}` : "/images";
+  return <> <Link className="link" to={to}>{title}</Link>{reason && <small>{reason}</small>}</>;
+}
+
 /** The audit log in words, one row for each change. `own` leaves out the person when the page is about them. */
 export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean }) {
   return (
@@ -63,6 +89,7 @@ export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean
               <td>
                 <Addresses text={own ? { "person.created": "Added", "note.added": "Wrote a note", "person.updated": "Changed" }[e.action] ?? sentence(e, own) : sentence(e)} />
                 {!own && e.person_id && <> <Link className="link" to={`/members/${e.person_id}`}><Addresses text={e.person_name ?? "someone"} /></Link></>}
+                <About entry={e} />
                 {e.subject_type === "import" && <> <Link className="link" to={`/move/${e.subject_id}`}>View</Link></>}
                 {[...detail(e), ...moneyDetail(e)].map((d) => <small key={d}><Addresses text={d} /></small>)}
                 {says(e.after) && <small><Addresses text={local(says(e.after)!)} /></small>}
