@@ -7,7 +7,6 @@ import { After } from "./after";
 import { Ask } from "./ask";
 import { Billing } from "./billing";
 import { Classes } from "./classes";
-import { Database } from "./database";
 import { Files } from "./files";
 import { MoveForm } from "./list";
 import { Look } from "./look";
@@ -26,7 +25,7 @@ export function MoveOf() {
   if (!q.data) return <Page title="Move">{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={8} />}</Page>;
   const m = q.data, to = `/move/club/${id}`, [view = "", inner] = rest.split("/");
   const page = {
-    "": <Steps move={m} onEdit={() => setEditing(true)} />, ask: <Ask move={m} />, files: inner === "database" && m.source ? <Database move={m} source={m.source} /> : <Files move={m} />, look: <Look move={m} />, billing: <Billing move={m} />, classes: <Classes move={m} />,
+    "": <Steps move={m} onEdit={() => setEditing(true)} />, ask: <Ask move={m} />, files: <Files move={m} />, look: <Look move={m} />, billing: <Billing move={m} />, classes: <Classes move={m} />,
     switch: inner ? <TurnView move={m} turn={inner} /> : <Switch move={m} />, after: <After move={m} />,
   }[view];
   return (

@@ -14,21 +14,6 @@ use crate::imports;
 pub const CLUB: &str = "Tidewater North";
 pub const SOURCE: &str = "old-system";
 
-const RECIPE: &str = r#"version = 1
-source = "old-system"
-engine = "postgres"
-
-[fresh]
-select = "SELECT max(finished_at) FROM reports.refreshes"
-at_most_minutes = 120
-
-[files.people]
-select = """
-SELECT member_no AS id, first AS first_name, last AS last_name, born AS birth_date, changed AS _changed
-FROM reports.members
-"""
-"#;
-
 /// Starts the move, follows the old system and loads its files. Does nothing when the club is there already.
 pub async fn fill(app: &App) -> Result<()> {
     let today = Utc::now().date_naive();
@@ -59,19 +44,6 @@ pub async fn fill(app: &App) -> Result<()> {
         .await?;
     tx.commit().await?;
     imports::run_folder(app, &exports(&example(today)), "Exports of the old system", false, &actor).await?;
-    // Tried and not started, because there is no such server.
-    sqlx::query(
-        "INSERT INTO platform.connection (id, feed_id, engine, host, port, database_name, user_name, recipe, may_write, found)
-         SELECT gen_random_uuid(), f.id, 'postgres', 'reports.old-system.example', 5432, 'reports', 'harbor_reader', $2, false,
-           jsonb_build_object('at', now() - interval '20 minutes', 'refreshed', true, 'whole', true, 'files',
-             (SELECT coalesce(jsonb_agg(jsonb_build_object('file', r.file, 'rows', r.rows) ORDER BY r.rows DESC, r.file), '[]')
-              FROM (SELECT file, count(*) AS rows FROM platform.import_record WHERE source = $1 GROUP BY file) r))
-         FROM platform.feed f WHERE f.source = $1 ON CONFLICT DO NOTHING",
-    )
-    .bind(SOURCE)
-    .bind(RECIPE)
-    .execute(&app.pool)
-    .await?;
     Ok(())
 }
 
@@ -80,12 +52,4 @@ pub fn exports(all: &Folder) -> Folder {
     all.iter()
         .filter_map(|(name, bytes)| Some((name.strip_prefix("exports/").or((name == "mapping.json").then_some(name))?.to_string(), bytes.clone())))
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_recipe_of_the_demo_can_be_read() {
-        assert_eq!(harbor_core::connect::Recipe::parse(super::RECIPE).map(|r| r.source), Ok(super::SOURCE.into()));
-    }
 }
