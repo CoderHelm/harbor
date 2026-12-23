@@ -70,7 +70,9 @@ test("the words keep to the house style", () => {
 
 test("a page says what is there: no excuse, and nothing promised for later", () => {
   const not = /not ready to run|what works today|where harbor stands|before (its|the) first release|not open yet|roadmap|opens? later|(is|being|still) (being )?(built|finished) (yet|now)|is being (built|finished)|not (been )?(built|finished|released|open|tried|out|proven)[^.]{0,40} yet|first release is|coming soon|will be able to|in a later release|there (is|are) no \w+ yet/i;
-  for (const [page, text] of html) assert.doesNotMatch(plain(text.replace(/<(pre|svg|script)[\s\S]*?<\/\1>/g, "")), not, page);
+  const said = (text) => plain(text.split(/<(?=(?:pre|svg|script)\b)/).map((part, n) => (n ? part.slice(part.search(/<\/(?:pre|svg|script)>/)) : part)).join(" "));
+  assert.equal(said('Now<script>let a = "roadmap";</script> <pre><b>x</b></pre>and <b>then</b>'), "Now and then");
+  for (const [page, text] of html) assert.doesNotMatch(said(text), not, page);
 });
 
 test("every picture and photograph is used, and every photograph says where it comes from", () => {
