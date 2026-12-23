@@ -23,7 +23,7 @@ use uuid::Uuid;
 use super::failures::COLLECTS_UNTIL;
 use super::invoices::{self, Payer, hold, limit, put, reason, settle};
 use super::ledger::{self, PAYER, Post, post};
-use super::provider::{self, About, Answer as Said, Ask, Charge, Notice, Outcome, PageNow, Refund as RefundAsk, RefundOutcome, What};
+use super::provider::{self, About, Answer as Said, Ask, Charge, Moves, Notice, Outcome, PageNow, Refund as RefundAsk, RefundOutcome, What};
 use super::settings::{self, Club};
 use super::{debts, failures, harbor, matching, pay_links, provider_said, stops, terminals};
 use crate::app::{App, Job, Work};
@@ -106,6 +106,7 @@ pub const NOT_SAVED: &str = "This payment could not be saved, so nothing was tak
 pub const TRIED_TODAY: &str = "This card or account was tried already today.";
 /// Another system took a payment since Harbor charges this payer, and nobody has said what it was for.
 pub const PAID_THERE: &str = "The old system took a payment too. Say what it was for before Harbor charges.";
+const REMOVED: &str = "The card or account was removed, so this payment was not sent.";
 const HELD: &str = "The bank questioned an earlier payment, so this one was not sent.";
 pub const NOT_OURS: &str = "Harbor does not charge this payer yet.";
 pub const PART_NOT_OURS: &str = "Harbor may not charge somebody else who pays a part of this yet. The check names them.";
@@ -121,20 +122,23 @@ pub async fn paid_there(db: &mut PgConnection, account: Uuid) -> Result<bool> {
 }
 
 /// Why a charge that was saved must not leave any more. Much can have happened since then.
-async fn no_longer(db: &mut PgConnection, id: Uuid, first: bool) -> Result<Option<&'static str>> {
+async fn no_longer(db: &mut PgConnection, id: Uuid, first: bool, provider: &str) -> Result<Option<String>> {
     let account: Uuid = sqlx::query_scalar("SELECT account_id FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
     if !may_charge(db, account).await? {
-        return Ok(Some(NOT_OURS));
+        return Ok(Some(NOT_OURS.into()));
     }
-    let held: bool = sqlx::query_scalar(
-        "SELECT m.finished IS NOT NULL OR (p.cause IN ('run', 'retry', 'installment') AND billing.waits_for_person(p.account_id, m.id))
+    let (removed, held): (bool, bool) = sqlx::query_as(
+        "SELECT m.ended_at IS NOT NULL, m.finished IS NOT NULL OR (p.cause IN ('run', 'retry', 'installment') AND billing.waits_for_person(p.account_id, m.id))
          FROM billing.payment p JOIN billing.payment_method m ON m.id = p.method_id WHERE p.id = $1",
     )
     .bind(id)
     .fetch_one(&mut *db)
     .await?;
+    if removed {
+        return Ok(Some(REMOVED.into()));
+    }
     if held {
-        return Ok(Some(HELD));
+        return Ok(Some(HELD.into()));
     }
     // What staff asked for may be more than is owed, so there it counts whether something came in since.
     let owed: bool = sqlx::query_scalar(
@@ -151,27 +155,45 @@ async fn no_longer(db: &mut PgConnection, id: Uuid, first: bool) -> Result<Optio
         return Ok(None);
     }
     if !first {
+        let (merchant_account, key_name): (Option<String>, String) = sqlx::query_as(
+            "SELECT body -> 'settings' ->> 'merchant_account', coalesce(body ->> 'key_name', '') FROM billing.provider_ask WHERE subject_id = $1 ORDER BY id LIMIT 1",
+        )
+        .bind(id)
+        .fetch_one(&mut *db)
+        .await?;
+        let look = if provider == "adyen" {
+            LOOK_AT_ADYEN.replace("{account}", merchant_account.as_deref().unwrap_or("of the club"))
+        } else {
+            let by_itself =
+                if provider::looks(provider) { "Harbor looks for it there by itself. If this still stands here after two days, look yourself. " } else { "" };
+            let account = if key_name.is_empty() { "the account".into() } else { format!("the account of the key {key_name}") };
+            format!(
+                "{by_itself}In {}, open {account} and look for {{id}}. If it is there, note its number here. If it is not, let go of it. Until then, nothing else is charged.",
+                provider::name(provider)
+            )
+        };
+        let look = format!(
+            "This has no answer, and less is owed by now. Sending it again could take the money, so Harbor does not. {}",
+            look.replace("{id}", &id.to_string())
+        );
         sqlx::query("UPDATE billing.payment SET look = $2, version = version + 1 WHERE id = $1 AND look IS DISTINCT FROM $2 AND found_ref IS NULL")
             .bind(id)
-            .bind("This has no answer, and less is owed by now. Asking Adyen again could take the money, so Harbor does not. Look for it at Adyen, or stop it here.")
+            .bind(look)
             .execute(db)
             .await?;
     }
-    Ok(Some(SETTLED))
+    Ok(Some(SETTLED.into()))
 }
 
-/// Whether sending this question could begin a refund of a payment that was taken back. Asking about a young refund sends it
-/// once more. One the provider has already, or an old one, is only looked up.
-async fn would_give_twice(db: &mut PgConnection, refund: Uuid, first: bool) -> Result<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM billing.refund r JOIN billing.dispute d ON d.payment_id = r.payment_id AND d.state = 'lost'
-           WHERE r.id = $1 AND ($2 OR (r.provider_ref IS NULL AND r.created_at >= $3)))",
+/// Why a refund must not leave any more, neither for the first time nor again.
+async fn not_given_back(db: &mut PgConnection, refund: Uuid) -> Result<Option<String>> {
+    let back: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.refund r JOIN billing.dispute d ON d.payment_id = r.payment_id AND d.state = 'lost' WHERE r.id = $1)",
     )
     .bind(refund)
-    .bind(first)
-    .bind(Utc::now() - NO_ANSWER)
     .fetch_one(db)
-    .await?)
+    .await?;
+    Ok(back.then(|| "The payment was taken back before this refund was sent.".into()))
 }
 
 /// Asks. Here the answer is recorded before this returns. On AWS the question goes to the
@@ -179,29 +201,22 @@ async fn would_give_twice(db: &mut PgConnection, refund: Uuid, first: bool) -> R
 ///
 /// Every charge leaves through here, also one that is sent again, and who may be charged can
 /// have changed since it was saved.
-pub async fn send(app: &App, ask: Ask) -> Result<()> {
+pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
     crate::change::something_left();
-    if let What::Charge(charge) | What::ChargeState(charge) = &ask.what {
-        // At Adyen, asking what became of a charge sends it again.
-        let first = matches!(ask.what, What::Charge(_));
-        if first || ask.provider == "adyen" {
-            let why = no_longer(&mut *app.pool.acquire().await?, charge.reference, first).await?;
-            if let Some(why) = why {
-                // One that left before may have been taken, so it stays open.
-                let said = if first { Said::Refused { why: why.into() } } else { Said::Unknown { why: why.into() } };
-                record(app.clone(), Heard { ask, said }).await?;
-                return Ok(());
-            }
-        }
-    }
-    if let What::Refund(refund) | What::RefundState(refund) = &ask.what {
-        let first = matches!(ask.what, What::Refund(_));
-        if would_give_twice(&mut *app.pool.acquire().await?, refund.reference, first).await? {
-            let why = "The payment was taken back before this refund was sent.".into();
-            let said = if first { Said::Refused { why } } else { Said::Unknown { why } };
-            record(app.clone(), Heard { ask, said }).await?;
+    let first = ask.what.moves_money();
+    let stopped = match ask.what.moves() {
+        Moves::Charge(c) => no_longer(&mut *app.pool.acquire().await?, c.reference, first, &ask.provider).await?,
+        Moves::Refund(r) => not_given_back(&mut *app.pool.acquire().await?, r.reference).await?,
+        Moves::Nothing => None,
+    };
+    match stopped {
+        Some(why) if first => {
+            record(app.clone(), Heard { ask, said: Said::Refused { why } }).await?;
             return Ok(());
         }
+        // One that left before may have gone through, so it is looked for and stays open.
+        Some(_) => ask.what = ask.what.only_find(),
+        None => {}
     }
     match app.work {
         // Nothing leaves a copy of the demo, so its pretend provider answers right here.
@@ -308,8 +323,8 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
         h.said.turned_down().is_some() && (h.ask.what.only_asks() || (h.ask.what.moves_money() && asked_beside(&mut tx, &h.ask, subject).await?));
     let said = if turned_down { &h.said.clone().for_a_repeat() } else { &h.said };
     match (&h.ask.what, said) {
-        (What::Charge(_) | What::ChargeState(_), said) => Box::pin(charge_said(&mut tx, subject, said)).await?,
-        (What::Refund(_) | What::RefundState(_), said) => Box::pin(refund_said(&mut tx, subject, said)).await?,
+        (What::Charge(_) | What::ChargeState(_) | What::FindCharge(_), said) => Box::pin(charge_said(&mut tx, subject, said)).await?,
+        (What::Refund(_) | What::RefundState(_) | What::FindRefund(_), said) => Box::pin(refund_said(&mut tx, subject, said)).await?,
         (What::StorePage(_), Said::Page { url, provider_ref }) => {
             sqlx::query("UPDATE billing.method_setup SET state = 'ready', url = $2, provider_ref = $3, updated_at = now() WHERE id = $1 AND state = 'asked'")
                 .bind(subject)
@@ -381,7 +396,11 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
         app.start(Job::Prove(subject)).await?;
     }
     // The provider never got the first question, so it is asked again under the same key.
-    if let (What::ChargeState(_) | What::RefundState(_), Said::Charge(Outcome::Never) | Said::Refund(RefundOutcome::Never)) = (&h.ask.what, &h.said) {
+    if let (
+        What::ChargeState(_) | What::FindCharge(_) | What::RefundState(_) | What::FindRefund(_),
+        Said::Charge(Outcome::Never) | Said::Refund(RefundOutcome::Never),
+    ) = (&h.ask.what, &h.said)
+    {
         Box::pin(again(app, subject, true)).await?;
     }
     Ok(Taken::Recorded)
@@ -452,8 +471,8 @@ pub(super) const ON_ITS_WAY_AT_MOST: chrono::TimeDelta = chrono::TimeDelta::days
 
 pub(super) const READER_LOST_IT: &str = "The card reader does not know this payment. It may never have begun, or the reader was reset or exchanged since. Look for it at the provider, and let go of it if it is not there. Until then, nothing else is charged.";
 
-/// The same at Adyen, which cannot be asked for a payment by its reference once it may have forgotten the key.
-pub(super) const ADYEN_CANNOT_SAY: &str = "Adyen gave no answer and cannot be asked any more. In Adyen, open the merchant account {account} and look under Transactions, Payments for the merchant reference {id}. If it is there, note its PSP reference here. If it is not, let go of it. A notice can still come after that, and then the payment counts. Until then, nothing else is charged.";
+/// Where a person finds a payment at Adyen, which cannot be asked for one by its reference.
+pub(super) const LOOK_AT_ADYEN: &str = "In Adyen, open the merchant account {account} and look under Transactions, Payments for the merchant reference {id}. If it is there, note its PSP reference here. If it is not, let go of it. A notice can still come after that, and then the payment counts. Until then, nothing else is charged.";
 
 pub(super) const NOBODY_KNOWS: &str =
     "Nobody knows whether this was taken. Look for it at the provider, and let go of it if it is not there. Until then, nothing else is charged.";
@@ -807,7 +826,7 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
                 .execute(&mut *tx)
                 .await?;
             item_said(tx, &pay, "declined", Some(why)).await?;
-            if ![NOT_OURS, HELD, SETTLED].contains(&why.as_str()) {
+            if ![NOT_OURS, REMOVED, HELD, SETTLED].contains(&why.as_str()) {
                 failures::note(tx, &pay, failures::Heard { kind: "declined", code: "provider", answer_by: None }).await?;
             }
             return debts::look(tx, &club, payer.id).await;

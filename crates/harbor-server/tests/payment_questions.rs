@@ -18,7 +18,7 @@ use chrono::{TimeDelta, Utc};
 use common::{app, with_person};
 use harbor::app::{App, Work};
 use harbor::billing::payments::{self, Heard, heard, heard_file, tell};
-use harbor::billing::provider::{Answer, Ask, AtDesk, Charge, Keys, Outcome, Refund, RefundOutcome, What, answer};
+use harbor::billing::provider::{About, Answer, Ask, AtDesk, Charge, Keys, Notice, Outcome, Refund, RefundOutcome, What, answer};
 use harbor::files::Files;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -335,7 +335,7 @@ async fn nothing_is_sent_when_the_mark_cannot_be_written(pool: PgPool) {
 
 /// The question as Harbor wrote it down.
 async fn question(b: &Bucket, what: &str) -> Ask {
-    let body: Value = sqlx::query_scalar("SELECT body FROM billing.provider_ask WHERE what = $1").bind(what).fetch_one(&b.w.pool).await.unwrap();
+    let body: Value = sqlx::query_scalar("SELECT body FROM billing.provider_ask WHERE what = $1 LIMIT 1").bind(what).fetch_one(&b.w.pool).await.unwrap();
     serde_json::from_value(body).unwrap()
 }
 
@@ -696,4 +696,150 @@ async fn stripe_is_only_believed_at_the_account_that_was_asked() {
     let [what, _] = money();
     let said = answer(&files, &none, &ask("sk_test_one_1", days_ago(&what))).await;
     assert!(matches!(said, Answer::Unknown { .. }), "{said:?}");
+}
+
+/// The payers' cards are at Stripe.
+async fn at_stripe(pool: PgPool, payers: usize) -> (Bucket, Books) {
+    let w = world(app(pool), &vec!["good"; payers]).await;
+    let (books, host) = stripe().await;
+    sqlx::query("UPDATE billing.provider_account SET state = 'off'").execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payment_method SET provider = 'stripe'").execute(&w.pool).await.unwrap();
+    sqlx::query("INSERT INTO billing.provider_account (id, club_id, provider, kinds, key_name, settings, state) VALUES ($1, $2, 'stripe', '{card,bank}', 'pretend', $3, 'on')")
+        .bind(Uuid::now_v7())
+        .bind(w.club)
+        .bind(json!({ "test_host": host, "test_keys": { "api_key": "sk_test_one_1" } }))
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let app = App { work: Work::Queue, ..w.app.clone() };
+    let desk = with_person(&app, EVERYTHING).await;
+    let w = World { app, desk, ..w };
+    for account in &w.accounts {
+        w.done("POST", "/v1/invoices", json!({ "account_id": account, "lines": [{ "description": "Locker", "amount_minor": OWED }] })).await;
+    }
+    (Bucket { w, fake: Fake::start().await }, books)
+}
+
+enum Reason {
+    Removed,
+    Questioned,
+    LessOwed,
+    NotOurs,
+}
+
+/// Three charges may no longer be taken. The first never reached Stripe, the second was taken and its answer was lost, and
+/// the question of the third is still in the bucket.
+async fn may_not_be_taken_any_more(pool: PgPool, reason: Reason) {
+    let (b, books) = at_stripe(pool, 3).await;
+    let taken = || books.lock().unwrap().paid.len();
+    let mut asked = Vec::new();
+    for (n, account) in b.w.accounts.iter().enumerate() {
+        let made = b.w.done("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": OWED, "how": "stored" })).await;
+        let key = b.waiting().await;
+        if n == 1 {
+            b.stops_before_it_says(&key).await;
+        }
+        asked.push((made["id"].as_str().unwrap().parse::<Uuid>().unwrap(), key.clone(), b.files().get(&key).await.unwrap().unwrap()));
+        b.files().remove(&key).await.unwrap();
+    }
+    assert_eq!(taken(), 1);
+    match reason {
+        Reason::Removed => run(&b, "UPDATE billing.payment_method SET is_default = false, ended_at = now()").await,
+        Reason::Questioned => run(&b, "UPDATE billing.payment_method SET finished = 'stop', finished_cause = 'stolen'").await,
+        Reason::NotOurs => {
+            run(&b, "CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT false $$").await;
+        }
+        Reason::LessOwed => {
+            for account in &b.w.accounts {
+                b.w.done("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": OWED, "how": "cash", "even_if_open": true, "again": true }))
+                    .await;
+            }
+        }
+    }
+    let none = HashMap::new();
+    for _ in 0..2 {
+        b.regular_work(&none).await;
+        assert_eq!(taken(), 1, "asking sends nothing");
+        let states = (b.state(asked[0].0).await, b.state(asked[1].0).await, b.state(asked[2].0).await);
+        assert_eq!(states, ("unknown".into(), "paid".into(), "unknown".into()));
+    }
+    let cash = json!({ "account_id": b.w.accounts[0], "amount_minor": 100, "how": "cash", "more_than_owed": true });
+    assert_eq!(b.w.ask("POST", "/v1/payments", cash).await.status, StatusCode::CONFLICT, "the payer is held");
+    if matches!(reason, Reason::LessOwed) {
+        let look = b.look(asked[0].0).await.unwrap();
+        assert!(look.contains("the account of the key pretend") && look.contains(&asked[0].0.to_string()), "{look}");
+        assert_eq!((b.w.owes(1).await, b.w.credit(1).await), (0, OWED));
+    } else {
+        assert_eq!((b.w.owes(0).await, b.w.owes(1).await), (OWED, 0));
+    }
+
+    // It arrives after all, which is why nobody said that nothing was taken.
+    b.files().put(&asked[2].1, asked[2].2.clone()).await.unwrap();
+    b.regular_work(&none).await;
+    assert_eq!((b.state(asked[2].0).await.as_str(), taken()), ("paid", 2));
+    b.after(25).await;
+    b.regular_work(&none).await;
+    assert_eq!((b.state(asked[0].0).await.as_str(), taken()), ("unknown", 2), "nothing shows that it was asked for nowhere else");
+    b.w.sound().await;
+}
+
+async fn run(b: &Bucket, sql: &'static str) {
+    sqlx::query(sql).execute(&b.w.pool).await.unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_of_a_removed_card_is_only_looked_for(pool: PgPool) {
+    may_not_be_taken_any_more(pool, Reason::Removed).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_of_a_card_the_bank_questioned_is_only_looked_for(pool: PgPool) {
+    may_not_be_taken_any_more(pool, Reason::Questioned).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_for_what_was_paid_meanwhile_is_only_looked_for(pool: PgPool) {
+    may_not_be_taken_any_more(pool, Reason::LessOwed).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_harbor_may_not_make_any_more_is_only_looked_for(pool: PgPool) {
+    may_not_be_taken_any_more(pool, Reason::NotOurs).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refund_of_what_was_taken_back_is_only_looked_for(pool: PgPool) {
+    let (b, books) = at_stripe(pool, 2).await;
+    let given = || books.lock().unwrap().paid.values().filter(|v| v["of"] == "refunds").count();
+    let mut refunds = Vec::new();
+    for (n, account) in b.w.accounts.iter().enumerate() {
+        let made = b.w.done("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": OWED, "how": "stored" })).await;
+        let payment: Uuid = made["id"].as_str().unwrap().parse().unwrap();
+        b.tell(&b.waiting().await).await;
+        b.record().await;
+        assert_eq!(b.state(payment).await, "paid");
+        assert_eq!(b.refund(payment).await, StatusCode::CREATED);
+        let key = b.waiting().await;
+        if n == 1 {
+            b.stops_before_it_says(&key).await;
+        }
+        b.files().remove(&key).await.unwrap();
+        let payment_ref: String =
+            sqlx::query_scalar("SELECT provider_ref FROM billing.payment WHERE id = $1").bind(payment).fetch_one(&b.w.pool).await.unwrap();
+        let about = About::Dispute { payment_ref, provider_ref: format!("dp_{n}"), amount_minor: OWED, state: "lost".into(), reason: None, code: None };
+        let notice = Notice { id: format!("evt_{n}"), kind: "charge.dispute.closed".into(), about, seen: Default::default() };
+        let ask = Ask { what: What::Notice { headers: HashMap::new(), body: String::new() }, ..question(&b, "charge").await };
+        heard(&b.w.app, &Heard { ask, said: Answer::Notices(vec![notice]) }).await.unwrap();
+        refunds.push(payment);
+    }
+    for _ in 0..2 {
+        b.regular_work(&HashMap::new()).await;
+        assert_eq!(given(), 1, "asking sends nothing");
+        let states: Vec<String> = sqlx::query_scalar("SELECT state FROM billing.refund ORDER BY id").fetch_all(&b.w.pool).await.unwrap();
+        assert_eq!(states, ["unknown", "done"]);
+        assert_eq!((b.w.owes(0).await, b.w.owes(1).await), (OWED, OWED * 2));
+    }
+    assert!(b.look(refunds[0]).await.unwrap().contains("may still go out"));
+    assert!(b.look(refunds[1]).await.unwrap().contains("refunded and also taken back"));
+    b.w.sound().await;
 }

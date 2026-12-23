@@ -368,7 +368,7 @@ pub(crate) async fn daily(app: &App, club: Uuid) -> Result<()> {
     .bind("This has been on its way for much longer than usual. Look at the provider what became of it, and let go of it if it was not collected. Until it is known, nothing else is charged.")
     .bind(payments::NOBODY_KNOWS)
     .bind(Utc::now() - payments::NO_ANSWER)
-    .bind(payments::ADYEN_CANNOT_SAY)
+    .bind(format!("Adyen gave no answer and cannot be asked any more. {}", payments::LOOK_AT_ADYEN))
     .bind(Utc::now() - payments::asks_for(Some("adyen"), false))
     .fetch_all(&mut *tx)
     .await?;

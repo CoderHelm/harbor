@@ -145,11 +145,13 @@ A run made to compare works out a month as if Harbor had billed all along, and c
 
 A provider remembers a charge's key only for some days. A charge or refund older than 20 hours is therefore only ever looked up, and never sent again.
 
+Before that, asking what became of one can send the same once more, and take the money now if the first never arrived. So before every question that can move money Harbor asks whether it still may: not when the card or account was removed, the bank questioned an earlier payment, less is owed, Harbor may not charge the payer any more, or, for a refund, the payment was taken back. Then it only looks. Stripe has a list to look in. What is there counts. What is not there stays open and the payer stays held for at least a day, because the first question may still arrive. Adyen has no such list, so a person looks.
+
 Every repeat of a charge or refund goes to the address and the merchant account the first one went to, also when the settings have changed since. A provider's regions do not know each other's keys, so the same charge at another address could take the money twice.
 
 If a provider takes another amount than it was asked for, Harbor records what was really taken and marks the payment for somebody to look at.
 
-**Who may be charged** is asked of the database, `platform.may_charge(club, person)`, when a charge is saved and again right before it is sent, also when it is a second try. Every charge goes through `payments::send`, which asks. One that may no longer be sent is recorded as `missed`, nothing is taken, and no debt is opened for it. A billing run holds such payers back and lists them.
+**Who may be charged** is asked of the database, `platform.may_charge(club, person)`, when a charge is saved and again right before it is sent, also when Harbor asks what became of it. Every charge goes through `payments::send`, which asks. One that may no longer be sent is recorded as `missed`, nothing is taken, and no debt is opened for it. A billing run holds such payers back and lists them.
 
 **Notices** from the provider arrive at `/v1/payments/notices/{account}`. The signature is checked before anything is read. The same notice twice counts once, and they may come in any order: a dispute that arrives before its payment waits for it. A notice about a payment Harbor did not make changes nothing. When it fits no payer, or several, it is listed at `GET /v1/billing/notices`. Clubs that share a merchant account and its keys at Adyen can have all notices sent to the address of one of them. Each account with the pretend provider has a random key of its own for its notices. It is made with the account, and no screen, answer or export shows it.
 
