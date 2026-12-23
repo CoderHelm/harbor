@@ -233,7 +233,10 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 | 14 | Block |
 | 21 | Hand it to a person |
 
-- Each step is taken once. Whether a step may really charge again depends on why the payment did not work:
+- Each step is taken once. That stays so when the steps are changed: a step that is moved, or taken out and put back, is still the same step, and whoever had it does not get it again.
+- A new step, or a new day for one, counts for debts that reach that day after the change, and for all that begin later. It never comes late.
+- Changing the steps asks for a sign in from the last ten minutes. A key cannot do it.
+- Whether a step may really charge again depends on why the payment did not work:
 
 | Why it did not work | Days 3 and 7 | Days 0 and 8 say | Handed to a person |
 | --- | --- | --- | --- |

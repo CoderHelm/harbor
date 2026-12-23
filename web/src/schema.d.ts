@@ -1182,7 +1182,7 @@ export interface paths {
         get: operations["readBillingSettings"];
         put?: never;
         /**
-         * Add or replace one part of a club's billing settings. Only a person can change the payment provider.
+         * Add or replace one part of a club's billing settings. Only a person can change the payment provider and the debt steps.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["setBillingPart"];
@@ -11695,7 +11695,7 @@ export interface components {
                 tax_category: string;
             };
         } | {
-            /** @description Every debt step, in place of the ones there are. */
+            /** @description Every debt step, in place of the ones there are. What was done about a debt is not done again. */
             steps: components["schemas"]["NewStep"][];
         } | {
             /** @description A payment provider account. A club can have one for cards and another for bank debits. */

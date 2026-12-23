@@ -1627,7 +1627,7 @@ async fn after_the_last_step(pool: PgPool) -> (adyen_help::Mover, String) {
     m.fake.books.lock().unwrap().mute = false;
     common::age_bills(&m.pool, m.club, 30).await;
     harbor::billing::daily(&m.app).await;
-    let over = "INSERT INTO billing.debt_step_done (case_id, step_id, done_on) SELECT d.id, s.id, d.opened_on FROM billing.debt_case d JOIN billing.debt_step s ON s.club_id = d.club_id ON CONFLICT DO NOTHING";
+    let over = "INSERT INTO billing.debt_step_done (case_id, step_id, done_on) SELECT d.id, s.id, d.opened_on FROM billing.debt_case d JOIN billing.debt_step s ON s.club_id = d.club_id WHERE s.ended_at IS NULL ON CONFLICT DO NOTHING";
     assert!(sqlx::query(over).execute(&m.pool).await.unwrap().rows_affected() > 0);
     harbor::billing::daily(&m.app).await;
     assert_eq!(m.fake.taken().len(), 0, "nothing is charged until somebody allows it");
