@@ -43,6 +43,7 @@ on_both_sides! {
     files_without_a_day_are_of_the_clubs_day
     a_pack_can_be_used_to_the_end_of_its_last_day
     a_program_called_off_ends_the_day_before
+    a_payer_is_asked_about_to_the_end_of_their_last_day
 }
 
 fn today(zone: &str) -> NaiveDate {
@@ -293,6 +294,27 @@ async fn a_program_called_off_ends_the_day_before(pool: PgPool, zone: &str) {
     assert_eq!(t.number("SELECT count(*) FROM bookings.session WHERE state <> 'cancelled'").await, 0);
 }
 
+/// Before a switch every payer is looked at, also one who pays a part for the last time today.
+async fn a_payer_is_asked_about_to_the_end_of_their_last_day(pool: PgPool, zone: &str) {
+    let (c, day) = there(pool, zone).await;
+    let family = c.old(FAMILY, ADA, 12900, -400, None).await;
+    sql(&c, format!(
+        "WITH a AS (INSERT INTO billing.account (id, person_id, club_id, currency) VALUES (gen_random_uuid(), '{BEN}', '{NORTH}', 'USD') RETURNING id)
+         INSERT INTO billing.split (id, membership_id, account_id, amount_minor, starts_on, ends_on) SELECT gen_random_uuid(), '{family}', id, 4000, '2024-01-01', '{day}' FROM a"
+    ))
+    .await;
+    let payers = async || {
+        let mut db = c.pool.acquire().await.unwrap();
+        let all = harbor::moves::joins::payers(&mut db, NORTH.parse().unwrap(), Uuid::nil()).await.unwrap();
+        all.into_iter().filter_map(|p| p.person_id).collect::<Vec<Uuid>>()
+    };
+    let ben: Uuid = BEN.parse().unwrap();
+    assert!(payers().await.contains(&ben));
+    sql(&c, format!("UPDATE billing.split SET ends_on = '{}'", day - Days::new(1))).await;
+    let left = payers().await;
+    assert!(!left.contains(&ben) && left.contains(&ADA.parse().unwrap()));
+}
+
 #[sqlx::test]
 async fn money_goes_by_its_own_club_and_never_by_the_earliest(pool: PgPool) {
     let (mut c, day) = there(pool, AHEAD).await;
@@ -335,7 +357,8 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/demo_memberships.rs", &[]),
     ("src/hosted/front.rs", &["demo::old_system("]),
     ("src/hosted/keeper.rs", &[]),
-    ("src/main.rs", &["demo::tidewater("]),
+    ("src/main.rs", &["demo::tidewater(", "moving::example("]),
+    ("src/moves/demo.rs", &[]),
     ("src/overview.rs", &[]),
     ("src/people.rs", &["$5 = 'no_guardian'", "to_person_id = p.id AND 'sign_for'", "$5 = 'ending_soon'", "Duration::hours(14)"]),
     ("src/plans.rs", &["LEFT JOIN memberships.membership_price_line l"]),

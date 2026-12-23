@@ -320,7 +320,7 @@ pub async fn gone(tx: &mut PgConnection, by: &By, file: &str, source: &str) -> R
     let sql = match kind {
         "pattern" => {
             "SELECT p.club_id, r.target_id FROM platform.import_record r JOIN bookings.pattern p ON p.id = r.target_id
-             WHERE r.source = $1 AND r.file = $2 AND r.gone_at IS NOT NULL AND NOT p.makes AND (p.ends_on IS NULL OR p.ends_on >= current_date)
+             WHERE r.source = $1 AND r.file = $2 AND r.gone_at IS NOT NULL AND NOT p.makes AND (p.ends_on IS NULL OR p.ends_on >= platform.today(p.club_id))
                AND platform.runner(p.club_id, 'classes', NULL, p.activity_id) IS DISTINCT FROM 'here' ORDER BY 1, 2"
         }
         "session" => {
