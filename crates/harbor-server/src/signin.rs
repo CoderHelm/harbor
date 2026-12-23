@@ -35,7 +35,7 @@ const PATIENCE: std::time::Duration = std::time::Duration::from_secs(6);
 const QUIET_HEADER: &str = "x-harbor-quiet";
 
 /// What the install itself offers, besides the providers an administrator adds.
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Install {
     /// The sign-in page for password accounts, where there are any.
     pub password: Option<PasswordPage>,
@@ -46,7 +46,7 @@ pub struct Install {
     pub first_admin: Option<String>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PasswordPage {
     pub authorize_url: String,
     pub sign_out_url: String,
@@ -61,6 +61,8 @@ pub struct SignInOptions {
     pub ways: Vec<Way>,
     /// Whether one time links are used here.
     pub links: bool,
+    /// The name of the team, on a server that holds many.
+    pub team: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
@@ -84,7 +86,7 @@ pub async fn options(State(app): State<App>) -> Result<Json<SignInOptions>> {
     if app.sign_in.password.is_some() {
         ways.push(password_way());
     }
-    Ok(Json(SignInOptions { ways, links: app.sign_in.links }))
+    Ok(Json(SignInOptions { ways, links: app.sign_in.links, team: app.team.as_ref().map(|t| t.name.clone()) }))
 }
 
 // ------------------------------------------------------------------ the trip
@@ -159,9 +161,26 @@ async fn provider(db: &mut PgConnection, id: Uuid) -> Result<Provider> {
 pub fn origin(address: &str) -> Result<String> {
     let bad = || Error::invalid("address", "Send the address Harbor is open at, such as https://harbor.example.com.");
     let url = url::Url::parse(address).map_err(|_| bad())?;
-    let here = url.scheme() == "http" && matches!(url.host_str(), Some("localhost" | "127.0.0.1"));
+    let here = url.scheme() == "http" && url.host_str().is_some_and(|h| matches!(h, "localhost" | "127.0.0.1") || h.ends_with(".localhost"));
     let plain = url.path() == "/" && url.query().is_none() && url.fragment().is_none() && url.username().is_empty() && url.password().is_none();
     if (url.scheme() == "https" || here) && plain && url.has_host() { Ok(url.origin().ascii_serialization()) } else { Err(bad()) }
+}
+
+/// The same, and on a server with many teams only the address of this team.
+pub fn own_origin(app: &App, address: &str) -> Result<String> {
+    let given = origin(address)?;
+    match &app.team {
+        Some(team) if team.origin != given => Err(Error::invalid("address", format!("Your organization is open at {}. Use that address.", team.origin))),
+        _ => Ok(given),
+    }
+}
+
+fn link_used_up(app: &App) -> &'static str {
+    if app.team.is_some() {
+        "You came in with a link from your email. Sign out, and sign in with your password to continue."
+    } else {
+        "You came in with a one time link. Make a new one to continue."
+    }
 }
 
 /// Go to a sign-in page. The browser is remembered, and only it can come back.
@@ -176,7 +195,7 @@ pub async fn begin(State(app): State<App>, method: Method, headers: HeaderMap, J
         Purpose::Again => {
             // A locked session is good enough to open that same session again.
             let found = here(&mut db, &app, &headers).await?;
-            way = Some(found.way.ok_or_else(|| Error::because(409, "link_needed", "You came in with a one time link. Make a new one to continue."))?);
+            way = Some(found.way.ok_or_else(|| Error::because(409, "link_needed", link_used_up(&app)))?);
             Some(found.id)
         }
         Purpose::Try | Purpose::Link => {
@@ -199,7 +218,12 @@ pub async fn begin(State(app): State<App>, method: Method, headers: HeaderMap, J
     let (id, provider_id, address, page) = if way == PASSWORD {
         let page = app.sign_in.password.as_ref().ok_or_else(|| Error::because(404, "way_off", "There are no password accounts here."))?;
         // The sign-in page itself only sends people back to addresses it knows.
-        (page.client_id.clone(), None, origin(&body.address)?, (page.authorize_url.clone(), "openid email profile".to_string(), PASSWORD.to_string(), false))
+        (
+            page.client_id.clone(),
+            None,
+            own_origin(&app, &body.address)?,
+            (page.authorize_url.clone(), "openid email profile".to_string(), PASSWORD.to_string(), false),
+        )
     } else {
         let p = provider(&mut db, way.parse().map_err(|_| Error::invalid("way", "Choose how to sign in."))?).await?;
         if !(p.is_on || (body.purpose == Purpose::Try && p.checked)) {
@@ -667,7 +691,9 @@ pub struct LinkSignIn {
 #[utoipa::path(post, path = "/v1/session", operation_id = "signInWithLink", tag = "Session", request_body = LinkSignIn,
     responses((status = 204), (status = 401, body = Problem)))]
 pub async fn sign_in(State(app): State<App>, headers: HeaderMap, Json(body): Json<LinkSignIn>) -> Result<Response> {
-    if !app.sign_in.links {
+    // A team gives none out itself. The front door makes one for whoever made the team, and the
+    // operator one when an administrator lets them in.
+    if !app.sign_in.links && app.team.is_none() {
         return Err(Error::because(404, "way_off", "Links are not used here."));
     }
     // Another site must not be able to sign someone in as somebody else.
@@ -874,12 +900,15 @@ pub struct Session {
     pub expires_at: Option<DateTime<Utc>>,
     /// How this person signed in. Null for a one time link.
     pub way: Option<Way>,
+    /// The name of the team, on a server that holds many.
+    pub team: Option<String>,
 }
 
 /// Who is signed in, and what they may do.
 #[utoipa::path(get, path = "/v1/session", operation_id = "readSession", tag = "Session", responses((status = 200, body = Session), (status = 401, body = Problem)))]
 pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result<Json<Session>> {
     let permissions = caller.access().list();
+    let team = app.team.as_ref().map(|t| t.name.clone());
     match caller {
         Caller::Key { id, name, .. } => Ok(Json(Session {
             id,
@@ -891,6 +920,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
             proved_until: None,
             expires_at: None,
             way: None,
+            team,
         })),
         Caller::Staff { id, name, email, session, proved_at, .. } => {
             type More = (i32, DateTime<Utc>, bool, Option<Uuid>, Option<String>, Option<String>);
@@ -916,6 +946,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 proved_until: Some(proved_at + PROOF_LASTS),
                 expires_at: Some(expires_at),
                 way,
+                team,
             }))
         }
     }

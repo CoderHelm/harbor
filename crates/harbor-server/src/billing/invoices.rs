@@ -357,6 +357,33 @@ pub async fn settle(tx: &mut PgConnection, invoice: Uuid, amount: i64, kind: &st
     Ok(amount)
 }
 
+/// Uses account credit for what is owed, before anything is charged. The payer must be held.
+pub async fn use_credit(tx: &mut PgConnection, club: &Club, payer: &Payer, actor: &Value) -> Result<i64> {
+    let amount = ledger::credit(tx, payer.id).await?.min(ledger::owes(tx, payer.id).await?);
+    if amount <= 0 {
+        return Ok(0);
+    }
+    let source = Uuid::now_v7();
+    put(tx, payer.id, amount, "credit", source, None).await?;
+    let p = Post { club: club.id, kind: "credit_used", source, on: club.today, currency: &payer.currency, memo: "Account credit used", actor };
+    post(tx, p, &[("credit", Some(payer.id), amount), ("receivable", Some(payer.id), -amount)]).await?;
+    let about = json!({ "amount_minor": amount, "currency": payer.currency });
+    audit(tx, actor, "credit.used", ("account", payer.id), payer.person_id, None, Some(about)).await?;
+    Ok(amount)
+}
+
+/// The gift card an invoice was for and what is left on it. The card stays held.
+pub async fn sold_card(tx: &mut PgConnection, invoice: Uuid) -> Result<Option<(Uuid, i64)>> {
+    let card: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM billing.gift_card WHERE invoice_id = $1 FOR UPDATE").bind(invoice).fetch_optional(&mut *tx).await?;
+    let Some(card) = card else { return Ok(None) };
+    let left = sqlx::query_scalar("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.gift_card_move WHERE gift_card_id = $1")
+        .bind(card)
+        .fetch_one(tx)
+        .await?;
+    Ok(Some((card, left)))
+}
+
 /// Puts money against what a payer owes: the chosen invoice, then what came over from an old
 /// system, then the oldest invoices. Gives back what is left over. Call before posting it.
 pub async fn put(tx: &mut PgConnection, account: Uuid, amount: i64, kind: &str, source: Uuid, first: Option<Uuid>) -> Result<i64> {
@@ -453,6 +480,20 @@ pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invo
     if amount <= 0 || amount > i.total_minor - i.credited_minor {
         let most = harbor_core::money::format(i.total_minor - i.credited_minor, &payer.currency);
         return Err(Error::invalid("amount_minor", format!("Choose an amount above zero and up to {most} {}.", payer.currency)));
+    }
+    if let Some((card, left)) = sold_card(tx, invoice).await? {
+        if amount > left {
+            let left = harbor_core::money::format(left, &payer.currency);
+            return Err(Error::conflict(format!("Only {left} {} is left on the gift card this bill is for, so no more can be taken off.", payer.currency)));
+        }
+        sqlx::query("INSERT INTO billing.gift_card_move (id, gift_card_id, amount_minor, kind, account_id, actor) VALUES ($1, $2, $3, 'taken_back', $4, $5)")
+            .bind(Uuid::now_v7())
+            .bind(card)
+            .bind(-amount)
+            .bind(payer.id)
+            .bind(actor)
+            .execute(&mut *tx)
+            .await?;
     }
     let mut lines: Vec<Billed> = sqlx::query_as(fixed(format!("{LINES} WHERE invoice_id = $1 ORDER BY position"))).bind(invoice).fetch_all(&mut *tx).await?;
     let mut rates: Vec<TaxLine> =

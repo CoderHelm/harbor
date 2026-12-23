@@ -387,7 +387,7 @@ fn by(actor: &Value, member: Option<&str>) -> String {
         "former" => "From your former system".into(),
         "clock" | "harbor" | "system" => match name(&actor["started_by"]) {
             Some(who) => format!("Harbor, after {who}"),
-            None => "Harbor".into(),
+            None => name(actor).unwrap_or("Harbor".into()),
         },
         _ => name(actor).unwrap_or("Harbor".into()),
     }

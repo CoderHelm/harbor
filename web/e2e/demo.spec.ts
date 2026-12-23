@@ -22,6 +22,8 @@ const bar = (of = page) => of.getByRole("region", { name: "About this demo" });
 
 /** Looks at the page on every screen, and keeps a picture of it. */
 async function works(name: string) {
+  await expect(page.locator("h1").first()).toBeVisible();
+  await expect(page.locator(".loading")).toHaveCount(0);
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     for (const width of [1440, 1024, 390]) {
@@ -194,7 +196,7 @@ test("who comes in can be looked at, and the page says it cannot be changed", as
   for (const [name, path, title] of [["users", "/settings/staff", "Users"], ["roles", "/settings/roles", "Roles"], ["sign-in", "/settings/sign-in", "Sign-in"], ["keys", "/settings/keys", "API keys"], ["updates", "/updates", "Updates"]] as const) {
     await page.goto(path);
     await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
-    await expect(page.getByText("To look at only.")).toBeVisible();
+    await expect(page.getByText("These settings are to look at only.")).toBeVisible();
     await expect(page.locator(".loading")).toHaveCount(0);
     await works(name);
   }
@@ -205,7 +207,7 @@ test("who comes in can be looked at, and the page says it cannot be changed", as
   await expect(page.getByText("switched off in the demo")).toBeVisible();
   await works("refused");
   await page.goto("/move");
-  await expect(page.getByText("To look at only.")).toHaveCount(0);
+  await expect(page.getByText("These settings are to look at only.")).toHaveCount(0);
 });
 
 test("the invented export is moved in, from its own headings to its members", async () => {

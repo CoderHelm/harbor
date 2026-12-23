@@ -43,7 +43,7 @@ async fn setup(w: &mut Walk, t: &Town) {
     w.does("endInstructorAway", &[&away], json!({})).await;
     w.does("addPayRate", &[coach_id], json!({ "amount_minor": 3000, "basis": "hour", "currency": "USD", "starts_on": today() })).await;
     // A picture is sent as it is and not as JSON.
-    w.photo(coach_id).await;
+    w.sends("setInstructorPhoto", "PUT", &format!("/v1/instructors/{coach_id}/photo"), "image/png", b"\x89PNG mine".to_vec()).await;
 
     let person = t.people(1, "1990-01-01", false).await[0];
     let ask = json!({ "space_id": t.second_room, "person_id": person, "starts_local": at(9, "10:00"), "minutes": 60, "purpose": "Birthday" });

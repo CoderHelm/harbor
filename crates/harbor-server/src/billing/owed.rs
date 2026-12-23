@@ -89,8 +89,10 @@ pub fn month_of(day: NaiveDate) -> (NaiveDate, NaiveDate) {
 /// How to count what was billed before.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Since {
-    /// Only what has not been billed yet.
+    /// Only what has not been billed yet, from the day Harbor bills.
     LastBilled,
+    /// The same, whoever has to bill it.
+    AnySystem,
     /// The month by itself, as if nothing had been billed. Used to compare months.
     Never,
 }
@@ -127,32 +129,46 @@ pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Si
     for some in ids.chunks(500) {
         let all = known(db, some).await?;
         let (billed, done) = if since == Since::Never { Default::default() } else { behind(db, &all).await? };
+        let from_day = if since == Since::LastBilled { harbor_from(db, some).await? } else { HashMap::new() };
         let names = names(db, &all).await?;
         for k in &all {
-            of(k, club, (floor, last), since, billed.get(&k.membership_id).map(Vec::as_slice).unwrap_or_default(), &done, &names, &mut out);
+            let billed = billed.get(&k.membership_id).map(Vec::as_slice).unwrap_or_default();
+            of(k, club, (floor, last), since, billed, from_day.get(&k.membership_id).copied(), &done, &names, &mut out);
         }
     }
     Ok(out)
 }
 
+/// The first day Harbor bills each of them, for those another system billed before.
+async fn harbor_from(db: &mut PgConnection, memberships: &[Uuid]) -> Result<HashMap<Uuid, NaiveDate>> {
+    let rows: Vec<(Uuid, NaiveDate)> = sqlx::query_as("SELECT m, billing.harbor_from(m) FROM unnest($1::uuid[]) m WHERE billing.harbor_from(m) IS NOT NULL")
+        .bind(memberships)
+        .fetch_all(db)
+        .await?;
+    Ok(rows.into_iter().collect())
+}
+
 /// The first month from this one on for which a run at the club bills this membership something, by how it would stand then.
 pub(super) async fn next(db: &mut PgConnection, k: &Known, club: &Club) -> Result<Option<(NaiveDate, Vec<Owed>)>> {
-    Ok(coming(db, k, club, 1).await?.pop())
+    Ok(coming(db, k, club, Since::LastBilled, 1).await?.pop())
 }
 
 /// Up to `many` months from this one on for which a run bills this membership something, each as if the ones before it were billed.
-pub(super) async fn coming(db: &mut PgConnection, k: &Known, club: &Club, many: usize) -> Result<Vec<(NaiveDate, Vec<Owed>)>> {
+/// With `Since::AnySystem` also what the other system still bills.
+pub(super) async fn coming(db: &mut PgConnection, k: &Known, club: &Club, since: Since, many: usize) -> Result<Vec<(NaiveDate, Vec<Owed>)>> {
     let all = std::slice::from_ref(k);
     let (billed, done) = behind(db, all).await?;
     let names = names(db, all).await?;
     let billed = billed.get(&k.membership_id).map(Vec::as_slice).unwrap_or_default();
+    // A far day stands for one that is not known yet.
+    let from_day = harbor_from(db, &[k.membership_id]).await?.remove(&k.membership_id).filter(|d| since == Since::LastBilled || d.year() < 9999);
     let mut month = month_of(club.today.max(k.life.starts_on)).0;
     let mut found = Vec::new();
     // Two years ahead is past the next payment of anything that still has one.
     for _ in 0..25 {
         let floor = if found.is_empty() { month - Months::new(1) } else { month };
         let mut out = Vec::new();
-        of(k, club.id, (floor, month_of(month).1), Since::LastBilled, billed, &done, &names, &mut out);
+        of(k, club.id, (floor, month_of(month).1), since, billed, from_day, &done, &names, &mut out);
         out.retain(|o| found.is_empty() || o.from >= month);
         if out.iter().flat_map(|o| &o.lines).any(|l| l.amount_minor != 0) {
             found.push((month, out));
@@ -233,13 +249,26 @@ fn of(
     (floor, last): (NaiveDate, NaiveDate),
     since: Since,
     billed: &[Billed],
+    harbor_from: Option<NaiveDate>,
     done: &HashSet<String>,
     names: &HashMap<Uuid, String>,
     out: &mut Vec<Owed>,
 ) {
     let life = &k.life;
+    // Days before Harbor took over are never billed here. When nobody billed them, somebody has to look.
+    let ours = harbor_from.unwrap_or(NaiveDate::MIN);
+    let mut closed = billed.to_vec();
+    if let Some(to) = ours.pred_opt() {
+        closed.extend(std::iter::once(None).chain(life.addons.iter().map(|a| Some(a.id))).map(|addon_id| Billed { addon_id, from: NaiveDate::MIN, to }));
+    }
+    let begins_there = harbor_core::membership::owed(life, ours, ours, 1);
     let mut elsewhere = None;
-    for p in unbilled(life, floor, last, 1, billed) {
+    for p in unbilled(life, floor, last, 1, &closed) {
+        let on_record = || billed.iter().any(|b| b.addon_id == p.addon_id && b.from < ours && ours.pred_opt().is_some_and(|day| b.to >= day));
+        // The rest of a year that began over there and is not on record may be paid already. The check after the run names it.
+        if p.cadence == Cadence::Yearly && p.from == ours && !on_record() && !begins_there.iter().any(|b| b.addon_id == p.addon_id) {
+            continue;
+        }
         let what = p.addon_id.map_or(For::Plan, For::Extra);
         if life.term_on(p.from).club_id != club {
             if what == For::Plan {
@@ -253,13 +282,13 @@ fn of(
         // One that is paid once is billed on its first day, however long it runs.
         let to = if p.cadence == Cadence::Once { p.from } else { p.to };
         out.push(Owed {
-            gap: since != Since::Never && p.cadence == Cadence::Monthly && open_since < floor,
+            gap: since != Since::Never && p.cadence == Cadence::Monthly && (open_since < floor || what == For::Plan && open_since < ours),
             waits: elsewhere.is_some(),
             lines: p.lines,
             ..blank(k, names, what, p.cadence, p.from, to)
         });
     }
-    let from = if since == Since::Never { floor } else { NaiveDate::MIN };
+    let from = if since == Since::Never { floor } else { ours };
     for l in once(life, from, last) {
         let Item::Once { change_id, .. } = l.item else { continue };
         if l.club_id == club && l.amount_minor != 0 && !done.contains(&once_key(change_id)) {

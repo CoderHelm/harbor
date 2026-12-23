@@ -2,10 +2,14 @@ import { Link } from "react-router";
 import type { Schemas } from "../api";
 import { useClub } from "../club";
 import { count, many, money, month } from "../format";
+import { HOSTED } from "../hosting";
 import { may, useSession } from "../session";
 import { Empty, Failed, LinkButton, List, Loading, Page, Section } from "../ui";
+import { NobodyCharges } from "./billing/nobody";
 import { type Find, History, useLines } from "./history";
 import { known, problemOf, useOverview } from "./people";
+import { FirstSteps } from "./team";
+import { WhoCharges } from "./who-charges";
 
 const title = () => new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" }).format(new Date());
 
@@ -20,10 +24,11 @@ export function Today() {
   if (q.error) return <Page title={title()}><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data || (logs && log.isPending)) return <Page title={title()} about={<span className="soon" aria-hidden="true" />}><Section title="Needs attention"><Loading rows={5} low /></Section></Page>;
   const { totals, clubs, months } = q.data;
+  if (HOSTED && (!clubs.length || (!totals.people && may(session, ["settings.manage"])))) return <FirstSteps clubs={clubs.length} />;
   if (!clubs.length) {
     return (
       <Page title={title()}>
-        <Empty title="Nothing here yet" action={<LinkButton kind="main" to="/move">Move your data in</LinkButton>}>Bring your clubs, people and memberships from your old system. Nothing is saved until you have checked it.</Empty>
+        <Empty title="Nothing here yet" action={<div className="actions"><LinkButton kind="main" to="/move">Move your data in</LinkButton>{may(session, ["settings.manage"]) && <LinkButton to="/settings/clubs/new">Add a club</LinkButton>}</div>}>Bring your clubs, people and memberships from your old system. Nothing is saved until you have checked it. Or start with an empty club.</Empty>
       </Page>
     );
   }
@@ -31,6 +36,8 @@ export function Today() {
   const now = one ?? totals;
   return (
     <Page title={title()} about={`${count(now.active)} active and ${count(now.frozen)} frozen memberships ${one ? `at ${one.name}` : `in ${many(clubs.length, "club")}`}.`}>
+      {q.data.nobody_charges.filter((n) => !id || n.club_id === id).map((n) => <NobodyCharges key={n.club_id} of={n} />)}
+      <WhoCharges alarms />
       <Attention needs={q.data.attention} />
       {!one && <Section title="Clubs"><Clubs clubs={clubs} /></Section>}
       {!one && <Section title="Memberships started and ended"><Months months={months} /></Section>}

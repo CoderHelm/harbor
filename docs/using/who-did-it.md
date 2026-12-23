@@ -49,9 +49,17 @@ Many changes made at once are one line. Press **Show all** to see each of them.
 | A name | Somebody on your staff, or the member |
 | A name with **API key** | A program with a key. It also says who made the key |
 | **Harbor** | It happened by itself, such as a freeze that ends on its day |
+| **The payer** | Somebody opened a link you sent them, to pay or to store a card |
+| **Harbor support** | You let support in, and they looked. The line says who it was |
 | **From your former system** | It was brought in with your data. Nobody here did it |
 
 Lines are also written when somebody looks at what is sensitive, such as an export or a file of members, and when somebody tries what they are not allowed to do.
+
+## Follow a payment
+
+A payment has a line for each thing that became of it, whoever did it: asked for, paid, declined, given back, disputed, or marked for somebody to look at. The billing of a month says who started it, who paused it and who went on. When Harbor paused it by itself, the line says why.
+
+A member who falls behind has a line for each step: put on the list of who owes, a promise that was not kept, blocked, and the block lifted again.
 
 ## When a club moves to Harbor
 

@@ -1,4 +1,4 @@
-//! Files moved in and taken out, and updates.
+//! Files moved in and taken out, updates, and the organization itself.
 
 #[rustfmt::skip]
 pub const ROWS: &[super::Row] = &[
@@ -75,5 +75,12 @@ pub const ROWS: &[super::Row] = &[
     ("payroll.downloaded", "look instructor", "Downloaded the hours for payroll", "[{from} to {to}]"),
     ("journal.downloaded", "look account", "Downloaded the journal for bookkeeping", "[{from} to {to}]"),
     ("history.downloaded", "look", "Downloaded a part of the activity list", ""),
+    ("club.added", "setting add", "Added the club {name}", ""),
+    ("team.made", "setting add", "Made this organization", "[{address}]"),
+    ("team.closed", "setting end", "Closed this organization", "[{why}][Asked by {by}]"),
+    ("team.opened", "setting", "Opened this organization again", "[Asked by {by}]"),
+    ("team.invented", "setting add", "Asked for invented people", ""),
+    ("team.emptied", "setting take", "Took the invented people out", ""),
+    ("team.restored", "setting undo", "Put this organization back to an earlier day", "[As it was on {as_of}][ | Asked by {by}]"),
     ("update.asked", "setting", "Asked for the update to {version}", ""),
 ];

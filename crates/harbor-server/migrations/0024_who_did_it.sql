@@ -55,7 +55,8 @@ CREATE INDEX audit_log_part ON platform.audit_log (part_of, occurred_at DESC, id
 -- What a line says about a person, beside the line, so that it can go when the law says so and the line stays.
 CREATE TABLE platform.audit_private (
   line_id    uuid PRIMARY KEY,
-  person_id  uuid NOT NULL REFERENCES people.person (id),
+  -- without a link, since a database can be put back to a day before this person was in it
+  person_id  uuid NOT NULL,
   -- someone else who is named in it
   with_id    uuid,
   -- The line holds the print of these values. Without the salt nobody can find them by trying.

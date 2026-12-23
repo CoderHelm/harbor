@@ -2,6 +2,7 @@
 //! A new route takes a step in tests/lines, in the file of its area, or a place in `NO_LINE` with the reason.
 #![allow(clippy::unwrap_used)]
 
+mod adyen_help;
 mod billing_help;
 mod common;
 mod town;
@@ -17,6 +18,8 @@ mod walk_data;
 mod walk_memberships;
 #[path = "lines/moves.rs"]
 mod walk_moves;
+#[path = "lines/payments.rs"]
+mod walk_payments;
 #[path = "lines/people.rs"]
 mod walk_people;
 #[path = "lines/schedule.rs"]
@@ -46,7 +49,13 @@ const NO_LINE: &[(&str, &str)] = &[
     ("previewContent", "it saves nothing"),
     ("addImage", "it only asks where to send the file, and finishImage writes the line once it is here"),
     ("checkImport", "it reads files that are not moved in yet"),
+    ("testProviderAccount", "it only asks the provider whether the account answers"),
+    ("readMethodLink", "it only shows the page of a link"),
+    ("backFromMethodLink", "it asks how a payment went, and what came of it is written once the provider has said so"),
 ];
+
+/// Routes that only a team on a shared server has. tests/teams.rs reads their lines.
+const OF_A_TEAM: &[&str] = &["allowHelp", "endHelp"];
 
 pub struct Walk {
     pub app: App,
@@ -96,17 +105,19 @@ impl Walk {
         reply.body
     }
 
-    /// Sends a picture as it is, which no form does.
-    pub async fn photo(&mut self, instructor: &str) {
+    /// Sends a file as it is, which no form does.
+    pub async fn sends(&mut self, operation: &str, method: &str, path: &str, kind: &str, file: Vec<u8>) {
         let last = self.last().await;
         let cookie = format!("harbor={}", self.admin.token());
-        let ask = Request::put(format!("/v1/instructors/{instructor}/photo"))
+        let ask = Request::builder()
+            .method(method)
+            .uri(path)
             .header("cookie", cookie)
             .header("x-harbor-request", "1")
-            .header("content-type", "image/png")
-            .body(Body::from(&b"\x89PNG mine"[..]));
+            .header("content-type", kind)
+            .body(Body::from(file));
         let status = router(self.app.clone()).oneshot(ask.unwrap()).await.unwrap().status();
-        self.done("setInstructorPhoto", last, Reply { status, headers: Default::default(), body: Value::Null, bytes: vec![] }).await;
+        self.done(operation, last, Reply { status, headers: Default::default(), body: Value::Null, bytes: vec![] }).await;
     }
 
     pub async fn last(&self) -> Uuid {
@@ -196,13 +207,24 @@ async fn every_change_leaves_a_line(pool: PgPool) {
     walk_moves::walk(&mut w).await;
     walk_access::walk(&mut w).await;
 
-    for (operation, why) in NO_LINE {
-        assert!(w.routes.contains_key(*operation) && !why.is_empty(), "{operation} is no route any more");
+    for operation in NO_LINE.iter().map(|n| &n.0).chain(OF_A_TEAM) {
+        assert!(w.routes.contains_key(*operation), "{operation} is no route any more");
     }
     for operation in w.routes.keys() {
-        if !w.walked.contains(operation) && !NO_LINE.iter().any(|n| n.0 == operation) {
+        let elsewhere = walk_payments::STEPS.iter().chain(OF_A_TEAM).any(|o| o == operation);
+        if !elsewhere && !w.walked.contains(operation) && !NO_LINE.iter().any(|n| n.0 == operation) {
             w.wrong.push(format!("{operation} has no step in tests/lines, so nothing shows that it leaves a line"));
         }
+    }
+    assert!(w.wrong.is_empty(), "\n{}\n", w.wrong.join("\n"));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn payments_leave_a_line_wherever_they_are_taken(pool: PgPool) {
+    let mut w = Walk::new(pool).await;
+    walk_payments::walk(&mut w).await;
+    for operation in walk_payments::STEPS {
+        assert!(w.walked.iter().any(|o| o == operation), "{operation} was not walked");
     }
     assert!(w.wrong.is_empty(), "\n{}\n", w.wrong.join("\n"));
 }

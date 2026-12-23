@@ -30,6 +30,7 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("POST", "/v1/billing/debts/{id}/write-off"),
     ("POST", "/v1/billing/deposits"),
     ("POST", "/v1/billing/deposits/{id}/match"),
+    ("POST", "/v1/billing/failures/{id}"),
     ("POST", "/v1/billing/gift-cards"),
     ("POST", "/v1/billing/payout-lines/{id}/settle"),
     ("POST", "/v1/billing/runs/{id}"),
@@ -54,12 +55,17 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("POST", "/v1/moves/{id}/turns"),
     ("POST", "/v1/moves/{id}/turns/{turn}/back"),
     ("POST", "/v1/moves/{id}/turns/{turn}/confirm"),
+    ("POST", "/v1/old-payments/{id}/take-on"),
+    ("POST", "/v1/old-payments/{id}/what-for"),
+    ("POST", "/v1/switch-exceptions/{id}/settle"),
     ("POST", "/v1/payments"),
+    ("POST", "/v1/payments/{id}/cancel"),
     ("POST", "/v1/payments/{id}/refunds"),
     ("POST", "/v1/people/{id}/merge"),
     ("POST", "/v1/price-increases/{id}/commit"),
     ("POST", "/v1/price-increases/{id}/drop"),
     ("POST", "/v1/price-increases/{id}/members"),
+    ("POST", "/v1/terminals/{id}/payments"),
 ];
 
 /// The key a caller sent, when it can be used.

@@ -184,6 +184,21 @@ async fn a_part_that_begins_inside_a_period_counts_from_the_next_bill(pool: PgPo
     assert_eq!(billed(&w, month().0).await, who(&[("Ada0 Mossa", PRICE)]));
 }
 
+/// The bills ahead are the same whoever makes them, so a part can be agreed on before the club switches.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_part_can_be_made_while_the_other_system_still_bills(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let (m, ben) = (membership(&w, 0).await, person(&w, "Ben", w.club).await);
+    sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'payments', 'there')")
+        .bind(w.club)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(pays(&shares(&w, m).await, 0), who(&[("Ada0 Mossa", PRICE)]));
+    w.done("POST", "/v1/billing/splits", json!({ "membership_id": m, "person_id": ben, "share_ppm": 500_000, "starts_on": first(1) })).await;
+    assert_eq!(pays(&shares(&w, m).await, 1), who(&[("Ben Reed", 6_450), ("Ada0 Mossa", 6_450)]));
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn parts_that_do_not_add_up_are_refused_in_words(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;

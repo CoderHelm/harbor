@@ -35,6 +35,9 @@ pub const ROWS: &[super::Row] = &[
     ("provider.removed", "access setting signin take", "Removed sign-in with {subject}", ""),
     ("group_rule.added", "access give role", "Gave everyone in the group {group} of {subject} a role: {roles|roles}", ""),
     ("group_rule.removed", "access take role", "Took a role from everyone in the group {group} of {subject}: {roles|roles}", ""),
+    ("help.allowed", "access give", "Let support in to look", "[Until {until}]"),
+    ("help.ended", "access take", "Stopped letting support in", ""),
+    ("help.used", "signin", "Came in to help", "[{by}]"),
     ("access.refused", "refused", "Was not allowed to do this: {summary}", ""),
     ("change.unrecorded", "setting unrecorded", "Did something that Harbor did not write down", "{route}"),
 ];
