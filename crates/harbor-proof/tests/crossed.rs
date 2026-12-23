@@ -1,7 +1,7 @@
 //! Something else happens while Harbor does not know what became of its question.
 
 use anyhow::{Context, Result, ensure};
-use harbor_proof::bank::{Event, State};
+use harbor_proof::bank::{Event, OfDebits, State};
 use harbor_proof::beside::Stop;
 use harbor_proof::world::{Member, PRICE, World};
 use serde_json::json;
@@ -394,8 +394,9 @@ async fn a_person_sees(w: &World, payment: &str) -> Result<bool> {
 
 /// The answer to a charge was lost. Then the provider says that it was taken and that the money is gone again, and both
 /// notices arrive in the same moment. Whichever Harbor saves first, a person hears of it that same day.
-async fn taken_and_gone(first: &str, second: &str, dies: bool, disputed: bool) -> Result<()> {
-    let mut w = World::open(vec![Member::card()]).await?;
+async fn taken_and_gone(member: Member, first: &str, second: &str, dies: bool, disputed: bool) -> Result<()> {
+    let mut w = World::open(vec![member]).await?;
+    w.bank(Event::DebitsSay(OfDebits::Taken)).await?;
     w.goes_silent(0, true).await?;
     let run = w.preview().await?;
     w.act(&run, json!({ "action": "start" })).await?;
@@ -426,10 +427,10 @@ async fn taken_and_gone(first: &str, second: &str, dies: bool, disputed: bool) -
 }
 
 /// Harbor saves either of the two first. What is wrong with one order does not hide the other.
-async fn in_one_moment(what: &str, dies: bool) -> Result<()> {
+async fn in_one_moment(member: fn() -> Member, what: &str, dies: bool) -> Result<()> {
     let mut wrong = Vec::new();
     for (first, second) in [(what, "AUTHORISATION"), ("AUTHORISATION", what)] {
-        if let Err(e) = taken_and_gone(first, second, dies, what == "CHARGEBACK").await {
+        if let Err(e) = taken_and_gone(member(), first, second, dies, what == "CHARGEBACK").await {
             wrong.push(format!("{first} is saved last. {e:#}"));
         }
     }
@@ -439,21 +440,26 @@ async fn in_one_moment(what: &str, dies: bool) -> Result<()> {
 
 #[tokio::test]
 async fn a_payment_that_is_not_collected_in_the_moment_it_is_taken_is_seen() -> Result<()> {
-    in_one_moment("CAPTURE_FAILED", false).await
+    in_one_moment(Member::card, "CAPTURE_FAILED", false).await
 }
 
 #[tokio::test]
 async fn a_payment_that_is_disputed_in_the_moment_it_is_taken_is_seen() -> Result<()> {
-    in_one_moment("CHARGEBACK", false).await
+    in_one_moment(Member::card, "CHARGEBACK", false).await
 }
 
 /// Harbor stops right after it has saved the last of the two, and only the regular work comes by afterwards.
 #[tokio::test]
 async fn a_payment_that_is_not_collected_in_the_moment_it_is_taken_is_seen_after_a_stop() -> Result<()> {
-    in_one_moment("CAPTURE_FAILED", true).await
+    in_one_moment(Member::card, "CAPTURE_FAILED", true).await
 }
 
 #[tokio::test]
 async fn a_payment_that_is_disputed_in_the_moment_it_is_taken_is_seen_after_a_stop() -> Result<()> {
-    in_one_moment("CHARGEBACK", true).await
+    in_one_moment(Member::card, "CHARGEBACK", true).await
+}
+
+#[tokio::test]
+async fn a_bank_debit_that_is_not_collected_in_the_moment_it_is_taken_is_owed() -> Result<()> {
+    in_one_moment(Member::debit, "CAPTURE_FAILED", false).await
 }
