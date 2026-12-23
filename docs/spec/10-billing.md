@@ -277,7 +277,7 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 | Closed, expired, wrong number, tried too often | Nothing is charged | Add another way to pay | On day 21 |
 | No permission, a dispute, a question from the bank, an unknown code | Nothing is charged | What the bank looks into. Never that a payment was declined | At once |
 
-- Harbor does not send the messages yet. It writes the event `debt.message_due` with the cause, for a rule on the event bus to act on, and the debt has the words to say as `to_say`. Once a person allowed the next charge, these say that Harbor tries again. The bank's own words are shown to staff and never sent.
+- Harbor does not send the messages yet. It writes the event `debt.message_due` with the cause, for a rule on the event bus to act on, and the debt has the words to say as `to_say`. The event says as `will_try_again` whether Harbor charges this debt again by itself, and `to_say` announces another try only then. The bank's own words are shown to staff and never sent.
 - A promise to pay holds the steps back until its day has passed.
 - Paying ends the debt and lifts the block at once.
 - A debt is written off only when somebody other than the person who asked approves it.

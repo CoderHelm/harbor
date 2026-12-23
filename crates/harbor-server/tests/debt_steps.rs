@@ -225,6 +225,45 @@ async fn a_step_held_back_by_a_promise_still_comes(pool: PgPool) {
     w.sound().await;
 }
 
+/// Whether each message that was due says that Harbor tries again, in order.
+async fn announced(w: &World) -> Vec<bool> {
+    let sql = "SELECT (e.data ->> 'will_try_again')::bool FROM platform.outbox_event e JOIN billing.account a ON a.id = e.subject_id
+        WHERE a.club_id = $1 AND e.type = 'debt.message_due' ORDER BY e.occurred_at, e.id";
+    sqlx::query_scalar(sql).bind(w.club).fetch_all(&w.pool).await.unwrap()
+}
+
+/// Whether the page tells staff to announce another try.
+async fn page_says(w: &World) -> bool {
+    let found = w.get(&format!("/v1/billing/debts?club_id={}", w.club)).await;
+    found["debts"][0]["to_say"].as_str().unwrap().contains("We will try")
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn another_try_is_announced_only_when_one_comes(pool: PgPool) {
+    let w = world(app(pool), &["declined"]).await;
+    w.billed().await;
+    night(&w).await;
+    assert_eq!((announced(&w).await, page_says(&w).await), (vec![true], true), "two tries are left");
+    live(&w, 3).await;
+    assert_eq!((noticed(&w).await.1, page_says(&w).await), (1, true), "one is left");
+    live(&w, 5).await;
+    assert_eq!((noticed(&w).await.1, announced(&w).await, page_says(&w).await), (2, vec![true, false], false), "none is left");
+    live(&w, 5).await;
+    assert_eq!(noticed(&w).await.1, 2, "and none came");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_try_is_announced_while_a_person_has_to_look(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    let payment = w.last(0).await.0;
+    for state in ["open", "back", "lost"] {
+        w.notice(dispute(payment, PRICE, state), &Uuid::now_v7().to_string()).await;
+    }
+    night(&w).await;
+    assert_eq!((announced(&w).await, page_says(&w).await), (vec![false], false));
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn two_can_save_at_once_and_while_the_daily_work_runs(pool: PgPool) {
     let w = world(app(pool), &["declined"; 4]).await;
