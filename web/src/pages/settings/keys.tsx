@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router";
-import api, { ask, Failure, once, type Schemas, sure } from "../../api";
+import api, { ask, Failure, once, spent, type Schemas, sure } from "../../api";
 import { moment } from "../../format";
 import { useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Section, TextButton, toast } from "../../ui";
@@ -71,7 +71,7 @@ export function NewKey() {
       return sure(() => api.POST("/v1/keys", { headers: key, body: { ...rest, expires_at } }));
     },
     onSuccess: (r) => { setMade(r.key ?? ""); client.invalidateQueries({ queryKey: ["keys"] }); },
-    onError: () => Object.assign(key, once()),
+    onError: (e) => { if (spent(e)) Object.assign(key, once()); },
   });
   const wrong = (field: string) => (make.error instanceof Failure && make.error.field === field ? make.error.message : undefined);
   if (made !== undefined) return (

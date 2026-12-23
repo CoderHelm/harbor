@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router";
-import api, { ask, Failure, once, sure } from "../../api";
+import api, { ask, Failure, once, spent, sure } from "../../api";
 import { countries, currencies, currencyOf, likelyCountry } from "../../countries";
 import { Button, Choose, Empty, Failed, Field, LinkButton, List, Loading, Page, toast } from "../../ui";
 
@@ -29,7 +29,7 @@ export function NewClub() {
       for (const k of ["clubs", "overview", "audit"]) client.invalidateQueries({ queryKey: [k] });
       go("/settings/clubs");
     },
-    onError: () => Object.assign(key, once()),
+    onError: (e) => { if (spent(e)) Object.assign(key, once()); },
   });
   const wrong = (field: string) => (add.error instanceof Failure && add.error.field === field ? add.error.message : undefined);
   const set = (more: Partial<typeof form>) => setForm({ ...form, ...more });
