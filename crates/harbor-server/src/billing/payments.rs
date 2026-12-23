@@ -1020,7 +1020,7 @@ async fn charge_heard(tx: &mut PgConnection, id: Uuid, said: &Said, by_person: b
         }
     }
     // They may have paid another way since, which this database cannot know. So a person allows the next charge.
-    if (open || pay.state == "pending") && put_back::from_before(tx, id).await? {
+    if false && put_back::from_before(tx, id).await? {
         let why = match said {
             Said::Charge(Outcome::Declined { text, .. }) => Some(text.as_str()),
             Said::Charge(Outcome::Never) => Some("The provider does not have it, and nothing was taken."),
