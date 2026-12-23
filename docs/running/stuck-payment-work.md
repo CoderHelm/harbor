@@ -32,15 +32,16 @@ Harbor asks again by itself about payments that have no answer. It cannot ask fo
 ## Send it back
 
 1. **Find out why it failed, and put that right first.** Otherwise it is put aside again. In the CloudWatch console, open **Log groups**: `/aws/lambda/harbor-prod-payments` for the first alarm, `/aws/lambda/harbor-prod-worker` for the second. For the first, look also at the secret with the provider's keys: it has to have [the shape shown here](../payments/adyen.md#setting-it-up).
-2. **Has somebody let go of a payment meanwhile, or taken the money in another way?** Then wait until 20 hours have passed since that payment was made. A charge that never reached the provider could still be made before that. After 20 hours Harbor only asks, and charges nothing. Without such a payment there is nothing to wait for.
-3. Open the [SQS console](https://console.aws.amazon.com/sqs/) in Harbor's region, choose **Queues**, and choose the holding queue from the table.
-4. Choose **Start DLQ redrive**. DLQ is the name AWS has for a holding queue.
-5. Under **Message destination**, choose **Redrive to source queue(s)**. Leave the speed at **System optimized**.
-6. Choose **Redrive messages**.
+2. Open the [SQS console](https://console.aws.amazon.com/sqs/) in Harbor's region, choose **Queues**, and choose the holding queue from the table.
+3. Choose **Start DLQ redrive**. DLQ is the name AWS has for a holding queue.
+4. Under **Message destination**, choose **Redrive to source queue(s)**. Leave the speed at **System optimized**.
+5. Choose **Redrive messages**.
 
 AWS describes the same steps in [its own guide](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-configure-dead-letter-queue-redrive.html).
 
 **Doing it twice does no harm.** Work that was done leaves nothing behind to do again. A notice counts once, however often it comes. A charge or a refund keeps its own number at the provider, so the same one is never made twice.
+
+**A payment that was let go stays let go.** The same goes for one that was paid in cash meanwhile. Harbor marks such a payment, and a question about it that comes back only looks for it and takes nothing. If the provider took the money before that, its notice still counts: the payment is listed for a person, and what is too much is kept as credit.
 
 ## See that it was taken in
 

@@ -512,6 +512,9 @@ pub struct DepositRow {
     pub payments: i64,
     pub by: Option<String>,
     pub version: i32,
+    /// What whoever matched this has to know now. Only in the answer to matching it.
+    #[sqlx(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -782,7 +785,8 @@ pub async fn whose(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     sqlx::query("INSERT INTO billing.deposit_payment (payment_id, deposit_id) VALUES ($1, $2)").bind(payment).bind(id).execute(&mut **tx).await?;
     sqlx::query("UPDATE billing.deposit SET state = 'matched', version = version + 1 WHERE id = $1").bind(id).execute(&mut **tx).await?;
     audit(tx, &actor, "deposit.matched", ("deposit", id), payer.person_id, None, Some(json!({ "payment_id": payment }))).await?;
-    let row = deposit_row(tx, id).await?;
+    let mut row = deposit_row(tx, id).await?;
+    row.note = change.stop_what_is_wrong(&app).await?.then(|| payments::ASKING_NOW.into());
     let answer = Answer::new(StatusCode::OK, row.version, &row)?;
     change.finish(&app, answer).await
 }

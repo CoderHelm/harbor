@@ -1190,6 +1190,7 @@ impl AtReader {
             .execute(&self.m.pool)
             .await
             .unwrap();
+        common::marks_are_old(&self.m.app.files);
         self.nights(2).await;
     }
 
@@ -1362,6 +1363,7 @@ async fn after_days_without_harbor_a_person_is_told_what_to_do(pool: PgPool) {
     assert_eq!((r.charged(), r.owes().await), (0, LOCKER + PRICE));
 
     // After somebody let go of it, the payer is listed until that is decided too.
+    common::marks_are_old(&r.m.app.files);
     let go = json!({ "looked_there": true, "reason": "Not in their list of payments" });
     r.m.done("POST", &format!("/v1/payments/{payment}/let-go"), go).await;
     r.charges_nothing_by_itself().await;
@@ -1623,6 +1625,7 @@ async fn a_charge_that_hangs(pool: PgPool, state: &str, days: i32, waits_for: &s
     harbor::billing::daily(&m.app).await;
     assert!(m.get(&format!("/v1/payments/{payment}")).await["look"].is_string(), "a person is told");
     sqlx::query("UPDATE billing.payment SET state = $1").bind(state).execute(&m.pool).await.unwrap();
+    common::marks_are_old(&m.app.files);
     assert_eq!(m.done("POST", &path, go).await["state"], "missed");
 
     m.fake.books.lock().unwrap().mute = false;
@@ -1660,6 +1663,7 @@ async fn after_the_last_step(pool: PgPool) -> (adyen_help::Mover, String) {
     let asked = m.done("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": LOCKER, "how": "stored" })).await;
     let payment = asked["id"].as_str().unwrap();
     sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '3 days'").execute(&m.pool).await.unwrap();
+    common::marks_are_old(&m.app.files);
     m.done("POST", &format!("/v1/payments/{payment}/let-go"), json!({ "looked_there": true, "reason": "Not in their list" })).await;
     m.fake.books.lock().unwrap().mute = false;
     common::age_bills(&m.pool, m.club, 30).await;

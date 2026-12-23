@@ -891,7 +891,7 @@ async fn a_charge_asks_again_whether_it_may_be_sent(pool: PgPool) {
     // The question of the last one arrives between two rounds. That of the other never left.
     may_be_charged(&w.pool, false).await;
     let ask = asks.pop().unwrap();
-    let said = provider::answer(&app.files, &HashMap::new(), &ask).await;
+    let said = provider::answer(&app.files, &HashMap::new(), &ask, &provider::Gate::open()).await.unwrap();
     payments::heard(&app, &payments::Heard { ask, said }).await.unwrap();
     for _ in 0..2 {
         payments::loose_ends(&app, w.club, None).await.unwrap();
