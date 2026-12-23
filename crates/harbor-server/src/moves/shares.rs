@@ -198,41 +198,6 @@ pub async fn file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
     )
 }
 
-/// What has to happen before Harbor may bill from the files of a system, because it is still open who shares a bill.
-/// Nothing when that is settled. A reason this does not know counts as open.
-pub(super) async fn unsettled(db: &mut PgConnection, source: Option<&str>) -> Result<Option<String>> {
-    let why: Option<String> = sqlx::query_scalar("SELECT platform.shares_open($1)").bind(source).fetch_one(&mut *db).await?;
-    let Some(why) = why else { return Ok(None) };
-    Ok(Some(match why.as_str() {
-        "no_import" => "Harbor does not know who shares a bill, because no complete import is in. Load all files of your current system.".into(),
-        "not_checked" => "The last import is from before Harbor looked at shared bills. Load all files of your current system again.".into(),
-        "not_said" => {
-            "No file says who shares a bill. If somebody does, send membership_payers.csv with all other files. If nobody does, open the last import and say so there.".into()
-        }
-        "file_missing" => {
-            "An earlier import said who shares a bill, and the last one does not. Load all files again, with membership_payers.csv.".into()
-        }
-        "shown" => {
-            let seen: Vec<String> = sqlx::query_scalar(
-                "SELECT DISTINCT a.id FROM platform.import_batch b CROSS JOIN LATERAL jsonb_array_elements_text(b.shares -> 'against') a(id)
-                 WHERE b.source = $1 AND b.state = 'done' AND b.finished_at >= (SELECT max(finished_at) FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole) ORDER BY 1",
-            )
-            .bind(source)
-            .fetch_all(db)
-            .await?;
-            let some = seen.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
-            let more = if seen.len() > 5 { format!(" and {} more", seen.len() - 5) } else { String::new() };
-            format!("Payments or invoices show more than one payer for these memberships: {some}{more}. Load all files again, with membership_payers.csv, which says who pays how much.")
-        }
-        other => format!("Harbor cannot tell who shares a bill ({other}). Load all files of your current system again before you go on."),
-    }))
-}
-
-/// Refuses until it is settled who shares a bill. After the switch no file changes who pays any more.
-pub(super) async fn settled(db: &mut PgConnection, about: &MoveRow) -> Result<()> {
-    unsettled(db, about.source.as_deref()).await?.map_or(Ok(()), |why| Err(Error::conflict(why)))
-}
-
 /// Refuses to go back until a person has said that the current system knows of every shared bill.
 pub(super) async fn were_told(db: &mut PgConnection, about: &MoveRow, turn: &Turn, said: Option<&str>) -> Result<usize> {
     if turn.rehearsal || turn.what == "classes" {
