@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::effect::{self, Effect, Says};
 use super::store::{self, Record};
-use super::terms::{self, PlanPrice, Terms};
+use super::terms::{self, Terms};
 use super::words::{Names, amount, describe};
 use crate::app::App;
 use crate::auth::Caller;
@@ -54,20 +54,11 @@ pub enum Wanted {
         price: Option<SetPrice>,
         /// Who stays covered, when the new plan covers fewer people.
         keep: Option<Vec<Uuid>>,
-        /// The code of an offer.
-        code: Option<String>,
-        /// The `plan_price` its preview gave. Needed to save, unless the price is set by hand.
-        shown: Option<PlanPrice>,
     },
     TransferClub {
         club_id: Uuid,
         /// Leave out to keep the price, or for the new club's own when its currency is another one.
         price_minor: Option<i64>,
-        /// Take the price the plan has at the new club.
-        #[serde(default)]
-        take_price: bool,
-        /// The `plan_price` its preview gave. Needed to save when the new club's price is taken.
-        shown: Option<PlanPrice>,
     },
     TransferPerson {
         person_id: Uuid,
@@ -143,8 +134,6 @@ pub(super) struct Worked {
     pub on: NaiveDate,
     pub what: What,
     pub says: Vec<Says>,
-    /// The published price it takes.
-    pub price: Option<PlanPrice>,
 }
 
 pub(super) fn reason(text: &str) -> Result<String> {
@@ -311,8 +300,6 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
     let mut says_if = |ok: bool, text: String| says.push(Says { ok, text });
     let mut backdate = 0;
     let mut takes_effect = on;
-    let mut listed = None;
-    let holder = life.people_on(on).find(|p| p.role == "holder").map(|p| r.known(p.person_id));
     let what = match &ask.change {
         Wanted::Freeze { freeze_kind, until, fee_minor } => {
             let kind: Option<(String, bool, bool, i32, bool)> =
@@ -325,7 +312,7 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
             if until.is_some_and(|u| u < on) {
                 return Err(Error::invalid("until", "The last day is before the first."));
             }
-            let terms = terms::of(db, term.plan_id, term.club_id).await?;
+            let terms = terms::of(db, term.plan_id, term.club_id, on).await?;
             let asked = if has_fee { terms.freeze_fee_minor } else { 0 };
             let fee = fee_minor.unwrap_or(asked);
             if fee < 0 {
@@ -393,7 +380,7 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
                     let end = commitment
                         .filter(|c| *c > last)
                         .ok_or_else(|| Error::conflict("The commitment is over by then. Cancel it instead, which costs nothing."))?;
-                    let terms = terms::of(db, term.plan_id, term.club_id).await?;
+                    let terms = terms::of(db, term.plan_id, term.club_id, today).await?;
                     let asked = buy_out_price(life, last, &terms);
                     let Wanted::BuyOut { fee_minor, .. } = &ask.change else { unreachable!("matched above") };
                     let fee = fee_minor.unwrap_or(asked);
@@ -416,7 +403,7 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
         }
         Wanted::CoolOff => {
             takes_effect = today;
-            let terms = terms::of(db, term.plan_id, term.club_id).await?;
+            let terms = terms::of(db, term.plan_id, term.club_id, today).await?;
             let bought = match (r.row.how.as_deref(), r.row.began_at) {
                 (Some("joined"), Some(at)) => store::today_in(&r.row.time_zone, at),
                 _ => life.starts_on,
@@ -425,23 +412,26 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
             says_if(today <= until, format!("Bought on {bought}. It can be taken back within {}, until {until}.", days(terms.cool_off_days)));
             What::CoolOff
         }
-        Wanted::ChangePlan { plan_id, price, keep, code, .. } => {
+        Wanted::ChangePlan { plan_id, price, keep } => {
             if *plan_id == term.plan_id {
                 return Err(Error::invalid("plan_id", "It is already on this plan."));
             }
-            let new = terms::of(db, *plan_id, term.club_id).await?;
+            let new = terms::of(db, *plan_id, term.club_id, on).await?;
             if new.currency != *currency {
                 return Err(Error::conflict(format!("That plan is sold in {}, and this membership is paid in {currency}.", new.currency)));
             }
-            let list = terms::price(db, *plan_id, term.club_id, holder, on, code.as_deref()).await?;
-            let (amount_minor, why, note, approved_by, published) = match price {
+            let (amount_minor, why, note, approved_by) = match price {
                 Some(p) => {
                     by_hand(db, p).await?;
-                    (p.price_minor, p.price_reason.clone(), Some(ask.reason.clone()), p.approved_by, None)
+                    (p.price_minor, p.price_reason.clone(), Some(ask.reason.clone()), p.approved_by)
                 }
-                None => (list.price_minor, list.reason().into(), list.note(), None, Some(list.published())),
+                None => (
+                    new.price_minor.ok_or_else(|| Error::invalid("price_minor", "Nobody has set a price for this plan yet. Enter one."))?,
+                    "list_price".into(),
+                    None,
+                    None,
+                ),
             };
-            listed = published.is_some().then_some(list);
             let now = life.commitment().filter(|c| *c >= on);
             let commitment = new.commitment_from(on);
             match (now, commitment) {
@@ -460,35 +450,25 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
                 approved_by,
                 commitment_ends_on: commitment,
                 keep,
-                published,
             }
         }
-        Wanted::TransferClub { club_id, price_minor, take_price, .. } => {
+        Wanted::TransferClub { club_id, price_minor } => {
             if *club_id == term.club_id {
                 return Err(Error::invalid("club_id", "It is already at this club."));
             }
-            let there = terms::of(db, term.plan_id, *club_id).await?;
-            let keeps = price_minor.is_none() && !take_price && there.currency == *currency;
-            // A price by hand is still for a plan that is sold there.
-            let list = if keeps { None } else { Some(terms::price(db, term.plan_id, *club_id, holder, on, None).await?) };
-            let amount_minor = match (price_minor, &list) {
-                (Some(p), _) if *p < 0 => return Err(Error::invalid("price_minor", "A price cannot be below zero.")),
-                (Some(p), _) => *p,
-                (None, Some(list)) => list.price_minor,
-                (None, None) => life.base_on(on).map_or(0, |p| p.amount_minor),
+            let there = terms::of(db, term.plan_id, *club_id, on).await?;
+            let amount_minor = match price_minor {
+                Some(p) if *p < 0 => return Err(Error::invalid("price_minor", "A price cannot be below zero.")),
+                Some(p) => *p,
+                None if there.currency == *currency => life.base_on(on).map_or(0, |p| p.amount_minor),
+                None => there
+                    .price_minor
+                    .ok_or_else(|| Error::invalid("price_minor", format!("The new club is paid in {}. Enter the price there.", there.currency)))?,
             };
-            listed = list.filter(|_| price_minor.is_none());
             let (payer,): (Uuid,) =
                 sqlx::query_as("SELECT person_id FROM billing.account WHERE id = $1").bind(r.known(term.account_id)).fetch_one(&mut *db).await?;
             let account_id = account(db, payer, *club_id, &there.currency).await?;
-            What::TransferClub {
-                from_club: term.club_id,
-                club_id: *club_id,
-                account_id,
-                currency: there.currency,
-                amount_minor,
-                published: listed.as_ref().map(PlanPrice::published),
-            }
+            What::TransferClub { from_club: term.club_id, club_id: *club_id, account_id, currency: there.currency, amount_minor }
         }
         Wanted::TransferPerson { person_id, payer_id } => {
             person_name(db, *person_id, "person_id").await?;
@@ -561,7 +541,7 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
         let how_far = if backdate == 0 { "Choose today or a later day.".into() } else { format!("This kind may begin up to {} back.", days(backdate)) };
         return Err(Error::invalid("on", how_far));
     }
-    Ok(Worked { on: takes_effect, what, says, price: listed })
+    Ok(Worked { on: takes_effect, what, says })
 }
 
 /// Tries a change with every other one, and says in full why it cannot be.
@@ -666,8 +646,7 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let mut tx = app.pool.begin().await?;
     let p = prepare(&mut tx, &caller, id, &body).await?;
     let ahead = (ahead::of(&mut tx, &p.record.known_as(&p.before.life)).await?, ahead::of(&mut tx, &p.record.known_as(&p.after.life)).await?);
-    let effect = effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says, ahead);
-    Ok(Json(Effect { plan_price: p.worked.price, ..effect }))
+    Ok(Json(effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says, ahead)))
 }
 
 /// Make or schedule a change. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
@@ -691,12 +670,6 @@ pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     }
     if let Some(no) = p.worked.says.iter().find(|s| !s.ok).filter(|_| !body.waive) {
         return Err(Error::Told(Box::new(Problem { kind: "terms".into(), status: 409, detail: no.text.clone(), field: Some("waive".into()) })));
-    }
-    if let Some(price) = &p.worked.price {
-        let (Wanted::ChangePlan { shown, .. } | Wanted::TransferClub { shown, .. }) = &body.change else {
-            unreachable!("nothing else takes a published price")
-        };
-        price.was_shown(shown.as_ref())?;
     }
     let made = save(tx, &caller.actor(), &p, None).await?;
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
@@ -759,9 +732,6 @@ pub(super) async fn save(tx: &mut PgConnection, actor: &Value, p: &Prepared, inc
     after["on"] = json!(on);
     after["reason"] = json!(stored.reason);
     after["says"] = json!(text);
-    if let Some(price) = &p.worked.price {
-        after["price_versions"] = json!(price.versions);
-    }
     audit(tx, actor, "membership.changed", ("membership", r.row.id), person, Some(facts(r, &p.before.life, on)), Some(after)).await?;
     event(
         tx,
@@ -882,7 +852,7 @@ pub(crate) async fn end_share(tx: &mut PgConnection, actor: &Value, membership: 
     if r.state() == Standing::Ended || before.life.share_on(on).is_none() || before.life.state_on(on) == Standing::Ended {
         return Ok(());
     }
-    let p = place(tx, r, before, Worked { on, what: What::EndShare, says: vec![], price: None }, reason, actor).await?;
+    let p = place(tx, r, before, Worked { on, what: What::EndShare, says: vec![] }, reason, actor).await?;
     save(tx, actor, &p, None).await?;
     Ok(())
 }

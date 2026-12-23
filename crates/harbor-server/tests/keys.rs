@@ -35,11 +35,53 @@ const FREE: &[&str] = &[
     "POST /v1/enrolments/{id}/cancel",
     "POST /v1/programs/{id}/enrolments",
     "POST /v1/schedule/sessions/{id}/attendance",
+    // Moving a club. These find what the first one made or did, or write the same again, and none of them charges.
+    "POST /v1/moves",
+    "PUT /v1/moves/{id}",
+    "PUT /v1/moves/{id}/asks/{kind}",
+    "PUT /v1/moves/{id}/changes/{change}",
+    "POST /v1/moves/{id}/close",
+    "PUT /v1/moves/{id}/days/{day}",
+    "POST /v1/moves/{id}/drop",
+    "PUT /v1/moves/{id}/freeze",
+    "DELETE /v1/moves/{id}/gates/{gate}/pass",
+    "PUT /v1/moves/{id}/gates/{gate}/pass",
+    "POST /v1/moves/{id}/incoming/{change}/settle",
+    "POST /v1/moves/{id}/parts/{part}/waive",
+    "POST /v1/moves/{id}/people",
+    "POST /v1/moves/{id}/proofs",
+    "POST /v1/moves/{id}/reasons",
+    "POST /v1/moves/{id}/sample",
+    "PUT /v1/moves/{id}/sample/{person}",
+    "POST /v1/moves/{id}/sheet",
+    "PUT /v1/moves/{id}/sheet/{line}",
+    "PUT /v1/moves/{id}/staff",
+    "POST /v1/moves/{id}/turns/{turn}/stop",
+    "PUT /v1/moves/{id}/turns/{turn}/unbilled",
+    "PUT /v1/feeds/{source}",
     // Nothing is written.
     "POST /v1/billing/splits/preview",
+    "POST /v1/content/{id}/check",
+    "POST /v1/content/{id}/preview",
     "POST /v1/imports/{id}/mapping/try",
     "POST /v1/memberships/preview",
     "POST /v1/memberships/{id}/changes/preview",
+    // Publishing changes what the next member is offered. Nobody who has joined owes anything else.
+    "POST /v1/content",
+    "POST /v1/content/images",
+    "PATCH /v1/content/images/{id}",
+    "POST /v1/content/images/{id}/finish",
+    "POST /v1/content/releases",
+    "PATCH /v1/content/releases/{id}",
+    "POST /v1/content/releases/{id}/publish",
+    "POST /v1/content/{id}/answer",
+    "POST /v1/content/{id}/ask",
+    "POST /v1/content/{id}/call-off",
+    "DELETE /v1/content/{id}/draft",
+    "PATCH /v1/content/{id}/draft",
+    "POST /v1/content/{id}/draft",
+    "POST /v1/content/{id}/publish",
+    "POST /v1/content/{id}/restore",
     // No money.
     "POST /v1/activities",
     "PUT /v1/activities/{id}",
@@ -135,8 +177,9 @@ const FREE: &[&str] = &[
     "POST /v1/updates",
 ];
 
-/// Names that sound like a secret and are none: codes a club gives its own accounts and taxes, and addresses that need signing in.
+/// Names that sound like a secret and are none: codes a club gives its own accounts and taxes, the reason something cannot be published, and addresses that need signing in.
 const NO_SECRET: &[(&str, &str)] = &[
+    ("ContentFound", "code"),
     ("Export", "url"),
     ("LedgerAccount", "code"),
     ("LedgerAccount", "export_code"),
@@ -173,7 +216,8 @@ async fn without_a_key_no_money_moves(pool: PgPool) {
     let app = app(pool);
     let desk = with_person(&app, harbor::auth::PERMISSIONS).await;
     for (method, path) in NEEDS_KEY {
-        let path = path.replace("{id}", "0190a000-0000-7000-8000-000000000000");
+        let part = |p: &str| if p.starts_with('{') { "0190a000-0000-7000-8000-000000000000".to_string() } else { p.to_string() };
+        let path = path.split('/').map(part).collect::<Vec<_>>().join("/");
         let desk = || Client { app: app.clone(), headers: desk.headers.clone() };
         for sent in [desk(), desk().with("idempotency-key", "")] {
             let r = sent.send(method, &path, Some(json!({}))).await;
@@ -261,5 +305,5 @@ fn a_secret_in_an_answer_is_marked() {
         }
     }
     assert_eq!(open, Vec::<String>::new(), "make it a change::Secret, so it is not kept with the answer");
-    assert_eq!(marked, 4);
+    assert_eq!(marked, 5);
 }

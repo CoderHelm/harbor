@@ -45,7 +45,11 @@ Inviting staff, roles, providers and keys take a person. So do approving, starti
 
 Changing the payer of a membership takes such a person too, now or for a later day, as a change of its own or because the membership goes to somebody else. So does taking such a change back. A key that sells a membership names the holder as the payer, or somebody who pays for a membership of the holder already.
 
+Writing down an agreement with a company takes such a person, and so does making one last longer or cover more memberships of family. A key can end one sooner, and can put a membership under an agreement that is there.
+
 With `billing.write` a key sends bills, works out runs and takes payments, and gives nothing back. With `billing.refund` it gives back up to the club's limit, and no key goes above it. What a key does is in the audit log with its name and `made_by`, the person who made it.
+
+In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
 
 ## Events
 
@@ -72,10 +76,6 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 
 - `content.published` says that a version was published and from which date. `content.in_effect` says, once for each club, that its day has come there. A website that keeps its own copy listens for the second.
 
-### The price of a sale
-
-A preview of a sale, of a change of plan or of a move that takes the price of the new club gives a `plan_price`: the published price from that day on, any lower price at first and until when, and the versions it was taken from. Send it back as `shown` to save. It is compared with what is published at that moment. If what somebody would pay is not the same, nothing is saved, and the answer is a 409 of the type `price_changed`. A plan with no published price for the club and day is a 409 of the type `no_price`. `GET /v1/plans-for-sale` lists the plans of a club on a day with their prices, and says why one has none. The versions stay with the membership.
-
 ### Published content
 
 `GET /v1/published` answers what a club sells and says today, for its website and apps. A key with only `content.read` can call it and sees nothing that is not published. Prices come with it when one club is asked about. Codes, accounts and notes for staff never do.
@@ -98,6 +98,17 @@ A preview of a sale, of a change of plan or of a move that takes the price of th
 | `person.blocked`, `person.unblocked`, `household.changed`, `relationship.changed`, `company.added`, `company.changed` | As they say |
 
 A reader that keeps its own copy of members needs `person.merged`.
+
+### What a move tells
+
+| Event | Written when |
+| --- | --- |
+| `import.held`, `import.late` | A delivery looks odd and waits for a person, or none came in twice the expected time. The second is written once for each silence |
+| `move.started`, `move.closed` | A club's move begins and ends |
+| `move.gate_passed_over` | A club may switch without one of the five gates |
+| `move.billing_compared` | A month was compared |
+| `move.switched`, `move.rehearsed`, `move.returned` | Harbor runs a club, some people or some classes, practised it, or gave them back |
+| `move.off_billing_confirmed` | Somebody confirmed that the old system bills these payers no more. Harbor may charge from here |
 
 ### What the schedule tells
 

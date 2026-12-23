@@ -31,6 +31,10 @@ A version whose day has not come can be called off. An earlier version can be br
 
 Drafts can be put in a release with a name and a day. They are checked as if all of them had gone out, and go out together or not at all. The calendar shows what starts and ends between two days, and which releases are planned.
 
+## Who did what
+
+Asking for a review, approving, sending back, publishing, taking away, calling off and bringing back each have a name of their own in the audit log, written together with the change. An entry has the amount of a price, the club when it is for one only, the reason somebody gave, and the release it went out with and how many went with it.
+
 ## Reading it from the rest of Harbor
 
 The module `catalog` answers what a plan costs somebody at a club on a day, what it lets them do, and which policy holds. It reads only versions in effect. Each answer names its version, so a membership or an invoice can store what it was made under.
@@ -44,7 +48,7 @@ A JPEG, PNG, WebP or GIF of up to 15 MB. It is recognised by what is in it and n
 ## Limits today
 
 - A club with one member of staff cannot publish a price, because there is nobody to approve it.
-- Imports and exports carry plans and none of the other kinds. An import writes [draft prices](05-moving-your-data.md#prices-for-new-members) from what members pay.
+- Imports and exports carry plans and none of the other kinds.
 - Offers for a company wait for companies on a person's record.
 
 ## Somebody who works for some clubs
@@ -62,6 +66,7 @@ A role can be for some clubs only. For records that means:
 - What counts is every club the record is for now, in versions still to come and in its draft. So nobody at one club takes a record away from another by narrowing a draft.
 - A release shows them the parts for their clubs. Its name, its day and publishing it take somebody who covers everything in it. They can put in and take out their own.
 - Images are shared by every club. Anybody who writes can add one. Changing what an image says it shows takes `content.write` at every club, because it changes everywhere at once.
+- What points at a record comes with it: what it says now, what it will say, from when, and by name who can approve that. A key is not told the names.
 - Prices, member counts and what is missing are those of their clubs.
 
 ## Where a plan works
