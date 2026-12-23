@@ -5,9 +5,9 @@ import api, { ask, Failure, once, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { ago, date, local, many, month, moment, today, weekdayDate } from "../../format";
 import { useMay } from "../../session";
-import { Button, DateField, Dialog, Effect, Empty, Failed, Field, Finish, IconButton, LinkButton, List, Loading, type Option, Options, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
+import { Button, DateField, Dialog, Effect, Empty, Failed, Field, IconButton, LinkButton, List, Loading, type Option, Options, Page, Section, TextButton, toast, Views } from "../../ui";
 import { addDays, addMonths, weekdayOf } from "../../ui/dates";
-import { clubNames, draftWord, listed, useAddress, useKinds, useTop } from "./data";
+import { clubNames, draftWord, inside, listed, useAddress, useKinds, useTop } from "./data";
 import { Found, keeps, Sure } from "./dialogs";
 import { Changes } from "./record";
 import "../content.css";
@@ -33,9 +33,9 @@ export function Reviews() {
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : !q.data.length ? <Empty title="Nothing waits for a review">Changes to prices, rules and legal texts come here before they go out.</Empty> : (
         <List label="Waiting for review" first="Change" rows={q.data} id={(w) => w.id} to={(w) => address(w.kind, w.id, w.draft.changes.length ? "changes" : "")} name={(w) => w.title} sub={(w) => kindName(w.kind)} columns={[
           { name: "What they say", cell: (w) => w.draft.asked?.note ?? <span className="quiet">Nothing</span> },
-          { name: "Changed", cell: (w) => w.draft.retires ? "Not offered any more" : w.draft.changes.length ? w.draft.changes.slice(0, 2).map((c) => c.label).join(", ") + (w.draft.changes.length > 2 ? ` and ${w.draft.changes.length - 2} more` : "") : "New" },
-          { name: "Asked by", phone: true, cell: (w) => <>{w.draft.asked?.by.name}<small>{w.draft.asked && ago(w.draft.asked.at)}</small></> },
-          { name: "For you", cell: (w) => w.not_approve ? <span className="quiet">{w.not_approve}</span> : "You can approve it" },
+          { name: "Changed", cell: (w) => w.draft.retires ? "Not offered any more" : w.draft.changes.length ? w.draft.changes.slice(0, 2).map((c, n) => (n ? inside(c.label) : c.label)).join(", ") + (w.draft.changes.length > 2 ? ` and ${w.draft.changes.length - 2} more` : "") : "New" },
+          { name: "Asked by", phone: true, cell: (w) => <><span className="whole-name">{w.draft.asked?.by.name}</span><small>{w.draft.asked && ago(w.draft.asked.at)}</small></> },
+          { name: "For you", cell: (w) => w.not_approve ? <span className="quiet">{w.not_approve}</span> : <LinkButton small to={address(w.kind, w.id, w.draft.changes.length ? "changes" : "")} aria-label={`Review ${w.title}`}>Review</LinkButton> },
         ]} />
       )}
     </Frame>
@@ -104,29 +104,32 @@ export function OneRelease() {
   const r = q.data, out = Boolean(r.published_at);
   const options: Option[] = (drafts.data?.items ?? []).filter((i) => !r.items.some((x) => x.id === i.id)).map((i) => ({ value: i.id, name: i.title || "Unnamed", note: kindName(i.kind) }));
   const stops = r.found.filter((f) => f.stops), notes = r.found.filter((f) => !f.stops);
+  // A reason stands at its change. Some are about a record that is not in the release.
+  const elsewhere = stops.filter((f) => !r.items.some((i) => i.id === f.id));
   const add = <span ref={button}><TextButton aria-haspopup="listbox" aria-expanded={adding} onClick={() => setAdding(!adding)}>Add a change</TextButton></span>;
   return (
-    <Page title={r.name} about={out ? `Release, published ${moment(r.published_at!)} by ${r.published_by?.name ?? "Harbor"}.${r.starts_on ? ` In effect from ${date(r.starts_on)}.` : ""}` : `Release, goes out ${r.starts_on ? `on ${date(r.starts_on)}` : "the moment it is published"}.`} actions={!out && writes && <Button onClick={() => setOpen("name")}>Name and day</Button>}>
+    <Page title={r.name} about={out ? `Release, published ${moment(r.published_at!)} by ${r.published_by?.name ?? "Harbor"}.${r.starts_on ? ` In effect from ${date(r.starts_on)}.` : ""}` : `Release, goes out ${r.starts_on ? `on ${date(r.starts_on)}` : "the moment it is published"}.`} actions={!out && <>{writes && <Button onClick={() => setOpen("name")}>Name and day</Button>}{publishes && r.items.length > 0 && <Button kind="main" disabled={!r.ready} onClick={() => setOpen("publish")}>Publish</Button>}</>}>
       {change.error && <p className="wrong" role="alert">{change.error.message}</p>}
-      {stops.length > 0 && !out && r.items.length > 0 && <Section title="Put right first"><Found found={stops} /></Section>}
+      {elsewhere.length > 0 && !out && r.items.length > 0 && <Section title="Put right first"><Found found={elsewhere} /></Section>}
       <Section title={many(r.items.length, "change")} aside={!out && writes && options.length > 0 && add}>
         {r.items.length ? (
           <ul className="inside">
-            {r.items.map((i) => (
-              <li key={i.id}>
+            {r.items.map((i) => {
+              const why = out ? [] : stops.filter((f) => f.id === i.id), field = why.find((f) => f.field)?.field;
+              return <li key={i.id}>
                 <div>
-                  <h3><Link to={address(i.kind, i.id)}>{i.title || "Unnamed"}</Link></h3>
+                  <h3><Link to={`${address(i.kind, i.id)}${field ? `#${field}` : ""}`}>{i.title || "Unnamed"}</Link></h3>
                   <small>{listed([kindName(i.kind), ...i.summary.map(local)])}</small>
+                  {why.map((f) => <p key={`${f.code}${f.field}`} className="problem">{local(f.message)}</p>)}
                   {i.retires ? <p>Not offered any more.</p> : i.changes.length > 0 && <Changes changes={i.changes} as="h4" />}
                 </div>
-                {!out && <p>{i.to_fix ? <Problem>{many(i.to_fix, "thing")} to put right</Problem> : <span>{draftWord(i.status ?? "")}</span>}{writes && <TextButton aria-label={`Take out ${i.title}`} disabled={change.isPending} onClick={() => change.mutate({ remove: [i.id] }, { onSuccess: () => toast(`${i.title} is out of the release. Its draft stays.`, () => ask(api.GET("/v1/content/releases/{id}", { params: { path: { id } } })).then((now) => ask(api.PATCH("/v1/content/releases/{id}", { params: { path: { id }, header: { "If-Match": `"${now.version}"` } }, body: { add: [i.id] } }))).then(keep)) })}>Take out</TextButton>}</p>}
-              </li>
-            ))}
+                {!out && <p>{!why.length && <span>{draftWord(i.status ?? "")}</span>}{writes && <TextButton aria-label={`Take out ${i.title}`} disabled={change.isPending} onClick={() => change.mutate({ remove: [i.id] }, { onSuccess: () => toast(`${i.title} is out of the release. Its draft stays.`, () => ask(api.GET("/v1/content/releases/{id}", { params: { path: { id } } })).then((now) => ask(api.PATCH("/v1/content/releases/{id}", { params: { path: { id }, header: { "If-Match": `"${now.version}"` } }, body: { add: [i.id] } }))).then(keep)) })}>Take out</TextButton>}</p>}
+              </li>;
+            })}
           </ul>
         ) : <p className="quiet">{options.length ? "Nothing in it yet. Add a change that has a draft." : "Nothing in it yet. Change something first, then put its draft in here."}</p>}
       </Section>
       {adding && <Options at={button} end label="Add a change" options={options} onChoose={(x) => change.mutate({ add: [x] })} onClose={() => { setAdding(false); button.current?.querySelector("button")?.focus(); }} />}
-      {!out && r.items.length > 0 && <Finish actions={publishes && <Button kind="blue" disabled={!r.ready} onClick={() => setOpen("publish")}>{r.starts_on ? "Set the day" : "Publish"}</Button>}>{r.ready ? `Everything is ready.${r.memberships ? ` ${keeps(r.memberships)}` : ""}` : `${many(stops.length, "thing")} to put right first.`}</Finish>}
       {open === "name" && <Named release={r} onClose={() => setOpen(undefined)} onDone={keep} />}
       {open === "publish" && (
         <Sure title={`Publish ${r.name}`} button={r.starts_on ? `Set for ${date(r.starts_on)}` : "Publish now"} onClose={() => setOpen(undefined)} run={async () => { keep(await ask(api.POST("/v1/content/releases/{id}/publish", { params: { path: { id }, header: { "If-Match": `"${r.version}"` } }, headers: once() }))); toast(r.starts_on ? `Set for ${date(r.starts_on)}.` : "Published."); }}>
@@ -148,7 +151,8 @@ export function Calendar() {
   const first = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked) ? `${asked}-01` : `${now.slice(0, 8)}01`;
   const begin = addDays(first, -weekdayOf(first)), end = addDays(addMonths(first, 1), -1);
   const q = useQuery({ queryKey: ["content", "calendar", first], placeholderData: keepPreviousData, queryFn: () => ask(api.GET("/v1/content/calendar", { params: { query: { from: first, to: end } } })) });
-  const all = (q.data ?? []).filter((c) => !club || !c.clubs.length || c.clubs.includes(club));
+  // What is published twice for one day is one thing to somebody who reads the month.
+  const all = [...new Map((q.data ?? []).filter((c) => !club || !c.clubs.length || c.clubs.includes(club)).map((c) => [`${c.on}${c.id}${c.what}`, c])).values()];
   const to = (by: number) => setParams({ month: addMonths(first, by).slice(0, 7) }, { replace: true });
   const days = Array.from({ length: 42 }, (_, n) => addDays(begin, n));
   const weeks = [0, 7, 14, 21, 28, 35].map((n) => days.slice(n, n + 7)).filter((w) => w.some((d) => d >= first && d <= end));

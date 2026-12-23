@@ -11,7 +11,8 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(() => page.close());
 
 const saved = () => expect(page.locator(".saving")).toContainText("Saved");
-const title = `Night swim ${Date.now() % 1000}`;
+// A name people could read on a website, and another one the next time.
+const title = `Night swim in ${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][Date.now() % 12]}`;
 
 test("a page is written beside its preview, published, changed and brought back", async () => {
   await page.goto("/website");
@@ -103,7 +104,7 @@ test("a plan says what it will cost, from when and who has to approve it", async
 
 test("a change waits for a second person, and goes out once it is approved", async () => {
   await page.goto("/changes");
-  await page.locator("tbody tr", { hasText: "days" }).or(page.locator("tbody tr", { hasText: "injury" })).first().getByRole("link").click();
+  await page.locator("tbody tr", { hasText: "days" }).or(page.locator("tbody tr", { hasText: "injury" })).first().getByRole("link", { name: /^Review / }).click();
   await expect(page.locator(".changes")).toContainText("Longest freeze");
   await page.getByRole("button", { name: "Approve" }).click();
   await page.getByRole("button", { name: "Publish" }).click();
@@ -128,8 +129,10 @@ test("nobody approves what they wrote", async () => {
 test("a release says what is left to do, and the calendar shows its day", async () => {
   await page.goto("/changes/releases");
   await page.getByRole("link", { name: "Prices for the new year" }).click();
-  await expect(page.getByRole("heading", { name: "Put right first" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Set the day" })).toBeDisabled();
+  // The reason is said once, at the change it is about.
+  await expect(page.getByText("A second person has to approve this first.")).toHaveCount(1);
+  await expect(page.locator(".inside > li", { hasText: "One Club" })).toContainText("A second person has to approve this first.");
+  await expect(page.getByRole("button", { name: "Publish" })).toBeDisabled();
   await page.goto("/changes/calendar");
   await page.getByRole("button", { name: "The month after" }).click();
   await expect(page.getByRole("table")).toContainText("Rowing is back in April");
