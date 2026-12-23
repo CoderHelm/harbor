@@ -136,9 +136,11 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
             .await?
             .ok_or_else(|| Error::not_found("billing run"))?;
     let members = format!(
-        "SELECT m.id, m.account_id, a.person_id, {PAYER} AS payer, billing.harbor_from(m.id) AS harbor_from,
-           (SELECT i.note FROM billing.run_item i WHERE i.run_id = $4 AND m.id = ANY(i.memberships) AND i.note IS NOT NULL LIMIT 1) AS note
+        "WITH noted AS MATERIALIZED (SELECT DISTINCT ON (x.id) x.id AS membership_id, i.note FROM billing.run_item i CROSS JOIN LATERAL unnest(i.memberships) x(id)
+           WHERE i.run_id = $4 AND i.note IS NOT NULL ORDER BY x.id, i.id)
+         SELECT m.id, m.account_id, a.person_id, {PAYER} AS payer, billing.harbor_from(m.id) AS harbor_from, n.note
          FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
+           LEFT JOIN noted n ON n.membership_id = m.id
          WHERE {AT_CLUB} AND m.starts_on <= $3 AND (m.ends_on IS NULL OR m.ends_on >= $2) AND NOT (m.state = 'ended' AND m.ends_on IS NULL) ORDER BY payer, m.id"
     );
     let abouts: Vec<About> = sqlx::query_as(fixed(members)).bind(club).bind(first).bind(last).bind(run).fetch_all(&mut *db).await?;

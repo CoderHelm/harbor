@@ -162,20 +162,26 @@ pub(super) struct Ways {
 }
 
 impl Ways {
-    async fn read(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -> Result<Self> {
+    /// `only` names the accounts that are asked about, so that one payer does not read those of the whole club.
+    async fn read(db: &mut PgConnection, club: Uuid, memberships: &[Uuid], only: Option<&[Uuid]>) -> Result<Self> {
         let named: Vec<(Uuid, Uuid, Option<Uuid>)> =
             sqlx::query_as("SELECT m.id, m.account_id, w.method_id FROM billing.pays_with_each($1) w JOIN memberships.membership m ON m.id = w.membership_id")
                 .bind(memberships)
                 .fetch_all(&mut *db)
                 .await?;
         let usual: Vec<(Uuid, Uuid)> = sqlx::query_as(
-            "SELECT p.account_id, p.id FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id WHERE a.club_id = $1 AND p.is_default AND p.ended_at IS NULL",
+            "SELECT p.account_id, p.id FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id WHERE a.club_id = $1 AND ($2::uuid[] IS NULL OR a.id = ANY($2)) AND p.is_default AND p.ended_at IS NULL",
         )
         .bind(club)
+        .bind(only)
         .fetch_all(&mut *db)
         .await?;
         let invoice: Vec<Uuid> =
-            sqlx::query_scalar("SELECT id FROM billing.account WHERE club_id = $1 AND collect = 'invoice'").bind(club).fetch_all(db).await?;
+            sqlx::query_scalar("SELECT id FROM billing.account WHERE club_id = $1 AND ($2::uuid[] IS NULL OR id = ANY($2)) AND collect = 'invoice'")
+                .bind(club)
+                .bind(only)
+                .fetch_all(db)
+                .await?;
         Ok(Self {
             named: named.into_iter().map(|(id, payer, method)| (id, (payer, method))).collect(),
             usual: usual.into_iter().collect(),
@@ -491,7 +497,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
     let rates = settings::rates(db, club.id, month).await?;
     let corrections = if compare { Default::default() } else { corrections::work_out(db, club, None).await? };
     let memberships: HashSet<Uuid> = now.iter().chain(&before).map(|o| o.membership_id).chain(corrections.fixes.iter().map(|f| f.membership_id)).collect();
-    let ways = Ways::read(db, club.id, &memberships.into_iter().collect::<Vec<_>>()).await?;
+    let ways = Ways::read(db, club.id, &memberships.into_iter().collect::<Vec<_>>(), None).await?;
     let mut due = dues(&now, &payers(db, club, &now).await?, &books, &ways, club);
     for f in corrections.fixes {
         due.entry(ways.of(f.membership_id, f.account_id)).or_default().add(f);
@@ -1124,7 +1130,9 @@ impl Run<'_> {
         }
         let club = self.club;
         let owed = Box::pin(owed::owed(&mut tx, club.id, self.month, Since::LastBilled, Some(&memberships))).await?;
-        let ways = Ways::read(&mut tx, club.id, &memberships).await?;
+        // Anybody else who would pay now was not in the preview, and stops the group below.
+        let accounts: Vec<Uuid> = held.keys().copied().collect();
+        let ways = Ways::read(&mut tx, club.id, &memberships, Some(&accounts)).await?;
         let mut due = dues(&owed, &payers(&mut tx, club, &owed).await?, &books(&mut tx, club.id).await?, &ways, club);
         let fixes = Box::pin(corrections::work_out(&mut tx, club, Some(&memberships))).await?.fixes;
         let still: HashSet<Uuid> = owed.iter().map(|o| o.membership_id).chain(fixes.iter().map(|f| f.membership_id)).collect();

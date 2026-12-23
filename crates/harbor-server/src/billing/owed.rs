@@ -141,10 +141,12 @@ pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Si
 
 /// The first day Harbor bills each of them, for those another system billed before.
 async fn harbor_from(db: &mut PgConnection, memberships: &[Uuid]) -> Result<HashMap<Uuid, NaiveDate>> {
-    let rows: Vec<(Uuid, NaiveDate)> = sqlx::query_as("SELECT m, billing.harbor_from(m) FROM unnest($1::uuid[]) m WHERE billing.harbor_from(m) IS NOT NULL")
-        .bind(memberships)
-        .fetch_all(db)
-        .await?;
+    let rows: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
+        "SELECT m, x.day FROM unnest($1::uuid[]) m CROSS JOIN LATERAL (SELECT billing.harbor_from(m) AS day OFFSET 0) x WHERE x.day IS NOT NULL",
+    )
+    .bind(memberships)
+    .fetch_all(db)
+    .await?;
     Ok(rows.into_iter().collect())
 }
 
