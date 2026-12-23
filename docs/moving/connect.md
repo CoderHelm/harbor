@@ -47,6 +47,8 @@ Without one, Harbor calls from a different address each time. Many providers let
 
 Give it back when you have switched. If you forget, Harbor gives it back two weeks after nothing uses it. Another one later has another number, so tell your provider again.
 
+On a server that many teams share, whoever runs the server decides about the address, and it is the same for every team. Harbor reads there once an hour at most.
+
 This part has not been tried in a real AWS account yet.
 
 ## A computer of yours reads

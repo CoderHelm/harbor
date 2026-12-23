@@ -46,8 +46,11 @@ One install serves one organization. It can hold many clubs and many legal entit
 9. **Everything staff can do in a club, a key can do.** The back office uses the public API and nothing else. Only who may come in, and what they may do, takes a person.
 10. **Your data leaves as easily as it arrived.** Export writes the same format that import reads.
 
+## Run it yourself, or have it hosted
+
+Harbor is free to run in your own AWS account, with everything in it, and it stays that way. The same program can also [hold many teams on one server](09-hosted-clubs.md), for organizations that want Harbor without an account of their own. Nothing is kept back from the one you run yourself.
+
 ## Not in scope
 
 - Food and drink point of sale, payroll and general accounting. Harbor hands those systems what they need.
-- A hosted service. This project publishes software you run yourself.
 - A website builder. Harbor holds the words, images and prices for your website and apps, and gives them out through its API. How they look there is up to the website.

@@ -25,6 +25,7 @@ const tooWide = () => {
 
 /** Usable at any width and by everyone, and pictured for the guide. */
 async function fine(name: string) {
+  await expect(page.locator("h1").first()).toBeVisible();
   await expect(page.locator(".loading")).toHaveCount(0);
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });

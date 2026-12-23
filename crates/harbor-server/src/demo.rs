@@ -10,6 +10,7 @@ use sqlx::PgPool;
 use crate::app::App;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
+use crate::memberships::today_in;
 use crate::{billing, content, demo_memberships, demo_staff, schedule};
 
 /// What the invented files say they come from.
@@ -88,18 +89,36 @@ const NOTES: &[&str] = &[
 
 /// Puts all of Tidewater into this database.
 pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
-    let folder = tidewater(people, mistakes, chrono::Utc::now().date_naive());
+    let import = clubs(app, people, mistakes, true).await?;
+    if import.state == "done" {
+        demo_staff::coach(&app.pool).await?;
+    }
+    Ok(import)
+}
+
+/// Whether Tidewater's clubs are in this database.
+pub async fn was_filled(pool: &PgPool) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.import_record WHERE source = $1 AND file = 'clubs')").bind(SOURCE).fetch_one(pool).await?)
+}
+
+/// Its clubs and members, and its staff where they are wanted.
+pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Result<Import> {
+    let folder = tidewater_now(people, mistakes);
     // Each step is on the heap, so whoever waits for all of them does not carry the largest on the stack.
     let actor = json!({ "kind": "command", "name": "Command line" });
     let import = Box::pin(imports::run_folder(app, &folder, "Tidewater demo", false, &actor)).await?;
-    demo_staff::load(&app.pool).await?;
+    if import.state != "done" {
+        return Ok(import);
+    }
+    if staff {
+        demo_staff::load(&app.pool).await?;
+    }
     if !mistakes {
-        Box::pin(demo_memberships::more(app)).await?;
+        Box::pin(demo_memberships::more(app, staff)).await?;
     }
     Box::pin(billing::demo::fill(app)).await?;
     Box::pin(schedule::demo::seed(app)).await?;
-    demo_staff::coach(&app.pool).await?;
-    // The editor and the approver in it are staff that were loaded above.
+    // It adds its editor and its approver where they are not among the staff.
     Box::pin(content::demo::tidewater(app)).await?;
     Ok(import)
 }
@@ -159,12 +178,15 @@ impl Files {
             .collect();
         Self { csv }
     }
-    /// Adds a row and gives it the next id. Values follow the format's columns after the id.
+    /// Adds a row and gives it the next id. Values follow the format's columns after the id, and
+    /// those left out at the end stay empty.
     fn add(&mut self, file: &str, prefix: &str, values: &[&str]) -> String {
         let (_, w, n) = self.csv.iter_mut().find(|f| f.0 == file).expect("a file in the format");
         *n += 1;
         let id = format!("{prefix}-{:05}", *n);
-        w.write_record(std::iter::once(id.as_str()).chain(values.iter().copied())).expect("as many values as columns");
+        let columns = format::FILES.iter().find(|f| f.name == file).map_or(0, |f| f.columns.len());
+        let empty = columns.saturating_sub(values.len() + 1);
+        w.write_record(std::iter::once(id.as_str()).chain(values.iter().copied()).chain(std::iter::repeat_n("", empty))).expect("as many values as columns");
         id
     }
     fn folder(self) -> Folder {
@@ -180,6 +202,16 @@ struct Person {
 }
 
 pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
+    written(people, mistakes, |_| today)
+}
+
+/// The same as of this moment, where each club has its own day.
+pub fn tidewater_now(people: usize, mistakes: bool) -> Folder {
+    let now = chrono::Utc::now();
+    written(people, mistakes, |zone| today_in(zone, now))
+}
+
+fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) -> Folder {
     let mut d = Dice(4_600);
     let mut f = Files::new();
     let clubs: Vec<String> = CLUBS.iter().map(|(name, zone)| f.add("clubs", "C", &[name, zone, "USD", "US"])).collect();
@@ -204,7 +236,8 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
     let mut shared: Vec<(String, String, String, String)> = Vec::new();
     while made < people {
         homes += 1;
-        let club = &clubs[[0, 0, 0, 1, 1, 2, 2, 3][d.roll(8)]];
+        let home = [0, 0, 0, 1, 1, 2, 2, 3][d.roll(8)];
+        let (club, today) = (&clubs[home], today_at(CLUBS[home].1));
         let last = d.pick(LAST);
         // More people joined lately than long ago, as in a club that is growing.
         let ago = d.roll(60).min(d.roll(60)) as u32;
@@ -437,6 +470,19 @@ mod tests {
         assert_eq!(checked.files.len(), FILES.len());
         let shared = harbor_core::shares::first_bills(&checked.files).values().filter(|b| b.len() == 2).count();
         assert!(shared > 3, "some families share a bill");
+    }
+
+    #[test]
+    fn what_somebody_owes_is_dated_by_the_day_at_their_club() {
+        let now = "2030-04-01T05:30:00Z".parse().unwrap();
+        let folder = written(1_200, false, |zone| today_in(zone, now));
+        let mut days = std::collections::BTreeSet::new();
+        for row in csv::Reader::from_reader(&folder["balances.csv"][..]).deserialize::<std::collections::BTreeMap<String, String>>() {
+            let row = row.unwrap();
+            days.insert((row["club_id"].clone(), row["as_of"].clone()));
+        }
+        let days: Vec<_> = days.iter().map(|(club, day)| (&**club, &**day)).collect();
+        assert_eq!(days, [("C-00001", "2030-04-01"), ("C-00002", "2030-04-01"), ("C-00003", "2030-04-01"), ("C-00004", "2030-03-31")]);
     }
 
     #[test]

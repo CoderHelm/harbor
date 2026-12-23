@@ -6,6 +6,7 @@
  *   api function > file in the bucket > queue > directory function > Microsoft, Okta, Google, Cognito
  *   api, worker  > file in the bucket > queue > reader function > the club's current system,
  *                  and what it read comes back as files
+ *   api function > file in the bucket > queue > mailer function > Amazon SES, on a server with many teams
  *   any change   > file in the bucket > queue > relay function  > event bus
  *   a charge     > file in the bucket > queue > payments function > payment provider,
  *                  and the answer comes back as a file that starts the worker
@@ -14,9 +15,9 @@
  * bucket. The directory, reader, relay, payments, helper and updater functions sit outside
  * it and cannot reach the database.
  */
-import { allow, arn, assumedBy, att, bucketName, NAME, policy, ref, s3, sub, tags, when } from "./names.mjs";
+import { allow, arn, assumedBy, att, bucketName, iam, NAME, policy, ref, s3, signInName, sub, tags, when } from "./names.mjs";
 import { conditions, metadata, parameters, rules } from "./parameters.mjs";
-import { access } from "./access.mjs";
+import { access, ifMany, makesPools, PEOPLE } from "./access.mjs";
 
 const POSTGRES = "16.8";
 const DAY = 86400;
@@ -27,15 +28,21 @@ const CACHING_OPTIMIZED = "658327ea-f89d-4fab-a63d-7e88639e58f6";
 const ALL_VIEWER_EXCEPT_HOST = "b689b0a8-53d0-40ab-baf2-68738e2966ac";
 /** The zone every CloudFront address is in, for records that point at one. */
 const CLOUDFRONT_ZONE = "Z2FDTNDATAQYW2";
-/** Tells the demo where a visitor calls from. Setting it replaces whatever the visitor sent under this name. */
+/** Says where a visitor calls from and which address they opened. Setting them replaces whatever the visitor sent under these names. */
 const SAY_ADDRESS = `function handler(event) {
   event.request.headers["x-harbor-address"] = { value: event.viewer.ip };
+  event.request.headers["x-harbor-host"] = { value: event.request.headers.host.value };
   return event.request;
 }`;
-const demoOnly = { Condition: "IsDemo" };
+const manyOnly = { Condition: "HoldsMany" };
+const oneOnly = { Condition: "HoldsOne" };
+const makesDatabases = { Condition: "MakesDatabases" };
+/** What a team keeps in the bucket, each under the team's own name. The program has the same list. */
+const TEAM_KINDS = ["imports", "exports", "jobs", "moves", "photos", "images", "events", "directory/requests", "directory/answers", "directory/public",
+  "reading/requests", "reading/answers", "reading/public", "incoming"];
 const clubOnly = { Condition: "IsForAClub" };
 
-export function template({ version, files, source, helper, updater }) {
+export function template({ version, files, source, helper, updater, mailer }) {
   const out = {};
   const add = (id, Type, Properties, rest = {}) => { out[id] = { Type, ...rest, Properties }; };
   const program = files["harbor.zip"];
@@ -62,22 +69,24 @@ export function template({ version, files, source, helper, updater }) {
   add("Files", "AWS::S3::Bucket", {
     BucketName: sub(bucketName("files")), ...locked,
     LifecycleConfiguration: { Rules: [
-      expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("pictures", "images/incoming/", 2), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("demo", "hosted/", 2), expire("payments", "payments/", 15),
+      expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("demo", "hosted/", 2), expire("payments", "payments/", 15),
       expire("directory-requests", "directory/requests/", 1), expire("directory-answers", "directory/answers/", 1),
       // Deliveries nobody took hold people's data, and the other system still has it.
       expire("reading-requests", "reading/requests/", 1), expire("reading-answers", "reading/answers/", 1), expire("incoming", "incoming/", 15),
+      ifMany(expire("mail", "mail/", 1)),
+      // The program throws copies of teams away after 30 days. This is for what it lost sight of.
+      ifMany(expire("copies", "copies/data/", 60)),
       { Id: "old-events", Prefix: "events/", Status: "Enabled", Transitions: [{ StorageClass: "STANDARD_IA", TransitionInDays: 60 }] },
       { Id: "unfinished", Status: "Enabled", AbortIncompleteMultipartUpload: { DaysAfterInitiation: 2 } },
     ] },
     // An upload needs a signed address that only a signed in person is given. This only lets a page use one.
     CorsConfiguration: { CorsRules: [{ AllowedMethods: ["PUT"], AllowedOrigins: ["https://*"], AllowedHeaders: ["content-type"], MaxAge: 3000 }] },
     NotificationConfiguration: {
-      QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["updates/requests/", "UpdateRequests"], ["directory/requests/", "DirectoryRequests"], ["reading/requests/", "ReaderRequests"], ["hosted/", "Hosted"], ["payments/asks/", "Payments"]].map(([prefix, queue]) => {
+      QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["updates/requests/", "UpdateRequests"], ["directory/requests/", "DirectoryRequests"], ["reading/requests/", "ReaderRequests"], ["hosted/", "Hosted", "MakesDatabases"], ["mail/requests/", "Mail", "HoldsMany"], ["payments/asks/", "Payments", "IsForAClub"]].map(([prefix, queue, only]) => {
         const one = { Event: "s3:ObjectCreated:*", Queue: att(queue), Filter: { S3Key: { Rules: [{ Name: "prefix", Value: prefix }] } } };
         // S3 tries the queue at once, so its policy has to be there. A thing that is not in every
         // install cannot be in DependsOn, and naming it here does the same.
-        const where = { Hosted: "IsDemo", Payments: "IsForAClub" }[queue];
-        return where ? when(where, { ...one, Queue: { "Fn::Select": [0, [att(queue), ref(`${queue}Policy`)]] } }) : one;
+        return only ? when(only, { ...one, Queue: { "Fn::Select": [0, [att(queue), ref(`${queue}Policy`)]] } }) : one;
       }),
     },
   }, { DependsOn: ["JobsPolicy", "EventsPolicy", "UpdateRequestsPolicy", "DirectoryRequestsPolicy", "ReaderRequestsPolicy"], DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
@@ -106,7 +115,8 @@ export function template({ version, files, source, helper, updater }) {
   queue("Jobs", "jobs", 960, 3);
   queue("Events", "events", 360, 5);
   queue("UpdateRequests", "update-requests", 960, 2);
-  queue("Hosted", "hosted", 960, 3, demoOnly);
+  queue("Hosted", "hosted", 960, 3, makesDatabases);
+  queue("Mail", "mail", 180, 5, manyOnly);
   queue("Payments", "payments", 360, 5, clubOnly);
   queue("DirectoryRequests", "directory-requests", 180, 3);
   queue("ReaderRequests", "reader-requests", 960, 2);
@@ -134,6 +144,16 @@ export function template({ version, files, source, helper, updater }) {
     GroupDescription: "Harbor functions", VpcId: ref("Network"), Tags: tags,
     SecurityGroupEgress: [{ IpProtocol: "tcp", FromPort: 443, ToPort: 443, CidrIp: "0.0.0.0/0", Description: "The bucket. No other route exists" }],
   });
+  // The functions put on the credentials of one team here. The door leads to that one role and to nothing else.
+  add("TeamDoorGroup", "AWS::EC2::SecurityGroup", {
+    GroupDescription: "Harbor door to the credentials of teams", VpcId: ref("Network"), Tags: tags,
+    SecurityGroupIngress: [{ IpProtocol: "tcp", FromPort: 443, ToPort: 443, SourceSecurityGroupId: att("FunctionGroup", "GroupId") }],
+    SecurityGroupEgress: [{ IpProtocol: "tcp", FromPort: 1, ToPort: 1, CidrIp: "127.0.0.1/32", Description: "Nothing" }],
+  }, manyOnly);
+  add("TeamDoor", "AWS::EC2::VPCEndpoint", {
+    VpcId: ref("Network"), VpcEndpointType: "Interface", ServiceName: sub("com.amazonaws.${AWS::Region}.sts"), PrivateDnsEnabled: false, SubnetIds: subnets, SecurityGroupIds: [att("TeamDoorGroup", "GroupId")], Tags: tags,
+    PolicyDocument: policy({ Effect: "Allow", Principal: "*", Action: "sts:AssumeRole", Resource: att("TeamFilesRole") }),
+  }, manyOnly);
   add("DatabaseGroup", "AWS::EC2::SecurityGroup", {
     GroupDescription: "Harbor database", VpcId: ref("Network"), Tags: tags,
     SecurityGroupEgress: [{ IpProtocol: "tcp", FromPort: 1, ToPort: 1, CidrIp: "127.0.0.1/32", Description: "Nothing" }],
@@ -176,7 +196,7 @@ export function template({ version, files, source, helper, updater }) {
     EnableIAMDatabaseAuthentication: true, EnableHttpEndpoint: true, StorageEncrypted: true,
     ServerlessV2ScalingConfiguration: { MinCapacity: ref("DatabaseMin"), MaxCapacity: ref("DatabaseMax"), SecondsUntilAutoPause: when("Sleeps", when("IsDemo", 600, 1800)) },
     DBSubnetGroupName: ref("DatabaseSubnets"), VpcSecurityGroupIds: [att("DatabaseGroup", "GroupId")],
-    BackupRetentionPeriod: 35, CopyTagsToSnapshot: true, EnableCloudwatchLogsExports: ["postgresql"], Tags: tags,
+    BackupRetentionPeriod: 35, DeletionProtection: when("HoldsMany", true), CopyTagsToSnapshot: true, EnableCloudwatchLogsExports: ["postgresql"], Tags: tags,
   }, { DeletionPolicy: "Snapshot", UpdateReplacePolicy: "Snapshot" });
   const instance = (id, name, rest = {}) => add(id, "AWS::RDS::DBInstance", {
     DBInstanceIdentifier: sub(`${NAME}-${name}`), DBClusterIdentifier: ref("Database"), DBInstanceClass: "db.serverless", Engine: "aurora-postgresql", PubliclyAccessible: false, PromotionTier: 1, Tags: tags,
@@ -186,7 +206,7 @@ export function template({ version, files, source, helper, updater }) {
 
   // ---------------------------------------------------------------- functions
   const boundary = when("UpdatesItself", ref("Boundary"), ref("RolesBoundary"));
-  const fn = (id, name, { statements = [], inDemo, toUpdate, networked = false, vpc = networked && { SubnetIds: subnets, SecurityGroupIds: [att("FunctionGroup", "GroupId")] }, Condition, DependsOn, ...properties }) => {
+  const fn = (id, name, { statements = [], inDemo, forOne, forMany, toUpdate, networked = false, vpc = networked && { SubnetIds: subnets, SecurityGroupIds: [att("FunctionGroup", "GroupId")] }, Condition, DependsOn, ...properties }) => {
     const only = Condition ? { Condition } : {};
     add(`${id}Log`, "AWS::Logs::LogGroup", { LogGroupName: sub(`/aws/lambda/${NAME}-${name}`), RetentionInDays: 90, Tags: tags }, { ...only, DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete" });
     const network = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"];
@@ -200,7 +220,11 @@ export function template({ version, files, source, helper, updater }) {
           { Effect: "Deny", Action: network, Resource: "*", Condition: { ArnEquals: { "lambda:SourceFunctionArn": sub(arn("lambda", `function:${NAME}-${name}`)) } } },
         ] : []),
         ...statements,
-      ) }, ...(inDemo ? [when("IsDemo", { PolicyName: "demo", PolicyDocument: policy(...inDemo) })] : []), ...(toUpdate ? [when("UpdatesItself", { PolicyName: "update", PolicyDocument: policy(...toUpdate) })] : [])],
+      ) },
+        ...(inDemo ? [when("IsDemo", { PolicyName: "demo", PolicyDocument: policy(...inDemo) })] : []),
+        ...(toUpdate ? [when("UpdatesItself", { PolicyName: "update", PolicyDocument: policy(...toUpdate) })] : []),
+        ...(forOne ? [when("HoldsMany", ref("AWS::NoValue"), { PolicyName: "one", PolicyDocument: policy(...forOne) })] : []),
+        ...(forMany ? [when("HoldsMany", { PolicyName: "many", PolicyDocument: policy(...forMany) })] : [])],
     }, only);
     add(id, "AWS::Lambda::Function", {
       FunctionName: sub(`${NAME}-${name}`), Role: att(`${id}Role`), LoggingConfig: { LogGroup: ref(`${id}Log`) }, Architectures: ["arm64"], Tags: tags,
@@ -210,11 +234,27 @@ export function template({ version, files, source, helper, updater }) {
   };
   const rust = (role, environment = {}) => ({
     Runtime: "provided.al2023", Handler: "bootstrap", Code: { S3Bucket: sub(bucketName("release")), S3Key: programKey },
-    Environment: { Variables: { HARBOR_ROLE: role, HARBOR_LOG: "info,sqlx=warn", HARBOR_BUCKET: sub(bucketName("files")), HARBOR_DEMO: ref("Demo"), ...environment } },
+    Environment: { Variables: { HARBOR_ROLE: role, HARBOR_LOG: "info,sqlx=warn", HARBOR_BUCKET: sub(bucketName("files")), HARBOR_DEMO: ref("Demo"),
+      HARBOR_HOSTING: ref("Hosting"), HARBOR_HOSTNAME: when("HoldsMany", ref("Hostname")), HARBOR_INSTALL: when("HoldsMany", sub(NAME)), HARBOR_TEAM_FILES: when("HoldsMany", sub(TEAM_FILES)), ...environment } },
   });
+  // The door's own name, which AWS gives behind the id of a zone.
+  const doorName = { "Fn::Select": [1, { "Fn::Split": [":", { "Fn::Select": [0, att("TeamDoor", "DnsEntries")] }] }] };
   const python = (code, environment) => ({ Runtime: "python3.13", Handler: "index.handler", Code: { ZipFile: code }, Environment: { Variables: environment } });
-  const database = (user) => ({ HARBOR_VERSION: version, HARBOR_DB_HOST: att("Database", "Endpoint.Address"), HARBOR_DB_USER: user, HARBOR_DB_CA: "/var/task/rds.pem" });
+  const database = (user) => ({ AWS_ENDPOINT_URL_STS: when("HoldsMany", { "Fn::Sub": ["https://${Door}", { Door: doorName }] }), HARBOR_VERSION: version, HARBOR_DB_HOST: att("Database", "Endpoint.Address"), HARBOR_DB_USER: user, HARBOR_DB_CA: "/var/task/rds.pem" });
   const connect = (user) => allow("rds-db:connect", { "Fn::Sub": [arn("rds-db", `dbuser:\${Cluster}/${user}`), { Cluster: att("Database", "DBClusterResourceId") }] });
+  // On a server with many teams the functions' own roles reach no team's files. For those they put on
+  // the credentials of the team, which name its own places and no other.
+  const TEAM_FILES = iam(`role/${NAME}-team-files`);
+  const asATeam = [connect("harbor_team_*"), allow("sts:AssumeRole", TEAM_FILES)];
+  add("TeamFilesRole", "AWS::IAM::Role", {
+    RoleName: sub(`${NAME}-team-files`), PermissionsBoundary: boundary, Tags: tags, Description: "Put on for one team at a time, always with a policy that names only its files.",
+    AssumeRolePolicyDocument: policy({ Effect: "Allow", Principal: { AWS: ["Api", "Worker", "Keeper", "Migrate", "Operator"].map((f) => att(`${f}Role`)) }, Action: "sts:AssumeRole" }),
+    Policies: [{ PolicyName: "own", PolicyDocument: policy(
+      allow(["s3:GetObject", "s3:DeleteObject"], TEAM_KINDS.map((k) => s3("files", `/${k}/*`))),
+      // Only the directory function and the reader write these.
+      allow("s3:PutObject", TEAM_KINDS.filter((k) => !["directory/answers", "directory/public", "reading/answers", "reading/public", "incoming"].includes(k)).map((k) => s3("files", `/${k}/*`))),
+    ) }],
+  }, manyOnly);
   // Without this, S3 says "not allowed" about a file that is not there, instead of "not there".
   const canTellMissing = allow("s3:ListBucket", s3("files"));
   const inQueue = (id) => allow(["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], att(id));
@@ -240,53 +280,67 @@ export function template({ version, files, source, helper, updater }) {
       allow("secretsmanager:GetSecretValue", att("Database", "MasterUserSecret.SecretArn")),
       allow(["ssm:GetParametersByPath", "ssm:DeleteParameters"], [secrets, `${secrets}/*`, passwords, `${passwords}/*`]),
     ],
+    forMany: [allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))],
   });
   const custom = (id, properties, rest = {}) => add(id, `Custom::Harbor${id}`, { ServiceToken: att("Helper"), ServiceTimeout: 890, ...properties }, rest);
   // The release's files, fetched into this account and refused unless each matches its fingerprint here.
   custom("Release", { Kind: "release", Version: version, Source: source, Files: Object.entries(files).map(([name, sha256]) => ({ name, sha256 })) }, { DependsOn: ["ReleaseBucket", "HelperRole"] });
-  custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo") }, { DependsOn: "DatabaseWriter" });
+  custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo"), Hosting: ref("Hosting") }, { DependsOn: "DatabaseWriter" });
   custom("FilesEnd", { Kind: "files", Keep: ref("KeepFilesOnDelete") }, { DependsOn: ["Files", "HelperRole"] });
   custom("DirectoryEnd", { Kind: "secrets", Path: sub(`/${NAME}/directory`) }, { DependsOn: "HelperRole" });
   custom("ConnectionsEnd", { Kind: "secrets", Path: sub(`/${NAME}/connections`) }, { DependsOn: "HelperRole" });
 
   // Copies of the demo are databases and files, so only a demo's owner may make and remove them.
   const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports", "exports", "jobs", "moves", "photos", "images", "payments/demo"].map((p) => s3("files", `/${p}/*`)))];
+  const looksAfter = [canTellMissing, allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/jobs/*")), allow("s3:PutObject", s3("files", "/mail/requests/*"))];
   // The books of the pretend payment provider. In a demo the copies keep them, and there is no other provider.
   const pretends = allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/demo/*"));
-  fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], inDemo: keeps, DependsOn: ["Release", "BucketDoor"] });
+  fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], inDemo: keeps, forMany: [...asATeam, ...looksAfter], DependsOn: ["Release", "BucketDoor"] });
   // Runs before the new program is put in place. Database changes always work with the release before.
-  custom("Migration", { Kind: "migrate", Version: version, Program: program, Demo: ref("Demo") }, { DependsOn: ["Migrate", "DatabaseUsers", "MigrateRole", "Files"] });
+  custom("Migration", { Kind: "migrate", Version: version, Program: program, Demo: ref("Demo"), ServiceTimeout: when("HoldsMany", 3600, 890) }, { DependsOn: ["Migrate", "DatabaseUsers", "MigrateRole", "Files"] });
 
   const signInPage = "https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com";
   fn("Api", "api", {
     ...rust("api", {
       ...database("harbor_app"), ...readsFrom,
       HARBOR_EDGE_KEY: { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] },
+      HARBOR_SIGN_UP: when("HoldsMany", ref("SignUp")), HARBOR_TERMS: when("HoldsMany", ref("Terms")),
       HARBOR_MAY_CALL: sub(`https://${bucketName("files")}.s3.\${AWS::Region}.amazonaws.com`),
-      HARBOR_SIGN_IN: withAddress(`{"password":{"authorize_url":"${signInPage}/oauth2/authorize","client_id":"\${SignInClient}",`
+      HARBOR_URL: withAddress("https://${Address}"),
+      HARBOR_SIGN_IN: when("HoldsMany", "{}", withAddress(`{"password":{"authorize_url":"${signInPage}/oauth2/authorize","client_id":"\${SignInClient}",`
         + `"sign_out_url":"${signInPage}/logout?client_id=\${SignInClient}&logout_uri=https%3A%2F%2F\${Address}%2Fsign-in",`
-        + `"add_passkey_url":"${signInPage}/passkeys/add?client_id=\${SignInClient}&redirect_uri=https%3A%2F%2F\${Address}%2Fsign-in"},"first_admin":"\${AdminEmail}"}`),
+        + `"add_passkey_url":"${signInPage}/passkeys/add?client_id=\${SignInClient}&redirect_uri=https%3A%2F%2F\${Address}%2Fsign-in"},"first_admin":"\${AdminEmail}"}`)),
     }),
+    // Each holds a few connections for each of the teams it served last. This many can never use up what the database allows.
+    ReservedConcurrentExecutions: when("HoldsMany", 60),
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends],
-    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/imports/*"), s3("files", "/exports/*"), s3("files", "/photos/*"), s3("files", "/images/*")]), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/images/incoming/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "reading/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
+    statements: [connect("harbor_app"), canTellMissing],
+    forOne: [allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "images"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/imports/images/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "reading/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
       allow("s3:GetObject", [s3("files", "/directory/public.json"), s3("files", "/reading/public.json")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/directory/answers/*"), s3("files", "/reading/answers/*")])],
+    forMany: [...asATeam, allow("s3:PutObject", [s3("files", "/hosted/*"), s3("files", "/mail/requests/*")])],
   });
+  // Who the emails of a server with many teams come from.
+  const sender = { "Fn::Sub": ["Harbor <${From}>", { From: when("SendsFromItsName", sub("no-reply@${Hostname}"), ref("MailFrom")) }] };
+  const senderDomain = when("SendsFromItsName", ref("Hostname"), { "Fn::Select": [1, { "Fn::Split": ["@", { "Fn::Sub": "${MailFrom}@" }] }] });
+  const senderArn = { "Fn::Sub": [arn("ses", "identity/${Domain}"), { Domain: senderDomain }] };
   // The only function that ever holds a client secret or a pass from a directory. It cannot reach the database.
   fn("Directory", "directory", {
     ...rust("directory", {
-      HARBOR_SECRETS: sub(`/${NAME}/directory`), HARBOR_POOL: ref("People"),
-      HARBOR_PASSWORD_PAGE: sub(`{"kind":"password","issuer":"https://cognito-idp.\${AWS::Region}.amazonaws.com/\${People}","client_id":"\${SignInClient}",`
-        + `"authorize_url":"${signInPage}/oauth2/authorize","token_url":"${signInPage}/oauth2/token","keys_url":"https://cognito-idp.\${AWS::Region}.amazonaws.com/\${People}/.well-known/jwks.json"}`),
+      HARBOR_SECRETS: sub(`/${NAME}/directory`), HARBOR_POOL: when("HoldsOne", ref("People")),
+      HARBOR_MAIL_FROM: when("HoldsMany", sender), HARBOR_MAIL_ARN: when("HoldsMany", senderArn),
+      HARBOR_PASSWORD_PAGE: when("HoldsOne", sub(`{"kind":"password","issuer":"https://cognito-idp.\${AWS::Region}.amazonaws.com/\${People}","client_id":"\${SignInClient}",`
+        + `"authorize_url":"${signInPage}/oauth2/authorize","token_url":"${signInPage}/oauth2/token","keys_url":"https://cognito-idp.\${AWS::Region}.amazonaws.com/\${People}/.well-known/jwks.json"}`)),
     }),
     Timeout: 30, MemorySize: 512, DependsOn: "Release",
     statements: [
       inQueue("DirectoryRequests"), canTellMissing, allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/directory/requests/*")),
-      allow("s3:PutObject", [s3("files", "/directory/answers/*"), s3("files", "/directory/public.json")]),
+      allow("s3:PutObject", [s3("files", "/directory/answers/*"), s3("files", "/directory/public.json"), ifMany(sub(s3("files", "/directory/public/*")))]),
       allow(["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"], `${secrets}/*`),
       parameterKey,
-      allow(["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"], att("People")),
     ],
+    forOne: [allow(PEOPLE, att("People"))],
+    forMany: [...makesPools(), allow("ssm:GetParametersByPath", `${secrets}/teams/*`)],
   });
   // The only function that reads the database of a club's current system, and the only one that holds the password for it.
   // It cannot reach Harbor's own database. What it reads it can only hand over, and not look at again.
@@ -295,19 +349,35 @@ export function template({ version, files, source, helper, updater }) {
     vpc: when("HasReaderAddress", { SubnetIds: [ref("ReaderInnerSubnet")], SecurityGroupIds: [att("ReaderGroup", "GroupId")] }, ref("AWS::NoValue")),
     statements: [
       inQueue("ReaderRequests"), canTellMissing, allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/reading/requests/*")),
-      allow("s3:PutObject", [s3("files", "/reading/answers/*"), s3("files", "/reading/public.json"), s3("files", "/incoming/*")]),
+      allow("s3:PutObject", [s3("files", "/reading/answers/*"), s3("files", "/reading/public.json"), ifMany(sub(s3("files", "/reading/public/*"))), s3("files", "/incoming/*")]),
       allow(["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"], `${passwords}/*`), parameterKey,
     ],
+    forMany: [allow("ssm:GetParametersByPath", `${passwords}/teams/*`)],
   });
   fn("Keeper", "keeper", {
-    ...rust("keeper", database("harbor_owner")), ...demoOnly, Timeout: 900, MemorySize: 1024, networked: true, DependsOn: "Migration",
-    statements: [connect("harbor_owner"), inQueue("Hosted"), ...keeps],
+    ...rust("keeper", database("harbor_owner")), ...makesDatabases, Timeout: 900, MemorySize: 1024, networked: true, DependsOn: "Migration",
+    statements: [connect("harbor_owner"), inQueue("Hosted")], inDemo: keeps,
+    // The only program that reaches the copies of teams.
+    forMany: [...asATeam, ...looksAfter, allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/copies/*")),
+      // A server that AWS brought back as it was at some second. It has another id, and only this network can reach it.
+      allow("rds-db:connect", arn("rds-db", "dbuser:*/harbor_owner"))],
   });
   fn("Worker", "worker", {
     ...rust("worker", { ...database("harbor_app"), ...readsFrom }), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration", inDemo: [pretends],
-    statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")), allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*")),
+    statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/jobs/*"))],
+    forOne: [allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")), allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*")),
       // It asks for the next read, and has the address taken away when nothing needs it any more.
       allow("s3:PutObject", [s3("files", "/reading/requests/*"), s3("files", "/updates/requests/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/reading/answers/*")), allow("s3:GetObject", s3("files", "/updates/status.json"))],
+    forMany: asATeam,
+  });
+  // Reached only with a sign-in to this AWS account that may invoke it. There is no address for it.
+  fn("Operator", "operator", {
+    ...rust("operator", database("harbor_app")), ...manyOnly, Timeout: 60, MemorySize: 512, networked: true, DependsOn: "Migration",
+    statements: [connect("harbor_app"), canTellMissing, ...asATeam],
+  });
+  fn("Mailer", "mailer", {
+    ...python(mailer, { FILES: sub(bucketName("files")), FROM: sender }), ...manyOnly, Timeout: 30, MemorySize: 256,
+    statements: [inQueue("Mail"), canTellMissing, allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/mail/requests/*")), { ...allow("ses:SendEmail", []), Resource: senderArn }],
   });
   fn("Relay", "relay", {
     ...rust("relay", { HARBOR_BUS: ref("Bus") }), Timeout: 60, MemorySize: 256, DependsOn: "Release",
@@ -319,8 +389,9 @@ export function template({ version, files, source, helper, updater }) {
     // A deleted secret keeps its name for a month, so each stack has its own.
     Name: { "Fn::Join": ["-", [sub(`${NAME}-payments`), { "Fn::Select": [0, { "Fn::Split": ["-", { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] }] }] }]] }, Description: "Keys of the payment providers Harbor charges through. The Harbor docs show the shape.", SecretString: "{}", Tags: tags,
   }, { ...clubOnly, DeletionPolicy: "Delete", UpdateReplacePolicy: "Retain" });
+  // Somebody may stand at a card reader for some minutes.
   fn("Teller", "payments", {
-    ...rust("payments", { HARBOR_PAYMENT_SECRET: ref("PaymentKeys") }), ...clubOnly, Timeout: 60, MemorySize: 256, DependsOn: "Release",
+    ...rust("payments", { HARBOR_PAYMENT_SECRET: ref("PaymentKeys") }), ...clubOnly, Timeout: 240, MemorySize: 256, DependsOn: "Release",
     statements: [
       inQueue("Payments"), canTellMissing, allow("secretsmanager:GetSecretValue", ref("PaymentKeys")), pretends,
       allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/asks/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),
@@ -344,14 +415,15 @@ export function template({ version, files, source, helper, updater }) {
     ],
   });
   const feed = (id, target, from, size, most, rest = {}) => add(id, "AWS::Lambda::EventSourceMapping", { FunctionName: ref(target), EventSourceArn: att(from), BatchSize: size, ...(most ? { ScalingConfig: { MaximumConcurrency: most } } : {}) }, rest);
-  feed("WorkerFeed", "Worker", "Jobs", 1, 5);
+  feed("WorkerFeed", "Worker", "Jobs", 1, when("HoldsMany", 20, 5));
   feed("RelayFeed", "Relay", "Events", 10, 10);
   feed("TellerFeed", "Teller", "Payments", 1, 10, clubOnly);
   // One at a time each, because someone is waiting for the answer.
   feed("DirectoryFeed", "Directory", "DirectoryRequests", 1, 10);
-  feed("ReaderFeed", "Reader", "ReaderRequests", 1, 2);
+  feed("ReaderFeed", "Reader", "ReaderRequests", 1, when("HoldsMany", 10, 2));
   feed("UpdaterFeed", "Updater", "UpdateRequests", 1, 2);
-  feed("KeeperFeed", "Keeper", "Hosted", 10, 2, demoOnly);
+  feed("KeeperFeed", "Keeper", "Hosted", 10, 2, makesDatabases);
+  feed("MailerFeed", "Mailer", "Mail", 1, 5, manyOnly);
   const clock = (id, name, target, schedule, { State = "ENABLED", job, rest = {} } = {}) => {
     const it = { Id: "it", Arn: att(target), ...(job ? { Input: JSON.stringify({ job }) } : {}) };
     add(id, "AWS::Events::Rule", { Name: sub(`${NAME}-${name}`), ScheduleExpression: schedule, State, Targets: [it] }, rest);
@@ -361,9 +433,10 @@ export function template({ version, files, source, helper, updater }) {
   const State = when("IsDemo", "DISABLED", "ENABLED");
   // Every hour, because midnight comes at another hour for each club, and changes to memberships wait for it.
   clock("Tidy", "tidy", "Worker", "cron(4 * * * ? *)", { State });
-  clock("Follow", "follow", "Worker", "rate(5 minutes)", { State, job: "follow" });
+  // On a server with many teams nobody can leave a delivery in the bucket, and the hourly clock looks at the rest.
+  clock("Follow", "follow", "Worker", "rate(5 minutes)", { State: when("HoldsMany", "DISABLED", State), job: "follow" });
   clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)", { State: when("UpdatesItself", State, "DISABLED") });
-  clock("Keep", "keep", "Keeper", "rate(15 minutes)", { rest: demoOnly });
+  clock("Keep", "keep", "Keeper", when("IsDemo", "rate(15 minutes)", "rate(1 minute)"), { rest: makesDatabases });
 
   // ------------------------------------------------------------------ sign in
   add("People", "AWS::Cognito::UserPool", {
@@ -379,19 +452,29 @@ export function template({ version, files, source, helper, updater }) {
     Policies: { SignInPolicy: { AllowedFirstAuthFactors: ["PASSWORD", "WEB_AUTHN"] }, PasswordPolicy: { MinimumLength: 12, RequireLowercase: false, RequireUppercase: false, RequireNumbers: false, RequireSymbols: false, TemporaryPasswordValidityDays: 7 } },
     AccountRecoverySetting: { RecoveryMechanisms: [{ Name: "verified_email", Priority: 1 }] }, DeletionProtection: "INACTIVE",
     UserPoolTags: { "harbor:install": sub(NAME) },
-  });
-  add("SignInDomain", "AWS::Cognito::UserPoolDomain", { UserPoolId: ref("People"), Domain: sub(`${NAME}-\${AWS::AccountId}`), ManagedLoginVersion: 2 });
-  add("SignInLook", "AWS::Cognito::ManagedLoginBranding", { UserPoolId: ref("People"), ClientId: ref("SignInClient"), UseCognitoProvidedValues: true });
+  }, oneOnly);
+  add("SignInDomain", "AWS::Cognito::UserPoolDomain", { UserPoolId: ref("People"), Domain: signInName, ManagedLoginVersion: 2 }, oneOnly);
+  add("SignInLook", "AWS::Cognito::ManagedLoginBranding", { UserPoolId: ref("People"), ClientId: ref("SignInClient"), UseCognitoProvidedValues: true }, oneOnly);
   add("SignInClient", "AWS::Cognito::UserPoolClient", {
     UserPoolId: ref("People"), ClientName: "back-office", GenerateSecret: false, SupportedIdentityProviders: ["COGNITO"], PreventUserExistenceErrors: "ENABLED",
     ExplicitAuthFlows: ["ALLOW_USER_AUTH", "ALLOW_USER_SRP_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"], AllowedOAuthFlowsUserPoolClient: true, AllowedOAuthFlows: ["code"], AllowedOAuthScopes: ["openid", "email", "profile"],
     CallbackURLs: [withAddress("https://${Address}/sign-in")], LogoutURLs: [withAddress("https://${Address}/sign-in")],
     IdTokenValidity: 5, AccessTokenValidity: 5, RefreshTokenValidity: 13, TokenValidityUnits: { IdToken: "minutes", AccessToken: "minutes", RefreshToken: "hours" },
-  });
+  }, oneOnly);
   add("FirstAdmin", "AWS::Cognito::UserPoolUser", {
     UserPoolId: ref("People"), Username: ref("AdminEmail"), DesiredDeliveryMediums: ["EMAIL"],
     UserAttributes: [{ Name: "email", Value: ref("AdminEmail") }, { Name: "email_verified", Value: "true" }],
   }, { DependsOn: ["SignInClient", "SignInLook", "Route"], Condition: "IsForAClub" });
+
+  // -------------------------------------------------------------------- email
+  // With many teams each has its own pool, made by the program, and all of them send from here.
+  const sends = { Condition: "SendsFromItsName" };
+  add("Sender", "AWS::SES::EmailIdentity", { EmailIdentity: ref("Hostname"), MailFromAttributes: { MailFromDomain: sub("bounce.${Hostname}"), BehaviorOnMxFailure: "USE_DEFAULT_VALUE" } }, sends);
+  const line = (id, Name, Type, ResourceRecords) => add(id, "AWS::Route53::RecordSet", { HostedZoneId: ref("HostedZone"), Name, Type, TTL: "3600", ResourceRecords }, sends);
+  for (const n of [1, 2, 3]) line(`SenderKey${n}`, att("Sender", `DkimDNSTokenName${n}`), "CNAME", [att("Sender", `DkimDNSTokenValue${n}`)]);
+  line("SenderBounces", sub("bounce.${Hostname}"), "MX", [sub("10 feedback-smtp.${AWS::Region}.amazonses.com")]);
+  line("SenderSpf", sub("bounce.${Hostname}"), "TXT", ['"v=spf1 include:amazonses.com -all"']);
+  line("SenderDmarc", sub("_dmarc.${Hostname}"), "TXT", ['"v=DMARC1; p=quarantine"']);
 
   // --------------------------------------------------------------------- edge
   add("Gateway", "AWS::ApiGatewayV2::Api", { Name: sub(NAME), ProtocolType: "HTTP", Tags: { "harbor:install": sub(NAME) } });
@@ -414,6 +497,11 @@ export function template({ version, files, source, helper, updater }) {
       { Name: "one-address", Priority: 0, Action: { Block: {} }, Statement: { RateBasedStatement: { Limit: when("IsDemo", 1000, 3000), AggregateKeyType: "IP" } }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "one-address" } },
       rule("bad-addresses", 1, "AWSManagedRulesAmazonIpReputationList"),
       rule("bad-inputs", 2, "AWSManagedRulesKnownBadInputsRuleSet"),
+      // One busy team, or an attack on one, does not take the whole server.
+      ifMany({
+        Name: "one-team", Priority: 4, Action: { Block: {} }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "one-team" },
+        Statement: { RateBasedStatement: { Limit: 30000, AggregateKeyType: "CUSTOM_KEYS", CustomKeys: [{ Header: { Name: "host", TextTransformations: [{ Priority: 0, Type: "LOWERCASE" }] } }] } },
+      }),
       // A waiting page asks every few seconds, so this leaves room for a slow start and not for a script.
       when("IsDemo", {
         Name: "new-visits", Priority: 3, Action: { Block: {} }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "new-visits" },
@@ -424,20 +512,31 @@ export function template({ version, files, source, helper, updater }) {
     ],
   }, { Condition: "HasFirewall" });
   add("Certificate", "AWS::CertificateManager::Certificate", {
-    DomainName: ref("Hostname"), ValidationMethod: "DNS", DomainValidationOptions: [{ DomainName: ref("Hostname"), HostedZoneId: ref("HostedZone") }], Tags: tags,
+    // The two names are proven by one record.
+    DomainName: ref("Hostname"), SubjectAlternativeNames: ifMany([sub("*.${Hostname}")]), ValidationMethod: "DNS", DomainValidationOptions: [{ DomainName: ref("Hostname"), HostedZoneId: ref("HostedZone") }], Tags: tags,
   }, { Condition: "MakesCertificate" });
   for (const [id, Type] of [["Record", "A"], ["RecordV6", "AAAA"]]) {
     add(id, "AWS::Route53::RecordSet", { HostedZoneId: ref("HostedZone"), Name: ref("Hostname"), Type, AliasTarget: { DNSName: att("Edge", "DomainName"), HostedZoneId: CLOUDFRONT_ZONE } }, { Condition: "HasZone" });
+    add(id.replace("Record", "TeamsRecord"), "AWS::Route53::RecordSet", { HostedZoneId: ref("HostedZone"), Name: sub("*.${Hostname}"), Type, AliasTarget: { DNSName: att("Edge", "DomainName"), HostedZoneId: CLOUDFRONT_ZONE } }, manyOnly);
   }
   add("SayAddress", "AWS::CloudFront::Function", {
-    Name: sub(`${NAME}-address`), AutoPublish: true, FunctionCode: SAY_ADDRESS, FunctionConfig: { Comment: "Tells the demo where a visitor calls from", Runtime: "cloudfront-js-2.0" },
-  }, demoOnly);
+    Name: sub(`${NAME}-address`), AutoPublish: true, FunctionCode: SAY_ADDRESS, FunctionConfig: { Comment: "Says where a visitor calls from and which address they opened", Runtime: "cloudfront-js-2.0" },
+  }, makesDatabases);
+  // The same file for every team, and still kept apart for each address, so that nothing kept for one is ever given to another.
+  add("CacheForEach", "AWS::CloudFront::CachePolicy", { CachePolicyConfig: {
+    Name: sub(`${NAME}-for-each-address`), MinTTL: 0, DefaultTTL: DAY, MaxTTL: 365 * DAY,
+    ParametersInCacheKeyAndForwardedToOrigin: {
+      EnableAcceptEncodingGzip: true, EnableAcceptEncodingBrotli: true, HeadersConfig: { HeaderBehavior: "whitelist", Headers: ["x-harbor-host"] },
+      CookiesConfig: { CookieBehavior: "none" }, QueryStringsConfig: { QueryStringBehavior: "none" },
+    },
+  } }, manyOnly);
+  const says = when("MakesDatabases", [{ EventType: "viewer-request", FunctionARN: att("SayAddress", "FunctionMetadata.FunctionARN") }]);
   const behavior = (cache, rest = {}) => ({ TargetOriginId: "harbor", ViewerProtocolPolicy: "redirect-to-https", Compress: true, CachePolicyId: cache, OriginRequestPolicyId: ALL_VIEWER_EXCEPT_HOST, ...rest });
   add("Edge", "AWS::CloudFront::Distribution", {
     Tags: tags,
     DistributionConfig: {
       Enabled: true, Comment: sub(NAME), HttpVersion: "http2and3", IPV6Enabled: true, PriceClass: "PriceClass_All",
-      Aliases: when("HasHostname", [ref("Hostname")]),
+      Aliases: when("HasHostname", [ref("Hostname"), ifMany(sub("*.${Hostname}"))]),
       ViewerCertificate: when("HasHostname", { AcmCertificateArn: when("MakesCertificate", ref("Certificate"), ref("DomainCertificateArn")), SslSupportMethod: "sni-only", MinimumProtocolVersion: "TLSv1.2_2021" }),
       WebACLId: when("HasFirewall", att("Wall")),
       Origins: [{
@@ -446,19 +545,27 @@ export function template({ version, files, source, helper, updater }) {
         // Harbor answers only requests that carry this, so nobody goes around the edge.
         OriginCustomHeaders: [{ HeaderName: "x-harbor-edge", HeaderValue: { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] } }],
       }],
-      DefaultCacheBehavior: behavior(CACHING_DISABLED, { AllowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "POST", "DELETE"], FunctionAssociations: when("IsDemo", [{ EventType: "viewer-request", FunctionARN: att("SayAddress", "FunctionMetadata.FunctionARN") }]) }),
-      CacheBehaviors: [behavior(CACHING_OPTIMIZED, { PathPattern: "/assets/*", AllowedMethods: ["GET", "HEAD"] })],
+      DefaultCacheBehavior: behavior(CACHING_DISABLED, { AllowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "POST", "DELETE"], FunctionAssociations: says }),
+      CacheBehaviors: [behavior(when("HoldsMany", ref("CacheForEach"), CACHING_OPTIMIZED), { PathPattern: "/assets/*", AllowedMethods: ["GET", "HEAD"], FunctionAssociations: when("HoldsMany", says) })],
     },
   });
 
   // ------------------------------------------------------------------- alarms
-  const errors = (id, name, title, metric, periods) => add(id, "AWS::CloudWatch::Alarm", {
+  const errors = (id, name, title, metric, periods, rest = {}) => add(id, "AWS::CloudWatch::Alarm", {
     AlarmName: sub(`${NAME}-${name}`), AlarmDescription: title, ...metric, Statistic: "Sum", Period: 60, EvaluationPeriods: periods, DatapointsToAlarm: periods,
     ComparisonOperator: "GreaterThanOrEqualToThreshold", TreatMissingData: "notBreaching", AlarmActions: [ref("Alerts")],
-  });
+  }, rest);
   // An update that sets this off within ten minutes is taken back.
   errors("Failing", "failing", "Harbor is failing requests.", { Namespace: "AWS/ApiGateway", MetricName: "5xx", Dimensions: [{ Name: "ApiId", Value: ref("Gateway") }], Threshold: 5 }, 2);
   errors("WorkerFailing", "worker-failing", "Harbor's background work is failing.", { Namespace: "AWS/Lambda", MetricName: "Errors", Dimensions: [{ Name: "FunctionName", Value: ref("Worker") }], Threshold: 1 }, 1);
+
+  // What the program writes down as an alarm: a team whose update failed, a connection to the wrong database, no room for another team.
+  for (const id of ["Api", "Worker", "Keeper", "Directory", "Migrate"]) {
+    add(`${id}Alarms`, "AWS::Logs::MetricFilter", {
+      LogGroupName: ref(`${id}Log`), FilterPattern: '{ $.fields.alarm = "*" }', MetricTransformations: [{ MetricNamespace: sub(NAME), MetricName: "alarms", MetricValue: "1" }],
+    }, manyOnly);
+  }
+  errors("TeamTrouble", "team-trouble", "Something is wrong with a team. The logs of the functions say what, under alarm.", { Namespace: sub(NAME), MetricName: "alarms", Threshold: 1 }, 1, manyOnly);
 
   Object.assign(out, access());
 

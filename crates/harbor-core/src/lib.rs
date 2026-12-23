@@ -8,5 +8,6 @@ pub mod format;
 pub mod membership;
 pub mod money;
 pub mod moving;
+pub mod paying;
 pub mod shares;
 pub mod tax;

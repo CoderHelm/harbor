@@ -203,7 +203,7 @@ function Address() {
   if (!a) return null;
   let says: ReactNode = "Your provider has to let in the computer Harbor runs on.";
   if (a.changing) says = "AWS is changing the address. It takes up to half an hour.";
-  else if (a.address) says = <>Your provider has to let in <strong>{a.address}</strong>. It goes away by itself two weeks after nothing uses it.</>;
+  else if (a.address) says = <>Your provider has to let in <strong>{a.address}</strong>.{a.can && " It goes away by itself two weeks after nothing uses it."}</>;
   else if (a.can) says = "Harbor calls from a different address each time. If your provider only lets in known addresses, Harbor needs one of its own.";
   return (
     <Aside title="The address to let in">

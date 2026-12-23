@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { count, date, many, money, month } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
@@ -55,6 +55,7 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
   const next = waits ? "approve it" : { ready: "start billing", running: "pause it", paused: "go on billing" }[r.state];
   return (
     <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${said(r)}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} />}>
+      {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}</p></Now>}
       {r.kind === "bill" && next && <WhoCan to={next} needs={waits ? ["billing.write", "billing.refund"] : ["billing.write"]} club={r.club_id} />}
       {["running", "paused"].includes(r.state) && <Progress run={r} />}
       {waits && <Now title="Somebody else has to approve this run"><p>Whoever worked it out cannot approve it.</p></Now>}
@@ -163,9 +164,11 @@ function Check({ run: r }: { run: Run }) {
       {c.listed.length > 0 && (
         <Section title="To look at">
           <List label="To look at" rows={c.listed.slice(0, 100)} id={(l) => l.membership_id} name={(l) => l.payer ?? "Unknown"} sub={(l) => l.plan} to={(l) => (l.person_id ? `/members/${l.person_id}/payments` : "/owed")} columns={[
-            { name: "Why", phone: true, cell: (l) => <><Problem>{leftOver[l.reason] ?? l.reason}</Problem>{(l.note || l.days > 0) && <small>{l.note ?? `${many(l.days, "day")} of the month`}</small>}{l.credit_id && can("billing.write") && <TextButton onClick={() => setAsking(l)}>Say what it was for</TextButton>}</> },
+            { name: "Why", phone: true, cell: (l) => <><Problem>{leftOver[l.reason] ?? l.reason}</Problem>{l.note && <small>{l.note}</small>}{l.days > 0 && (!l.note || l.in_the_way.length > 0) && <small>{many(l.days, "day")} of the month</small>}{l.in_the_way.map((p) => p.person_id && <Link key={p.person_id} to={`/members/${p.person_id}/payments`}>{p.name}</Link>)}{l.credit_id && can("billing.write") && <TextButton onClick={() => setAsking(l)}>Say what it was for</TextButton>}</> },
             { name: "Amount", right: true, cell: (l) => (l.amount_minor ? money(l.amount_minor, r.currency) : null) },
           ]} />
+          {c.listed.some((l) => l.reason === "not_billed") && <BillTheRest run={r} />}
+          {c.listed.some((l) => ["not_billed", "other_system"].includes(l.reason) && l.amount_minor > 0) && <p className="quiet">What is not billed is shown by its price, whoever pays it, before any tax that is added.</p>}
           {c.listed.some((l) => l.credit_id) && <WhoCan to="say what a credit was for" needs={["billing.write"]} club={r.club_id} />}
           {c.listed.length > 100 && <p className="quiet">The first 100 of {count(c.listed.length)}.</p>}
         </Section>
@@ -195,6 +198,20 @@ function Check({ run: r }: { run: Run }) {
       {waiving && <SettleFee fee={waiving} club={r.club_id} currency={r.currency} onClose={() => setWaiving(undefined)} />}
       {asking && <WhatFor row={asking} currency={r.currency} onClose={() => setAsking(undefined)} />}
     </>
+  );
+}
+
+/** The same month once more. Only what is on no bill yet is in it. */
+function BillTheRest({ run: r }: { run: Run }) {
+  const go = useNavigate(), can = useCan(r.club_id)("billing.write");
+  const look = useDo((_: void, key) => ask(api.POST("/v1/billing/runs", { headers: key, body: { club_id: r.club_id, month: r.period_start, compare: false, needs_approval: false } })), (run) => go(`/billing/${run.id}`));
+  if (!can) return <WhoCan to="bill what is left" needs={["billing.write"]} club={r.club_id} />;
+  return (
+    <div className="part">
+      <p className="quiet">Whoever is not billed yet can be billed for the same month. Nobody is billed twice, and you see who it is first.</p>
+      <Button busy={look.isPending} onClick={() => { if (!look.isPending) look.mutate(); }}>Work out what is left</Button>
+      <Wrong error={look.error} />
+    </div>
   );
 }
 

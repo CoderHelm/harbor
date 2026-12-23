@@ -233,8 +233,10 @@ pub fn key(source: &str, name: &str, file: &str) -> String {
 }
 
 /// Says that every file of a delivery is there. Only then is it taken.
-pub async fn ready(files: &Files, source: &str, name: &str, ready: &Ready) -> anyhow::Result<()> {
-    files.put(&key(source, name, READY), serde_json::to_vec(ready)?).await
+pub async fn ready(files: &Files, source: &str, name: &str, ready: &Ready) -> anyhow::Result<String> {
+    let key = key(source, name, READY);
+    files.put(&key, serde_json::to_vec(ready)?).await?;
+    Ok(key)
 }
 
 /// Puts a delivery where the next look finds it. What says that it is complete goes last.
@@ -254,7 +256,12 @@ pub async fn put(app: &App, source: &str, files: &Folder, whole: bool, taken_at:
 
 async fn collect(app: &App) -> Result<()> {
     let mut folders: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for key in app.files.list(INCOMING).await? {
+    let there: Vec<String> = match &app.team {
+        None => app.files.list(INCOMING).await?,
+        // A team on a server with others has no such folder, and may not look through one. It has what the reader brought it.
+        Some(_) => sqlx::query_scalar("SELECT unnest(brought) FROM platform.connection").fetch_all(&app.pool).await?,
+    };
+    for key in there {
         if let Some((folder, _)) = key.rsplit_once('/') {
             folders.entry(folder.into()).or_default().push(key);
         }
@@ -306,8 +313,15 @@ async fn collect(app: &App) -> Result<()> {
             }
             Err(e) => return Err(e),
         }
-        for key in keys.iter().chain([&ready]) {
+        keys.push(ready);
+        for key in &keys {
             app.files.remove(key).await?;
+        }
+        if app.team.is_some() {
+            sqlx::query("UPDATE platform.connection SET brought = ARRAY(SELECT k FROM unnest(brought) k WHERE k <> ALL($1)) WHERE brought && $1")
+                .bind(&keys)
+                .execute(&app.pool)
+                .await?;
         }
     }
     Ok(())
