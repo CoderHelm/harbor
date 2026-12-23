@@ -79,3 +79,79 @@ fn a_shared_name_is_found_and_another_name_settles_it() {
     assert_eq!(clashes(&[one.clone(), two, other.clone(), inside.clone()]), ["Item is in a.rs and b.rs"]);
     assert!(clashes(&[one, other, inside]).is_empty());
 }
+
+/// The statements that read or give back every column of a table of `billing`, whatever it is called in them.
+fn reads_whole(source: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    // Between two quotes is one statement, or something that is none.
+    for text in source.split('"') {
+        let words: Vec<&str> = text.split(|c: char| !(c.is_ascii_alphanumeric() || "_.*{}".contains(c))).filter(|w| !w.is_empty()).collect();
+        let table = |w: &&&str| w.starts_with("billing.") && !w.ends_with('*');
+        for (n, word) in words.iter().enumerate() {
+            let before = n.checked_sub(1).map_or("", |b| words[b]);
+            let whole = match word.strip_suffix(".*") {
+                Some(name) => words.iter().enumerate().any(|(t, w)| {
+                    let called = words.get(t + 1).filter(|w| **w != "AS").or(words.get(t + 2));
+                    table(&w) && (*w == name || called == Some(&name))
+                }),
+                None if *word == "*" && before == "RETURNING" => words[..n].iter().rev().find(|w| w.contains('.')).is_some_and(|w| table(&w)),
+                None if *word == "*" && ["SELECT", "DISTINCT"].contains(&before) => {
+                    words[n..].iter().position(|w| *w == "FROM").and_then(|f| words.get(n + f + 1)).is_some_and(|w| table(&w))
+                }
+                None => false,
+            };
+            if whole {
+                found.push(words[n.saturating_sub(1)..(n + 4).min(words.len())].join(" "));
+            }
+        }
+    }
+    found
+}
+
+/// A connection keeps how such a statement reads the table. An update that adds a column breaks it for a server that is
+/// at work, also between asking a provider for money and writing down what it answered.
+#[test]
+fn no_statement_reads_a_table_of_billing_whole() {
+    let mut paths = Vec::new();
+    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut paths);
+    let found: Vec<String> = paths.iter().flat_map(|p| reads_whole(&read_to_string(p).unwrap()).into_iter().map(|s| format!("{}: {s}", p.display()))).collect();
+    assert!(found.is_empty(), "Name the columns:\n{}", found.join("\n"));
+}
+
+#[test]
+fn a_statement_that_reads_a_table_whole_is_found() {
+    for sql in [
+        r#"query("SELECT * FROM billing.payment WHERE id = $1")"#,
+        r#"query("SELECT DISTINCT * FROM billing.payment")"#,
+        r#"query("INSERT INTO billing.payment (id) VALUES ($1) RETURNING *")"#,
+        r#"query("SELECT p.*, c.name FROM platform.club c JOIN billing.payment p ON p.club_id = c.id")"#,
+        r#"query("SELECT p.* FROM billing.payment AS p")"#,
+        r#"query("UPDATE billing.payment SET state = 'paid' RETURNING billing.payment.*")"#,
+    ] {
+        assert_eq!(reads_whole(sql).len(), 1, "{sql}");
+    }
+    for sql in [
+        r#"query("SELECT count(*) FROM billing.payment")"#,
+        r#"query("SELECT x.* FROM (SELECT p.id FROM billing.payment p) x")"#,
+        r#"query("SELECT * FROM (SELECT id FROM billing.payment) y")"#,
+        r#"query("SELECT 2 * amount_minor FROM billing.payment")"#,
+    ] {
+        assert!(reads_whole(sql).is_empty(), "{sql}");
+    }
+}
+
+/// Released servers read these whole, and one can still be at work while an update is applied.
+const READ_WHOLE_BEFORE: &[&str] = &["billing.club_settings", "platform.export"];
+
+#[test]
+fn a_table_that_released_servers_read_whole_keeps_its_columns() {
+    for file in read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations")).unwrap() {
+        let path = file.unwrap().path();
+        let sql = read_to_string(&path).unwrap();
+        let words: Vec<&str> = sql.split_whitespace().collect();
+        for w in words.windows(5).filter(|w| w[0] == "ALTER" && w[1] == "TABLE") {
+            let table = w[2..].iter().find(|w| w.contains('.')).copied().unwrap_or_default();
+            assert!(!READ_WHOLE_BEFORE.contains(&table), "{} changes {table}. Put new columns into a table of their own.", path.display());
+        }
+    }
+}

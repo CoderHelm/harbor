@@ -286,8 +286,28 @@ async fn on(p: &Place, code: &str) -> i64 {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_sale_posts_to_the_ledger_and_comes_back_once(pool: PgPool) {
+async fn a_key_puts_nothing_on_an_account_and_gives_nothing_back(pool: PgPool) {
     let p = place(pool).await;
+    let person = p.signed_in().await;
+    let balls = item(&p, "Balls", 500, 10).await;
+    p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 10_000 })).await;
+    let sale = |pay: Value| json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "lines": [{ "item_id": balls, "quantity": 1, "unit_minor": 500 }], "payments": pay });
+    let owed = json!([{ "method": "on_account", "amount_minor": 540, "payer_id": p.ada }]);
+    assert_eq!(p.post("/v1/desk/sales", sale(owed.clone())).await.status, 403);
+    person.made("/v1/desk/sales", sale(owed)).await;
+    // What was paid in cash it can write down, and only a person takes it back.
+    let cash = json!([{ "method": "cash", "amount_minor": 540 }]);
+    let sold = p.made("/v1/desk/sales", sale(cash.clone())).await;
+    let back = json!({ "point_id": p.desk, "reason": "Wrong size", "lines": [{ "line_id": sold["lines"][0]["id"], "quantity": 1, "to_shelf": true }], "payments": cash });
+    let path = format!("/v1/desk/sales/{}/returns", id(&sold));
+    assert_eq!(p.post(&path, back.clone()).await.status, 403);
+    assert_eq!(person.post(&path, back).await.status, 201);
+    balanced(&p).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_sale_posts_to_the_ledger_and_comes_back_once(pool: PgPool) {
+    let p = place(pool).await.signed_in().await;
     let balls = item(&p, "Balls", 500, 10).await;
     assert_eq!(p.scan("BC-Balls").await["item"]["on_hand"], 10);
     let drawer = id(&p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 10_000 })).await);
@@ -437,7 +457,7 @@ async fn cash_given_back_leaves_the_drawer_and_the_rest_reaches_the_bank_once(po
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_check_goes_to_the_bank_or_back_and_never_both(pool: PgPool) {
-    let p = place(pool).await;
+    let p = place(pool).await.signed_in().await;
     let balls = item(&p, "Balls", 500, 10).await;
     let office = with_person(&p.app, &["billing.read", "billing.write"]).await;
     let send = async |body: Value| keyed(&office, "/v1/billing/deposits", None, body).await;

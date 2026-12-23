@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{Client, app, with_key};
+use super::{Client, app, with_key, with_person};
 
 pub struct Place {
     pub app: App,
@@ -144,6 +144,10 @@ pub async fn agrees(phone: &Client) {
 }
 
 impl Place {
+    /// The same club with a person at the desk, for what a key may not do.
+    pub async fn signed_in(&self) -> Place {
+        Place { app: self.app.clone(), staff: with_person(&self.app, ALLOWED).await, ..*self }
+    }
     pub async fn post(&self, path: &str, body: Value) -> super::Reply {
         let mut c = Client::new(&self.app);
         c.headers.clone_from(&self.staff.headers);

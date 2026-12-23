@@ -51,6 +51,13 @@ pub async fn daily(app: &App) {
     if let Err(e) = crate::moving_payments::nobody::daily(app).await {
         tracing::error!(error = %e, "could not look for clubs that nobody charges");
     }
+    // The version before this one may still have been at work while the database was changed.
+    if let Err(e) = failures::read_earlier(&app.pool).await {
+        tracing::error!(error = %e, "the earlier payments that failed could not be read");
+    }
+    if let Err(e) = payments::left_waiting(app).await {
+        tracing::error!(error = %e, "the payment notices that wait could not be read");
+    }
     for club in clubs {
         for (what, done) in [
             ("asking again about payments", payments::loose_ends(app, club, None).await),

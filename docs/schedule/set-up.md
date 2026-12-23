@@ -43,6 +43,6 @@ Add what a coach needs for a class, such as lifeguard. Harbor then offers cover 
 
 If a class is different at one club, such as fewer places, fill in only what is different there.
 
-## Next
+## Next steps
 
 [Plan the first week](weekly-plan.md).

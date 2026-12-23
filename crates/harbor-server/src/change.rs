@@ -1,10 +1,13 @@
 //! One way to change a record: once per request key, with its audit entry and event.
 
 use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::Json;
+use axum::body::{Body, HttpBody};
 use axum::extract::{FromRequestParts, MatchedPath, Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use chrono::{Duration, Utc};
@@ -17,7 +20,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::developer::door::Member;
-use crate::error::{Error, Result};
+use crate::error::{Error, OldPlan, Result};
 
 /// Routes that move money or change what somebody owes. They refuse to run without an `Idempotency-Key`, because a program that
 /// repeats one after a timeout would otherwise do it twice.
@@ -91,6 +94,39 @@ pub async fn needs_key(State(app): State<App>, path: MatchedPath, request: Reque
     let known =
         if of_member { Member::from_request_parts(&mut parts, &app).await.map(|_| ()) } else { Caller::from_request_parts(&mut parts, &app).await.map(|_| ()) };
     known.err().unwrap_or_else(Error::needs_key).into_response()
+}
+
+tokio::task_local! {
+    /// Whether this request has asked a provider for something.
+    static LEFT: Arc<AtomicBool>;
+}
+
+/// Says that something was asked outside, so that this request is not done a second time.
+pub(crate) fn something_left() {
+    let _ = LEFT.try_with(|left| left.store(true, Ordering::Relaxed));
+}
+
+/// Larger ones are files.
+const BODY_KEPT: usize = 256 * 1024;
+
+/// Does a request again, once, that met a connection from before a change of the database. Only one that reads, or one of
+/// [`NEEDS_KEY`], which are known by their key when what they did was saved. Never after something was asked outside.
+pub async fn once_more(path: MatchedPath, request: Request, next: Next) -> Response {
+    let small = request.body().size_hint().upper().is_some_and(|size| size <= BODY_KEPT as u64);
+    if !small || (request.method() != Method::GET && !NEEDS_KEY.contains(&(request.method().as_str(), path.as_str()))) {
+        return next.run(request).await;
+    }
+    let (parts, body) = request.into_parts();
+    let Ok(body) = axum::body::to_bytes(body, BODY_KEPT).await else {
+        return Error::invalid("body", "This request did not arrive whole. Send it again.").into_response();
+    };
+    let again = Request::from_parts(parts.clone(), Body::from(body.clone()));
+    let left = Arc::new(AtomicBool::new(false));
+    let answer = LEFT.scope(left.clone(), next.clone().run(Request::from_parts(parts, Body::from(body)))).await;
+    if answer.extensions().get::<OldPlan>().is_none() || left.load(Ordering::Relaxed) {
+        return answer;
+    }
+    LEFT.scope(left, next.run(again)).await
 }
 
 thread_local! {

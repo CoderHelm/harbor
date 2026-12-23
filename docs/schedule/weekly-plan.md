@@ -1,14 +1,14 @@
 ---
-menu: Plan classes for every week
+menu: Weekly schedule
 description: Add a class that comes back every week, look over what is new, and publish it.
 order: 50
 who: Any role that can change the schedule
 also: weekly repeat recurring pattern publish timetable plan public
 ---
 
-# Plan classes for every week
+# Weekly schedule
 
-You say once when a class takes place. Harbor puts it on the schedule each week, and you decide when people can see it.
+You set the time of a class once. Harbor puts it on the schedule each week, and you decide when people can see it.
 
 ## Add a weekly class
 
@@ -22,7 +22,7 @@ You say once when a class takes place. Harbor puts it on the schedule each week,
 
 The time is the one on the club's own clock. It stays the same when the clocks change.
 
-## Publish it
+## Publish new classes
 
 New dates are **planned**. Only staff see them. To open them:
 
@@ -35,7 +35,7 @@ New dates are **planned**. Only staff see them. To open them:
 
 If you want each date to be open at once, tick **People can see and book each one at once** when you add the class.
 
-## Change or end it
+## Change or end a weekly class
 
 - **Change the time, the room or the coach:** open one of its classes in the timetable, press **Change** and choose **This one and all that follow**.
 - **End it:** open **Weekly plan**, press **End it**, and give a last day and a reason. People who are booked can read the reason.

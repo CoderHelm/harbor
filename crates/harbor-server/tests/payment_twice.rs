@@ -10,12 +10,12 @@ use std::time::Duration;
 
 use adyen_help::{ACCOUNT, files, item, moved};
 use axum::http::StatusCode;
-use billing_help::{World, paid, world};
+use billing_help::{World, away_after_the_answer, back_again, paid, world};
 use common::app;
 use harbor::billing::provider::{About, Answer, Ask, Charge, Outcome, RefundOutcome, What, answer};
 use harbor::billing::{debts, payments, runs};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 const PRICE: i64 = 12_900;
@@ -581,5 +581,117 @@ async fn two_screens_that_both_mean_it_take_it_once(pool: PgPool) {
     assert_eq!(late.status, StatusCode::CONFLICT);
     assert!(why.contains("100.00 USD now") && why.contains("150.00 USD when"), "{why}");
     assert_eq!((w.owes(0).await, w.provider_took().await, tries(&w).await), (10_000, 10_000, 2));
+    w.sound().await;
+}
+
+/// From here on this table cannot be written, as when the database stops in that moment.
+async fn cannot_write(pool: &PgPool, table: &str) {
+    let sql = format!(
+        "CREATE OR REPLACE FUNCTION public.cannot() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'not now'; END $$;
+         CREATE TRIGGER cannot BEFORE UPDATE ON {table} FOR EACH ROW EXECUTE FUNCTION public.cannot()"
+    );
+    sqlx::raw_sql(AssertSqlSafe(sql)).execute(pool).await.unwrap();
+}
+
+async fn can_write(pool: &PgPool, table: &str) {
+    sqlx::raw_sql(AssertSqlSafe(format!("DROP TRIGGER cannot ON {table}"))).execute(pool).await.unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_answer_that_could_not_be_written_down_is_never_called_nothing(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    invoice(&w, 5_000).await;
+    let pay = json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "stored" });
+    cannot_write(&w.pool, "billing.payment").await;
+    let said = w.ask("POST", "/v1/payments", pay.clone()).await;
+    assert_eq!((said.status, said.body["state"].as_str()), (StatusCode::CREATED, Some("sent")), "{}", said.body);
+    assert_eq!(w.provider_took().await, 5_000);
+    // Pressed again, and then a night in which it still cannot be written.
+    assert_eq!(w.ask("POST", "/v1/payments", pay.clone()).await.status, StatusCode::CONFLICT);
+    assert!(payments::loose_ends(&w.app, w.club, None).await.is_err());
+    assert_eq!((tries(&w).await, w.provider_took().await, w.owes(0).await), (1, 5_000, 5_000));
+    can_write(&w.pool, "billing.payment").await;
+    for _ in 0..2 {
+        payments::loose_ends(&w.app, w.club, None).await.unwrap();
+    }
+    assert_eq!((tries(&w).await, w.provider_took().await, w.owes(0).await, w.credit(0).await), (1, 5_000, 0, 0));
+
+    let payment = id(&said.body);
+    let back = json!({ "amount_minor": 2_000, "reason": "Moved away" });
+    let path = format!("/v1/payments/{payment}/refunds");
+    cannot_write(&w.pool, "billing.refund").await;
+    let said = w.ask("POST", &path, back).await;
+    assert_eq!((said.status, said.body["refunds"][0]["state"].as_str()), (StatusCode::CREATED, Some("sent")), "{}", said.body);
+    assert_eq!(refund(&w, payment, Some(3_001)).await, StatusCode::UNPROCESSABLE_ENTITY, "what is on its way back is not left to give");
+    can_write(&w.pool, "billing.refund").await;
+    for _ in 0..2 {
+        payments::loose_ends(&w.app, w.club, None).await.unwrap();
+    }
+    let refunds: Vec<(String, i64)> = sqlx::query_as("SELECT state, amount_minor FROM billing.refund").fetch_all(&w.pool).await.unwrap();
+    assert_eq!(refunds, [("done".to_string(), 2_000)]);
+    w.sound().await;
+}
+
+/// The settings of a club get another shape, as an update can give them, while connections are open that have read them.
+async fn new_shape(pool: &PgPool, column: &str) {
+    let sql = format!("ALTER TABLE billing.club_settings ALTER COLUMN {column} TYPE varchar(500)");
+    sqlx::query(AssertSqlSafe(sql)).execute(pool).await.unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_change_of_the_database_under_a_server_at_work_costs_nobody_a_charge(pool: PgPool) {
+    let own = harbor::db::options(3).connect_with(pool.connect_options().as_ref().clone()).await.unwrap();
+    let w = world(app(own.clone()), &["good"]).await;
+    invoice(&w, 9_000).await;
+    charge(&w, 1_000).await;
+    // Before anything is asked, the request is done again.
+    new_shape(&pool, "invoice_note").await;
+    charge(&w, 3_000).await;
+    assert_eq!((w.provider_took().await, w.owes(0).await), (4_000, 5_000));
+    // Between asking and writing the answer down.
+    let mut tx = own.begin().await.unwrap();
+    let payer = harbor::billing::invoices::hold(&mut tx, w.accounts[0]).await.unwrap();
+    let actor = common::actor();
+    let want = payments::Want { amount: 5_000, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor };
+    let payments::Began::Asked(_, ask) = payments::begin_charge(&mut tx, &payer, want).await.unwrap() else { panic!("nothing is in the way") };
+    tx.commit().await.unwrap();
+    new_shape(&pool, "address").await;
+    payments::send(&w.app, *ask).await.unwrap();
+    assert_eq!((w.provider_took().await, w.owes(0).await, tries(&w).await), (9_000, 0, 3));
+    w.sound().await;
+}
+
+/// Two members with a debt, whose cards work again.
+async fn in_debt(pool: PgPool) -> (World, Vec<String>) {
+    let w = world(app(pool), &["declined", "declined"]).await;
+    w.billed().await;
+    sqlx::query("UPDATE billing.payment_method SET token_ref = 'tok_good_' || id").execute(&w.pool).await.unwrap();
+    let debts: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM billing.debt_case WHERE state = 'open' ORDER BY array_position($1::uuid[], account_id)")
+        .bind(&w.accounts)
+        .fetch_all(&w.pool)
+        .await
+        .unwrap();
+    let buttons = debts.iter().map(|d| format!("/v1/billing/debts/{d}/charge")).collect();
+    (w, buttons)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_button_of_a_debt_never_calls_a_charge_nothing(pool: PgPool) {
+    let (w, buttons) = in_debt(pool).await;
+    // The answer cannot be written down.
+    cannot_write(&w.pool, "billing.payment").await;
+    let said = w.ask("POST", &buttons[0], json!({})).await;
+    assert!(said.status == StatusCode::OK && said.body["debt"].is_object(), "{} {}", said.status, said.body);
+    assert_eq!(w.ask("POST", &buttons[0], json!({})).await.status, StatusCode::CONFLICT);
+    can_write(&w.pool, "billing.payment").await;
+    payments::loose_ends(&w.app, w.club, None).await.unwrap();
+    assert_eq!((w.owes(0).await, w.credit(0).await, w.provider_took().await), (0, 0, PRICE));
+    // It is written down, and only the last look at the debt fails.
+    away_after_the_answer(&w.pool, "debt_case").await;
+    let said = w.ask("POST", &buttons[1], json!({})).await;
+    back_again(&w.pool, "debt_case").await;
+    assert!(said.status == StatusCode::OK && said.body["debt"].is_object(), "{} {}", said.status, said.body);
+    assert!(!w.ask("POST", &buttons[1], json!({})).await.status.is_success());
+    assert_eq!((w.owes(1).await, w.credit(1).await, w.provider_took().await), (0, 0, 2 * PRICE));
     w.sound().await;
 }

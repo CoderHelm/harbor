@@ -5,7 +5,7 @@
 mod common;
 
 use common::desk::{Place, agrees, id, member, person, place};
-use common::{Browser, Client, Reply, with_key};
+use common::{Browser, Client, Reply, with_key, with_person};
 use harbor::app::Job;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -344,12 +344,12 @@ fn owed(p: &Place) -> Value {
 async fn till(p: &Place) -> (Uuid, Client) {
     let racket = thing(p, 1_000).await;
     p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 50_000 })).await;
-    (racket, with_key(&p.app, &["desk.use"]).await)
+    (racket, with_person(&p.app, &["desk.use"]).await)
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn money_goes_back_the_way_it_came(pool: PgPool) {
-    let p = place(pool).await;
+    let p = place(pool).await.signed_in().await;
     let (racket, clerk) = till(&p).await;
     let check = json!([{ "method": "check", "amount_minor": 1_000, "reference": "1042" }]);
     for pay in [owed(&p), check] {
@@ -357,14 +357,14 @@ async fn money_goes_back_the_way_it_came(pool: PgPool) {
         assert_eq!(back(&p, &clerk, &sale, cash()).await, 403, "nobody paid cash for this");
         assert_eq!(back(&p, &clerk, &sale, pay).await, 201);
     }
-    let chief = with_key(&p.app, &["desk.use", "billing.refund"]).await;
+    let chief = with_person(&p.app, &["desk.use", "billing.refund"]).await;
     let sale = sold(&p, racket, 1, owed(&p)).await;
     assert_eq!(back(&p, &chief, &sale, cash()).await, 201);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn no_more_goes_back_one_way_than_came_in_by_it(pool: PgPool) {
-    let p = place(pool).await;
+    let p = place(pool).await.signed_in().await;
     let (racket, clerk) = till(&p).await;
     // Paid half and half, and given back in two returns.
     let halves = json!([{ "method": "cash", "amount_minor": 1_000 }, { "method": "on_account", "amount_minor": 1_000, "payer_id": p.ada }]);
@@ -381,7 +381,7 @@ async fn no_more_goes_back_one_way_than_came_in_by_it(pool: PgPool) {
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_way_the_club_no_longer_takes_still_gives_back(pool: PgPool) {
-    let p = place(pool).await;
+    let p = place(pool).await.signed_in().await;
     let (racket, clerk) = till(&p).await;
     let sale = sold(&p, racket, 1, owed(&p)).await;
     let ways = p.staff.send("PUT", "/v1/desk/pay-methods", Some(json!({ "club_id": p.club, "methods": ["cash"] }))).await;
@@ -453,7 +453,7 @@ async fn made_one(p: &Place, other: Uuid) {
 async fn comes_and_buys(p: &Place, who: Uuid) {
     let racket = thing(p, 1_000).await;
     let sale = json!({ "club_id": p.club, "person_id": who, "lines": [{ "item_id": racket, "quantity": 1, "unit_minor": 1_000 }], "payments": [{ "method": "on_account", "amount_minor": 1_000, "payer_id": who }] });
-    p.made("/v1/desk/sales", sale).await;
+    p.signed_in().await.made("/v1/desk/sales", sale).await;
     p.made("/v1/desk/entries", json!({ "club_id": p.club, "point_id": p.desk, "person_id": who, "let_in": true, "note": "Known here" })).await;
 }
 

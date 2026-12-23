@@ -394,11 +394,14 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
     Ok(out)
 }
 
-/// Sell what is in the cart.
+/// Sell what is in the cart. Only a person can put it on an account.
 #[utoipa::path(post, path = "/v1/desk/sales", operation_id = "sell", tag = "Desk sales", request_body = NewSale,
     responses((status = 201, body = Sale), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewSale>) -> Result<Answer> {
     caller.need_at("desk.use", body.club_id)?;
+    if body.payments.iter().any(|p| p.method == "on_account") {
+        caller.person()?;
+    }
     if body.lines.is_empty() || body.lines.len() > 200 {
         return Err(Error::invalid("lines", "Add something to the cart."));
     }
@@ -503,10 +506,11 @@ fn share(of: i64, back: i64, quantity: i64, already: i64) -> i64 {
     of * (already + back) / quantity - of * already / quantity
 }
 
-/// Take items back and give the money back. Never more than was sold.
+/// Take items back and give the money back. Never more than was sold. Only a person can.
 #[utoipa::path(post, path = "/v1/desk/sales/{id}/returns", operation_id = "returnSale", tag = "Desk sales", params(("id" = Uuid, Path)), request_body = NewReturn,
     responses((status = 201, body = Sale), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewReturn>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["desk.use"])?;
     let why = body.reason.trim().to_string();
     if why.is_empty() {

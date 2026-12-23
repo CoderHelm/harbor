@@ -3,11 +3,11 @@ description: Let your own software hear about each change to members, membership
 also: webhooks eventbridge notify sync integration subscribe push
 ---
 
-# Hear about changes
+# Events
 
-At the end your own software is told when somebody is added, books a class or freezes, a moment after it happens. On AWS, Harbor puts each change on an EventBridge bus in your account.
+Events tell your own software when a person is added, books a class or freezes a membership, a moment after it happens. On AWS, Harbor puts each change on an EventBridge bus in your account.
 
-## Listen on AWS
+## Receive events on AWS
 
 1. Open the stack's **Outputs** and find **EventBus**. The bus has the same name as the install.
 2. Make a rule on that bus. This pattern matches new people and people who changed:
@@ -26,7 +26,7 @@ On your own machine there is no bus. There, events are written as files under `e
 
 Open **Settings**, **Webhooks** and press **Add an address**. Harbor calls it with the events you choose, on AWS and on your own machine. [Get events at your own address](developers/webhooks.md) says how to check the signature.
 
-## What you get
+## Event format
 
 ```json
 {
@@ -49,7 +49,7 @@ An event has ids and says which fields changed. It has no name, email, address o
 - **The order is not promised.** Keep the highest `sequence` you have seen for each subject, and drop what is older.
 - **An import is one event**, `import.finished`, and not one for each row.
 
-## The events there are
+## Event types
 
 | About | Types |
 | --- | --- |

@@ -1,6 +1,6 @@
 # 2. Architecture
 
-## In one paragraph
+## Overview
 
 Harbor is one Rust program and one PostgreSQL database. In production it runs in your own AWS account with no servers to look after: one CloudFormation template makes everything, functions grow and shrink with use, and the database grows with use and is always awake. The same program runs on a laptop as a single process, which is how it is developed and tested.
 
@@ -71,7 +71,7 @@ The modules are people, catalog, memberships, billing, bookings, access, documen
 
 Anything that differs between clubs sits behind a Rust trait with a fake version to develop against and a shared test suite: payments, messages, file storage, event delivery, door hardware, tax and accounting export. The core never names a vendor. An adapter is switched on in settings.
 
-## Running it
+## Where Harbor runs
 
 | Where | How |
 | --- | --- |
