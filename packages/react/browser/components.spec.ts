@@ -29,6 +29,16 @@ for (const [show, until] of [["schedule", "ready"], ["card-family", "code"], ["c
   });
 }
 
+for (const language of ["es", "fr"]) {
+  test(`the schedule, the plans and the account in ${language}`, async ({ page }) => {
+    for (const show of ["schedule", "plans", "account", "card-family"]) {
+      await open(page, show, `&in=${language}`);
+      await expect(page.locator('[data-state="ready"], [data-state="code"]').first()).toBeVisible();
+      await look(page, `${show}-${language}`);
+    }
+  });
+}
+
 test("hours of 24 when the site asks for them", async ({ page }) => {
   await open(page, "schedule", "&hours=24");
   await expect(page.getByText("18:30")).toBeVisible();

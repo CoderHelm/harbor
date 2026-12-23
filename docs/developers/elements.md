@@ -119,11 +119,23 @@ Every part has a class: `hb-title`, `hb-day`, `hb-day-on`, `hb-row`, `hb-cell`, 
 
 ## Words
 
+The elements speak English. Spanish and French come with the packages:
+
 ```tsx
-<HarborProvider harbor={harbor} locale="de-DE" words={{ book: "Buchen", placesLeft: (left, of) => `${left} von ${of} frei` }}>
+import type { Harbor } from "@harborforclubs/client";
+import { spanish } from "@harborforclubs/hooks/words/es";
+import { HarborProvider, Schedule } from "@harborforclubs/react";
+
+export const Classes = ({ harbor }: { harbor: Harbor }) => (
+  <HarborProvider harbor={harbor} locale="es" words={spanish}>
+    <Schedule />
+  </HarborProvider>
+);
 ```
 
-`english`, exported from the package, has them all. What Harbor itself answers comes in English. Say it in your own words by its type: `words={{ problems: { class_full: "Der Kurs ist voll." } }}`.
+French is `french` from `@harborforclubs/hooks/words/fr`. To say one thing differently, write `words={{ ...spanish, book: "Apuntarme" }}`. For another language copy `english`, which the package exports, and give it as `words`. What you leave out stays in English.
+
+What Harbor itself answers comes in English. Say it in your own words by its type: `words={{ problems: { class_full: "Der Kurs ist voll." } }}`.
 
 ## Your own parts
 

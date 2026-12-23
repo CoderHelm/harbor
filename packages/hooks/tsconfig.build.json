@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "noEmit": false, "declaration": true, "emitDeclarationOnly": true, "outDir": "dist", "rootDir": "src", "types": [] },
-  "files": ["src/index.ts"],
+  "files": ["src/index.ts", "src/words/es.ts", "src/words/fr.ts"],
   "include": []
 }

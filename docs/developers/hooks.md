@@ -46,7 +46,7 @@ Those about a member wait until somebody has signed in and agreed to it.
 | `usePaymentPage()`, `useSignLink()` | A page to send the member to |
 | `useSignIn()` | `{ ready, signedIn, signIn, signOut, may, error }`. Wait for `ready` before you show either |
 
-A change that the club decides later gives `null` and `checking`. Then `done` or `error` follows by itself. `useRequests()` lists what is still being checked.
+A change that [the club decides later](decided-later.md) gives `null` and `checking`. Then `done` or `error` follows by itself. `useRequests()` lists what is still being checked.
 
 | Whole behaviors, without a look | |
 |---|---|

@@ -49,6 +49,7 @@ for (const name of readdirSync("../docs/developers").filter((f) => f.endsWith(".
 writeFileSync(".docs/css.d.ts", 'declare module "*.css";\n');
 const paths = Object.fromEntries(["client", "hooks", "react", "react-native"].map((n) => [`@harborforclubs/${n}`, [`../${n}/src/index.ts`]]));
 paths["@harborforclubs/client/webhooks"] = ["../client/src/webhooks.ts"];
+paths["@harborforclubs/hooks/words/*"] = ["../hooks/src/words/*.ts"];
 writeFileSync(".docs/tsconfig.json", JSON.stringify({ compilerOptions: { jsx: "react-jsx", module: "esnext", target: "es2022", moduleResolution: "bundler", lib: ["es2022", "dom", "dom.iterable"], strict: true, noEmit: true, skipLibCheck: true, allowImportingTsExtensions: true, types: ["node"], paths }, include: ["*.ts", "*.tsx"] }));
 try {
   execFileSync(process.execPath, [createRequire(import.meta.url).resolve("typescript/bin/tsc"), "-p", ".docs"], { encoding: "utf8" });

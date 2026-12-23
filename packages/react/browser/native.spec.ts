@@ -30,6 +30,14 @@ for (const show of ["schedule", "card-family", "card-long", "account"]) {
   });
 }
 
+test("native account in Spanish and French", async ({ page }) => {
+  for (const language of ["es", "fr"]) {
+    await open(page, "account", `&in=${language}`);
+    await expect(page.getByTestId("harbor-ready")).toBeVisible();
+    await look(page, `native-account-${language}`, phone);
+  }
+});
+
 test("native booking while the club checks", async ({ page }) => {
   await open(page, "schedule-checking");
   await page.getByRole("button", { name: "Book Ride 45, 6:00 AM" }).click();

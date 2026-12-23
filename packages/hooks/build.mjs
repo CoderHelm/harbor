@@ -7,7 +7,7 @@ process.chdir(new URL(".", import.meta.url).pathname);
 rmSync("dist", { recursive: true, force: true });
 await build({
   configFile: false, logLevel: "warn", publicDir: false,
-  build: { minify: false, target: "es2022", outDir: "dist", lib: { entry: "src/index.ts", formats: ["es"], fileName: () => "index.js" }, rollupOptions: { external: [/^react/, /^@harborforclubs\//, "uqr"] } },
+  build: { minify: false, target: "es2022", outDir: "dist", lib: { entry: { index: "src/index.ts", "words/es": "src/words/es.ts", "words/fr": "src/words/fr.ts" }, formats: ["es"], fileName: (_, name) => `${name}.js` }, rollupOptions: { external: [/^react/, /^@harborforclubs\//, "uqr"] } },
 });
 // Next and others keep server and browser code apart by this line.
 writeFileSync("dist/index.js", `"use client";\n${readFileSync("dist/index.js", "utf8")}`);

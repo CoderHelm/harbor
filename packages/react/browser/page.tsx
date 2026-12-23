@@ -7,6 +7,8 @@ import {
   Account, BookButton, Bookings, ClassDetails, Documents, HarborProvider, Household, MemberCard, Memberships, PayBill, PaymentMethods, Plans, Profile, Receipts, Schedule, SignIn, useSchedule,
 } from "@components";
 import { booked, fake, klass } from "../../hooks/test/harbor.ts";
+import { french } from "../../hooks/src/words/fr.ts";
+import { spanish } from "../../hooks/src/words/es.ts";
 import { arabic } from "./arabic.ts";
 
 type World = ReturnType<typeof fake>;
@@ -97,5 +99,7 @@ if (!scene) {
     document.documentElement.lang = "ar";
     if (!asked.get("show")?.includes("long")) w.state.names = ["نور الهدى محمود", "سليم محمود"];
   }
-  createRoot(document.getElementById("at")!).render(<HarborProvider harbor={w.harbor} theme="auto" {...(rtl ? { locale: "ar-EG", words: arabic } : asked.has("hours") ? { hour12: asked.get("hours") === "12" } : {})}>{scene.show()}</HarborProvider>);
+  const spoken = { es: spanish, fr: french }[asked.get("in") ?? ""];
+  if (spoken) document.documentElement.lang = asked.get("in")!;
+  createRoot(document.getElementById("at")!).render(<HarborProvider harbor={w.harbor} theme="auto" {...(rtl ? { locale: "ar-EG", words: arabic } : spoken ? { locale: asked.get("in")!, words: spoken } : asked.has("hours") ? { hour12: asked.get("hours") === "12" } : {})}>{scene.show()}</HarborProvider>);
 }
