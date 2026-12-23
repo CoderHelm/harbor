@@ -16,6 +16,8 @@ pub mod join;
 pub mod reading;
 pub mod settle;
 mod store;
+/// Reads the way it was before, to compare the two.
+pub static OLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub mod terms;
 mod words;
 

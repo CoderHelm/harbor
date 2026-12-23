@@ -21,3 +21,7 @@ unwrap_used = "warn"
 [profile.release]
 lto = "thin"
 strip = "symbols"
+
+[profile.dev]
+opt-level = 1
+debug = false
