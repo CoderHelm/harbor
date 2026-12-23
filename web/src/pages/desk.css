@@ -25,7 +25,7 @@
 .detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 40px; align-items: end; gap: 12px; }
 .mail-look { position: sticky; top: 24px; align-self: start; min-width: 0; } .mail-look .views button { flex: none; padding-bottom: 6px; border-bottom: 2px solid transparent; color: var(--mute); } .mail-look .views [aria-pressed="true"] { border-color: var(--ink); color: var(--ink); font-weight: 600; } .mail-look .views .last { margin-left: auto; }
 .mailbox { overflow: hidden; border: 1px solid var(--edge); border-radius: 8px; background: #fff; color-scheme: light; } .mailbox.dark { background: #0f0f10; color-scheme: dark; } .mailbox.phone { max-width: 390px; margin: 0 auto; } .mailbox > p { padding: 14px 20px; border-bottom: 1px solid var(--line); color: var(--mute); overflow-wrap: anywhere; } .mailbox > p strong { display: block; color: var(--ink); }
-.mail { display: block; max-height: 720px; overflow: auto; } .sms { max-width: 320px; padding: 14px 18px; border-radius: 18px; background: var(--soft); color: var(--ink); white-space: pre-line; overflow-wrap: anywhere; }
+.mail-frame { display: block; max-height: 720px; overflow: auto; } .sms { max-width: 320px; padding: 14px 18px; border-radius: 18px; background: var(--soft); color: var(--ink); white-space: pre-line; overflow-wrap: anywhere; }
 
 /* The front desk: full screen, read from two steps away */
 .desk { min-height: 100dvh; display: flex; flex-direction: column; } .desk > .loading { padding: 44px 32px; }
