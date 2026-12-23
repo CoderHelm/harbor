@@ -6,6 +6,7 @@ import { ago, date, dayOf, money } from "../../format";
 import { useEverywhere } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, SidePanel, TextButton, Tick, toast, Views } from "../../ui";
 import { sayTime } from "../schedule/plan";
+import { ChooseClub } from "../choose-club";
 import { useChange, useOneClub, usePoints } from "./common";
 
 type Club = Schemas["Club"];
@@ -20,7 +21,7 @@ export function Access() {
   return (
     <Page title="Access" about="Who may come in, and the desks, doors and machines that let them.">
       <Views label="Access" items={[{ to: "/access", name: "Rules", end: true }, { to: "/access/doors", name: "Desks and doors" }, { to: "/access/machines", name: "Machines" }]} />
-      {view === "machines" ? <Machines club={club} /> : !club ? <Empty title="Choose a club at the top">Each club has its own rules and doors.</Empty> : view === "doors" ? <Doors club={club} /> : view ? <Empty title="There is nothing at this address" /> : <><Rules key={club.id} club={club} /><Plans /></>}
+      {view === "machines" ? <Machines club={club} /> : !club ? <ChooseClub>Each club has its own rules and doors.</ChooseClub> : view === "doors" ? <Doors club={club} /> : view ? <Empty title="There is nothing at this address" /> : <><Rules key={club.id} club={club} /><Plans /></>}
     </Page>
   );
 }

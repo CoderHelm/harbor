@@ -6,6 +6,7 @@ import { useClub } from "../../club";
 import { age, count, date, dayOf, many } from "../../format";
 import { useEverywhere, useMay } from "../../session";
 import { Button, Choose, Dialog, Empty, Failed, Field, List, Loading, Page, Problem, Section, Tick, toast, Views } from "../../ui";
+import { ChooseClub } from "../choose-club";
 import { Before } from "./before";
 import { eventWords, Sure, useChange, useEvents, useOneClub } from "./common";
 import { SecondPerson } from "./paper-texts";
@@ -41,7 +42,7 @@ function Unsigned() {
   const [sent, setSent] = useState<Record<string, string>>({});
   const writes = useMay("documents.write");
   const send = useChange((id: string, key) => ask(api.POST("/v1/people/{id}/sign-links", { params: { path: { id } }, headers: key, body: { at_desk: false, send: true, address: window.location.origin, club_id: club || undefined } })), { fresh: ["messages"], done: (link, id) => setSent((s) => ({ ...s, [id]: link.signer })) });
-  if (!club) return <Empty title="Choose a club at the top">What is still to sign is shown for one club at a time.</Empty>;
+  if (!club) return <ChooseClub>What is still to sign is shown for one club at a time.</ChooseClub>;
   if (people.error) return <Failed error={people.error} again={() => people.refetch()} />;
   if (!people.data) return <Loading />;
   if (!people.data.people.length) return <Empty title="Everything is signed">A person shows up here when something has to be signed or has run out.</Empty>;

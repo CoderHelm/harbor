@@ -5,6 +5,7 @@ import api, { ask, type Schemas } from "../../api";
 import { count, many, money } from "../../format";
 import { useMay } from "../../session";
 import { Area, Button, Dialog, Empty, Facts, Failed, LinkButton, List, Loading, Page, Problem, Search, Section, SidePanel, Sum, TextButton, Tick, toast, Views } from "../../ui";
+import { ChooseClub } from "../choose-club";
 import { useChange, useOneClub, usePoints, when } from "./common";
 import { DrawerDialog, useDrawers } from "./drawer";
 import { useMethods, useWay, WayFields } from "./pay";
@@ -23,7 +24,7 @@ export function Sales() {
   return (
     <Page title="Desk sales" actions={<LinkButton kind="main" to="/desk">Open front desk</LinkButton>}>
       <Views label="Views" items={[{ to: "/sales", name: "Sales", on: !show }, { to: "/sales?show=drawers", name: "Cash drawers", on: show === "drawers" }, { to: "/sales?show=ways", name: "Ways to pay", on: show === "ways" }]} />
-      {!club ? <Empty title="Choose a club at the top">Sales and drawers belong to one club.</Empty> : show === "drawers" ? <Drawers club={club} /> : show === "ways" ? <Ways club={club} /> : (
+      {!club ? <ChooseClub>Sales and drawers belong to one club.</ChooseClub> : show === "drawers" ? <Drawers club={club} /> : show === "ways" ? <Ways club={club} /> : (
         <>
           <Search label="Find a receipt" hint="Receipt number" value={text} onChange={setText} />
           {sales.error ? <Failed error={sales.error} again={() => sales.refetch()} /> : !sales.data ? <Loading /> : !sales.data.length ? <Empty title={number ? "No such receipt" : "Nothing sold yet"} /> : (

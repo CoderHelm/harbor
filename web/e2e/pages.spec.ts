@@ -8,7 +8,7 @@ type Row = { id: string };
 type Get = (path: string) => Promise<unknown>;
 const record = (kind: string, page: string, view = "") => async (get: Get) => `${page}/${kind}/${((await get(`/v1/content?kind=${kind}&limit=1`)) as { items: Row[] }).items[0]!.id}${view}`;
 const places: Record<string, string | ((get: Get) => Promise<string>)> = {
-  today: "/", members: "/members", "move data": "/move", activity: "/activity", "activity with long addresses": "/activity", updates: "/updates", developers: "/developers", "a new website": "/developers/new", "a wrong address": "/nowhere",
+  today: "/", members: "/members", "move data": "/move", activity: "/activity", "activity with long addresses": "/activity", updates: "/updates", developers: "/developers", "a page of one club": "/stock", "a new website": "/developers/new", "a wrong address": "/nowhere",
   "a member who owes": async (get) => `/members/${((await get("/v1/people?standing=owes&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "a frozen member": async (get) => `/members/${((await get("/v1/people?standing=frozen&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "the history of a member": async (get) => `/members/${((await get("/v1/people?limit=1")) as { people: Row[] }).people[0]!.id}/history`,
@@ -107,3 +107,16 @@ for (const colorScheme of ["light", "dark"] as const) {
     });
   }
 }
+
+test("a page of one club offers the clubs, and the bar names the one that is chosen", async ({ page }) => {
+  for (const path of ["/stock", "/access/doors"]) {
+    await page.goto(path);
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Choose a club" })).toBeVisible();
+    await page.getByRole("table", { name: "Clubs" }).getByRole("button", { name: "Tidewater Lakeside" }).press("Enter");
+    await expect(page.getByRole("heading", { name: "Choose a club" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Club: Tidewater Lakeside" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  }
+});

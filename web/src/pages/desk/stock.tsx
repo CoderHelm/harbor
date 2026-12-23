@@ -5,6 +5,7 @@ import api, { ask, type Schemas } from "../../api";
 import { money } from "../../format";
 import { useEverywhere } from "../../session";
 import { Button, Choose, Dialog, Effect, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Search, Section, SidePanel, TextButton, Tick, toast, Views } from "../../ui";
+import { ChooseClub } from "../choose-club";
 import { Sure, useChange, useOneClub, when } from "./common";
 
 type Item = Schemas["Shelf"];
@@ -25,7 +26,7 @@ export function Stock() {
   return (
     <Page title="Stock" about={club && `What ${club.name} sells at the desk.`} actions={club && <Button kind="main" onClick={() => setAdding(true)}>Add an item</Button>}>
       <Views label="Views" items={[{ to: "/stock", name: "Everything", on: !low }, { to: "/stock?show=low", name: "Running low", on: low }]} />
-      {!club ? <Empty title="Choose a club at the top">Prices and counts belong to one club.</Empty> : (
+      {!club ? <ChooseClub>Prices and counts belong to one club.</ChooseClub> : (
         <>
           <Search label="Search items" hint="Name or barcode" value={text} onChange={setText} />
           {stock.error ? <Failed error={stock.error} again={() => stock.refetch()} /> : !stock.data ? <Loading /> : !stock.data.length ? (

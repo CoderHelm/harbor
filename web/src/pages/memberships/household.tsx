@@ -76,7 +76,7 @@ function Living({ home, place: p, own }: { home: Home; place: HomePerson; own: b
     <tr aria-busy={busy}>
       <th scope="row">{own ? p.name : <Link className="link" to={`/members/${p.person_id}`}>{p.name}</Link>}{p.birth_date && age(p.birth_date) < 18 && <small>{age(p.birth_date)} years old</small>}</th>
       <td>{roles[p.role] ?? p.role}</td>
-      <td>{p.plan ? <>{p.plan}{p.membership_state !== "active" && <small>{stateWord(p.membership_state ?? "")}</small>}</> : <span className="quiet">None</span>}</td>
+      <td>{p.plan ? <>{p.plan}{p.membership_state !== "active" && <small>{stateWord(p.membership_state ?? "")}</small>}</> : <span className="quiet">No membership</span>}</td>
       <td className="right">{writes && <Menu words="Change" label={`Change ${p.name}`} look="link" items={[...Object.entries(roles).map(([code, word]) => ({ name: word, on: code === p.role, do: () => { if (code !== p.role) void change(code); } })), { name: "Take out of the household", line: true, do: out }]} />}</td>
     </tr>
   );

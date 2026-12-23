@@ -32,8 +32,10 @@ export function Member() {
   const p = q.data;
   const name = `${p.first_name} ${p.last_name}`;
   const live = p.memberships.find((m) => m.state !== "ended" && m.people.some((c) => c.person_id === p.id));
+  const others = [...new Map(p.memberships.filter((m) => m.state !== "ended" && m.payer_id === p.id).flatMap((m) => m.people).map((c) => [c.person_id, `${c.first_name} ${c.last_name}`])).values()];
+  const none = others.length ? `Pays for ${others.length > 2 ? `${others.length} people` : list.format(others)}` : "No membership";
   const since = p.joined_on && `since ${month(p.joined_on, true)}`;
-  const about = p.status === "closed" ? "This record is closed." : [live ? `${live.plan} member` : "No membership", since && (live ? since : `known ${since}`)].filter(Boolean).join(live ? " " : ", ");
+  const about = p.status === "closed" ? "This record is closed." : [live ? `${live.plan} member` : none, since && (live ? since : `known ${since}`)].filter(Boolean).join(live ? " " : ", ");
   const writes = may(session, ["people.write"]), sees = may(session, ["memberships.read"]);
   const more = [
     ...(may(session, ["memberships.write"]) ? [{ name: "Sell a membership", to: `/members/join?person=${id}` }] : []),
