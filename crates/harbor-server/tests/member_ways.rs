@@ -148,7 +148,7 @@ async fn all_that_is_kept(w: &World) -> String {
     let mut all = String::new();
     for table in tables {
         let sql = format!("SELECT coalesce(string_agg(t::text, ' '), '') FROM {table} t");
-        all += &sqlx::query_scalar::<_, String>(harbor::db::fixed(sql)).fetch_one(&w.app.pool).await.unwrap();
+        all += &sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql)).fetch_one(&w.app.pool).await.unwrap();
     }
     all
 }
@@ -544,8 +544,8 @@ async fn the_page_belongs_to_whoever_just_signed_in_there(pool: PgPool) {
     assert!(!w.call("GET", MINE, &[("authorization", &bearer)], None).await.text.contains("Ada Moss"));
 
     // Somebody else's things stay.
-    let theirs: Uuid = sqlx::query_scalar("SELECT id FROM members.session WHERE person_id = $1").bind(bea).fetch_one(&w.app.pool).await.unwrap();
-    assert!(v.act(&[("act", "place_end"), ("id", &theirs.to_string())]).await.text.contains("gone already"));
+    let place: Uuid = sqlx::query_scalar("SELECT id FROM members.session WHERE person_id = $1").bind(bea).fetch_one(&w.app.pool).await.unwrap();
+    assert!(v.act(&[("act", "place_end"), ("id", &place.to_string())]).await.text.contains("gone already"));
     assert_eq!(w.me("Bearer", &theirs, None).await.status, 200);
     let mine: Uuid = sqlx::query_scalar("SELECT id FROM members.session WHERE person_id <> $1").bind(bea).fetch_one(&w.app.pool).await.unwrap();
     assert!(v.act(&[("act", "place_end"), ("id", &mine.to_string())]).await.text.contains("Signed out there"));
