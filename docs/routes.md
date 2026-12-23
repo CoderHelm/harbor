@@ -31,7 +31,9 @@ Four mistakes to look for:
 
 Something that cannot be undone, or that gives access or money away, also asks `caller.just_proved()?`, which wants a sign in from the last ten minutes. A key passes that, so where a key must never do it, ask `caller.proved_person()?` instead, or `caller.person()?` when an older sign in is good enough.
 
-Money has two rules more. Approving, starting or resuming a run, approving a write off, changing the payment provider, changing the steps for a debt and changing who shares a bill ask `proved_person`, and the refund limit of a club asks `person`. Giving money away asks for `caller.gives_back()` where another route names a permission: `billing.write` for a person and `billing.refund` for a key. Where the same person may not do both halves, compare `auth::behind`, so that a key does not stand in for whoever made it.
+A key stands for a program and never for a person. Whatever takes money from somebody, gives it back, or changes what they owe or agreed to asks `caller.person()?` in its first line, before it looks at a permission, begins a change or asks anything outside. When that leaves a permission with nothing for a key, it goes in `NEVER_FOR_A_KEY` in `auth.rs`. What a key can still do with money is named in `tests/roles.rs`, with why.
+
+Money has two rules more. Approving, starting or resuming a run, approving a write off, changing the payment provider, changing the steps for a debt and changing who shares a bill ask `proved_person`. Where the same person may not do both halves, compare `auth::behind`, so that a key does not stand in for whoever made it.
 
 A new permission goes in `PERMISSIONS` in `auth.rs`, in the table in [the API page](spec/04-api-and-events.md), in the roles of a migration where it belongs, and with words people understand in `web/src/pages/settings/rights.ts`.
 

@@ -117,7 +117,7 @@ Everyone can see where they are signed in under their own name, and end it there
 
 Make them under **Settings, API keys**: what it is for, what it can do, for which clubs and until when. You see the key once. A key can never invite staff, change roles, make keys or change how people sign in, whatever it was given. Reading about health is marked as sensitive, and only an administrator can give it to a key.
 
-Taking payments and giving money back are two choices, off by default and marked as sensitive. Whatever a key was given, a person who just signed in has to approve, start or go on with a billing run, approve a write off, change the payment provider or who pays or shares a bill, write down what a company agreed to pay, and give back more than the limit of the club. **Activity** shows what a key did under its name, with who made it.
+A key stands for a program, so it cannot sell or change a membership, charge a card or give money back. Only a person who signed in can. A new key starts with looking, at one club. One that can change something works for a year at most. [What only a person can do](developers/keys-and-rules.md#what-only-a-person-can-do) has the whole list. **Activity** shows what a key did under its name, with who made it.
 
 ## If something goes wrong
 

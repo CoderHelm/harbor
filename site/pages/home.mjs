@@ -6,26 +6,23 @@ import { esc } from "../lib/html.mjs";
 const PHOTOS = join(import.meta.dirname, "../photos");
 
 /** A change to a membership and its response, as site/record/examples.json has them. */
-const CALL = `curl -X POST $HARBOR/v1/memberships/$MEMBERSHIP/changes \\
+const CALL = `curl -X POST $HARBOR/v1/bookings \\
   -H "X-Api-Key: $HARBOR_KEY" \\
-  -H "Idempotency-Key: freeze-june-harrow" \\
-  -H 'If-Match: "1"' \\
+  -H "Idempotency-Key: book-june-harrow" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "kind": "freeze",
-    "freeze_kind": "ordinary",
-    "on": "2027-01-01",
-    "until": "2027-01-31",
-    "reason": "Away for work"
+    "session_id": "01a2a01b-9c6e-74a2-ae2e-23e0f14b1c99",
+    "person_id": "01a2a01f-e05d-7055-8d8f-b4d3fe0fd41f"
   }'`;
 const ANSWER = `{
-  "id": "01a2a01f-e2a0-72af-9b89-567869ae959c",
-  "membership_id": "01a2a01f-e19e-77ee-9712-88fd365e584d",
-  "title": "Freeze",
-  "text": "Ordinary freeze until 2027-01-31, 15.00 USD a month.",
-  "on": "2027-01-01",
-  "state": "scheduled",
-  "version": 2
+  "id": "01a2a01f-e50a-7567-997b-d74e65ecf240",
+  "first_name": "June",
+  "last_name": "Harrow",
+  "state": "booked",
+  "covered_by": "membership",
+  "late": false,
+  "fee_minor": null,
+  "version": 1
 }`;
 
 /** The front page. It has one look, for every reader. Its pictures of the product are made by shots/home.mjs. */
@@ -111,10 +108,10 @@ export function home({ file, code }) {
 <section class="part line"><div class="wrap">
   <div class="across">
     <h2>Connect your website and your other systems</h2>
-    <div><p>Look up members, change memberships and book classes from your own software. Each key can do only what you allow, and its changes are in the audit log under its name.</p>
+    <div><p>Look up members, book classes and send bills from your own software. Each key can do only what you allow, and its changes are in the audit log under its name.</p>
     <p class="more"><a href="/docs/api/">API reference</a><a href="${REPO}">Source code on GitHub</a></p></div>
   </div>
-  <div class="calls">${code(CALL, 'sh title="Freeze a membership"')}${code(ANSWER, 'json title="Response"')}</div>
+  <div class="calls">${code(CALL, 'sh title="Book a class"')}${code(ANSWER, 'json title="Response"')}</div>
 </div></section>
 
 <section class="part tint last"><div class="wrap across">

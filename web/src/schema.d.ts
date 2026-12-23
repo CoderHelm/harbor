@@ -190,7 +190,7 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change how an account is collected. Needs `If-Match` with the version you read.
+         * Change how an account is collected. Needs `If-Match` with the version you read. Only a person can, because it says whether a card is charged.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         patch: operations["changeAccount"];
@@ -223,7 +223,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Give somebody account credit. It pays what they owe first, and then the next bills.
+         * Give somebody account credit. It pays what they owe first, and then the next bills. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["giveCredit"];
@@ -243,7 +243,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Pay with a gift card.
+         * Pay with a gift card. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["useGiftCard"];
@@ -332,7 +332,7 @@ export interface paths {
         put?: never;
         /**
          * Say what a credit was for, when Harbor cannot tell. Give the id of the credit, the credit note or the debt that was written off.
-         *     A credit for billed days counts when those days are corrected, so nobody gets the money twice.
+         *     A credit for billed days counts when those days are corrected, so nobody gets the money twice. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sayWhatCreditWasFor"];
@@ -369,7 +369,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Charge what is due now, on the usual way to pay.
+         * Charge what is due now, on the usual way to pay. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["chargeDebt"];
@@ -506,7 +506,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sell or give a gift card. Its code is shown once.
+         * Sell or give a gift card. Its code is shown once. Only a person can give one as a present.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sellGiftCard"];
@@ -593,7 +593,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen. */
+        /** Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen. Only a person can. */
         post: operations["changePaymentMethod"];
         delete?: never;
         options?: never;
@@ -1074,7 +1074,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once.
+         * Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["billBookingFee"];
@@ -1145,7 +1145,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`.
+         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["waiveBookingFee"];
@@ -1183,7 +1183,7 @@ export interface paths {
         get: operations["readBillingSettings"];
         put?: never;
         /**
-         * Add or replace one part of a club's billing settings. Only a person can change the payment provider and the debt steps.
+         * Add or replace one part of a club's billing settings. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["setBillingPart"];
@@ -1543,7 +1543,7 @@ export interface paths {
         /**
          * Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:
          *     for another one, end this and add a new one. Memberships under it lose the company's part on the
-         *     day after a new, sooner last day. A later last day, or more memberships of family, takes a person who just signed in.
+         *     day after a new, sooner last day. A later last day, or more memberships of family, takes a sign in from the last ten minutes. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         patch: operations["changeAgreement"];
@@ -1560,7 +1560,7 @@ export interface paths {
         put?: never;
         /**
          * Take someone off a company's list. The company stops paying its part tomorrow, for them and for
-         *     family who only qualified through them.
+         *     family who only qualified through them. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["removeEmployee"];
@@ -2664,7 +2664,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take an amount off an invoice with a credit note. What was already paid for it becomes account credit.
+         * Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["creditInvoice"];
@@ -2684,7 +2684,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Let what is left on an invoice be paid in parts. Each part is charged on its day.
+         * Let what is left on an invoice be paid in parts. Each part is charged on its day. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["payInInstallments"];
@@ -2772,7 +2772,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can change who pays.
+         * Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["undoMembershipChange"];
@@ -2808,7 +2808,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sell a membership. A key can name somebody else as the payer only when they pay for a membership of the holder already.
+         * Sell a membership. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["joinMembership"];
@@ -2862,7 +2862,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make or schedule a change. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
+         * Make or schedule a change. Needs `If-Match` with the version its preview gave. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["changeMembership"];
@@ -3813,8 +3813,8 @@ export interface paths {
         get: operations["findPayments"];
         put?: never;
         /**
-         * Take a payment. One on file is charged, and the answer says how that went. On a hosted
-         *     install the answer can take a few seconds: read the payment again while it is `sent`.
+         * Take a payment. One on file is charged, which only a person can do, and the answer says how that went. A key can write down
+         *     what was paid by cash, check or wire. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["takePayment"];
@@ -3956,7 +3956,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Give back a payment or part of it, the way it was paid.
+         * Give back a payment or part of it, the way it was paid. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["refundPayment"];
@@ -4114,7 +4114,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make two records one. Everything of the other record moves to this one, and its id goes on working.
+         * Make two records one. Everything of the other record moves to this one, also what it owes, and its id goes on working. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["mergePeople"];
@@ -4200,7 +4200,7 @@ export interface paths {
         };
         get: operations["listPriceIncreases"];
         put?: never;
-        /** Count and look at a new price for everyone on a plan. Nothing changes until it is committed. */
+        /** Count and look at a new price for everyone on a plan. Nothing changes until it is committed. Only a person can. */
         post: operations["draftPriceIncrease"];
         delete?: never;
         options?: never;
@@ -4234,7 +4234,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Schedule a drafted increase for everyone in it.
+         * Schedule a drafted increase for everyone in it. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["commitPriceIncrease"];
@@ -4254,7 +4254,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Drop a drafted increase. Nothing changes for anyone.
+         * Drop a drafted increase. Nothing changes for anyone. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["dropPriceIncrease"];
@@ -4275,7 +4275,7 @@ export interface paths {
         get: operations["listPriceIncreaseMembers"];
         put?: never;
         /**
-         * Leave one member out of a drafted increase, or put them back.
+         * Leave one member out of a drafted increase, or put them back. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["leaveOutOfPriceIncrease"];
@@ -5237,7 +5237,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Take an exception back, so that it stops the switch again. */
+        /** Take an exception back, so that it stops the switch again. Only a person can. */
         delete: operations["withdrawSwitchException"];
         options?: never;
         head?: never;
@@ -5325,7 +5325,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later.
+         * Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["payAtTerminal"];
@@ -5958,7 +5958,7 @@ export interface components {
             starts_local: string;
         };
         CancelBooking: {
-            /** @description Why staff let a late cancel go without its cost. */
+            /** @description Why staff let a late cancel go without its cost. Only a person can. */
             waive?: string | null;
         };
         CancelEnrolment: {
@@ -9290,11 +9290,12 @@ export interface components {
             clubs?: string[] | null;
             /**
              * Format: date-time
-             * @description Left out for a key that does not expire.
+             * @description Left out for a key that does not expire. A key that can change something needs it, at most one year ahead.
              */
             expires_at?: string | null;
             /** @description What it is for. */
             name: string;
+            /** @description Not `memberships.write`, `billing.refund` or `schedule.own`, which are for people. */
             permissions: string[];
         };
         NewLine: {

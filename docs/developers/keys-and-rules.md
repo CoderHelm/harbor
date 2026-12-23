@@ -17,9 +17,11 @@ Send your key in the header `X-Api-Key`:
 curl -H "X-Api-Key: $HARBOR_KEY" $HARBOR/v1/clubs
 ```
 
-Make one under **Settings**, **API keys**. Say what it is for, what it can do, for which clubs and until when. You see the key once, because Harbor does not keep it. To stop a key, press **Turn off** beside it. It stops at once.
+Make one under **Settings**, **API keys**. Say what it is for, what it can do, for which clubs and until when. A new key starts with permissions to read and with one club. Add more only when the program needs it. You see the key once, because Harbor does not keep it. To stop a key, press **Turn off** beside it. It stops at once.
 
 ![Making a key: what it is for, how long it works and the clubs](../images/key-light.webp)
+
+A key that can change something needs a last day, at most one year away. Make a new one before that day and swap it in. A key that only reads can go without. A key made before this rule keeps working until you turn it off.
 
 Everything a key does is under **Activity**, with its name.
 
@@ -31,11 +33,9 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | --- | --- |
 | `people.read` | See members and contact details |
 | `people.write` | Edit members, families, blocks and companies |
-| `memberships.read` | See memberships |
-| `memberships.write` | Start, freeze, change and end memberships |
+| `memberships.read` | See memberships, and preview a sale or a change |
 | `billing.read` | See bills and balances |
-| `billing.write` | Send bills and take payments, also from a card on file |
-| `billing.refund` | Give money back, up to the limit of the club |
+| `billing.write` | Send bills, and record cash, checks and wires |
 | `schedule.read` | See the schedule |
 | `schedule.write` | Change the schedule |
 | `bookings.write` | Book, cancel and check in |
@@ -46,7 +46,19 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `settings.manage` | See keys and sign-in |
 | `health.read` | See answers about health. Only an administrator can give it to a key |
 
-**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in, start an update, approve or start a billing run, approve a write off, change the payment provider, or change who pays for a membership. The reference says so at each of these routes.
+## What only a person can do
+
+A key stands for a program, never for a person. So it cannot do what a member or a colleague has to answer for. These routes answer a key with `403` and `Only a person who signed in can do this. A key cannot.`, before anything is written:
+
+- **Memberships.** Selling one, and every change to one: freeze, end, plan, price, people and who pays. Undoing a change, and price increases.
+- **Taking money.** Charging a card or bank account on file, charging a debt, a card reader, paying with a gift card, installments, and which payment method is charged.
+- **Giving money back.** Refunds, credit, credit notes, gift cards as a present, and waiving a fee.
+- **What somebody owes.** Billing a booking fee, merging two people, changing an agreement with a company or taking somebody off its list, tax and the other billing settings, and who shares a bill.
+- **The club itself.** Staff, roles, keys, sign in, updates, billing runs, write offs and the payment provider.
+
+A key can preview a sale or a change, send a bill, and record a payment that was taken elsewhere. The reference says at each route whether it is only for a person.
+
+`memberships.write` and `billing.refund` open nothing else, so no key can be given them. Neither can `schedule.own`, which shows a coach their own classes.
 
 ## Repeat a request safely
 
@@ -63,7 +75,7 @@ curl -X POST $HARBOR/v1/bookings \
 - A repeat within 24 hours gets the first answer, and nothing happens twice.
 - Any text of up to 200 characters will do. Use a new one for each thing you want done.
 - The same one with a different request is refused with `key_reused`.
-- **Where money moves it is not optional.** Taking a payment, selling or changing a membership and the like are refused without it, with `key_needed`.
+- **Where money moves it is not optional.** Recording a payment, sending a bill and the like are refused without it, with `key_needed`.
 
 ## Change only what you have read
 

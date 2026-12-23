@@ -2,17 +2,20 @@
  * Asks a running Harbor what the API reference shows, and writes down the requests and the answers.
  *
  *   ./dev                                                       # in the root of the repository, in another terminal
- *   HARBOR=http://127.0.0.1:4600 HARBOR_KEY=... node record/api.mjs
+ *   HARBOR=http://127.0.0.1:4600 HARBOR_KEY=... HARBOR_SESSION=... node record/api.mjs
  *
- * It needs a key that may do everything a key can. It books, sells and changes as it goes, so give it an invented club
+ * It needs a key that may do everything a key can, and for what only a person can do the session of somebody who just
+ * signed in: the cookie `harbor` of a browser. It books, sells and changes as it goes, so give it an invented club
  * and `./dev reset` afterwards. A route that is not asked here gets an example made from its description.
  * `{person}` in an address or a body stands for an id, and the reference shows it as $PERSON.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { forPeople } from "../lib/api.mjs";
 
-const { HARBOR, HARBOR_KEY } = process.env, FILE = join(import.meta.dirname, "examples.json");
-if (!HARBOR || !HARBOR_KEY) throw new Error("Set HARBOR and HARBOR_KEY.");
+const { HARBOR, HARBOR_KEY, HARBOR_SESSION } = process.env, FILE = join(import.meta.dirname, "examples.json");
+if (!HARBOR || !HARBOR_KEY || !HARBOR_SESSION) throw new Error("Set HARBOR, HARBOR_KEY and HARBOR_SESSION.");
+const PERSON = { Cookie: `harbor=${HARBOR_SESSION}`, "X-Harbor-Request": "1" };
 const spec = JSON.parse(readFileSync(join(import.meta.dirname, "../../web/openapi.json"), "utf8"));
 const routes = Object.fromEntries(Object.entries(spec.paths).flatMap(([path, ms]) => Object.entries(ms).map(([method, op]) => [op.operationId, { path, method: method.toUpperCase() }])));
 const out = {}, id = {}, failed = [];
@@ -20,8 +23,8 @@ const fill = (x) => (typeof x === "string" ? x.replace(/\{(\w+)\}/g, (_, n) => {
 /** Long lists are cut to two, so that the shape can be seen. */
 const short = (x, deep = 0) => (Array.isArray(x) ? x.slice(0, deep > 1 ? 1 : 2).map((y) => short(y, deep + 1)) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, short(v, deep + 1)])) : x);
 
-async function send(method, path, { body, version, key } = {}) {
-  const answer = await fetch(HARBOR + fill(path), { method, headers: { "X-Api-Key": HARBOR_KEY, ...(version && { "If-Match": `"${version}"` }), ...(key && { "Idempotency-Key": crypto.randomUUID() }), ...(body !== undefined && { "Content-Type": "application/json" }) }, body: body === undefined ? undefined : JSON.stringify(fill(body)) });
+async function send(method, path, { body, version, key, person } = {}) {
+  const answer = await fetch(HARBOR + fill(path), { method, headers: { ...(person ? PERSON : { "X-Api-Key": HARBOR_KEY }), ...(version && { "If-Match": `"${version}"` }), ...(key && { "Idempotency-Key": crypto.randomUUID() }), ...(body !== undefined && { "Content-Type": "application/json" }) }, body: body === undefined ? undefined : JSON.stringify(fill(body)) });
   const text = await answer.text();
   let said; try { said = text ? JSON.parse(text) : undefined; } catch { said = text; }
   return { status: answer.status, said };
@@ -32,7 +35,7 @@ async function rec(name, { path, body, version } = {}) {
   const { method, path: usual } = routes[name] ?? {};
   try {
     if (!method) throw new Error("there is no such route");
-    const at = path ?? usual, key = method !== "GET", { status, said } = await send(method, at, { body, version, key });
+    const at = path ?? usual, key = method !== "GET", { status, said } = await send(method, at, { body, version, key, person: forPeople(name) });
     if (status >= 400) throw new Error(`${status} ${JSON.stringify(said)}`);
     const answer = typeof said === "string" ? said.split("\n").slice(0, 4).join("\n") : short(said);
     out[name] = { method, path: at, ...(body !== undefined && { body }), ...(version && { version }), ...(key && { key }), status, ...(answer !== undefined && { answer }) };
@@ -148,7 +151,8 @@ await rec("changePaymentMethod", { path: "/v1/billing/methods/{method}", body: {
 await rec("changeAccount", { path: "/v1/billing/accounts/{account}", version: (await get("/v1/billing/accounts/{account}")).version, body: { collect: "charge" } });
 const bill = await rec("createInvoice", { body: { account_id: "{account}", lines: [{ description: "Locker for a year", amount_minor: 12000 }] } }); id.invoice = bill.id;
 const invoice = await rec("readInvoice", { path: "/v1/invoices/{invoice}" }), owed = invoice.open_minor ?? invoice.owed_minor ?? invoice.total_minor ?? 12000;
-const paid = await rec("takePayment", { body: { account_id: "{account}", invoice_id: "{invoice}", amount_minor: owed, how: "stored" } }); id.payment = paid.id;
+await rec("takePayment", { body: { account_id: "{account}", invoice_id: "{invoice}", amount_minor: 2000, how: "cash" } });
+const paid = (await send("POST", "/v1/payments", { key: true, person: true, body: { account_id: "{account}", invoice_id: "{invoice}", amount_minor: owed - 2000, how: "stored" } })).said; id.payment = paid.id;
 await new Promise((r) => setTimeout(r, 2500));
 await rec("readPayment", { path: "/v1/payments/{payment}" }); await rec("askAboutPayment", { path: "/v1/payments/{payment}/ask" });
 await rec("refundPayment", { path: "/v1/payments/{payment}/refunds", body: { amount_minor: 2000, owes_less: true, reason: "Locker was broken for a week" } });

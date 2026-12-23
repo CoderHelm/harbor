@@ -277,9 +277,9 @@ Each night Harbor asks the provider for its payouts and matches every line with 
 | Permission | Allows |
 | --- | --- |
 | `billing.read` | Seeing invoices, payments, runs, debts and the journal |
-| `billing.write` | Billing, charging, taking payments, small refunds, matching |
-| `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. A key gives back only with this one, and only up to the limit. Taking on a risk before a switch, settling it, deciding about a failed payment and letting go of a payment page |
-| `settings.manage` | Changing accounts, tax, debt steps and providers. The provider only by a person |
+| `billing.write` | Billing, charging, taking payments, small refunds, matching. A key only sends bills, records cash, checks and wires, and matches |
+| `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. No key has it. Taking on a risk before a switch, settling it, deciding about a failed payment and letting go of a payment page |
+| `settings.manage` | Changing accounts, tax, debt steps and providers. Only by a person |
 
 Approving, starting or resuming a run, a write off, the provider, who pays which part of a membership, and anything above the limit take a person with a sign in from the last ten minutes. So does everything that could make somebody pay twice: taking on a risk before a switch and settling it, saying what a payment of the old system was for, letting go of a payment page, deciding about a failed payment, and bringing in or changing the tokens of stored cards. A key is refused there with `403`. What Harbor does by itself, such as the parts and debts that are due today, is no key and asks nobody.
 
