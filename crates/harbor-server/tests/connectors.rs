@@ -3,6 +3,7 @@
 
 mod common;
 
+use axum::http::StatusCode;
 use common::{Browser, app};
 use harbor::app::{App, Job};
 use harbor::connectors::{PRETEND_KEY, add_the_pretend_one};
@@ -59,7 +60,7 @@ async fn a_trial_keeps_nothing_and_then_harbor_follows_the_app(pool: PgPool) {
     assert_eq!((&one["by"], &one["acts"], &one["tried"]), (&json!("api"), &json!(false), &Value::Null));
 
     let saved = ada.send("PUT", THERE, None, Some(typed(PRETEND_KEY))).await;
-    assert_eq!((saved.status, &saved.body["doing"]), (200, &json!("trying")), "{}", saved.body);
+    assert_eq!((saved.status, &saved.body["doing"]), (StatusCode::OK, &json!("trying")), "{}", saved.body);
     assert!(!saved.body.to_string().contains(PRETEND_KEY));
     let there = ada.get("/v1/apps").await.body[0].clone();
     assert_eq!((&there["doing"], &there["problem"], &there["keeps"]), (&json!("quiet"), &Value::Null, &json!(false)), "{there}");
@@ -140,7 +141,7 @@ async fn another_place_needs_the_key_again_and_one_source_has_one_way_in(pool: P
     let mut other = typed("");
     other["settings"]["account"] = json!("somewhere-else");
     let said = ada.send("PUT", THERE, Some(1), Some(other.clone())).await;
-    assert_eq!((said.status, said.body.to_string().contains("another place")), (422, true), "{}", said.body);
+    assert_eq!((said.status, said.body.to_string().contains("another place")), (StatusCode::UNPROCESSABLE_ENTITY, true), "{}", said.body);
     other["settings"]["account"] = json!("evil.example/");
     other["key"] = json!(PRETEND_KEY);
     assert_eq!(ada.send("PUT", THERE, Some(1), Some(other)).await.status, 422);
