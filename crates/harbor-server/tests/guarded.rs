@@ -567,6 +567,7 @@ async fn everything_at_the_desk_follows_a_merge(pool: PgPool) {
         .await
         .unwrap();
     comes_and_buys(&p, other).await;
+    p.made("/v1/desk/loans", json!({ "club_id": p.club, "person_id": other, "item": "Lock 14" })).await;
     says(&p, other, "news", true).await;
     made_one(&p, other).await;
 

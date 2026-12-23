@@ -24,7 +24,7 @@ use crate::hosted::Place;
 use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
-use crate::{access, desk, documents, keeping, machines, messages, routing, sales, seal, signing, stock, texts, webhooks};
+use crate::{access, desk, documents, floor, keeping, machines, messages, routing, sales, seal, signing, stock, texts, webhooks};
 use crate::{
     adults, billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people,
     plans, providers, schedule, staff, updates, web,
@@ -684,6 +684,12 @@ fn desk_routes() -> OpenApiRouter<App> {
         .routes(routes!(desk::guests, desk::add_guest))
         .routes(routes!(desk::cancel_guest))
         .routes(routes!(desk::note_done))
+        .routes(routes!(floor::floor))
+        .routes(routes!(floor::take))
+        .routes(routes!(floor::leave))
+        .routes(routes!(floor::lend))
+        .routes(routes!(floor::take_loan_back))
+        .routes(routes!(sales::charge))
         .routes(routes!(desk::photo, desk::set_photo))
 }
 

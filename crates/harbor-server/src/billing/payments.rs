@@ -2439,8 +2439,12 @@ pub(crate) async fn within_bill(tx: &mut PgConnection, payer: &Payer, bill: Uuid
 
 /// Closes the page a payer may have open, so that they do not pay there as well.
 pub(crate) async fn close_page(app: &App, caller: &Caller, account: Uuid) -> Result<()> {
+    close_page_with(app, caller, account, "billing.write").await
+}
+
+async fn close_page_with(app: &App, caller: &Caller, account: Uuid, right: &str) -> Result<()> {
     let payer = invoices::payer(&mut *app.pool.acquire().await?, account).await?;
-    caller.need_of("billing.write", payer.club_id, "account")?;
+    caller.need_of(right, payer.club_id, "account")?;
     pay_links::close(app, account).await
 }
 
@@ -2504,18 +2508,23 @@ pub(crate) async fn none_open_at_desk(tx: &mut PgConnection, payer: &Payer) -> R
 #[utoipa::path(post, path = "/v1/payments", operation_id = "takePayment", tag = "Billing", request_body = NewPayment,
     responses((status = 201, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPayment>) -> Result<Answer> {
-    caller.need_any(&["billing.write"])?;
+    take_with(app, caller, headers, body, "billing.write", "POST /v1/payments").await
+}
+
+/// The same for whoever may take money at the desk. `right` is asked for at the club of the account.
+pub(crate) async fn take_with(app: App, caller: Caller, headers: HeaderMap, body: NewPayment, right: &str, route: &str) -> Result<Answer> {
+    caller.need_any(&[right])?;
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000_000 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
     }
-    close_page(&app, &caller, body.account_id).await?;
-    let mut change = match crate::change::begin(&app, &caller, &headers, &body, "POST /v1/payments").await? {
+    close_page_with(&app, &caller, body.account_id, right).await?;
+    let mut change = match crate::change::begin(&app, &caller, &headers, &body, route).await? {
         crate::change::Begin::New(change) => change,
         crate::change::Begin::Repeat(answer) => return fresh(&app, answer).await,
     };
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
-    caller.need_of("billing.write", payer.club_id, "account")?;
+    caller.need_of(right, payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     let actor = caller.actor();
     if body.how != "stored" {

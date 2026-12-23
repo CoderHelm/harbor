@@ -56,6 +56,33 @@ pub struct Payer {
     pub person_id: Uuid,
     pub name: String,
     pub owes_minor: i64,
+    /// The card or bank account on file that is charged first. Empty when there is none that still works.
+    pub method_id: Option<Uuid>,
+    pub method: Option<String>,
+    /// Set when the last payment asked of them was declined.
+    pub declined_on: Option<NaiveDate>,
+    pub declined_why: Option<String>,
+}
+
+/// Something of the club they still have.
+#[derive(Serialize, Deserialize, FromRow, ToSchema)]
+pub struct Loan {
+    pub id: Uuid,
+    pub item: String,
+    pub lent_at: DateTime<Utc>,
+}
+
+/// A class they are booked into today at this club.
+#[derive(Serialize, Deserialize, FromRow, ToSchema)]
+pub struct TodayClass {
+    pub booking_id: Uuid,
+    pub session_id: Uuid,
+    pub name: String,
+    pub space: Option<String>,
+    /// The start as the clock of the club shows it, such as `2030-01-31T18:00`.
+    pub starts_local: String,
+    /// `booked`, `waiting` or `attended`.
+    pub state: String,
 }
 
 /// Everything the desk needs about one person.
@@ -79,6 +106,9 @@ pub struct DeskCard {
     pub visits_this_month: i64,
     /// Guests they may still bring this month.
     pub guests_left: i64,
+    pub phone: Option<String>,
+    pub loans: Vec<Loan>,
+    pub classes: Vec<TodayClass>,
 }
 
 #[derive(Serialize, Deserialize, FromRow, Clone, ToSchema)]
@@ -168,13 +198,20 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
 
     let payers: Vec<Payer> = sqlx::query_as(
         "SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, coalesce((SELECT sum(l.amount_minor) FROM billing.account a
-             JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE a.person_id = p.id AND a.club_id = $2 AND a.currency = $3), 0)::bigint AS owes_minor
-         FROM people.person p WHERE p.id IN (SELECT unnest(ids) FROM (SELECT desk.payers($1, $4) AS ids) x) ORDER BY (p.id = $1) DESC, p.id",
+             JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE a.person_id = p.id AND a.club_id = $2 AND a.currency = $3), 0)::bigint AS owes_minor,
+           w.id AS method_id, w.label AS method, t.on_day AS declined_on, t.why AS declined_why
+         FROM people.person p LEFT JOIN billing.account own ON own.person_id = p.id AND own.club_id = $2 AND own.currency = $3
+         LEFT JOIN LATERAL (SELECT pm.id, coalesce(pm.label, CASE pm.kind WHEN 'card' THEN 'the card on file' ELSE 'the bank account on file' END) AS label
+           FROM billing.payment_method pm WHERE pm.account_id = own.id AND pm.is_default AND pm.ended_at IS NULL AND (pm.expires_on IS NULL OR pm.expires_on >= $4)) w ON true
+         LEFT JOIN LATERAL (SELECT x.* FROM (SELECT (y.created_at AT TIME ZONE $5)::date AS on_day, y.decline_text AS why, y.state FROM billing.payment y WHERE y.account_id = own.id
+           ORDER BY y.created_at DESC LIMIT 1) x WHERE x.state = 'declined') t ON true
+         WHERE p.id IN (SELECT unnest(ids) FROM (SELECT desk.payers($1, $4) AS ids) x) ORDER BY (p.id = $1) DESC, p.id",
     )
     .bind(person)
     .bind(club.id)
     .bind(&club.currency)
     .bind(today)
+    .bind(&club.time_zone)
     .fetch_all(&mut *db)
     .await?;
 
@@ -192,7 +229,33 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     .fetch_one(&mut *db)
     .await?;
     let guests_left = (i64::from(rule(&mut *db, club.id).await?.guest_passes_month) - guests_this_month(&mut *db, person, today).await?).max(0);
+    let phone = sqlx::query_scalar("SELECT value FROM people.person_contact WHERE person_id = $1 AND kind = 'phone' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1")
+        .bind(person)
+        .fetch_optional(&mut *db)
+        .await?;
+    let loans = sqlx::query_as("SELECT id, item, lent_at FROM desk.loan WHERE person_id = $1 AND club_id = $2 AND returned_at IS NULL ORDER BY lent_at, id")
+        .bind(person)
+        .bind(club.id)
+        .fetch_all(&mut *db)
+        .await?;
+    let classes = sqlx::query_as(
+        "SELECT b.id AS booking_id, b.session_id, coalesce(s.title, o.name, a.name) AS name, sp.name AS space, to_char(s.starts_at AT TIME ZONE $3, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, b.state
+         FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.space sp ON sp.id = s.space_id
+         LEFT JOIN bookings.offering o ON o.id = s.offering_id WHERE b.person_id = $1 AND s.club_id = $2 AND s.state = 'published' AND b.state IN ('booked', 'waiting', 'attended')
+           AND s.starts_at >= $4 AND s.starts_at < $5 AND s.ends_at > $6 ORDER BY s.starts_at, b.id",
+    )
+    .bind(person)
+    .bind(club.id)
+    .bind(&club.time_zone)
+    .bind(day_start(club, today))
+    .bind(day_start(club, today.succ_opt().unwrap_or(today)))
+    .bind(now)
+    .fetch_all(&mut *db)
+    .await?;
     Ok(DeskCard {
+        phone,
+        loans,
+        classes,
         person_id: person,
         age: who.birth_date.and_then(|b| age(b, today)),
         first_name: who.first_name,
@@ -212,7 +275,7 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
 }
 
 /// The moment a day began at the club.
-fn day_start(club: &Club, day: NaiveDate) -> DateTime<Utc> {
+pub fn day_start(club: &Club, day: NaiveDate) -> DateTime<Utc> {
     let zone: chrono_tz::Tz = club.time_zone.parse().unwrap_or(chrono_tz::UTC);
     // Where clocks skip midnight, the day starts at one.
     let start = |hour| day.and_hms_opt(hour, 0, 0).and_then(|t| t.and_local_timezone(zone).earliest());
@@ -488,6 +551,13 @@ pub struct FoundPerson {
     pub state: Option<String>,
     pub home_club: Option<String>,
     pub photo: Option<i32>,
+    /// Whether they may come in now, and why or why not, as in `EntryDecision`.
+    #[sqlx(default)]
+    pub allowed: bool,
+    #[sqlx(default)]
+    pub reason: String,
+    #[sqlx(default)]
+    pub words: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -512,7 +582,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<FindAt
     let desks = caller.clubs("desk.use")?;
     let known = caller.clubs("people.read").unwrap_or_else(|_| desks.clone());
     // Those of this club first, then those whose name starts with what was typed.
-    let people = sqlx::query_as(
+    let mut people: Vec<FoundPerson> = sqlx::query_as(
         "WITH hit AS (
            SELECT id FROM people.person WHERE lower(first_name || ' ' || last_name || ' ' || coalesce(preferred_name, '')) LIKE $1
            UNION SELECT person_id FROM people.person_contact WHERE ended_at IS NULL AND (value LIKE $1 OR (kind = 'phone' AND value LIKE $2))
@@ -539,6 +609,14 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<FindAt
     .bind(desks)
     .fetch_all(&mut *db)
     .await?;
+    let (now, ids) = (Utc::now(), people.iter().map(|p| p.person_id).collect::<Vec<_>>());
+    let facts = facts(&mut db, &club, &ids, now).await?;
+    for p in &mut people {
+        if let Some(f) = facts.get(&p.person_id) {
+            let d = harbor_core::access::decide(f, club.clock(now));
+            (p.allowed, p.reason, p.words) = (d.allowed, d.reason, d.words);
+        }
+    }
     let guests = sqlx::query_as(crate::db::fixed(format!(
         "{GUEST} WHERE g.club_id = $1 AND g.valid_on = $2 AND g.cancelled_at IS NULL AND lower(g.name) LIKE $3 ORDER BY g.id LIMIT 4"
     )))

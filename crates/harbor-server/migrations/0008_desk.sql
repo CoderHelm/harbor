@@ -148,6 +148,15 @@ CREATE INDEX entry_club ON access.entry (club_id, happened_at DESC);
 CREATE INDEX entry_person ON access.entry (person_id, happened_at DESC) WHERE person_id IS NOT NULL;
 CREATE INDEX entry_guest ON access.entry (guest_pass_id) WHERE guest_pass_id IS NOT NULL;
 
+-- Who at the desk is seeing to somebody who was not let in, so two desks do not both take the same person.
+CREATE TABLE access.entry_taken (
+  entry_id  uuid PRIMARY KEY REFERENCES access.entry (id),
+  -- the session at the desk, or the key
+  holder    uuid NOT NULL,
+  name      text NOT NULL,
+  until     timestamptz NOT NULL
+);
+
 -- An entry written by mistake. The entry stays, and is no longer counted.
 CREATE TABLE access.entry_undone (
   entry_id    uuid PRIMARY KEY REFERENCES access.entry (id),
@@ -281,6 +290,20 @@ CREATE TABLE desk.sale_line (
 );
 CREATE INDEX sale_line_sale ON desk.sale_line (sale_id);
 CREATE INDEX sale_line_returns ON desk.sale_line (returns_line_id) WHERE returns_line_id IS NOT NULL;
+
+-- What somebody took along and has to give back, such as a towel or the lock of a locker.
+CREATE TABLE desk.loan (
+  id           uuid PRIMARY KEY,
+  club_id      uuid NOT NULL REFERENCES platform.club (id),
+  person_id    uuid NOT NULL REFERENCES people.person (id),
+  item         text NOT NULL CHECK (item = btrim(item) AND item <> ''),
+  lent_at      timestamptz NOT NULL DEFAULT now(),
+  lent_by      jsonb NOT NULL,
+  returned_at  timestamptz,
+  returned_by  jsonb,
+  CHECK ((returned_at IS NULL) = (returned_by IS NULL))
+);
+CREATE INDEX loan_open ON desk.loan (person_id) WHERE returned_at IS NULL;
 
 CREATE TABLE desk.sale_payment (
   id            uuid PRIMARY KEY,

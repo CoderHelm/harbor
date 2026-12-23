@@ -300,7 +300,14 @@ export const REFERENCE = [
       ["listEntries", "List entries", "Lists who came in, newest first."],
       ["findAtDesk", "Search at the desk", "Finds people, today's guests and items while a name is being typed."],
       ["readDeskCard", "Get a person at the desk", "Returns what one club needs to serve a person, and nothing of another club."],
+      ["readFloor", "Get who is at the desk", "Returns who was refused and waits at the desk, the longest first, and who came in today."],
+      ["takeWaiting", "Take the next in line", "Gives this desk one person who waits, or the next in line, so no other desk takes them too."],
+      ["leaveWaiting", "Leave somebody who waits", "Gives a person back to the line, for any desk."],
       ["finishDeskNote", "Finish a desk note", "Marks a note as dealt with. It stays on the person and no longer comes up at the desk."],
+    ] },
+    { slug: "loans", name: "Loans", object: "Loan", about: "What a person took along and has to give back, such as a towel or a lock.", routes: [
+      ["lendItem", "Create a loan"],
+      ["takeLoanBack", "Return a loan", "Writes down that it came back."],
     ] },
     { slug: "guests", name: "Guests", object: "Guest", about: "Passes for people who come with a member.", routes: [
       ["listGuests", "List guests", "Lists the guests expected at a club today, and those who came."],
@@ -313,6 +320,7 @@ export const REFERENCE = [
       ["listSales", "List sales", "Lists sales, returns and payments at the desk, newest first."],
       ["returnSale", "Return items", "Takes items back and gives the money back, never more than was sold. Only a person can."],
       ["takeDeskPayment", "Take a payment at the desk", "Takes money toward what a person owes, never more than they owe."],
+      ["chargeAtDesk", "Charge a card on file at the desk", "Charges the card or bank account on file for what a person owes. Only a person who is signed in can."],
     ] },
     { slug: "drawers", name: "Cash drawers", object: "Drawer", about: "The cash at a desk, from the count in the morning to the count at night.", routes: [
       ["openDrawer", "Open a drawer", "Opens the cash drawer at a desk."],

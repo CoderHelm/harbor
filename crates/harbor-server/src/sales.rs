@@ -677,6 +677,54 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     finish_sale(app, change, &caller, &sale, "payment.taken").await
 }
 
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct NewDeskCharge {
+    pub club_id: Uuid,
+    /// Who pays. They stand at the desk, or pay for whoever does.
+    pub person_id: Uuid,
+    /// The card or bank account on file that was named to them.
+    pub method_id: Uuid,
+    pub amount_minor: i64,
+    /// What they owed on the screen. When that has changed meanwhile, nothing is taken.
+    pub owed_minor: i64,
+    /// Take the same amount although it was taken from them in the last ten minutes.
+    #[serde(default)]
+    pub again: bool,
+}
+
+/// Charge the card or bank account on file for what somebody owes, while they stand at the desk. Never more than they owe,
+/// and only by a person who is signed in. What holds a charge back elsewhere holds it back here.
+#[utoipa::path(post, path = "/v1/desk/charges", operation_id = "chargeAtDesk", tag = "Desk sales", request_body = NewDeskCharge,
+    responses((status = 201, body = payments::Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn charge(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewDeskCharge>) -> Result<Answer> {
+    caller.person()?;
+    caller.need_at("desk.use", body.club_id)?;
+    let mut db = app.pool.acquire().await?;
+    let person = at_desk(&mut db, &caller, body.person_id).await.map_err(people::no_such("person_id"))?;
+    let club = Club::read(&mut db, body.club_id).await?;
+    let account: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.account WHERE person_id = $1 AND club_id = $2 AND currency = $3")
+        .bind(person)
+        .bind(club.id)
+        .bind(&club.currency)
+        .fetch_optional(&mut *db)
+        .await?;
+    drop(db);
+    let ask = payments::NewPayment {
+        account_id: account.ok_or_else(|| Error::invalid("person_id", "They have no account at this club."))?,
+        amount_minor: body.amount_minor,
+        how: "stored".into(),
+        method_id: Some(body.method_id),
+        invoice_id: None,
+        owed_minor: Some(body.owed_minor),
+        again: body.again,
+        reference: None,
+        received_on: None,
+        more_than_owed: false,
+        even_if_open: false,
+    };
+    payments::take_with(app, caller, headers, ask, "desk.use", "POST /v1/desk/charges").await
+}
+
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct SaleFilter {

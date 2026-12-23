@@ -33,6 +33,7 @@ pub mod events;
 pub mod export;
 pub mod family;
 pub mod files;
+pub mod floor;
 pub mod hosted;
 pub mod imports;
 pub mod keeping;
