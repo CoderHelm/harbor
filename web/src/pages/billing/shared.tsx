@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import api, { ask, Failure, once, spent, type Schemas } from "../../api";
-import { useClub } from "../../club";
+import { choose, useClub } from "../../club";
 import { local, money } from "../../format";
 import { useSession } from "../../session";
-import { Button, Dialog, Empty, Failed, List, Loading, Page } from "../../ui";
+import { Button, type Column, Dialog, Empty, Failed, List, Loading, Page } from "../../ui";
 import { right } from "../settings/rights";
 import "../billing.css";
 
@@ -47,16 +47,18 @@ export function WhoCan({ to, needs, club }: { to: string; needs: string[]; club:
 export const wrong = (error: unknown, field: string) => (error instanceof Failure && error.field === field ? local(error.message) : undefined);
 export const Wrong = ({ error, fields = [] }: { error: unknown; fields?: string[] }) => (error && !(error instanceof Failure && error.field && fields.includes(error.field)) ? <Failed error={error} /> : null);
 
-/** Billing is done one club at a time, since each has its own numbers, taxes and bank. */
-export function OneClub({ title, children }: { title: string; children: (club: Schemas["Club"]) => ReactNode }) {
-  const { clubs, club, choose } = useClub();
+export type ClubLine = Schemas["ClubBilling"];
+
+/** Billing is done one club at a time, since each has its own numbers, taxes and bank. With all clubs chosen it opens with a line about each. */
+export function OneClub({ title, every, children }: { title: string; every: (clubs: ClubLine[]) => { about: string; columns: Column<ClubLine>[]; short?: (club: ClubLine) => ReactNode }; children: (club: Schemas["Club"]) => ReactNode }) {
+  const { clubs, club } = useClub();
   const only = club ?? (clubs.length === 1 ? clubs[0] : undefined);
+  const q = useQuery({ queryKey: ["billing", "clubs"], enabled: clubs.length > 1 && !only, queryFn: () => ask(api.GET("/v1/billing/clubs")) });
   if (only) return children(only);
-  return (
-    <Page title={title}>
-      {!clubs.length ? <Loading rows={3} /> : <List label="Clubs" rows={clubs} id={(c) => c.id} name={(c) => c.name} open={(c) => choose(c.id)} columns={[{ name: "Currency", right: true, phone: true, cell: (c) => c.currency }]} first="Choose a club" />}
-    </Page>
-  );
+  if (q.error) return <Page title={title}><Failed error={q.error} again={() => q.refetch()} /></Page>;
+  if (!q.data) return <Page title={title}><Loading rows={5} /></Page>;
+  const { about, columns, short } = every(q.data);
+  return <Page title={title} about={about}><List label="Clubs" first="Club" rows={q.data} id={(c) => c.club_id} name={(c) => c.club} open={(c) => choose(c.club_id)} columns={columns} short={short} /></Page>;
 }
 
 export const useSettings = (club: string) => useQuery({ queryKey: ["billing", "settings", club], queryFn: () => ask(api.GET("/v1/clubs/{id}/billing", { params: { path: { id: club } } })), enabled: Boolean(club) });

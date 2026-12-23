@@ -127,6 +127,20 @@ for (const [who, cents, turned] of [
   });
 }
 
+test("who owes is one number on every page", async ({ page }) => {
+  // Again when somebody pays in another test between two answers.
+  await expect(async () => {
+    const { attention } = await get<{ attention: { code: string; count: number }[] }>(page, "/v1/overview");
+    const people = attention.find((a) => a.code === "owes")!.count;
+    const owed = await get<{ people: number }>(page, "/v1/billing/debts");
+    const members = await get<{ count: number }>(page, "/v1/people?standing=owes");
+    expect([owed.people, members.count]).toEqual([people, people]);
+    await page.goto("/owed");
+    await expect(page.getByText(new RegExp(`^${people} people`))).toBeVisible({ timeout: 3000 });
+  }).toPass();
+  await expect(page.getByText(/^Pays by invoice, due /).first()).toBeVisible();
+});
+
 test("a total opens to what it is made of", async ({ page }) => {
   await page.goto(`/billing/${(await billed(page)).id}`);
   await page.locator("table a, table button.opens").first().click();
@@ -149,6 +163,20 @@ test("a paid bill gives the money back or keeps it as credit, and never both", a
   await expect(page).toHaveURL(/\/payments\?open=/);
   await expect(page.getByRole("dialog").getByRole("button", { name: /^Refund / })).toBeVisible();
   await page.screenshot({ path: "shots/billing-refund.png" });
+});
+
+test("with all clubs chosen the pages of one club open with a line about each", async ({ page }) => {
+  for (const [at, says] of [["/billing", "Newest run"], ["/matching", "To look at"], ["/billing-setup", "Status"]] as const) {
+    await page.goto(at);
+    await page.evaluate(() => localStorage.removeItem("harbor-club"));
+    await page.reload();
+    const clubs = page.getByRole("table", { name: "Clubs" });
+    await expect(clubs.getByRole("columnheader", { name: says })).toBeVisible();
+    const first = clubs.locator(".opens").first(), club = await first.innerText();
+    await first.click();
+    await expect(clubs).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Club: / })).toHaveAccessibleName(`Club: ${club}. Change`);
+  }
 });
 
 test("a page to pay on that the desk closed says so, and asks for nothing", async ({ page }) => {
