@@ -222,7 +222,8 @@ impl World {
             let says = string(listed, "/look");
             ensure!([MERCHANT, payment.as_str(), "let go of it"].iter().all(|w| says.contains(w)), "nothing says what to do about it: {listed}");
             let payer = self.told.iter().find(|t| t.account == *account).context("nobody knows the payer of a charge")?;
-            ensure!(!book.charges.iter().any(|c| c.reference == *payment), "the provider has the charge {payment}, sent word of it, and Harbor does not know");
+            let there: Vec<_> = book.charges.iter().filter(|c| c.reference == *payment).collect();
+            ensure!(there.is_empty(), "the provider has the charge {payment} of {}, sent word of it, and Harbor does not know: {there:?}", payer.name);
             let more: Vec<_> = book.charges.iter().filter(|c| c.shopper == payer.shopper && c.token != READER && c.at > *since).collect();
             ensure!(more.is_empty(), "{} was charged while nobody knew how the charge {payment} ended: {more:?}", payer.name);
         }
