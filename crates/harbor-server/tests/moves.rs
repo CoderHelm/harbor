@@ -693,6 +693,10 @@ async fn nobody_is_switched_or_charged_while_it_is_open_who_shares_a_bill(pool: 
     let real: String = sqlx::query_scalar("SELECT pg_get_functiondef('platform.shares_open(text)'::regprocedure)").fetch_one(&pool).await.unwrap();
     let (n, ada, fay) = (id(&pool, "clubs", "N").await, id(&pool, "people", "ada").await, id(&pool, "people", "fay").await);
     let path = format!("/v1/moves/{north}/turns");
+    let last: Uuid = sqlx::query_scalar("SELECT id FROM platform.import_batch WHERE state = 'done' AND whole ORDER BY finished_at DESC LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
 
     for (why, sql, says) in SHARES_OPEN {
         sqlx::raw_sql(*sql).execute(&pool).await.unwrap();
@@ -704,7 +708,9 @@ async fn nobody_is_switched_or_charged_while_it_is_open_who_shares_a_bill(pool: 
         }
         let steps = boss.get(&format!("/v1/moves/{north}")).await.body["steps"].clone();
         let way = steps.as_array().unwrap().iter().find(|s| s["key"] == "switch").unwrap()["in_the_way"].clone();
-        assert!(way.as_array().unwrap().iter().any(|w| w["step"] == "check" && w["message"].as_str().unwrap().contains(says)), "{why}: {way}");
+        let open = way.as_array().unwrap().iter().find(|w| w["step"] == "check" && w["message"].as_str().unwrap().contains(says));
+        let to = if *why == "not_said" { json!(last) } else { Value::Null };
+        assert_eq!(open.unwrap_or_else(|| panic!("{why}: {way}"))["import_id"], to, "{why}");
         settle_shares(&pool, &real).await;
     }
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.move_turn").fetch_one(&pool).await.unwrap(), 0);

@@ -228,6 +228,17 @@ pub(super) async fn unsettled(db: &mut PgConnection, source: Option<&str>) -> Re
     }))
 }
 
+/// The import under which a person can write that nobody shares a bill, when that is what is missing.
+pub(super) async fn where_to_say(db: &mut PgConnection, source: Option<&str>) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole AND platform.shares_open($1) = 'not_said'
+         ORDER BY finished_at DESC, id DESC LIMIT 1",
+    )
+    .bind(source)
+    .fetch_optional(db)
+    .await?)
+}
+
 /// Refuses until it is settled who shares a bill. After the switch no file changes who pays any more.
 pub(super) async fn settled(db: &mut PgConnection, about: &MoveRow) -> Result<()> {
     unsettled(db, about.source.as_deref()).await?.map_or(Ok(()), |why| Err(Error::conflict(why)))

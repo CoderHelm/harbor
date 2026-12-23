@@ -26085,6 +26085,14 @@
           "step": {
             "type": "string",
             "description": "Where to deal with it: the key of a step."
+          },
+          "import_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The import to open, when it is dealt with there."
           }
         }
       },

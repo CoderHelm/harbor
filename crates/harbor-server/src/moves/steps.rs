@@ -23,6 +23,8 @@ pub struct InTheWay {
     pub message: String,
     /// Where to deal with it: the key of a step.
     pub step: String,
+    /// The import to open, when it is dealt with there.
+    pub import_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -116,7 +118,7 @@ fn found(done: bool, evidence: impl Into<String>) -> Found {
 }
 
 fn way(found: &mut Found, step: &str, message: impl Into<String>) {
-    found.way.push(InTheWay { message: message.into(), step: step.into() });
+    found.way.push(InTheWay { message: message.into(), step: step.into(), import_id: None });
 }
 
 fn count(n: i64, one: &str, many: &str) -> String {
@@ -323,6 +325,9 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         }
         if let Some(why) = shares::unsettled(db, about.source.as_deref()).await? {
             way(&mut switch, "check", why);
+            if let Some(w) = switch.way.last_mut() {
+                w.import_id = shares::where_to_say(db, about.source.as_deref()).await?;
+            }
         } else if let Some(why) = payers::changes_since(db, about.source.as_deref(), true).await? {
             way(&mut switch, "check", why);
         } else if let Some(why) = payers::in_words(&apart) {
