@@ -1,4 +1,4 @@
-.lead { max-width: 680px; margin-bottom: 32px; } .acts { display: contents; } .actions:has(> .acts:empty) { display: none; }
+.list + p { margin-top: 20px; } .lead { max-width: 680px; margin-bottom: 32px; } .acts { display: contents; } .actions:has(> .acts:empty) { display: none; }
 .line { display: block; } .choices { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 4px; }
 @media (min-width: 821px) { .differ table { table-layout: fixed; } .differ thead th:not(:first-child) { width: 17%; } }
 .told { display: grid; gap: 16px; padding-top: 16px; } .told dt { font-weight: 600; } .told dd { margin: 0; color: var(--mute); }

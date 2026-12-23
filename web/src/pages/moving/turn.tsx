@@ -21,7 +21,7 @@ export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
   return (
     <>
       <Now
-        label="Where it stands" title={`${t.rehearsal ? "Rehearsal" : what}: ${turnWords[t.state]?.toLowerCase()}`} problem={bills && !t.confirmed_at}
+        label="Where it stands" title={`${t.rehearsal ? "Rehearsal" : what}: ${turnWords[t.state]?.replace(/^./, (l) => l.toLowerCase())}`} problem={bills && !t.confirmed_at}
         action={live && <Button onClick={() => setBack(true)}>Go back</Button>}
       >
         <p role={busy ? "status" : undefined}>
