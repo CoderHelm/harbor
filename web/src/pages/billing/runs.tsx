@@ -58,6 +58,7 @@ function Waiting({ overview: b }: { overview: Schemas["BillingOverview"] }) {
     { n: b.write_offs, say: n(b.write_offs, "write off to approve", "write offs to approve"), to: "/owed?filter=write_off" },
     { n: b.unanswered, say: n(b.unanswered, "charge has no answer from the provider", "charges have no answer from the provider"), to: "/payments?state=open" },
     { n: b.look, say: n(b.look, "payment to look at", "payments to look at"), to: "/payments?state=look" },
+    { n: b.asked_before, say: n(b.asked_before, "payment from before the database was put back to look up", "payments from before the database was put back to look up"), to: "/billing/put-back" },
     { n: b.unmatched, say: n(b.unmatched, "line in a payout that does not match", "lines in payouts that do not match"), to: "/matching" },
   ];
   const rows = [...b.left_out.map((l) => ({ n: l.payers, say: `${n(l.payers, "payer was", "payers were")} not billed for ${month(l.month)}`, to: `/billing/${l.run_id}?state=held`, more: undefined })), ...all.filter((r) => r.n > 0)];

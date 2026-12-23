@@ -49,7 +49,22 @@ pub enum Next {
     Stop,
 }
 
+/// What a member is told once a person allowed Harbor to charge them again, whatever stood in the way before.
+pub const TOLD_AGAIN: &str = "A payment to us is still open. We will try to collect it again soon. You can also pay another way, or talk to us.";
+
+/// What a member is told when no other try is planned, although the reason alone would allow one.
+const NONE_PLANNED: &str = "Your payment did not go through, and it is still open. Please pay now or another way, or talk to us.";
+
 impl Cause {
+    /// What a member is told about a debt. It announces another try exactly when `will_try` says that one comes.
+    pub fn told_of_debt(self, bank: bool, will_try: bool) -> &'static str {
+        match (will_try, matches!(self.next(), Next::Again | Next::NobodysFault)) {
+            (true, false) => TOLD_AGAIN,
+            (false, true) => NONE_PLANNED,
+            _ => self.told(bank),
+        }
+    }
+
     pub fn next(self) -> Next {
         match self {
             Self::Provider => Next::NobodysFault,
@@ -301,6 +316,10 @@ mod tests {
                 assert!(!said.is_empty() && !said.contains("declined") && !said.contains("refused"), "{said}");
             }
             assert_eq!(c.told(false).contains("We will try again"), matches!(c.next(), Next::Again | Next::NobodysFault), "{}", c.name());
+            for (bank, will_try) in [(true, true), (true, false), (false, true), (false, false)] {
+                let said = c.told_of_debt(bank, will_try);
+                assert_eq!(said.contains("We will try"), will_try, "{}: {said}", c.name());
+            }
         }
     }
 }

@@ -31,6 +31,26 @@ Aurora always restores into a new database cluster and leaves the running one al
 3. Install Harbor under a second name with `RestoreFromSnapshot` set to that snapshot.
 4. Look at it, and decide which of the two to keep.
 
+## Payments after a restore
+
+A database that was put back does not know what was charged since. So Harbor takes no payment from it, not in a billing run, not by itself and not at the desk, until somebody says so.
+
+Harbor notices this without your help. Before each payment it keeps a mark in the bucket of files, and it compares the two when it starts, every few minutes and before each payment.
+
+1. Open **Billing**. A line at the top says that no payments are taken, and lists what was asked for since.
+2. Say for each payment without an answer what became of it. The payment provider's own pages show that.
+3. Sign in again and choose **Take payments again**. Your role needs "Change sign-in, API keys and updates" and "Take payments and send bills" at every club.
+
+From then on this is the only copy that takes payments. An older one that still runs stops by itself when both use the same bucket.
+
+| After | Harbor lists what was asked for since |
+| --- | --- |
+| A restore beside the same bucket of files | Yes |
+| A restore to a time before Harbor kept these marks | Only from the first mark on. The page says so, and you look at the provider for the time before |
+| An install under a second name, or one whose bucket was deleted | No. Its files are new, so it only says that you have to look at the provider |
+
+An install that was made from a snapshot before Harbor had this check asks once too.
+
 ## What a snapshot leaves out
 
 - **Staff sign-in.** Staff are in Amazon Cognito. After installing from a snapshot, the first admin gets a new first password by email and the others are added again.

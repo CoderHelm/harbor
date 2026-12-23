@@ -6,6 +6,7 @@ import { areasFor, placeOf, places } from "./areas";
 import { useClub } from "./club";
 import { frontDoor, HOSTED, HOSTING } from "./hosting";
 import { Palette } from "./palette";
+import { PutBack } from "./pages/billing/put-back";
 import { PayLink } from "./pages/pay-link";
 import { WhoCharges } from "./pages/who-charges";
 import { Asleep, DEMO, DemoBar, Welcome } from "./pages/demo";
@@ -80,6 +81,7 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
       {!here?.alone && <Bars session={session} onFind={() => setFinding(true)} />}
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />
+        {here?.area === "Billing" && <PutBack />}
         {here?.area === "Billing" && <WhoCharges />}
         <Routes>
           {places.flatMap((p) => [

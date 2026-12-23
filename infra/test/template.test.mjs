@@ -140,6 +140,19 @@ test("the function that calls providers marks a question before it asks, where n
   assert.ok(text(announced).includes("payments/asks/") && !text(announced).includes("payments/begun"));
 });
 
+test("what was asked of a payment provider last outlives the database, and is asked for before every payment", () => {
+  for (const role of ["ApiRole", "WorkerRole"]) for (const action of ["s3:GetObject", "s3:PutObject"]) {
+    const may = where(t.Resources[role].Properties.Policies, "HoldsOne").flatMap((p) => p.PolicyDocument.Statement).filter((s) => [s.Action].flat().includes(action));
+    assert.ok(text(may).includes("/asked/*"), `${role} ${action}`);
+  }
+  for (const [id, role] of of("AWS::IAM::Role")) for (const s of statements(role)) assert.ok(![s.Action].flat().includes("s3:DeleteObject") || !text(s.Resource).includes("/asked/"), id);
+  const teller = statements(t.Resources.TellerRole).filter((s) => text(s.Resource).includes("/asked/"));
+  assert.deepEqual(new Set(teller.map((s) => s.Action)), new Set(["s3:GetObject"]), "whoever asks providers reads which questions were left behind");
+  assert.ok(text(teller).includes("/asked/gone.json"));
+  assert.ok(!t.Resources.Files.Properties.LifecycleConfiguration.Rules.some((r) => text(r).includes("asked")));
+  for (const id of ["Api", "Worker"]) assert.deepEqual(t.Resources[id].Properties.Environment.Variables.HARBOR_FROM_SNAPSHOT, { Ref: "RestoreFromSnapshot" });
+});
+
 test("photos can be stored, shown and replaced, and go with a copy of the demo", () => {
   const may = (role) => statements(t.Resources[role]).filter((s) => [s.Resource].flat().some((r) => text(r).includes("/photos/*"))).flatMap((s) => s.Action).toSorted();
   assert.deepEqual([...new Set(may("ApiRole"))], ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"]);

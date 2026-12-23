@@ -2137,6 +2137,230 @@
         }
       }
     },
+    "/v1/billing/put-back": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Whether payments wait because the database was put back to an earlier time.",
+        "operationId": "readPutBack",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentsNow"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/put-back/asks": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "What was asked for before the database was put back and has no end yet, page by page. Those that only a person can look up come first.",
+        "operationId": "listPutBackAsks",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "all",
+            "in": "query",
+            "description": "Those that have an end too.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The last one of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Up to 200. Without it 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PutBackAsks"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/put-back/asks/{id}/looked-up": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Say what became of a payment or refund whose payer or payment is not in this database. It is then off the list. Takes a person who just signed in.",
+        "operationId": "lookedUpPutBackAsk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskLookedUp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PutBackAsk"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/put-back/{id}/go-on": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Take payments again after the database was put back. From then on no other copy of it does. Takes a person who just signed in.",
+        "operationId": "goOnAfterPutBack",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentsNow"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/billing/return-rates": {
       "get": {
         "tags": [
@@ -12187,7 +12411,7 @@
           {
             "name": "state",
             "in": "query",
-            "description": "`paid`, `declined`, `open` for ones without an answer, or `look` for ones a person should look at.",
+            "description": "`paid`, `declined` with the ones that were not taken after all, `open` for ones without an answer, or `look` for ones a person should look at.",
             "required": false,
             "schema": {
               "type": "string"
@@ -12465,7 +12689,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.",
+        "summary": "Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment, or when it was asked for before the database was put back. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.",
         "operationId": "letGoOfPayment",
         "parameters": [
           {
@@ -17980,6 +18204,30 @@
           }
         }
       },
+      "AskLookedUp": {
+        "type": "object",
+        "required": [
+          "there",
+          "reason"
+        ],
+        "properties": {
+          "provider_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's number for it, when it is there."
+          },
+          "reason": {
+            "type": "string",
+            "description": "What was found, and what was done about it."
+          },
+          "there": {
+            "type": "boolean",
+            "description": "Whether the provider has it: the payment was taken, or the refund went out."
+          }
+        }
+      },
       "AskNow": {
         "type": "object",
         "required": [
@@ -18624,9 +18872,15 @@
               "next_month",
               "has_provider",
               "left_out",
+              "asked_before",
               "runs"
             ],
             "properties": {
+              "asked_before": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Payments and refunds from before the database was put back that only a person can look up."
+              },
               "currency": {
                 "type": "string"
               },
@@ -22570,7 +22824,7 @@
         "properties": {
           "action": {
             "type": "string",
-            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again."
+            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again. For one that counts only\nbecause a person found it at the provider, `not_collected` says that it was not taken after all: it is owed again."
           },
           "provider_says_final": {
             "type": "boolean",
@@ -23534,6 +23788,13 @@
           "currency": {
             "type": "string"
           },
+          "decided_why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the person wrote who decided about it."
+          },
           "happened_at": {
             "type": "string",
             "format": "date-time"
@@ -23575,7 +23836,7 @@
           },
           "to_say": {
             "type": "string",
-            "description": "What the payer can be told."
+            "description": "What the payer can be told. Empty once somebody has decided and Harbor does not try again by itself, or has tried since."
           }
         }
       },
@@ -32010,6 +32271,10 @@
           "currency",
           "state",
           "cause",
+          "asked_before",
+          "by_word",
+          "not_confirmed",
+          "not_taken",
           "created_at",
           "version"
         ],
@@ -32021,6 +32286,14 @@
           "amount_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "asked_before": {
+            "type": "boolean",
+            "description": "Whether it was asked for before the database was put back. The provider told that database what became of it, so a\nperson who finds it there says so, and it counts at once."
+          },
+          "by_word": {
+            "type": "boolean",
+            "description": "Whether it counts only because a person found it at the provider. Until the provider says it too, a person can say\nthat it was not taken after all, as `not_collected` to `/v1/billing/failures/{id}`."
           },
           "cause": {
             "type": "string",
@@ -32079,6 +32352,14 @@
             ],
             "description": "Why a person should look at it."
           },
+          "not_confirmed": {
+            "type": "boolean",
+            "description": "Whether Harbor gives nothing back for it yet, because only a person has said so far that the provider has it. It can be\ngiven back at the provider directly."
+          },
+          "not_taken": {
+            "type": "boolean",
+            "description": "Whether a person said that it was not taken after all. It paid nothing, whatever `state` says, and is owed again."
+          },
           "payer": {
             "type": [
               "string",
@@ -32135,6 +32416,22 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "PaymentsNow": {
+        "type": "object",
+        "properties": {
+          "put_back": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PutBack",
+                "description": "Why no payments are taken. Nothing when they are."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -33930,6 +34227,168 @@
           "try",
           "link"
         ]
+      },
+      "PutBack": {
+        "type": "object",
+        "required": [
+          "id",
+          "why",
+          "found_at",
+          "all_known",
+          "before_first",
+          "waiting",
+          "total",
+          "open",
+          "asked"
+        ],
+        "properties": {
+          "all_known": {
+            "type": "boolean",
+            "description": "Whether Harbor could read everything that was asked for since."
+          },
+          "asked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PutBackAsk"
+            },
+            "description": "The first 200 of them. The others are read with `listPutBackAsks`."
+          },
+          "before_first": {
+            "type": "boolean",
+            "description": "Whether this database is from before Harbor kept a list at all. What was asked for before that is not on it."
+          },
+          "found_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "knows_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The last thing this database knows is from then. What was done since, such as cash that was taken, is not in it."
+          },
+          "open": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many there are at the clubs of whoever asks, and how many of them have no end yet."
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payments and refunds that wait for another one of the same payer to end."
+          },
+          "why": {
+            "type": "string",
+            "description": "`older` when payments were asked for after the time this database is from, or `elsewhere` when it\nis not beside the files it was used with, so that Harbor cannot tell."
+          }
+        }
+      },
+      "PutBackAsk": {
+        "type": "object",
+        "required": [
+          "id",
+          "is_refund",
+          "amount_minor",
+          "currency",
+          "asked_at",
+          "state",
+          "was_open"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "asked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The payment or refund."
+          },
+          "is_refund": {
+            "type": "boolean"
+          },
+          "outcome": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What a person found out about one that is `by_hand`: `done` or `not_done`."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who was asked to pay, or got it back. Nobody when they are not in this database."
+          },
+          "payment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The payment to open, when it is on the list."
+          },
+          "stands": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How the payment or refund stands, when it is on the list."
+          },
+          "state": {
+            "type": "string",
+            "description": "`waiting`, `listed`, or `by_hand` when only a person can look for it at the provider."
+          },
+          "was_open": {
+            "type": "boolean",
+            "description": "Whether this database knew it already, and only not what became of it."
+          }
+        }
+      },
+      "PutBackAsks": {
+        "type": "object",
+        "required": [
+          "total",
+          "asks"
+        ],
+        "properties": {
+          "asks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PutBackAsk"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many there are in all, whichever page this is."
+          }
+        }
       },
       "Qualification": {
         "type": "object",

@@ -19,6 +19,7 @@ pub mod owed;
 pub mod pay_links;
 pub mod payments;
 pub mod provider;
+pub mod put_back;
 pub mod runs;
 pub mod settings;
 pub mod shares;
@@ -44,6 +45,9 @@ pub(crate) async fn provider_said(db: &mut sqlx::PgConnection, provider_account:
 
 /// What is done every day: loose ends, debts, installments and payouts. One club's trouble does not hold up another's.
 pub async fn daily(app: &App) {
+    if let Err(e) = put_back::look(app).await {
+        tracing::error!(error = %e, "could not see whether this database is the one that asked for the last payment");
+    }
     let clubs: Vec<uuid::Uuid> = match sqlx::query_scalar("SELECT id FROM platform.club WHERE state <> 'closed' ORDER BY id").fetch_all(&app.pool).await {
         Ok(clubs) => clubs,
         Err(e) => return tracing::error!(error = %e, "the daily billing work could not start"),

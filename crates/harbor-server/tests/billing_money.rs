@@ -458,6 +458,7 @@ async fn payouts_are_matched_and_what_does_not_match_is_listed(pool: PgPool) {
         kind: "payment".into(),
         provider_ref,
         payment_ref: None,
+        reference: None,
         gross_minor,
         fee_minor: 345,
     };
@@ -939,6 +940,7 @@ async fn a_payout_heard_of_before_its_payments_is_matched_when_they_are(pool: Pg
         kind: "payment".into(),
         provider_ref: Some(format!("demo_{}", ids[n].simple())),
         payment_ref: None,
+        reference: None,
         gross_minor,
         fee_minor: 0,
     };
@@ -1012,6 +1014,7 @@ async fn a_payout_and_a_notice_match_in_either_order(pool: PgPool) {
                 kind: kind.into(),
                 provider_ref: Some(provider_ref),
                 payment_ref: None,
+                reference: None,
                 gross_minor,
                 fee_minor: 0,
             };
@@ -1069,6 +1072,7 @@ async fn the_regular_work_looks_again_and_leaves_what_a_person_settled(pool: PgP
         kind: "payment".into(),
         provider_ref: Some(provider_ref),
         payment_ref: None,
+        reference: None,
         gross_minor: PRICE,
         fee_minor: 0,
     };
@@ -1110,6 +1114,7 @@ async fn a_payout_heard_of_before_a_refund_or_a_dispute_is_matched_when_they_are
         kind: kind.into(),
         provider_ref: Some(provider_ref),
         payment_ref: None,
+        reference: None,
         gross_minor: -PRICE,
         fee_minor: 0,
     };

@@ -10,8 +10,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    About, Answer, Charge, Keys, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage, hmac_sha256, same,
-    send, text,
+    About, Answer, ByNumber, Charge, Keys, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage,
+    hmac_sha256, same, send, text,
 };
 use crate::files::Files;
 
@@ -215,6 +215,7 @@ fn payout_line(v: &Value) -> Option<PayoutLine> {
         kind: kind.into(),
         provider_ref: source.or_else(|| text(v, "/source/id")).or_else(|| text(v, "/source")),
         payment_ref: text(v, "/source/payment_intent"),
+        reference: v.get("source").filter(|_| kind == "payment").and_then(|s| our(s, "harbor_payment")),
         gross_minor: v.get("amount")?.as_i64()?,
         fee_minor: v.get("fee")?.as_i64()?,
     })
@@ -427,6 +428,7 @@ impl Stripe<'_> {
                         let answer_by = object.pointer("/evidence_details/due_by").and_then(Value::as_i64).and_then(|t| chrono::DateTime::from_timestamp(t, 0));
                         return Ok(text(object, "/payment_intent").map_or(About::Other, |payment_ref| About::Warned {
                             payment_ref,
+                            reference: None,
                             kind: "inquiry".into(),
                             code: text(object, "/reason"),
                             answer_by,
@@ -437,6 +439,7 @@ impl Stripe<'_> {
                 match (text(object, "/payment_intent"), text(object, "/id"), object.get("amount").and_then(Value::as_i64)) {
                     (Some(payment_ref), Some(provider_ref), Some(amount_minor)) => About::Dispute {
                         payment_ref,
+                        reference: None,
                         provider_ref,
                         amount_minor,
                         state: state.into(),
@@ -490,6 +493,32 @@ impl Provider for Stripe<'_> {
             Ok(sure) => self.look_for_charge(c, sure).await,
             Err(answer) => answer,
         }
+    }
+
+    async fn by_number(&self, n: &ByNumber) -> Answer {
+        let sure = match self.at_its_account(n.reference, false).await {
+            Ok(sure) => sure,
+            Err(Answer::Refused { why }) => return Answer::Unknown { why },
+            Err(answer) => return answer,
+        };
+        // It goes into an address, and no number of Stripe has anything else in it.
+        if !n.number.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Answer::Charge(Outcome::NotKnown);
+        }
+        or(self.get(&format!("/payment_intents/{}", n.number), &[]).await, |r| match r.status {
+            200 => match intent(&r.body) {
+                Answer::Charge(paid @ Outcome::Paid { .. }) => {
+                    let same = matches!(&paid, Outcome::Paid { provider_ref, amount_minor, currency }
+                        if *provider_ref == n.number && *amount_minor == n.amount_minor && *currency == n.currency);
+                    Answer::Charge(if same && our(&r.body, "harbor_payment") == Some(n.reference) { paid } else { Outcome::NotKnown })
+                }
+                Answer::Charge(_) => Answer::Charge(Outcome::NotKnown),
+                other => other,
+            },
+            404 if sure => Answer::Charge(Outcome::NotKnown),
+            404 => not_there(),
+            _ => Answer::Unknown { why: format!("Stripe answered {}.", r.status) },
+        })
     }
 
     async fn refund(&self, r: &Refund) -> Answer {
