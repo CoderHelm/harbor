@@ -12064,6 +12064,65 @@
         }
       }
     },
+    "/v1/moves/{id}/turns/{turn}/go-on": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Go on with a switch or a way back that stands still. It does what was asked for before, and nothing twice.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "goOnWithSwitch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Turn"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/moves/{id}/turns/{turn}/payers": {
       "get": {
         "tags": [
@@ -17740,66 +17799,6 @@
             }
           },
           "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/moves/{id}/turns/{turn}/go-on": {
-      "post": {
-        "tags": [
-          "Moving data"
-        ],
-        "summary": "Go on with a switch or a way back that stands still. It does what was asked for before, and nothing twice.",
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
-        "operationId": "goOnWithSwitch",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "turn",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Turn"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -24409,6 +24408,20 @@
             "type": "boolean",
             "description": "No delivery was loaded for more than twice the expected time."
           },
+          "late_why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is late: `none_came`, `not_checked` when one came whose check or load did not come to its end, or `waits` when one\nwaits for a person."
+          },
+          "not_taken": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a delivery that lies in the folder could not be taken."
+          },
           "shrink_percent": {
             "type": "integer",
             "format": "int32"
@@ -24431,18 +24444,6 @@
             "type": "integer",
             "format": "int64",
             "description": "Deliveries that wait for a person."
-          },
-          "late_why": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "not_taken": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         }
       },
@@ -32028,14 +32029,15 @@
             },
             "description": "Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well."
           },
-          "totals": {
-            "$ref": "#/components/schemas/Totals"
-          },
           "stands_still": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/StandsStill"
-            }
+            },
+            "description": "Switches to Harbor, or back, that do not come to their end by themselves. Empty when all is well."
+          },
+          "totals": {
+            "$ref": "#/components/schemas/Totals"
           }
         }
       },
@@ -39198,6 +39200,48 @@
           }
         }
       },
+      "StandsStill": {
+        "type": "object",
+        "description": "A switch or a way back that a person has to look at.",
+        "required": [
+          "move_id",
+          "turn_id",
+          "club",
+          "state",
+          "rehearsal",
+          "since"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "move_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rehearsal": {
+            "type": "boolean"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "description": "`switching` or `returning`."
+          },
+          "turn_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "StepNow": {
         "type": "object",
         "required": [
@@ -40050,10 +40094,10 @@
           "rehearsal",
           "activities",
           "state",
+          "stands_still",
           "started_at",
           "people",
-          "open_changes",
-          "stands_still"
+          "open_changes"
         ],
         "properties": {
           "activities": {
@@ -40110,6 +40154,10 @@
             ],
             "format": "date-time"
           },
+          "stands_still": {
+            "type": "boolean",
+            "description": "It takes longer than it should, or Harbor could not come to its end. A person can go on with it."
+          },
           "started_at": {
             "type": "string",
             "format": "date-time"
@@ -40140,9 +40188,6 @@
               "string",
               "null"
             ]
-          },
-          "stands_still": {
-            "type": "boolean"
           }
         }
       },
@@ -41373,43 +41418,6 @@
           "version": {
             "type": "string",
             "description": "Sent back to say that the payer agreed to these words and no others."
-          }
-        }
-      },
-      "StandsStill": {
-        "type": "object",
-        "required": [
-          "move_id",
-          "turn_id",
-          "club",
-          "state",
-          "rehearsal",
-          "since"
-        ],
-        "properties": {
-          "move_id": {
-            "type": "string"
-          },
-          "turn_id": {
-            "type": "string"
-          },
-          "club": {
-            "type": "string"
-          },
-          "state": {
-            "type": "string"
-          },
-          "since": {
-            "type": "string"
-          },
-          "rehearsal": {
-            "type": "boolean"
-          },
-          "failure": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         }
       }

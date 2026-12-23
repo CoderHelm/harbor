@@ -1,5 +1,6 @@
 import api, { ask, type Schemas, sure } from "../../api";
 import { ago } from "../../format";
+import { may, useSession } from "../../session";
 import { Button, Failed, LinkButton, Now, Problem } from "../../ui";
 import { type Move, type Turn, useDo } from "./use";
 
@@ -24,8 +25,11 @@ export function UnderWay({ move: m, turn: t, label, title }: { move: Move; turn:
 }
 
 /** For the page staff look at first. */
-export const StandsStill = ({ of: s }: { of: Schemas["StandsStill"] }) => (
-  <Now problem title={s.rehearsal ? `The rehearsal at ${s.club} stands still` : s.state === "switching" ? `The switch of ${s.club} stands still` : `Going back stands still at ${s.club}`} action={<LinkButton to={`/move/club/${s.move_id}/switch/${s.turn_id}`}>Open it</LinkButton>}>
-    <p>{s.failure ?? `Harbor began it ${ago(s.since)} and has not come to the end.`}</p>
-  </Now>
-);
+export function StandsStill({ of: s }: { of: Schemas["StandsStill"] }) {
+  const session = useSession().data;
+  return (
+    <Now problem title={s.rehearsal ? `The rehearsal at ${s.club} stands still` : s.state === "switching" ? `The switch of ${s.club} stands still` : `Going back stands still at ${s.club}`} action={may(session, ["imports.run"]) && <LinkButton to={`/move/club/${s.move_id}/switch/${s.turn_id}`}>Open it</LinkButton>}>
+      <p>{s.failure ?? `Harbor began it ${ago(s.since)} and has not come to the end.`}</p>
+    </Now>
+  );
+}
