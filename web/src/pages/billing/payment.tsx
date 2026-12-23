@@ -5,6 +5,7 @@ import api, { ask, sure, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { date, dayOf, moment, money } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, SidePanel, Sum, Tick, toast } from "../../ui";
+import { Copy } from "../settings/parts";
 import { Decision } from "./decide";
 import { how, paymentWord, standing, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
@@ -91,6 +92,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
   if (!p) return <SidePanel title="Payment" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={4} />}</SidePanel>;
   const late = Boolean(p.collects_until) && new Date(p.collects_until!) <= new Date();
   const c = p.currency, left = (p.taken_minor ?? 0) - p.refunded_minor, open = ["sent", "unknown", "pending"].includes(p.state);
+  const byProvider = Boolean(p.provider) && (open || Boolean(p.provider_ref));
   const refundable = p.state === "paid" && left > 0 && !p.not_confirmed && p.disputes.every((d) => d.state === "won");
   const madeOf: [ReactNode, ReactNode][] = p.paid.map((x) => [<Link key={x.invoice_id} className="link" to={`/invoices/${x.invoice_id}`}>{x.number}</Link>, money(x.amount_minor, c)]);
   if (p.to_credit_minor) madeOf.push(["Kept as credit", money(p.to_credit_minor, c)]);
@@ -100,21 +102,22 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
     <SidePanel title={money(p.taken_minor ?? p.amount_minor, c)} about={p.payer ?? undefined} onClose={onClose} foot={!writes ? (open || p.look || refundable) && <WhoCan to={open ? "ask the provider" : p.look && !late ? "mark this as looked at" : "give money back"} needs={["billing.write"]} club={p.club_id} /> : (open || (p.look && !late) || (decides && p.by_word) || refundable) &&
       <>
         {open && <Button busy={again.isPending} onClick={() => again.mutate()}>Ask the provider</Button>}
-        {decides && open && p.look && <Button onClick={() => setLettingGo(true)}>What became of it</Button>}
+        {decides && open && p.look && <Button onClick={() => setLettingGo(true)}>Enter result</Button>}
         {p.look && !late && !open && <Button busy={looked.isPending} onClick={() => looked.mutate()}>Looked at</Button>}
-        {decides && p.by_word && <Button onClick={() => setUndoing(true)}>It was not taken</Button>}
+        {decides && p.by_word && <Button onClick={() => setUndoing(true)}>Mark as not taken</Button>}
         {refundable && <Button onClick={() => setRefunding(true)}>Refund</Button>}
       </>
     }>
       {p.look && <p className="problem says">{p.look}</p>}
-      {p.not_confirmed && <p className="says">The provider has not confirmed this payment to Harbor yet, so it cannot be refunded here. It can be given back at the provider directly.</p>}
+      {p.not_confirmed && <p className="says">The provider has not confirmed this payment to Harbor yet, so it cannot be refunded here. It can be refunded at the provider directly.</p>}
       <Facts rows={[
         ["Status", standing(p)],
         ["Why", (["declined", "unknown", "missed"].includes(p.state) || (p.cause === "link" && p.state === "sent")) && tell(p)],
-        ["When", moment(p.created_at)], ["Paid with", p.label ?? how[p.how]], ["Reference", p.reference], ["Taken by", causes[p.cause] ?? p.cause],
+        ["When", moment(p.created_at)], ["Paid with", p.label ?? how[p.how]], ["Reference", !byProvider && p.reference], ["Taken by", causes[p.cause] ?? p.cause],
         ["Asked for", typeof p.taken_minor === "number" && p.taken_minor !== p.amount_minor && money(p.amount_minor, c)],
         ["In the bank", p.in_bank_on ? date(p.in_bank_on) : p.state === "paid" && !p.not_taken ? "Not yet" : null],
       ]} />
+      {byProvider && <div className="part"><Copy label={p.provider_ref ? "Reference at the provider" : "Reference to look for"} text={p.provider_ref ?? p.reference ?? p.id} /></div>}
       <Decision payment={p.id} />
       <Wrong error={again.error ?? looked.error} />
       {madeOf.length > 0 && p.state === "paid" && <div className="part"><h3>{p.not_taken ? "What it was for" : "What it paid"}</h3><Sum lines={madeOf} total={["Total", money(p.taken_minor ?? 0, c)]} /></div>}
@@ -127,7 +130,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
   );
 }
 
-/** Says what became of a payment without an answer, once somebody has looked at the provider. */
+/** Enters the result of a payment without an answer, once somebody has looked at the provider. */
 function LetGo({ payment: p, onClose }: { payment: Payment; onClose: () => void }) {
   const took = tookOther(p), sum = money(p.amount_minor, p.currency), payer = p.payer ?? "the payer";
   const [there, setThere] = useState(Boolean(p.found_ref)), [number, setNumber] = useState(""), [looked, setLooked] = useState(false), [anyway, setAnyway] = useState(false), [reason, setReason] = useState("");
@@ -135,10 +138,11 @@ function LetGo({ payment: p, onClose }: { payment: Payment; onClose: () => void 
   const found = useDo((_: void, key) => sure(() => api.POST("/v1/payments/{id}/found", { params: { path: { id: p.id } }, headers: key, body: { provider_ref: p.found_ref ? null : number.trim(), reason } })), () => { toast("Saved."); onClose(); });
   const does = there ? found : go, silent = wrong(go.error, "no_answer"), ready = there ? Boolean(p.found_ref || number.trim()) : looked;
   return (
-    <Dialog title={p.found_ref ? "Was this another payment?" : "What became of this payment?"} onClose={onClose}>
+    <Dialog title={p.found_ref ? "Was this another payment?" : "Payment result"} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending && ready) does.mutate(); }}>
         {p.found_ref ? <p>Somebody found it at the provider as {p.found_ref}. Take that back only if this number belongs to something else.</p> : took ? <p>{p.look} Give it back at the provider first. After that, {payer} owes {sum} as before.</p> : <>
-          <p>Look for {p.reference ?? p.id} in the provider's own list of payments first.</p>
+          <p>Look for this reference in the provider's own list of payments first.</p>
+          <Copy label="Reference" text={p.reference ?? p.id} />
           <Choose label="At the provider" value={there ? "there" : "gone"} onChange={(e) => setThere(e.target.value === "there")}><option value="gone">It is not there</option><option value="there">I found it</option></Choose>
         </>}
         {there ? !p.found_ref && <Field label="The provider's number for it" value={number} onChange={(e) => setNumber(e.target.value)} error={wrong(found.error, "provider_ref")} hint={p.asked_before ? "It then counts as paid, because the provider's notice went to the database that was replaced." : "Harbor waits for the provider's notice and charges nothing else until then."} /> : <>
@@ -159,12 +163,12 @@ function NotTaken({ payment: p, onClose }: { payment: Payment; onClose: () => vo
   const [reason, setReason] = useState("");
   const undo = useDo((_: void, key) => sure(() => api.POST("/v1/billing/failures/{id}", { params: { path: { id: p.id } }, headers: key, body: { action: "not_collected", reason, provider_says_final: false } })), () => { toast("It is owed again."); onClose(); });
   return (
-    <Dialog title="Was it not taken after all?" onClose={onClose}>
+    <Dialog title="Mark as not taken" onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!undo.isPending) undo.mutate(); }}>
         <p>This counts as paid because somebody found it at the provider as {p.found_ref}. The provider has not said so itself. If it was not taken, {p.payer ?? "the payer"} owes {money(p.taken_minor ?? p.amount_minor, p.currency)} again, and Harbor charges it with its next daily work. Nothing is sent to the provider now.</p>
         <Area label="How you know" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(undo.error, "reason")} />
         <Wrong error={undo.error} fields={["reason"]} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={undo.isPending} disabled={!reason.trim()}>It was not taken</Button></footer>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={undo.isPending} disabled={!reason.trim()}>Mark as not taken</Button></footer>
       </form>
     </Dialog>
   );

@@ -52,7 +52,7 @@ pub struct BillingOverview {
     pub returns: Option<ReturnRate>,
     /// Whoever a run left out because something went wrong, until they are billed or owe nothing for these days.
     pub left_out: Vec<LeftOutOfRun>,
-    /// Payments and refunds from before the database was put back that only a person can look up.
+    /// Payments and refunds from before the database was restored to an earlier time that only a person can look up.
     pub asked_before: i64,
     #[serde(flatten)]
     pub waits: Waits,

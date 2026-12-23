@@ -125,6 +125,14 @@ test("invented people come and go", async () => {
   await expect(heading("Welcome to Harbor Point")).toBeVisible({ timeout: 90_000 });
 });
 
+test("while a team is being restored every page says so", async () => {
+  const team = await (await page.request.get(`${at("point")}/v1/team`)).json();
+  await page.route("**/v1/team", (route) => route.fulfill({ json: { ...team, doing: "restore" } }));
+  await page.goto(at("point"));
+  await expect(page.getByRole("region", { name: "About this organization" })).toContainText("This organization is being restored to an earlier time.");
+  await page.unrouteAll();
+});
+
 test("a team is deleted by its administrator, and opened again", async () => {
   await page.goto(`${at("point")}/settings/team`);
   await expect(heading("Your organization")).toBeVisible();

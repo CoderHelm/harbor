@@ -2142,7 +2142,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Whether payments wait because the database was put back to an earlier time.",
+        "summary": "Whether payments are paused because the database was restored to an earlier time.",
         "operationId": "readPutBack",
         "responses": {
           "200": {
@@ -2171,7 +2171,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "What was asked for before the database was put back and has no end yet, page by page. Those that only a person can look up come first.",
+        "summary": "Payments and refunds to check after the database was restored to an earlier time, page by page. Those that only a person can look up come first.",
         "operationId": "listPutBackAsks",
         "parameters": [
           {
@@ -2240,7 +2240,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Say what became of a payment or refund whose payer or payment is not in this database. It is then off the list. Takes a person who just signed in.",
+        "summary": "Enter the result of a payment or refund whose payer or payment is not in this copy. It is then off the list. Takes a person who just signed in.",
         "operationId": "lookedUpPutBackAsk",
         "parameters": [
           {
@@ -2308,7 +2308,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Take payments again after the database was put back. From then on no other copy of it does. Takes a person who just signed in.",
+        "summary": "Resume payments after the database was restored to an earlier time. From then on no other copy of it takes any. Takes a person who just signed in.",
         "operationId": "goOnAfterPutBack",
         "parameters": [
           {
@@ -18879,7 +18879,7 @@
               "asked_before": {
                 "type": "integer",
                 "format": "int64",
-                "description": "Payments and refunds from before the database was put back that only a person can look up."
+                "description": "Payments and refunds from before the database was restored to an earlier time that only a person can look up."
               },
               "currency": {
                 "type": "string"
@@ -32289,7 +32289,7 @@
           },
           "asked_before": {
             "type": "boolean",
-            "description": "Whether it was asked for before the database was put back. The provider told that database what became of it, so a\nperson who finds it there says so, and it counts at once."
+            "description": "Whether it was asked for before the database was restored to an earlier time. The provider told that database what became of it, so a\nperson who finds it there says so, and it counts at once."
           },
           "by_word": {
             "type": "boolean",
@@ -32426,7 +32426,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PutBack",
-                "description": "Why no payments are taken. Nothing when they are."
+                "description": "Why payments are paused. Nothing when they are not."
               },
               {
                 "type": "null"

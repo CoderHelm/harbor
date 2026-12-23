@@ -298,13 +298,76 @@ test("a payment without an answer is let go only by whoever looked at the provid
   const look = "The card reader no longer knows this payment. Look for it at the provider.";
   await page.route(`**/v1/payments/${id}`, (route) => route.fulfill({ json: { ...paid, state: "unknown", taken_minor: null, paid: [], look } }));
   await page.goto(`/payments?open=${id}`);
-  await page.getByRole("button", { name: "What became of it" }).click();
+  await page.getByRole("button", { name: "Enter result" }).click();
   const dialog = page.getByRole("dialog").last(), go = dialog.getByRole("button", { name: "Let go" });
   await expect(go).toBeDisabled();
-  await sound(page, "billing what became of it");
+  await sound(page, "billing payment result");
   await dialog.getByLabel("I looked at the provider, and it was not paid").check();
   await expect(go).toBeEnabled();
   await dialog.getByLabel("At the provider", { exact: true }).selectOption("there");
   await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
   await page.screenshot({ path: "shots/billing-found-at-the-provider.png" });
+});
+
+test("on a phone a payment that is not simply paid says so beside its date", async ({ page }) => {
+  const says = [{ state: "unknown" }, { state: "declined" }, { refunded_minor: 5000 }, { look: "The amounts differ." }, {}];
+  await page.route("**/v1/payments?*", async (route) => {
+    const response = await route.fetch(), body = await response.json();
+    const plain = { ...body.payments[0], state: "paid", not_taken: false, amount_minor: 5000, taken_minor: 5000, refunded_minor: 0, look: null, decline_text: null };
+    return route.fulfill({ response, json: { next: null, payments: says.map((s, n) => ({ ...plain, ...s, id: `${plain.id.slice(0, -1)}${n}` })) } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/payments");
+  const names = page.getByRole("table", { name: "Payments" }).getByRole("rowheader");
+  await expect(names).toHaveCount(5);
+  for (const [n, word] of ["No answer yet", "Refused", "Refunded", "To check"].entries()) await expect(names.nth(n).locator(".only-small")).toHaveText(`, ${word}`);
+  await expect(names.first().getByText("No answer yet")).toBeVisible();
+  await expect(names.last().locator(".only-small")).toHaveCount(0);
+  await sound(page, "billing payments on a phone");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(names.first().getByText("No answer yet")).toBeHidden();
+  await expect(page.getByRole("cell", { name: "No answer yet" })).toBeVisible();
+});
+
+test("after a restore payments are paused until a person has checked the list and resumes them", async ({ page }) => {
+  const id = "01a2a01f-e192-768f-9964-65d1eab55ff3", asked = "01a2a01b-365b-7524-9e54-4ee67f35a849", sent: Record<string, unknown> = {};
+  const row = { id: asked, is_refund: false, payment_id: null, payer: null, amount_minor: 12900, currency: "USD", asked_at: "2030-01-15T09:30:00Z", was_open: false, state: "by_hand", stands: null, outcome: null };
+  let left = [row], paused = true;
+  // The server's half is proven in tests/put_back.rs. Here nobody else's billing may be paused, so its answers are given.
+  await page.route("**/v1/billing/put-back", (route) => route.fulfill({ json: { put_back: paused ? { id, why: "older", found_at: "2030-01-15T14:00:00Z", knows_until: "2030-01-15T06:02:00Z", all_known: true, before_first: false, waiting: 0, total: left.length, open: left.length, asked: left } : null } }));
+  await page.route("**/v1/billing/put-back/asks?*", (route) => route.fulfill({ json: { total: left.length, next: null, asks: left } }));
+  await page.route(`**/v1/billing/put-back/asks/${asked}/looked-up`, (route) => {
+    sent.result = route.request().postDataJSON();
+    left = [];
+    return route.fulfill({ json: { ...row, outcome: "done" } });
+  });
+  await page.route(`**/v1/billing/put-back/${id}/go-on`, (route) => {
+    sent.resumed = true;
+    paused = false;
+    return route.fulfill({ json: { put_back: null } });
+  });
+  await page.goto("/billing");
+  await expect(page.getByText("Payments are paused")).toBeVisible();
+  await sound(page, "billing payments paused");
+  await page.getByRole("link", { name: "Payments to check" }).click();
+  await expect(page.getByRole("heading", { name: "Payments to check after the restore" })).toBeVisible();
+  await sound(page, "billing payments to check");
+  await page.getByText("Not in this copy").click();
+  const result = page.getByRole("dialog", { name: "Payment result" });
+  await expect(result.getByLabel("Reference", { exact: true })).toHaveValue(asked);
+  await expect(result.getByRole("button", { name: "Save" })).toBeDisabled();
+  await result.getByLabel("At the provider", { exact: true }).selectOption("yes");
+  await result.getByLabel("The provider's number for it").fill("example-payment-0117");
+  await result.getByLabel(/What you found/).fill("It is in their list, with the same amount.");
+  await sound(page, "billing result after a restore");
+  await result.getByRole("button", { name: "Save" }).click();
+  await expect(result).toBeHidden();
+  expect(sent.result).toEqual({ there: true, provider_ref: "example-payment-0117", reason: "It is in their list, with the same amount." });
+  await expect(page.getByText("Nothing is left to check.")).toBeVisible();
+  await page.getByRole("button", { name: "Resume payments" }).click();
+  const sure = page.getByRole("dialog", { name: "Resume payments?" });
+  expect(sent.resumed).toBeUndefined();
+  await sure.getByRole("button", { name: "Resume payments" }).click();
+  await expect(page.getByText("Payments are paused")).toHaveCount(0);
+  expect(sent.resumed).toBe(true);
 });

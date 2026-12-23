@@ -33,13 +33,13 @@ Aurora always restores into a new database cluster and leaves the running one al
 
 ## Payments after a restore
 
-A database that was put back does not know what was charged since. So Harbor takes no payment from it, not in a billing run, not by itself and not at the desk, until somebody says so.
+A database that was restored to an earlier time does not know what was charged since. So payments are paused: Harbor charges nobody in a billing run, by itself or at the desk, and refunds nothing, until somebody resumes them.
 
 Harbor notices this without your help. Before each payment it keeps a mark in the bucket of files, and it compares the two when it starts, every few minutes and before each payment.
 
-1. Open **Billing**. A line at the top says that no payments are taken, and lists what was asked for since.
-2. Say for each payment without an answer what became of it. The payment provider's own pages show that.
-3. Sign in again and choose **Take payments again**. Your role needs "Change sign-in, API keys and updates" and "Take payments and send bills" at every club.
+1. Open **Billing**. A line at the top says **Payments are paused**. Open **Payments to check**.
+2. Look for each one on the payment provider's own pages, then open it here and enter the result.
+3. Sign in again and choose **Resume payments**. Your role needs "Change sign-in, API keys and updates" and "Take payments and send bills" at every club.
 
 From then on this is the only copy that takes payments. An older one that still runs stops by itself when both use the same bucket.
 

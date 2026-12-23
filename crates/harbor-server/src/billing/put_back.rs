@@ -28,7 +28,7 @@ use crate::change::{Answer, audit, begin_change, event};
 use crate::error::{Error, Problem, Result};
 
 /// Whoever asks for a payment meanwhile is told this, also the payer.
-pub const STOPPED: &str = "No payments are taken at the moment. Somebody at the club has to look at Billing first.";
+pub const STOPPED: &str = "Payments are paused. Somebody at the club has to look at Billing first.";
 
 const NOW: &str = "asked/now.json";
 const GONE: &str = "asked/gone.json";
@@ -83,7 +83,7 @@ fn moves_money(ask: &Ask) -> bool {
         && matches!(ask.what, What::Charge(_) | What::ChargeState(_) | What::Refund(_) | What::RefundState(_) | What::DeskCharge(_) | What::PayPage(_))
 }
 
-const ASKED_BEFORE: &str = "This was asked for before the database was put back, and Harbor does not send it again. Look for {id} at the provider, and say here what became of it. Until then, nothing else is charged.";
+const ASKED_BEFORE: &str = "This was asked for before the database was restored, and Harbor does not send it again. Check the provider and enter the result here. Until then, nothing else is charged.";
 
 /// Whether this payment or refund was asked for before the database was put back. What became of it may be known only to
 /// the database that is gone, so it is looked for and never sent again.
@@ -165,7 +165,7 @@ async fn found(app: &App, why: &str, asking: Option<Uuid>) -> Result<()> {
 /// What had no answer at the time this database is from may have been taken since. Nobody knows, so from here on it is
 /// only asked about, as `unknown`, and never sent as if it were new. It is named to the person who says go on.
 async fn put_open_on_the_list(tx: &mut PgConnection, put_back: Uuid, asking: Option<Uuid>) -> Result<()> {
-    let payments = "WITH open AS (UPDATE billing.payment SET state = 'unknown', look = replace($3, '{id}', id::text), version = version + 1
+    let payments = "WITH open AS (UPDATE billing.payment SET state = 'unknown', look = $3, version = version + 1
            WHERE state IN ('sent', 'unknown') AND provider <> $2 AND provider_account_id IS NOT NULL AND (method_id IS NOT NULL OR terminal_id IS NOT NULL)
              AND id NOT IN (SELECT subject_id FROM billing.provider_ask WHERE id = $4 AND what IN ('charge', 'desk_charge'))
            RETURNING id, provider_account_id, account_id, amount_minor, currency, created_at)
@@ -427,7 +427,7 @@ async fn payment_listed(tx: &mut PgConnection, a: &Asked) -> Result<&'static str
         // What it was paid with may be newer than this database. The payer is held all the same.
         "INSERT INTO billing.payment (id, club_id, account_id, invoice_id, method_id, terminal_id, provider_account_id, how, amount_minor, currency, state, cause, provider, actor, created_at, look, tried_on)
          SELECT $1, a.club_id, a.id, (SELECT id FROM billing.invoice WHERE id = $3 AND account_id = a.id), (SELECT id FROM billing.payment_method WHERE id = $4 AND account_id = a.id),
-           (SELECT id FROM billing.terminal WHERE id = $5), v.id, $6, $7, $8, 'unknown', $9, coalesce(v.provider, $14), $10, $11, replace($12, '{id}', $1::uuid::text),
+           (SELECT id FROM billing.terminal WHERE id = $5), v.id, $6, $7, $8, 'unknown', $9, coalesce(v.provider, $14), $10, $11, $12,
            CASE WHEN $9 IN ('run', 'retry', 'installment') THEN ($11 AT TIME ZONE c.time_zone)::date END
          FROM billing.account a JOIN platform.club c ON c.id = a.club_id LEFT JOIN billing.provider_account v ON v.id = $13 AND v.club_id = a.club_id WHERE a.id = $2 ON CONFLICT DO NOTHING",
     )
@@ -469,7 +469,7 @@ async fn refund_listed(tx: &mut PgConnection, a: &Asked) -> Result<&'static str>
     }
     sqlx::query(
         "INSERT INTO billing.refund (id, payment_id, account_id, amount_minor, currency, reason, owes_less, state, actor, created_at)
-         SELECT $1, p.id, p.account_id, $3, $4, 'Asked for before the database was put back', $5, 'unknown', $6, $7 FROM billing.payment p WHERE p.id = $2 ON CONFLICT DO NOTHING",
+         SELECT $1, p.id, p.account_id, $3, $4, 'Asked for before the database was restored', $5, 'unknown', $6, $7 FROM billing.payment p WHERE p.id = $2 ON CONFLICT DO NOTHING",
     )
     .bind(a.id)
     .bind(a.refund_of)
@@ -485,7 +485,7 @@ async fn refund_listed(tx: &mut PgConnection, a: &Asked) -> Result<&'static str>
 
 #[derive(Serialize, ToSchema)]
 pub struct PaymentsNow {
-    /// Why no payments are taken. Nothing when they are.
+    /// Why payments are paused. Nothing when they are not.
     pub put_back: Option<PutBack>,
 }
 
@@ -603,14 +603,14 @@ async fn now(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<PaymentsNo
     Ok(PaymentsNow { put_back: Some(PutBack { id, why, found_at, knows_until, all_known, before_first, waiting, total, open, asked }) })
 }
 
-/// Whether payments wait because the database was put back to an earlier time.
+/// Whether payments are paused because the database was restored to an earlier time.
 #[utoipa::path(get, path = "/v1/billing/put-back", operation_id = "readPutBack", tag = "Billing", responses((status = 200, body = PaymentsNow), (status = 403, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<PaymentsNow>> {
     let clubs = caller.clubs("billing.read")?;
     Ok(Json(now(&mut *app.pool.acquire().await?, clubs.as_deref()).await?))
 }
 
-/// What was asked for before the database was put back and has no end yet, page by page. Those that only a person can look up come first.
+/// Payments and refunds to check after the database was restored to an earlier time, page by page. Those that only a person can look up come first.
 #[utoipa::path(get, path = "/v1/billing/put-back/asks", operation_id = "listPutBackAsks", tag = "Billing", params(AsksFind), responses((status = 200, body = PutBackAsks), (status = 403, body = Problem)))]
 pub async fn list_asks(State(app): State<App>, caller: Caller, Query(q): Query<AsksFind>) -> Result<Json<PutBackAsks>> {
     let clubs = caller.clubs("billing.read")?;
@@ -634,7 +634,7 @@ pub struct AskLookedUp {
     pub reason: String,
 }
 
-/// Say what became of a payment or refund whose payer or payment is not in this database. It is then off the list. Takes a person who just signed in.
+/// Enter the result of a payment or refund whose payer or payment is not in this copy. It is then off the list. Takes a person who just signed in.
 #[utoipa::path(post, path = "/v1/billing/put-back/asks/{id}/looked-up", operation_id = "lookedUpPutBackAsk", tag = "Billing", params(("id" = Uuid, Path)), request_body = AskLookedUp,
     responses((status = 200, body = PutBackAsk), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn looked_up(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AskLookedUp>) -> Result<Answer> {
@@ -665,7 +665,7 @@ pub async fn looked_up(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     .execute(&mut **tx)
     .await?;
     if done.rows_affected() == 0 {
-        return Err(Error::conflict("This is among the payments, or somebody has said already what became of it."));
+        return Err(Error::conflict("This is among the payments, or its result was entered already."));
     }
     let what = json!({ "there": body.there, "provider_ref": number, "reason": reason, "club_id": club.flatten() });
     audit(tx, &actor, "billing.asked_looked_up", ("put_back_ask", id), None, None, Some(what)).await?;
@@ -678,7 +678,7 @@ pub async fn looked_up(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     change.finish(&app, answer).await
 }
 
-/// Take payments again after the database was put back. From then on no other copy of it does. Takes a person who just signed in.
+/// Resume payments after the database was restored to an earlier time. From then on no other copy of it takes any. Takes a person who just signed in.
 #[utoipa::path(post, path = "/v1/billing/put-back/{id}/go-on", operation_id = "goOnAfterPutBack", tag = "Billing", params(("id" = Uuid, Path)),
     responses((status = 200, body = PaymentsNow), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn go_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {

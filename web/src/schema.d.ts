@@ -730,7 +730,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Whether payments wait because the database was put back to an earlier time. */
+        /** Whether payments are paused because the database was restored to an earlier time. */
         get: operations["readPutBack"];
         put?: never;
         post?: never;
@@ -747,7 +747,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What was asked for before the database was put back and has no end yet, page by page. Those that only a person can look up come first. */
+        /** Payments and refunds to check after the database was restored to an earlier time, page by page. Those that only a person can look up come first. */
         get: operations["listPutBackAsks"];
         put?: never;
         post?: never;
@@ -766,7 +766,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Say what became of a payment or refund whose payer or payment is not in this database. It is then off the list. Takes a person who just signed in. */
+        /** Enter the result of a payment or refund whose payer or payment is not in this copy. It is then off the list. Takes a person who just signed in. */
         post: operations["lookedUpPutBackAsk"];
         delete?: never;
         options?: never;
@@ -783,7 +783,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take payments again after the database was put back. From then on no other copy of it does. Takes a person who just signed in. */
+        /** Resume payments after the database was restored to an earlier time. From then on no other copy of it takes any. Takes a person who just signed in. */
         post: operations["goOnAfterPutBack"];
         delete?: never;
         options?: never;
@@ -5903,7 +5903,7 @@ export interface components {
         BillingOverview: components["schemas"]["Waits"] & {
             /**
              * Format: int64
-             * @description Payments and refunds from before the database was put back that only a person can look up.
+             * @description Payments and refunds from before the database was restored to an earlier time that only a person can look up.
              */
             asked_before: number;
             currency: string;
@@ -10391,7 +10391,7 @@ export interface components {
             /** Format: int64 */
             amount_minor: number;
             /**
-             * @description Whether it was asked for before the database was put back. The provider told that database what became of it, so a
+             * @description Whether it was asked for before the database was restored to an earlier time. The provider told that database what became of it, so a
              *     person who finds it there says so, and it counts at once.
              */
             asked_before: boolean;

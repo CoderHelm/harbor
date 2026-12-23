@@ -2551,7 +2551,7 @@ pub struct PaymentRow {
     pub look: Option<String>,
     /// The provider's number for it, from somebody who found it there while Harbor waits for the notice.
     pub found_ref: Option<String>,
-    /// Whether it was asked for before the database was put back. The provider told that database what became of it, so a
+    /// Whether it was asked for before the database was restored to an earlier time. The provider told that database what became of it, so a
     /// person who finds it there says so, and it counts at once.
     pub asked_before: bool,
     /// Whether it counts only because a person found it at the provider. Until the provider says it too, a person can say
@@ -3111,7 +3111,7 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::conflict(NOT_CONFIRMED));
     }
     if put_back::refund_waits(tx, id).await? {
-        return Err(Error::conflict("This was given back before the database was put back. See at the provider what became of that first."));
+        return Err(Error::conflict("This was refunded before the database was restored. Check the result of that refund at the provider first."));
     }
     let kept = cards_used(tx, id).await?;
     let left = (taken - before - kept).max(0);
