@@ -123,6 +123,15 @@ Read on 22 December 2026.
 - [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html) for passwords, codes, sessions and recovery. NIST does not count a code by email as proof of having something. We offer it because every member has an email, and lead people to passkeys
 - The OWASP pages on [sessions](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [stolen password lists](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html) and [forgotten passwords](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
+## What the log says
+
+Each line is saved with the change it is about, and names who did it: the member, staff, the app when it signs a member in with a token of the club's own sign-in, or the sign-in page when it refused somebody nobody knows yet.
+
+- `after` has `app`, `device` and `ways` for a sign-in, `reason` where there is one, and in `with_id` the app, the provider or the changed email it is about.
+- A refused sign-in is written once for each attempt and reason, with the member whose email was typed. For an email nobody has, there is no line. The line is written apart from the page, so the page takes as long for everybody.
+- Tries beyond the limits are turned away before anything is looked up, and leave no line. The ones that led there do.
+- No code, token, key or password is ever in it.
+
 ## What works
 
 | Part | State |
@@ -135,6 +144,13 @@ Read on 22 December 2026.
 | The password of the system before | Only the place where such a system is plugged in. No system is |
 | Sending email from AWS | Not built. Until it is, no member can sign in there |
 | A look by somebody independent | Not done. Nothing here is released before it |
+
+## Code from others
+
+- `webauthn-rs` checks passkeys, `argon2` stores passwords, `zxcvbn` refuses those that are easy to guess, and `jsonwebtoken` with `aws-lc-rs` checks signatures. Nothing here does cryptography of its own.
+- What `webauthn-rs` has to remember between its question and the answer is kept in Harbor's database, and never in the browser. It is for one browser, works once and for five minutes, and is deleted by the answer, right or wrong.
+- `kbkdf`, a release candidate, is compiled because `crypto-glue`, on which `webauthn-rs` stands, cannot leave it out. Only one module of `crypto-glue` uses it, and neither `webauthn-rs` nor Harbor calls that module.
+- `deny.toml` lists the licences Harbor may use. MPL-2.0 is let through for the five crates of `webauthn-rs` alone, by name.
 
 ## What an attacker would try next
 

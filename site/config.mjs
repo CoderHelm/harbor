@@ -106,6 +106,10 @@ export const API = [
   { slug: "moving-data", name: "Moving data", about: "Bring files in, prove them, and take everything out.", tags: ["Moving data"] },
   { slug: "clubs", name: "Clubs and the day", about: "The clubs there are, how they stand today, and who changed what.", tags: ["Clubs", "Overview", "Audit"] },
   { slug: "administration", name: "Staff, roles and keys", about: "Who can sign in, what they may do, and the keys of other programs.", tags: ["Administration"] },
+  { slug: "public", name: "What a club shows everybody", about: "Clubs, plans and the timetable, for a website with a publishable key.", tags: ["Public"] },
+  { slug: "member-sign-in", name: "Members signing in", about: "Send a member to Harbor's page, swap the code for tokens, and sign them out.", tags: ["Member sign-in"] },
+  { slug: "me", name: "A signed in member", about: "What an app may read and change for the member who signed in, and for their children.", tags: ["Me"] },
+  { slug: "apps", name: "Websites and apps", about: "Let a website or an app in, and say how members sign in.", tags: ["Developers"] },
   { slug: "session", name: "Sign-in and the install", about: "The session of a person in a browser, the health of the install and its updates.", tags: ["Session", "Health", "Updates"] },
 ];
 

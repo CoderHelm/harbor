@@ -1,6 +1,14 @@
 # Harbor on your own site
 
-Show a club's classes and prices on its own website, let people join and book there, and let members see their account. Use the ready React elements, one script on any page, or only the API.
+Build your own pages on Harbor, with the ready React elements, one script on any page, or only the API.
+
+What answers depends on how Harbor was started:
+
+| | With `./dev` | In a club's own Harbor |
+|---|---|---|
+| The clubs, with their time zone and currency | yes | yes |
+| Signing in, a member's own details, children, memberships and what is owed | yes | yes |
+| Classes, booking, plans with prices, joining, paying, receipts and documents | an invented club's | no, the answer is `not_ready` |
 
 ## A schedule on your page in five minutes
 
@@ -30,7 +38,9 @@ It is ready when it prints a link. Leave it running.
     <script defer src="http://127.0.0.1:4600/elements/harbor.js" data-key="hbp_tidewater_demo"></script>
   </head>
   <body>
-    <harbor-schedule level="1"></harbor-schedule>
+    <main>
+      <harbor-schedule level="1"></harbor-schedule>
+    </main>
   </body>
 </html>
 ```
@@ -57,9 +67,9 @@ harbor-schedule {
 
 If the page stays empty, open the browser's console. A key that does not belong to the page's address is the usual reason.
 
-## With your own club
+## An app and its key
 
-In Harbor open **Settings**, then **Developers**, and add an app. Write each address your site has as an origin, such as `https://www.example.com`. You get a publishable key that begins with `hbp_`. It is not a secret: it opens only what the club shows everybody, and browsers may only use it from your origins.
+A club's own Harbor shows **Developers** once it answers with that club's classes and plans. In the one that `./dev` started it is there now. Open **Settings**, then **Developers**, and add an app. Write each address your site has as an origin, such as `https://www.example.com`. You get a publishable key that begins with `hbp_`. It is not a secret: it opens only what the club shows everybody, and browsers may only use it from your origins.
 
 Put your Harbor's address and that key in the script:
 
@@ -68,7 +78,7 @@ Put your Harbor's address and that key in the script:
 <harbor-schedule></harbor-schedule>
 ```
 
-## Let members book
+## Let members sign in
 
 Add the page members come back to as a redirect address of the app, letter by letter, and choose what the app may ask them for. Then name that page on the script with `data-redirect="https://www.example.com/account"`, and put the script and `<harbor-account></harbor-account>` on it. The page finishes the sign-in and shows members their membership, bookings and receipts. Without `data-redirect` members come back to the page they were on, and that page has to be a redirect address.
 
@@ -117,7 +127,6 @@ The page members come back to needs a `<HarborProvider>` too, which finishes the
 | [Elements](elements.md) | Each element, its options, and how to make it look like your site |
 | [Hooks](hooks.md) | Draw everything yourself |
 | [API](api.md) | Keys, errors, limits, pages, repeating a request, versions |
-| [Webhooks](webhooks.md) | Hear about changes on your server |
 
 Every Harbor has its own API reference at `https://your-harbor-address/v1/reference`, and the OpenAPI file at `/v1/openapi.json`.
 

@@ -5,3 +5,4 @@
 .developer legend { padding: 0; margin-bottom: 6px; color: var(--ink); font-weight: 600; }
 .developer textarea { font-variant-ligatures: none; }
 .developer > .actions { gap: 20px; }
+.proof { margin-top: 44px; }

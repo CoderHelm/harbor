@@ -55,11 +55,21 @@ for (const form of document.querySelectorAll("form[data-passkey]")) {
 
   // Offers a passkey in the list of the email field, where the browser can.
   if (!isNew && (await PublicKeyCredential.isConditionalMediationAvailable?.())) {
-    waiting = new AbortController();
-    const { signal } = waiting;
-    ask()
-      .then((publicKey) => navigator.credentials.get({ publicKey, mediation: "conditional", signal }))
-      .then(send)
-      .catch(() => {});
+    // Harbor's question is good for five minutes, and this page may stay open for longer.
+    const again = new Error("again");
+    const offer = async () => {
+      waiting = new AbortController();
+      const { signal } = waiting;
+      const timer = setTimeout((one) => one.abort(again), 240_000, waiting);
+      try {
+        const publicKey = await ask();
+        send(await navigator.credentials.get({ publicKey, mediation: "conditional", signal }));
+      } catch (why) {
+        if (why === again) offer();
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    offer();
   }
 }

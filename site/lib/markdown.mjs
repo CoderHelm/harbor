@@ -65,7 +65,7 @@ function diagram(code, count) {
   let svg = renderMermaidSVG(code.replace(/^flowchart \w+/, "flowchart TD"));
   const [, w, h] = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
   svg = svg.replace(/<style>[\s\S]*?<\/style>/, "").replace(/^<svg[^>]*>/, `<svg viewBox="0 0 ${w} ${h}" width="${Math.ceil(w)}" height="${Math.ceil(h)}" role="img" aria-label="Diagram. The text around it says the same.">`)
-    .replace(/ style="[^"]*"/g, "").replace(/arrowhead/g, `tip-${count}`);
+    .replace(/ style="[^"]*"/g, "").replace(/arrowhead/g, `tip-${count}`).replace(/seq-arrow/g, `seq-${count}`);
   return `<div class="diagram" tabindex="0" role="region" aria-label="Diagram ${count}">${svg}</div>`;
 }
 

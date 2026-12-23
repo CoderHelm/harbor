@@ -170,7 +170,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 14] = [
+const BESIDE: [&str; 23] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
@@ -183,10 +183,19 @@ const BESIDE: [&str; 14] = [
     "/v1/payments/notices/{id}",
     // The description itself, which is public.
     "/v1/openapi.json",
-    // The pages where a member signs in, tried in developers.rs.
+    // The pages where a member signs in, tried in developers.rs, member_sign_in.rs and member_ways.rs.
     "/v1/oauth/email",
     "/v1/oauth/code",
     "/v1/oauth/person",
+    "/v1/oauth/password",
+    "/v1/oauth/passkey",
+    "/v1/oauth/passkey/ask",
+    "/v1/oauth/go-on",
+    "/v1/oauth/provider",
+    "/v1/oauth/back",
+    "/v1/oauth/my-sign-in",
+    "/v1/oauth/my-sign-in/ask",
+    "/v1/oauth/not-me",
     // The reference made from the description, and files for a club's own pages. All public.
     "/v1/reference",
     "/v1/pages/{file}",

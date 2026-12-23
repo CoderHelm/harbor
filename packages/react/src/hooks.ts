@@ -81,7 +81,7 @@ export function useSignIn(): { ready: boolean; signedIn: boolean; error?: Harbor
     ready: !arriving,
     signedIn: !arriving && signedIn,
     error: arrival,
-    signIn: (from) => harbor.signIn.start(from ? { from } : {}),
+    signIn: async (from) => { await harbor.signIn.start(from ? { from } : {}); },
     signOut: () => harbor.signIn.signOut(),
     may: (scope) => harbor.signIn.scopes.includes(scope),
   };

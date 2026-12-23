@@ -166,7 +166,7 @@ pub(crate) async fn follow(db: &mut PgConnection) -> Result<()> {
 }
 
 /// Old ids that rows can point at, and what they are here.
-struct Links(HashMap<&'static str, HashMap<String, Uuid>>);
+pub(crate) struct Links(HashMap<&'static str, HashMap<String, Uuid>>);
 
 impl Links {
     async fn read(db: &mut PgConnection, source: &str) -> Result<Self> {

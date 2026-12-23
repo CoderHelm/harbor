@@ -61,12 +61,14 @@ pub enum Job {
     Check(Uuid),
     Load(Uuid),
     Export(Uuid),
+    /// Sends the code of a member's visit to the sign-in page.
+    MemberCode(Uuid),
+    /// Writes down that the sign-in page refused somebody.
+    MemberRefused(Uuid, developer::oauth::Refused),
     /// A switch, or the way back.
     Turn(Uuid),
     /// New deliveries from the systems that are followed.
     Follow,
-    /// Sends the code of a member's visit to the sign-in page.
-    MemberCode(Uuid),
     /// Changes to memberships whose day has come.
     Memberships,
     PriceIncrease(Uuid),
@@ -222,9 +224,10 @@ impl App {
                 }
             }
             Job::Export(id) => export::run(self, id).await?,
+            Job::MemberCode(id) => developer::oauth::send_code(self, id).await?,
+            Job::MemberRefused(id, what) => developer::oauth::note_refused(self, id, what).await?,
             Job::Turn(id) => turn::run(self, id).await?,
             Job::Follow => feeds::look(self).await?,
-            Job::MemberCode(id) => developer::oauth::send_code(self, id).await?,
             Job::Memberships => {
                 if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
                     self.queue(job).await?;
@@ -641,7 +644,7 @@ fn described() -> (Router<App>, utoipa::openapi::OpenApi) {
             of.description = Some("Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.".into());
         }
     }
-    (routes, spec)
+    (routes, developer::describe::finish(spec))
 }
 
 /// Whether Harbor and its database answer.

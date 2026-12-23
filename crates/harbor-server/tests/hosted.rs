@@ -417,6 +417,31 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
     end(&main).await;
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_made_up_address_gets_nobody_more_copies(pool: PgPool) {
+    let main = app(pool);
+    let small = Limits { ready: 3, from_one_address: 1, ..limits() };
+    keep(&main, &small, true).await.unwrap();
+    let demo = Demo::new(main.clone(), small, 2, 4);
+    let mut states = Vec::new();
+    // The last two are what the edge and the gateway add.
+    for sent in
+        ["192.0.2.1, 198.51.100.7", "10.0.0.1, 192.0.2.1, 198.51.100.7", "192.0.2.2, 10.0.0.2, 192.0.2.1, 198.51.100.7", "192.0.2.1, 192.0.2.2, 198.51.100.7"]
+    {
+        let mut r = Request::post("/v1/demo")
+            .header("x-harbor-request", "1")
+            .header("x-forwarded-for", sent)
+            .header("x-harbor-address", "10.0.0.9")
+            .body(Body::empty())
+            .unwrap();
+        let from = Address::behind_the_edge(r.headers(), Some("198.51.100.7"));
+        r.extensions_mut().insert(from);
+        states.push(front::router(demo.clone()).oneshot(r).await.unwrap().status().as_u16());
+    }
+    assert_eq!(states, [200, 429, 429, 200]);
+    end(&main).await;
+}
+
 /// Every file in the store, by its key.
 fn stored(main: &App) -> Vec<String> {
     let harbor::files::Files::Folder(top) = &main.files else { unreachable!() };
@@ -558,31 +583,6 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     end(&main).await;
 }
 
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_made_up_address_gets_nobody_more_copies(pool: PgPool) {
-    let main = app(pool);
-    let small = Limits { ready: 3, from_one_address: 1, ..limits() };
-    keep(&main, &small, true).await.unwrap();
-    let demo = Demo::new(main.clone(), small, 2, 4);
-    let mut states = Vec::new();
-    // The last two are what the edge and the gateway add.
-    for sent in
-        ["192.0.2.1, 198.51.100.7", "10.0.0.1, 192.0.2.1, 198.51.100.7", "192.0.2.2, 10.0.0.2, 192.0.2.1, 198.51.100.7", "192.0.2.1, 192.0.2.2, 198.51.100.7"]
-    {
-        let mut r = Request::post("/v1/demo")
-            .header("x-harbor-request", "1")
-            .header("x-forwarded-for", sent)
-            .header("x-harbor-address", "10.0.0.9")
-            .body(Body::empty())
-            .unwrap();
-        let from = Address::behind_the_edge(r.headers(), Some("198.51.100.7"));
-        r.extensions_mut().insert(from);
-        states.push(front::router(demo.clone()).oneshot(r).await.unwrap().status().as_u16());
-    }
-    assert_eq!(states, [200, 429, 429, 200]);
-    end(&main).await;
-}
-
 /// Tables that say who comes in and what they may do.
 const DOORS: [&str; 11] = [
     "role",
@@ -658,7 +658,9 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         let reply = a.send(method, &path, body.clone()).await;
         if method == "GET" {
             read += 1;
-            assert_eq!(reply.status, 200, "{name}: {}", reply.body);
+            // The website of the demo's club has no sign-in of its own.
+            let there = if *name == "readOwnSignIn" { 404 } else { 200 };
+            assert_eq!(reply.status, there, "{name}: {}", reply.body);
         } else {
             refused += 1;
             assert_eq!(reply.status, 403, "{name}: {}", reply.body);

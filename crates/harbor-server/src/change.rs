@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::{self, Caller};
+use crate::developer::door::Member;
 use crate::error::{Error, Result};
 
 /// Routes that move money or change what somebody owes. They refuse to run without an `Idempotency-Key`, because a program that
@@ -46,6 +47,9 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("POST", "/v1/invoices"),
     ("POST", "/v1/invoices/{id}/credit"),
     ("POST", "/v1/invoices/{id}/installments"),
+    ("POST", "/v1/me/memberships"),
+    ("POST", "/v1/me/memberships/{id}/changes"),
+    ("POST", "/v1/me/payment-pages"),
     ("POST", "/v1/membership-changes/{id}/undo"),
     ("POST", "/v1/memberships"),
     ("POST", "/v1/memberships/{id}/changes"),
@@ -72,11 +76,11 @@ pub async fn needs_key(State(app): State<App>, path: MatchedPath, request: Reque
         return next.run(request).await;
     }
     // Whoever is not signed in hears that first.
+    let of_member = path.as_str().starts_with("/v1/me/");
     let (mut parts, _) = request.into_parts();
-    match Caller::from_request_parts(&mut parts, &app).await {
-        Ok(_) => Error::needs_key().into_response(),
-        Err(e) => e.into_response(),
-    }
+    let known =
+        if of_member { Member::from_request_parts(&mut parts, &app).await.map(|_| ()) } else { Caller::from_request_parts(&mut parts, &app).await.map(|_| ()) };
+    known.err().unwrap_or_else(Error::needs_key).into_response()
 }
 
 thread_local! {

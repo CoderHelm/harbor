@@ -193,7 +193,7 @@ impl FromRequestParts<App> for Site {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
         let key = parts.headers.get("x-harbor-key").and_then(|v| v.to_str().ok());
-        let key = key.ok_or_else(|| refuse(401, "key_needed", "Send the publishable key of your app in X-Harbor-Key."))?;
+        let key = key.ok_or_else(|| refuse(401, "site_key_needed", "Send the publishable key of your app in X-Harbor-Key."))?;
         let site = Site::by_key(app, key).await?.ok_or_else(|| refuse(401, "key_unknown", "This publishable key does not work. Copy it again from Harbor."))?;
         site.check_origin(&parts.headers)?;
         let slot = parts.extensions.get::<Slot>();
@@ -259,6 +259,10 @@ impl Member {
     }
 }
 
+/// Who a token is for: the person, the name, the sign-in, what it may be used for, the app, when they last proved who
+/// they are, and the key it is tied to.
+type Holder = (Uuid, String, Uuid, Vec<String>, Uuid, DateTime<Utc>, Option<String>);
+
 impl FromRequestParts<App> for Member {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
@@ -268,8 +272,7 @@ impl FromRequestParts<App> for Member {
         if !tied && !scheme.eq_ignore_ascii_case("bearer") {
             return Err(Error::signed_out());
         }
-        type Token = (Uuid, String, Uuid, Vec<String>, Uuid, DateTime<Utc>, Option<String>);
-        let row: Option<Token> = sqlx::query_as(
+        let row: Option<Holder> = sqlx::query_as(
             "SELECT p.id, p.first_name || ' ' || p.last_name, s.id, s.scopes, s.app_id, s.proved_at, s.key_print
              FROM members.token t JOIN members.session s ON s.id = t.session_id JOIN people.person p ON p.id = s.person_id
              WHERE t.hash = $1 AND t.kind = 'access' AND t.expires_at > now() AND s.ended_at IS NULL AND s.expires_at > now() AND people.may_sign_in(p)",

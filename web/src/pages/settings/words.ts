@@ -35,6 +35,12 @@ export function done(e: Entry): string | undefined {
     case "role.changed": return `Changed the role ${name}`;
     case "role.removed": return `Deleted the role ${name}`;
     case "key.made": return `Added the API key ${name}`;
+    case "app.secret_made": return "Made a secret for an app";
+    case "app.own_sign_in_saved": return "Set up the club's own sign-in for an app";
+    case "app.own_sign_in_removed": return "Removed the club's own sign-in from an app";
+    case "member_sign_in.changed": return "Changed how members sign in";
+    case "member_provider.added": return `Let members sign in with ${after.name}`;
+    case "member_provider.removed": return "Removed an account members signed in with";
     case "key.revoked": return `Turned off the API key ${name}`;
   }
   return undefined;

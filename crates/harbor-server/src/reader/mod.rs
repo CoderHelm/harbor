@@ -363,7 +363,7 @@ fn tls(to: &Connection) -> Result<rustls::ClientConfig> {
             return Err(Failure::TrustFile);
         }
     }
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions();
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider())).with_safe_default_protocol_versions();
     Ok(config.map_err(|_| Failure::TrustFile)?.with_root_certificates(roots).with_no_client_auth())
 }
 

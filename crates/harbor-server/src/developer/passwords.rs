@@ -85,7 +85,9 @@ pub fn weak(password: &str, mode: Mode, about: &[&str]) -> Option<String> {
         return Some("Use up to 200 characters.".into());
     }
     let about: Vec<&str> = about.iter().flat_map(|a| a.split(|c: char| !c.is_alphanumeric())).filter(|a| a.len() > 2).collect();
-    let easy = zxcvbn::zxcvbn(password, &about).score() < zxcvbn::Score::Three;
+    // With a code after it, eight characters nobody would try are enough, and they never count as three.
+    let least = if mode == Mode::WithCode { zxcvbn::Score::Two } else { zxcvbn::Score::Three };
+    let easy = zxcvbn::zxcvbn(password, &about).score() < least;
     easy.then(|| "That is easy to guess, or on a list of passwords that were stolen elsewhere. Try a few words that do not belong together.".into())
 }
 
@@ -103,6 +105,9 @@ mod tests {
             assert_eq!(weak(good, Mode::Alone, &about), None, "{good}");
         }
         assert!(weak("m7#Vq2xL", Mode::Alone, &about).is_some() && weak("m7#Vq2xL", Mode::WithCode, &about).is_none());
+        for bad in ["password1", "qwerty123", "adamoss1", "abcd1234"] {
+            assert!(weak(bad, Mode::WithCode, &about).is_some(), "{bad}");
+        }
         assert!(weak(&"lantern orbit ".repeat(20), Mode::Alone, &about).is_some());
     }
 

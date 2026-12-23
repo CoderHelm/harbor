@@ -200,7 +200,10 @@ impl World {
 
     async fn me(&self, token: &Value, method: &str, path: &str, body: Option<Value>) -> Reply {
         let bearer = format!("Bearer {}", token["access_token"].as_str().unwrap());
-        self.call(method, path, &[("authorization", &bearer), ("origin", SITE)], body.map(|b| ("application/json", b.to_string()))).await
+        // What each request of the client carries.
+        let key = Uuid::now_v7().to_string();
+        self.call(method, path, &[("authorization", &bearer), ("origin", SITE), ("idempotency-key", &key)], body.map(|b| ("application/json", b.to_string())))
+            .await
     }
 
     async fn person(&self, first: &str) -> Uuid {
@@ -230,7 +233,7 @@ fn routes() -> Vec<(String, String)> {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut all = Vec::new();
     for (path, item) in spec["paths"].as_object().unwrap() {
-        let mut whole = path.clone();
+        let mut whole = path.replace("{day}", "2030-01-07");
         while let (Some(a), Some(b)) = (whole.find('{'), whole.find('}')) {
             whole.replace_range(a..=b, "0190a000-0000-7000-8000-000000000000");
         }
@@ -248,7 +251,7 @@ async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
     let w = World::new(pool).await;
     let ada = w.sign_in("ada@example.com", &[]).await;
     let token = ada["access_token"].as_str().unwrap();
-    let (bearer, mut tried) = (format!("Bearer {token}"), 0);
+    let (bearer, mut tried, mut moving) = (format!("Bearer {token}"), 0, 0);
     let session = format!("harbor={token}; __Host-harbor={token}");
     // What needs nobody signed in. The table in tests/routes says which those are.
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
@@ -265,9 +268,11 @@ async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
             let r = w.call(&method, &path, headers, Some(("application/json", "{}".into()))).await;
             assert_eq!(r.status, 401, "{method} {path} with {headers:?}: {}", r.text);
             tried += 1;
+            moving += i32::from(path.starts_with("/v1/moves") || path.starts_with("/v1/feeds"));
         }
     }
     assert!(tried > 60, "{tried}");
+    assert!(moving > 150, "moving a club is for staff only, each route tried in three ways: {moving}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -300,7 +305,12 @@ async fn nothing_but_a_members_own_token_opens_their_things(pool: PgPool) {
 async fn a_publishable_key_opens_only_what_is_public(pool: PgPool) {
     let w = World::new(pool).await;
     for (method, path) in routes() {
-        if path.starts_with("/v1/public/") || path.starts_with("/v1/oauth/") || path.starts_with("/v1/session") || path == "/v1/health" {
+        if path.starts_with("/v1/public/")
+            || path.starts_with("/v1/oauth/")
+            || path.starts_with("/v1/session")
+            || path.starts_with("/.well-known/")
+            || path == "/v1/health"
+        {
             continue;
         }
         for headers in [&[("x-harbor-key", w.key.as_str())][..], &[("x-api-key", w.key.as_str())]] {
@@ -327,7 +337,7 @@ async fn a_publishable_key_opens_only_what_is_public(pool: PgPool) {
         let r = w.public(&path).await;
         assert_eq!((r.status, r.body["status"].as_u64()), (status, Some(status.into())), "{path}: {}", r.text);
     }
-    assert_eq!(w.call("GET", "/v1/public/clubs", &[], None).await.body["type"], "key_needed");
+    assert_eq!(w.call("GET", "/v1/public/clubs", &[], None).await.body["type"], "site_key_needed");
     assert_eq!(w.call("GET", "/v1/public/clubs", &[("x-harbor-key", "hbp_nope")], None).await.body["type"], "key_unknown");
 }
 
@@ -784,7 +794,7 @@ async fn staff_say_who_is_an_adult_when_there_is_no_birth_date(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!((log.len(), &log[0].0), (4, &json!("test")));
-    assert_eq!((&log[1].1, &log[1].2), (&json!({ "adult_said": true }), &json!({ "adult_said": false, "how": "A parent called" })));
+    assert_eq!((&log[1].1, &log[1].2), (&json!({ "adult_said": true }), &json!({ "adult_said": false, "reason": "A parent called" })));
     let told = with_key(&w.app, &["people.read", "memberships.read"]).await.get(&format!("/v1/people/{gus}/timeline")).await.body;
     let told: Vec<_> = told["past"].as_array().unwrap().iter().filter(|e| e["kind"] == "person").map(|e| (e["title"].clone(), e["text"].clone())).collect();
     assert_eq!(told[0], (json!("Took back whether they are an adult"), json!("Said by mistake")));
@@ -1060,9 +1070,9 @@ async fn a_sign_in_ends_with_what_it_stood_on(pool: PgPool) {
     ))
     .await;
     let children = async || {
-        let me = w.me(&token, "GET", "/v1/me", None).await;
+        let me = w.me(&token, "GET", "/v1/me/household", None).await;
         assert_eq!(me.status, 200);
-        me.body["children"].as_array().unwrap().iter().map(|c| c["first_name"].as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>()
+        me.body.as_array().unwrap().iter().map(|c| c["first_name"].as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>()
     };
     let names = |all: &[&str]| all.iter().map(|n| n.to_string()).collect::<std::collections::BTreeSet<_>>();
     let (both, one) = (names(&["Ben", "Bo"]), names(&["Bo"]));
@@ -1124,9 +1134,8 @@ async fn a_block_on_signing_in_keeps_a_member_out(pool: PgPool) {
     assert_eq!(w.refresh(&ada).await.status, 400);
     // The app takes new people, and someone who was stopped is not one.
     let (cookie, attempt, _) = w.ask_code("ada@example.com", &[]).await;
-    let code = w.code(&attempt).await.unwrap();
+    assert_eq!(w.code(&attempt).await, None, "nothing is sent to somebody who is kept out");
     let headers = [("cookie", cookie.as_str())];
-    assert_eq!(w.form("/v1/oauth/code", &headers, &[("attempt", &attempt), ("code", &code)]).await.status, 400);
     let new = [("attempt", attempt.as_str()), ("first_name", "Adele"), ("last_name", "Moss"), ("birth_date", "1980-02-03")];
     let no = w.form("/v1/oauth/person", &headers, &new).await;
     assert_eq!((no.status, no.text.contains("SECRET")), (400, false));
@@ -1189,8 +1198,9 @@ async fn staff_sign_a_member_out_everywhere(pool: PgPool) {
     }
     assert_eq!(w.me(&eve, "GET", "/v1/me", None).await.status, 200);
     assert_eq!(reads.get(&path).await.body, json!([]));
-    let logged: Value = sqlx::query_scalar("SELECT after FROM platform.audit_log WHERE action = 'member.signed_out'").fetch_one(&w.app.pool).await.unwrap();
-    assert_eq!(logged, json!({ "sign_ins": 2 }));
+    let logged: Value =
+        sqlx::query_scalar("SELECT after FROM platform.audit_log WHERE action = 'member.signed_out_everywhere'").fetch_one(&w.app.pool).await.unwrap();
+    assert_eq!(logged, json!({ "count": 2 }));
     // Nothing to end is no change, and nobody is not found.
     assert_eq!(writes.send("DELETE", &path, None).await.status, 204);
     let nobody = format!("/v1/people/{}/sign-ins", Uuid::now_v7());
@@ -1435,6 +1445,36 @@ async fn joining_freezing_and_leaving_follow_the_plan(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_moves_no_money_without_a_key_and_none_twice(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ada = w.sign_in("ada@example.com", &[]).await;
+    let bearer = format!("Bearer {}", ada["access_token"].as_str().unwrap());
+    let plans = w.public(&format!("/v1/public/plans?club_id={}", w.club)).await.body;
+    let join = json!({ "plan_id": plans[0]["id"], "club_id": w.club, "return_url": format!("{SITE}/welcome") }).to_string();
+    let of_members: Vec<_> = harbor::change::NEEDS_KEY.iter().filter(|r| r.1.starts_with("/v1/me/")).collect();
+    assert_eq!(of_members.len(), 3);
+    for (method, path) in of_members {
+        let path = path.replace("{id}", &Uuid::now_v7().to_string());
+        let without = w.call(method, &path, &[("authorization", &bearer)], Some(("application/json", join.clone()))).await;
+        assert_eq!((without.status, without.body["type"].as_str()), (400, Some("key_needed")), "{path}");
+        assert_eq!(w.call(method, &path, &[], Some(("application/json", join.clone()))).await.status, 401, "{path}");
+    }
+    let ask = async || {
+        w.call("POST", "/v1/me/memberships", &[("authorization", &bearer), ("idempotency-key", "join")], Some(("application/json", join.clone()))).await
+    };
+    // The second one is asked while the first is still being answered.
+    let (one, two) = tokio::join!(ask(), ask());
+    assert_eq!((one.status, two.status, &one.text), (201, 201, &two.text));
+    // The same page to pay on as well, so nobody pays on two.
+    assert!(ask().await.body["pay_url"].is_string());
+    let joined: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'membership.joined' AND actor->>'kind' = 'member'")
+        .fetch_one(&w.app.pool)
+        .await
+        .unwrap();
+    assert_eq!(joined, 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_is_not_joined_yet_says_so(pool: PgPool) {
     let mut w = World::new(pool).await;
     w.parts = Arc::new(NotYet);
@@ -1493,15 +1533,25 @@ async fn the_description_is_complete_and_the_reference_has_every_route(pool: PgP
     let w = World::new(pool).await;
     let spec = w.call("GET", "/v1/openapi.json", &[("origin", "https://anywhere.example")], None).await;
     assert_eq!(spec.headers["access-control-allow-origin"], "*");
-    let page = w.call("GET", "/v1/reference", &[], None).await;
-    assert!(page.status == 200 && !page.text.contains("<script") && !page.text.contains("src=\"http"));
+    let first = w.call("GET", "/v1/reference", &[], None).await.text;
+    let mut pages = String::new();
+    for part in first.split("href=\"/v1/reference?part=").skip(1).map(|p| p.split('"').next().unwrap()) {
+        let page = w.call("GET", &format!("/v1/reference?part={part}"), &[], None).await;
+        assert!(page.status == 200 && page.text.contains("aria-current=\"page\""), "{part}");
+        assert!(page.text.len() < 1_000_000, "{part} is {} long, which is slow to open", page.text.len());
+        pages.push_str(&page.text);
+    }
+    assert!(first.contains("id=\"bookClass\"") && !first.contains("id=\"findPeople\"") && first.len() < 1_000_000);
+    pages.push_str(&first);
+    assert!(!pages.contains("<script") && !pages.contains("src=\"http"));
+    assert_eq!(w.call("GET", "/v1/reference?part=nothing", &[], None).await.status, 404);
     for (path, item) in spec.body["paths"].as_object().unwrap() {
         for (method, o) in item.as_object().unwrap() {
             let at = format!("{method} {path}");
             let id = o["operationId"].as_str().unwrap_or_else(|| panic!("{at} has no operationId"));
             assert!(o["summary"].as_str().is_some_and(|s| !s.is_empty()), "{at} has no summary");
             assert!(o["security"].is_array(), "{at} does not say who may call it");
-            assert!(page.text.contains(&format!("id=\"{id}\"")), "{at} is not in the reference");
+            assert!(pages.contains(&format!("id=\"{id}\"")), "{at} is not in the reference");
             for (code, r) in o["responses"].as_object().unwrap() {
                 assert!(r["description"].as_str().is_some_and(|d| !d.is_empty()), "{at} {code} has no description");
             }

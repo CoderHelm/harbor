@@ -2,7 +2,7 @@
 menu: Errors and what to do
 description: Every kind of refusal the API can answer with, why it comes, and what your program should do.
 order: 40
-also: error status code problem json 400 401 403 404 409 412 422 428 500 rate limit too many requests failure
+also: error status code problem json 400 401 403 404 409 412 422 428 429 500 rate limit too many requests failure
 ---
 
 # Errors, and what to do
@@ -60,6 +60,10 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 ## 428
 
 `version_needed`: the route needs `If-Match`. Read the record first and send its `version`. [How](keys-and-rules.md#change-only-what-you-have-read).
+
+## 429
+
+`too_many`: too many requests from one visitor, or for one member. Wait as many seconds as `Retry-After` says. This is for websites, apps and signing in. For a secret key it is the `403` of the firewall above.
 
 ## 500
 

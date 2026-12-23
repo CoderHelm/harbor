@@ -865,12 +865,12 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
     }
     if now.confirmed_at.is_none() {
         shares::settled(tx, &about).await?;
-        if let Some(people) = payers::people(tx, &now).await? {
-            if let Some(joins::Outside { name, .. }) = joins::pays_from_outside(tx, about.club()?, &people).await? {
-                return Err(Error::conflict(format!(
-                    "{name} pays for these people too, and the current system still charges {name}. End that part in Harbor, or confirm when {name} has moved as well."
-                )));
-            }
+        if let Some(people) = payers::people(tx, &now).await?
+            && let Some(joins::Outside { name, .. }) = joins::pays_from_outside(tx, about.club()?, &people).await?
+        {
+            return Err(Error::conflict(format!(
+                "{name} pays for these people too, and the current system still charges {name}. End that part in Harbor, or confirm when {name} has moved as well."
+            )));
         }
         let all = off_payers(tx, &about, &now).await?;
         let listed = all.len() as i64;

@@ -2,6 +2,7 @@
 
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use chrono::Utc;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -15,6 +16,18 @@ use crate::error::{Error, Result};
 const MOST: i64 = 20;
 /// What a browser sends back is never longer.
 const MOST_BYTES: usize = 20_000;
+/// How long a question to a browser may be answered, in seconds. It is kept with the browser's own attempt or
+/// visit, and whoever takes it out empties the place.
+const OPEN: i64 = 300;
+
+fn question<T: serde::Serialize>(state: &T, person: Option<Uuid>) -> Result<Value> {
+    Ok(json!({ "state": serde_json::to_value(state)?, "person": person, "until": Utc::now().timestamp() + OPEN }))
+}
+
+fn asked<T: serde::de::DeserializeOwned>(mut question: Value, person: Option<Uuid>) -> Option<T> {
+    let open = question["until"].as_i64().is_some_and(|until| Utc::now().timestamp() <= until) && question["person"] == json!(person);
+    open.then(|| serde_json::from_value(question["state"].take()).ok()).flatten()
+}
 
 fn here(own: &Own) -> Result<Webauthn> {
     let address = own.address.as_deref().ok_or_else(off)?;
@@ -35,15 +48,15 @@ pub fn can(own: &Own) -> bool {
 /// What to ask a browser for so that somebody can sign in, and what to keep until it answers.
 pub fn ask_for_one(own: &Own) -> Result<(Value, Value)> {
     let (ask, state) = here(own)?.start_discoverable_authentication().map_err(|e| Error::Broken(e.into()))?;
-    Ok((serde_json::to_value(ask)?["publicKey"].take(), json!({ "one": state })))
+    Ok((serde_json::to_value(ask)?["publicKey"].take(), question(&state, None)?))
 }
 
-/// Whose passkey answered, and the email it stands on. None when anything about the answer is wrong.
-pub async fn read_one(db: &mut PgConnection, own: &Own, mut state: Value, answer: &str) -> Result<Option<(Uuid, String)>> {
-    let state = serde_json::from_value::<DiscoverableAuthentication>(state["one"].take());
-    let (Ok(state), Some(answer)) = (state, sent(answer)) else { return Ok(None) };
+/// Whose passkey answered, and the email it stands on. When the answer is wrong, whose passkey it was said to be, if
+/// anybody's.
+pub async fn read_one(db: &mut PgConnection, own: &Own, state: Value, answer: &str) -> Result<std::result::Result<(Uuid, String), Option<Uuid>>> {
+    let (Some(state), Some(answer)) = (asked::<DiscoverableAuthentication>(state, None), sent(answer)) else { return Ok(Err(None)) };
     let known = here(own)?;
-    let Ok((handle, credential)) = known.identify_discoverable_authentication(&answer) else { return Ok(None) };
+    let Ok((handle, credential)) = known.identify_discoverable_authentication(&answer) else { return Ok(Err(None)) };
     let row: Option<(Uuid, Uuid, String, Value)> = sqlx::query_as(
         "SELECT k.id, k.person_id, k.email, k.passkey FROM members.passkey k JOIN members.handle h ON h.person_id = k.person_id
          WHERE k.credential_id = $1 AND h.handle = $2 FOR UPDATE OF k",
@@ -52,14 +65,14 @@ pub async fn read_one(db: &mut PgConnection, own: &Own, mut state: Value, answer
     .bind(handle)
     .fetch_optional(&mut *db)
     .await?;
-    let Some((id, person, email, kept)) = row else { return Ok(None) };
+    let Some((id, person, email, kept)) = row else { return Ok(Err(None)) };
     let mut passkey: Passkey = serde_json::from_value(kept)?;
     let done = match known.finish_discoverable_authentication_v2(&answer, state, &passkey) {
         Ok(done) if done.user_verified() => done,
-        Ok(_) => return Ok(None),
+        Ok(_) => return Ok(Err(Some(person))),
         Err(e) => {
             tracing::warn!(error = %e, "a passkey was refused");
-            return Ok(None);
+            return Ok(Err(Some(person)));
         }
     };
     passkey.update_credential(&done);
@@ -68,7 +81,7 @@ pub async fn read_one(db: &mut PgConnection, own: &Own, mut state: Value, answer
         .bind(serde_json::to_value(&passkey)?)
         .execute(db)
         .await?;
-    Ok(Some((person, email)))
+    Ok(Ok((person, email)))
 }
 
 /// What to ask a browser for so that somebody gets a new passkey, and what to keep until it answers.
@@ -90,16 +103,12 @@ pub async fn ask_for_new(db: &mut PgConnection, own: &Own, person: Uuid, email: 
     // The device has to keep it, since nobody types an email before using it.
     ask["authenticatorSelection"]["residentKey"] = json!("required");
     ask["authenticatorSelection"]["requireResidentKey"] = json!(true);
-    Ok((ask, json!({ "new": state, "person": person })))
+    Ok((ask, question(&state, Some(person))?))
 }
 
-/// Keeps a new passkey. False when the answer is wrong, or was asked for by somebody else.
-pub async fn keep_new(db: &mut PgConnection, own: &Own, mut state: Value, person: Uuid, email: &str, device: &str, answer: &str) -> Result<bool> {
-    if state["person"] != json!(person) {
-        return Ok(false);
-    }
-    let state = serde_json::from_value::<PasskeyRegistration>(state["new"].take());
-    let (Ok(state), Some(answer)) = (state, sent(answer)) else { return Ok(false) };
+/// Keeps a new passkey. False when the answer is wrong or late, or was asked for by somebody else.
+pub async fn keep_new(db: &mut PgConnection, own: &Own, state: Value, person: Uuid, email: &str, device: &str, answer: &str) -> Result<bool> {
+    let (Some(state), Some(answer)) = (asked::<PasskeyRegistration>(state, Some(person)), sent(answer)) else { return Ok(false) };
     let made = match here(own)?.finish_passkey_registration(&answer, &state) {
         Ok(made) => made,
         Err(e) => {

@@ -80,7 +80,7 @@ async fn next(State(pool): State<PgPool>, Path(club): Path<Uuid>, Json(faults): 
 
 /// Its own staff do something there, such as take a payment, while Harbor knows nothing of it. No fault touches this.
 async fn staff(State(pool): State<PgPool>, Path((club, what)): Path<(Uuid, String)>, Json(body): Json<Value>) -> Result<Response, Broken> {
-    let call = Call::json(&format!("/{what}"), &body, true);
+    let call = Call::json(format!("/{what}"), &body, true);
     let found = wire::invented(&pool, club, |system| {
         system.arrive(Utc::now());
         system.other.answer(&call, Utc::now())
