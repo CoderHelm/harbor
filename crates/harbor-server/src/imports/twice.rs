@@ -1,7 +1,8 @@
-//! What keeps a file from making Harbor bill somebody twice. A day that was billed stays billed, and a
-//! membership that comes under a second number waits until a person says whether it is another one.
+//! What keeps a file from making Harbor charge somebody by itself. A day that was billed stays billed, and a
+//! new membership at a club that Harbor charges waits for a person, who also says whether it is one Harbor
+//! has under another number.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -24,17 +25,23 @@ use crate::error::{Error, Problem, Result, Sent};
 use crate::moves::handback::pair;
 use crate::moves::owner::Reach;
 
-/// A new membership that covers somebody for days on which another number covers them on the same plan.
+/// A new membership at a club that Harbor charges.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
-pub struct Double {
+pub struct Waiting {
     /// Its number in the files.
     pub number: String,
-    /// The number of the other one. Its id in Harbor when it has none there.
-    pub other: String,
+    /// The number of one that covers the same person on the same plan and the same days, which may be this one.
+    /// Its id in Harbor when it has no number there.
+    pub other: Option<String>,
     pub person: String,
     pub plan: String,
+    /// What Harbor would charge.
+    pub amount_minor: i64,
+    pub currency: String,
+    /// `monthly`, `yearly` or `once`.
+    pub cadence: String,
     pub starts_on: NaiveDate,
-    pub other_starts_on: NaiveDate,
+    pub other_starts_on: Option<NaiveDate>,
     /// The other one, when it is in Harbor already.
     pub membership_id: Option<Uuid>,
 }
@@ -50,6 +57,8 @@ struct Brief {
     ends: Option<NaiveDate>,
     ended: bool,
     billed: Option<NaiveDate>,
+    amount: i64,
+    currency: String,
     /// Everybody it covers.
     people: Vec<String>,
 }
@@ -63,6 +72,7 @@ impl Brief {
 /// What a person said about a number.
 struct Said {
     same: bool,
+    /// Empty when there was no other one to ask about.
     other: String,
     membership_id: Option<Uuid>,
 }
@@ -84,7 +94,7 @@ pub(super) struct Found {
     pub refused: HashMap<String, (&'static str, String)>,
     /// The last billed day to write, where the row names an earlier one and a person said it is the same membership.
     pub billed: HashMap<String, NaiveDate>,
-    pub doubles: Vec<Double>,
+    pub waiting: Vec<Waiting>,
 }
 
 fn day(row: &Row, column: &str) -> Option<NaiveDate> {
@@ -108,6 +118,8 @@ impl Listed {
                     ends: day(r, "ends_on"),
                     ended: r.text("state") == Some("ended"),
                     billed: day(r, "billed_through"),
+                    amount: r.values.get("amount").and_then(Value::as_i64).unwrap_or(0),
+                    currency: text(r, "currency"),
                     people: Vec::new(),
                 };
                 Some((r.id.clone(), brief))
@@ -122,7 +134,7 @@ impl Listed {
             covered.insert(r.id.clone(), (membership, person));
         }
         let said: Vec<(String, bool, String, Option<Uuid>)> = sqlx::query_as(
-            "SELECT source_key, (settled_by -> 'same')::boolean, settled_by ->> 'other', (settled_by ->> 'membership_id')::uuid FROM platform.incoming_change
+            "SELECT source_key, (settled_by -> 'same')::boolean, coalesce(settled_by ->> 'other', ''), (settled_by ->> 'membership_id')::uuid FROM platform.incoming_change
              WHERE source = $1 AND file = 'memberships' AND fingerprint = $2 AND settled_at IS NOT NULL",
         )
         .bind(&checked.source)
@@ -131,8 +143,12 @@ impl Listed {
         .await?;
         let said = said.into_iter().map(|(key, same, other, membership_id)| (key, Said { same, other, membership_id })).collect();
         let mut names = HashMap::new();
-        for (name, columns) in [("people", ["first_name", "last_name"].as_slice()), ("plans", ["name"].as_slice())] {
-            for r in file(name) {
+        for (name, from, columns) in [
+            ("people", "people", ["first_name", "last_name"].as_slice()),
+            ("plans", "plans", ["name"].as_slice()),
+            ("cadence", "plans", ["billing_cadence"].as_slice()),
+        ] {
+            for r in file(from) {
                 names.insert((name, r.id.clone()), columns.iter().filter_map(|c| r.text(c)).collect::<Vec<_>>().join(" "));
             }
         }
@@ -229,7 +245,7 @@ impl Listed {
     }
 
     /// Looks at rows that are about to be written: their number, and what it is in Harbor when it is known.
-    pub async fn look(&self, db: &mut PgConnection, source: &str, links: &Links, rows: &[(&str, Option<Uuid>)]) -> Result<Found> {
+    pub async fn look(&self, db: &mut PgConnection, source: &str, batch: Option<Uuid>, links: &Links, rows: &[(&str, Option<Uuid>)]) -> Result<Found> {
         let mut found = Found::default();
         let brief = |number: &str| self.rows.get(number);
         let told: Vec<Value> = rows
@@ -243,9 +259,9 @@ impl Listed {
             .collect();
         let told = Value::Array(told);
 
-        let known: Vec<(String, NaiveDate)> = sqlx::query_as(
+        let known: Vec<(String, Option<String>, NaiveDate)> = sqlx::query_as(
             "SELECT * FROM (
-               SELECT r.number, greatest(m.billed_through, (SELECT max(last_day) FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL),
+               SELECT r.number, (SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id), greatest(m.billed_through, (SELECT max(last_day) FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL),
                  (SELECT max(period_to) FROM billing.old_invoice WHERE membership_id = m.id), (SELECT max(period_to) FROM billing.old_payment WHERE membership_id = m.id),
                  (SELECT max(nullif(i.values ->> 'billed_through', '')::date) FROM platform.incoming_change i WHERE i.source = $2 AND i.file = 'memberships' AND i.source_key = r.number)) AS known
                FROM jsonb_to_recordset($1) r(number text, id uuid, club_id uuid, payer uuid) JOIN memberships.membership m ON m.id = r.id JOIN billing.account a ON a.id = m.account_id
@@ -256,7 +272,7 @@ impl Listed {
         .bind(source)
         .fetch_all(&mut *db)
         .await?;
-        for (number, known) in known {
+        for (number, payer, known) in known {
             let (says, raised) = self.billed(&number);
             if says.is_some_and(|s| s >= known) {
                 found.billed.extend(says.filter(|_| raised).map(|s| (number, s)));
@@ -265,33 +281,37 @@ impl Listed {
             } else {
                 let says = says.map_or("no last billed day".into(), |d| d.to_string());
                 let message = format!(
-                    "This membership is billed up to {known}, and the row says {says}. Harbor would bill those days again. If days were given back, give the member a credit in Harbor."
+                    "The membership of {} is billed up to {known}, and the row says {says}. Harbor would bill those days again. If days were given back, give the member a credit in Harbor.",
+                    payer.as_deref().unwrap_or("a company")
                 );
                 found.refused.insert(number, ("billed_through", message));
             }
         }
 
-        // A club that Harbor has never billed is charged by the system the files come from, until somebody says otherwise.
-        let charged: Vec<(String, NaiveDate)> = sqlx::query_as(
-            "SELECT r.number, platform.today(r.club_id) FROM jsonb_to_recordset($1) r(number text, id uuid, club_id uuid, payer uuid)
+        // Where Harbor has nothing to charge yet, the system the files come from still does, until somebody says otherwise.
+        let charged: Vec<Charged> = sqlx::query_as(
+            "SELECT r.number, platform.today(r.club_id) AS today, (SELECT string_agg(first_name || ' ' || last_name, ', ' ORDER BY id) FROM people.person WHERE id = ANY(r.people)) AS people,
+               p.name AS plan, p.billing_cadence AS cadence
+             FROM jsonb_to_recordset($1) r(number text, id uuid, club_id uuid, payer uuid, plan_id uuid, people uuid[]) LEFT JOIN catalog.plan p ON p.id = r.plan_id
              WHERE r.id IS NULL AND r.club_id IS NOT NULL AND platform.may_charge(r.club_id, r.payer)
-               AND (EXISTS (SELECT 1 FROM platform.run_by b WHERE b.club_id = r.club_id AND b.area = 'payments')
-                 OR EXISTS (SELECT 1 FROM billing.run b WHERE b.club_id = r.club_id AND b.kind = 'bill' AND b.state IN ('running', 'paused', 'done')))",
+               AND (EXISTS (SELECT 1 FROM platform.run_by b WHERE b.club_id = r.club_id AND b.area = 'payments') OR billing.charged_here(r.club_id, $2))",
         )
         .bind(&told)
+        .bind(batch)
         .fetch_all(&mut *db)
         .await?;
         if charged.is_empty() {
             return Ok(found);
         }
-        for (number, today) in &charged {
+        for Charged { number, today, .. } in &charged {
             let Some(b) = brief(number) else { continue };
             let (says, raised) = self.billed(number);
             // A run looks one month back and no further.
             let first = today.with_day(1).unwrap_or(*today) - Months::new(1);
             if says.is_none() && b.starts < *today && b.ends.is_none_or(|e| e >= first) {
                 let message = format!(
-                    "This membership began on {}, and the row has no last billed day. Harbor would bill days that may be paid. Write the last day that was billed, or the day before it began when none was.",
+                    "The membership of {} began on {}, and the row has no last billed day. Harbor would bill days that may be paid. Write the last day that was billed, or the day before it began when none was.",
+                    self.name("people", &b.payer),
                     b.starts
                 );
                 found.refused.insert(number.clone(), ("billed_through", message));
@@ -299,42 +319,49 @@ impl Listed {
             found.billed.extend(says.filter(|_| raised).map(|s| (number.clone(), s)));
         }
 
-        let charged: HashSet<String> = charged.into_iter().map(|c| c.0).collect();
-        let here: Vec<(String, Uuid, String, String, String, NaiveDate)> = sqlx::query_as(
-            "SELECT DISTINCT ON (r.number, m.id) r.number, m.id, coalesce(x.source_key, m.id::text), h.first_name || ' ' || h.last_name, l.name, m.starts_on
+        let charged: HashMap<String, Charged> = charged.into_iter().map(|c| (c.number.clone(), c)).collect();
+        let here: Vec<(String, Uuid, String, String, NaiveDate)> = sqlx::query_as(
+            "SELECT DISTINCT ON (r.number, m.id) r.number, m.id, coalesce(x.source_key, m.id::text), h.first_name || ' ' || h.last_name, m.starts_on
              FROM jsonb_to_recordset($1) r(number text, plan_id uuid, starts_on date, ends_on date, ended boolean, people uuid[])
              JOIN memberships.membership_person p ON p.person_id = ANY(r.people) AND (p.ends_on IS NULL OR p.ends_on >= r.starts_on) AND (r.ends_on IS NULL OR p.starts_on <= r.ends_on)
              JOIN memberships.membership m ON m.id = p.membership_id AND m.plan_id = r.plan_id AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= r.starts_on)
-             JOIN people.person h ON h.id = p.person_id JOIN catalog.plan l ON l.id = m.plan_id
+             JOIN people.person h ON h.id = p.person_id
              LEFT JOIN platform.import_record x ON x.source = $2 AND x.file = 'memberships' AND x.target_id = m.id
              WHERE r.number = ANY($3) AND NOT r.ended ORDER BY r.number, m.id, p.starts_on",
         )
         .bind(&told)
         .bind(source)
-        .bind(charged.iter().cloned().collect::<Vec<_>>())
+        .bind(charged.keys().cloned().collect::<Vec<_>>())
         .fetch_all(&mut *db)
         .await?;
-        let mut doubles: Vec<Double> = here
+        let mut waiting: Vec<Waiting> = here
             .into_iter()
             // The files may say that the other one ends before this one begins.
             .filter(|(number, _, other, ..)| brief(other).zip(brief(number)).is_none_or(|(o, n)| o.meets(n)))
-            .filter_map(|(number, id, other, person, plan, other_starts_on)| {
-                let starts_on = brief(&number)?.starts;
-                Some(Double { number, other, person, plan, starts_on, other_starts_on, membership_id: Some(id) })
+            .filter_map(|(number, id, other, person, day)| {
+                Some(Waiting { other: Some(other), person, other_starts_on: Some(day), membership_id: Some(id), ..self.waiting(charged.get(&number)?)? })
             })
             .collect();
-        doubles.extend(self.inside(&charged, links));
-        for d in doubles {
-            let settled = self.said.get(&d.number).is_some_and(|s| s.other == d.other || s.membership_id.is_some() && s.membership_id == d.membership_id);
-            if settled || found.doubles.iter().any(|f| f.number == d.number) {
+        waiting.extend(self.inside(&charged, links));
+        // One that may be another is asked about as that. The rest only wait for somebody to say that Harbor charges them.
+        waiting.extend(charged.values().filter_map(|c| self.waiting(c)));
+        for d in waiting {
+            let settled = self.said.get(&d.number).is_some_and(|s| match &d.other {
+                Some(other) => s.other == *other || s.membership_id.is_some() && s.membership_id == d.membership_id,
+                None => true,
+            });
+            if settled || found.waiting.iter().any(|f| f.number == d.number) || found.refused.contains_key(&d.number) {
                 continue;
             }
-            let message = format!(
-                "{} has {} already, as {} from {}. Say on this import whether {} is the same membership or a second one. Until then it stays out.",
-                d.person, d.plan, d.other, d.other_starts_on, d.number
-            );
-            found.refused.entry(d.number.clone()).or_insert(("id", message));
-            found.doubles.push(d);
+            let message = match d.other.as_ref().zip(d.other_starts_on) {
+                Some((other, day)) => format!(
+                    "{} has {} already, as {other} from {day}. Say on this import whether {} is the same membership or a second one. Until then it stays out.",
+                    d.person, d.plan, d.number
+                ),
+                None => format!("Harbor would charge for {} of {}. Say on this import that it should. Until then it stays out.", d.plan, d.person),
+            };
+            found.refused.insert(d.number.clone(), ("id", message));
+            found.waiting.push(d);
         }
         Ok(found)
     }
@@ -343,8 +370,27 @@ impl Listed {
         self.names.get(&(file, id.to_string())).cloned().unwrap_or_else(|| id.into())
     }
 
+    /// A new membership that Harbor would charge for, before anything else is known of it.
+    fn waiting(&self, c: &Charged) -> Option<Waiting> {
+        let b = self.rows.get(&c.number).filter(|b| !b.ended && b.amount > 0)?;
+        let known = b.people.iter().all(|p| self.names.contains_key(&("people", p.clone())));
+        let people = || b.people.iter().map(|p| self.name("people", p)).collect::<Vec<_>>().join(", ");
+        Some(Waiting {
+            number: c.number.clone(),
+            other: None,
+            person: c.people.clone().filter(|_| !known).unwrap_or_else(people),
+            plan: c.plan.clone().unwrap_or_else(|| self.name("plans", &b.plan)),
+            amount_minor: b.amount,
+            currency: b.currency.clone(),
+            cadence: c.cadence.clone().unwrap_or_else(|| self.name("cadence", &b.plan)),
+            starts_on: b.starts,
+            other_starts_on: None,
+            membership_id: None,
+        })
+    }
+
     /// The same inside the files, where neither has to be in Harbor yet. The later one of two is asked about.
-    fn inside(&self, charged: &HashSet<String>, links: &Links) -> Vec<Double> {
+    fn inside(&self, charged: &HashMap<String, Charged>, links: &Links) -> Vec<Waiting> {
         let mut by: HashMap<(&str, &str), Vec<&String>> = HashMap::new();
         for (number, b) in &self.rows {
             for person in &b.people {
@@ -352,20 +398,18 @@ impl Listed {
             }
         }
         let mut out = Vec::new();
-        for ((person, plan), mut numbers) in by {
+        for ((person, _), mut numbers) in by {
             numbers.sort_by_key(|n| self.rows[*n].at);
-            for (n, number) in numbers.iter().enumerate().filter(|(_, n)| charged.contains(**n) && self.stands_for(n).is_none()) {
+            for (n, number) in numbers.iter().enumerate().filter(|(_, n)| charged.contains_key(**n) && self.stands_for(n).is_none()) {
                 let b = &self.rows[*number];
                 let before = numbers[..n].iter().find(|o| **o != *number && self.stands_for(o).is_none() && self.rows[**o].meets(b));
-                if let Some(other) = before {
-                    out.push(Double {
-                        number: (*number).clone(),
-                        other: (*other).clone(),
+                if let Some((other, waiting)) = before.zip(self.waiting(&charged[*number])) {
+                    out.push(Waiting {
+                        other: Some((*other).clone()),
                         person: self.name("people", person),
-                        plan: self.name("plans", plan),
-                        starts_on: b.starts,
-                        other_starts_on: self.rows[*other].starts,
+                        other_starts_on: Some(self.rows[*other].starts),
                         membership_id: links.find("memberships", other),
+                        ..waiting
                     });
                 }
             }
@@ -375,35 +419,46 @@ impl Listed {
     }
 }
 
+/// A new row at a club that Harbor charges, with what Harbor knows of its people and its plan.
+#[derive(sqlx::FromRow)]
+struct Charged {
+    number: String,
+    today: NaiveDate,
+    people: Option<String>,
+    plan: Option<String>,
+    cadence: Option<String>,
+}
+
 /// Stands where a change that was set aside has its fingerprint, so there is one answer for each number.
 const SAID: &str = "same or second";
 
 #[derive(Serialize, Deserialize, ToSchema)]
-pub struct DoubleChoice {
+pub struct ArrivalChoice {
     pub number: String,
-    pub other: String,
-    /// True when both are one membership. The old number then takes the new one, and the later last billed day stays.
+    /// The other number, when one was named.
+    pub other: Option<String>,
+    /// False when Harbor may charge for it. True when both are one membership. The old number then takes the new one, and the later last billed day stays.
     pub same: bool,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
-pub struct DoubleChoices {
-    pub choices: Vec<DoubleChoice>,
+pub struct ArrivalChoices {
+    pub choices: Vec<ArrivalChoice>,
 }
 
-/// Say whether a membership with a new number is the same one or a second one. Then it is checked again, and loaded with the rest.
-#[utoipa::path(post, path = "/v1/imports/{id}/doubles", operation_id = "settleDoubles", tag = "Moving data", params(("id" = Uuid, Path)), request_body = DoubleChoices,
+/// Say that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again.
+#[utoipa::path(post, path = "/v1/imports/{id}/arrivals", operation_id = "settleArrivals", tag = "Moving data", params(("id" = Uuid, Path)), request_body = ArrivalChoices,
     responses((status = 202, body = Import), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<DoubleChoices>) -> Result<(StatusCode, Json<Import>)> {
+pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<ArrivalChoices>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
-    // It says who is billed once and who twice.
+    // It says whom Harbor charges.
     caller.proved_person()?;
     let Json(body) = body?;
     let import = fetch(&app, id).await?;
     let Some(source) = import.source.clone().filter(|_| ["ready", "done", "failed"].contains(&import.state.as_str())) else {
         return Err(Error::conflict("Check the files first."));
     };
-    let asked: Vec<Double> = import.preview.iter().flatten().flat_map(|c: &Counts| c.doubles.clone()).collect();
+    let asked: Vec<Waiting> = import.preview.iter().flatten().flat_map(|c: &Counts| c.waiting.clone()).collect();
     if body.choices.is_empty() {
         return Err(Error::invalid("choices", "Say it for one membership at least."));
     }
@@ -414,8 +469,11 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     }
     for c in &body.choices {
         let Some(d) = asked.iter().find(|d| d.number == c.number && d.other == c.other) else {
-            return Err(Error::invalid("choices", format!("{} and {} are not a question of this import.", c.number, c.other)));
+            return Err(Error::invalid("choices", format!("{} is not waiting in this import.", c.number)));
         };
+        if c.same && c.other.is_none() {
+            return Err(Error::invalid("choices", format!("There is no other membership that {} could be.", c.number)));
+        }
         let mut by = caller.actor();
         for (key, value) in [("same", json!(c.same)), ("other", json!(c.other)), ("membership_id", json!(d.membership_id))] {
             by[key] = value;
@@ -441,8 +499,8 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             .bind(&c.number)
             .execute(&mut *tx)
             .await?;
-        let action = if c.same { "import.same_membership" } else { "import.second_membership" };
-        let after = json!({ "source": source, "number": d.number, "other": d.other, "with_id": d.membership_id });
+        let action = if c.same { "import.same_membership" } else { "import.membership_allowed" };
+        let after = json!({ "source": source, "number": d.number, "other": d.other, "with_id": d.membership_id, "amount_minor": d.amount_minor, "currency": d.currency });
         audit(&mut tx, &caller.actor(), action, ("import", id), None, None, Some(after)).await?;
     }
     let again = sqlx::query("UPDATE platform.import_batch SET state = 'checking', failure = NULL, updated_at = now() WHERE id = $1 AND (state = 'ready' OR state = 'failed' AND rows_done = 0)")

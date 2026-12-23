@@ -324,9 +324,9 @@ pub struct Counts {
     /// Not about anyone who was chosen, or the same membership under a second number.
     #[serde(default)]
     pub left: i64,
-    /// New memberships that may be ones Harbor has under another number. They stay out until a person says so.
+    /// New memberships that Harbor would charge for. They stay out until a person says so.
     #[serde(default)]
-    pub doubles: Vec<twice::Double>,
+    pub waiting: Vec<twice::Waiting>,
 }
 
 impl Counts {
@@ -391,8 +391,8 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
             }
             if !written.is_empty() {
                 let rows: Vec<_> = written.iter().map(|(r, _)| (r.id.as_str(), here.get(&r.id).map(|h| h.target))).collect();
-                let mut found = around.listed.look(db, &checked.source, links, &rows).await?;
-                counts.doubles.append(&mut found.doubles);
+                let mut found = around.listed.look(db, &checked.source, None, links, &rows).await?;
+                counts.waiting.append(&mut found.waiting);
                 for (row, what) in written {
                     match found.refused.remove(&row.id) {
                         Some((column, message)) => {
@@ -847,7 +847,7 @@ async fn load_chunk(
         // Who charges a club stays as it is until these rows are written.
         sqlx::query("SELECT platform.steady()").execute(&mut *db).await?;
         let rows: Vec<_> = ready.iter().map(|(what, r)| (r.row.id.as_str(), (!matches!(what, Fate::New)).then_some(r.target))).collect();
-        let mut found = around.listed.look(db, w.source, links, &rows).await?;
+        let mut found = around.listed.look(db, w.source, Some(w.batch), links, &rows).await?;
         ready.retain_mut(|(_, r)| {
             if let Some((column, message)) = found.refused.remove(&r.row.id) {
                 refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some(column), message });
@@ -1364,15 +1364,16 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, reach: &Reach) 
         let mut expected: HashMap<(String, String), i64> = HashMap::new();
         let mut targets: Vec<Uuid> = Vec::new();
         // Rows that passed the check and were refused by the database while loading.
-        let refused: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT p.source_key FROM platform.import_problem p JOIN platform.import_batch b ON b.id = p.batch_id
-             WHERE b.source = $1 AND p.file = $2 AND p.severity = 'refused' AND p.source_key IS NOT NULL",
+        // The latest load may also have refused a change to a row that is here.
+        let refused: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT p.source_key, bool_or(b.id = (SELECT id FROM platform.import_batch WHERE source = $1 AND state IN ('loading', 'done') ORDER BY updated_at DESC LIMIT 1)) FROM platform.import_problem p JOIN platform.import_batch b ON b.id = p.batch_id
+             WHERE b.source = $1 AND p.file = $2 AND p.severity = 'refused' AND p.source_key IS NOT NULL GROUP BY 1",
         )
         .bind(&checked.source)
         .bind(name)
         .fetch_all(&mut *db)
         .await?;
-        let refused: HashSet<String> = refused.into_iter().collect();
+        let refused: HashMap<String, bool> = refused.into_iter().collect();
         for chunk in file.rows.chunks(5_000) {
             let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
             let here = here(db, &checked.source, name, &keys, false).await?;
@@ -1382,12 +1383,17 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, reach: &Reach) 
                     continue;
                 }
                 match here.get(&row.id) {
-                    None if refused.contains(&row.id) => {
+                    None if refused.contains_key(&row.id) => {
                         proof.refused += 1;
                         continue;
                     }
                     Some(h) => {
-                        if h.fingerprint.as_deref() == Some(&row.fingerprint()) && !h.edited {
+                        let same = h.fingerprint.as_deref() == Some(&row.fingerprint());
+                        if !same && refused.get(&row.id) == Some(&true) {
+                            proof.refused += 1;
+                            continue;
+                        }
+                        if same && !h.edited {
                             proof.loaded += 1
                         } else {
                             proof.kept += 1
@@ -1449,9 +1455,10 @@ async fn here_ids(db: &mut PgConnection, source: &str, file: &str, keys: &[&str]
 
 /// Reconciles a folder that is not stored, for the command line.
 pub async fn reconcile_folder(app: &App, folder: &Folder) -> Result<Reconcile> {
-    let (checked, _) = check_folder(app, folder).await?;
+    let (checked, mut links) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
-    let reach = reach(&mut db, &checked, None, None).await?;
+    let mut reach = reach(&mut db, &checked, None, None).await?;
+    Listed::read(&mut db, &checked).await?.leave_out(&checked, &mut reach, &mut links);
     reconcile(&mut db, &checked, &reach).await
 }
 
@@ -1574,12 +1581,16 @@ pub struct Import {
     pub held_why: Vec<String>,
     pub chosen: Option<Chosen>,
     pub last_for: Option<Uuid>,
+    /// Clubs of this source where Harbor charges nobody, because the system before still does until somebody switches.
+    pub charged_there: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub finished_at: Option<DateTime<Utc>>,
 }
 
 const COLUMNS: &str =
-    "SELECT b.*, (SELECT count(*) FROM platform.import_problem WHERE batch_id = b.id AND severity = 'warning') AS warnings FROM platform.import_batch b";
+    "SELECT b.*, (SELECT count(*) FROM platform.import_problem WHERE batch_id = b.id AND severity = 'warning') AS warnings,
+       ARRAY(SELECT c.name FROM platform.import_record r JOIN platform.club c ON c.id = r.target_id JOIN platform.run_by p ON p.club_id = c.id AND p.area = 'payments' AND p.runner = 'there'
+         WHERE r.file = 'clubs' AND r.source = b.source AND b.state = 'done' ORDER BY 1) AS charged_there FROM platform.import_batch b";
 
 pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
     let counts: Value = r.get("counts");
@@ -1603,6 +1614,7 @@ pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
         held_why: r.get("held_why"),
         chosen: r.get::<Option<Value>, _>("chosen").map(serde_json::from_value).transpose()?,
         last_for: r.get("last_for"),
+        charged_there: r.get("charged_there"),
         created_at: r.get("created_at"),
         finished_at: r.get("finished_at"),
     })

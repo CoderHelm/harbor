@@ -9,13 +9,13 @@ import { Match } from "./match";
 import { Moves } from "./moving/list";
 import { useMoves } from "./moving/use";
 import { send } from "./send";
-import { Button, Empty, Failed, LinkButton, List, Loading, More, Now, Page, Problem, Section } from "../ui";
+import { Button, Empty, Failed, LinkButton, List, Loading, More, Now, Page, Problem, Section, TextButton } from "../ui";
 import "./move.css";
 
 type Import = Schemas["Import"];
 type Counts = Schemas["Counts"];
 const title = (file: string) => (file.charAt(0).toUpperCase() + file.slice(1)).replaceAll("_", " ");
-const sum = (counts: Counts[], of: keyof Omit<Counts, "file" | "doubles">) => counts.reduce((n, c) => n + (c[of] ?? 0), 0);
+const sum = (counts: Counts[], of: keyof Omit<Counts, "file" | "waiting">) => counts.reduce((n, c) => n + (c[of] ?? 0), 0);
 const words: Record<string, string> = { receiving: "Not finished", checking: "Checking", mapping: "Waiting for you", ready: "Ready to load", loading: "Loading", done: "Loaded", failed: "Stopped" };
 
 export function MoveData() {
@@ -147,42 +147,47 @@ export function Import() {
           {kept > 0 && <label className="tick"><input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />Replace the {many(kept, "record")} that staff changed in Harbor</label>}
         </Now>
       )}
+      {i.charged_there.length > 0 && <p>Harbor charges nobody at {i.charged_there.join(", ")} yet. The system before goes on charging there until somebody switches.</p>}
       {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
-      {["ready", "done"].includes(i.state) && !matching && <Doubles import={i} />}
+      {["ready", "done"].includes(i.state) && !matching && <Waiting import={i} />}
       {counts.length > 0 && !matching && <Section title={i.state === "done" ? "What was done" : "File by file"}><Files counts={counts} /></Section>}
       {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <Problems import={i} />}
     </Page>
   );
 }
 
-/** Memberships that Harbor may have under another number. Billing both would charge somebody twice, so a person decides. */
-function Doubles({ import: i }: { import: Import }) {
+const cadences: Record<string, string> = { monthly: "a month", yearly: "a year", once: "once" };
+
+/** New memberships at a club that Harbor charges. Nobody is charged because of a file alone, so a person says yes to them. */
+function Waiting({ import: i }: { import: Import }) {
   const client = useQueryClient();
-  const [said, setSaid] = useState<Record<string, boolean>>({});
+  const [said, setSaid] = useState<Record<string, string>>({});
   const save = useMutation({
-    mutationFn: (choices: Schemas["DoubleChoice"][]) => sure(() => api.POST("/v1/imports/{id}/doubles", { params: { path: { id: i.id } }, body: { choices } })),
+    mutationFn: (choices: Schemas["ArrivalChoice"][]) => sure(() => api.POST("/v1/imports/{id}/arrivals", { params: { path: { id: i.id } }, body: { choices } })),
     onSuccess: (saved) => { setSaid({}); client.setQueryData(["import", i.id], saved); client.invalidateQueries({ queryKey: ["problems", i.id] }); },
   });
-  const rows = (i.preview ?? []).flatMap((c) => c.doubles ?? []);
+  const rows = (i.preview ?? []).flatMap((c) => c.waiting ?? []);
   if (!rows.length) return null;
-  const choices = rows.filter((d) => said[d.number] !== undefined).map((d) => ({ number: d.number, other: d.other, same: said[d.number]! }));
+  const plain = rows.filter((d) => !d.other), choices = rows.filter((d) => said[d.number]).map((d) => ({ number: d.number, other: d.other, same: said[d.number] === "same" }));
   return (
-    <Section title="The same membership, or a second one?">
-      <p>These people have the same plan twice, under two numbers. A membership you do not answer for stays out.{i.state === "done" && " Your answers count when you send the files again."}</p>
+    <Section title="New memberships Harbor would charge for" aside={plain.length > 1 && <TextButton onClick={() => setSaid((s) => ({ ...s, ...Object.fromEntries(plain.map((d) => [d.number, "charge"])) }))}>Charge for all {count(plain.length)}</TextButton>}>
+      <p>Harbor charges this club, so these stay out until you say yes.{i.state === "done" && " Your answers count when you send the files again."}</p>
       <List
-        label="Memberships with two numbers" first="Member" rows={rows} id={(d) => d.number} name={(d) => d.person} sub={(d) => d.plan}
+        label="New memberships Harbor would charge for" first="Member" rows={rows.slice(0, 100)} id={(d) => d.number} name={(d) => d.person} sub={(d) => d.plan}
         columns={[
-          { name: "In your files", cell: (d) => <><span className="code">{d.number}</span><small>From {date(d.starts_on)}</small></> },
-          { name: "Already there", cell: (d) => <><span className="code">{d.other}</span><small>From {date(d.other_starts_on)}</small></> },
-          { name: "They are", phone: true, right: true, cell: (d) => (
-            <select aria-label={`Memberships ${d.number} and ${d.other} of ${d.person}`} value={said[d.number] === undefined ? "" : said[d.number] ? "same" : "second"} onChange={(e) => setSaid(({ [d.number]: _, ...rest }) => (e.target.value ? { ...rest, [d.number]: e.target.value === "same" } : rest))}>
-              <option value="">Choose</option>
-              <option value="same">The same membership</option>
-              <option value="second">Two memberships</option>
+          { name: "Number", cell: (d) => <><span className="code">{d.number}</span><small>From {date(d.starts_on)}</small></> },
+          { name: "Price", right: true, cell: (d) => <>{money(d.amount_minor, d.currency)}<small>{cadences[d.cadence]}</small></> },
+          { name: "May be the same as", cell: (d) => d.other && <><span className="code">{d.other}</span>{d.other_starts_on && <small>From {date(d.other_starts_on)}</small>}</> },
+          { name: "Your answer", phone: true, right: true, cell: (d) => (
+            <select aria-label={`Membership ${d.number} of ${d.person}`} value={said[d.number] ?? ""} onChange={(e) => setSaid({ ...said, [d.number]: e.target.value })}>
+              <option value="">Leave out</option>
+              {d.other && <option value="same">The same membership</option>}
+              <option value="charge">{d.other ? "A second one, charge both" : "Charge for it"}</option>
             </select>
           ) },
         ]}
       />
+      {rows.length > 100 && <p className="quiet">The first 100 of {count(rows.length)}.</p>}
       {save.error && <Failed error={save.error} />}
       <Button disabled={!choices.length} busy={save.isPending} onClick={() => save.mutate(choices)}>Save {choices.length ? many(choices.length, "answer") : "answers"}</Button>
     </Section>
@@ -223,7 +228,7 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
 }
 
 function Files({ counts }: { counts: Counts[] }) {
-  const columns: [keyof Omit<Counts, "file" | "doubles">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"], ["held", "Run by Harbor"], ["left", "Not chosen"]];
+  const columns: [keyof Omit<Counts, "file" | "waiting">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"], ["held", "Run by Harbor"], ["left", "Not chosen"]];
   const used = columns.filter(([c]) => ["rows", "created", "refused"].includes(c) || sum(counts, c) > 0);
   return (
     <div className="scroll"><table className="headed">

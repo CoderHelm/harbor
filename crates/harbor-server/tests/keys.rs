@@ -127,7 +127,7 @@ const FREE: &[&str] = &[
     "POST /v1/households/{id}/people",
     "POST /v1/imports",
     "POST /v1/imports/{id}/check",
-    "POST /v1/imports/{id}/doubles",
+    "POST /v1/imports/{id}/arrivals",
     "POST /v1/imports/{id}/load",
     "PUT /v1/imports/{id}/mapping",
     "POST /v1/instructor-away/{id}/end",

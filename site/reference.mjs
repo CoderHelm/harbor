@@ -355,7 +355,7 @@ export const REFERENCE = [
       ["saveMapping", "Save the mapping", "Saves what the files are and checks every row. Read the import again until it is `ready`."],
       ["mappingFile", "Download the mapping", "Returns the mapping as a file. Kept beside the next export, it lets a move run by itself."],
       ["checkImport", "Check an import", "Checks the files that were sent and writes no data. Read the import again until it is `ready`."],
-      ["settleDoubles", "Settle a second number", "Says whether a membership with a new number is the same one or a second one. Then the files are checked again."],
+      ["settleArrivals", "Let new memberships in", "Says that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again."],
       ["loadImport", "Load an import", "Loads what was checked. Read the import again until it is `done`."],
       ["importProblems", "List import problems", "Lists what was refused or is worth knowing, 100 at a time."],
       ["importProblemsFile", "Download import problems as CSV", "Returns the same list as a spreadsheet file."],
@@ -687,7 +687,7 @@ export const AFTER = {
   settlePayoutLine: { unmatched_minor: 0 },
   publishRelease: { found: [], ready: true, published_at: "2030-01-15T14:00:00Z", items: [{ id: "01a2a01b-365b-7524-9e54-4ee67f35a849", kind: "plan", title: "One Club", summary: ["Monthly, 129.00 USD"], changes: [], retires: false, to_fix: 0 }] },
   checkImport: { state: "checking", rows_done: 2410 },
-  settleDoubles: { state: "checking", rows_done: 0 },
+  settleArrivals: { state: "checking", rows_done: 0 },
   loadImport: { state: "loading", rows_done: 2410 },
   startMove: {
     state: "preparing", turns: [],

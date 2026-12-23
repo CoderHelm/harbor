@@ -134,9 +134,10 @@ At a club that Harbor bills, a file cannot make days billable again:
 
 - The last billed day of a membership never goes back. Harbor knows the latest one from what it billed, what the old system's bills say and what earlier files said. A row with an earlier day, or with none, is refused. When days were given back, a person gives the member a credit in Harbor.
 - A new membership that began before today needs its last billed day.
-- A new membership stays out when it covers somebody on the same plan and the same days as one with another number. It is listed with both numbers. A person who signed in says whether it is the same membership, which then takes the new number, or a second one. Two children on one bill are two people, so they are not asked about.
+- A new membership that costs something waits until a person who signed in says that Harbor charges for it. The import lists each with its name and price.
+- When it covers somebody on the same plan and the same days as one with another number, both numbers are shown. The person says whether it is the same membership, which then takes the new number, or a second one. Two children on one bill are two people.
 
-A new club is billed by its old system until the switch, so its first files load without that day. Before Harbor may charge anybody there, every paid membership without a last billed day is listed by name, and a person says who billed it and up to when.
+Who charges a club is changed by a person and never by a load. The one exception is a club where nobody has said it yet and Harbor has nothing to charge: its old system goes on until the switch, and the import says so. So its first files load without a last billed day. Before Harbor may charge anybody there, every paid membership without a last billed day is listed by name, and a person says who billed it and up to when.
 
 - Files load in the order of their links: clubs, people, then everything that points at them.
 - Rows are written in batches. Each batch is one transaction together with the record of what was loaded, so a stopped load carries on from where it was.

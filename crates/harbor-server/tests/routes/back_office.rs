@@ -35,7 +35,7 @@ pub fn routes() -> Vec<Route> {
         ("readImport", May("imports.run", Every), none()),
         ("checkImport", May("imports.run", Every), none()),
         ("loadImport", May("imports.run", Every), none()),
-        ("settleDoubles", person(May("imports.run", Every)), json!({ "choices": [] })),
+        ("settleArrivals", person(May("imports.run", Every)), json!({ "choices": [] })),
         ("readMapping", May("imports.run", Every), none()),
         ("saveMapping", May("imports.run", Every), json!({ "source": "x", "tables": [] })),
         ("tryMapping", May("imports.run", Every), json!({ "source": "x", "tables": [] })),
