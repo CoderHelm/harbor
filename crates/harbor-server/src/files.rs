@@ -44,6 +44,7 @@ pub(crate) const TEAM_KINDS: &[&str] = &[
     "photos",
     "images",
     "documents",
+    OUTBOX,
     "events",
     "outgoing",
     "sent",
@@ -53,6 +54,8 @@ pub(crate) const TEAM_KINDS: &[&str] = &[
     KEPT,
 ];
 pub(crate) const KEPT: &str = "kept";
+/// Email that a server without a way to send it keeps as files. On AWS nothing writes there.
+pub(crate) const OUTBOX: &str = "outbox";
 
 /// Where a browser sends a file.
 pub enum Upload {

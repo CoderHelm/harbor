@@ -1920,13 +1920,23 @@ async fn invented_people_come_and_go_and_leave_nothing(pool: PgPool) {
     // Nothing is sent to people who are not there, whatever happens to them.
     let looks = s.app("tidewater").await;
     let person: Uuid = sqlx::query_scalar("SELECT person_id FROM people.person_contact LIMIT 1").fetch_one(&looks.pool).await.unwrap();
+    let going = async || {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT count(*) FILTER (WHERE state IN ('waiting', 'sending')), count(*) FILTER (WHERE state = 'sent') FROM messages.message",
+        )
+        .fetch_one(&looks.pool)
+        .await
+        .unwrap()
+    };
+    // Their invented past has messages in it that say they were sent.
+    let (_, past) = going().await;
     happens(&looks, person).await;
     looks.run(Job::Tidy, None).await.unwrap();
     looks.run(Job::Route, None).await.unwrap();
-    let went: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM messages.message WHERE state IN ('waiting', 'sending', 'sent')").fetch_one(&looks.pool).await.unwrap();
     let Files::Folder(folder) = &s.main.files else { unreachable!() };
-    assert_eq!((went, folder.join("outbox").exists(), folder.join("outgoing").exists()), (0, false, false));
+    assert_eq!((going().await, folder.join("outbox").exists(), folder.join("outgoing").exists()), ((0, past), false, false));
+    let told: i64 = sqlx::query_scalar("SELECT count(*) FROM messages.message WHERE state = 'would_send'").fetch_one(&looks.pool).await.unwrap();
+    assert!(told > 0, "what would have been sent can be read");
     // Somebody invited while looking around stays.
     let app = s.app("tidewater").await;
     assert_eq!(words(&app.pool).await["platform.staff_user"].len(), 1, "no invented staff who could sign in");
