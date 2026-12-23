@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use adyen_help::{ACCOUNT, Fake, Mover, files, item, moved};
 use axum::http::StatusCode;
-use billing_help::{World, club, paid, world};
+use billing_help::{THE_PAYMENT, World, club, paid, payer_first, world};
 use common::{Client, with_person};
 use harbor::app::App;
 use harbor::billing::provider::{About, Outcome};
@@ -284,6 +284,16 @@ async fn no_answer_for_hours_lets_go_of_nobody_until_a_person_has_looked(pool: P
     let kept = w.number("SELECT count(*) FROM platform.audit_log WHERE action = 'payment.let_go' AND $1::uuid IS NOT NULL AND after ->> 'reason' IS NOT NULL AND (after ->> 'amount_minor')::bigint > 0").await;
     assert_eq!(kept, 1);
     w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_page_nobody_hears_of_is_listed_after_its_payer_is_taken(pool: PgPool) {
+    let (w, _m, _secret, page) = at_adyen(pool).await;
+    sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '25 hours' WHERE id = $1").bind(page).execute(&w.pool).await.unwrap();
+    // It was asked about just now, so only the list is left to do.
+    sqlx::query("UPDATE billing.method_link SET asked_at = now() WHERE payment_id = $1").bind(page).execute(&w.pool).await.unwrap();
+    payer_first(&w.pool, w.accounts[0], THE_PAYMENT, page, pay_links::follow(&w.app)).await.unwrap();
+    assert!(w.get(&format!("/v1/payments/{page}")).await["look"].as_str().unwrap().contains("for a day"));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

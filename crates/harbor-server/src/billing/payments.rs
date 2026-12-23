@@ -20,10 +20,12 @@ use sqlx::{Connection, FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::failures::COLLECTS_UNTIL;
+use super::failures::{COLLECTS_UNTIL, MISSING_SINCE};
 use super::invoices::{self, Payer, hold, limit, put, reason, settle};
 use super::ledger::{self, PAYER, Post, post};
-use super::provider::{self, About, Answer as Said, Ask, Charge, Moves, Notice, Outcome, PageNow, Refund as RefundAsk, RefundOutcome, What};
+use super::provider::{
+    self, About, Answer as Said, Ask, Charge, MISSING, Moves, NOT_COLLECTED, Notice, Outcome, PageNow, Refund as RefundAsk, RefundOutcome, What,
+};
 use super::settings::{self, Club};
 use super::{debts, failures, harbor, matching, pay_links, provider_said, stops, terminals};
 use crate::app::{App, Job, Work};
@@ -1335,7 +1337,7 @@ async fn take_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
     if outcome == "not_ours" {
         outcome = history::told(&mut tx, account, notice).await?;
     }
-    let kept = matches!(outcome, "waiting" | "not_ours" | "several" | "other_club");
+    let kept = matches!(outcome, "waiting" | "not_ours" | "several" | "other_club" | "unknown");
     if outcome == "waiting" && matches!(notice.about, About::Dispute { .. }) {
         // Money left and nobody knows whose, which cannot wait.
         event(&mut tx, &harbor(), "notice.needs_a_person", ("provider_account", account), 1, json!({ "notice_id": id })).await?;
@@ -1359,7 +1361,7 @@ async fn take_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
 
 /// The accounts of an install that are one at the provider. Several clubs can share a merchant
 /// account, and its notices may all arrive at the address of one of them.
-async fn same_place(tx: &mut PgConnection, account: Uuid) -> Result<Vec<Uuid>> {
+pub(super) async fn same_place(tx: &mut PgConnection, account: Uuid) -> Result<Vec<Uuid>> {
     Ok(sqlx::query_scalar(
         "SELECT b.id FROM billing.provider_account a JOIN billing.provider_account b ON b.id = a.id
            OR (b.provider = a.provider AND b.key_name = a.key_name AND b.settings ->> 'merchant_account' = a.settings ->> 'merchant_account') WHERE a.id = $1",
@@ -1387,6 +1389,11 @@ async fn meant(tx: &mut PgConnection, same: &[Uuid], payment_ref: &str, dispute:
     .bind(dispute.trim_end_matches("-second"))
     .fetch_optional(tx)
     .await?)
+}
+
+/// Acts on what the lines of a payout say, as on a notice that says the same.
+pub(crate) fn told_by_payout<'a>(tx: &'a mut PgConnection, account: Uuid, about: &'a About) -> Pin<Box<dyn Future<Output = Result<&'static str>> + Send + 'a>> {
+    Box::pin(act_on(tx, account, about))
 }
 
 async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&'static str> {
@@ -1457,6 +1464,7 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
         About::NewDetails { payment_ref, payer, code } => return new_details(tx, &same, payment_ref.as_deref(), payer.as_deref(), code).await,
         About::Payouts(payouts) => matching::arrived(tx, account, payouts, payouts.iter().map(|p| p.arrived_on).max()).await?,
         About::PayoutReady | About::Other => return Ok("not_needed"),
+        About::Unknown => return Ok("unknown"),
     }
     Ok("taken")
 }
@@ -1662,6 +1670,10 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
             sqlx::query("UPDATE billing.dispute SET taken_again = true, updated_at = now() WHERE id = $1").bind(d.id).execute(&mut *tx).await?;
             return Ok(());
         }
+        Some(d) if d.state == "open" && state == "open" && why == Some(MISSING) => {
+            sqlx::query("UPDATE billing.dispute SET reason = $2, updated_at = now() WHERE id = $1").bind(d.id).bind(why).execute(&mut *tx).await?;
+            return Ok(());
+        }
         // The end of a dispute is the end. A late notice that it was opened changes nothing.
         Some(d) if d.state != "open" || state == "open" => return Ok(()),
         Some(d) => {
@@ -1675,6 +1687,14 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
             if d.counted_minor > 0 {
                 over_now(tx, &club, payer, pay, d.id, d.counted_minor, state).await?;
                 owed_again = state == "lost";
+                if state == "won" && provider_ref.starts_with(NOT_COLLECTED) {
+                    let kept = ledger::credit(tx, payer.id).await?.min(d.counted_minor);
+                    look = if kept > 0 {
+                        taken_since(tx, pay, d, None, kept).await?.map(|since| format!("The provider collected this after all{since}"))
+                    } else {
+                        None
+                    };
+                }
             }
             if state == "lost" {
                 owed_again |= first_is_lost(tx, &club, payer, pay, &all, d.same_as, d.amount_minor).await?;
@@ -1744,6 +1764,9 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
     event(tx, &actor, &format!("dispute.{state}"), ("payment", pay.id), pay.version + 1, json!({ "account_id": payer.id })).await?;
     if let Some(account) = pay.provider_account_id {
         matching::learned(tx, account, provider_ref).await?;
+        if let Some(payment) = provider_ref.strip_prefix("returned:") {
+            matching::learned(tx, account, &format!("{NOT_COLLECTED}{payment}")).await?;
+        }
     }
     if owed_again { debts::open(tx, &club, payer.id).await } else { debts::look(tx, &club, payer.id).await }
 }
@@ -1848,21 +1871,40 @@ async fn there_after_all(tx: &mut PgConnection, club: &Club, payer: &Payer, pay:
         actor: &actor,
     };
     post(tx, p, &[("clearing", None, amount), ("receivable", Some(payer.id), rest - amount), ("credit", Some(payer.id), -rest)]).await?;
-    let another: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = $1 AND id <> $2 AND created_at > $3 AND state IN ('sent', 'unknown', 'pending', 'paid'))",
-    )
-    .bind(payer.id)
-    .bind(pay.id)
-    .bind(d.created_at)
-    .fetch_one(tx)
-    .await?;
-    let mut say = String::from(if d.provider_ref.starts_with("capture:") {
+    let say = if d.provider_ref.starts_with(NOT_COLLECTED) {
         "The provider collected this after all"
     } else {
         "The money for this came back after it was owed again"
-    });
-    say += if another { ", and another payment was taken or is on its way since. See whether one of them has to be given back." } else { "." };
-    Ok(say)
+    };
+    Ok(format!("{say}{}", taken_since(tx, pay, d, opened, rest).await?.unwrap_or_else(|| ".".into())))
+}
+
+/// Names the payment that was made while the money of this one was missing: the one that paid the same bill, or one that is
+/// credit now when no bill was open.
+async fn taken_since(tx: &mut PgConnection, pay: &Pay, d: &Dispute, bill: Option<Uuid>, kept: i64) -> Result<Option<String>> {
+    let other: Option<Uuid> = sqlx::query_scalar(
+        "SELECT p.id FROM billing.payment p WHERE p.account_id = $1 AND p.id <> $2 AND p.created_at > $3 AND p.state IN ('sent', 'unknown', 'pending', 'paid')
+           AND ($5 OR EXISTS (SELECT 1 FROM billing.ledger_line l WHERE l.kind = 'payment' AND l.source_id = p.id AND l.ledger_code = 'credit'))
+         ORDER BY EXISTS (SELECT 1 FROM billing.settlement s WHERE s.source_id = p.id AND s.invoice_id = $4) DESC, p.created_at, p.id LIMIT 1",
+    )
+    .bind(pay.account_id)
+    .bind(pay.id)
+    .bind(d.created_at)
+    .bind(bill)
+    .bind(d.state == "lost")
+    .fetch_optional(tx)
+    .await?;
+    Ok(other.map(|other| {
+        let twice = if kept > 0 {
+            format!("The money came twice, and {} {} of it is account credit now. ", harbor_core::money::format(kept, &pay.currency), pay.currency)
+        } else {
+            String::new()
+        };
+        format!(
+            ", and another payment was taken or is on its way since. {twice}See whether one of them has to be given back: payment {} or payment {other}.",
+            pay.id
+        )
+    }))
 }
 
 async fn taken_back(tx: &mut PgConnection, payment: Uuid) -> Result<bool> {
@@ -2023,6 +2065,8 @@ pub struct PaymentRow {
     /// Until when the provider can still collect it, after it could not at first. From then on somebody has to
     /// decide, and marking it as looked at is not enough.
     pub collects_until: Option<DateTime<Utc>>,
+    /// Since when the provider waits for money it had paid out already. It can still come, and somebody has to decide.
+    pub missing_since: Option<DateTime<Utc>>,
     pub provider: Option<String>,
     pub provider_ref: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -2035,6 +2079,13 @@ pub struct PaymentRow {
 impl PaymentRow {
     /// Says what goes for a payment that was not collected on the day it is read.
     fn told_at(mut self, now: DateTime<Utc>) -> Self {
+        if let Some(since) = self.missing_since {
+            let day = since.with_timezone(&self.time_zone.parse().unwrap_or(chrono_tz::UTC)).format("%-d %B %Y");
+            self.look = Some(format!(
+                "The provider paid this out and took it back, because the money never reached it. It has been missing since {day} and can still arrive. If this is charged again now, the payer can pay twice. Until somebody decides, Harbor charges nothing by itself."
+            ));
+            return self;
+        }
         let Some(until) = self.collects_until else { return self };
         if until <= now {
             let reference = self.provider_ref.as_deref().unwrap_or_default();
@@ -2054,7 +2105,7 @@ fn rows() -> String {
     format!(
         "SELECT p.id, p.club_id, p.account_id, a.person_id, {PAYER} AS payer, p.how, m.label, p.amount_minor, p.taken_minor,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state <> 'failed') AS refunded_minor,
-           p.currency::text AS currency, p.state, p.cause, p.decline_text, p.reference, p.look, p.found_ref, {COLLECTS_UNTIL} AS collects_until, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
+           p.currency::text AS currency, p.state, p.cause, p.decline_text, p.reference, p.look, p.found_ref, {COLLECTS_UNTIL} AS collects_until, {MISSING_SINCE} AS missing_since, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
            (SELECT time_zone FROM platform.club WHERE id = p.club_id) AS time_zone
          FROM billing.payment p JOIN billing.account a ON a.id = p.account_id LEFT JOIN billing.payment_method m ON m.id = p.method_id"
     )
@@ -2393,6 +2444,14 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     }
     not_too_much(tx, &club, &payer, body.invoice_id, body.amount_minor, body.more_than_owed, &actor).await?;
     let (id, ask) = if body.how == "stored" {
+        if body.amount_minor > ledger::owes(tx, payer.id).await? {
+            let sql = format!("SELECT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = $1 AND {MISSING_SINCE} IS NOT NULL)");
+            if sqlx::query_scalar(fixed(sql)).bind(payer.id).fetch_one(&mut **tx).await? {
+                return Err(Error::conflict(
+                    "The money of an earlier payment is missing at the provider and can still arrive, so this can take it twice. Say on that payment first that it did not come. It is owed again then, and you can charge it.",
+                ));
+            }
+        }
         let want = Want { amount: body.amount_minor, invoice: body.invoice_id, run_item: None, cause: "staff", method: body.method_id, actor: &actor };
         match begin_charge(tx, &payer, want).await? {
             Began::Asked(id, ask) => (id, Some(ask)),
@@ -2654,7 +2713,7 @@ pub async fn looked(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let sql = format!("SELECT look, coalesce({COLLECTS_UNTIL} <= now(), false) FROM billing.payment p WHERE id = $1");
     let (before, over): (Option<String>, bool) = sqlx::query_as(fixed(sql)).bind(id).fetch_one(&mut *tx).await?;
     if over {
-        return Err(Error::conflict("The time to collect this payment is over. Ask the provider, and say whether it was collected."));
+        return Err(Error::conflict("Nobody knows yet whether this payment was collected. Ask the provider, and say whether it was."));
     }
     if pay.took_other() {
         return Err(Error::conflict("The provider took money for this. Give it back there, and then let go of this payment."));

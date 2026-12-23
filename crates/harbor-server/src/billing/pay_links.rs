@@ -19,7 +19,7 @@ use super::{failures, harbor, provider_said, settings};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, event};
-use crate::db::not_long;
+use crate::db::{fixed, not_long};
 use crate::error::{Error, Problem, Result};
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -347,22 +347,26 @@ pub async fn follow(app: &App) -> Result<()> {
             tracing::error!(%payment, error = %e, "could not ask about a page to pay on");
         }
     }
-    let mut tx = app.pool.begin().await?;
-    let late: Vec<Uuid> = sqlx::query_scalar(
-        "WITH late AS (
-           UPDATE billing.method_link l SET listed_at = now() FROM billing.payment p WHERE p.id = l.payment_id AND p.cause = 'link' AND p.state IN ('sent', 'pending')
-             AND p.created_at < now() - interval '1 day' AND (l.listed_at IS NULL OR l.listed_at < now() - interval '1 day') RETURNING p.id, l.page_state)
+    let late = "p.id = l.payment_id AND p.cause = 'link' AND p.state IN ('sent', 'pending') AND p.created_at < now() - interval '1 day'
+      AND (l.listed_at IS NULL OR l.listed_at < now() - interval '1 day')";
+    let open: Vec<Uuid> = sqlx::query_scalar(fixed(format!("SELECT DISTINCT p.id FROM billing.payment p JOIN billing.method_link l ON {late} ORDER BY p.id")))
+        .fetch_all(&app.pool)
+        .await?;
+    let list = format!(
+        "WITH late AS (UPDATE billing.method_link l SET listed_at = now() FROM billing.payment p WHERE p.id = $1 AND {late} RETURNING p.id, l.page_state)
          UPDATE billing.payment p SET version = p.version + 1, look = CASE WHEN p.found_ref IS NOT NULL THEN p.look WHEN late.page_state = 'done'
              THEN 'The provider says that this was paid on its page, and its notice has not come. Nothing else is charged. Look why at the provider, and have it send the notice again.'
              ELSE 'The provider has not said for a day how its page ended, so this may still be paid. Nothing else is charged. Look for it at the provider.' END
-         FROM late WHERE p.id = late.id RETURNING p.id",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    for id in late {
-        failures::hangs(&mut tx, id).await?;
+         FROM late WHERE p.id = late.id"
+    );
+    for id in open {
+        let mut tx = app.pool.begin().await?;
+        payments::held(&mut tx, id).await?;
+        if sqlx::query(fixed(list.clone())).bind(id).execute(&mut *tx).await?.rows_affected() > 0 {
+            failures::hangs(&mut tx, id).await?;
+        }
+        tx.commit().await?;
     }
-    tx.commit().await?;
     app.publish().await;
     Ok(())
 }
