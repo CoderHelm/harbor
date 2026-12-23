@@ -117,7 +117,8 @@ test("a balance that did not come in waits for a decision", async () => {
   await page.goto("/move");
   await page.getByTestId("files").setInputFiles(files);
   await page.getByRole("button", { name: "Check every row" }).click();
-  await page.getByRole("button", { name: /^Load/ }).click({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "Nothing is new or changed" })).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Load and compare" }).click();
   const lost = section("Balances that did not come in")(page);
   await expect(lost.getByText("1 balance waits for a decision, and the club cannot switch before that.")).toBeVisible({ timeout: 30_000 });
   await fine("balances", { part: section("Balances that did not come in") });

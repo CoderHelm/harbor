@@ -136,6 +136,7 @@ export function Import() {
   const at = i.state === "done" ? steps.length : steps.indexOf(matching ? "Match" : i.state === "failed" && i.rows_done > 0 ? "Load" : reached[i.state] ?? "Send");
   const counts = i.state === "done" || i.rows_done > 0 ? i.counts : i.preview ?? [];
   const refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept");
+  const writes = fresh + changed + (overwrite ? kept : 0);
   return (
     <Page title={i.name} about={<>{i.source && `From ${i.source}. `}{i.started_by}, {ago(i.created_at)}</>}>
       <ol className="steps" aria-label="Progress">{steps.map((s, n) => <li key={s} className={n < at ? "done" : undefined} aria-current={n === Math.min(at, steps.length - 1) ? "step" : undefined}>{n + 1}. {s}{n < at && <span className="hidden">, done</span>}</li>)}</ol>
@@ -147,13 +148,13 @@ export function Import() {
       {(load.error ?? check.error) && <Failed error={load.error ?? check.error} />}
       {i.state === "ready" && !matching && (
         <Now
-          title={fresh + changed === 0 ? "There is nothing new to load" : refused ? `${many(fresh + changed, "row is", "rows are")} ready, ${count(refused)} ${refused === 1 ? "is" : "are"} refused` : `All ${count(fresh + changed + same + kept)} rows are good`}
+          title={fresh + changed === 0 ? "Nothing is new or changed" : refused ? `${many(fresh + changed, "row is", "rows are")} ready, ${count(refused)} ${refused === 1 ? "is" : "are"} refused` : `All ${count(fresh + changed + same + kept)} rows are good`}
           action={<>
             {i.mapped && <Button onClick={() => setAgain(true)}>Change the matching</Button>}
-            {(fresh + changed + (overwrite ? kept : 0) > 0 || last) && <Button kind="blue" busy={load.isPending} onClick={() => load.mutate()}>Load {many(fresh + changed + (overwrite ? kept : 0), "row")}</Button>}
+            <Button kind="blue" busy={load.isPending} onClick={() => load.mutate()}>{writes > 0 ? `Load ${many(writes, "row")}` : "Load and compare"}</Button>
           </>}
         >
-          <p>{[fresh && `${count(fresh)} new`, changed && `${count(changed)} changed`, same && `${count(same)} the same as before`, kept && `${count(kept)} changed in Harbor since`].filter(Boolean).join(", ")}.{refused > 0 && " Refused rows are listed below with the reason. Fix them in your old system's export and send it again, or load the rest now."}</p>
+          <p>{[fresh && `${count(fresh)} new`, changed && `${count(changed)} changed`, same && `${count(same)} the same as before`, kept && `${count(kept)} changed in Harbor since`].filter(Boolean).join(", ")}.{refused > 0 && " Refused rows are listed below with the reason. Fix them in your old system's export and send it again, or load the rest now."}{writes === 0 && " Loading changes no record. Harbor compares everything again, and lists what did not come in."}</p>
           {i.held_why.map((w) => <p key={w}><Problem>{local(w)}</Problem></p>)}
           {ending && <label className="tick"><input type="checkbox" checked={last} onChange={(e) => setLast(e.target.checked)} />This is the last import for {ending.name} before the switch</label>}
           {kept > 0 && <label className="tick"><input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />Replace the {many(kept, "record")} that staff changed in Harbor</label>}

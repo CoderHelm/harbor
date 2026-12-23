@@ -10,11 +10,13 @@ export const columns: Record<string, string> = {
   membership_id: "membership", notice_days: "days of notice", payer_company_id: "company that pays", payer_person_id: "person who pays", payer_ref: "payer's reference", people_covered: "number of people covered",
   person_id: "person", plan_id: "plan", po_number: "order number", postal_code: "postal code", preferred_name: "preferred name", primary_person_id: "main person", room_id: "room",
   series_date: "date in the weekly time", series_id: "weekly time", session_id: "class", starts_at: "start", starts_on: "first day", tax_number: "tax number", terms_days: "days to pay",
-  time_zone: "time zone", to_person_id: "second person", token_ref: "payment reference", written_at: "time it was written", body: "note", value: "value",
+  time_zone: "time zone", to_person_id: "second person", token_ref: "payment reference", written_at: "time it was written", open: "amount still open", refunded: "amount given back",
+  agreed_on: "day it was agreed", due_on: "day it is due", ended_on: "day it ended", invoice_id: "bill", issued_on: "date of the bill", last_four: "last four digits", merchant_account: "account at the payment provider",
+  paid_on: "day of the payment", payment_method_id: "card or bank account", payment_ref: "reference of the payment", period_from: "first day it pays for", period_to: "last day it pays for", body: "note", value: "value",
 };
 export const files: Record<string, string> = {
   clubs: "clubs", people: "people", companies: "companies", old_ids: "old numbers", contacts: "contacts", households: "households", household_members: "household members", relationships: "relationships",
-  plans: "plans", memberships: "memberships", price_changes: "price changes", membership_payers: "shared bills", membership_people: "membership people", freezes: "freezes", payment_methods: "payment", balances: "balances",
+  plans: "plans", memberships: "memberships", price_changes: "price changes", membership_payers: "shared bills", membership_people: "membership people", freezes: "freezes", payment_methods: "payment", balances: "balances", invoices: "old bills", payments: "old payments",
   notes: "notes", class_types: "class types", rooms: "rooms", coaches: "coaches", class_series: "weekly times", class_sessions: "classes", class_bookings: "bookings",
 };
 const the = (column: string) => `the ${columns[column] ?? column.replaceAll("_", " ")}`;
@@ -63,6 +65,12 @@ const ofColumns: [string, Say][] = [
   ["is already in this household in line {}", (_, line) => `Line ${line} puts the same person in this household. Keep one of the two rows.`],
   ["is the same person as from_person_id", "This row ties a person to themselves. It needs two people."],
   ["is needed when the state is ended", "The membership has ended, and its last day is missing."],
+  ["is below zero. What a payer has in credit goes in balances.csv", (c) => `${capital(the(c!))} is below zero. What a payer has in credit goes in ${file("balances")}.`],
+  ["is below zero. Money given back goes in refunded, on the row of the payment", (c) => `${capital(the(c!))} is below zero. Money given back goes on the row of its payment, as ${the("refunded")}.`],
+  ["should be between zero and the amount", (c) => `${capital(the(c!))} should be between zero and the whole amount.`],
+  ["is only possible for a payment that was paid", "This row has money given back for a payment that was never paid."],
+  ["is needed together with {}", (c, other) => `${capital(the(c!))} is missing. This row has ${the(other!)}, and it needs both.`],
+  ["should be four digits", (c) => `${capital(the(c!))} should be four digits.`],
   ["is below zero", (c) => `${capital(the(c!))} is below zero.`],
   ["is already covered by this membership in line {}", (_, line) => `Line ${line} has the same person on this membership. Keep one of the two rows.`],
   ["should be at least 1", (c) => `${capital(the(c!))} should be at least 1.`],
@@ -91,6 +99,8 @@ const whole: [string, Say][] = [
   ["This line has {} values and the heading has {}. A value with a comma in it needs quotes.", (has, needs) => `This line has ${has} columns and the first line has ${needs}. Most often a comma inside a name or a note is the cause.`],
   ["Line {} is already the primary {} for this person, so this one was loaded as an extra.", (line, kind) => `Line ${line} is the main ${kind} of this person already, so this one was added as another.`],
   ["Line {} is already the default for this payer and club, so this one was loaded as an extra.", (line) => `Line ${line} is the one to charge for this payer already, so this one was added as another.`],
+  ["Line {} is about the same and does not agree, so neither is loaded. Keep the one that is right.", (line) => `Line ${line} is about the same and says something else, so neither came in. Keep the one that is right.`],
+  ["Several ways to pay are marked as the default of this payer at this club, so none of them is. Choose one before the switch.", "Several cards or bank accounts of this payer are marked as the one to charge at this club, so none of them is. Choose one before the switch."],
   ["Line {} is in {} and the membership is in {}.", (line, one, other) => `Line ${line} is in ${one} and the membership is in ${other}.`],
   ["Two rows pay the rest, in lines {} and {}. Only one can.", (a, b) => `Lines ${a} and ${b} both say that somebody pays the rest. Only one can.`],
   ["The same payer is in lines {} and {} for the same days. Make them one row.", (a, b) => `Lines ${a} and ${b} have the same payer for the same days. Make them one row.`],
