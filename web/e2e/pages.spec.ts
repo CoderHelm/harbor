@@ -30,7 +30,7 @@ const places: Record<string, string | ((get: Get) => Promise<string>)> = {
 const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> = {
   "a new price rule": ["/prices/offer", (page) => page.getByRole("button", { name: "New price rule or offer" }).click()],
   "about an image": ["/images", async (page) => {
-    await page.getByRole("button", { name: "Two people standing in the sea at sunset" }).click();
+    await page.getByRole("button", { name: "A row of blue tennis courts with white benches" }).click();
     await expect(page.getByRole("complementary", { name: "Image" })).toBeVisible();
   }],
   "adding a member": ["/members", (page) => page.getByRole("button", { name: "Add a member" }).click()],
@@ -121,3 +121,13 @@ for (const colorScheme of ["light", "dark"] as const) {
     });
   }
 }
+
+test("the pages of settings keep to one line when the clubs come late", async ({ page }) => {
+  await page.route("**/v1/clubs", async (route) => { await page.evaluate(() => document.fonts.ready); await new Promise((done) => setTimeout(done, 500)); await route.continue(); });
+  for (const width of [821, 840, 860, 880, 900, 920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/settings/roles");
+    await expect(page.locator(".pages").getByRole("button", { name: /^Club: / })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), { message: `sideways scroll at ${width}` }).toBeLessThanOrEqual(0);
+  }
+});

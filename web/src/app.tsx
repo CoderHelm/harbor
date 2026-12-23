@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type ComponentType, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ComponentType, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useParams } from "react-router";
 import { Failure } from "./api";
 import { areasFor, placeOf, places } from "./areas";
@@ -105,8 +105,6 @@ function Bars({ session, onFind }: { session: Session; onFind: () => void }) {
   const [now, setNow] = useState<Theme>(theme);
   const client = useQueryClient();
   const menu = useRef<HTMLButtonElement>(null);
-  const pages = useRef<HTMLElement>(null);
-  useLine(pages);
   useEffect(() => { setOpen(false); }, [pathname]);
   const here = placeOf(pathname);
   const { name } = session;
@@ -136,11 +134,47 @@ function Bars({ session, onFind }: { session: Session; onFind: () => void }) {
       <div className="pages">
         <div className="wide">
           <b>{area?.name ?? (pathname === "/account" ? "Your account" : "Harbor")}</b>
-          {area && area.pages.length > 1 && <nav aria-label={area.name} ref={pages}>{area.pages.map((p) => <NavLink key={p.to} to={p.to} end={p.to === "/"}>{p.name}</NavLink>)}</nav>}
+          {area && area.pages.length > 1 && <Pages area={area} here={here?.to} />}
           <Club />
         </div>
       </div>
     </header>
+  );
+}
+
+/** The pages of an area. On a large screen those without room are under More, and the open one always stays in sight. */
+function Pages({ area, here }: { area: ReturnType<typeof areasFor>[number]; here?: string }) {
+  const nav = useRef<HTMLElement>(null);
+  const [out, setOut] = useState("");
+  useLine(nav);
+  useLayoutEffect(() => {
+    const el = nav.current!, row = el.parentElement!, club = () => row.querySelector(".club")!, links = [...el.querySelectorAll<HTMLElement>(":scope > a")];
+    const wide = (e: Element) => e.getBoundingClientRect().width;
+    const measure = () => {
+      const gap = parseFloat(getComputedStyle(el).columnGap), end = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
+      let room = end - wide(club()) - gap - el.getBoundingClientRect().left + gap;
+      const all = links.map((a) => wide(a) + gap);
+      if (all.reduce((sum, w) => sum + w, 0) <= room) return setOut("");
+      room -= wide(el.lastElementChild!) + gap;
+      const open = area.pages.findIndex((p) => p.to === here);
+      room -= all[open] ?? 0;
+      const first = all.findIndex((w, n) => n !== open && (room -= w) < 0);
+      setOut(area.pages.filter((_, n) => first >= 0 && n >= first && n !== open).map((p) => p.to).join(" "));
+    };
+    const sized = new ResizeObserver(measure);
+    for (const e of [row, club(), ...links]) sized.observe(e);
+    // The club is another element once the clubs are known
+    const known = new MutationObserver(() => { sized.observe(club()); measure(); });
+    known.observe(row, { childList: true });
+    measure();
+    return () => { sized.disconnect(); known.disconnect(); };
+  }, [area.pages.map((p) => p.to).join(" "), here]);
+  const rest = out.split(" ");
+  return (
+    <nav aria-label={area.name} ref={nav}>
+      {area.pages.map((p) => <NavLink key={p.to} to={p.to} end={p.to === "/"} className={rest.includes(p.to) ? "out" : undefined}>{p.name}</NavLink>)}
+      <span className={out ? "more" : "more out"}><Menu label={`More in ${area.name}`} words={<>More<Icon name="down" size={16} /></>} look="club" items={area.pages.filter((p) => rest.includes(p.to)).map((p) => ({ name: p.name, to: p.to }))} /></span>
+    </nav>
   );
 }
 

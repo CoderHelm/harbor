@@ -6,7 +6,7 @@ import { useClub } from "../../club";
 import { ago, date, local, many } from "../../format";
 import { useSession } from "../../session";
 import { type Action, Button, Empty, Failed, LinkButton, List, Loading, Menu, Now, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
-import { type Change, clubNames, draftWord, type Item, type Kind, listed, type Money, pageOf, price, useAddress, useKinds, useTop, type Version, words } from "./data";
+import { type Change, clubNames, draftWord, inside, type Item, type Kind, listed, type Money, pageOf, price, useAddress, useKinds, useTop, type Version, words } from "./data";
 import { IntoRelease, New, Note, Publish, Sure } from "./dialogs";
 import { Form } from "./fields";
 import { Preview } from "./preview";
@@ -104,7 +104,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
     ...(draft && (item.live || item.later.length) ? [{ to: `${base}/changes`, name: "What changed", count: changes || undefined, end: true }] : []),
     { to: `${base}/history`, name: "History", end: true },
   ];
-  const said = d.saving === "failed" ? <Problem>Not saved. {d.failure?.message}</Problem> : d.saving === "saved" ? draft && `Saved ${ago(draft.updated_at)}` : "Saving";
+  const said = d.saving === "failed" ? <Problem>Not saved. {d.failure?.message}</Problem> : d.clashes.length ? "Choose which words to keep." : d.saving === "saved" ? `Saved ${draft ? ago(draft.updated_at) : "as you write"}.` : "Saving.";
   const currency = clubs.find((c) => c.id === (((d.values.clubs as string[] | undefined) ?? [])[0] ?? club))?.currency ?? clubs[0]?.currency ?? "USD";
   const wrong = (path: string) => (tried || touched.has(path.split(".")[0]!) ? draft?.problems.find((p) => p.field === path)?.message : undefined);
   const preview = <Preview item={item} kind={kind} values={d.values} typed={d.typed} />;
@@ -129,7 +129,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
           <div className="editor">
             <fieldset disabled={!item.may.write} className="bare">
               <legend className="hidden">{kind.name}</legend>
-              <p className="saving quiet" role="status">{item.may.write ? said || "Saved by itself as you write. Members see nothing until it is published." : "You can look at this and not change it."}{draft?.release && <> Goes out with <Link className="link" to={`/changes/releases/${draft.release.id}`}>{draft.release.name}</Link>.</>}</p>
+              <p className="saving quiet">{item.may.write ? <><span role="status">{said}</span> Members see nothing until it is published.</> : "You can look at this and not change it."}{draft?.release && <> Goes out with <Link className="link" to={`/changes/releases/${draft.release.id}`}>{draft.release.name}</Link>.</>}</p>
               <Form fields={kind.fields} values={d.values} currency={currency} epoch={d.epoch} wrong={wrong}
                 set={(f, v) => { setTouched((t) => (t.has(f) ? t : new Set(t).add(f))); d.set(f, v); }}
                 aside={(f) => d.clashes.filter((c) => c.field === f).map((c) => <Both key={c.field} clash={c} who={other} onChoose={(mine) => d.settle(c, mine)} />)}>
@@ -245,7 +245,7 @@ function History({ item, kind, onBack, onChange }: { item: Item; kind: Kind; onB
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={4} />;
   if (!q.data.length) return <Empty title="Never published">Every version is kept here once it is.</Empty>;
-  const changed = (v: Version): ReactNode => v.retires ? "Not offered any more" : v.restored_from ? `Brought back version ${v.restored_from}` : v.changes.length ? <details><summary>{v.changes.length > 2 ? `${v.changes[0]!.label} and ${many(v.changes.length - 1, "more change")}` : v.changes.map((c) => c.label).join(" and ")}</summary><Changes changes={v.changes} /></details> : v.origin === "import" ? "Came with your data" : v.number === 1 ? "The first version" : "Nothing";
+  const changed = (v: Version): ReactNode => v.retires ? "Not offered any more" : v.restored_from ? `Brought back version ${v.restored_from}` : v.changes.length ? <details><summary>{v.changes.length > 2 ? `${v.changes[0]!.label} and ${many(v.changes.length - 1, "more change")}` : v.changes.map((c, n) => (n ? inside(c.label) : c.label)).join(" and ")}</summary><Changes changes={v.changes} /></details> : v.origin === "import" ? "Came with your data" : v.number === 1 ? "The first version" : "Nothing";
   const action = (v: Version): ReactNode => v.when === "later" ? item.may.publish && <TextButton onClick={() => setAsked({ off: v })}>Call off</TextButton> : v.when !== "in_effect" && !v.retires && item.may.write && <TextButton aria-label={`Bring back version ${v.number}`} onClick={() => setAsked({ back: v })}>Bring back</TextButton>;
   return (
     <>

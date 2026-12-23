@@ -102,7 +102,7 @@ pub async fn overview(State(app): State<App>, caller: Caller) -> Result<Json<Ove
          UNION ALL SELECT 'ending_soon', count(*) FROM memberships.membership WHERE state = 'active' AND ends_on BETWEEN current_date AND current_date + 30 AND ($1::uuid[] IS NULL OR club_id = ANY($1))",
     ).bind(&mine).fetch_all(&app.pool).await?;
     let attention = counts.into_iter().filter(|c| c.1 > 0).map(|(code, count)| Attention { code, count }).collect();
-    let nobody_charges = nobody::found(&mut *app.pool.acquire().await?, None).await?;
+    let nobody_charges = nobody::found(&mut *app.pool.acquire().await?, mine.as_deref()).await?;
     Ok(Json(Overview { totals, clubs, months, attention, nobody_charges }))
 }
 
