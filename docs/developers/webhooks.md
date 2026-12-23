@@ -9,16 +9,21 @@ An event says what changed and its id, never the details. Read those from the AP
 ```ts
 import { verifyWebhook } from "@harborforclubs/client/webhooks";
 
-app.post("/harbor", express.raw({ type: "application/json" }), async (req, res) => {
+const secret = process.env.HARBOR_WEBHOOK_SECRET!;
+
+export async function POST(request: Request): Promise<Response> {
+  let event: unknown;
   try {
-    const event = await verifyWebhook({ body: req.body.toString("utf8"), signature: req.get("Harbor-Signature"), secret: process.env.HARBOR_WEBHOOK_SECRET! });
-    await queue(event);
-    res.sendStatus(204);
+    event = await verifyWebhook({ body: await request.text(), signature: request.headers.get("Harbor-Signature"), secret });
   } catch {
-    res.sendStatus(400);
+    return new Response(null, { status: 400 });
   }
-});
+  console.log("Put this in your queue", event);
+  return new Response(null, { status: 204 });
+}
 ```
+
+This is a route of Next.js, and of every server that takes a `Request`. In Express use `express.raw({ type: "application/json" })` for this route and give it `req.body.toString("utf8")`.
 
 Give it the body exactly as it came, before anything reads it as JSON. It refuses a wrong signature and a message older than five minutes.
 

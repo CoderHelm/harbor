@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { look, open } from "./look.ts";
+import { MEMBER, look, open } from "./look.ts";
 import { CODES, glare, scan, seen } from "./scan.ts";
 
 // The React Native components, drawn by react-native-web. It shows layout, colors and names, and not what a real phone adds.
@@ -11,9 +11,10 @@ test.beforeEach(({ page }) => {
 });
 
 for (const [show, until] of [
+  ...MEMBER,
   ["schedule", "ready"], ["schedule-britain", "ready"], ["schedule-problem", "problem"], ["schedule-old", "ready"], ["schedule-long", "ready"], ["button", "book"],
   ["card", "code"], ["card-family", "code"], ["card-barcode", "code"], ["card-signed-out", "signed_out"], ["card-elsewhere", "elsewhere"], ["card-none", "none"], ["card-long", "code"],
-] as const) {
+] satisfies [string, string][]) {
   test(`native ${show}`, async ({ page }) => {
     await open(page, show);
     await expect(page.getByTestId(`harbor-${until}`)).toBeVisible();
@@ -21,10 +22,10 @@ for (const [show, until] of [
   });
 }
 
-for (const show of ["schedule", "card-family", "card-long"]) {
+for (const show of ["schedule", "card-family", "card-long", "account"]) {
   test(`native ${show} from right to left`, async ({ page }) => {
     await open(page, show, "&rtl");
-    await expect(page.getByTestId(show === "schedule" ? "harbor-ready" : "harbor-code")).toBeVisible();
+    await expect(page.getByTestId(show === "schedule" || show === "account" ? "harbor-ready" : "harbor-code")).toBeVisible();
     await look(page, `native-${show}-rtl`, phone);
   });
 }
@@ -34,6 +35,31 @@ test("native booking while the club checks", async ({ page }) => {
   await page.getByRole("button", { name: "Book Ride 45, 6:00 AM" }).click();
   await expect(page.getByText(/^The club is checking your booking/)).toBeVisible();
   await look(page, "native-schedule-checking", phone);
+});
+
+test("native questions: a day from a calendar, joining, and what the club checks", async ({ page }) => {
+  await open(page, "plans");
+  await page.getByRole("button", { name: "Join Family" }).click();
+  await expect(page.getByRole("button", { name: "Join and pay $149.00" })).toBeVisible();
+  await look(page, "native-plans-join", phone);
+  await open(page, "memberships");
+  await page.getByRole("button", { name: "Freeze" }).click();
+  await page.getByRole("button", { name: "Last day, Choose a day" }).click();
+  await look(page, "native-memberships-calendar", phone);
+  await page.getByRole("button", { name: "Later month" }).click();
+  await page.getByRole("button", { name: "1", exact: true }).click();
+  await page.getByRole("button", { name: "Freeze" }).last().click();
+  await expect(page.getByText("Your last day is February 6.")).toBeVisible();
+  await look(page, "native-memberships-freeze", phone);
+  await open(page, "memberships-checking");
+  await page.getByRole("button", { name: "Cancel membership" }).click();
+  await page.getByRole("button", { name: "Cancel membership" }).last().click();
+  await page.getByRole("button", { name: "Cancel the membership" }).click();
+  await expect(page.getByText(/^The club is checking your change/).last()).toBeVisible();
+  await look(page, "native-memberships-checking", phone);
+  await open(page, "profile");
+  await page.getByRole("button", { name: "Edit contact details" }).click();
+  await look(page, "native-profile-edit", phone);
 });
 
 test("a scanner reads the native code, dim and out of focus", async ({ page }) => {

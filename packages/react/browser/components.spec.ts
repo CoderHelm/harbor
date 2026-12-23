@@ -1,5 +1,5 @@
 import { type Page, expect, test } from "@playwright/test";
-import { look, open } from "./look.ts";
+import { MEMBER, look, open } from "./look.ts";
 import { CODES, glare, scan, seen } from "./scan.ts";
 
 test.beforeEach(({ page }) => {
@@ -13,7 +13,7 @@ const still: [show: string, until: string][] = [
   ["button", "book"], ["button-waitlist", "wait"], ["button-closed", "none"],
   ["card", "code"], ["card-family", "code"], ["card-barcode", "code"], ["card-signed-out", "signed_out"], ["card-elsewhere", "elsewhere"], ["card-none", "none"], ["card-again", "again"], ["card-problem", "problem"], ["card-long", "code"],
 ];
-for (const [show, until] of still) {
+for (const [show, until] of [...still, ...MEMBER]) {
   test(`${show} in both widths and themes`, async ({ page }) => {
     await open(page, show);
     await expect(page.locator(`[data-state="${until}"]`)).toBeVisible();
@@ -21,7 +21,7 @@ for (const [show, until] of still) {
   });
 }
 
-for (const [show, until] of [["schedule", "ready"], ["card-family", "code"], ["card-elsewhere", "elsewhere"], ["card-long", "code"]] as const) {
+for (const [show, until] of [["schedule", "ready"], ["card-family", "code"], ["card-elsewhere", "elsewhere"], ["card-long", "code"], ["account", "ready"]] as const) {
   test(`${show} from right to left`, async ({ page }) => {
     await open(page, show, "&rtl");
     await expect(page.locator(`[data-state="${until}"][dir="rtl"]`)).toBeVisible();
@@ -52,6 +52,38 @@ test("booking while the club checks, refused, and with children", async ({ page 
   await page.getByRole("button", { name: "Book Ride 45, 6:00 AM" }).click();
   await expect(page.getByRole("group", { name: "Who is it for?" })).toBeVisible();
   await look(page, "schedule-who");
+});
+
+test("the questions of the member's own things, and what the club checks", async ({ page }) => {
+  await open(page, "plans");
+  await look(page, "plans");
+  await page.getByRole("button", { name: "Join Family" }).click();
+  await expect(page.getByRole("button", { name: "Join and pay $149.00" })).toBeVisible();
+  await look(page, "plans-join");
+  await open(page, "plans-checking");
+  await page.getByRole("button", { name: "Join Family" }).click();
+  await page.getByRole("button", { name: "Join and pay $149.00" }).click();
+  await expect(page.getByText(/^The club is checking your membership/)).toBeVisible();
+  await look(page, "plans-checking");
+  await open(page, "memberships");
+  await page.getByRole("button", { name: "Freeze" }).click();
+  const freeze = page.getByRole("group", { name: "Freeze" });
+  await freeze.getByLabel("Last day").fill("2030-02-01");
+  await freeze.getByRole("button", { name: "Freeze" }).click();
+  await expect(freeze.getByText("Your last day is February 6.")).toBeVisible();
+  await look(page, "memberships-freeze");
+  await open(page, "memberships-checking");
+  await page.getByRole("button", { name: "Cancel membership" }).click();
+  await page.getByRole("group").getByRole("button", { name: "Cancel membership" }).click();
+  await page.getByRole("button", { name: "Cancel the membership" }).click();
+  await expect(page.getByText(/^The club is checking your change/).last()).toBeVisible();
+  await look(page, "memberships-checking");
+  await open(page, "bookings");
+  await page.getByRole("button", { name: /^Cancel Ride 45/ }).click();
+  await look(page, "bookings-cancel");
+  await open(page, "profile");
+  await page.getByRole("button", { name: "Edit contact details" }).click();
+  await look(page, "profile-edit");
 });
 
 test("the card goes on without a network", async ({ page, context }) => {

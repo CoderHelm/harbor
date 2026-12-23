@@ -24,6 +24,8 @@ export function writer(locale: string, hour12?: boolean) {
     weekday: (date: string) => day(date, { weekday: "long" }),
     /** Seven of them fit next to each other on a phone. Some languages have no short names, only a letter for each day. */
     weekdayShort: (date: string) => day(date, { weekday: shortFits(locale) ? "short" : "narrow" }),
+    /** Of a whole month above its days. */
+    monthAndYear: (date: string) => day(date, { month: "long", year: "numeric" }),
     dayNumber: (date: string) => day(date, { day: "numeric" }),
     monthName: (date: string) => day(date, { month: "long" }),
     longDay: (date: string) => day(date, { weekday: "long", month: "long", day: "numeric" }),
@@ -60,6 +62,21 @@ export function dayIn(zone: string, now = Date.now()): string {
   const parts = format("en-US", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: zone }).formatToParts(now);
   const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
   return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+const FROM_SUNDAY = new Set("AG AS BD BR BS BT BW BZ CA CO DM DO ET GT GU HK HN ID IL IN JM JP KE KH KR LA MH MM MO MT MX MZ NI NP PA PE PH PK PR PT PY SA SG SV TH TT TW UM US VE VI WS YE ZA ZW".split(" "));
+const FROM_SATURDAY = new Set("AE AF BH DJ DZ EG IQ IR JO KW LY OM QA SD SY".split(" "));
+
+/** The days of a month in rows of seven, with nothing where another month has its days. */
+export function monthOf(date: string, locale: string): (string | null)[][] {
+  const first = `${date.slice(0, 7)}-01`;
+  const country = locale.split("-").find((part, n) => n > 0 && part.length === 2)?.toUpperCase() ?? "";
+  // Not every phone knows on which day a week begins.
+  const begins = FROM_SUNDAY.has(country) ? 0 : FROM_SATURDAY.has(country) ? 6 : 1;
+  const cells: (string | null)[] = Array((new Date(`${first}T00:00:00Z`).getUTCDay() - begins + 7) % 7).fill(null);
+  for (let at = first; at.slice(0, 7) === first.slice(0, 7); at = addDays(at, 1)) cells.push(at);
+  while (cells.length % 7) cells.push(null);
+  return Array.from({ length: cells.length / 7 }, (_, n) => cells.slice(n * 7, n * 7 + 7));
 }
 
 /** The day so many days after this one. */

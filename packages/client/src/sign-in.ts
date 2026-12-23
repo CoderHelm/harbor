@@ -84,6 +84,11 @@ export class SignIn {
   }
 
   /** The address of the sign-in page for one attempt, which `finish` completes. */
+  /** Where members come back to, as it was set. */
+  get redirect(): string | undefined {
+    return this.#options.redirect;
+  }
+
   async address(options: { redirect?: string; from?: string } = {}): Promise<string> {
     const redirect = options.redirect ?? this.#options.redirect;
     if (!redirect) throw new HarborError({ type: "no_redirect", detail: "Set `redirect` to one of the app's redirect addresses." });

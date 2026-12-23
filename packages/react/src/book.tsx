@@ -6,7 +6,7 @@ import { useInside } from "./provider.tsx";
 type Class = Schemas["Class"];
 
 /** The button of a class, or what stands in its place. */
-export function BookAction({ item, timeZone, booking }: { item: Class; timeZone: string; booking: Booking }) {
+export function BookAction({ item, timeZone, booking, large }: { item: Class; timeZone: string; booking: Booking; large?: boolean }) {
   const { p, words, write, parts } = useInside();
   const { action, open, setOpen } = booking;
   const time = write.time(item.starts_at, timeZone);
@@ -14,7 +14,7 @@ export function BookAction({ item, timeZone, booking }: { item: Class; timeZone:
   if (action === "none") return booking.why ? <span {...p("quiet")}>{booking.why}</span> : null;
   if (action === "cancel") {
     return (
-      <parts.Button small busy={booking.busy} aria-label={words.cancelNamed(item.name, booking.when)} aria-expanded={open === "cancel"} onClick={() => setOpen(open === "cancel" ? null : "cancel")}>
+      <parts.Button small={!large} busy={booking.busy} aria-label={words.cancelNamed(item.name, booking.when)} aria-expanded={open === "cancel"} onClick={() => setOpen(open === "cancel" ? null : "cancel")}>
         {words.cancel}
       </parts.Button>
     );
@@ -22,7 +22,8 @@ export function BookAction({ item, timeZone, booking }: { item: Class; timeZone:
   const waits = action === "wait";
   return (
     <parts.Button
-      small
+      small={!large}
+      kind={large ? "main" : "plain"}
       busy={booking.busy}
       aria-label={(waits ? words.joinWaitlistNamed : words.bookNamed)(item.name, time)}
       aria-expanded={booking.signedIn && booking.people.length > 1 ? open === "who" : undefined}

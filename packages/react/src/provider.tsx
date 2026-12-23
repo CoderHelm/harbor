@@ -6,7 +6,7 @@ import { type Parts, standard } from "./parts.tsx";
 export type PartName =
   | "root" | "button" | "main" | "finish" | "small" | "link" | "top" | "title" | "lead" | "days" | "day" | "day-on" | "day-name" | "day-number" | "week"
   | "table" | "head" | "row" | "cell" | "cell-room" | "strong" | "quiet" | "action" | "panel" | "section" | "heading" | "links" | "facts" | "fact" | "columns" | "side" | "field"
-  | "label" | "input" | "choice" | "problem" | "status" | "loading" | "empty" | "notice" | "form" | "buttons" | "list" | "below" | "hidden" | "age" | "card" | "code" | "people";
+  | "label" | "input" | "choice" | "problem" | "status" | "loading" | "empty" | "notice" | "form" | "buttons" | "list" | "below" | "hidden" | "age" | "card" | "code" | "people" | "method" | "about";
 
 export type Look = {
   locale: string;

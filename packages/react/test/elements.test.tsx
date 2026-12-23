@@ -139,7 +139,7 @@ test("the account shows a member's things and changes them", async () => {
   press("Cancel the membership");
   expect(await screen.findByText("Done. We have sent it to the club.")).toBeTruthy();
   expect(w.asked("POST /v1/me/memberships/m1/changes")[0]?.body).toEqual({ kind: "cancel", last_day: "2030-02-06" });
-  press("Pay");
+  press("Pay $289.00, Tidewater Harbour");
   await waitFor(() => expect(w.went).toEqual(["https://pay.example.com/2"]));
   press("Edit contact details");
   fireEvent.change(screen.getByLabelText("Phone"), { target: { value: "+1 212 555 0199" } });

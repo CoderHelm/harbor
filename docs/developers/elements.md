@@ -34,6 +34,10 @@ Every element also takes `className`.
 
 While the club has not decided yet, the button says that it is being checked, and what came of it follows by itself. A refusal is said with its reason where the button is.
 
+## ClassDetails
+
+`<ClassDetails item={c} timeZone={week.time_zone} />` is everything about one class, with a button to book, for a page or a window of its own. It takes `level`.
+
 ## MemberCard
 
 `<MemberCard />` shows the member's name, plan and entry code, and those of the children they may book for. The app needs the permission `entry`. A new code is made on the phone every 15 seconds, so it goes on without a network until the phone has been away from Harbor for too long. It then says so. A card works on one phone at a time, and `Use this phone instead` moves it. It takes `level`.
@@ -49,13 +53,34 @@ The code is black on white in every theme, since that is what a scanner reads.
 | `level` | The heading level of the names: 2 or 3 |
 | `returnUrl` | Where to come back to after paying, on one of your origins. This page when left out |
 | `choose` | Your own order or choice: `choose={(plans) => plans.slice(0, 3)}` |
-| `onJoined` | Told when somebody has joined |
+| `onJoined` | Told when somebody has joined, before they are sent to pay |
 
 `<JoinButton planId="..." />` joins one plan, and takes `returnUrl` and `onJoined` too.
 
+When the club decides later, the member reads that it is being checked, and goes to pay by themselves once it is settled.
+
 ## SignIn and Account
 
-`<SignIn />` is a button, or the member's name and a way out. `<Account />` is the member's own page: what is due, documents to sign, membership with freeze and cancel where the plan allows it, bookings, receipts, contact details, children and how they pay. It shows only what the app may ask for. It takes `level` and `returnUrl`.
+`<SignIn />` is a button, or the member's name and a way out. `<Account />` is the member's own page with everything below on it. It shows only what the app may ask for. It takes `level` and `returnUrl`.
+
+## The parts of an account
+
+Each of these also stands on its own, on any page:
+
+| Element | Shows | The app needs |
+|---|---|---|
+| `<PayBill />` | What is due at each club, with a button to the payment provider's own page | `billing` |
+| `<PaymentMethods />` | The card or bank account, and a way to change it on the provider's page | `billing` |
+| `<Receipts />` | What the member has paid | `billing` |
+| `<Memberships />` | Plan, price and standing, with freeze and cancel where the plan allows it. Both say what will happen before they do it | `membership` |
+| `<Bookings />` | What is booked, and what cancelling costs | `bookings` |
+| `<Documents />` | What has to be signed, on Harbor's own page | `documents` |
+| `<Profile />` | Contact details, and a form for those a member may change | `profile` |
+| `<Household />` | The children the member may act for | `profile` |
+
+All take `level`, and the first two `returnUrl` as well. Each says by itself when nobody is signed in, when the app was not given leave, when there is nothing, when the network is gone, and when what it shows is from a while ago.
+
+Somebody who comes back from paying is not asked to pay the same again at once, since the club may hear of it a little later. This needs the page they left, so leave `returnUrl` out where you can. A page of your own should thank them rather than show `<PayBill />` at once.
 
 ## Look
 
@@ -104,9 +129,20 @@ You can replace `Button`, `Day`, `ClassRow`, `PlanRow`, `Problem`, `Loading` and
 ## On the server
 
 ```tsx
-import { createHarbor, loadPublic } from "@harborforclubs/client";
-const initial = await loadPublic(harbor, { plans: true, schedule: true });
-<HarborProvider harbor={harbor} initial={initial}>...</HarborProvider>
+import { type HarborOptions, createHarbor, loadPublic } from "@harborforclubs/client";
+import { HarborProvider, Schedule } from "@harborforclubs/react";
+import { useState } from "react";
+
+const options: HarborOptions = { url: "https://harbor.example.com", key: "hbp_..." };
+
+/** On your server, for each request. */
+export const load = () => loadPublic(createHarbor(options), { schedule: true });
+
+/** On both, with what `load` gave. */
+export function Classes({ initial }: { initial: Record<string, unknown> }) {
+  const [harbor] = useState(() => createHarbor(options));
+  return <HarborProvider harbor={harbor} initial={initial}><Schedule /></HarborProvider>;
+}
 ```
 
 The first page then has the classes and prices in it. Nothing about a member is ever drawn on your server.
@@ -123,7 +159,17 @@ The first page then has the classes and prices in it. Nothing about a member is 
 <harbor-sign-in></harbor-sign-in>
 <harbor-member-card></harbor-member-card>
 <harbor-account></harbor-account>
+<harbor-pay-bill></harbor-pay-bill>
+<harbor-payment-methods></harbor-payment-methods>
+<harbor-my-memberships></harbor-my-memberships>
+<harbor-bookings></harbor-bookings>
+<harbor-receipts></harbor-receipts>
+<harbor-documents></harbor-documents>
+<harbor-profile></harbor-profile>
+<harbor-household></harbor-household>
 ```
+
+`<harbor-memberships>` is what the club sells, and `<harbor-my-memberships>` what the member has.
 
 | On the script | |
 |---|---|
@@ -135,6 +181,6 @@ The first page then has the classes and prices in it. Nothing about a member is 
 | `data-hours` | `12` or `24`. The language and country decide when left out |
 | `data-url` | Harbor's address, when you serve the script from somewhere else |
 
-For your own words call `HarborElements.setup({ words: { ... } })` after the script. `level` works on the schedule, the memberships and the account. The elements live in a shadow root: nothing of your page's style gets in, the variables above do, and `harbor-schedule::part(title)` reaches a part.
+For your own words call `HarborElements.setup({ words: { ... } })` after the script. `level` works on all but the button to join and the one to sign in. The elements live in a shadow root: nothing of your page's style gets in, the variables above do, and `harbor-schedule::part(title)` reaches a part.
 
 The content policy needs your Harbor's address in `script-src` and `connect-src`.

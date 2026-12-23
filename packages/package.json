@@ -13,7 +13,8 @@
     "api": "openapi-typescript ../web/openapi.json -o client/src/schema.d.ts",
     "build": "npm run build -w client && npm run build -w hooks && npm run build -w react && npm run build -w react-native",
     "check": "npm run check -w client && npm run check -w hooks && npm run check -w react && npm run check -w react-native",
-    "test": "npm test -w client && npm test -w hooks && npm test -w react && npm test -w react-native",
+    "test": "npm test -w client && npm test -w hooks && npm test -w react && npm test -w react-native && npm run docs",
+    "docs": "node docs.mjs",
     "size": "node size.mjs"
   },
   "devDependencies": {

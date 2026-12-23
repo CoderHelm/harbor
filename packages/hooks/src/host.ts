@@ -4,7 +4,7 @@ import { type Store, memory } from "@harborforclubs/client";
 export type Host = {
   /** Opens an address: a page of your own, the payment provider's page, or a page of Harbor. */
   open(address: string): void | Promise<void>;
-  /** Where somebody who was sent to pay comes back to. */
+  /** Where somebody who was sent to pay comes back to. Nothing for the address members come back to after signing in. */
   here(): string;
   /** The same, with something to go on with. Nothing where people come back to the screen they left. */
   carry(name: string, value: string): string | undefined;

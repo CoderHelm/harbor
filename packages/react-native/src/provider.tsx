@@ -7,7 +7,8 @@ import { type Parts, standard } from "./parts.tsx";
 /** The parts you can give a style of your own. The names are those of `@harborforclubs/react`. */
 export type PartName =
   | "root" | "button" | "main" | "finish" | "small" | "link" | "top" | "title" | "lead" | "days" | "day" | "day-on" | "day-name" | "day-number" | "week"
-  | "row" | "cell" | "strong" | "quiet" | "action" | "below" | "panel" | "buttons" | "problem" | "status" | "loading" | "empty" | "age" | "card" | "code" | "people";
+  | "row" | "cell" | "strong" | "quiet" | "action" | "below" | "panel" | "buttons" | "problem" | "status" | "loading" | "empty" | "age" | "card" | "code" | "people"
+  | "section" | "heading" | "facts" | "fact" | "field" | "label" | "input" | "notice" | "list" | "method" | "about";
 
 export type PartStyle = ViewStyle & TextStyle;
 export type Styles = Partial<Record<PartName, PartStyle>>;

@@ -40,8 +40,8 @@ function Home() {
       </p>
       <h2>Visit</h2>
       <dl>
-        <div><dt>Weekdays</dt><dd>05:30 to 22:00</dd></div>
-        <div><dt>Weekends</dt><dd>07:00 to 20:00</dd></div>
+        <div><dt>Weekdays</dt><dd>5:30 AM to 10:00 PM</dd></div>
+        <div><dt>Weekends</dt><dd>7:00 AM to 8:00 PM</dd></div>
         <div><dt>Address</dt><dd>1 Harbour Row, Tidewater</dd></div>
         <div><dt>Phone</dt><dd>+1 212 555 0100</dd></div>
       </dl>
@@ -55,7 +55,7 @@ const links = [["classes", "Classes"], ["join", "Memberships"], ["account", "You
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <HarborProvider harbor={harbor} hour12={false}>
+    <HarborProvider harbor={harbor}>
       <header className="bar">
         <div>
           <a className="name" href="/">Tidewater</a>

@@ -1,11 +1,10 @@
-// The same elements for sites without React: <harbor-schedule>, <harbor-memberships>, <harbor-join>,
-// <harbor-account>, <harbor-member-card> and <harbor-sign-in>, set up on the script tag.
+// The same components as elements for sites without React, such as <harbor-schedule>, set up on the script tag.
 import { type Harbor, createHarbor } from "@harborforclubs/client";
 import type { Words } from "@harborforclubs/hooks";
 import { type ReactElement, createElement } from "react";
 // Preact stands in for React here, and its own way to draw is smaller.
 import { render } from "preact";
-import { Account, SignIn } from "./account.tsx";
+import { Account, Bookings, Documents, Household, Memberships, PayBill, PaymentMethods, Profile, Receipts, SignIn } from "./account.tsx";
 import { MemberCard } from "./card.tsx";
 import { JoinButton, Plans } from "./plans.tsx";
 import { HarborProvider, type HarborProviderProps } from "./provider.tsx";
@@ -79,6 +78,14 @@ const all: Record<string, (e: HarborElement) => ReactElement | null> = {
   "harbor-join": (e) => (e.hasAttribute("plan") ? <JoinButton planId={e.getAttribute("plan") as string} returnUrl={e.back} /> : null),
   "harbor-account": (e) => <Account level={e.level(2) === 1 ? 1 : 2} returnUrl={e.back} />,
   "harbor-member-card": (e) => <MemberCard level={e.level(2)} />,
+  "harbor-bookings": (e) => <Bookings level={e.level(2)} />,
+  "harbor-documents": (e) => <Documents level={e.level(2)} />,
+  "harbor-household": (e) => <Household level={e.level(2)} />,
+  "harbor-my-memberships": (e) => <Memberships level={e.level(2)} />,
+  "harbor-pay-bill": (e) => <PayBill level={e.level(2)} returnUrl={e.back} />,
+  "harbor-payment-methods": (e) => <PaymentMethods level={e.level(2)} returnUrl={e.back} />,
+  "harbor-profile": (e) => <Profile level={e.level(2)} />,
+  "harbor-receipts": (e) => <Receipts level={e.level(2)} />,
   "harbor-sign-in": () => <SignIn />,
 };
 for (const [name, make] of Object.entries(all)) {

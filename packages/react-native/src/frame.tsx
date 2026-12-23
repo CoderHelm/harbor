@@ -30,11 +30,11 @@ export function Frame({ style, state, children }: ElementProps & { state: string
   return <View testID={`harbor-${state}`} style={[{ direction }, own("root"), style]}>{children}</View>;
 }
 
-type Words = { children: ReactNode; style?: StyleProp<TextStyle>; live?: boolean };
+type Words = { children: ReactNode; style?: StyleProp<TextStyle>; live?: boolean; header?: boolean };
 
-export function Strong({ children, style }: Words) {
+export function Strong({ children, style, header }: Words) {
   const { colors, own } = useInside();
-  return <Text style={[useType()(16, 600), { color: colors.ink }, own("strong"), style]}>{children}</Text>;
+  return <Text accessibilityRole={header ? "header" : undefined} style={[useType()(16, 600), { color: colors.ink }, own("strong"), style]}>{children}</Text>;
 }
 
 export function Quiet({ children, style, live }: Words) {

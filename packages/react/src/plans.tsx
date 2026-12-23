@@ -1,18 +1,12 @@
 import type { Schemas } from "@harborforclubs/client";
 import { useState } from "react";
 import { ClubChoice, type ElementProps, Field, Frame, Panel } from "./frame.tsx";
-import { useCarried, useClub, useHousehold, useJoin, usePlans, useQuote, useSignIn } from "@harborforclubs/hooks";
+import { type JoinOptions, costs, useCarried, useClub, useJoinForm, usePlans } from "@harborforclubs/hooks";
 import { useInside } from "./provider.tsx";
 
 type Plan = Schemas["PublicPlan"];
-type Back = {
-  /** Where to come back to after paying: a page of one of the app's origins. This page when left out. */
-  returnUrl?: string;
-  /** Called when somebody has joined, before they are sent to pay. */
-  onJoined?: (joined: Schemas["JoinedPlan"]) => void;
-};
 
-export type PlansProps = ElementProps & Back & {
+export type PlansProps = ElementProps & JoinOptions & {
   /** The heading level of the names, 3 when left out. */
   level?: 2 | 3;
   /** Your own order or choice of plans. */
@@ -69,7 +63,7 @@ export function Plans({ className, choose: pick, level = 3, ...back }: PlansProp
   );
 }
 
-export type JoinButtonProps = ElementProps & Back & { planId: string };
+export type JoinButtonProps = ElementProps & JoinOptions & { planId: string };
 
 /** One button that joins one plan, for a page of your own about it. */
 export function JoinButton({ planId, className, ...back }: JoinButtonProps) {
@@ -92,71 +86,42 @@ export function JoinButton({ planId, className, ...back }: JoinButtonProps) {
   );
 }
 
-function JoinPanel({ plan, clubId, onClose, returnUrl, onJoined }: Back & { plan: Plan; clubId: string; onClose: () => void }) {
-  const { p, words, write, parts, go, host } = useInside();
-  const { ready, signedIn, signIn } = useSignIn();
-  const children = (useHousehold().data ?? []).filter((c) => c.rights.includes("pay_for"));
-  const [day, setDay] = useState("");
-  const [who, setWho] = useState<string[]>([]);
-  const ask = signedIn ? { plan_id: plan.id, club_id: clubId, starts_on: day || undefined, children: who } : null;
-  const quote = useQuote(ask);
-  const join = useJoin();
-  const [joined, setJoined] = useState<Schemas["JoinedPlan"]>();
-
-  async function submit() {
-    if (!ask) return;
-    const here = returnUrl ?? host.here();
-    const made = await join.run({ ...ask, return_url: here });
-    if (!made) return;
-    onJoined?.(made);
-    if (made.pay_url) return go(made.pay_url);
-    setJoined(made);
-  }
-  if (joined) return <p {...p("notice")} role="status">{words.joined(plan.name, write.day(joined.starts_on))}</p>;
+function JoinPanel({ plan, clubId, onClose, ...back }: JoinOptions & { plan: Plan; clubId: string; onClose: () => void }) {
+  const { p, words, write, parts } = useInside();
+  const form = useJoinForm(plan, clubId, back);
+  const { quote, who } = form;
+  if (form.made) return <p {...p("notice")} role="status">{words.joined(plan.name, write.day(form.made.starts_on))}</p>;
+  if (form.checking) return <p {...p("notice")} role="status">{words.joinChecking(plan.name)}</p>;
   const q = quote.data;
   return (
     <Panel label={words.joinTitle(plan.name)} onClose={onClose}>
       <strong {...p("strong")}>{words.joinTitle(plan.name)}</strong>
-      {!signedIn ? (
+      {!form.allowed ? (
         <>
           <span {...p("quiet")}>{words.signInToJoinWhy}</span>
           <div {...p("buttons")}>
-            <parts.Button kind="main" busy={!ready} onClick={() => void signIn({ from: host.carry("hb_plan", plan.id) })}>{words.signInToJoin}</parts.Button>
+            <parts.Button kind="main" busy={!form.ready} onClick={form.signIn}>{words.signInToJoin}</parts.Button>
             <parts.Button kind="link" onClick={onClose}>{words.noThanks}</parts.Button>
           </div>
         </>
       ) : (
-        <form {...p("form")} onSubmit={(e) => (e.preventDefault(), void submit())}>
-          <Field label={words.startsOn} type="date" value={day || (q?.starts_on ?? "")} onChange={setDay} />
-          {plan.people_covered > 1 && children.length > 0 && (
+        <form {...p("form")} onSubmit={(e) => (e.preventDefault(), void form.submit())}>
+          <Field label={words.startsOn} type="date" value={form.day} onChange={form.setDay} />
+          {form.children.length > 0 && (
             <fieldset {...p("field")}>
               <legend {...p("label")}>{words.whoElse}</legend>
-              {children.map((c) => (
+              {form.children.map((c) => (
                 <label key={c.id} {...p("choice")}>
-                  <input type="checkbox" checked={who.includes(c.id)} onChange={() => setWho(who.includes(c.id) ? who.filter((x) => x !== c.id) : [...who, c.id])} />
+                  <input type="checkbox" checked={who.includes(c.id)} onChange={() => form.choose(c.id)} />
                   <span>{c.first_name}</span>
                 </label>
               ))}
             </fieldset>
           )}
-          {quote.error ? (
-            <parts.Problem error={quote.error} />
-          ) : !q ? (
-            <parts.Loading />
-          ) : (
-            <Facts
-              rows={[
-                [words.dueNow, write.money(q.due_now)],
-                q.billing_cadence !== "once" && [words.after, words.price(write.money(q.then), words.cadence(q.billing_cadence))],
-                [words.commitmentUntil, q.commitment_ends_on ? words.until(write.day(q.commitment_ends_on)) : words.noCommitment],
-                [words.notices, words.notice(q.notice_days)],
-                q.cool_off_until && [words.coolOff, words.coolOffUntil(write.day(q.cool_off_until))],
-              ]}
-            />
-          )}
-          {join.error && <parts.Problem error={join.error} />}
+          {quote.error ? <parts.Problem error={quote.error} onRetry={quote.reload} /> : !q ? <parts.Loading /> : <Facts rows={costs(q, words, write)} />}
+          {form.error && <parts.Problem error={form.error} />}
           <div {...p("buttons")}>
-            <parts.Button kind="finish" type="submit" busy={join.busy || !q || quote.loading}>
+            <parts.Button kind="finish" type="submit" busy={form.busy || !q || quote.loading}>
               {q && q.due_now.amount_minor > 0 ? words.joinAndPay(write.money(q.due_now)) : words.join}
             </parts.Button>
             <parts.Button kind="link" onClick={onClose}>{words.noThanks}</parts.Button>

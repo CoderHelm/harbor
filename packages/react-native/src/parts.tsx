@@ -19,6 +19,7 @@ export type ButtonProps = {
   /** Chosen, among several. */
   "aria-pressed"?: boolean;
 };
+export type PlanRowProps = { plan: Schemas["PublicPlan"]; action: ReactNode; below: ReactNode };
 /** `over` is a day that has passed and cannot be chosen. */
 export type DayProps = { date: string; on: boolean; over?: boolean; onChoose: () => void };
 /** `action` is the button to book with and `below` what opens under the row. */
@@ -30,6 +31,7 @@ export type Parts = {
   Button: ComponentType<ButtonProps>;
   Day: ComponentType<DayProps>;
   ClassRow: ComponentType<ClassRowProps>;
+  PlanRow: ComponentType<PlanRowProps>;
   Problem: ComponentType<ProblemProps>;
   Loading: ComponentType<object>;
   Empty: ComponentType<{ children: string }>;
@@ -110,6 +112,26 @@ function ClassRow({ item, timeZone, action, standing, below }: ClassRowProps) {
   );
 }
 
+function PlanRow({ plan, action, below }: PlanRowProps) {
+  const { colors: c, write, words, own } = useInside();
+  return (
+    <View style={[{ paddingVertical: 17, borderBottomWidth: 1, borderColor: c.line }, own("row")]}>
+      <View style={{ flexDirection: "row", gap: 16, alignItems: "flex-start" }}>
+        <View style={[{ flex: 1, minWidth: 0 }, own("cell")]}>
+          <Strong header>{plan.name}</Strong>
+          {plan.description && <Quiet>{plan.description}</Quiet>}
+          {plan.includes.map((line) => <Quiet key={line}>{line}</Quiet>)}
+          <Strong style={{ marginTop: 8 }}>{plan.price ? words.price(write.money(plan.price), words.cadence(plan.billing_cadence)) : words.askUs}</Strong>
+          <Quiet>{words.covers(plan.people_covered)}</Quiet>
+          <Quiet>{plan.commitment_months ? words.commitment(plan.commitment_months) : words.noCommitment}</Quiet>
+        </View>
+        <View style={[{ alignItems: "flex-end" }, own("action")]}>{action}</View>
+      </View>
+      {below}
+    </View>
+  );
+}
+
 function Problem({ error, onRetry }: ProblemProps) {
   const { colors: c, words, tell, own } = useInside();
   const type = useType();
@@ -130,4 +152,4 @@ function Empty({ children }: { children: string }) {
   return <Quiet style={[{ paddingVertical: 17 }, useInside().own("empty")]}>{children}</Quiet>;
 }
 
-export const standard: Parts = { Button, Day, ClassRow, Problem, Loading, Empty };
+export const standard: Parts = { Button, Day, ClassRow, PlanRow, Problem, Loading, Empty };

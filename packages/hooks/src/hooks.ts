@@ -176,7 +176,7 @@ export const useJoin = () => useDoing((h, body: Schemas["NewJoin"]) => h.api.POS
 /** Shows what a freeze or a cancellation would do. */
 export const usePreviewChange = (id: string) => useDoing((h, body: Schemas["ChangeAsk"]) => h.api.POST("/v1/me/memberships/{id}/changes/preview", { params: { path: { id } }, body }));
 export const useChangeMembership = (id: string) =>
-  useDoing((h, body: Schemas["ChangeAsk"]) => h.api.POST("/v1/me/memberships/{id}/changes", { params: { path: { id } }, body }), ["me:memberships", "me:options"]);
+  useDoing((h, body: Schemas["ChangeAsk"]) => h.api.POST("/v1/me/memberships/{id}/changes", { params: { path: { id } }, body }), ["me:memberships", "me:options", "me:requests"]);
 
 export const useChangeMember = () =>
   useDoing((h, version: number, body: Schemas["MeChange"]) => h.api.PATCH("/v1/me", { params: { header: { "If-Match": `"${version}"` } }, body }), ["me:profile"]);

@@ -3,6 +3,7 @@ node_modules
 /web/dist
 /packages/*/dist
 /packages/react/elements
+/packages/.docs
 /packages/react/shots
 /packages/react/browser/test-results
 /examples/club-site/dist

@@ -46,6 +46,11 @@ A change that the club decides later gives `null` and `checking`. Then `done` or
 | `useWeek()` | The days, the chosen day and its classes, and moving between weeks |
 | `useBooking(item, timeZone)` | `action` says what stands where the button is: `book`, `wait`, `cancel`, `checking` or `none` |
 | `useCard()` | The entry code as a drawing, for each person, with `state` for everything that can be in its way |
+| `useBill(returnUrl)` | What is due, `pay(one)`, and whether a payment is still on its way |
+| `useJoinForm(plan, clubId, options)` | Day, people, price and joining, with every way it can end |
+| `useChange(id, body)` | A freeze or cancellation. `submit` first shows what it does, and then does it |
+| `useProfileForm(me, onDone)` | The fields a member may change |
+| `useStanding(answer, permission, isEmpty)` | `loading`, `signed_out`, `again`, `problem`, `old`, `empty` or `ready` |
 | `useAge(answer)` | What to say when an answer is a copy from a while ago |
 
 `useHarbor()` is the client itself, for any other route.

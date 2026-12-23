@@ -10,7 +10,7 @@ export function Own() {
   if (week.error) return <p role="alert">{week.error.detail}</p>;
   if (!week.data) return <p>One moment</p>;
   const { classes, time_zone } = week.data;
-  const when = new Intl.DateTimeFormat("en-US", { weekday: "long", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: time_zone });
+  const when = new Intl.DateTimeFormat("en-US", { weekday: "long", hour: "numeric", minute: "2-digit", timeZone: time_zone });
   return (
     <>
       <h1>Room for you this week</h1>

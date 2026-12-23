@@ -1,11 +1,12 @@
 import type { Schemas } from "@harborforclubs/client";
-import { type ReactNode, createContext, useContext, useState } from "react";
-import { CancelAsk } from "./book.tsx";
-import { type ElementProps, Field, Frame, Panel } from "./frame.tsx";
 import {
-  useBalance, useBookings, useCancelBooking, useChangeMember, useChangeMembership, useDocuments, useHousehold, useMember, useMemberships, useMembershipOptions,
-  usePaymentPage, usePreviewChange, useReceipts, useSignIn, useSignLink, yearsSince,
+  type ProfileField, useBill, useBookings, useCancelBooking, useChange, useDocuments, useHousehold, useIsChecked, useMember, useMemberships,
+  useMembershipOptions, useProfileForm, useReceipts, useSignIn, useSignLink, yearsSince,
 } from "@harborforclubs/hooks";
+import { type ReactNode, useContext, useState } from "react";
+import { Block, Section, type SectionProps, Within } from "./block.tsx";
+import { CancelAsk } from "./book.tsx";
+import { Age, type ElementProps, Field, Frame, Panel } from "./frame.tsx";
 import { Facts } from "./plans.tsx";
 import { useInside } from "./provider.tsx";
 
@@ -15,7 +16,7 @@ export function SignIn({ className }: ElementProps) {
   const { ready, signedIn, signIn, signOut, error } = useSignIn();
   const me = useMember().data;
   return (
-    <Frame inline className={className}>
+    <Frame inline className={className} state={!ready ? "loading" : signedIn ? "signed_in" : "signed_out"}>
       {signedIn ? (
         <span {...p("links")}>
           {me && <span>{me.preferred_name || me.first_name}</span>}
@@ -29,10 +30,12 @@ export function SignIn({ className }: ElementProps) {
   );
 }
 
-export type AccountProps = ElementProps & {
+export type AccountProps = ElementProps & Back & {
   /** The heading level of the member's name, 2 when left out. */
   level?: 1 | 2;
-  /** Where to come back to after paying. This page when left out. */
+};
+type Back = {
+  /** Where to come back to after paying: a page of one of the app's origins. This page when left out. */
   returnUrl?: string;
 };
 
@@ -42,10 +45,10 @@ export function Account({ className, level = 2, returnUrl }: AccountProps) {
   const { ready, signedIn, signIn, signOut, error, may } = useSignIn();
   const me = useMember();
   const Title = `h${level}` as "h2";
-  if (!ready) return <Frame className={className}><parts.Loading /></Frame>;
+  if (!ready) return <Frame className={className} state="loading"><parts.Loading /></Frame>;
   if (!signedIn) {
     return (
-      <Frame className={className}>
+      <Frame className={className} state="signed_out">
         {error && <parts.Problem error={error} />}
         <Title {...p("title")}>{words.yourAccount}</Title>
         <p {...p("lead")}>{words.signInFirst}</p>
@@ -56,51 +59,34 @@ export function Account({ className, level = 2, returnUrl }: AccountProps) {
     );
   }
   return (
-    <Below.Provider value={level === 1 ? "h2" : "h3"}>
-      <Frame className={className}>
+    <Within.Provider value={level === 1 ? "h2" : "h3"}>
+      <Frame className={className} state={me.data ? (me.error ? "old" : "ready") : me.error ? "problem" : "loading"}>
         <div {...p("top")}>
-          <Title {...p("title")}>{me.data ? `${me.data.preferred_name || me.data.first_name} ${me.data.last_name}` : words.membership}</Title>
+          <Title {...p("title")}>{me.data ? <bdi>{nameOf(me.data)}</bdi> : words.membership}</Title>
           <parts.Button onClick={() => void signOut()}>{words.signOut}</parts.Button>
         </div>
-        {me.error && <parts.Problem error={me.error} onRetry={me.reload} />}
+        {me.data ? <Age of={me} /> : me.error && <parts.Problem error={me.error} onRetry={me.reload} />}
         <div {...p("columns")}>
           <div>
-            {may("billing") && <Due returnUrl={returnUrl} />}
-            {may("documents") && <ToSign />}
+            {may("billing") && <PayBill returnUrl={returnUrl} />}
+            {may("documents") && <Documents />}
             {may("membership") && <Memberships />}
-            {may("bookings") && <ComingUp />}
+            {may("bookings") && <Bookings />}
             {may("billing") && <Receipts />}
           </div>
           <div {...p("side")}>
-            {me.data && <Contact me={me.data} />}
-            <Children />
-            {may("billing") && <PaysWith returnUrl={returnUrl} />}
+            {may("profile") && <Profile />}
+            {may("profile") && <Household />}
+            {may("billing") && <PaymentMethods returnUrl={returnUrl} />}
           </div>
         </div>
       </Frame>
-    </Below.Provider>
+    </Within.Provider>
   );
 }
 
-/** The headings under the member's name come one level below it. */
-const Below = createContext<"h2" | "h3">("h3");
-function Heading({ children }: { children: ReactNode }) {
-  const Level = useContext(Below);
-  return <Level>{children}</Level>;
-}
-
-function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
-  const { p } = useInside();
-  return (
-    <section {...p("section")}>
-      <div {...p("heading")}>
-        <Heading>{title}</Heading>
-        {action && <span {...p("links")}>{action}</span>}
-      </div>
-      {children}
-    </section>
-  );
-}
+const nameOf = (me: Schemas["Me"]) => `${me.preferred_name || me.first_name} ${me.last_name}`;
+const Quiet = ({ children }: { children: ReactNode }) => <span {...useInside().p("quiet")}>{children}</span>;
 
 /** The name of a person whose things these are, when it is not the member. */
 function useNames(): (id: string) => string | undefined {
@@ -108,98 +94,100 @@ function useNames(): (id: string) => string | undefined {
   return (id) => children.find((c) => c.id === id)?.first_name;
 }
 
-/** Sends the member to the payment provider's own page. */
-function usePay(returnUrl?: string) {
-  const { go, host } = useInside();
-  const page = usePaymentPage();
-  const open = async (club_id: string, purpose: "pay" | "store_method") => {
-    const made = await page.run({ club_id, purpose, return_url: returnUrl ?? host.here() });
-    if (made) go(made.url);
-  };
-  return { ...page, open };
-}
+export type PayBillProps = SectionProps & Back;
 
-function Due({ returnUrl }: { returnUrl?: string }) {
+/** What is due at each club, with a button that goes to the payment provider's own page. */
+export function PayBill({ returnUrl, ...rest }: PayBillProps) {
   const { p, words, write, parts } = useInside();
-  const owed = (useBalance().data ?? []).filter((b) => b.owes_minor !== 0);
-  const pay = usePay(returnUrl);
+  const within = useContext(Within) !== null;
+  const bill = useBill(returnUrl);
   return (
-    <>
-      {owed.map((b) => {
-        const amount = write.money({ amount_minor: Math.abs(b.owes_minor), currency: b.currency });
-        return (
-          <div key={b.club_id + b.currency} {...p("notice")}>
-            <div>
-              <strong {...p("strong")}>{b.owes_minor > 0 ? words.overdue(amount) : words.credit(amount)}</strong>
-              <span {...p("quiet")}>{b.club}</span>
-            </div>
-            {b.owes_minor > 0 && <parts.Button kind="finish" busy={pay.busy} onClick={() => void pay.open(b.club_id, "pay")}>{words.pay}</parts.Button>}
-          </div>
-        );
-      })}
-      {pay.error && <parts.Problem error={pay.error} />}
-    </>
+    <Block {...rest} title={words.bill} of={bill} scope="billing" nothing={words.nothingDue} isEmpty={() => bill.due.length === 0} quietly bare={within}>
+      {() => (
+        <>
+          {bill.due.map((b) => {
+            const amount = write.money({ amount_minor: Math.abs(b.owes_minor), currency: b.currency });
+            return (
+              <div key={b.club_id + b.currency} {...p("notice")}>
+                <div>
+                  <strong {...p("strong")}>{b.owes_minor > 0 ? words.overdue(amount) : words.credit(amount)}</strong>
+                  <Quiet>{b.club}</Quiet>
+                  <span {...p("quiet")} role="status">{b.waiting ? words.justPaid : bill.checking ? words.payChecking : ""}</span>
+                </div>
+                {b.waiting ? (
+                  <parts.Button kind="link" onClick={bill.notPaid}>{words.notPaid}</parts.Button>
+                ) : (
+                  b.owes_minor > 0 && !bill.checking && <parts.Button kind="finish" busy={bill.busy} aria-label={`${words.pay} ${amount}, ${b.club}`} onClick={() => bill.pay(b)}>{words.pay}</parts.Button>
+                )}
+              </div>
+            );
+          })}
+          {bill.failed && <parts.Problem error={bill.failed} />}
+        </>
+      )}
+    </Block>
   );
 }
 
-function ToSign() {
+/** Documents that still have to be signed, for the member and their children. Signing is on Harbor's own page. */
+export function Documents(props: SectionProps) {
   const { p, words, parts, go } = useInside();
   const name = useNames();
-  const papers = useDocuments();
   const link = useSignLink();
-  if (papers.error) return <parts.Problem error={papers.error} onRetry={papers.reload} />;
-  if (!papers.data?.length) return null;
   return (
-    <Section title={words.toSign}>
-      <ul {...p("list")}>
-        {papers.data.map((d) => {
-          const child = name(d.person_id);
-          return (
-            <li key={d.id + d.person_id} {...p("row")}>
-              <div {...p("cell")}>
-                <span {...p("strong")}>{d.title}</span>
-                {child && <span {...p("quiet")}>{words.forPerson(child)}</span>}
-              </div>
-              <div {...p("cell", "action")}>
-                <parts.Button small busy={link.busy} aria-label={`${words.sign} ${d.title}${child ? `, ${child}` : ""}`} onClick={async () => { const page = await link.run(d.person_id); if (page) go(page.url); }}>
-                  {words.sign}
-                </parts.Button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      {link.error && <parts.Problem error={link.error} />}
-    </Section>
+    <Block {...props} title={words.toSign} of={useDocuments()} scope="documents" nothing={words.nothingToSign} isEmpty={(all) => all.length === 0} quietly>
+      {(papers) => (
+        <>
+          <ul {...p("list")}>
+            {papers.map((d) => {
+              const child = name(d.person_id);
+              return (
+                <li key={d.id + d.person_id} {...p("row")}>
+                  <div {...p("cell")}>
+                    <span {...p("strong")}>{d.title}</span>
+                    {child && <Quiet>{words.forPerson(child)}</Quiet>}
+                  </div>
+                  <div {...p("cell", "action")}>
+                    <parts.Button small busy={link.busy} aria-label={`${words.sign} ${d.title}${child ? `, ${child}` : ""}`} onClick={async () => { const page = await link.run(d.person_id); if (page) go(page.url); }}>
+                      {words.sign}
+                    </parts.Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {link.error && <parts.Problem error={link.error} />}
+        </>
+      )}
+    </Block>
   );
 }
 
-function Memberships() {
-  const { words, parts } = useInside();
-  const all = useMemberships();
-  const now = all.data?.filter((m) => m.state !== "ended") ?? [];
-  if (all.error) return <parts.Problem error={all.error} onRetry={all.reload} />;
-  if (!all.data) return <Section title={words.membership}><parts.Loading /></Section>;
-  if (now.length === 0) return <Section title={words.membership}><parts.Empty>{words.noMembership}</parts.Empty></Section>;
-  return now.map((m) => <One key={m.id} m={m} />);
+/** The member's memberships, with a freeze and a way to cancel where the plan allows it. */
+export function Memberships(props: SectionProps) {
+  const { words } = useInside();
+  const now = (all: Schemas["MyMembership"][]) => all.filter((m) => m.state !== "ended");
+  return (
+    <Block {...props} title={words.membership} of={useMemberships()} scope="membership" nothing={words.noMembership} isEmpty={(all) => now(all).length === 0} bare>
+      {(all) => now(all).map((m) => <One key={m.id} m={m} level={props.level} />)}
+    </Block>
+  );
 }
 
-function One({ m }: { m: Schemas["MyMembership"] }) {
-  const { words, write, parts } = useInside();
+function One({ m, level }: { m: Schemas["MyMembership"]; level?: 1 | 2 | 3 }) {
+  const { p, words, write, parts } = useInside();
   const options = useMembershipOptions(m.pays ? m.id : undefined).data;
+  const checked = useIsChecked(m.id);
   const [open, setOpen] = useState<"freeze" | "cancel" | null>(null);
-  const [saved, setSaved] = useState(false);
-  const close = (done = false) => (setOpen(null), setSaved(done));
+  const [said, say] = useState("");
+  const close = (now = "") => (setOpen(null), say(now));
   const link = (kind: "freeze" | "cancel", text: string) => (
-    <parts.Button kind="link" aria-expanded={open === kind} onClick={() => (setSaved(false), setOpen(open === kind ? null : kind))}>{text}</parts.Button>
+    <parts.Button kind="link" aria-expanded={open === kind} onClick={() => (say(""), setOpen(open === kind ? null : kind))}>{text}</parts.Button>
   );
   const f = m.freeze;
   const standing = m.ends_on ? words.ends(write.day(m.ends_on)) : f ? words.frozenFrom(write.day(f.starts_on), f.ends_on ? write.day(f.ends_on) : null) : (words.states[m.state] ?? m.state);
   return (
-    <Section title={words.membership} action={(options?.freeze || options?.cancel) && <>{options.freeze && link("freeze", words.freeze)}{options.cancel && link("cancel", words.leave)}</>}>
-      {open === "freeze" && options?.freeze && <Freeze id={m.id} rule={options.freeze} onClose={close} />}
-      {open === "cancel" && options?.cancel && <Leave id={m.id} rule={options.cancel} onClose={close} />}
-      {saved && <p role="status">{words.changeSaved}</p>}
+    <Section title={words.membership} level={level}>
       <Facts
         rows={[
           [words.plan, m.price ? `${m.plan}, ${words.price(write.money(m.price), words.cadence(m.billing_cadence))}` : m.plan],
@@ -210,44 +198,34 @@ function One({ m }: { m: Schemas["MyMembership"] }) {
           options?.note && [words.leave, options.note],
         ]}
       />
+      {!checked && (options?.freeze || options?.cancel) && <div {...p("links")}>{options.freeze && link("freeze", words.freeze)}{options.cancel && link("cancel", words.leave)}</div>}
+      {!checked && open === "freeze" && options?.freeze && <Freeze id={m.id} rule={options.freeze} onClose={close} />}
+      {!checked && open === "cancel" && options?.cancel && <Leave id={m.id} rule={options.cancel} onClose={close} />}
+      <span {...p("status")} role="status">{checked ? words.changeChecking : said}</span>
     </Section>
   );
 }
 
-const Quiet = ({ children }: { children: ReactNode }) => <span {...useInside().p("quiet")}>{children}</span>;
-
-/** A form that first says what it will do, and then does it. */
-function Change({ id, body, label, doIt, onClose, children }: { id: string; body: Schemas["ChangeAsk"] | null; label: string; doIt: string; onClose: (done?: boolean) => void; children: ReactNode }) {
+function Change({ id, body, label, doIt, onClose, children }: { id: string; body: Schemas["ChangeAsk"] | null; label: string; doIt: string; onClose: (said?: string) => void; children: ReactNode }) {
   const { p, words, parts } = useInside();
-  const preview = usePreviewChange(id);
-  const change = useChangeMembership(id);
-  const [seen, setSeen] = useState<{ body: string; effect: Schemas["ChangeEffect"] }>();
-  const now = JSON.stringify(body);
-  const effect = seen?.body === now ? seen.effect : undefined;
-  async function submit() {
-    if (!body) return;
-    if (!effect) {
-      const made = await preview.run(body);
-      if (made) setSeen({ body: now, effect: made });
-    } else if (await change.run(body)) onClose(true);
-  }
-  const error = change.error ?? preview.error;
+  const change = useChange(id, body);
+  const { effect } = change;
   return (
     <Panel label={label} onClose={onClose}>
-      <form {...p("form")} onSubmit={(e) => (e.preventDefault(), void submit())}>
+      <form {...p("form")} onSubmit={async (e) => { e.preventDefault(); if (await change.submit()) onClose(words.changeSaved); }}>
         {children}
-        <div role="status">{effect?.says.map((line) => <p key={line}>{line}</p>)}</div>
-        {error && <parts.Problem error={error} />}
+        <div role="status">{change.checking ? <p>{words.changeChecking}</p> : change.done ? <p>{words.changeSaved}</p> : effect?.says.map((line) => <p key={line}>{line}</p>)}</div>
+        {change.error && <parts.Problem error={change.error} />}
         <div {...p("buttons")}>
-          <parts.Button type="submit" kind={effect ? "finish" : "plain"} busy={preview.busy || change.busy}>{effect ? doIt : label}</parts.Button>
-          <parts.Button kind="link" onClick={() => onClose()}>{words.noThanks}</parts.Button>
+          {!change.checking && !change.done && <parts.Button type="submit" kind={effect ? "finish" : "plain"} busy={change.busy}>{effect ? doIt : label}</parts.Button>}
+          <parts.Button kind="link" onClick={() => onClose()}>{change.checking || change.done ? words.close : words.noThanks}</parts.Button>
         </div>
       </form>
     </Panel>
   );
 }
 
-function Freeze({ id, rule, onClose }: { id: string; rule: Schemas["FreezeOption"]; onClose: (done?: boolean) => void }) {
+function Freeze({ id, rule, onClose }: { id: string; rule: Schemas["FreezeOption"]; onClose: (said?: string) => void }) {
   const { p, words, write } = useInside();
   const [from, setFrom] = useState(rule.first_day);
   const [until, setUntil] = useState("");
@@ -262,7 +240,7 @@ function Freeze({ id, rule, onClose }: { id: string; rule: Schemas["FreezeOption
   );
 }
 
-function Leave({ id, rule, onClose }: { id: string; rule: Schemas["CancelOption"]; onClose: (done?: boolean) => void }) {
+function Leave({ id, rule, onClose }: { id: string; rule: Schemas["CancelOption"]; onClose: (said?: string) => void }) {
   const { words } = useInside();
   const [last, setLast] = useState(rule.first_last_day);
   return (
@@ -272,133 +250,132 @@ function Leave({ id, rule, onClose }: { id: string; rule: Schemas["CancelOption"
   );
 }
 
-function ComingUp() {
+/** What the member and their children have booked, with a way to cancel that says its cost first. */
+export function Bookings(props: SectionProps) {
   const { p, words, write, parts } = useInside();
-  const all = useBookings();
   const name = useNames();
   const cancel = useCancelBooking();
   const [open, setOpen] = useState<string>();
+  const [said, say] = useState("");
   const [many, setMany] = useState(5);
   return (
-    <Section title={words.comingUp}>
-      {all.error ? (
-        <parts.Problem error={all.error} onRetry={all.reload} />
-      ) : !all.data ? (
-        <parts.Loading />
-      ) : all.data.length === 0 ? (
-        <parts.Empty>{words.nothingComing}</parts.Empty>
-      ) : (
-        <ul {...p("list")}>
-          {all.data.slice(0, many).map((b) => {
-            const when = write.dayAndTime(b.starts_at, b.time_zone);
-            const under = [name(b.person_id), b.coach && words.withCoach(b.coach)].filter(Boolean).join(", ");
-            return (
-              <li key={b.id} {...p("row")}>
-                <div {...p("cell")}>{when}</div>
-                <div {...p("cell")}>
-                  <span {...p("strong")}>{b.name}</span>
-                  {under && <span {...p("quiet")}>{under}</span>}
-                </div>
-                <div {...p("cell")}>
-                  {b.room}
-                  {b.in_line != null && <span {...p("quiet")}>{words.waiting(b.in_line)}</span>}
-                </div>
-                <div {...p("cell", "action")}>
-                  {b.can_cancel && <parts.Button small aria-label={words.cancelNamed(b.name, when)} aria-expanded={open === b.id} onClick={() => (cancel.clear(), setOpen(open === b.id ? undefined : b.id))}>{words.cancel}</parts.Button>}
-                </div>
-                {open === b.id && (
-                  <Panel label={words.cancelAsk(b.name)} onClose={() => setOpen(undefined)}>
-                    <CancelAsk booking={b} busy={cancel.busy} onKeep={() => setOpen(undefined)} onCancel={async () => { if (await cancel.run(b.id)) setOpen(undefined); }} />
-                    {cancel.error && <parts.Problem error={cancel.error} />}
-                  </Panel>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {(all.data?.length ?? 0) > many && <parts.Button kind="link" onClick={() => setMany(many + 20)}>{words.more}</parts.Button>}
-    </Section>
-  );
-}
-
-function Receipts() {
-  const { p, words, write, parts } = useInside();
-  const [size, setSize] = useState(5);
-  const page = useReceipts(size);
-  return (
-    <Section title={words.receipts}>
-      {page.error ? (
-        <parts.Problem error={page.error} onRetry={page.reload} />
-      ) : !page.data ? (
-        <parts.Loading />
-      ) : page.data.receipts.length === 0 ? (
-        <parts.Empty>{words.noReceipts}</parts.Empty>
-      ) : (
-        <ul {...p("list")}>
-          {page.data.receipts.map((r) => (
-            <li key={r.id} {...p("row")}>
-              <div {...p("cell")}>{write.day(r.date)}</div>
-              <div {...p("cell")}>
-                <span {...p("strong")}>{r.what}</span>
-                <span {...p("quiet")}>{r.number}</span>
-              </div>
-              <div {...p("cell")}>{words.receiptStates[r.state] ?? r.state}</div>
-              <div {...p("cell", "action")}>{write.money(r.total)}</div>
-            </li>
-          ))}
-        </ul>
-      )}
-      {page.data?.next && size < 100 && <parts.Button kind="link" onClick={() => setSize(Math.min(100, size + 20))}>{words.more}</parts.Button>}
-    </Section>
-  );
-}
-
-function Contact({ me }: { me: Schemas["Me"] }) {
-  const { p, words, parts } = useInside();
-  const [edit, setEdit] = useState(false);
-  const a = me.address;
-  return (
-    <section>
-      <Heading>{words.contact}</Heading>
-      {edit ? (
-        <EditContact me={me} onClose={() => setEdit(false)} />
-      ) : (
+    <Block {...props} title={words.comingUp} of={useBookings()} scope="bookings" nothing={words.nothingComing} isEmpty={(all) => all.length === 0 && !said}>
+      {(all) => (
         <>
-          {[me.email, me.phone, a && [a.line1, a.city].filter(Boolean).join(", ")].map((line) => line && <p key={line}>{line}</p>)}
-          <parts.Button kind="link" aria-label={words.editContact} onClick={() => setEdit(true)}>{words.edit}</parts.Button>
+          <ul {...p("list")}>
+            {all.slice(0, many).map((b) => {
+              const when = write.dayAndTime(b.starts_at, b.time_zone);
+              const under = [name(b.person_id), b.coach && words.withCoach(b.coach)].filter(Boolean).join(", ");
+              return (
+                <li key={b.id} {...p("row")}>
+                  <div {...p("cell")}>{when}</div>
+                  <div {...p("cell")}>
+                    <span {...p("strong")}>{b.name}</span>
+                    {under && <Quiet>{under}</Quiet>}
+                  </div>
+                  <div {...p("cell")}>
+                    {b.room}
+                    {b.in_line != null && <Quiet>{words.waiting(b.in_line)}</Quiet>}
+                  </div>
+                  <div {...p("cell", "action")}>
+                    {b.state === "checking" ? <Quiet>{words.checking}</Quiet> : b.can_cancel && (
+                      <parts.Button small aria-label={words.cancelNamed(b.name, when)} aria-expanded={open === b.id} onClick={() => (cancel.clear(), say(""), setOpen(open === b.id ? undefined : b.id))}>{words.cancel}</parts.Button>
+                    )}
+                  </div>
+                  {open === b.id && (
+                    <Panel label={words.cancelAsk(b.name)} onClose={() => setOpen(undefined)}>
+                      {cancel.checking ? (
+                        <p role="status">{words.isDropping(b.name)}</p>
+                      ) : (
+                        <CancelAsk booking={b} busy={cancel.busy} onKeep={() => setOpen(undefined)} onCancel={async () => { if (await cancel.run(b.id)) (setOpen(undefined), say(words.isCancelled(b.name, when))); }} />
+                      )}
+                      {cancel.error && <parts.Problem error={cancel.error} />}
+                    </Panel>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {all.length > many && <parts.Button kind="link" onClick={() => setMany(many + 20)}>{words.more}</parts.Button>}
+          <span {...p("status")} role="status">{said}</span>
         </>
       )}
-      {!edit && !me.email && !me.phone && <p {...p("quiet")}>{words.emailAtDesk}</p>}
-    </section>
+    </Block>
   );
 }
 
-function EditContact({ me, onClose }: { me: Schemas["Me"]; onClose: () => void }) {
-  const { p, words, parts } = useInside();
-  const change = useChangeMember();
-  const [v, set] = useState({
-    preferred_name: me.preferred_name ?? "", phone: me.phone ?? "", line1: me.address?.line1 ?? "", city: me.address?.city ?? "", postal_code: me.address?.postal_code ?? "",
-  });
-  const field = (name: keyof typeof v, label: string, autoComplete: string, type = "text") => (
-    <Field label={label} type={type} autoComplete={autoComplete} value={v[name]} onChange={(x) => set({ ...v, [name]: x })} />
+/** What the member has paid, the newest first. */
+export function Receipts(props: SectionProps) {
+  const { p, words, write, parts } = useInside();
+  const [size, setSize] = useState(5);
+  return (
+    <Block {...props} title={words.receipts} of={useReceipts(size)} scope="billing" nothing={words.noReceipts} isEmpty={(page) => page.receipts.length === 0}>
+      {(page) => (
+        <>
+          <ul {...p("list")}>
+            {page.receipts.map((r) => (
+              <li key={r.id} {...p("row")}>
+                <div {...p("cell")}>{write.day(r.date)}</div>
+                <div {...p("cell")}>
+                  <span {...p("strong")}>{r.what}</span>
+                  <Quiet>{r.number}</Quiet>
+                </div>
+                <div {...p("cell")}>{words.receiptStates[r.state] ?? r.state}</div>
+                <div {...p("cell", "action")}>{write.money(r.total)}</div>
+              </li>
+            ))}
+          </ul>
+          {page.next && size < 100 && <parts.Button kind="link" onClick={() => setSize(Math.min(100, size + 20))}>{words.more}</parts.Button>}
+        </>
+      )}
+    </Block>
   );
-  async function submit() {
-    const address = v.line1 || v.city || v.postal_code ? { ...me.address, line1: v.line1, city: v.city, postal_code: v.postal_code } : undefined;
-    if (await change.run(me.version, { preferred_name: v.preferred_name, phone: v.phone, address })) onClose();
-  }
+}
+
+/** The member's contact details, and a form for those they can change alone. */
+export function Profile(props: SectionProps) {
+  const { p, words, parts } = useInside();
+  const within = useContext(Within) !== null;
+  const [edit, setEdit] = useState(false);
+  return (
+    <Block {...props} title={within ? words.contact : words.profile} of={useMember()} scope="profile" nothing="" isEmpty={() => false}>
+      {(me) => {
+        const home = me.address && [me.address.line1, me.address.city, me.address.postal_code].filter(Boolean).join(", ");
+        if (edit) return <EditProfile me={me} onClose={() => setEdit(false)} />;
+        return (
+          <>
+            {within ? (
+              [me.email, me.phone, home].map((line) => line && <p key={line}>{line}</p>)
+            ) : (
+              <Facts rows={[[words.name, <bdi>{nameOf(me)}</bdi>], me.email && [words.email, me.email], me.phone && [words.phone, <bdi>{me.phone}</bdi>], home && [words.address, home]]} />
+            )}
+            <parts.Button kind="link" aria-label={words.editContact} onClick={() => setEdit(true)}>{words.edit}</parts.Button>
+            {within && !me.email && !me.phone && <p {...p("quiet")}>{words.emailAtDesk}</p>}
+          </>
+        );
+      }}
+    </Block>
+  );
+}
+
+function EditProfile({ me, onClose }: { me: Schemas["Me"]; onClose: () => void }) {
+  const { p, words, parts } = useInside();
+  const form = useProfileForm(me, onClose);
+  const field = (name: ProfileField, label: string, autoComplete: string, type = "text") => (
+    <Field label={label} type={type} autoComplete={autoComplete} value={form.values[name]} onChange={(value) => form.set(name, value)} />
+  );
   return (
     <Panel label={words.editContact} onClose={onClose}>
-      <form {...p("form")} onSubmit={(e) => (e.preventDefault(), void submit())}>
+      <form {...p("form")} onSubmit={(e) => (e.preventDefault(), void form.submit())}>
         {field("preferred_name", words.preferredName, "nickname")}
         {field("phone", words.phone, "tel", "tel")}
         {field("line1", words.street, "address-line1")}
         {field("city", words.town, "address-level2")}
         {field("postal_code", words.postalCode, "postal-code")}
-        <span {...p("quiet")}>{words.emailAtDesk}</span>
-        {change.error && <parts.Problem error={change.error} />}
+        <Quiet>{words.emailAtDesk}</Quiet>
+        {form.error && <parts.Problem error={form.error} />}
         <div {...p("buttons")}>
-          <parts.Button type="submit" busy={change.busy}>{words.save}</parts.Button>
+          <parts.Button type="submit" busy={form.busy}>{words.save}</parts.Button>
           <parts.Button kind="link" onClick={onClose}>{words.noThanks}</parts.Button>
         </div>
       </form>
@@ -406,36 +383,39 @@ function EditContact({ me, onClose }: { me: Schemas["Me"]; onClose: () => void }
   );
 }
 
-function Children() {
+/** The children the member may act for. */
+export function Household(props: SectionProps) {
   const { words } = useInside();
-  const all = useHousehold().data;
-  if (!all?.length) return null;
   return (
-    <section>
-      <Heading>{words.household}</Heading>
-      {all.map((c) => { const name = `${c.first_name} ${c.last_name}`; return <p key={c.id}>{c.birth_date ? words.age(name, yearsSince(c.birth_date)) : name}</p>; })}
-    </section>
+    <Block {...props} title={words.household} of={useHousehold()} scope="profile" nothing={words.noChildren} isEmpty={(all) => all.length === 0} quietly>
+      {(all) => all.map((c) => { const name = `${c.first_name} ${c.last_name}`; return <p key={c.id}><bdi>{c.birth_date ? words.age(name, yearsSince(c.birth_date)) : name}</bdi></p>; })}
+    </Block>
   );
 }
 
-function PaysWith({ returnUrl }: { returnUrl?: string }) {
+export type PaymentMethodsProps = SectionProps & Back;
+
+/** How the member pays at each club. It is changed on the payment provider's own page. */
+export function PaymentMethods({ returnUrl, ...rest }: PaymentMethodsProps) {
   const { p, words, write, parts } = useInside();
-  const all = useBalance().data;
-  const pay = usePay(returnUrl);
-  if (!all?.length) return null;
+  const bill = useBill(returnUrl);
   return (
-    <section>
-      <Heading>{words.paysWith}</Heading>
-      {all.map((b) => (
-        <div key={b.club_id + b.currency}>
-          {b.pays_with && <p>{b.pays_with}</p>}
-          {b.pays_with_expires_on && <p {...p("quiet")}>{words.expires(write.month(b.pays_with_expires_on))}</p>}
-          <parts.Button kind="link" busy={pay.busy} aria-label={b.pays_with ? words.changeCardNamed : words.addCard} onClick={() => void pay.open(b.club_id, "store_method")}>
-            {b.pays_with ? words.changeCard : words.addCard}
-          </parts.Button>
-        </div>
-      ))}
-      {pay.error && <parts.Problem error={pay.error} />}
-    </section>
+    <Block {...rest} title={words.paysWith} of={bill} scope="billing" nothing={words.noMethod} isEmpty={(all) => all.length === 0} quietly>
+      {(all) => (
+        <>
+          {all.map((b) => (
+            <div key={b.club_id + b.currency} {...p("method")}>
+              <p>{b.pays_with ?? words.noMethod}</p>
+              {b.pays_with_expires_on && <Quiet>{words.expires(write.month(b.pays_with_expires_on))}</Quiet>}
+              {all.length > 1 && <Quiet>{b.club}</Quiet>}
+              <parts.Button kind="link" busy={bill.busy} aria-label={b.pays_with ? words.changeCardNamed : words.addCard} onClick={() => bill.changeMethod(b)}>
+                {b.pays_with ? words.changeCard : words.addCard}
+              </parts.Button>
+            </div>
+          ))}
+          {bill.failed && <parts.Problem error={bill.failed} />}
+        </>
+      )}
+    </Block>
   );
 }

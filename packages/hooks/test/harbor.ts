@@ -16,6 +16,12 @@ export function klass(id: string, name: string, time: string, state: string, lef
   };
 }
 
+/** A booking of the class `c1`, as the member has it. */
+export function booked(more: Record<string, unknown> = {}) {
+  const { id: class_id, name, starts_at, ends_at, coach, room } = klass("c1", "Ride 45", "06:00", "open", 4);
+  return { id: "b1", person_id: "ada", class_id, name, starts_at, ends_at, coach, room, club_id: "club-1", time_zone: CLUB.time_zone, state: "booked", in_line: null, free_until: "2030-01-06T00:00:00Z", late_cost: "You lose the session.", can_cancel: true, ...more };
+}
+
 /** A small Harbor that lives in the test, so a click goes all the way to a request and back. */
 export function fake(options: { signedIn?: boolean; clubs?: number; children?: boolean; scopes?: string[] } = {}) {
   const state = {
@@ -28,6 +34,11 @@ export function fake(options: { signedIn?: boolean; clubs?: number; children?: b
     bookings: [] as Record<string, unknown>[],
     household: options.children ? [{ id: "ben", first_name: "Ben", last_name: "Moss", birth_date: "2020-05-06" as string | null, rights: ["view", "book_for", "pay_for", "sign_for"] }] : [],
     owes: 28900,
+    paysWith: "Visa ending 4242" as string | null,
+    documents: [{ id: "d1", title: "Liability waiver", person_id: "ada" }] as Record<string, unknown>[],
+    memberships: [{ id: "m1", plan: "Family", club_id: "club-1", club: CLUB.name, state: "active", starts_on: "2024-01-01", ends_on: null, freeze: null, covers: ["Ada", "Ben"], pays: true, price: usd(28900), billing_cadence: "monthly", commitment_ends_on: null, notice_days: 30 }] as Record<string, unknown>[],
+    receipts: [{ id: "r1", number: "S3001", date: "2030-01-01", club_id: "club-1", what: "Family, January", total: usd(28900), state: "paid" }] as Record<string, unknown>[],
+    me: { id: "ada", first_name: "Ada", last_name: "Moss", preferred_name: null, birth_date: "1980-02-03", email: "ada@example.com", phone: "+12125550142", address: null, version: 3, scopes: [] } as Record<string, unknown>,
     fail: {} as Record<string, unknown>,
     /** Refusals with a type of their own. */
     refuse: {} as Record<string, { type: string; status?: number; detail: string }>,
@@ -49,8 +60,8 @@ export function fake(options: { signedIn?: boolean; clubs?: number; children?: b
     return request;
   };
   /** The other system answers: yes, or no with a reason. */
-  const settle = (id: string, no?: { reason: string; detail: string }) => {
-    Object.assign(state.requests.find((q) => q.id === id) ?? {}, no ? { state: "refused", ...no } : { state: "done" });
+  const settle = (id: string, no?: { reason: string; detail: string }, more: Record<string, unknown> = {}) => {
+    Object.assign(state.requests.find((q) => q.id === id) ?? {}, no ? { state: "refused", ...no } : { state: "done", ...more });
     settling[id]?.(!no);
   };
   const answer = (route: string, body: Record<string, unknown> | null): [unknown, number?] => {
@@ -62,7 +73,7 @@ export function fake(options: { signedIn?: boolean; clubs?: number; children?: b
       case "GET /v1/public/clubs": return [state.clubs];
       case "GET /v1/public/plans": return [state.plans];
       case "GET /v1/public/schedule": return [{ club_id: "club-1", time_zone: CLUB.time_zone, from: "2030-01-07", to: "2030-01-13", classes: state.classes }];
-      case "GET /v1/me": return [{ id: "ada", first_name: "Ada", last_name: "Moss", preferred_name: null, birth_date: "1980-02-03", email: "ada@example.com", phone: "+12125550142", address: null, version: 3, scopes: [] }];
+      case "GET /v1/me": return [state.me];
       case "GET /v1/me/requests": return [state.requests.filter((q) => q.state === "checking")];
       case "GET /v1/me/requests/ID": return [state.requests.find((q) => path.endsWith(String(q.id)))];
       case "PUT /v1/me/pass": {
@@ -71,19 +82,24 @@ export function fake(options: { signedIn?: boolean; clubs?: number; children?: b
       }
       case "GET /v1/me/household": return [state.household];
       case "GET /v1/me/bookings": return [{ bookings: state.bookings, next: null }];
-      case "GET /v1/me/documents": return [[{ id: "d1", title: "Liability waiver", person_id: "ada" }]];
-      case "GET /v1/me/balance": return [[{ club_id: "club-1", club: CLUB.name, owes_minor: state.owes, currency: "USD", pays_with: "Visa ending 4242", pays_with_expires_on: "2031-08-31" }]];
-      case "GET /v1/me/receipts": return [{ receipts: [{ id: "r1", number: "S3001", date: "2030-01-01", club_id: "club-1", what: "Family, January", total: usd(28900), state: "paid" }], next: null }];
+      case "GET /v1/me/documents": return [state.documents];
+      case "GET /v1/me/balance": return [[{ club_id: "club-1", club: CLUB.name, owes_minor: state.owes, currency: "USD", pays_with: state.paysWith, pays_with_expires_on: state.paysWith && "2031-08-31" }]];
+      case "GET /v1/me/receipts": return [{ receipts: state.receipts, next: null }];
       case "GET /v1/me/memberships":
-        return [[{ id: "m1", plan: "Family", club_id: "club-1", club: CLUB.name, state: "active", starts_on: "2024-01-01", ends_on: null, freeze: null, covers: ["Ada", "Ben"], pays: true, price: usd(28900), billing_cadence: "monthly", commitment_ends_on: null, notice_days: 30 }]];
+        return [state.memberships];
       case "GET /v1/me/memberships/ID/options": return [{ freeze: { first_day: "2030-01-08", least_days: 14, most_days: 90, fee: null }, cancel: { first_last_day: "2030-02-06", notice_days: 30 }, note: null }];
-      case "POST /v1/me/memberships/ID/changes/preview":
-      case "POST /v1/me/memberships/ID/changes": return [{ says: ["Your last day is February 6."], from: "2030-02-06", fee: null }];
+      case "POST /v1/me/memberships/ID/changes":
+        if (state.slow) return [ask("change_membership", "m1", () => {}), 202];
+      // falls through
+      case "POST /v1/me/memberships/ID/changes/preview": return [{ says: ["Your last day is February 6."], from: "2030-02-06", fee: null }];
       case "POST /v1/me/memberships/quote": return [{ plan: "Family", starts_on: "2030-01-07", due_now: usd(14900), then: usd(28900), billing_cadence: "monthly", commitment_ends_on: "2031-01-07", notice_days: 30, cool_off_until: "2030-01-10" }];
-      case "POST /v1/me/memberships": return [{ membership_id: "m2", state: "pending", starts_on: "2030-01-07", pay_url: "https://pay.example.com/1" }, 201];
+      case "POST /v1/me/memberships": if (state.slow) return [ask("join", "m2", () => {}), 202];
+        return [{ membership_id: "m2", state: "pending", starts_on: "2030-01-07", pay_url: "https://pay.example.com/1" }, 201];
       case "POST /v1/me/payment-pages":
+        if (state.slow) return [ask("pay", "club-1", () => {}), 202];
+      // falls through
       case "POST /v1/me/sign-links": return [{ url: "https://pay.example.com/2" }, 201];
-      case "PATCH /v1/me": return [{}];
+      case "PATCH /v1/me": return [Object.assign(state.me, body, { version: Number(state.me.version) + 1 })];
       case "POST /v1/me/bookings": {
         const c = state.classes.find((one) => one.id === body?.class_id);
         const made = { id: `b${state.bookings.length + 1}`, person_id: body?.person_id ?? "ada", class_id: c?.id, name: c?.name, club_id: "club-1", time_zone: CLUB.time_zone, starts_at: c?.starts_at, ends_at: c?.ends_at, coach: c?.coach, room: c?.room, state: c?.state === "open" ? "booked" : "waiting", in_line: null, free_until: "2030-01-06T00:00:00Z", late_cost: "You lose the session.", can_cancel: true };
@@ -91,7 +107,7 @@ export function fake(options: { signedIn?: boolean; clubs?: number; children?: b
         if (!state.slow) return [made, 201];
         const wanted = made.state;
         made.state = "checking";
-        return [ask("booking", made.id, (yes) => yes ? void (made.state = wanted) : void state.bookings.splice(state.bookings.indexOf(made), 1)), 202];
+        return [ask("book", made.id, (yes) => yes ? void (made.state = wanted) : void state.bookings.splice(state.bookings.indexOf(made), 1)), 202];
       }
       case "DELETE /v1/me/bookings/ID": {
         if (state.slow) {
