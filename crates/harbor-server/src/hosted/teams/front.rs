@@ -47,6 +47,7 @@ pub const OPEN: &[&str] = &[
     "companies",
     "company-agreements",
     "company-people",
+    "connections",
     "content",
     "cover",
     "endless-freezes",
