@@ -41,7 +41,7 @@ test("in a drawing no line runs through words or a card, and no words leave thei
       for (const [weight, file] of all) document.fonts.add(await new FontFace("DejaVu Sans", Uint8Array.from(atob(file), (c) => c.charCodeAt(0)), { weight }).load());
     }, WIDE);
     // GitHub shows the files in whatever typeface the reader's machine has.
-    for (const face of ["Figtree", "Arial", "DejaVu Sans"]) for (const [name, svg] of drawings) {
+    for (const face of ["Inter", "Arial", "DejaVu Sans"]) for (const [name, svg] of drawings) {
       const wrong = await page.evaluate(({ svg, fits, face }) => {
         document.querySelector(".prose").innerHTML = svg;
         const all = document.querySelector(`.drawing .${fits}`), [, , w, h] = all.getAttribute("viewBox").split(" ").map(Number), out = [];
@@ -132,13 +132,17 @@ test("a phone has the whole menu and the search on every page", async ({ page })
   await expect(page.getByRole("combobox")).toBeFocused();
 });
 
-test("the theme is remembered", async ({ page }) => {
-  await page.emulateMedia({ colorScheme: "light" });
-  await page.goto("/docs/moving-in/");
-  await page.getByRole("button", { name: "Dark" }).click();
-  await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.getByRole("button", { name: "Light" })).toBeVisible();
+test("no page has a button for its look: the docs follow the system, and every other page is light", async ({ page }) => {
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    for (const path of ["/", "/privacy/", "/docs/", "/docs/moving-in/", "/docs/api/bookings/"]) {
+      await page.goto(path);
+      const back = await page.evaluate(() => getComputedStyle(document.body).backgroundColor.match(/\d+/g).slice(0, 3).map(Number));
+      expect(Math.max(...back) < 60, `${path}, ${colorScheme}`).toBe(colorScheme === "dark" && path.startsWith("/docs/"));
+      await expect(page.locator(".theme")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^(light|dark|theme|system)$/i })).toHaveCount(0);
+    }
+  }
 });
 
 test("a language is chosen once and kept", async ({ page }) => {

@@ -7,7 +7,7 @@ export const mark = `<svg class="mark" viewBox="0 0 26 26" aria-hidden="true" fo
 export function shell({ title, about, path, body, kind = "", asset, robots, front = false, markdown }) {
   const inDocs = kind.startsWith("docs-page"), url = SITE + path, full = front ? title : `${title} · Harbor`;
   return `<!doctype html>
-<html lang="en">
+<html lang="en"${inDocs ? "" : ' class="light"'}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -15,20 +15,18 @@ export function shell({ title, about, path, body, kind = "", asset, robots, fron
 <meta name="description" content="${esc(about)}">
 ${robots ? `<meta name="robots" content="${robots}">` : `<link rel="canonical" href="${url}">`}${markdown ? `\n<link rel="alternate" type="text/markdown" href="${markdown}">` : ""}
 <meta property="og:site_name" content="Harbor"><meta property="og:type" content="website"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(about)}"><meta property="og:url" content="${url}"><meta property="og:image" content="${SITE}/card.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Harbor. Club software that belongs to your club."><meta name="twitter:card" content="summary_large_image">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="${inDocs ? "light dark" : "light"}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.png" sizes="48x48"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="preload" href="${asset("figtree.woff2")}" as="font" type="font/woff2" crossorigin>
-<script src="${asset("theme.js")}"></script>
+<link rel="preload" href="${asset("inter.woff2")}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${asset("site.css")}">
 <script src="${asset("site.js")}" defer></script>
 </head>
 <body class="${kind}">
 <a class="skip" href="#main">Skip to the text</a>
-<header class="bar"><div class="wrap">
+<header class="bar">
 <a class="home" href="/">${mark}Harbor</a>
 <nav aria-label="Main"><a href="/docs/"${path.startsWith("/docs/") ? ' aria-current="true"' : ""}>Docs</a><a href="${REPO}">GitHub</a></nav>
-${inDocs ? find : ""}<button class="theme" type="button" hidden>Dark</button>
-</div></header>${inDocs ? strip(path) : ""}
+${inDocs ? find : ""}</header>${inDocs ? strip(path) : ""}
 ${inDocs ? `<div class="wrap frame ${kind.split(" ")[1] ?? "guide"}">${side(path)}<div><main id="main" tabindex="-1">${body}</main>${end}</div></div>` : `<main id="main" tabindex="-1">${body}</main>`}
 ${inDocs ? "" : `<footer class="foot"><div class="wrap">
 <p class="home">${mark}Harbor</p>

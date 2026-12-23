@@ -3,10 +3,9 @@
 .docs-page :is(h1, h2, h3, h4) { font-weight: 600; }
 
 /* The bar. On a wide screen it holds the search. On a phone that is in the white bar below, with the menu. */
-.docs-page .bar .find { margin-left: auto; width: 280px; color: #c4c4cc; background: #262629; border-color: #4b4b52; } .docs-page .bar .find:hover { border-color: #8e8e98; }
-.docs-page .bar .theme { margin-left: 0; min-width: 44px; text-align: right; }
+.docs-page .bar .find { margin-left: auto; width: 280px;  }
 .find { display: flex; align-items: center; gap: 10px; height: 40px; padding-inline: 14px; background: var(--page); border: 1px solid var(--edge); border-radius: 10px; color: var(--quiet); font-size: 15px; line-height: 22px; text-align: left; }
-.find[hidden] { display: none; } .find span { flex: 1; } .find:hover { border-color: var(--ink); } .find kbd { font: 13px Figtree; } @media (pointer: coarse) { .find kbd { display: none; } }
+.find[hidden] { display: none; } .find span { flex: 1; } .find:hover { border-color: var(--ink); } .find kbd { font: 13px Inter; } @media (pointer: coarse) { .find kbd { display: none; } }
 .strip { display: none; }
 
 /* The menu. One part is open at a time. */
@@ -52,7 +51,7 @@
 
 /* A picture stands on a plate, at the size it has in the product, so that its words can be read. */
 .prose figure { padding: 32px; border-radius: 16px; background: var(--soft); } .shot { width: fit-content; max-width: 100%; margin-inline: auto; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--page); box-shadow: 0 1px 2px rgb(0 0 0 / .04), 0 8px 24px rgb(0 0 0 / .05); cursor: zoom-in; }
-.shot:not(.on-light, .on-dark) { display: block; } .on-light.shot { display: block; } @media (prefers-color-scheme: dark) { :root:not([data-theme]) .on-light.shot { display: none; } } [data-theme="dark"] .on-light.shot { display: none; }
+.shot:not(.on-light, .on-dark) { display: block; } .on-light.shot { display: block; } @media (prefers-color-scheme: dark) { :root:not(.light) .on-light.shot { display: none; } }
 dialog.larger { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 56px 20px 20px; border: 0; background: rgb(10 10 10 / .92); } .larger img { width: 100%; height: 100%; object-fit: contain; } .larger button { position: fixed; top: 10px; right: 16px; }
 
 .docs-page .code, .prose .code { border: 0; border-radius: 12px; } .prose .code pre { padding: 22px 92px 22px 24px; font-size: 14px; line-height: 24px; } .prose .code[data-copy]:not(.sample *) pre { margin-right: 84px; padding-right: 8px; } .prose .code .named { padding: 12px 24px; } .prose .copy { border-color: var(--line); font-weight: 500; }
@@ -107,7 +106,7 @@ dialog.larger { width: 100vw; max-width: none; height: 100dvh; max-height: none;
 dialog.search { width: min(640px, calc(100vw - 32px)); max-height: 78vh; margin: 9vh auto auto; padding: 0; background: var(--page); color: var(--text); border: 1px solid var(--edge); border-radius: 14px; overflow: hidden auto; }
 dialog.search::backdrop { background: rgb(0 0 0 / .6); }
 .search form { display: flex; position: sticky; top: 0; background: var(--page); border-bottom: 1px solid var(--line); }
-.search input { flex: 1; min-width: 0; padding: 18px 20px; font: 18px Figtree; color: var(--ink); background: none; border: 0; outline: none; appearance: none; } .search input::-webkit-search-cancel-button { display: none; } .search input::placeholder { color: var(--quiet); }
+.search input { flex: 1; min-width: 0; padding: 18px 20px; font: 18px Inter; color: var(--ink); background: none; border: 0; outline: none; appearance: none; } .search input::-webkit-search-cancel-button { display: none; } .search input::placeholder { color: var(--quiet); }
 .search form button { background: none; border: 0; padding-inline: 20px; font-size: 15px; font-weight: 600; }
 .search .count:not(:empty) { padding: 18px 20px; color: var(--quiet); }
 .search ul { list-style: none; padding: 0; } .search li a { display: block; padding: 13px 20px; color: inherit; text-decoration: none; border-top: 1px solid var(--line); } .search li:first-child a { border-top: 0; }
@@ -116,7 +115,7 @@ dialog.search::backdrop { background: rgb(0 0 0 / .6); }
 
 @media (max-width: 1199px) { .docs-page { --between: 48px; } }
 @media (max-width: 899px) {
-  .docs-page .bar { position: static; } .docs-page .bar .find { display: none; } .docs-page .bar .theme { margin-left: auto; } html:has(.strip) { scroll-padding-top: 84px; }
+  .docs-page .bar { position: static; } .docs-page .bar .find { display: none; } html:has(.strip) { scroll-padding-top: 84px; }
   .frame { display: block; } .side { display: none; }
   .strip { display: block; position: sticky; top: 0; z-index: 4; background: var(--page); border-bottom: 1px solid var(--line); } .strip .wrap { display: flex; align-items: center; justify-content: space-between; height: 60px; }
   .strip .find { font-size: 15px; }
@@ -145,7 +144,7 @@ dialog.search::backdrop { background: rgb(0 0 0 / .6); }
 }
 
 @media print {
-  :root, :root[data-theme] { color-scheme: light; } @page { margin: 16mm; }
+  :root { color-scheme: light; } @page { margin: 16mm; }
   .bar, .foot, .end, .strip, .side, .toc, .toc-small, .tools, .turn, .copy, .here, .skip, [role="tablist"] { display: none !important; }
   body { font-size: 11pt; line-height: 1.45; } .frame, .page { display: block; padding: 0; } .prose figure { padding: 0; background: none; } .wrap, .prose { max-width: none; padding: 0; }
   .prose h1 { font-size: 24pt; line-height: 1.15; } .prose h2 { font-size: 15pt; line-height: 1.25; margin-top: 22pt; } .prose h3 { font-size: 12pt; }

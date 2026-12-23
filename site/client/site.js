@@ -1,18 +1,5 @@
-// The site works without this file. It adds the theme button, copy buttons, search and where you are on the page.
-const root = document.documentElement, dark = matchMedia("(prefers-color-scheme: dark)");
+// The site works without this file. It adds copy buttons, search and where you are on the page.
 const make = (tag, props = {}, ...inside) => { const el = Object.assign(document.createElement(tag), props); el.append(...inside); return el; };
-
-const button = document.querySelector(".theme");
-const isDark = () => (root.dataset.theme ? root.dataset.theme === "dark" : dark.matches);
-const say = () => (button.textContent = isDark() ? "Light" : "Dark");
-button.hidden = false;
-say();
-dark.addEventListener("change", say);
-button.addEventListener("click", () => {
-  root.dataset.theme = isDark() ? "light" : "dark";
-  try { localStorage.setItem("theme", root.dataset.theme); } catch { /* storage can be off */ }
-  say();
-});
 
 for (const box of document.querySelectorAll("[data-copy]")) {
   const copy = make("button", { type: "button", className: "copy", textContent: "Copy" });
@@ -64,7 +51,7 @@ try { const kept = localStorage.getItem("tab"); if (kept) choose(kept); } catch 
 // A picture opens larger. Without this script it is a link to the picture.
 const shots = document.querySelectorAll("a.shot");
 if (shots.length) {
-  const large = make("img", {}), larger = make("dialog", { className: "larger" }, make("button", { type: "button", className: "pill", textContent: "Close" }), large);
+  const large = make("img", {}), larger = make("dialog", { className: "larger" }, make("button", { type: "button", className: "button", textContent: "Close" }), large);
   larger.setAttribute("aria-label", "Picture");
   larger.addEventListener("click", () => larger.close());
   document.body.append(larger);

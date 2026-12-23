@@ -22,9 +22,9 @@ export function build(dist = join(HERE, "dist")) {
 
   const files = store(dist), { picture } = files, names = {};
   const asset = (name) => names[name];
-  names["figtree.woff2"] = files.keep("figtree.woff2", readFileSync(join(HERE, "node_modules/@fontsource-variable/figtree/files/figtree-latin-wght-normal.woff2")));
-  names["site.css"] = files.keep("site.css", ["base", "home", "docs"].map((f) => read(`styles/${f}.css`)).concat(rules()).join("\n").replace("FIGTREE", asset("figtree.woff2")));
-  names["theme.js"] = files.keep("theme.js", read("client/theme.js"));
+  // fonts/README.md says where the typefaces come from and under which license.
+  for (const f of ["inter.woff2", "jetbrains-mono.woff2"]) names[f] = files.keep(f, readFileSync(join(HERE, "fonts", f)));
+  names["site.css"] = files.keep("site.css", ["base", "home", "docs"].map((f) => read(`styles/${f}.css`)).concat(rules()).join("\n").replace("INTER", asset("inter.woff2")).replace("MONO", asset("jetbrains-mono.woff2")));
   /** A photograph across the page. photos/README.md says where each comes from. */
   const photo = (name, alt, { first = false, half = false } = {}) => {
     const [small, large] = half ? [files.file(join(HERE, `photos/${name}-960.webp`))] : [1100, 2200].map((w) => files.file(join(HERE, `photos/${name}-${w}.webp`)));
@@ -70,7 +70,7 @@ export function build(dist = join(HERE, "dist")) {
   }
   const privacy = render(read("pages/privacy.md"), "site/pages/privacy.md", { picture });
   add("/privacy/", { title: "Privacy", about: "This site has no tracking, no cookies and nothing from any other site.", kind: "plain-page", body: `<div class="wrap"><article class="prose">${privacy.html}</article></div>` });
-  add("/404.html", { title: "Page not found", about: "There is no page at this address.", kind: "plain-page lost", robots: "noindex", body: `<div class="wrap"><article class="prose"><h1>Page not found</h1><p>There is no page at this address. It may have moved.</p><p class="go"><a class="pill black" href="/docs/">Go to the docs</a><a class="pill" href="/">Go to the front page</a></p></article></div>` });
+  add("/404.html", { title: "Page not found", about: "There is no page at this address.", kind: "plain-page lost", robots: "noindex", body: `<div class="wrap"><article class="prose"><h1>Page not found</h1><p>There is no page at this address. It may have moved.</p><p class="go"><a class="button main" href="/docs/">Go to the docs</a><a class="button" href="/">Go to the front page</a></p></article></div>` });
 
   names["search.json"] = files.keep("search.json", JSON.stringify({ same: SAME, pages: index }));
   names["site.js"] = files.keep("site.js", read("client/site.js").replace("__SEARCH__", names["search.json"]));
