@@ -10,7 +10,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cargo=${CARGO:-cargo}
 story=${1:-}
-parts=${PROOF_PARTS:-functions stories readers months companies waiting worlds beside companies_beside people links letting_go left_out one_bill steps}
+parts=${PROOF_PARTS:-functions stories readers months companies waiting worlds beside companies_beside people links letting_go left_out one_bill steps teams}
 target=${PROOF_TARGET:-$root/target}
 mkdir -p "$target"
 work=$(mktemp -d "$target/proof.XXXXXX")
@@ -70,7 +70,7 @@ prove() {
   shift
   case " $parts " in *" $part "*) ;; *) return 0 ;; esac
   echo "== $part"
-  if ${PROOF_LIMIT:+timeout -k 30 "$PROOF_LIMIT"} "$cargo" test --locked -p harbor-proof --features stories,beside,people,links --test "$part" -- "$story" "$@"; then
+  if ${PROOF_LIMIT:+timeout -k 30 "$PROOF_LIMIT"} "$cargo" test --locked -p harbor-proof --features stories,beside,people,links,teams --test "$part" -- "$story" "$@"; then
     said="$said $part: passed."
   else
     said="$said $part: FAILED."
@@ -79,11 +79,13 @@ prove() {
 if [ "${PROOF_PATH:-}" = aws ]; then
   # The power goes at a statement by way of the relay, and the functions are not behind it. A run
   # does not wait there between two payers, so a card cannot be changed in the middle of it.
-  # tally.py knows the same names.
+  # A server of several teams has another way in there, for which there is no stand-in. tally.py knows
+  # the same names.
   set -- --skip power_was_cut --skip the_preview_did_not_show
   prove functions
 else
   set --
+  prove teams
 fi
 prove stories "$@"
 prove readers "$@"

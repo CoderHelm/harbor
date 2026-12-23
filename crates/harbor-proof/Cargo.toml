@@ -37,6 +37,8 @@ beside = []
 people = []
 # A page on which a payer pays by themselves.
 links = []
+# Several clubs that do not know each other on one server.
+teams = []
 
 [[test]]
 name = "stories"
@@ -97,3 +99,7 @@ required-features = ["people"]
 [[test]]
 name = "links"
 required-features = ["links"]
+
+[[test]]
+name = "teams"
+required-features = ["teams"]

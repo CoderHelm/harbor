@@ -92,7 +92,7 @@ function Providers({ all }: Shown) {
         </Section>
       ))}
       {!all.providers.length && <p className="quiet">None. Members can pay with cash, checks and wires.</p>}
-      {sets && <p className="part"><Button onClick={() => setEditing("new")}>Add a provider</Button></p>}
+      {sets && all.provider_kinds.length > 0 && <p className="part"><Button onClick={() => setEditing("new")}>Add a provider</Button></p>}
       {editing && <EditProvider all={all} now={editing === "new" ? undefined : editing} onClose={() => setEditing(undefined)} />}
     </>
   );

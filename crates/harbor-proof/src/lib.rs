@@ -18,6 +18,7 @@ pub mod reader;
 pub mod relay;
 pub mod steps;
 pub mod stopped;
+pub mod teams;
 pub mod world;
 
 use serde::{Deserialize, Serialize};

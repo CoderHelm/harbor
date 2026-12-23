@@ -204,7 +204,7 @@ async fn a_new_primary_takes_over_and_events_go_out_once(pool: PgPool) {
     let primary: String = sqlx::query_scalar("SELECT value FROM people.person_contact WHERE is_primary").fetch_one(&pool).await.unwrap();
     assert_eq!(primary, "b@example.com");
     assert_eq!(number(&pool, "SELECT count(*) FROM platform.outbox_event WHERE type = 'import.finished' AND published_at IS NOT NULL").await, 2);
-    assert_eq!(harbor::events::publish(&pool, &app.files).await.unwrap(), 0);
+    assert_eq!(harbor::events::publish(&pool, &app.files, None).await.unwrap(), 0);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

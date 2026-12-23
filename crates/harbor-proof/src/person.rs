@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::world::{FINANCE, Reply, World, list, number, string};
 
-const AT_THE_DESK: [(&str, &str); 2] = [("Finance", "finance@example.com"), ("Manager", "manager@example.com")];
+pub(crate) const AT_THE_DESK: [(&str, &str); 2] = [("Finance", "finance@example.com"), ("Manager", "manager@example.com")];
 
 pub struct Person {
     cookie: String,
@@ -80,7 +80,7 @@ impl World {
         let (name, email) = AT_THE_DESK[n];
         let said = self.command(&["sign-in-link", email, "--name", name]).await?;
         let token = said.lines().find_map(|l| l.split_once("/sign-in#")).context("there was no link")?.1.trim().to_string();
-        let at = self.http.post(format!("{}/v1/session", self.doors[0])).header("x-harbor-request", "1").json(&json!({ "token": token }));
+        let at = self.ask(0, "POST", "/v1/session")?.header("x-harbor-request", "1").json(&json!({ "token": token }));
         let said = at.send().await?;
         ensure!(said.status().is_success(), "signing in was answered {}", said.status());
         let cookie = said.headers().get("set-cookie").context("there was no session")?.to_str()?;
@@ -109,7 +109,7 @@ impl World {
 
     /// Sends it from Harbor's own page, or as another site would make a browser send it.
     async fn send_press(&self, who: &Person, press: &Press, own_page: bool) -> Result<Reply> {
-        let mut r = self.http.request(press.method.parse()?, format!("{}{}", self.doors[0], press.path));
+        let mut r = self.ask(0, press.method, &press.path)?;
         r = r.header("cookie", &who.cookie).header("idempotency-key", &press.key).json(&press.body);
         if own_page {
             r = r.header("x-harbor-request", "1");
@@ -155,7 +155,7 @@ impl World {
 
     /// The same press by a program with a key.
     pub async fn press_with_key(&self, key: &str, press: &Press) -> Result<Reply> {
-        let mut r = self.http.request(press.method.parse()?, format!("{}{}", self.doors[0], press.path));
+        let mut r = self.ask(0, press.method, &press.path)?;
         r = r.header("x-api-key", key).header("idempotency-key", &press.key).json(&press.body);
         if let Some(version) = press.version {
             r = r.header("if-match", format!("\"{version}\""));

@@ -1,14 +1,17 @@
 /** The names of one install. Everything it owns starts with `harbor-<stage>-`. */
 // The first part of the stack's own id, different for every install.
 const INSTALL = { "Fn::Select": [0, { "Fn::Split": ["-", { "Fn::Select": [2, { "Fn::Split": ["/", { Ref: "AWS::StackId" }] }] }] }] };
-export const sub = (text) => ({ "Fn::Sub": text.includes("${Install}") ? [text, { Install: INSTALL }] : text });
+// Installs made before there was a choice have the account's number in these names, and keep it.
+const OWN = { "Fn::If": ["AccountInNames", { "Fn::Join": ["-", [{ Ref: "AWS::AccountId" }, INSTALL]] }, INSTALL] };
+export const signInName = { "Fn::If": ["AccountInNames", { "Fn::Sub": "harbor-${Stage}-${AWS::AccountId}" }, { "Fn::Sub": ["harbor-${Stage}-${Install}", { Install: INSTALL }] }] };
+export const sub = (text) => ({ "Fn::Sub": text.includes("${Own}") ? [text, { Own: OWN }] : text });
 export const ref = (name) => ({ Ref: name });
 export const att = (name, attribute = "Arn") => ({ "Fn::GetAtt": [name, attribute] });
 export const when = (condition, yes, no = { Ref: "AWS::NoValue" }) => ({ "Fn::If": [condition, yes, no] });
 
 export const NAME = "harbor-${Stage}";
 // A bucket can outlive its stack, so its name is never used twice.
-export const bucketName = (kind) => `${NAME}-${kind}-\${AWS::AccountId}-\${Install}`;
+export const bucketName = (kind) => `${NAME}-${kind}-\${Own}`;
 export const arn = (service, rest) => `arn:\${AWS::Partition}:${service}:\${AWS::Region}:\${AWS::AccountId}:${rest}`;
 export const s3 = (kind, rest = "") => `arn:\${AWS::Partition}:s3:::${bucketName(kind)}${rest}`;
 export const iam = (rest) => `arn:\${AWS::Partition}:iam::\${AWS::AccountId}:${rest}`;

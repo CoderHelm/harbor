@@ -19,6 +19,7 @@ use crate::directory::{self, Directory, Question};
 use crate::error::Result;
 use crate::files::Files;
 use crate::hosted::Place;
+use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
 use crate::{
@@ -42,6 +43,8 @@ pub struct App {
     pub address: Option<Arc<str>>,
     /// Set when this is one visitor's copy of the demo. Nothing leaves it.
     pub place: Option<Arc<Place>>,
+    /// Set when this is one team of many. Its database, its files and its secrets are its own.
+    pub team: Option<Arc<Team>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -80,6 +83,10 @@ pub enum Job {
 }
 
 impl App {
+    pub(crate) fn team_id(&self) -> Option<Uuid> {
+        self.team.as_ref().map(|t| t.id)
+    }
+
     /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
     pub async fn publish(&self) {
         if let Err(e) = content::arrive(self).await {
@@ -88,7 +95,7 @@ impl App {
         if self.place.is_some() {
             return;
         }
-        if let Err(e) = events::publish(&self.pool, &self.files).await {
+        if let Err(e) = events::publish(&self.pool, &self.files, self.team_id()).await {
             tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet");
         }
     }
@@ -146,19 +153,7 @@ impl App {
             }
             Job::Export(id) => Box::pin(export::run(self, id)).await?,
             Job::Turn(id) => Box::pin(turn::run(self, id)).await?,
-            Job::Follow => {
-                if let Err(e) = Box::pin(billing::runs::carry_on(self)).await {
-                    tracing::error!(error = %e, "billing runs could not be carried on");
-                }
-                if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
-                    tracing::error!(error = %e, "could not follow the pages payers have open");
-                }
-                let fed = Box::pin(feeds::look(self)).await;
-                if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
-                    tracing::error!(error = %e, "could not ask the card readers");
-                }
-                fed?
-            }
+            Job::Follow => self.follow().await?,
             Job::Memberships => {
                 if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
                     self.queue(job).await?;
@@ -171,6 +166,10 @@ impl App {
             }
             Job::Tidy => {
                 Box::pin(tidy(self)).await?;
+                if self.team.is_some() {
+                    // A server with many teams has no shorter clock for this.
+                    self.follow().await?;
+                }
                 if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
                     self.queue(Job::Memberships).await?;
                 }
@@ -194,6 +193,21 @@ impl App {
         }
         self.publish().await;
         Ok(())
+    }
+
+    /// Billing runs nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, and card readers.
+    async fn follow(&self) -> Result<()> {
+        if let Err(e) = Box::pin(billing::runs::carry_on(self)).await {
+            tracing::error!(error = %e, "billing runs could not be carried on");
+        }
+        if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
+            tracing::error!(error = %e, "could not follow the pages payers have open");
+        }
+        let fed = Box::pin(feeds::look(self)).await;
+        if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
+            tracing::error!(error = %e, "could not ask the card readers");
+        }
+        fed
     }
 
     async fn keep_schedule(&self, deadline: Option<Instant>) -> Result<()> {
@@ -273,7 +287,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(keys::list, keys::make))
         .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
-        .routes(routes!(plans::clubs))
+        .routes(routes!(plans::clubs, plans::add_club))
+        .routes(routes!(help::read, help::let_in, help::end))
         .routes(routes!(plans::plans))
         .routes(routes!(people::find, people::create))
         .routes(routes!(people::read, people::update))

@@ -131,6 +131,11 @@ impl World {
         if self.cloud().is_some() {
             return self.pages_are_asked_about().await;
         }
+        if let Some(house) = &self.house {
+            // It comes once an hour to all the teams, and at once when the server starts.
+            house.shut().await?;
+            return house.open().await;
+        }
         tokio::time::sleep(Duration::from_secs(65)).await;
         Ok(())
     }

@@ -25,6 +25,7 @@ use crate::history::{self, Whose};
 use crate::page::PAGE;
 use crate::reader::AtReader;
 use crate::relay::{Cut, Relay};
+use crate::teams::House;
 use crate::{Deliver, Delivered, plain};
 
 pub(crate) const MERCHANT: &str = "TidewaterCards";
@@ -52,7 +53,7 @@ const DATABASE_USERS: &str = "
 const COMMAND_LIMIT: Duration = Duration::from_secs(300);
 
 /// The clock belongs to the database server, so one story runs at a time.
-static LANE: Mutex<()> = Mutex::const_new(());
+pub(crate) static LANE: Mutex<()> = Mutex::const_new(());
 
 pub(crate) fn setting(name: &str) -> Result<String> {
     std::env::var(name).with_context(|| format!("{name} is not set. Start these tests with crates/harbor-proof/run.sh"))
@@ -77,6 +78,11 @@ impl Clock {
         let mut bytes = [0; 8];
         self.file.read_exact_at(&mut bytes, 0).context("reading the clock file")?;
         Ok(i64::from_le_bytes(bytes))
+    }
+
+    pub(crate) fn story_begins(&self) -> Result<()> {
+        let begins: DateTime<Utc> = BEGINS.parse().context("the day the story begins")?;
+        self.set((begins - Utc::now()).num_seconds()).context("moving the clock")
     }
 
     /// In one write, so that nobody ever reads half of it.
@@ -111,6 +117,11 @@ impl Member {
 
     pub fn with_a_spare_card() -> Self {
         Self { spare: true, ..Self::card() }
+    }
+
+    /// Nobody knows what they pay with.
+    pub fn with_nothing() -> Self {
+        Self { method: String::new(), ..Self::card() }
     }
 
     pub fn with_a_card_elsewhere() -> Self {
@@ -172,6 +183,10 @@ pub struct World {
     pub(crate) doors: Vec<String>,
     /// Harbor's functions, when the stories run on the path it takes on AWS.
     pub(crate) rented: Option<Rented>,
+    /// The server that holds this club as one team of several, when the story has one.
+    pub(crate) house: Option<Arc<House>>,
+    /// The host name this team is asked for by.
+    pub(crate) host: Option<String>,
     pub(crate) turn: AtomicUsize,
     pub(crate) http: reqwest::Client,
     pub(crate) keys: [String; 2],
@@ -195,7 +210,8 @@ pub struct World {
     pub(crate) rested: bool,
     /// Nobody needs to read what every payer paid, because the story ended well or has said it.
     pub(crate) told_all: AtomicBool,
-    _lane: MutexGuard<'static, ()>,
+    /// The server of several teams holds it for all of them.
+    _lane: Option<MutexGuard<'static, ()>>,
 }
 
 #[derive(Debug)]
@@ -260,6 +276,53 @@ pub(crate) fn program(path: &Path, clock: &Path) -> Result<Command> {
     Ok(c)
 }
 
+/// Takes away what earlier stories left, and makes an empty database. Gives its whole address.
+pub(crate) async fn empty_database(name: &str) -> Result<String> {
+    let server = setting("PROOF_DATABASE")?;
+    let admin = PgPool::connect(&format!("{server}/postgres")).await.context("the database cannot be reached")?;
+    // Whatever ended before this has no use for its own any more, and a night makes hundreds.
+    let left: Vec<(String,)> =
+        sqlx::query_as("SELECT datname::text FROM pg_database WHERE datname LIKE 'proof%' OR datname LIKE 'harbor\\_team\\_%' OR datname = 'harbor'")
+            .fetch_all(&admin)
+            .await?;
+    for (gone,) in left {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP DATABASE {gone} WITH (FORCE)"))).execute(&admin).await.context("dropping a database")?;
+    }
+    // Each team had a user of its own.
+    let left: Vec<(String,)> = sqlx::query_as("SELECT rolname::text FROM pg_roles WHERE rolname LIKE 'harbor\\_team\\_%'").fetch_all(&admin).await?;
+    for (gone,) in left {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP ROLE {gone}"))).execute(&admin).await.context("dropping the user of a team")?;
+    }
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}"))).execute(&admin).await.context("making a database")?;
+    if name == "harbor" {
+        sqlx::raw_sql(DATABASE_USERS).execute(&admin).await.context("making the functions' users")?;
+    }
+    admin.close().await;
+    Ok(format!("{server}/{name}"))
+}
+
+/// Starts a Harbor and waits until it says these words. Gives what comes after them in that line.
+pub(crate) async fn begun(harbor: &mut Command, says: &str) -> Result<(Child, String)> {
+    let mut child = harbor.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().context("Harbor did not start")?;
+    let mut said = BufReader::new(child.stderr.take().context("Harbor says nothing")?).lines();
+    let mut before = Vec::new();
+    let after = loop {
+        let line = tokio::time::timeout(Duration::from_secs(180), said.next_line()).await.context("Harbor did not start in time")??;
+        let Some(line) = line else { bail!("Harbor stopped while starting: {}", before.join("\n")) };
+        if let Some((_, after)) = line.split_once(says) {
+            break after.trim().to_string();
+        }
+        before.push(line);
+    };
+    // What it says later is shown when a test fails.
+    tokio::spawn(async move {
+        while let Ok(Some(line)) = said.next_line().await {
+            eprintln!("{line}");
+        }
+    });
+    Ok((child, after))
+}
+
 impl World {
     pub async fn open(members: Vec<Member>) -> Result<Self> {
         Self::begin(members, None).await
@@ -268,33 +331,28 @@ impl World {
     pub(crate) async fn begin(members: Vec<Member>, old: Option<Before>) -> Result<Self> {
         let lane = LANE.lock().await;
         let clock = Clock::open()?;
-        let begins: DateTime<Utc> = BEGINS.parse().context("the day the story begins")?;
-        clock.set((begins - Utc::now()).num_seconds()).context("moving the clock")?;
-
-        let server = setting("PROOF_DATABASE")?;
+        clock.story_begins()?;
         // On AWS the name of the database is part of the program.
         let on_aws = std::env::var("PROOF_PATH").is_ok_and(|p| p == "aws");
         let name = if on_aws { "harbor".to_string() } else { format!("proof_{}", uuid::Uuid::new_v4().simple()) };
-        let admin = PgPool::connect(&format!("{server}/postgres")).await.context("the database cannot be reached")?;
-        // Whatever ended before this has no use for its own any more, and a night makes hundreds.
-        let left: Vec<(String,)> =
-            sqlx::query_as("SELECT datname::text FROM pg_database WHERE datname LIKE 'proof%' OR datname = 'harbor'").fetch_all(&admin).await?;
-        for (gone,) in left {
-            sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP DATABASE {gone} WITH (FORCE)"))).execute(&admin).await.context("dropping a database")?;
-        }
-        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}"))).execute(&admin).await.context("making a database")?;
-        if on_aws {
-            sqlx::raw_sql(DATABASE_USERS).execute(&admin).await.context("making the functions' users")?;
-        }
-        admin.close().await;
-        let database = format!("{server}/{name}");
+        let database = empty_database(&name).await?;
         let rented = if on_aws {
+            let server = setting("PROOF_DATABASE")?;
             let port = server.rsplit(':').next().context("PROOF_DATABASE has no port")?;
             sqlx::raw_sql("GRANT CREATE ON SCHEMA public TO harbor_owner").execute(&PgPool::connect(&database).await?).await?;
             Some(Rented(Cloud::open(port, &json!({ "proof": { "api_key": KEY, "notice_secret": NOTICE_KEY } })).await?))
         } else {
             None
         };
+        let mut w = Self::at(database, clock, members).await?;
+        (w.old, w.rented, w._lane) = (old, rented, Some(lane));
+        w.settle_in().await?;
+        Ok(w)
+    }
+
+    /// A club that is about to be, on a database that is there, with a provider of its own.
+    pub(crate) async fn at(database: String, clock: Clock, members: Vec<Member>) -> Result<Self> {
+        let (server, name) = database.rsplit_once('/').context("the database has no name")?;
         let (who, place) = server.rsplit_once('@').context("PROOF_DATABASE has no user")?;
         let relay = Arc::new(Relay::open(place.to_string()).await?);
         let relayed = format!("{who}@{}/{name}?sslmode=disable", relay.address);
@@ -304,7 +362,7 @@ impl World {
         let out = child.stdout.take().context("the stand-in provider says nothing")?;
         let url = BufReader::new(out).lines().next_line().await?.context("the stand-in provider gave no address")?;
 
-        let mut w = Self {
+        Ok(Self {
             pool: PgPool::connect_lazy(&database)?,
             clock,
             database,
@@ -314,7 +372,9 @@ impl World {
             provider: Program { child, url },
             harbor: Vec::new(),
             doors: Vec::new(),
-            rented,
+            rented: None,
+            house: None,
+            host: None,
             turn: AtomicUsize::new(0),
             http: reqwest::Client::builder().timeout(Duration::from_secs(90)).build()?,
             keys: Default::default(),
@@ -326,19 +386,25 @@ impl World {
             billed: None,
             previews: HashMap::new(),
             bars: Vec::new(),
-            old,
+            old: None,
             notice_times: 1,
             pages: false,
             rested: false,
             told_all: AtomicBool::new(false),
-            _lane: lane,
-        };
-        w.move_in().await.context("bringing the club in")?;
-        w.start().await.context("starting Harbor")?;
-        w.same_time().await.context("comparing the clocks")?;
-        w.invite().await.context("letting the two at the desk in")?;
-        w.connect().await.context("connecting the provider")?;
-        Ok(w)
+            _lane: None,
+        })
+    }
+
+    pub(crate) async fn settle_in(&mut self) -> Result<()> {
+        self.move_in().await.context("bringing the club in")?;
+        self.start().await.context("starting Harbor")?;
+        self.same_time().await.context("comparing the clocks")?;
+        self.invite().await.context("letting the two at the desk in")?;
+        // A server of several teams lets none of them use a provider yet.
+        if self.house.is_none() {
+            self.connect().await.context("connecting the provider")?;
+        }
+        Ok(())
     }
 
     /// The files of a club that Harbor runs from the start.
@@ -481,32 +547,14 @@ impl World {
             self.doors = vec![cloud.door.clone()];
             return Ok(());
         }
+        if let Some(house) = &self.house {
+            house.open().await?;
+            self.doors = vec![house.door()];
+            return Ok(());
+        }
         self.doors.clear();
         for _ in 0..2 {
-            let mut child = self
-                .harbor()?
-                .arg("serve")
-                .env("DATABASE_URL", &self.relayed)
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .spawn()
-                .context("Harbor did not start")?;
-            let mut said = BufReader::new(child.stderr.take().context("Harbor says nothing")?).lines();
-            let mut before = Vec::new();
-            let url = loop {
-                let line = tokio::time::timeout(Duration::from_secs(60), said.next_line()).await.context("Harbor did not start in time")??;
-                let Some(line) = line else { bail!("Harbor stopped while starting: {}", before.join("\n")) };
-                if let Some((_, url)) = line.split_once("running at ") {
-                    break url.trim().to_string();
-                }
-                before.push(line);
-            };
-            // What it says later is shown when a test fails.
-            tokio::spawn(async move {
-                while let Ok(Some(line)) = said.next_line().await {
-                    eprintln!("{line}");
-                }
-            });
+            let (child, url) = begun(self.harbor()?.arg("serve").env("DATABASE_URL", &self.relayed), "running at ").await?;
             self.doors.push(url.clone());
             self.harbor.push(Program { child, url });
         }
@@ -517,6 +565,9 @@ impl World {
     pub async fn power_cut(&mut self) -> Result<()> {
         if let Some(cloud) = self.cloud() {
             cloud.off().await;
+        }
+        if let Some(house) = &self.house {
+            house.shut().await?;
         }
         for mut h in self.harbor.drain(..) {
             h.child.kill().await?;
@@ -660,10 +711,19 @@ impl World {
 
     // ------------------------------------------------------------- the desk
 
+    /// The beginning of a request at one of the doors.
+    pub(crate) fn ask(&self, door: usize, method: &str, path: &str) -> Result<reqwest::RequestBuilder> {
+        let r = self.http.request(method.parse()?, format!("{}{path}", self.doors[door]));
+        Ok(match &self.host {
+            Some(host) => r.header("host", host),
+            None => r,
+        })
+    }
+
     /// Sends a request to one Harbor and then the other. `who` is one of the two keys, `FINANCE` or `MANAGER`.
     pub(crate) async fn send(&self, who: usize, method: &str, path: &str, headers: &[(&str, String)], body: Option<Value>) -> Result<Reply> {
         let at = self.turn.fetch_add(1, Ordering::Relaxed) % self.doors.len();
-        let mut r = self.http.request(method.parse()?, format!("{}{path}", self.doors[at]));
+        let mut r = self.ask(at, method, path)?;
         r = match self.keys.get(who) {
             Some(key) => r.header("x-api-key", key),
             None => r.header("cookie", self.signed_in(who - FINANCE).await?).header("x-harbor-request", "1"),
@@ -928,6 +988,16 @@ impl World {
     /// The bill a payment paid.
     pub async fn bill_of(&self, payment: &str) -> Result<String> {
         Ok(string(&self.get(&format!("/v1/payments/{payment}")).await?, "/paid/0/invoice_id"))
+    }
+
+    /// How many bills each member was ever sent.
+    pub async fn bills_sent(&self) -> Result<Vec<i64>> {
+        let mut sent = Vec::new();
+        for n in 0..self.members.len() {
+            let sql = "SELECT count(*) FROM billing.invoice WHERE account_id = $1::uuid AND kind = 'invoice'";
+            sent.push(sqlx::query_scalar(sql).bind(self.account(n)).fetch_one(&self.pool).await?);
+        }
+        Ok(sent)
     }
 
     /// The oldest bill a member still has to pay.

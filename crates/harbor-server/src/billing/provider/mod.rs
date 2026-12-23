@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::app::App;
 use crate::files::Files;
 
 /// The name of each setting, with the words for it.
@@ -25,7 +26,18 @@ pub type Fields = &'static [(&'static str, &'static str)];
 /// The provider that takes no real money.
 pub const PRETEND: &str = "demo";
 
-pub const ONLY_PRETEND: &str = "The demo takes no real money, so only the pretend provider works in it. Your own Harbor can use the others.";
+const ONLY_PRETEND: &str = "The demo takes no real money, so only the pretend provider works in it. Your own Harbor can use the others.";
+
+const NOT_YET: &str = "Payment providers are not switched on here yet. Cash, checks and wires can be written down.";
+
+/// Why this Harbor may not use a provider, if it may not.
+pub fn refused(app: &App, provider: &str) -> Option<&'static str> {
+    match provider {
+        _ if app.team.is_some() => Some(NOT_YET),
+        PRETEND => None,
+        _ => app.place.is_some().then_some(ONLY_PRETEND),
+    }
+}
 
 /// Where a question that brings a notice of the pretend provider has the key to check it with.
 pub const PRETEND_KEY: &str = "pretend_key";

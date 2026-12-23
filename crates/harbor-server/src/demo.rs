@@ -89,21 +89,37 @@ const NOTES: &[&str] = &[
 
 /// Puts all of Tidewater into this database.
 pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
+    let import = clubs(app, people, mistakes, true).await?;
+    if import.state == "done" {
+        demo_staff::coach(&app.pool).await?;
+    }
+    Ok(import)
+}
+
+/// Whether Tidewater's clubs are in this database.
+pub async fn was_filled(pool: &PgPool) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.import_record WHERE source = $1 AND file = 'clubs')").bind(SOURCE).fetch_one(pool).await?)
+}
+
+/// Its clubs and members, and its staff where they are wanted.
+pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Result<Import> {
     let folder = tidewater_now(people, mistakes);
     // Each step is on the heap, so whoever waits for all of them does not carry the largest on the stack.
     let actor = json!({ "kind": "command", "name": "Command line" });
     let import = Box::pin(imports::run_folder(app, &folder, "Tidewater demo", false, &actor)).await?;
-    if import.state == "done" {
-        demo_staff::load(&app.pool).await?;
-        if !mistakes {
-            Box::pin(demo_memberships::more(app)).await?;
-        }
-        Box::pin(billing::demo::fill(app)).await?;
-        Box::pin(schedule::demo::seed(app)).await?;
-        demo_staff::coach(&app.pool).await?;
-        // The editor and the approver in it are staff that were loaded above.
-        Box::pin(content::demo::tidewater(app)).await?;
+    if import.state != "done" {
+        return Ok(import);
     }
+    if staff {
+        demo_staff::load(&app.pool).await?;
+    }
+    if !mistakes {
+        Box::pin(demo_memberships::more(app, staff)).await?;
+    }
+    Box::pin(billing::demo::fill(app)).await?;
+    Box::pin(schedule::demo::seed(app)).await?;
+    // It adds its editor and its approver where they are not among the staff.
+    Box::pin(content::demo::tidewater(app)).await?;
     Ok(import)
 }
 

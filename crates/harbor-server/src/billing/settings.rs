@@ -13,7 +13,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::provider::{ONLY_PRETEND, PRETEND, PROVIDERS};
+use super::provider::{PROVIDERS, refused};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
@@ -242,7 +242,7 @@ async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettin
     .await?;
     let provider_kinds = PROVIDERS
         .iter()
-        .filter(|p| app.place.is_none() || p.0 == PRETEND)
+        .filter(|p| refused(app, p.0).is_none())
         .map(|(code, name, fields)| ProviderKind {
             code: (*code).into(),
             name: (*name).into(),
@@ -593,8 +593,8 @@ pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         }
         SettingsPart::Provider { id: account, provider, name, kinds, key_name, settings, on } => {
             let Some((_, _, fields)) = PROVIDERS.iter().find(|p| p.0 == provider) else { return Err(Error::invalid("provider", "There is no such provider.")) };
-            if app.place.is_some() && provider != PRETEND {
-                return Err(Error::forbidden(ONLY_PRETEND));
+            if let Some(why) = refused(&app, provider) {
+                return Err(Error::forbidden(why));
             }
             for (code, name) in *fields {
                 if settings.get(code).and_then(Value::as_str).is_none_or(|v| v.trim().is_empty()) {

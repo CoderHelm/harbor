@@ -431,3 +431,13 @@ says = "the days on which the card was charged"
 file = "crates/harbor-server/migrations/0030_steps_once.sql"
 line = "AND (d.created_at >= s.set_at OR"
 instead = "AND (true OR"
+
+[[break]]
+name = "a team's runs are not taken up with its regular work"
+on = "server"
+stories = ["one_team_is_stuck_when_the_server_takes_up_the_runs_of_both"]
+says = "the other team's run is taken up"
+[[break.change]]
+file = "crates/harbor-server/src/app.rs"
+line = "                if self.team.is_some() {"
+instead = "                if self.team.is_some() && false {"
