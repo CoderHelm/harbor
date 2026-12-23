@@ -95,8 +95,8 @@ export function SignIn() {
             <pre tabIndex={0}><code>harbor sign-in-link you@example.com</code></pre>
           </>
         )}
-        {!ways.length && (HOSTED || !options.data.links) && <p>No way to sign in is turned on. Ask whoever {HOSTED ? "looks after your team" : "installed Harbor"}.</p>}
-        {HOSTED && <p><a className="link" href={frontDoor()}>Find another team</a></p>}
+        {!ways.length && (HOSTED || !options.data.links) && <p>No way to sign in is turned on. Ask whoever {HOSTED ? "looks after your organization" : "installed Harbor"}.</p>}
+        {HOSTED && <p><a className="link" href={frontDoor()}>Find another organization</a></p>}
       </>
     );
   };

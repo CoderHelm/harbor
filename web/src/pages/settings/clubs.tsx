@@ -39,8 +39,8 @@ export function NewClub() {
     <Page title="Add a club">
       <form className="narrow" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (!add.isPending) add.mutate(); }}>
         <Field label="Name" autoFocus value={form.name} error={wrong("name")} onChange={(e) => set({ name: e.target.value })} />
-        <Choose label="Country" value={form.country} error={wrong("country")} onChange={(e) => set({ country: e.target.value, currency: currencyOf(e.target.value) || form.currency })}><option value="">Choose a country</option>{lists.countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</Choose>
-        <Choose label="Currency" value={form.currency} error={wrong("currency")} onChange={(e) => set({ currency: e.target.value })}><option value="">Choose a currency</option>{lists.currencies.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</Choose>
+        <Choose label="Country" value={form.country} error={wrong("country")} onChange={(e) => set({ country: e.target.value, currency: currencyOf(e.target.value) || form.currency })}><option value="">Choose</option>{lists.countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</Choose>
+        <Choose label="Currency" value={form.currency} error={wrong("currency")} onChange={(e) => set({ currency: e.target.value })}><option value="">Choose</option>{lists.currencies.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</Choose>
         <Choose label="Time zone" hint="Days begin and end by it." value={form.time_zone} error={wrong("time_zone")} onChange={(e) => set({ time_zone: e.target.value })}>{zones.map((z) => <option key={z} value={z}>{z.replaceAll("_", " ")}</option>)}</Choose>
         {add.error && !["name", "country", "currency", "time_zone"].some(wrong) && <Failed error={add.error} />}
         <div className="actions end"><LinkButton to="/settings/clubs">Cancel</LinkButton><Button type="submit" kind="main" busy={add.isPending}>Add club</Button></div>

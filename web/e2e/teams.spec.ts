@@ -83,10 +83,10 @@ test("somebody goes from the first page to a working Harbor alone", async () => 
   await works("code");
   const code = await codeFor("cleo@example.com");
   await page.getByLabel("Code").fill(code === "000000" ? "000001" : "000000");
-  await page.getByRole("button", { name: "Make team" }).click();
+  await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByLabel("Code")).toHaveAccessibleDescription(/not the code/);
   await page.getByLabel("Code").fill(code);
-  await page.getByRole("button", { name: "Make team" }).click();
+  await page.getByRole("button", { name: "Create organization" }).click();
   await expect(heading("Welcome to Harbor Point")).toBeVisible({ timeout: 60_000 });
   expect(new URL(page.url()).origin).toBe(at("point"));
   await works("first-steps");
@@ -119,16 +119,16 @@ test("invented people come and go", async () => {
 
 test("a team is deleted by its administrator, and opened again", async () => {
   await page.goto(`${at("point")}/settings/team`);
-  await expect(heading("Your team")).toBeVisible();
+  await expect(heading("Your organization")).toBeVisible();
   await works("your-team");
-  await page.getByRole("button", { name: "Delete the team" }).click();
+  await page.getByRole("button", { name: "Delete the organization" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Delete the team" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("Type Harbor Point");
+  await dialog.getByRole("button", { name: "Delete the organization" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("not the name of the organization");
   await dialog.getByLabel("Type Harbor Point to go on").fill("Harbor Point");
   await works("delete");
-  await dialog.getByRole("button", { name: "Delete the team" }).click();
-  await expect(heading("Your teams")).toBeVisible();
+  await dialog.getByRole("button", { name: "Delete the organization" }).click();
+  await expect(heading("Your organizations")).toBeVisible();
   await page.getByRole("button", { name: "Harbor Point" }).click();
   await works("closed-team");
   await page.getByRole("button", { name: "Open it again" }).click();
@@ -152,7 +152,7 @@ test("an email is proven by a link", async () => {
   const link = await linkFor("ada@example.com");
   await page.goto("about:blank");
   await page.goto(link);
-  await expect(heading("No teams yet")).toBeVisible();
+  await expect(heading("No organizations yet")).toBeVisible();
   // Not left in the address, and of no use to anybody else.
   expect(page.url()).toBe(`${base}/`);
   const other = await context.browser()!.newContext();
@@ -164,8 +164,8 @@ test("an email is proven by a link", async () => {
 });
 
 test("a team is made, and whoever made it is in it", async () => {
-  await page.getByRole("button", { name: "New team" }).click();
-  await expect(heading("New team")).toBeVisible();
+  await page.getByRole("button", { name: "New organization" }).click();
+  await expect(heading("New organization")).toBeVisible();
   await page.getByLabel("Name of your organization").fill("Tidewater Clubs");
   await expect(page.getByLabel("Address")).toHaveValue("tidewater-clubs");
   await expect(page.getByText("This address is free.")).toBeVisible();
@@ -173,13 +173,13 @@ test("a team is made, and whoever made it is in it", async () => {
   await page.getByLabel("Address").fill("admin");
   await expect(page.getByLabel("Address")).toHaveAccessibleDescription(/Harbor keeps that one/);
   await page.getByLabel("Address").fill("tidewater");
-  await page.getByRole("button", { name: "Make team" }).click();
+  await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByLabel("Your name")).toHaveAccessibleDescription("Give your name.");
   await page.getByLabel("Your name").fill("Ada Moss");
   await page.getByLabel("Country").selectOption("NL");
   await page.getByRole("checkbox").check();
   await works("new");
-  await page.getByRole("button", { name: "Make team" }).click();
+  await page.getByRole("button", { name: "Create organization" }).click();
   await expect(heading("Welcome to Tidewater Clubs")).toBeVisible({ timeout: 60_000 });
   expect(new URL(page.url()).origin).toBe(at("tidewater"));
   await works("empty");
@@ -195,6 +195,11 @@ test("the first club is added", async () => {
   await page.getByRole("button", { name: "Add club" }).click();
   await expect(page.getByRole("rowheader", { name: "Tidewater North" })).toBeVisible();
   await works("clubs");
+  // What is done is marked, and the rest is still there to do.
+  await page.goto(at("tidewater"));
+  await expect(page.getByRole("row", { name: /^Add a club/ })).toContainText("Done");
+  await expect(page.getByRole("row", { name: /^Bring your files/ })).not.toContainText("Done");
+  await works("one-step-done");
 });
 
 test("support is let in for a time, and out again", async () => {
@@ -212,14 +217,14 @@ test("support is let in for a time, and out again", async () => {
 
 test("a second team is beside the first, and shares nothing with it", async () => {
   await page.getByRole("button", { name: /^Account of/ }).click();
-  await page.getByRole("menuitem", { name: "Your teams" }).click();
-  await expect(heading("Your teams")).toBeVisible();
-  await page.getByRole("button", { name: "New team" }).click();
+  await page.getByRole("menuitem", { name: "Your organizations" }).click();
+  await expect(heading("Your organizations")).toBeVisible();
+  await page.getByRole("button", { name: "New organization" }).click();
   await page.getByLabel("Name of your organization").fill("Saltmarsh");
   await page.getByLabel("Your name").fill("Ada Moss");
   await page.getByLabel("Country").selectOption("NL");
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Make team" }).click();
+  await page.getByRole("button", { name: "Create organization" }).click();
   await expect(heading("Welcome to Saltmarsh")).toBeVisible({ timeout: 60_000 });
   expect(new URL(page.url()).origin).toBe(at("saltmarsh"));
   // Signed in to both, each with its own.
@@ -239,8 +244,8 @@ test("signed out of one team, its page says which team it is", async () => {
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(heading("Sign in to Tidewater Clubs")).toBeVisible();
   await works("sign-in");
-  await page.getByRole("link", { name: "Find another team" }).click();
-  await expect(heading("Your teams")).toBeVisible();
+  await page.getByRole("link", { name: "Find another organization" }).click();
+  await expect(heading("Your organizations")).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(heading("Sign in to Harbor")).toBeVisible();
 });
@@ -248,11 +253,11 @@ test("signed out of one team, its page says which team it is", async () => {
 test("an address without a team says so", async () => {
   const reply = await page.goto(at("nobody"));
   expect(reply!.status()).toBe(404);
-  await expect(heading("There is no team here")).toBeVisible();
+  await expect(heading("There is no organization here")).toBeVisible();
   await works("nobody");
-  await page.getByRole("button", { name: "Find your team" }).click();
+  await page.getByRole("button", { name: "Find your organization" }).click();
   await expect(heading("Sign in to Harbor")).toBeVisible();
-  for (const [mark, words] of [["closed", "This team is closed"], ["updating", "Harbor is updating"], ["making", "This team is being made"]] as const) {
+  for (const [mark, words] of [["closed", "This organization is closed"], ["updating", "Harbor is updating"], ["making", "This organization is being made"]] as const) {
     await page.route("**/*", async (route) => {
       if (route.request().resourceType() !== "document") return route.continue();
       const answer = await route.fetch();

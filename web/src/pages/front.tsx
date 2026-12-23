@@ -31,7 +31,7 @@ function Frame({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="front">
       <header className="bar"><div className="wide"><Logo /></div></header>
-      <main className="wide"><h1 ref={heading} tabIndex={-1}>{title}</h1>{children}</main>
+      <main><h1 ref={heading} tabIndex={-1}>{title}</h1>{children}</main>
     </div>
   );
 }
@@ -93,8 +93,8 @@ function Start() {
   if (made) return <Waiting team={made} foot={foot} />;
   if (!(me.data ? me.data.may_make : start.data.open)) return (
     <Frame title="Not open yet">
-      <p>Harbor takes no new teams here yet. You can install Harbor in your own AWS account today.</p>
-      <p>Were you invited, or is your team here already? <a className="link" href="/">Sign in</a></p>
+      <p>Harbor takes no new organizations here yet. You can install Harbor in your own AWS account today.</p>
+      <p>Were you invited, or is your organization here already? <a className="link" href="/">Sign in</a></p>
       {foot}
     </Frame>
   );
@@ -143,9 +143,10 @@ function Code({ asked, onAgain, onBack, onProven }: { asked: { email: string; id
       <form noValidate onSubmit={send}>
         <Field label="Code" inputMode="numeric" autoComplete="one-time-code" autoFocus maxLength={6} value={code} error={wrong} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
         {error !== undefined && !wrong && <Failed error={error} />}
-        <div className="actions"><Button onClick={onBack}>Back</Button><Button type="submit" kind="main" busy={busy}>Make team</Button></div>
+        <div className="actions"><Button type="submit" kind="main" busy={busy}>Create organization</Button></div>
       </form>
       <p className="foot quiet">Nothing there? Look in the spam folder, or <TextButton onClick={another}>send another code</TextButton>.</p>
+      <p className="quiet"><TextButton onClick={onBack}>Back</TextButton></p>
     </Frame>
   );
 }
@@ -175,7 +176,7 @@ function AskLink({ problem }: { problem?: unknown }) {
   );
   return (
     <Frame title="Sign in to Harbor">
-      <p>We email you a link. It opens your teams, so you need not remember their addresses.</p>
+      <p>We email you a link. It opens your organization, so you need not remember its address.</p>
       <form noValidate onSubmit={send}>
         <Field label="Email" type="email" autoComplete="email" autoFocus value={email} error={field} onChange={(e) => setEmail(e.target.value)} />
         {error !== undefined && !field && <Failed error={error} />}
@@ -202,26 +203,26 @@ function Teams({ teams, mayMake, foot, onWait }: { teams: Team[]; mayMake: boole
   };
   const words = { open: "Open", making: "Being made", closed: "Closed" };
   if (!teams.length) return (
-    <Frame title="No teams yet">
-      <p>{mayMake ? "There is no team with your email." : "There is no team with your email. Ask whoever looks after yours to invite you."}</p>
-      {mayMake && <div className="actions"><Button kind="main" onClick={newTeam}>New team</Button></div>}
+    <Frame title="No organizations yet">
+      <p>{mayMake ? "There is no organization with your email." : "There is no organization with your email. Ask whoever looks after yours to invite you."}</p>
+      {mayMake && <div className="actions"><Button kind="main" onClick={newTeam}>New organization</Button></div>}
       {foot}
     </Frame>
   );
   return (
-    <Frame title="Your teams">
+    <Frame title="Your organizations">
       {error !== undefined && <Failed error={error} />}
       <div className="tidy">
         <List
-          label="Your teams" rows={teams} id={(t) => t.id} first="Team" name={(t) => t.name} sub={(t) => t.host} open={open}
+          label="Your organizations" rows={teams} id={(t) => t.id} first="Organization" name={(t) => t.name} sub={(t) => t.host} open={open}
           columns={[{ name: "State", quiet: true, right: true, phone: true, cell: (t) => (t.state === "open" ? <span className="link" aria-hidden="true">Open</span> : words[t.state]) }]}
         />
       </div>
-      {mayMake && <div className="actions"><Button onClick={newTeam}>New team</Button></div>}
+      {mayMake && <div className="actions"><Button onClick={newTeam}>New organization</Button></div>}
       {foot}
       {closed && (
         <Dialog title={`${closed.name} is closed`} onClose={() => setClosed(undefined)}>
-          <p>Everything in it is deleted on {moment(closed.ends_at!)}. Until then an administrator of the team can open it again.</p>
+          <p>Everything in it is deleted on {moment(closed.ends_at!)}. Until then an administrator can open it again.</p>
           <div className="actions end"><Button onClick={() => setClosed(undefined)}>Leave it closed</Button><Button kind="main" busy={busy} onClick={() => back(closed)}>Open it again</Button></div>
         </Dialog>
       )}
@@ -252,7 +253,7 @@ function NewTeam({ form, setForm, base, terms, proven, foot, refused, onDone }: 
   const go = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    const empty = !form.name.trim() ? new Failure("Give a name.", 0, "name") : !form.your_name.trim() ? new Failure("Give your name.", 0, "your_name") : terms && !form.agreed ? new Failure("Read the terms and agree to them first.", 0, "agreed") : undefined;
+    const empty = !form.name.trim() ? new Failure("Give a name.", 0, "name") : !form.your_name.trim() ? new Failure("Give your name.", 0, "your_name") : !form.country ? new Failure("Choose a country.", 0, "country") : terms && !form.agreed ? new Failure("Read the terms and agree to them first.", 0, "agreed") : undefined;
     setError(empty);
     if (empty || taken) return;
     setBusy(true);
@@ -260,14 +261,14 @@ function NewTeam({ form, setForm, base, terms, proven, foot, refused, onDone }: 
   };
   const fields = ["name", "address", "country", "your_name", "email", "agreed"];
   return (
-    <Frame title={proven ? "New team" : "Start with Harbor"}>
+    <Frame title={proven ? "New organization" : "Start with Harbor"}>
       <p>Your organization gets a Harbor of its own, with one club or many, its own staff and its own members.</p>
       <form noValidate onSubmit={go}>
         <Field label="Name of your organization" autoComplete="organization" autoFocus value={form.name} error={wrong("name")} onChange={(e) => set({ name: e.target.value, ...(!chosen && { address: addressOf(e.target.value) }) })} />
         <Labelled label="Address" error={wrong("address") ?? taken} hint={settled && free.data ? "This address is free." : "Your staff sign in here. It cannot be changed later."}>
           {(its) => <div className="at"><input {...its} value={form.address} autoCapitalize="none" autoComplete="off" spellCheck={false} onChange={(e) => { setChosen(e.target.value !== ""); set({ address: e.target.value.trim().toLowerCase() }); }} /><span>.{base}</span></div>}
         </Labelled>
-        <Choose label="Country" value={form.country} error={wrong("country")} onChange={(e) => set({ country: e.target.value })}><option value="">Choose a country</option>{all.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</Choose>
+        <Choose label="Country" value={form.country} error={wrong("country")} onChange={(e) => set({ country: e.target.value })}><option value="">Choose</option>{all.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</Choose>
         <Field label="Your name" autoComplete="name" value={form.your_name} error={wrong("your_name")} onChange={(e) => set({ your_name: e.target.value })} />
         {!proven && <Field label="Your email" type="email" autoComplete="email" hint="We send a code to it." value={email} error={wrong("email")} onChange={(e) => { setError(undefined); setEmail(e.target.value); }} />}
         {terms && (
@@ -277,9 +278,9 @@ function NewTeam({ form, setForm, base, terms, proven, foot, refused, onDone }: 
           </div>
         )}
         {error !== undefined && !fields.some(wrong) && <Failed error={error} />}
-        <div className="actions"><Button type="submit" kind="main" busy={busy}>{proven ? "Make team" : "Continue"}</Button></div>
+        <div className="actions"><Button type="submit" kind="main" busy={busy}>{proven ? "Create organization" : "Continue"}</Button></div>
       </form>
-      {foot ?? <p className="foot quiet">Is your team here already? <a className="link" href="/">Sign in</a></p>}
+      {foot ?? <p className="foot quiet">Is your organization here already? <a className="link" href="/">Sign in</a></p>}
     </Frame>
   );
 }
@@ -303,7 +304,7 @@ function Waiting({ team, foot }: { team: Team; foot: ReactNode }) {
     <Frame title={`Making ${team.name}`}>
       {error !== undefined ? <Failed error={error} again={() => { setError(undefined); enter(team.id).catch(setError); }} /> : (
         <>
-          <p role="status">{now.error ? "Harbor cannot be reached right now. It goes on by itself." : long || now.data.slow ? "This takes longer than usual. Harbor goes on by itself." : "This takes a minute or two."} You can close this page. We email you when your team is ready.</p>
+          <p role="status">{now.error ? "Harbor cannot be reached right now. It goes on by itself." : long || now.data.slow ? "This takes longer than usual. Harbor goes on by itself." : "This takes a minute or two."} You can close this page. We email you when it is ready.</p>
           <ol className="making">
             {steps.map(([step, words], n) => <li key={step} aria-current={n === at ? "step" : undefined}><span>{words}</span>{n < at ? "Done" : n === at ? <span className="spinner" role="img" aria-label="Now" /> : <span className="quiet">Next</span>}</li>)}
           </ol>
@@ -319,14 +320,14 @@ export function NoTeam() {
   const again = HOSTING === "updating" || HOSTING === "making";
   useEffect(() => { if (!again) return; const t = setTimeout(() => window.location.reload(), 10_000); return () => clearTimeout(t); }, [again]);
   const [title, words] = {
-    closed: ["This team is closed", "Nobody can sign in here now. Ask whoever looks after your team."],
+    closed: ["This organization is closed", "Nobody can sign in here now. Ask whoever looks after yours."],
     updating: ["Harbor is updating", "This takes a few minutes. The page opens by itself when it is done."],
-    making: ["This team is being made", "This takes a minute. The page opens by itself when it is done."],
-  }[HOSTING as string] ?? ["There is no team here", "Check the address, or find your team by your email."];
+    making: ["This organization is being made", "This takes a minute. The page opens by itself when it is done."],
+  }[HOSTING as string] ?? ["There is no organization here", "Check the address, or find yours by your email."];
   return (
     <Frame title={title!}>
       <p role={again ? "status" : undefined}>{words}</p>
-      {!again && <div className="ask"><div className="actions"><Button kind="main" onClick={() => window.location.assign(frontDoor())}>Find your team</Button></div></div>}
+      {!again && <div className="ask"><div className="actions"><Button kind="main" onClick={() => window.location.assign(frontDoor())}>Find your organization</Button></div></div>}
     </Frame>
   );
 }

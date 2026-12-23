@@ -37,10 +37,10 @@ pub fn one_more(made: i64) -> Result<()> {
     if made < TEAMS_EACH {
         return Ok(());
     }
-    Err(Error::conflict(format!("You have made {TEAMS_EACH} teams, and that is the most one person can make.")))
+    Err(Error::conflict(format!("You have made {TEAMS_EACH} organizations, and that is the most one person can make.")))
 }
 
 /// Whether one more can be made from where this many were made today.
 pub fn one_more_from(made: i64) -> Result<()> {
-    if made < TEAMS_FROM_ONE { Ok(()) } else { Err(Error::because(429, "enough", "Many teams were made from your network today. Try again tomorrow.")) }
+    if made < TEAMS_FROM_ONE { Ok(()) } else { Err(Error::because(429, "enough", "Many organizations were made from your network today. Try again tomorrow.")) }
 }

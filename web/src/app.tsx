@@ -114,7 +114,7 @@ function Bars({ session, onFind }: { session: Session; onFind: () => void }) {
   const area = areas.find((a) => a.name === here?.area);
   const link = (a: (typeof areas)[number]) => <Link key={a.name} to={a.pages[0]!.to} aria-current={a === area ? "page" : undefined}>{a.name}</Link>;
   const colors: [Theme, string][] = [["system", "Colors of this device"], ["light", "Light"], ["dark", "Dark"]];
-  const account: Action[] = [{ name: "Your account", to: "/account" }, ...colors.map(([t, word], n) => ({ name: word, line: n === 0, on: t === now, do: () => { applyTheme(t); setNow(t); } })), ...(HOSTED ? [{ name: "Your teams", line: true, do: () => window.location.assign(frontDoor()) }] : []), { name: "Sign out", line: true, do: () => signOut(client) }];
+  const account: Action[] = [{ name: "Your account", to: "/account" }, ...colors.map(([t, word], n) => ({ name: word, line: n === 0, on: t === now, do: () => { applyTheme(t); setNow(t); } })), ...(HOSTED ? [{ name: "Your organizations", line: true, do: () => window.location.assign(frontDoor()) }] : []), { name: "Sign out", line: true, do: () => signOut(client) }];
   return (
     <header>
       <div className="bar">

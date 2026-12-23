@@ -56,7 +56,7 @@ struct Making {
 }
 
 fn taken() -> Error {
-    Error::invalid("address", "Another team has that address, or one that looks like it. Choose another.")
+    Error::invalid("address", "Another organization has that address, or one that looks like it. Choose another.")
 }
 
 impl Teams {

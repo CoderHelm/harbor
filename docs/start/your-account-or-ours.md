@@ -23,7 +23,7 @@ It is the same program both ways, with the same screens and the same API. You ca
 
 ## Let us host it
 
-Each club company will get a database, a sign-in and folders for its files that no other company's requests can reach. [Many teams on one server](../spec/09-hosted-clubs.md) says how that is built.
+Each club company will get a database, a sign-in and folders for its files that no other company's requests can reach. [Hosted Harbor](../spec/09-hosted-clubs.md) says how that is built.
 
 ## Host it yourself
 

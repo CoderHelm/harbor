@@ -20,7 +20,7 @@ export function Today() {
   if (q.error) return <Page title={title()}><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title={title()}><Loading rows={8} /></Page>;
   const { totals, clubs, months } = q.data;
-  if (!clubs.length && HOSTED) return <FirstSteps />;
+  if (HOSTED && (!clubs.length || (!totals.people && may(session, ["settings.manage"])))) return <FirstSteps clubs={clubs.length} />;
   if (!clubs.length) {
     return (
       <Page title={title()}>

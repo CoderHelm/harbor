@@ -68,9 +68,9 @@ impl Teams {
         .bind(KEPT_DAYS)
         .fetch_optional(self.main())
         .await?;
-        let (name, ends_at, owner) = closed.ok_or_else(|| Error::conflict("This team is closed already."))?;
+        let (name, ends_at, owner) = closed.ok_or_else(|| Error::conflict("This organization is closed already."))?;
         let text = format!(
-            "{name} is closed. Nobody can sign in any more.\n\nOn {} everything in it is deleted. Until then an administrator of the team can open it again, here:\n{}\n",
+            "{name} is closed. Nobody can sign in any more.\n\nOn {} everything in it is deleted. Until then an administrator can open it again, here:\n{}\n",
             day(ends_at),
             self.base().front()
         );
@@ -86,7 +86,7 @@ impl Teams {
             .bind(id)
             .fetch_optional(self.main())
             .await?;
-        let team = row.map(|r| self.team(r)).transpose()?.flatten().ok_or_else(|| Error::conflict("This team cannot be opened again."))?;
+        let team = row.map(|r| self.team(r)).transpose()?.flatten().ok_or_else(|| Error::conflict("This organization cannot be opened again."))?;
         let app = self.app(team).await?;
         let staff: Option<(Uuid, String)> = sqlx::query_as(
             "SELECT u.id, u.name FROM platform.staff_user u JOIN platform.administrator a ON a.id = u.id WHERE lower(u.email) = $1 AND u.disabled_at IS NULL",
@@ -94,7 +94,7 @@ impl Teams {
         .bind(email)
         .fetch_optional(&app.pool)
         .await?;
-        let (staff, name) = staff.ok_or_else(|| Error::forbidden("Only an administrator of the team can open it again."))?;
+        let (staff, name) = staff.ok_or_else(|| Error::forbidden("Only an administrator of the organization can open it again."))?;
         let opened = sqlx::query(
             "UPDATE platform.team SET state = 'open', closed_at = NULL, ends_at = NULL, ended_by = NULL, warned_at = NULL, last_used_at = now(),
                quiet_after = now() + make_interval(days => $2), copy_after = now() WHERE id = $1 AND state = 'closed' AND ends_at > now()",

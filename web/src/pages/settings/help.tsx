@@ -30,5 +30,5 @@ export function Help() {
       </form>
     );
   };
-  return <Page title="Support" about="Support cannot see your team unless you let it in. It can then read, change nothing, and every visit is in Activity.">{content()}</Page>;
+  return <Page title="Support" about="Support cannot see your organization unless you let it in. It can then read, change nothing, and every visit is in Activity.">{content()}</Page>;
 }

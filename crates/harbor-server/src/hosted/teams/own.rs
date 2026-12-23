@@ -62,13 +62,13 @@ pub(super) async fn answer(teams: &Arc<Teams>, team: Arc<Team>, request: Request
             .bind(staff)
             .fetch_optional(&app.pool)
             .await?
-            .ok_or_else(|| Error::forbidden("Only an administrator of the whole team can do this."))?;
+            .ok_or_else(|| Error::forbidden("Only an administrator of the whole organization can do this."))?;
     match (parts.method.as_str(), path.as_str()) {
         ("POST", "/v1/team/invented") => {
             let (real,): (bool,) =
                 sqlx::query_as("SELECT EXISTS (SELECT 1 FROM platform.club) OR EXISTS (SELECT 1 FROM people.person)").fetch_one(&app.pool).await?;
             if real {
-                return Err(Error::conflict("Invented people are only for a team without a club. This one has some of its own."));
+                return Err(Error::conflict("Invented people are only for an organization without a club. Yours has some of its own."));
             }
             teams.ask_for_invented(team.id, &name, true).await?;
             note(&app, &caller, team.id, "team.invented").await?;
@@ -81,10 +81,10 @@ pub(super) async fn answer(teams: &Arc<Teams>, team: Arc<Team>, request: Request
         }
         ("POST", "/v1/team/close") => {
             caller.just_proved()?;
-            let bytes = axum::body::to_bytes(body, 10_000).await.map_err(|_| Error::invalid("name", "Type the name of the team."))?;
-            let close: Close = serde_json::from_slice(&bytes).map_err(|_| Error::invalid("name", "Type the name of the team."))?;
+            let bytes = axum::body::to_bytes(body, 10_000).await.map_err(|_| Error::invalid("name", "Type the name of the organization."))?;
+            let close: Close = serde_json::from_slice(&bytes).map_err(|_| Error::invalid("name", "Type the name of the organization."))?;
             if close.name.trim() != team.name {
-                return Err(Error::invalid("name", "That is not the name of the team."));
+                return Err(Error::invalid("name", "That is not the name of the organization."));
             }
             let ends_at = teams.close_down(team.id, &name, &email).await?;
             note(&app, &caller, team.id, "team.closed").await?;

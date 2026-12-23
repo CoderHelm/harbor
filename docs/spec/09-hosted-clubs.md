@@ -124,7 +124,7 @@ A copy has to be made and put back within the 15 minutes a function has. How lar
 
 ## Deleting a team
 
-1. An administrator opens **Settings**, **Your team**, and types the team's name. They are offered a copy first.
+1. An administrator opens **Settings**, **Your organization**, and types its name. They are offered a copy first.
 2. The team is closed at once: nobody signs in, no job runs, no bill is made. For 30 days an administrator can open it again, from the first page.
 3. Then its databases, its files, its daily copies, its accounts and its keys are removed. The keeper repeats this until all of it is gone.
 4. The server's own backups forget it 35 days later. We say so, and do not claim it was sooner.
