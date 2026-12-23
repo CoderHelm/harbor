@@ -2,8 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, Failure, once, type Schemas } from "../../api";
-import { useClub } from "../../club";
-import { date, local, many, today } from "../../format";
+import { useClub, useToday } from "../../club";
+import { date, local, many } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Effect, Failed, Field, Loading, toast } from "../../ui";
 import { type Item, type Kind, shown, useAddress, type Values } from "./data";
 import { Fields, slug } from "./fields";
@@ -87,6 +87,7 @@ export const keeps = (n: number) => (n === 1 ? "1 membership keeps what it was s
 export function Publish({ item, onClose, onDone }: { item: Item; onClose: () => void; onDone: (item: Item) => void }) {
   const [later, setLater] = useState(false);
   const [on, setOn] = useState<string | null>(null);
+  const now = useToday();
   const day = later ? on ?? undefined : undefined;
   const check = useQuery({
     queryKey: ["content", "check", item.id, item.draft?.version, day], enabled: !later || Boolean(on), staleTime: 0,
@@ -102,7 +103,7 @@ export function Publish({ item, onClose, onDone }: { item: Item; onClose: () => 
           <legend>When</legend>
           <label className="tick"><input type="radio" name="when" checked={!later} onChange={() => setLater(false)} data-first />Now</label>
           <label className="tick"><input type="radio" name="when" checked={later} onChange={() => setLater(true)} />From a day</label>
-          {later && <DateField label="First day" value={on} min={today()} onChange={setOn} hint="It starts at midnight at each club." />}
+          {later && <DateField label="First day" value={on} min={now} onChange={setOn} hint="It starts at midnight at each club." />}
         </fieldset>
         {check.error ? <Failed error={check.error} again={() => check.refetch()} /> : later && !on ? null : !c ? <Loading rows={1} label="Checking" /> : (
           <Effect title={c.ready ? "What changes" : "Put right first"}>

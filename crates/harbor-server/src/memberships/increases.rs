@@ -174,7 +174,12 @@ pub async fn draft(State(app): State<App>, caller: Caller, headers: HeaderMap, J
     if body.amount <= 0 || (body.how == "percent" && body.amount > 100_000) {
         return Err(Error::invalid("amount", "Enter an amount above zero."));
     }
-    if body.effective_on <= Utc::now().date_naive() {
+    let (begun,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM platform.club WHERE ($1::uuid IS NULL OR id = $1) AND platform.today(id) >= $2)")
+        .bind(body.club_id)
+        .bind(body.effective_on)
+        .fetch_one(&app.pool)
+        .await?;
+    if begun {
         return Err(Error::invalid("effective_on", "Choose a day that is still ahead."));
     }
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/price-increases").await? {

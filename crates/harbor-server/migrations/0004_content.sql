@@ -509,7 +509,7 @@ CREATE OR REPLACE FUNCTION people.at_clubs(who uuid, clubs uuid[]) RETURNS boole
     OR EXISTS (SELECT 1 FROM billing.account WHERE person_id = who AND club_id = ANY(clubs))
     OR EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
          WHERE mp.person_id = who AND (m.club_id = ANY(clubs)
-           OR (m.state <> 'ended' AND (mp.ends_on IS NULL OR mp.ends_on >= current_date) AND EXISTS (SELECT 1 FROM catalog.plan_reach r WHERE r.plan_id = m.plan_id AND (r.clubs = '{}' OR r.clubs && at_clubs.clubs)))))
+           OR (m.state <> 'ended' AND (mp.ends_on IS NULL OR mp.ends_on >= (SELECT min((now() AT TIME ZONE c.time_zone)::date) FROM platform.club c)) AND EXISTS (SELECT 1 FROM catalog.plan_reach r WHERE r.plan_id = m.plan_id AND (r.clubs = '{}' OR r.clubs && at_clubs.clubs)))))
 $$;
 
 -- Every plan that is here already.
