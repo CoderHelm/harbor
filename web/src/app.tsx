@@ -148,11 +148,11 @@ function Pages({ area, here }: { area: ReturnType<typeof areasFor>[number]; here
   const [out, setOut] = useState("");
   useLine(nav);
   useLayoutEffect(() => {
-    const el = nav.current!, row = el.parentElement!, links = [...el.querySelectorAll<HTMLElement>(":scope > a")];
+    const el = nav.current!, row = el.parentElement!, club = () => row.querySelector(".club")!, links = [...el.querySelectorAll<HTMLElement>(":scope > a")];
     const wide = (e: Element) => e.getBoundingClientRect().width;
     const measure = () => {
       const gap = parseFloat(getComputedStyle(el).columnGap), end = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
-      let room = end - wide(row.lastElementChild!) - gap - el.getBoundingClientRect().left + gap;
+      let room = end - wide(club()) - gap - el.getBoundingClientRect().left + gap;
       const all = links.map((a) => wide(a) + gap);
       if (all.reduce((sum, w) => sum + w, 0) <= room) return setOut("");
       room -= wide(el.lastElementChild!) + gap;
@@ -162,9 +162,12 @@ function Pages({ area, here }: { area: ReturnType<typeof areasFor>[number]; here
       setOut(area.pages.filter((_, n) => first >= 0 && n >= first && n !== open).map((p) => p.to).join(" "));
     };
     const sized = new ResizeObserver(measure);
-    for (const e of [row, row.lastElementChild!, ...links]) sized.observe(e);
+    for (const e of [row, club(), ...links]) sized.observe(e);
+    // The club is another element once the clubs are known
+    const known = new MutationObserver(() => { sized.observe(club()); measure(); });
+    known.observe(row, { childList: true });
     measure();
-    return () => sized.disconnect();
+    return () => { sized.disconnect(); known.disconnect(); };
   }, [area.pages.map((p) => p.to).join(" "), here]);
   const rest = out.split(" ");
   return (

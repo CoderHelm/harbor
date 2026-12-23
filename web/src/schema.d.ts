@@ -11536,7 +11536,7 @@ export interface components {
             kind: string;
             /**
              * Format: int32
-             * @description How many memberships were neither billed nor excused when it ended. `checkBillingRun` lists them.
+             * @description How many things somebody has to look at when it ended: who was not billed or did not pay, credit nobody uses, days that changed and booking fees. `checkBillingRun` lists them.
              */
             left_over?: number | null;
             /** @description Somebody else has to approve it before it can start. */

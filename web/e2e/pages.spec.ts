@@ -106,3 +106,13 @@ for (const colorScheme of ["light", "dark"] as const) {
     });
   }
 }
+
+test("the pages of settings keep to one line when the clubs come late", async ({ page }) => {
+  await page.route("**/v1/clubs", async (route) => { await page.evaluate(() => document.fonts.ready); await new Promise((done) => setTimeout(done, 500)); await route.continue(); });
+  for (const width of [821, 840, 860, 880, 900, 920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/settings/roles");
+    await expect(page.locator(".pages").getByRole("button", { name: /^Club: / })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), { message: `sideways scroll at ${width}` }).toBeLessThanOrEqual(0);
+  }
+});

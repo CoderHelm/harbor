@@ -1369,7 +1369,7 @@ pub struct RunRow {
     pub started_by: Option<String>,
     /// It is billing the first group, and pauses after them.
     pub first_only: bool,
-    /// How many memberships were neither billed nor excused when it ended. `checkBillingRun` lists them.
+    /// How many things somebody has to look at when it ended: who was not billed or did not pay, credit nobody uses, days that changed and booking fees. `checkBillingRun` lists them.
     pub left_over: Option<i32>,
     pub previewed_at: Option<DateTime<Utc>>,
     pub started_at: Option<DateTime<Utc>>,

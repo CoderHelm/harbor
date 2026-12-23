@@ -143,7 +143,7 @@ function Progress({ run: r }: { run: Run }) {
   return (
     <section className="run-progress" aria-label="Progress">
       <progress value={all - left} max={all || 1} aria-label={`${count(all - left)} of ${count(all)} payers done`} />
-      <p>{count(all - left)} of {count(all)} payers done. {money(got, r.currency)} paid.{r.first_only && " It pauses after the first few."}</p>
+      <p>{count(all - left)} of {count(all)} payers done. {money(got, r.currency)} paid.{r.first_only && r.state === "running" && " It pauses after the first few."}</p>
     </section>
   );
 }
@@ -154,7 +154,7 @@ function Check({ run: r }: { run: Run }) {
   const q = useQuery({ queryKey: ["billing", "check", r.id], queryFn: () => ask(api.GET("/v1/billing/runs/{id}/check", { params: { path: { id: r.id } } })) });
   if (q.error) return <Section title="Was anybody missed?"><Failed error={q.error} again={() => q.refetch()} /></Section>;
   if (!q.data) return <Section title="Was anybody missed?"><Loading rows={2} /></Section>;
-  const c = q.data;
+  const c = q.data, below = c.credit_left.length + c.old_days.length + c.booking_fees.length;
   return (
     <>
       <Section title="Was anybody missed?">
@@ -163,6 +163,7 @@ function Check({ run: r }: { run: Run }) {
           ...c.billed.map((t): [string, ReactNode] => [settled[t.key] ?? t.key, `${count(t.count)}, ${money(t.amount_minor, r.currency)} before tax`]),
           ...c.excused.map((t): [string, ReactNode] => [excuse[t.key] ?? t.key, count(t.count)]),
           ["To look at", c.listed.length ? <Problem>{count(c.listed.length)}</Problem> : "Nobody"],
+          ["Also to look at", below > 0 && <Problem>{below === 1 ? "1 other thing" : `${count(below)} other things`}, listed below</Problem>],
         ]} />
       </Section>
       {c.listed.length > 0 && (
@@ -270,7 +271,7 @@ function Payers({ run: r }: { run: Run }) {
         </Search>
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={6} /> : !items.length ? <NothingHere /> : (
           <>
-            <List label="Payers" first="Payer" rows={items} id={(i) => i.id} name={(i) => i.payer ?? "Unknown"} sub={(i) => [...new Set(i.lines.map((l) => l.description))].join(", ") || "Nothing to pay"} short={(i) => (started ? bad.includes(i.state) && <Problem>{itemWord[i.state]}</Problem> : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>)} open={(i) => setOpen(i.id)} current={open} old={q.isPlaceholderData} columns={[
+            <List label="Payers" first="Payer" rows={items} id={(i) => i.id} name={(i) => i.payer ?? "Unknown"} sub={(i) => [...new Set(i.lines.map((l) => l.description))].join(", ") || "Nothing to pay"} short={(i) => (started ? (bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : i.note && itemWord[i.state]) : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>)} open={(i) => setOpen(i.id)} current={open} old={q.isPlaceholderData} columns={[
               { name: started ? "Status" : "Look at", cell: (i) => (started ? <>{bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : itemWord[i.state]}{i.note && <small>{i.note}</small>}</> : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>) },
               { name: "Pays with", cell: (i) => i.method ?? how[i.how] },
               { name: "Last month", right: true, cell: (i) => money(i.previous_minor, i.currency) },
