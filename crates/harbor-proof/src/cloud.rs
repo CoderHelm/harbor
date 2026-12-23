@@ -120,6 +120,20 @@ fn not_there() -> Response {
     (StatusCode::NOT_FOUND, [("content-type", "application/xml")], said).into_response()
 }
 
+fn there_already() -> Response {
+    let said = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>PreconditionFailed</Code><Message>At least one of the pre-conditions you specified did not hold</Message><Condition>If-None-Match</Condition></Error>";
+    (StatusCode::PRECONDITION_FAILED, [("content-type", "application/xml")], said).into_response()
+}
+
+/// Whether a file was stored. The bucket's lock is held throughout, so of several at once one is the first.
+fn stored(files: &mut BTreeMap<String, Bytes>, key: &str, file: Bytes, only_new: bool) -> bool {
+    if only_new && files.contains_key(key) {
+        return false;
+    }
+    files.insert(key.into(), file);
+    true
+}
+
 /// A body as it was before it was cut into signed pieces, if it was.
 fn whole(headers: &HeaderMap, body: Bytes) -> Bytes {
     let cut = headers.get("content-encoding").is_some_and(|v| v.as_bytes().windows(11).any(|w| w == b"aws-chunked"));
@@ -188,7 +202,10 @@ fn service(cloud: &Arc<Cloud>, method: Method, uri: Uri, headers: HeaderMap, bod
     let path = uri.path().trim_start_matches('/');
     let Some(key) = path.strip_prefix(BUCKET).map(|k| k.trim_start_matches('/').to_string()) else { return StatusCode::NOT_IMPLEMENTED.into_response() };
     if method == Method::PUT {
-        cloud.put(key, whole(&headers, body));
+        let only_new = headers.get("if-none-match").is_some_and(|v| v == "*");
+        if !cloud.put(key, whole(&headers, body), only_new) {
+            return there_already();
+        }
         return ([("etag", "\"0\"")], "").into_response();
     }
     if method == Method::DELETE {
@@ -332,13 +349,16 @@ impl Cloud {
         }
     }
 
-    fn put(self: &Arc<Self>, key: String, file: Bytes) {
-        hold(&self.files).insert(key.clone(), file);
+    /// Stores a file and tells its queue. One that may only be new is left alone when there is one already.
+    fn put(self: &Arc<Self>, key: String, file: Bytes, only_new: bool) -> bool {
+        if !stored(&mut hold(&self.files), &key, file, only_new) {
+            return false;
+        }
         if let Some((name, tries, role)) = queue(&key) {
             let how = hold(&self.post).get_mut(name).and_then(VecDeque::pop_front);
             if how == Some(Post::Lost) {
                 eprintln!("nobody was told of {key}");
-                return;
+                return true;
             }
             let both = how == Some(Post::Twice);
             self.under_way.fetch_add(if both { 2 } else { 1 }, Ordering::SeqCst);
@@ -362,6 +382,7 @@ impl Cloud {
                 cloud.under_way.fetch_sub(1, Ordering::SeqCst);
             });
         }
+        true
     }
 
     /// Hands a message to a function until one of them is done with it.
@@ -556,6 +577,17 @@ mod tests {
         headers.insert("content-encoding", "aws-chunked".parse().unwrap());
         let cut = Bytes::from_static(b"3;chunk-signature=x\r\nabc\r\n2\r\nde\r\n0\r\nx-amz-checksum-crc32:AA==\r\n\r\n");
         assert_eq!(whole(&headers, cut), "abcde");
+    }
+
+    #[test]
+    fn a_file_that_may_only_be_new_is_stored_once() {
+        let mut files = BTreeMap::new();
+        assert!(stored(&mut files, "a", Bytes::from_static(b"1"), true));
+        assert!(!stored(&mut files, "a", Bytes::from_static(b"2"), true));
+        assert_eq!(files["a"], "1");
+        assert!(stored(&mut files, "a", Bytes::from_static(b"3"), false));
+        assert_eq!(files["a"], "3");
+        assert_eq!(there_already().status(), StatusCode::PRECONDITION_FAILED);
     }
 
     #[test]
