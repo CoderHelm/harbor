@@ -156,7 +156,7 @@ function Pages({ area, here }: { area: ReturnType<typeof areasFor>[number]; here
     const wide = (e: Element) => e.getBoundingClientRect().width;
     const measure = () => {
       const gap = parseFloat(getComputedStyle(el).columnGap), end = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
-      let room = end - wide(club()) - gap - el.getBoundingClientRect().left + gap;
+      let room = end - wide(club()) - gap - el.getBoundingClientRect().left - parseFloat(getComputedStyle(el).paddingLeft) + gap;
       const all = links.map((a) => wide(a) + gap);
       if (all.reduce((sum, w) => sum + w, 0) <= room) return setOut("");
       room -= wide(el.lastElementChild!) + gap;
