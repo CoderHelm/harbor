@@ -554,7 +554,7 @@ pub(crate) fn routes() -> Router<App> {
         // Called by payment providers, who sign what they send.
         .route("/v1/payments/notices/{id}", axum::routing::post(billing::payments::notice).layer(DefaultBodyLimit::max(256 * 1024)))
         .route("/v1/openapi.json", get(move || async move { axum::Json(spec) }))
-        .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
+        .route("/v1/{*rest}", axum::routing::any(|| async { crate::error::Error::not_found("page") }))
         .fallback(web::page)
 }
 
