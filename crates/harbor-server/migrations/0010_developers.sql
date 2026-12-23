@@ -121,10 +121,14 @@ CREATE VIEW people.adult_now AS
 CREATE FUNCTION people.is_adult(who people.person) RETURNS boolean LANGUAGE sql STABLE
   RETURN (SELECT a.adult FROM people.adult_now a WHERE a.person_id = (who).id);
 
+-- The day it is at a club. For no club in particular it is the earliest day at any of them.
+CREATE FUNCTION members.day(at_club uuid) RETURNS date LANGUAGE sql STABLE
+  RETURN (SELECT coalesce(min((now() AT TIME ZONE c.time_zone)::date), current_date) FROM platform.club c WHERE at_club IS NULL OR c.id = at_club);
+
 -- Whether staff have stopped this person from signing in. There is one sign-in for every club, so one club is enough.
 CREATE FUNCTION people.kept_out(who uuid) RETURNS boolean LANGUAGE sql STABLE
   RETURN EXISTS (SELECT 1 FROM people.block b WHERE b.person_id = who AND 'sign_in' = ANY(b.scope) AND b.lifted_at IS NULL
-    AND b.starts_on <= current_date AND (b.ends_on IS NULL OR b.ends_on >= current_date));
+    AND b.starts_on <= members.day(b.club_id) AND (b.ends_on IS NULL OR b.ends_on >= members.day(b.club_id)));
 CREATE FUNCTION people.may_sign_in(who people.person) RETURNS boolean LANGUAGE sql STABLE
   RETURN (who).status = 'active' AND people.is_adult(who) AND NOT people.kept_out((who).id);
 
@@ -167,7 +171,7 @@ CREATE FUNCTION members.right_ends() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     IF NEW.from_person_id = OLD.from_person_id AND NEW.to_person_id = OLD.to_person_id AND OLD.rights <@ NEW.rights
-      AND (NEW.starts_on IS NULL OR NEW.starts_on <= current_date) AND (NEW.ends_on IS NULL OR NEW.ends_on >= current_date) THEN
+      AND (NEW.starts_on IS NULL OR NEW.starts_on <= members.day(NULL)) AND (NEW.ends_on IS NULL OR NEW.ends_on >= members.day(NULL)) THEN
       RETURN NULL;
     END IF;
   END IF;
@@ -175,5 +179,5 @@ BEGIN
   RETURN NULL;
 END $$;
 CREATE TRIGGER right_ends AFTER UPDATE OR DELETE ON people.relationship
-  FOR EACH ROW WHEN (OLD.rights <> '{}' AND (OLD.starts_on IS NULL OR OLD.starts_on <= current_date) AND (OLD.ends_on IS NULL OR OLD.ends_on >= current_date))
+  FOR EACH ROW WHEN (OLD.rights <> '{}' AND (OLD.starts_on IS NULL OR OLD.starts_on <= members.day(NULL)) AND (OLD.ends_on IS NULL OR OLD.ends_on >= members.day(NULL)))
   EXECUTE FUNCTION members.right_ends();
