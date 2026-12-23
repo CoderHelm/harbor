@@ -18,6 +18,7 @@ pub struct Mail {
 
 /// Leaves an email to be sent. Nothing in it may break out of its line in the head of the email.
 pub async fn send(files: &Files, mail: &Mail) -> anyhow::Result<()> {
+    crate::change::something_left();
     anyhow::ensure!(!mail.to.chars().chain(mail.subject.chars()).any(char::is_control), "an email needs a plain address and subject");
     files.put(&format!("{ASKED}/{}.json", Uuid::now_v7()), serde_json::to_vec(mail)?).await.context("an email could not be handed on")
 }
