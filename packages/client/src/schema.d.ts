@@ -7369,6 +7369,11 @@ export interface components {
         };
         GivenUp: {
             /**
+             * Format: date-time
+             * @description While it is `closing`: when something else can be chosen. Null until the provider has said that the page is closed.
+             */
+            choose_at?: string | null;
+            /**
              * @description `ended`: something else can be chosen now. `closing`: the page to pay is being closed, which takes about half an hour, so that
              *     nobody pays twice. It is `ended` after that.
              */
@@ -8762,6 +8767,11 @@ export interface components {
         MyMembership: {
             /** @description `once`, `monthly` or `yearly`. */
             billing_cadence: string;
+            /**
+             * Format: date-time
+             * @description While that page is being closed: when something else can be chosen. Null until the provider has said that it is closed.
+             */
+            choose_at?: string | null;
             club: string;
             /** Format: uuid */
             club_id: string;
@@ -8777,6 +8787,7 @@ export interface components {
             freeze?: components["schemas"]["MyFreeze"] | null;
             /** Format: uuid */
             id: string;
+            next_payment?: components["schemas"]["NextPayment"] | null;
             /** Format: int32 */
             notice_days?: number | null;
             /** @description Only for one that is `waiting`: `to_pay`, `on_its_way`, or `closing` while its page to pay is being closed. */
@@ -9480,6 +9491,15 @@ export interface components {
             payers: components["schemas"]["BillPayer"][];
             /** Format: int64 */
             total_minor: number;
+        };
+        NextPayment: {
+            /** @description With tax, less the credit there is. */
+            amount: components["schemas"]["Money"];
+            /**
+             * Format: date
+             * @description The first day it can be taken. Today for days that have begun and are not billed yet: they come with the club's next bill.
+             */
+            on: string;
         };
         NobodyCharges: {
             club: string;
@@ -12844,6 +12864,11 @@ export interface components {
             begun: boolean;
             /** @description The plan that is bought with the link. Null for a link to pay what is owed. */
             buys?: string | null;
+            /**
+             * Format: date-time
+             * @description While the page to pay for it is being closed: when they can choose again on the site. Null until the provider has said that it is closed.
+             */
+            choose_at?: string | null;
             /**
              * @description The page of the club's own site. Null for a link that staff sent, and for one that does not work.
              * @example https://www.example.com/account

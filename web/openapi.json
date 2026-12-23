@@ -33227,6 +33227,14 @@
           "state"
         ],
         "properties": {
+          "choose_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "While it is `closing`: when something else can be chosen. Null until the provider has said that the page is closed."
+          },
           "state": {
             "type": "string",
             "description": "`ended`: something else can be chosen now. `closing`: the page to pay is being closed, which takes about half an hour, so that\nnobody pays twice. It is `ended` after that."
@@ -37470,6 +37478,14 @@
             "type": "string",
             "description": "`once`, `monthly` or `yearly`."
           },
+          "choose_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "While that page is being closed: when something else can be chosen. Null until the provider has said that it is closed."
+          },
           "club": {
             "type": "string"
           },
@@ -37513,6 +37529,17 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "next_payment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NextPayment",
+                "description": "What the next bill takes for it, by how it stands today. Only for the member who pays. Null when nothing more is billed."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "notice_days": {
             "type": [
@@ -39477,6 +39504,24 @@
           "total_minor": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "NextPayment": {
+        "type": "object",
+        "required": [
+          "on",
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money",
+            "description": "With tax, less the credit there is."
+          },
+          "on": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day it can be taken. Today for days that have begun and are not billed yet: they come with the club's next bill."
           }
         }
       },
@@ -49793,6 +49838,14 @@
               "null"
             ],
             "description": "The plan that is bought with the link. Null for a link to pay what is owed."
+          },
+          "choose_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "While the page to pay for it is being closed: when they can choose again on the site. Null until the provider has said that it is closed."
           },
           "url": {
             "type": [
