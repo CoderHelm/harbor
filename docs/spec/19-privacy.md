@@ -14,34 +14,63 @@ Harbor helps a club to answer requests, to delete what it no longer needs and to
 
 ## Each duty
 
-**Built** is in Harbor. **Being built** has its number in the list further down. Articles are those of [Regulation 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
+The last column has what Harbor does not do. Articles are those of [Regulation 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
 
 | Duty | What Harbor does | What the club does | Open |
 | --- | --- | --- | --- |
-| **5** Only what is needed, correct, no longer than needed, and able to show it | One list of all that is held (1). Times for each kind, chosen by the club (6). An audit log that cannot be changed | Decides what to ask for and how long to keep it | Harbor cannot tell whether a note is needed |
-| **6** A legal ground for each use | Proposes a ground for each purpose, in the record of processing (9) | Decides on the ground and writes down why. Weighs its interests where it relies on them | |
-| **7** Consent that can be shown and taken back | Keeps the exact words, their version, when, how and by whom. Taking back is one press, like giving (7) | Writes the words. Does not make a membership depend on a consent it does not need | |
-| **8** Children online | Asks for a guardian under an age the club sets, and keeps who agreed (7) | Sets the age of its country. The Regulation says 16, a country may go down to 13, and the [United Kingdom](https://www.legislation.gov.uk/eur/2016/679/article/8) has 13 | |
-| **9** Health | Health answers have a permission of their own and a consent of their own (7) | Asks only what keeps a person safe | A note can hold a word about health. Harbor does not read notes |
-| **12** One month, free, in plain words | A list of requests with the day each came in and the day it is due. Two months longer with a reason that is told to the person (2) | Answers. Checks who is asking. Says no with a reason, and names the authority | Holidays: Harbor shows the earlier day |
-| **13, 14** Tell people what is held and why | Keeps the club's notice with its versions, links it from Harbor's pages, and lists what belongs in it (9) | Writes the notice, and tells people whose data came from another system or from a member of their family | The text itself |
-| **15** A copy | One file with everything on the list, a summary to read, the purposes, the times, who received it and where it came from (3) | Reads the notes before the file is given out, as they can name others | Copies of the database are named and not searched |
+| **5** Only what is needed, correct, no longer than needed, and able to show it | One list of all that is held. Times for each kind, chosen by the club. An audit log that cannot be changed | Decides what to ask for and how long to keep it | Harbor cannot tell whether a note is needed |
+| **6** A legal ground for each use | Proposes a ground for each purpose, in the record of processing | Decides on the ground and writes down why. Weighs its interests where it relies on them | |
+| **7** Consent that can be shown and taken back | Keeps the exact words, their version, when, how and by whom. Taking back is one press, like giving | Writes the words. Does not make a membership depend on a consent it does not need | |
+| **8** Children online | Asks for a guardian under an age the club sets, and keeps who agreed | Sets the age of its country. The Regulation says 16, a country may go down to 13, and the [United Kingdom](https://www.legislation.gov.uk/eur/2016/679/article/8) has 13 | |
+| **9** Health | Health answers have a permission of their own and a consent of their own | Asks only what keeps a person safe | A note can hold a word about health. Harbor does not read notes |
+| **12** One month, free, in plain words | A list of requests with the day each came in and the day it is due. Two months longer with a reason that is told to the person | Answers. Checks who is asking. Says no with a reason, and names the authority | Holidays: Harbor shows the earlier day |
+| **13, 14** Tell people what is held and why | Keeps the club's notice with its versions, links it from Harbor's pages, and lists what belongs in it | Writes the notice, and tells people whose data came from another system or from a member of their family | The text itself |
+| **15** A copy | One file with everything on the list, a summary to read, the purposes, the times, who received it and where it came from | Reads the notes before the file is given out, as they can name others | Copies of the database are named and not searched |
 | **16** Correct what is wrong | Staff change it, and the audit log has both. Connected programs hear of it by an event | Decides what is right | Signed papers and bills stay as they were. A correction is a new one |
-| **17** Erase | A preview, a second person who agrees, and then everything but what must stay (4) | Says what the law of its country wants kept. Erases in its other systems, from a list Harbor makes | What a connected program does with the event |
-| **18** Keep and not use | A restricted person gets no messages, is in no list for marketing and goes to no other program. What has to go on is named (5) | Decides, and tells the person before it ends | |
-| **19** Tell those who received it | Events for connected programs, and a list for staff of what they do by hand (4, 5) | Works through the list | |
-| **20** Take data along | The same copy, in files a program can read (3) | Gives it out | Sending it straight to another club is not built. The Regulation asks for it where it is feasible |
-| **21** Object | An objection to marketing works at once and always. Any other is a request a person decides (5) | Weighs its grounds against those of the person | |
+| **17** Erase | A preview, a second person who agrees, and then everything but what must stay | Says what the law of its country wants kept. Erases in its other systems, from a list Harbor makes | What a connected program does with the event |
+| **18** Keep and not use | A restricted person gets no messages, is in no list for marketing and goes to no other program. What has to go on is named | Decides, and tells the person before it ends | |
+| **19** Tell those who received it | Events for connected programs, and a list for staff of what they do by hand | Works through the list | |
+| **20** Take data along | The same copy, in files a program can read | Gives it out | Sending it straight to another club is not built. The Regulation asks for it where it is feasible |
+| **21** Object | An objection to marketing works at once and always. Any other is a request a person decides | Weighs its grounds against those of the person | |
 | **22** No decision by a machine alone | Nothing in Harbor scores a person. Two things happen without a person: a door that stays shut for a debt or a missing paper, and the steps of a debt. Each names its reason, and staff can overrule it | Decides whether to use them. Hears whoever objects | |
 | **25** Privacy by default | Nothing is ticked beforehand. News is off until somebody agrees. Notes and health have rights of their own | Gives each role only what it needs | |
-| **28** Processors | A page that names where data is, and a list of who receives it (9, 11) | Has a contract with each of them | On a hosted server the operator needs one with each team. A lawyer writes it |
-| **30** A record of processing | Made from the list and the club's settings, to download (9) | Adds what it does outside Harbor | |
+| **28** Processors | A page that names where data is, and a list of who receives it | Has a contract with each of them | On a hosted server the operator needs one with each team. A lawyer writes it |
+| **30** A record of processing | Made from the list and the club's settings, to download | Adds what it does outside Harbor | |
 | **32** Security | [Security](07-security.md) | Its own computers, mailboxes and people | |
-| **33, 34** A breach | A page that answers whose data an account or a key saw or changed in a stretch of time, with a file to write to them, and a record with 72 hours counted from when the club knew (8) | Decides whether it is a risk, tells the authority and the people | Harbor does not find a breach. A list that was only looked at leaves no line for each person in it |
-| **44 to 49** Data that leaves the European Union | Shows the region the data is in (9). In the club's own account nothing leaves it by itself | Chooses the region. Has a ground for each program it connects that is elsewhere | |
-| **Cookies**, Article 5(3) of [Directive 2002/58](https://eur-lex.europa.eu/eli/dir/2002/58/oj/eng) | Pages Harbor serves store only what a visitor asked for, and load nothing from elsewhere. A test holds the exact list (10) | Asks for consent for whatever else its own website loads | |
-| **Marketing by email and text**, Article 13 of the same directive | Only to those who agreed. Every one has a way to stop it (5) | Knows the rules of its country | |
-| **A complaint to the club**, in the United Kingdom [since 19 June 2026](https://www.legislation.gov.uk/ukpga/2025/18/section/103) | A kind of request of its own, to be confirmed within 30 days (2) | Looks into it and answers | |
+| **33, 34** A breach | A page that answers whose data an account or a key saw or changed in a stretch of time, with a file to write to them, and a record with 72 hours counted from when the club knew | Decides whether it is a risk, tells the authority and the people | Harbor does not find a breach. A list that was only looked at leaves no line for each person in it |
+| **44 to 49** Data that leaves the European Union | Shows the region the data is in. In the club's own account nothing leaves it by itself | Chooses the region. Has a ground for each program it connects that is elsewhere | |
+| **Cookies**, Article 5(3) of [Directive 2002/58](https://eur-lex.europa.eu/eli/dir/2002/58/oj/eng) | Pages Harbor serves store only what a visitor asked for, and load nothing from elsewhere. A test holds the exact list | Asks for consent for whatever else its own website loads | |
+| **Marketing by email and text**, Article 13 of the same directive | Only to those who agreed. Every one has a way to stop it | Knows the rules of its country | |
+| **A complaint to the club**, in the United Kingdom [since 19 June 2026](https://www.legislation.gov.uk/ukpga/2025/18/section/103) | A kind of request of its own, to be confirmed within 30 days | Looks into it and answers | |
+
+## The month
+
+A request that came in on 5 March is due on 5 April, also when that is a Sunday. Where a club has to ask who somebody is, it writes down the day it asked and the day the proof came, and the due day moves by those days. It writes how the person was checked, never a copy of an ID. Two more months need a reason and the day the person was told.
+
+## What stays after erasing
+
+| What | Why | Until |
+| --- | --- | --- |
+| Bills, payments and what they were booked as, with name and address as printed | The club's books | The years the club set. While none are set they stay, and the page lists that as open |
+| Signed papers | To show what was agreed | The years the club set for that kind. Health answers inside one are named on their own and have years of their own |
+| An empty record with only its id | So that what stays still belongs together | For good |
+| Visits and sales without the person | The numbers in reports | For good |
+| Lines of the audit log, with the person's details taken out | To show who did what | For good |
+| Keyed prints of numbers, addresses and name | See below | The end the club sets |
+| Copies of the database | See below | 35 days |
+
+Erasing is refused while Harbor bills a membership, money is owed, a payment or refund has no certain end, a dispute is open, or the person's records are on hold. The page says which.
+
+## Stored cards
+
+Harbor deletes the stored card and asks the payment provider to remove it as well. While the provider has not answered, or when it refuses, this stands on the person's page as something to do.
+
+## What this page does not cover
+
+- **A person who only signed up as staff.** Staff accounts are removed under Users. For a member who also works at the club, the preview says what stays because of that.
+- **A restricted person and API keys.** Harbor does not give a restricted person out in lists of people, and sends nothing about them. A key that asks for bookings or memberships still gets theirs, by id.
+- **Free text.** Harbor searches notes by whose record they are on. A name written in another person's note is not found.
+- **What was seen.** Harbor writes down changes, exports and signing in. It does not write down each page that was only looked at.
 
 ## What the list decides
 

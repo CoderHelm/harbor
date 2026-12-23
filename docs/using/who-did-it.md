@@ -8,7 +8,7 @@ also: audit log activity history undo mistake cancelled changed
 
 # See who changed something
 
-Harbor writes down every change with who made it, the day and the time. Nobody can change or delete these lines, not even an administrator.
+Harbor writes down every change with who made it, the day and the time. Nobody can change or delete these lines, not even an administrator. When a person is erased, their details are taken out and the line stays.
 
 **For one member's membership:** open the person and choose **History**. It has what was done, by whom and why.
 

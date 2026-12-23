@@ -42,7 +42,13 @@ export function About() {
 function HostedCopies() {
   return (
     <Section title="When your organization leaves">
-      <p>Export your data under Your organization first. After the organization is closed, its data is deleted from the server. Backups and technical logs of the server are kept for a limited time. Ask the operator of this server for how long.</p>
+      <p>Download a copy under Your organization first. When you delete the organization, it closes at once and an administrator can open it again for 30 days.</p>
+      <ul className="lines">
+        <li><span><strong>After 30 days</strong><small>The database, files, pictures, daily copies, signed papers, accounts and keys are deleted</small></span></li>
+        <li><span><strong>35 days later</strong><small>The server's own backups no longer have it</small></span></li>
+        <li><span><strong>After 90 days</strong><small>Technical logs with ids and network addresses are deleted</small></span></li>
+        <li><span><strong>Kept</strong><small>The organization's name and address, when it was opened and closed, and the name of the person who closed it</small></span></li>
+      </ul>
     </Section>
   );
 }

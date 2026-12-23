@@ -5,6 +5,7 @@ import api, { ask, Failure, type Schemas } from "../../api";
 import { date, today } from "../../format";
 import { Area, Button, Choose, DateField, Failed, Field, LinkButton, Loading, Logo, TextButton, Tick } from "../../ui";
 import { save, useChange } from "./common";
+import { PrivacyLink } from "../privacy/link";
 import { Words } from "./words";
 import "../desk.css";
 
@@ -53,6 +54,7 @@ export function Sign() {
             : p.electronic ? <Agree page={p} text={p.electronic} header={header} onAgreed={now} />
             : next ? <One key={next.person_id + next.template_version_id} paper={next} page={p} n={at + 1} header={header} onSigned={now} />
               : <Done page={p} header={header} />}
+      <PrivacyLink />
     </main>
   );
 }

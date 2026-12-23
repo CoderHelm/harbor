@@ -4,6 +4,7 @@ import { useLocation } from "react-router";
 import api, { ask, Failure, type Schemas } from "../api";
 import { money } from "../format";
 import { Button, Failed, Loading, Logo } from "../ui";
+import { PrivacyLink } from "./privacy/link";
 import "./moving-payments.css";
 
 const kept = "harbor-pay-link";
@@ -73,6 +74,7 @@ export function PayLink() {
             {said.go && <Button kind="main" busy={open.isPending || waiting || Boolean(url)} onClick={() => open.mutate(l.words?.version)}>{said.go}</Button>}
           </>
         )}
+        <PrivacyLink />
       </main>
     </div>
   );

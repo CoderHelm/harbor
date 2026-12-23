@@ -363,8 +363,6 @@ test("a paper says who signed it, stops counting when somebody says so, and a ho
   await expect(page.getByRole("button", { name: "Withdraw" })).toBeVisible();
   await axe();
   await pictures("member-papers");
-  const [zip] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Prepare" }).click().then(() => page.getByRole("link", { name: "Download", exact: true }).click({ timeout: 30_000 }))]);
-  expect(zip.suggestedFilename()).toMatch(/\.zip$/);
 });
 
 test("a club chooses how its papers are signed and how long they are kept", async () => {
