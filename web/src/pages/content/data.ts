@@ -80,6 +80,9 @@ export function standing(row: Pick<Row, "live" | "next_on" | "draft">): [word: s
   return [next ?? "Not offered any more"];
 }
 
+/** A name inside a sentence or a list of names. */
+export const inside = (name: string) => name.slice(0, 1).toLowerCase() + name.slice(1);
+
 /** What there is to say about a record, in one line. */
 export const listed = (parts: string[]) => parts.filter(Boolean).map((p, n) => (n && p === "Every club" ? "every club" : p)).join(", ");
 

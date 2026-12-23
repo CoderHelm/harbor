@@ -100,6 +100,6 @@ pub async fn overview(State(app): State<App>, caller: Caller, Query(q): Query<St
     ).bind(&mine).fetch_all(&app.pool).await?;
     let counts = crate::people::count_each(&app.pool, q.club_id, &mine).await?;
     let attention = counts.into_iter().filter(|c| c.1 > 0).map(|(code, count)| Attention { code, count }).collect();
-    let nobody_charges = nobody::found(&mut *app.pool.acquire().await?, None).await?;
+    let nobody_charges = nobody::found(&mut *app.pool.acquire().await?, mine.as_deref()).await?;
     Ok(Json(Overview { totals, clubs, months, attention, nobody_charges }))
 }
