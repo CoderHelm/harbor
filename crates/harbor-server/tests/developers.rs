@@ -1679,6 +1679,48 @@ async fn the_plans_are_the_ones_published(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn plans_copied_from_another_system_are_as_old_as_its_data(pool: PgPool) {
+    let mut w = World::new(pool).await;
+    w.parts = Arc::new(harbor::developer::shelf::Shown);
+    let age = async || {
+        let r = w.public(&format!("/v1/public/plans?club_id={}", w.club)).await;
+        let at: chrono::DateTime<chrono::Utc> = r.headers["harbor-as-of"].to_str().unwrap().parse().unwrap();
+        (chrono::Utc::now() - at).num_minutes()
+    };
+    sqlx::query("UPDATE platform.import_batch SET taken_at = now() - interval '5 hours'").execute(&w.app.pool).await.unwrap();
+    assert_eq!(age().await, 0, "Harbor runs the memberships, so its plans are true now");
+
+    sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'memberships', 'there')")
+        .bind(w.club)
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    assert_eq!(age().await, 300);
+
+    // Newer data without plans, and newer data that was refused, say nothing about the plans.
+    let more = async |hours: i32, state: &str, file: &str| {
+        sqlx::query(
+            "INSERT INTO platform.import_batch (id, source, name, state, started_by, counts, taken_at)
+             SELECT gen_random_uuid(), source, 'More', $1, '{}', jsonb_build_array(jsonb_build_object('file', $2::text)), now() - make_interval(hours => $3) FROM platform.import_batch LIMIT 1",
+        )
+        .bind(state)
+        .bind(file)
+        .bind(hours)
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    };
+    more(2, "done", "people").await;
+    more(1, "failed", "plans").await;
+    assert_eq!(age().await, 300);
+    more(3, "done", "plans").await;
+    assert_eq!(age().await, 180);
+
+    sqlx::query("UPDATE platform.run_by SET runner = 'here'").execute(&w.app.pool).await.unwrap();
+    assert_eq!(age().await, 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_is_not_joined_yet_says_so(pool: PgPool) {
     let mut w = World::new(pool).await;
     w.parts = Arc::new(NotYet);

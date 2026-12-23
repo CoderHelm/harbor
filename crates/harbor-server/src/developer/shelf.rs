@@ -1,10 +1,10 @@
 //! The plans a club has published, as its website and app show them.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::parts::{Later, Money, Parts, PublicPlan};
+use super::parts::{Later, Money, Parts, PublicPlan, Read};
 use crate::catalog::Shelf;
 use crate::error::Result;
 
@@ -32,6 +32,25 @@ pub async fn on_sale(db: &mut PgConnection, club: Uuid, on: NaiveDate) -> Result
     Ok(shelf.all("plan").map(plan).collect())
 }
 
+/// When these plans were true. That is now, unless the club's current system still runs its memberships: then it is the time of
+/// the last data from there that had plans in it, and the oldest one when the plans came from several systems.
+pub async fn as_of(db: &mut PgConnection, club: Uuid, plans: &[PublicPlan]) -> Result<DateTime<Utc>> {
+    let ids: Vec<Uuid> = plans.iter().map(|p| p.id).collect();
+    let copied: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT min(taken) FROM (
+           SELECT coalesce(max(coalesce(b.taken_at, b.created_at)) FILTER (WHERE b.state = 'done'), min(coalesce(b.taken_at, b.created_at))) AS taken
+           FROM platform.import_batch b
+           WHERE b.source IN (SELECT source FROM platform.import_record WHERE file = 'plans' AND target_id = ANY($2)) AND b.counts @> '[{\"file\": \"plans\"}]'
+           GROUP BY b.source) sources
+         WHERE platform.runner($1, 'memberships') = 'there'",
+    )
+    .bind(club)
+    .bind(ids)
+    .fetch_one(db)
+    .await?;
+    Ok(copied.unwrap_or_else(Utc::now))
+}
+
 /// Shows the club's plans. Joining them, and the rest, is not there yet.
 pub struct Shown;
 impl Parts for Shown {
@@ -39,13 +58,14 @@ impl Parts for Shown {
         false
     }
 
-    fn plans<'a>(&'a self, db: &'a mut PgConnection, club: Uuid, on: NaiveDate) -> Later<'a, Vec<PublicPlan>> {
+    fn plans<'a>(&'a self, db: &'a mut PgConnection, club: Uuid, on: NaiveDate) -> Later<'a, Read<Vec<PublicPlan>>> {
         Box::pin(async move {
             let mut plans = on_sale(db, club, on).await?;
             for plan in &mut plans {
                 plan.can_join = false;
             }
-            Ok(plans)
+            let as_of = as_of(db, club, &plans).await?;
+            Ok(Read { data: plans, as_of })
         })
     }
 }
