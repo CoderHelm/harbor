@@ -170,6 +170,19 @@ If a provider takes another amount than it was asked for, Harbor records what wa
 - **None means none.** A payer whose preview showed no way to pay is not charged with something that was found later.
 - The database lets one charge for a payer through at a time, also when two come at once.
 
+### A database that was put back
+
+A database put back to an earlier time does not know what was charged since, and nothing in it says so. So a mark is kept outside of it, beside the files:
+
+- **Before a question that can move money leaves**, a new mark is saved in the database together with the questions it stands for, and then kept as `asked/now.json`. The file is changed only when it is still the one that was read, so of two copies that ask at once one is told no. `asked/<mark>.json` holds what was asked under a mark, as ids and amounts, and the mark before it.
+- **A database that does not know the last mark is older than it.** The same goes for one that has kept marks and finds no file, and for an install that was made from a snapshot. This is looked at when Harbor starts, every few minutes, before each run and before each payment.
+- **Then nothing is charged**, by a run, by itself or by hand, and nothing is given back. Harbor goes back through the marks and puts each payment and refund it did not know on the list without an answer. It looks for them at a provider that can be asked without sending anything again.
+- **What was asked for before that is never sent again,** also when the database knew it already and only not what became of it. The database that is gone may have known more: that a payment was let go of, and paid in cash afterwards. So it counts as unknown and is only looked for. Stripe can be asked for it. Adyen cannot, so its notice, its report or a person says what became of it. This is decided in one place, where every question leaves. A question that still lies beside the files is told by `asked/gone.json`, which holds when a person said go on.
+- **The payer is named and held.** Until such a payment has an end its payer is charged for nothing else, by a run, by hand or on a page. That goes for payments on a page and at a card reader too, also when the card, the reader or the provider is newer than the database. When it turns out that nothing was taken, a person allows the next charge. Whoever looks at the provider and does not find it can let go of it at once.
+- **A person who just signed in says that payments are taken again.** Before that the page says what no list can hold: cash that was taken, payments that somebody let go of and money that was given back by hand since the last thing the database knows. The new mark makes every other copy stop.
+
+A payer who is not in the database that was put back is on the list without a name, for a person to look up.
+
 ### On AWS
 
 The functions that reach the database have no way out to the internet. A question for a provider is a small file under `payments/asks/`. A function outside the network, which is the only one that may read the provider's keys, asks it and leaves the answer as a file that starts the worker. It cannot reach the database.
@@ -281,13 +294,13 @@ Each night Harbor asks the provider for its payouts and matches every line with 
 | `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. A key gives back only with this one, and only up to the limit. Taking on a risk before a switch, settling it, deciding about a failed payment and letting go of a payment page |
 | `settings.manage` | Changing accounts, tax, debt steps and providers. The provider only by a person |
 
-Approving, starting or resuming a run, a write off, the provider, who pays which part of a membership, and anything above the limit take a person with a sign in from the last ten minutes. So does everything that could make somebody pay twice: taking on a risk before a switch and settling it, saying what a payment of the old system was for, letting go of a payment page, deciding about a failed payment, and bringing in or changing the tokens of stored cards. A key is refused there with `403`. What Harbor does by itself, such as the parts and debts that are due today, is no key and asks nobody.
+Approving, starting or resuming a run, a write off, the provider, who pays which part of a membership, and anything above the limit take a person with a sign in from the last ten minutes. So does everything that could make somebody pay twice: taking on a risk before a switch and settling it, saying what a payment of the old system was for, letting go of a payment page, deciding about a failed payment, taking payments again after the database was put back, and bringing in or changing the tokens of stored cards. A key is refused there with `403`. What Harbor does by itself, such as the parts and debts that are due today, is no key and asks nobody.
 
 Each counts at the clubs a person has it for. A record of another club answers as if it did not exist.
 
 ## Events
 
-`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived`, `billing.nobody_charges`, `billing.returns_high`, `billing_run.trouble`, `payment.pending_long`, `payment.needs_a_person`, `old_payment.needs_a_person`, `notice.needs_a_person`, `payment_method.renewed`, `payment_method.new_details` and others by the same pattern. They carry ids, and the cause where there is one, and no names or amounts.
+`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived`, `billing.nobody_charges`, `billing.put_back`, `billing.went_on`, `billing.returns_high`, `billing_run.trouble`, `payment.pending_long`, `payment.needs_a_person`, `old_payment.needs_a_person`, `notice.needs_a_person`, `payment_method.renewed`, `payment_method.new_details` and others by the same pattern. They carry ids, and the cause where there is one, and no names or amounts.
 
 Several payers can use one bank account. When a permission is taken back or an account turns out to be closed, Harbor stops it for all of them. It knows that accounts are the same from what the provider said when they were stored, or when they were last looked up with **Look them all up** on the page that moves payments. For an account that was stored before Harbor kept this and never looked up since, only the payer whose debit came back is stopped. A look at the provider counts from the next debit that comes back.
 

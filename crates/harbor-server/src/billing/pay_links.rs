@@ -15,7 +15,7 @@ use super::accounts::{origin, provider_for};
 use super::invoices::{Payer, hold};
 use super::payments::{self, NOT_OURS, Pay, Payment, question, send};
 use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, What};
-use super::{failures, harbor, provider_said, settings};
+use super::{failures, harbor, provider_said, put_back, settings};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, event};
@@ -527,7 +527,7 @@ async fn ask_reader(app: &App, id: Uuid) -> Result<Option<String>> {
     }
 }
 
-/// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.
+/// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment, or when it was asked for before the database was put back. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.
 #[utoipa::path(post, path = "/v1/payments/{id}/let-go", operation_id = "letGoOfPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = LetGo,
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LetGo>) -> Result<Json<Payment>> {
@@ -559,7 +559,7 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::conflict("The provider took money for this. Give it back there first, and then say so here."));
     }
     let why = if pay.took_other() { format!("{} It was given back at the provider.", look.as_deref().unwrap_or_default()) } else { LET_GO.into() };
-    if pay.cause == "link" {
+    if pay.cause == "link" && !put_back::from_before(&mut tx, id).await? {
         may_let_go(&mut tx, &pay).await?;
         over(&mut tx, id, &why).await?;
         failures::note(&mut tx, &pay, failures::Heard { kind: "declined", code: failures::LET_GO, answer_by: None }).await?;
@@ -567,6 +567,7 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         let ago = Utc::now() - pay.created_at;
         let asks_for = payments::asks_for(provider.as_deref(), pay.terminal_id.is_some());
         let still = match pay.state.as_str() {
+            "unknown" if put_back::from_before(&mut tx, id).await? => None,
             "sent" | "unknown" if pay.took_other() || look.as_deref() == Some(payments::READER_LOST_IT) || ago >= asks_for => None,
             "sent" | "unknown" if asks_for < payments::NO_ANSWER => {
                 Some("Harbor still asks the provider about this. A person can let go of it after 20 hours.")
