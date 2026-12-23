@@ -405,8 +405,8 @@ async fn contacts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, id: 
     .await?;
     // What was decided goes along with the email, and a decision for one of them is one for the person they are.
     sqlx::query(
-        "INSERT INTO people.email_decision AS k (person_id, email, decided_by, decided_at) SELECT $1, email, decided_by, decided_at FROM people.email_decision WHERE person_id = $2
-         ON CONFLICT (person_id, email) DO UPDATE SET decided_by = excluded.decided_by, decided_at = excluded.decided_at WHERE k.decided_by IS NULL",
+        "INSERT INTO people.email_decision (person_id, email, decided_by, decided_at) SELECT $1, email, decided_by, decided_at FROM people.email_decision WHERE person_id = $2
+         ON CONFLICT (person_id, email) DO NOTHING",
     )
     .bind(id)
     .bind(gone)

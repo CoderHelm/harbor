@@ -1319,6 +1319,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/emails-to-confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Emails that nobody at the club has decided about, of people who act or pay for others, 100 at a time. With such an email
+         *     somebody signs in and sees what is theirs. They act for nobody, and freeze or cancel no membership that others are on.
+         */
+        get: operations["listEmailsToConfirm"];
+        put?: never;
+        /**
+         * Say that these emails are theirs, after you looked at them. From then on they act for those they hold rights over. A person
+         *     who signed in within the last ten minutes does this, and only one who looks after members at every club that knows them
+         *     or anybody they hold rights over.
+         */
+        post: operations["confirmEmails"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/endless-freezes": {
         parameters: {
             query?: never;
@@ -1505,7 +1530,7 @@ export interface paths {
         /**
          * Change someone's role in a household. Making someone the main contact replaces the one before. Where it makes an adult
          *     of somebody who counts as a child, it takes a person who signed in within the last ten minutes. Where it makes a child
-         *     of somebody who can sign in, it takes a person.
+         *     of somebody who can sign in, or whom somebody holds rights over, it takes a person.
          */
         patch: operations["changeHouseholdRole"];
         trace?: never;
@@ -1570,7 +1595,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add someone to a household, or move them into it. Adding somebody who can sign in as a child takes a person. */
+        /** Add someone to a household, or move them into it. Adding somebody as a child who can sign in, or whom somebody holds rights over, takes a person. */
         post: operations["addToHousehold"];
         delete?: never;
         options?: never;
@@ -1767,7 +1792,8 @@ export interface paths {
         put?: never;
         /**
          * Allow what waits of an import, or leave it out. Allowing rights also decides that the emails of whoever gets them are
-         *     theirs. A person who signed in within the last ten minutes does this, at a club that knows everybody it is about.
+         *     theirs, so send those along. When one is missing, nothing is settled and the answer is `email_undecided`. A person who
+         *     signed in within the last ten minutes does this, at a club that knows everybody it is about.
          */
         post: operations["settleImportWaiting"];
         delete?: never;
@@ -2248,7 +2274,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Freeze or cancel, where the plan allows it.
+         * Freeze or cancel, where the plan allows it. Refused with `email_undecided` as its preview is.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["changeMyMembership"];
@@ -2267,7 +2293,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** See what a freeze or a cancellation does. Nothing is saved. */
+        /**
+         * See what a freeze or a cancellation does. Nothing is saved. When others are on the membership and nobody at the club has
+         *     confirmed the member's email, both this and the change are refused with `email_undecided`.
+         */
         post: operations["previewMyChange"];
         delete?: never;
         options?: never;
@@ -3588,7 +3617,7 @@ export interface paths {
         /** Find people. */
         get: operations["findPeople"];
         put?: never;
-        /** Add a person. */
+        /** Add a person. Their email counts as decided only when somebody adds them who signed in within the last ten minutes. */
         post: operations["addPerson"];
         delete?: never;
         options?: never;
@@ -3613,7 +3642,7 @@ export interface paths {
         /**
          * Change a person. Needs `If-Match` with the version you read. Another birth date than the one that is there, and anything
          *     that makes an adult of somebody who counts as a child, takes a person who signed in within the last ten minutes. What
-         *     makes a child of somebody who can sign in takes a person.
+         *     makes a child of somebody who can sign in, or whom somebody holds rights over, takes a person.
          */
         patch: operations["changePerson"];
         trace?: never;
@@ -5284,8 +5313,8 @@ export interface components {
         };
         AskEmail: {
             /**
-             * @description Whether a person at the club decided that it is theirs. Nobody did when a key or a feed brought it, or when it was
-             *     there before Harbor kept that. Allowing rights for them decides it.
+             * @description Whether a person at the club decided that it is theirs. Nobody did when a key or a feed brought it, or when
+             *     Harbor cannot tell. Allowing rights for them decides it.
              */
             decided: boolean;
             /** @example ada@example.com */
@@ -5346,6 +5375,8 @@ export interface components {
         AsksSettled: {
             /** @description False leaves them out, and what is in Harbor stays. */
             allow: boolean;
+            /** @description For rights: the emails of whoever gets them that nobody has decided about, as `importWaiting` gave them and you looked at them. */
+            emails?: components["schemas"]["TheirEmails"][];
             /** @description Up to 100, as `importWaiting` gives them. */
             ids: string[];
         };
@@ -6492,6 +6523,11 @@ export interface components {
              */
             instead_of?: string | null;
         };
+        EmailProblem: {
+            detail: string;
+            /** Format: uuid */
+            person_id: string;
+        };
         EmailSettled: {
             /**
              * @description How you know which email is right.
@@ -6500,6 +6536,45 @@ export interface components {
             how: string;
             /** @description The new email is theirs, although somebody with the old one said it was not them. */
             theirs?: boolean;
+        };
+        /** @description Somebody who acts or pays for others, with emails that nobody at the club has decided about. */
+        EmailToConfirm: {
+            /**
+             * @description Whom they hold rights over, now or from a later day, as far as your clubs know them.
+             * @example [
+             *       "Ben Moss"
+             *     ]
+             */
+            acts_for: string[];
+            /** Format: date */
+            birth_date?: string | null;
+            emails: string[];
+            /**
+             * @description A key, a feed or a script brought their record, an email or a right they hold. Look at these first. Harbor knows only
+             *     the last import of each, so false does not say that nothing of it came that way.
+             */
+            from_a_program: boolean;
+            /** @example Ada Moss */
+            name: string;
+            /** @description Others on the memberships they pay for, as far as your clubs know them. */
+            pays_for: string[];
+            /** Format: uuid */
+            person_id: string;
+        };
+        EmailsConfirmed: {
+            /**
+             * @description How you know that they are theirs. It stays in the history of each of them, with your name and the time.
+             * @example Compared with the signed forms
+             */
+            how: string;
+            /** @description Up to 100 people, each with every email that `listEmailsToConfirm` gave for them. */
+            people: components["schemas"]["TheirEmails"][];
+        };
+        EmailsDone: {
+            /** Format: int64 */
+            confirmed: number;
+            /** @description Those that stay as they were, with the reason. */
+            refused: components["schemas"]["EmailProblem"][];
         };
         Employee: {
             /** Format: date */
@@ -11321,6 +11396,17 @@ export interface components {
             scored: number;
             /** Format: int64 */
             won: number;
+        };
+        /** @description Emails of one person that you looked at. */
+        TheirEmails: {
+            /**
+             * @example [
+             *       "ada@example.com"
+             *     ]
+             */
+            emails: string[];
+            /** Format: uuid */
+            person_id: string;
         };
         TieChange: {
             /** @description As in `addRelationship`. Only more rights or a later end need it. */
@@ -16471,6 +16557,98 @@ export interface operations {
             };
         };
     };
+    listEmailsToConfirm: {
+        parameters: {
+            query?: {
+                /** @description The `person_id` of the last one you have. */
+                after?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailToConfirm"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirmEmails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailsConfirmed"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailsDone"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listEndlessFreezes: {
         parameters: {
             query?: {
@@ -17902,6 +18080,15 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

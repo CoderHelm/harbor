@@ -41,6 +41,16 @@ When the person is known at a club you do not work at, that club has to agree, b
 
 A phone number is given when somebody is added.
 
+## Confirm emails
+
+Whoever reads the email of a parent can act for the child. So with an email that a key, a feed or a script brought, or that nobody can tell about, a member sees only what is their own until somebody here confirms it. The same goes for one you typed when your last sign-in was more than ten minutes ago.
+
+1. Open **Members**, **Emails to confirm**. Each row says whom the member acts or pays for.
+2. Tick the emails you know. Press **Change** beside a wrong one.
+3. Press **Confirm** and write how you know. Harbor may ask you to sign in again first.
+
+Those that a key, a feed or a script brought come first. Every member you confirm has a line in **History** with your name.
+
 ## Write a note
 
 Press **Add a note** on the person's page, write it and press **Save note**. Your colleagues see it with your name and the date.

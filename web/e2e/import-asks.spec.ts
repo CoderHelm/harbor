@@ -49,8 +49,8 @@ test("what a key may not decide waits on the page of the import", async ({ page,
   await expect(milo).not.toBeChecked();
   const row = page.getByRole("row").filter({ has: milo });
   await expect(row.getByRole("link", { name: `Ines ${last}` })).toHaveAttribute("href", /^\/members\//);
-  await expect(row.getByText("born 11 August 2019, new with this import")).toBeVisible();
-  await expect(row.getByText(`ines.${now}@example.com, which nobody has confirmed`)).toBeVisible();
+  await expect(row.getByText("born Aug 11, 2019, new with this import")).toBeVisible();
+  await expect(row.getByText(`Nobody has decided yet that ines.${now}@example.com is theirs`)).toBeVisible();
   await expect(page.getByRole("button", { name: "Allow" })).toBeDisabled();
   await look(page, "import-to-allow");
   const tessa = page.getByLabel(`Ines ${last} can book for and see the details of Tessa ${last}.`);
@@ -94,4 +94,47 @@ test("an email nobody decided about is confirmed before it gives rights", async 
   await page.goto(`/members/${noor}`);
   await expect(page.getByText(email)).toBeVisible();
   await expect(page.getByText("Nobody has confirmed that it is theirs")).toHaveCount(0);
+});
+
+test("staff look through the emails nobody has confirmed and confirm several", async ({ page, playwright }) => {
+  const now = Date.now(), last = `Tarn ${now}`;
+  const staff = () => ({ headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() } });
+  const made = await page.request.post("/v1/keys", { ...staff(), data: { name: `Adds families ${now}`, permissions: ["people.read", "people.write"] } });
+  const { key: secret } = (await made.json()) as { key: string };
+  const key = await playwright.request.newContext({ baseURL: base, extraHTTPHeaders: { "x-api-key": secret } });
+  const add = async (person: object) => {
+    const r = await key.post("/v1/people", { headers: { "idempotency-key": crypto.randomUUID() }, data: { last_name: last, ...person } });
+    expect(r.ok(), await r.text()).toBe(true);
+    return ((await r.json()) as { id: string }).id;
+  };
+  const child = await add({ first_name: "Pia", birth_date: "2018-02-03" });
+  const plans = (await (await page.request.get("/v1/plans")).json()) as { id: string; people_covered: number }[];
+  const clubs = (await (await page.request.get("/v1/clubs")).json()) as { id: string }[];
+  // Each pays for a membership the child is on.
+  for (const first of ["Ines", "Otis"]) {
+    const parent = await add({ first_name: first, birth_date: "1985-04-01", email: `${first.toLowerCase()}.${now}@example.com` });
+    const sold = await page.request.post("/v1/memberships", { ...staff(), data: { plan_id: plans.find((p) => p.people_covered > 1)!.id, club_id: clubs[0]!.id, holder_id: parent, payer_id: parent, covers: [child], reason: "Walked in" } });
+    expect(sold.ok(), await sold.text()).toBe(true);
+  }
+  await key.dispose();
+
+  await page.goto("/developers/new");
+  await page.getByRole("link", { name: "Confirm emails" }).click();
+  await expect(page.getByRole("heading", { name: "Emails to confirm" })).toBeVisible();
+  const ines = page.getByLabel(`ines.${now}@example.com`), otis = page.getByLabel(`otis.${now}@example.com`);
+  await expect(ines).not.toBeChecked();
+  await expect(page.getByRole("row").filter({ has: ines }).getByText(`Pays for Pia ${last}.`)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm" })).toBeDisabled();
+  await look(page, "emails-to-confirm");
+  await ines.check();
+  await otis.check();
+  await page.getByRole("button", { name: "Confirm 2" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "They are theirs" }).click();
+  await expect(dialog.getByText("Say how you know, in up to 200 characters.")).toBeVisible();
+  await dialog.getByLabel("How do you know they are theirs?").fill("Compared with the signed forms");
+  await dialog.getByRole("button", { name: "They are theirs" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(ines).toHaveCount(0);
+  await expect(otis).toHaveCount(0);
 });

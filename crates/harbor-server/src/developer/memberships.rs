@@ -140,6 +140,25 @@ async fn mine(db: &mut PgConnection, me: &Member, id: Uuid) -> Result<()> {
     if pays { Ok(()) } else { Err(Error::not_found("membership")) }
 }
 
+/// Whoever reads an email that nobody at the club has decided about may not end or freeze a membership others are on. One
+/// that covers nobody but the member stays theirs to change.
+async fn known_for_others(db: &mut PgConnection, me: &Member, id: Uuid) -> Result<()> {
+    let waits: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+             WHERE m.id = $1 AND mp.person_id <> $2 AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(m.club_id)))
+           AND NOT EXISTS (SELECT 1 FROM members.session s JOIN people.email_decision d ON d.person_id = s.person_id AND d.email = s.email WHERE s.id = $3)",
+    )
+    .bind(id)
+    .bind(me.id)
+    .bind(me.session)
+    .fetch_one(db)
+    .await?;
+    if waits {
+        return Err(refuse(403, "email_undecided", "Others are on this membership, and the club has not confirmed yet that your email is yours. Ask them to."));
+    }
+    Ok(())
+}
+
 // -------------------------------------------------------------------- joining
 
 /// Joining, and where to come back to after paying.
@@ -205,9 +224,10 @@ pub async fn options(State(app): State<App>, Extension(parts): Extension<Shared>
     Ok(Json(parts.options(&mut db, id).await?))
 }
 
-/// See what a freeze or a cancellation does. Nothing is saved.
+/// See what a freeze or a cancellation does. Nothing is saved. When others are on the membership and nobody at the club has
+/// confirmed the member's email, both this and the change are refused with `email_undecided`.
 #[utoipa::path(post, path = "/v1/me/memberships/{id}/changes/preview", operation_id = "previewMyChange", tag = "Me", params(("id" = Uuid, Path)), request_body = ChangeAsk,
-    responses((status = 200, body = ChangeEffect), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 200, body = ChangeEffect), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn preview(
     State(app): State<App>,
     Extension(parts): Extension<Shared>,
@@ -218,12 +238,13 @@ pub async fn preview(
     me.asks("membership")?;
     let mut tx = app.pool.begin().await?;
     mine(&mut tx, &me, id).await?;
+    known_for_others(&mut tx, &me, id).await?;
     Ok(Json(parts.preview_change(&mut tx, id, &body).await?))
 }
 
-/// Freeze or cancel, where the plan allows it.
+/// Freeze or cancel, where the plan allows it. Refused with `email_undecided` as its preview is.
 #[utoipa::path(post, path = "/v1/me/memberships/{id}/changes", operation_id = "changeMyMembership", tag = "Me", params(("id" = Uuid, Path)), request_body = ChangeAsk,
-    responses((status = 201, body = ChangeEffect), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = ChangeEffect), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn change(
     State(app): State<App>,
     Extension(parts): Extension<Shared>,
@@ -237,6 +258,7 @@ pub async fn change(
     let mut change = begun!(app, me, headers, &body, &format!("POST /v1/me/memberships/{id}/changes"));
     let tx = &mut change.tx;
     mine(tx, &me, id).await?;
+    known_for_others(tx, &me, id).await?;
     let actor = me.actor();
     let effect = parts.change(tx, Asker { person: me.id, actor: &actor }, id, &body).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &effect)?).await

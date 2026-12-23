@@ -6976,6 +6976,137 @@
         ]
       }
     },
+    "/v1/emails-to-confirm": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Emails that nobody at the club has decided about, of people who act or pay for others, 100 at a time. With such an email\nsomebody signs in and sees what is theirs. They act for nobody, and freeze or cancel no membership that others are on.",
+        "operationId": "listEmailsToConfirm",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `person_id` of the last one you have.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EmailToConfirm"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Say that these emails are theirs, after you looked at them. From then on they act for those they hold rights over. A person\nwho signed in within the last ten minutes does this, and only one who looks after members at every club that knows them\nor anybody they hold rights over.",
+        "operationId": "confirmEmails",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailsConfirmed"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailsDone"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/endless-freezes": {
       "get": {
         "tags": [
@@ -7660,7 +7791,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Change someone's role in a household. Making someone the main contact replaces the one before. Where it makes an adult\nof somebody who counts as a child, it takes a person who signed in within the last ten minutes. Where it makes a child\nof somebody who can sign in, it takes a person.",
+        "summary": "Change someone's role in a household. Making someone the main contact replaces the one before. Where it makes an adult\nof somebody who counts as a child, it takes a person who signed in within the last ten minutes. Where it makes a child\nof somebody who can sign in, or whom somebody holds rights over, it takes a person.",
         "operationId": "changeHouseholdRole",
         "parameters": [
           {
@@ -8039,7 +8170,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Add someone to a household, or move them into it. Adding somebody who can sign in as a child takes a person.",
+        "summary": "Add someone to a household, or move them into it. Adding somebody as a child who can sign in, or whom somebody holds rights over, takes a person.",
         "operationId": "addToHousehold",
         "parameters": [
           {
@@ -9050,7 +9181,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Allow what waits of an import, or leave it out. Allowing rights also decides that the emails of whoever gets them are\ntheirs. A person who signed in within the last ten minutes does this, at a club that knows everybody it is about.",
+        "summary": "Allow what waits of an import, or leave it out. Allowing rights also decides that the emails of whoever gets them are\ntheirs, so send those along. When one is missing, nothing is settled and the answer is `email_undecided`. A person who\nsigned in within the last ten minutes does this, at a club that knows everybody it is about.",
         "operationId": "settleImportWaiting",
         "parameters": [
           {
@@ -9096,6 +9227,16 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11732,7 +11873,7 @@
         "tags": [
           "Me"
         ],
-        "summary": "Freeze or cancel, where the plan allows it.",
+        "summary": "Freeze or cancel, where the plan allows it. Refused with `email_undecided` as its preview is.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeMyMembership",
         "parameters": [
@@ -11842,7 +11983,7 @@
         "tags": [
           "Me"
         ],
-        "summary": "See what a freeze or a cancellation does. Nothing is saved.",
+        "summary": "See what a freeze or a cancellation does. Nothing is saved. When others are on the membership and nobody at the club has\nconfirmed the member's email, both this and the change are refused with `email_undecided`.",
         "operationId": "previewMyChange",
         "parameters": [
           {
@@ -18591,7 +18732,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Add a person.",
+        "summary": "Add a person. Their email counts as decided only when somebody adds them who signed in within the last ten minutes.",
         "operationId": "addPerson",
         "requestBody": {
           "content": {
@@ -18728,7 +18869,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Change a person. Needs `If-Match` with the version you read. Another birth date than the one that is there, and anything\nthat makes an adult of somebody who counts as a child, takes a person who signed in within the last ten minutes. What\nmakes a child of somebody who can sign in takes a person.",
+        "summary": "Change a person. Needs `If-Match` with the version you read. Another birth date than the one that is there, and anything\nthat makes an adult of somebody who counts as a child, takes a person who signed in within the last ten minutes. What\nmakes a child of somebody who can sign in, or whom somebody holds rights over, takes a person.",
         "operationId": "changePerson",
         "parameters": [
           {
@@ -26614,7 +26755,7 @@
         "properties": {
           "decided": {
             "type": "boolean",
-            "description": "Whether a person at the club decided that it is theirs. Nobody did when a key or a feed brought it, or when it was\nthere before Harbor kept that. Allowing rights for them decides it."
+            "description": "Whether a person at the club decided that it is theirs. Nobody did when a key or a feed brought it, or when\nHarbor cannot tell. Allowing rights for them decides it."
           },
           "email": {
             "type": "string",
@@ -26800,6 +26941,13 @@
           "allow": {
             "type": "boolean",
             "description": "False leaves them out, and what is in Harbor stays."
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TheirEmails"
+            },
+            "description": "For rights: the emails of whoever gets them that nobody has decided about, as `importWaiting` gave them and you looked at them."
           },
           "ids": {
             "type": "array",
@@ -30049,6 +30197,22 @@
           }
         }
       },
+      "EmailProblem": {
+        "type": "object",
+        "required": [
+          "person_id",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "EmailSettled": {
         "type": "object",
         "required": [
@@ -30063,6 +30227,104 @@
           "theirs": {
             "type": "boolean",
             "description": "The new email is theirs, although somebody with the old one said it was not them."
+          }
+        }
+      },
+      "EmailToConfirm": {
+        "type": "object",
+        "description": "Somebody who acts or pays for others, with emails that nobody at the club has decided about.",
+        "required": [
+          "person_id",
+          "name",
+          "emails",
+          "acts_for",
+          "pays_for",
+          "from_a_program"
+        ],
+        "properties": {
+          "acts_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Whom they hold rights over, now or from a later day, as far as your clubs know them.",
+            "example": [
+              "Ben Moss"
+            ]
+          },
+          "birth_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "from_a_program": {
+            "type": "boolean",
+            "description": "A key, a feed or a script brought their record, an email or a right they hold. Look at these first. Harbor knows only\nthe last import of each, so false does not say that nothing of it came that way."
+          },
+          "name": {
+            "type": "string",
+            "example": "Ada Moss"
+          },
+          "pays_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Others on the memberships they pay for, as far as your clubs know them."
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "EmailsConfirmed": {
+        "type": "object",
+        "required": [
+          "people",
+          "how"
+        ],
+        "properties": {
+          "how": {
+            "type": "string",
+            "description": "How you know that they are theirs. It stays in the history of each of them, with your name and the time.",
+            "example": "Compared with the signed forms",
+            "maxLength": 200
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TheirEmails"
+            },
+            "description": "Up to 100 people, each with every email that `listEmailsToConfirm` gave for them."
+          }
+        }
+      },
+      "EmailsDone": {
+        "type": "object",
+        "required": [
+          "confirmed",
+          "refused"
+        ],
+        "properties": {
+          "confirmed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "refused": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailProblem"
+            },
+            "description": "Those that stay as they were, with the reason."
           }
         }
       },
@@ -44671,6 +44933,29 @@
           "won": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "TheirEmails": {
+        "type": "object",
+        "description": "Emails of one person that you looked at.",
+        "required": [
+          "person_id",
+          "emails"
+        ],
+        "properties": {
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "ada@example.com"
+            ]
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },

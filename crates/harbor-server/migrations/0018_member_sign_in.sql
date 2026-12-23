@@ -314,16 +314,27 @@ END $$;
 CREATE TABLE people.email_decision (
   person_id   uuid NOT NULL REFERENCES people.person (id),
   email       text NOT NULL CHECK (email = lower(email)),
-  -- nobody for an email that was there before this was written down. What it opened then stays open, and it opens nothing new
-  decided_by  jsonb,
+  decided_by  jsonb NOT NULL,
   decided_at  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (person_id, email)
 );
-INSERT INTO people.email_decision (person_id, email) SELECT DISTINCT person_id, lower(value) FROM people.person_contact WHERE kind = 'email' AND ended_at IS NULL;
+-- Emails that are here already: decided where the records still say that somebody at the club added the person with it, or
+-- sent the files it is from word for word. What a key, a feed or a script brought, and what nobody can tell, is not.
+INSERT INTO people.email_decision (person_id, email, decided_by, decided_at)
+  SELECT DISTINCT ON (c.person_id, lower(c.value)) c.person_id, lower(c.value), o.by, o.at FROM people.person_contact c
+    CROSS JOIN LATERAL (
+      SELECT b.started_by AS by, b.created_at AS at FROM platform.import_record r JOIN platform.import_batch b ON b.id = r.batch_id
+        WHERE r.target_id = c.id AND r.file = 'contacts' AND r.target_version = c.version AND b.feed_id IS NULL AND b.recipe IS NULL
+      UNION ALL
+      SELECT l.actor, l.occurred_at FROM platform.audit_log l
+        WHERE l.person_id = c.person_id AND l.action = 'person.created' AND l.occurred_at = c.created_at AND c.version = 1) o
+    WHERE c.kind = 'email' AND c.ended_at IS NULL AND o.by ->> 'kind' = 'staff'
+      AND NOT EXISTS (SELECT 1 FROM people.person_merge m WHERE m.kept_id = c.person_id)
+    ORDER BY c.person_id, lower(c.value), o.at DESC;
 
 -- The emails somebody can sign in with, the main one first, and whether a person decided that they are theirs.
 CREATE FUNCTION people.emails_of(who uuid) RETURNS TABLE (email text, decided boolean) LANGUAGE sql STABLE AS $$
-  SELECT lower(c.value), bool_or(d.decided_by IS NOT NULL) FROM people.person_contact c
+  SELECT lower(c.value), bool_or(d.person_id IS NOT NULL) FROM people.person_contact c
     LEFT JOIN people.email_decision d ON d.person_id = c.person_id AND d.email = lower(c.value)
     WHERE c.person_id = who AND c.kind = 'email' AND c.ended_at IS NULL GROUP BY 1 ORDER BY bool_or(c.is_primary) DESC, 1
 $$;
@@ -385,6 +396,26 @@ CREATE FUNCTION people.could_sign_in(who people.person) RETURNS boolean LANGUAGE
 CREATE FUNCTION people.acts_for(who uuid) RETURNS uuid[] LANGUAGE sql STABLE
   RETURN ARRAY(SELECT DISTINCT to_person_id FROM people.relationship
     WHERE from_person_id = who AND rights <> '{}' AND (ends_on IS NULL OR ends_on >= members.day(NULL)));
+
+-- Those who hold rights over somebody, now or from a later day.
+CREATE FUNCTION people.held_by(who uuid) RETURNS uuid[] LANGUAGE sql STABLE
+  RETURN ARRAY(SELECT DISTINCT from_person_id FROM people.relationship
+    WHERE to_person_id = who AND rights <> '{}' AND (ends_on IS NULL OR ends_on >= members.day(NULL)));
+
+-- Others on the memberships somebody pays for.
+CREATE FUNCTION people.pays_for(who uuid) RETURNS uuid[] LANGUAGE sql STABLE
+  RETURN ARRAY(SELECT DISTINCT mp.person_id FROM billing.account a JOIN memberships.membership m ON m.account_id = a.id
+      JOIN memberships.membership_person mp ON mp.membership_id = m.id
+    WHERE a.person_id = who AND m.state <> 'ended' AND mp.person_id <> who AND (mp.ends_on IS NULL OR mp.ends_on >= members.day(m.club_id)));
+
+-- Whether a key, a feed or a script brought somebody's record, an email of theirs or a right they hold, as far as Harbor
+-- still knows. Only the last import of a row is known.
+CREATE FUNCTION people.from_a_program(who uuid) RETURNS boolean LANGUAGE sql STABLE
+  RETURN EXISTS (SELECT 1 FROM platform.audit_log l WHERE l.person_id = who AND l.action = 'person.created' AND l.actor ->> 'kind' IN ('key', 'command'))
+    OR EXISTS (SELECT 1 FROM platform.import_record r JOIN platform.import_batch b ON b.id = r.batch_id
+      WHERE (b.started_by ->> 'kind' <> 'staff' OR b.feed_id IS NOT NULL) AND r.target_id IN (
+        SELECT c.id FROM people.person_contact c WHERE c.person_id = who AND c.kind = 'email' AND c.ended_at IS NULL
+        UNION ALL SELECT t.id FROM people.relationship t WHERE t.from_person_id = who));
 
 -- An import takes nothing away from somebody whose club Harbor runs, also not by giving the row to somebody else.
 CREATE FUNCTION platform.guard_whose_it_was() RETURNS trigger LANGUAGE plpgsql AS $$

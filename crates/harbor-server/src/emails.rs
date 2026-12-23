@@ -2,12 +2,13 @@
 //! other way: the one before is told and can object, what stood on it ends, and money waits for the new one.
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::PgConnection;
-use utoipa::ToSchema;
+use sqlx::{FromRow, PgConnection};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::App;
@@ -61,8 +62,8 @@ pub(crate) async fn all_agree(db: &mut PgConnection, caller: &Caller, person: Uu
 /// Writes down who decided that these emails are theirs.
 pub(crate) async fn keep(db: &mut PgConnection, person: Uuid, emails: &[String], by: &Value) -> Result<()> {
     sqlx::query(
-        "INSERT INTO people.email_decision AS d (person_id, email, decided_by) SELECT DISTINCT $1::uuid, lower(e), $3::jsonb FROM unnest($2::text[]) e
-         ON CONFLICT (person_id, email) DO UPDATE SET decided_by = excluded.decided_by, decided_at = now() WHERE d.decided_by IS NULL",
+        "INSERT INTO people.email_decision (person_id, email, decided_by) SELECT DISTINCT $1::uuid, lower(e), $3::jsonb FROM unnest($2::text[]) e
+         ON CONFLICT (person_id, email) DO NOTHING",
     )
     .bind(person)
     .bind(emails)
@@ -74,7 +75,7 @@ pub(crate) async fn keep(db: &mut PgConnection, person: Uuid, emails: &[String],
 
 /// The emails nobody at the club has decided about. Holds their record, so that no other one arrives before this is over.
 pub(crate) async fn undecided(db: &mut PgConnection, person: Uuid) -> Result<Vec<String>> {
-    sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *db).await?;
+    people::lock(db, &[person]).await?;
     Ok(sqlx::query_scalar("SELECT people.undecided_emails($1)").bind(person).fetch_one(db).await?)
 }
 
@@ -94,6 +95,12 @@ pub(crate) async fn decide(db: &mut PgConnection, caller: &Caller, person: Uuid,
 /// Whoever reads an email of somebody acts for everybody they hold rights over. So before they get a right, a person has
 /// seen every email that nobody decided about, and sends them along.
 pub(crate) async fn seen(db: &mut PgConnection, caller: &Caller, person: Uuid, mine: &Option<Vec<Uuid>>, emails: &[String]) -> Result<()> {
+    let open = shown(db, person, emails).await?;
+    decide(db, caller, person, mine, &open, "Confirmed when rights were given").await
+}
+
+/// The emails nobody has decided about, when all of them are among those that were sent.
+pub(crate) async fn shown(db: &mut PgConnection, person: Uuid, emails: &[String]) -> Result<Vec<String>> {
     let open = undecided(db, person).await?;
     let sent: Vec<String> = emails.iter().map(|e| e.trim().to_lowercase()).collect();
     if open.iter().any(|e| !sent.contains(e)) {
@@ -106,7 +113,7 @@ pub(crate) async fn seen(db: &mut PgConnection, caller: &Caller, person: Uuid, m
         );
         return Err(Error::because(409, "email_undecided", detail));
     }
-    decide(db, caller, person, mine, &open, "Confirmed when rights were given").await
+    Ok(open)
 }
 
 /// Correct a member's email. Whoever has the email before is told and can say that it was not them. Sign-ins that stood on
@@ -119,13 +126,7 @@ pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mine = caller.clubs("people.write")?;
     caller.proved_person()?;
     let expected = change::expected_version(&headers)?;
-    let how = body.how.trim();
-    if how.is_empty() || how.chars().count() > 200 {
-        return Err(Error::invalid("how", "Say how you know, in up to 200 characters."));
-    }
-    if harbor_core::check::holds_card_number(how) {
-        return Err(Error::invalid("how", "This seems to hold a card number. Never write one here."));
-    }
+    let how = explained(&body.how)?;
     let email = body.email.as_deref().map(str::trim).filter(|e| !e.is_empty());
     let email = email.map(|e| harbor_core::check::email(e).ok_or_else(|| Error::invalid("email", "This is not an email address."))).transpose()?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PUT /v1/people/{id}/email {expected}")).await? {
@@ -182,4 +183,136 @@ pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     audit(tx, &actor, "person.email_changed", ("person", id), Some(id), was, Some(json!({ "email": email, "reason": how }))).await?;
     event(tx, &actor, "person.updated", ("person", id), after.version, json!({ "changed": ["email"] })).await?;
     change.finish(&app, Answer::new(StatusCode::OK, after.version, &after)?).await
+}
+
+// --------------------------------------------------------- those nobody decided about
+
+/// Somebody who acts or pays for others, with emails that nobody at the club has decided about.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct EmailToConfirm {
+    pub person_id: Uuid,
+    #[schema(example = "Ada Moss")]
+    pub name: String,
+    pub birth_date: Option<NaiveDate>,
+    pub emails: Vec<String>,
+    /// Whom they hold rights over, now or from a later day, as far as your clubs know them.
+    #[schema(example = json!(["Ben Moss"]))]
+    pub acts_for: Vec<String>,
+    /// Others on the memberships they pay for, as far as your clubs know them.
+    pub pays_for: Vec<String>,
+    /// A key, a feed or a script brought their record, an email or a right they hold. Look at these first. Harbor knows only
+    /// the last import of each, so false does not say that nothing of it came that way.
+    pub from_a_program: bool,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct EmailsFind {
+    /// The `person_id` of the last one you have.
+    pub after: Option<Uuid>,
+}
+
+const PAGE: usize = 100;
+
+/// Emails that nobody at the club has decided about, of people who act or pay for others, 100 at a time. With such an email
+/// somebody signs in and sees what is theirs. They act for nobody, and freeze or cancel no membership that others are on.
+#[utoipa::path(get, path = "/v1/emails-to-confirm", operation_id = "listEmailsToConfirm", tag = "People", params(EmailsFind), responses((status = 200, body = [EmailToConfirm])))]
+pub async fn to_confirm(State(app): State<App>, caller: Caller, Query(q): Query<EmailsFind>) -> Result<Json<Vec<EmailToConfirm>>> {
+    let mine = caller.clubs("people.write")?;
+    let sql = format!(
+        "WITH found AS (SELECT p.id, p.first_name, p.last_name, p.birth_date, people.undecided_emails(p.id) AS emails, people.from_a_program(p.id) AS from_a_program,
+             people.acts_for(p.id) AS acts, people.pays_for(p.id) AS pays
+           FROM people.person p WHERE p.id = $2 OR p.status = 'active' AND EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND c.ended_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM people.email_decision d WHERE d.person_id = p.id AND d.email = lower(c.value)))
+             AND (people.acts_for(p.id) <> '{{}}' OR people.pays_for(p.id) <> '{{}}') AND people.at_clubs(p.id, $1))
+         SELECT f.id AS person_id, f.first_name || ' ' || f.last_name AS name, f.birth_date, f.emails, f.from_a_program,
+           ARRAY(SELECT o.first_name || ' ' || o.last_name FROM people.person o WHERE o.id = ANY(f.acts) AND people.at_clubs(o.id, $1) ORDER BY 1) AS acts_for,
+           ARRAY(SELECT o.first_name || ' ' || o.last_name FROM people.person o WHERE o.id = ANY(f.pays) AND people.at_clubs(o.id, $1) ORDER BY 1) AS pays_for
+         FROM found f WHERE f.id IS DISTINCT FROM $2
+           AND ($2 IS NULL OR (NOT f.from_a_program, f.last_name, f.first_name, f.id) > (SELECT NOT l.from_a_program, l.last_name, l.first_name, l.id FROM found l WHERE l.id = $2))
+         ORDER BY NOT f.from_a_program, f.last_name, f.first_name, f.id LIMIT {PAGE}"
+    );
+    Ok(Json(sqlx::query_as(crate::db::fixed(sql)).bind(mine).bind(q.after).fetch_all(&app.pool).await?))
+}
+
+/// Emails of one person that you looked at.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct TheirEmails {
+    pub person_id: Uuid,
+    #[schema(example = json!(["ada@example.com"]))]
+    pub emails: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct EmailsConfirmed {
+    /// Up to 100 people, each with every email that `listEmailsToConfirm` gave for them.
+    pub people: Vec<TheirEmails>,
+    /// How you know that they are theirs. It stays in the history of each of them, with your name and the time.
+    #[schema(example = "Compared with the signed forms", max_length = 200)]
+    pub how: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct EmailProblem {
+    pub person_id: Uuid,
+    pub detail: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct EmailsDone {
+    pub confirmed: i64,
+    /// Those that stay as they were, with the reason.
+    pub refused: Vec<EmailProblem>,
+}
+
+/// Say that these emails are theirs, after you looked at them. From then on they act for those they hold rights over. A person
+/// who signed in within the last ten minutes does this, and only one who looks after members at every club that knows them
+/// or anybody they hold rights over.
+#[utoipa::path(post, path = "/v1/emails-to-confirm", operation_id = "confirmEmails", tag = "People", request_body = EmailsConfirmed,
+    responses((status = 200, body = EmailsDone), (status = 403, body = Problem), (status = 422, body = Problem)))]
+pub async fn confirm(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<EmailsConfirmed>) -> Result<Answer> {
+    let mine = caller.clubs("people.write")?;
+    caller.proved_person()?;
+    let how = explained(&body.how)?;
+    if body.people.is_empty() || body.people.len() > PAGE {
+        return Err(Error::invalid("people", format!("Choose between 1 and {PAGE}.")));
+    }
+    let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/emails-to-confirm").await? {
+        Begin::New(change) => change,
+        Begin::Repeat(answer) => return Ok(answer),
+    };
+    let tx = &mut change.tx;
+    people::lock(tx, &body.people.iter().map(|p| p.person_id).collect::<Vec<_>>()).await?;
+    let mut done = EmailsDone { confirmed: 0, refused: Vec::new() };
+    for them in &body.people {
+        match confirm_one(tx, &caller, &mine, them, how).await {
+            Ok(()) => done.confirmed += 1,
+            Err(Error::Told(p)) => done.refused.push(EmailProblem { person_id: them.person_id, detail: p.detail }),
+            Err(e) => return Err(e),
+        }
+    }
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &done)?).await
+}
+
+/// What refuses here is said before anything is written.
+async fn confirm_one(tx: &mut PgConnection, caller: &Caller, mine: &Option<Vec<Uuid>>, them: &TheirEmails, how: &str) -> Result<()> {
+    if people::known_at(tx, them.person_id, mine).await? != them.person_id {
+        return Err(Error::conflict("Their record was made one with another. Look at them again."));
+    }
+    let open = undecided(tx, them.person_id).await?;
+    if open.iter().any(|e| !them.emails.iter().any(|s| s.trim().to_lowercase() == *e)) {
+        return Err(Error::conflict(format!("They have {} too by now. Look at them again.", open.join(" and "))));
+    }
+    decide(tx, caller, them.person_id, mine, &open, how).await
+}
+
+fn explained(how: &str) -> Result<&str> {
+    let how = how.trim();
+    if how.is_empty() || how.chars().count() > 200 {
+        return Err(Error::invalid("how", "Say how you know, in up to 200 characters."));
+    }
+    if harbor_core::check::holds_card_number(how) {
+        return Err(Error::invalid("how", "This seems to hold a card number. Never write one here."));
+    }
+    Ok(how)
 }

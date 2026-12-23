@@ -102,7 +102,7 @@ function Beside({ person: p }: { person: Person }) {
               {c.kind === "email" ? <a href={`mailto:${c.value}`}>{c.value}</a> : c.kind === "phone" ? <a href={`tel:${c.value}`}>{phone(c.value ?? "")}</a>
                 : <address>{[c.line1, c.line2, [c.city, c.region, c.postal_code].filter(Boolean).join(" ")].filter(Boolean).map((l) => <span key={l}>{l}</span>)}</address>}
               {c.label && <small>{c.label}</small>}
-              {c.decided === false && p.relationships.some((r) => r.holds && r.rights.length > 0) && <small>Nobody has confirmed that it is theirs</small>}
+              {c.decided === false && <small>Nobody has confirmed that it is theirs</small>}
               {writes && c.kind === "email" && <div><TextButton aria-label={`Change the email ${c.value}`} onClick={() => setEmail(c)}>Change</TextButton></div>}
             </li>
           ))}

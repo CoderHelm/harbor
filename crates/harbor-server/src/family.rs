@@ -375,7 +375,7 @@ pub struct NewHomePerson {
     pub end_ties: Vec<Uuid>,
 }
 
-/// Add someone to a household, or move them into it. Adding somebody who can sign in as a child takes a person.
+/// Add someone to a household, or move them into it. Adding somebody as a child who can sign in, or whom somebody holds rights over, takes a person.
 #[utoipa::path(post, path = "/v1/households/{id}/people", operation_id = "addToHousehold", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewHomePerson,
     responses((status = 201, body = Home), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewHomePerson>) -> Result<Answer> {
@@ -449,7 +449,7 @@ async fn place(db: &mut PgConnection, id: Uuid, expected: i32, clubs: &Option<Ve
 
 /// Change someone's role in a household. Making someone the main contact replaces the one before. Where it makes an adult
 /// of somebody who counts as a child, it takes a person who signed in within the last ten minutes. Where it makes a child
-/// of somebody who can sign in, it takes a person.
+/// of somebody who can sign in, or whom somebody holds rights over, it takes a person.
 #[utoipa::path(patch, path = "/v1/household-people/{id}", operation_id = "changeHouseholdRole", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = RoleChange,
     responses((status = 200, body = Home), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RoleChange>) -> Result<Answer> {
@@ -461,6 +461,9 @@ pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    // People before places, as an import takes them.
+    let theirs: Vec<Uuid> = sqlx::query_scalar("SELECT person_id FROM people.household_member WHERE id = $1").bind(id).fetch_all(&mut **tx).await?;
+    people::lock(tx, &theirs).await?;
     let (household, person, old) = place(tx, id, expected, &clubs).await?;
     let was = people::counts_as(tx, person).await?;
     let name = full_name(tx, person).await?;
@@ -740,6 +743,10 @@ pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<U
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    // People before ties, as an import takes them.
+    let both: Vec<Uuid> =
+        sqlx::query_scalar("SELECT unnest(ARRAY[from_person_id, to_person_id]) FROM people.relationship WHERE id = $1").bind(id).fetch_all(&mut **tx).await?;
+    people::lock(tx, &both).await?;
     let before = tie(tx, id).await?;
     our_tie(tx, &before, &clubs).await?;
     if before.version != expected {

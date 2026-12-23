@@ -61,13 +61,15 @@ Some rows decide who can sign in and act for whom:
 
 - rights over another person
 - an email for somebody who holds such rights
-- another birth date, and whatever makes an adult of a child or a child of somebody who can sign in
+- another birth date, and whatever makes an adult of a child, or a child of somebody who can sign in or whom somebody holds rights over
 
 **Whoever sent the files decides about these.** If that is you, and you may edit members at every club, Harbor asks you to sign in again and then loads them. The history of everybody concerned says that you allowed it.
 
 If somebody else or a script sent the files, or matched them, everything but these rows is loaded. They wait on this page under **For a person to allow**. Open the people, tick what is right, and press **Allow** or **Leave out**.
 
 A right can wait in your own load too. That is when whoever gets it has an email in Harbor that a script brought and that is not in your files. The row names the email. Allowing the right says that the email is theirs.
+
+**Emails that a script brought** open nothing for others until somebody at the club confirms them. **Members**, **Emails to confirm** lists everybody who acts or pays for others with such an email. Tick those you know, press **Confirm**, and say how you know. Loading files of your own with these emails in them does the same for all of them.
 
 A file that is not the one that was checked is refused. Send it again.
 

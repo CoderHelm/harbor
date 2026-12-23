@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use harbor_core::bring::{self, Converted};
 use harbor_core::check::{self, Checked, Folder, Known, Row, Severity};
-use harbor_core::format::{self, FILES, File, HARBOR_SOURCE, Kind};
+use harbor_core::format::{self, Column, FILES, File, HARBOR_SOURCE, Kind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -180,6 +180,14 @@ pub(crate) async fn follow(db: &mut PgConnection) -> Result<()> {
 struct Links(HashMap<&'static str, HashMap<String, Uuid>>);
 
 impl Links {
+    /// Whom a column of this row is about.
+    fn person(&self, column: &Column, row: &Row) -> Option<Uuid> {
+        if !matches!(column.kind, Kind::Ref("people")) {
+            return None;
+        }
+        self.0.get("people")?.get(row.text(column.name)?).copied()
+    }
+
     async fn read(db: &mut PgConnection, source: &str) -> Result<Self> {
         let mut out: HashMap<&'static str, HashMap<String, Uuid>> = HashMap::new();
         let targets: HashSet<&'static str> =
@@ -710,6 +718,11 @@ async fn load_chunk(
 ) -> Result<(Vec<Refused>, Vec<Told>)> {
     use sqlx::Connection;
     let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
+    if asks::ASKED.contains(&w.spec.name) {
+        let there: Vec<Uuid> = here(db, w.source, w.spec.name, &keys, false).await?.values().map(|h| h.target).collect();
+        let named = |row: &Row| w.spec.columns.iter().filter_map(|c| links.person(c, row)).collect::<Vec<_>>();
+        asks::hold_people_of(db, w.spec.name, &chunk.iter().flat_map(named).collect::<Vec<_>>(), &there).await?;
+    }
     let mut here = here(db, w.source, w.spec.name, &keys, true).await?;
     mark_settled(db, w.spec.name, &mut here).await?;
     let mut refused = Vec::new();
@@ -718,10 +731,10 @@ async fn load_chunk(
     let mut incoming = Vec::new();
     let mut arrived = Vec::new();
     // Whoever decides about the files decides about an email in them that is there already too.
-    let mut same: Vec<(Uuid, String)> = Vec::new();
-    let mut stays = |row: &Row, found: Option<&Here>| {
+    let mut same: Vec<asks::Email> = Vec::new();
+    let mut stays = |row: &Row, found: Option<&Here>, links: &Links| {
         if let (Some(h), "contacts", Some(_), Some(email)) = (found, w.spec.name, w.decided_by, row.text("value")) {
-            same.push((h.target, email.to_lowercase()));
+            same.extend(w.spec.columns.iter().find_map(|c| links.person(c, row)).map(|whose| (h.target, whose, email.to_lowercase())));
         }
     };
     let merged: Vec<Option<(Row, bool)>> = chunk
@@ -766,14 +779,14 @@ async fn load_chunk(
                 row
             }
             Some((_, false)) => {
-                stays(row, found);
+                stays(row, found, links);
                 counts.same += 1;
                 continue;
             }
             _ => row,
         };
         if matches!(what, Fate::Same | Fate::Kept) {
-            stays(row, found);
+            stays(row, found, links);
             counts.add(what);
             continue;
         }

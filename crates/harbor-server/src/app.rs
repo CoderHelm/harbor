@@ -263,6 +263,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(people::find, people::create))
         .routes(routes!(people::read, people::update))
         .routes(routes!(crate::emails::change))
+        .routes(routes!(crate::emails::to_confirm, crate::emails::confirm))
         .routes(routes!(people::add_note))
         .routes(routes!(adults::say))
         .routes(routes!(family::read))

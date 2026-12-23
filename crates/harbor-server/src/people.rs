@@ -555,7 +555,7 @@ async fn club_exists(db: &mut PgConnection, club: Option<Uuid>) -> Result<()> {
     Ok(())
 }
 
-/// Add a person.
+/// Add a person. Their email counts as decided only when somebody adds them who signed in within the last ten minutes.
 #[utoipa::path(post, path = "/v1/people", operation_id = "addPerson", tag = "People", request_body = NewPerson,
     responses((status = 201, body = Profile), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPerson>) -> Result<Answer> {
@@ -604,7 +604,8 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     }
     let made = profile(tx, id, false).await?;
     let actor = caller.actor();
-    if caller.person().is_ok() {
+    // Without a fresh sign-in the record is made all the same, and the email opens nothing for others until it is confirmed.
+    if caller.proved_person().is_ok() {
         emails::keep(tx, id, email.as_slice(), &actor).await?;
     }
     audit(tx, &actor, "person.created", ("person", id), Some(id), None, Some(serde_json::to_value(&made)?)).await?;
@@ -620,23 +621,33 @@ pub(crate) async fn adult(db: &mut PgConnection, id: Uuid) -> Result<bool> {
 /// How somebody counts before a change that can make an adult or a child of them.
 pub(crate) struct Standing {
     adult: bool,
-    could_sign_in: bool,
+    /// They can sign in, or somebody holds rights over them, which begin to count the moment they are a child.
+    matters: bool,
+}
+
+/// In the order everybody takes them, so that two who want the same ones never wait for each other.
+pub(crate) async fn lock(db: &mut PgConnection, people: &[Uuid]) -> Result<()> {
+    sqlx::query("SELECT 1 FROM people.person WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(people).execute(db).await?;
+    Ok(())
 }
 
 /// Locked first, so that two changes cannot each see a child and make an adult together.
 pub(crate) async fn counts_as(db: &mut PgConnection, id: Uuid) -> Result<Standing> {
-    sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *db).await?;
-    let (adult, could_sign_in) =
-        sqlx::query_as("SELECT people.is_adult(p), people.could_sign_in(p) FROM people.person p WHERE id = $1").bind(id).fetch_one(db).await?;
-    Ok(Standing { adult, could_sign_in })
+    lock(db, &[id]).await?;
+    let (adult, matters) =
+        sqlx::query_as("SELECT people.is_adult(p), people.could_sign_in(p) OR people.held_by(p.id) <> '{}' FROM people.person p WHERE id = $1")
+            .bind(id)
+            .fetch_one(db)
+            .await?;
+    Ok(Standing { adult, matters })
 }
 
 /// An adult signs in alone, and nobody acts for them any more. So whatever makes a child an adult asks for somebody who
-/// just signed in, and whatever makes a child of somebody who can sign in asks for a person.
+/// just signed in, and whatever makes a child of somebody who can sign in, or whom somebody holds rights over, asks for a person.
 pub(crate) async fn turned(db: &mut PgConnection, caller: &Caller, id: Uuid, was: &Standing) -> Result<()> {
     match (was.adult, adult(db, id).await?) {
         (false, true) => caller.proved_person(),
-        (true, false) if was.could_sign_in => caller.person().map(|_| ()),
+        (true, false) if was.matters => caller.person().map(|_| ()),
         _ => Ok(()),
     }
 }
@@ -655,7 +666,7 @@ pub struct PersonChange {
 
 /// Change a person. Needs `If-Match` with the version you read. Another birth date than the one that is there, and anything
 /// that makes an adult of somebody who counts as a child, takes a person who signed in within the last ten minutes. What
-/// makes a child of somebody who can sign in takes a person.
+/// makes a child of somebody who can sign in, or whom somebody holds rights over, takes a person.
 #[utoipa::path(patch, path = "/v1/people/{id}", operation_id = "changePerson", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = PersonChange,
     responses((status = 200, body = Profile), (status = 403, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<PersonChange>) -> Result<Answer> {

@@ -423,11 +423,15 @@ async fn one_home_counts_as_one_address(pool: PgPool) {
     use tower::ServiceExt;
     let w = World::new(pool).await;
     w.run("DELETE FROM members.rate").await;
+    // Counted by the minute. When a new one begins on the way, more than 60 of these still fall into one of the two.
     let mut last = 0;
-    for n in 0..61 {
+    for n in 0..121 {
         let mut r = axum::http::Request::get("/v1/oauth/not-me?token=x").body(Body::empty()).unwrap();
         r.extensions_mut().insert(harbor::address::Address(format!("2001:db8:1:2::{n:x}")));
         last = harbor::app::router(w.app.clone()).oneshot(r).await.unwrap().status().as_u16();
+        if last == 429 {
+            break;
+        }
     }
     assert_eq!(last, 429);
     let mut r = axum::http::Request::get("/v1/oauth/not-me?token=x").body(Body::empty()).unwrap();

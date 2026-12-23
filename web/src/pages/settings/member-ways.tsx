@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, once, type Schemas, sure } from "../../api";
 import { many } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
+import { EmailsWait } from "../emails-to-confirm";
 import { Addresses } from "./email";
 import { Copy, when } from "./parts";
 
@@ -22,6 +23,7 @@ export function MemberWays() {
     <Page title="Members' sign-in" about="How members sign in on your website and in your apps. A code by email always works.">
       {error ? <Failed error={error} again={() => { settings.refetch(); providers.refetch(); }} /> : !settings.data || !providers.data ? <Loading rows={5} /> : (
         <>
+          <EmailsWait />
           <Settings key={settings.data.version} now={settings.data} />
           <Section title="Accounts members have somewhere else" aside={settings.data.address && <Link className="link" to={`${here}/new`}>Add one</Link>}>
             {providers.data.length > 0 ? (

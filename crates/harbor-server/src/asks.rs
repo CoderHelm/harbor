@@ -18,6 +18,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
+use crate::emails::TheirEmails;
 use crate::error::{Error, Problem, Result};
 use crate::{emails, family, imports, people};
 
@@ -87,11 +88,40 @@ pub(crate) struct Held {
     allowed: Vec<Open>,
     /// People who count as children for something other than a date or what staff said.
     children: Vec<Uuid>,
-    /// People who can sign in and count as adults for no more than that nothing says child.
-    adults: Vec<Uuid>,
+    /// People who can sign in, or whom somebody holds rights over, and who count as adults for no more than that nothing
+    /// says child. With whether they can sign in.
+    adults: Vec<(Uuid, bool)>,
     emails: Vec<NewEmail>,
     /// Emails in the files that were loaded before.
-    same: Vec<(Uuid, String)>,
+    same: Vec<Email>,
+}
+
+/// An email in the files, with the contact it became and whose the files say it is.
+pub(crate) type Email = (Uuid, Uuid, String);
+
+/// Whoever changes one of these people elsewhere at this moment is waited for, so that two changes cannot each see a child
+/// and make an adult together. People come before their emails, places, ties and waiting rows everywhere, so that two who
+/// want the same ones never wait for each other. `named` are those in the rows, and `rows` those that are here already.
+pub(crate) async fn hold_people_of(db: &mut PgConnection, file: &str, named: &[Uuid], rows: &[Uuid]) -> Result<()> {
+    if ASKED.contains(&file) {
+        let who = people_of(db, file, named, rows).await?;
+        people::lock(db, &who).await?;
+    }
+    Ok(())
+}
+
+async fn people_of(db: &mut PgConnection, file: &str, named: &[Uuid], rows: &[Uuid]) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT unnest($2::uuid[]) UNION SELECT unnest($3::uuid[]) WHERE $1 = 'people'
+         UNION SELECT person_id FROM people.household_member WHERE $1 = 'household_members' AND id = ANY($3)
+         UNION SELECT person_id FROM people.person_contact WHERE $1 = 'contacts' AND id = ANY($3)
+         UNION SELECT unnest(ARRAY[from_person_id, to_person_id]) FROM people.relationship WHERE $1 = 'relationships' AND id = ANY($3)",
+    )
+    .bind(file)
+    .bind(named)
+    .bind(rows)
+    .fetch_all(db)
+    .await?)
 }
 
 /// Whose record a row is about: a tie, somebody's email, or else the person.
@@ -101,13 +131,13 @@ fn about(file: &str) -> &str {
 
 /// Takes out of these rows what waits for a person, and leaves in its place what is there now. When whoever brings them
 /// decides, the rows stay as they are, but for rights of somebody whose email no person has decided about. `same` are the
-/// contacts in these files that need no writing.
+/// emails in these files that need no writing. Whom the rows are about is locked already.
 pub(crate) async fn hold_back(
     db: &mut PgConnection,
     batch: Uuid,
     file: &str,
     rows: Vec<(Uuid, &mut Value)>,
-    same: Vec<(Uuid, String)>,
+    same: Vec<Email>,
     decided_by: Option<&Value>,
 ) -> Result<Held> {
     if !ASKED.contains(&file) || rows.is_empty() && same.is_empty() {
@@ -115,22 +145,9 @@ pub(crate) async fn hold_back(
     }
     let ids: Vec<Uuid> = rows.iter().map(|r| r.0).chain(same.iter().map(|s| s.0)).collect();
     let named = |column: &str| rows.iter().filter_map(|r| r.1[column].as_str()?.parse::<Uuid>().ok()).collect::<Vec<_>>();
-    let who: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT unnest($2::uuid[]) UNION SELECT unnest($3::uuid[]) WHERE $1 = 'people'
-         UNION SELECT person_id FROM people.household_member WHERE $1 = 'household_members' AND id = ANY($3)
-         UNION SELECT person_id FROM people.person_contact WHERE $1 = 'contacts' AND id = ANY($3)
-         UNION SELECT to_person_id FROM people.relationship WHERE $1 = 'relationships' AND id = ANY($3)",
-    )
-    .bind(file)
-    .bind([named("person_id"), named("from_person_id"), named("to_person_id")].concat())
-    .bind(&ids)
-    .fetch_all(&mut *db)
-    .await?;
-    // Whoever changes one of them elsewhere at this moment is waited for, so that two changes cannot each see a child
-    // and make an adult together.
-    sqlx::query("SELECT 1 FROM people.person WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&who).execute(&mut *db).await?;
-    let stand: Vec<(Uuid, bool, bool)> = sqlx::query_as(
-        "SELECT p.id, people.is_adult(p), people.could_sign_in(p) FROM people.person p WHERE p.id = ANY($1) AND $2 <> 'contacts' AND p.birth_date IS NULL AND p.adult_said IS NULL
+    let who = people_of(db, file, &[named("person_id"), named("from_person_id"), named("to_person_id")].concat(), &ids).await?;
+    let stand: Vec<(Uuid, bool, bool, bool)> = sqlx::query_as(
+        "SELECT p.id, people.is_adult(p), people.could_sign_in(p), people.held_by(p.id) <> '{}' FROM people.person p WHERE p.id = ANY($1) AND $2 <> 'contacts' AND p.birth_date IS NULL AND p.adult_said IS NULL
            AND platform.person_runner(p.id, 'people') IS DISTINCT FROM 'here'",
     )
     .bind(&who)
@@ -138,7 +155,7 @@ pub(crate) async fn hold_back(
     .fetch_all(&mut *db)
     .await?;
     let children = stand.iter().filter(|p| !p.1).map(|p| p.0).collect();
-    let adults: Vec<Uuid> = stand.iter().filter(|p| p.2).map(|p| p.0).collect();
+    let adults: Vec<(Uuid, bool)> = stand.iter().filter(|p| p.1 && (p.2 || p.3)).map(|p| (p.0, p.2)).collect();
     let unsure: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM unnest($1::uuid[]) id WHERE $2 = 'relationships' AND people.undecided_emails(id) <> '{}'")
         .bind(&who)
         .bind(file)
@@ -154,7 +171,7 @@ pub(crate) async fn hold_back(
     let allowed = in_words(db, batch, about(file), &decided).await?;
     if decided_by.is_none() {
         // What stands is said while the rows are written, since a sign-in ends the moment somebody becomes a child.
-        sqlx::query("UPDATE people.person SET adult_said = true WHERE id = ANY($1)").bind(&adults).execute(&mut *db).await?;
+        sqlx::query("UPDATE people.person SET adult_said = true WHERE id = ANY($1)").bind(ids_of(&adults)).execute(&mut *db).await?;
     }
     Ok(Held { asks, allowed, children, adults, emails: new_emails, same })
 }
@@ -276,14 +293,16 @@ async fn hold_people(db: &mut PgConnection, ids: &[Uuid], rows: &mut [(Uuid, &mu
         id: Uuid,
         birth_date: Option<NaiveDate>,
         adult_said: Option<bool>,
-        /// Whether the date in the row makes an adult of a child, or a child of somebody who can sign in.
+        /// Whether the date in the row makes an adult of a child, or a child of somebody for whom that `matters`.
         turns: bool,
-        signs_in: bool,
+        /// Whether they can sign in, or somebody holds rights over them.
+        matters: bool,
     }
     let dates: Vec<Option<NaiveDate>> = rows.iter().map(|(_, v)| v["birth_date"].as_str().and_then(|d| d.parse().ok())).collect();
     let now: Vec<Now> = sqlx::query_as(
-        "SELECT p.id, p.birth_date, p.adult_said, coalesce(CASE WHEN people.of_age(x.born) THEN NOT people.is_adult(p) ELSE people.could_sign_in(p) END, false) AND x.born IS NOT NULL AS turns,
-           people.could_sign_in(p) AS signs_in FROM people.person p JOIN unnest($1::uuid[], $2::date[]) x(id, born) ON x.id = p.id",
+        "SELECT p.id, p.birth_date, p.adult_said, coalesce(CASE WHEN people.of_age(x.born) THEN NOT people.is_adult(p) ELSE m.matters END, false) AND x.born IS NOT NULL AS turns, m.matters
+         FROM people.person p JOIN unnest($1::uuid[], $2::date[]) x(id, born) ON x.id = p.id
+         CROSS JOIN LATERAL (SELECT people.is_adult(p) AND (people.could_sign_in(p) OR people.held_by(p.id) <> '{}') AS matters) m",
     )
     .bind(ids)
     .bind(&dates)
@@ -301,7 +320,7 @@ async fn hold_people(db: &mut PgConnection, ids: &[Uuid], rows: &mut [(Uuid, &mu
             values["birth_date"] = json!(was);
         }
         let says = values["adult_said"].as_bool();
-        if says == Some(true) && said != says || says == Some(false) && said != says && now.signs_in {
+        if says == Some(true) && said != says || says == Some(false) && said != says && now.matters {
             stands.insert("adult_said".into(), json!(said));
             wants.insert("adult_said".into(), json!(says));
             values["adult_said"] = json!(said);
@@ -360,14 +379,14 @@ impl Held {
         let turned = |adult: bool| Ask { stands: json!({ "adult_said": !adult }), wants: json!({ "adult_said": adult }) };
         if let Some(by) = decided_by {
             if file == "contacts" {
-                let new = written.iter().filter_map(|w| Some((w.0, w.1["value"].as_str()?.to_lowercase())));
+                let new = written.iter().filter_map(|w| Some((w.0, w.1["person_id"].as_str()?.parse().ok()?, w.1["value"].as_str()?.to_lowercase())));
                 decide_emails(db, batch, by, new.chain(self.same).collect(), &self.emails).await?;
             }
             let now: Vec<(Uuid, bool)> = sqlx::query_as(
                 "SELECT p.id, people.is_adult(p) FROM people.person p WHERE p.id = ANY($1::uuid[] || $2::uuid[]) AND people.is_adult(p) = (p.id = ANY($1)) AND p.birth_date IS NULL AND p.adult_said IS NULL",
             )
             .bind(&self.children)
-            .bind(&self.adults)
+            .bind(ids_of(&self.adults))
             .fetch_all(&mut *db)
             .await?;
             let mut allowed: Vec<Open> = self.allowed.into_iter().filter(|a| ids.contains(&a.target_id)).collect();
@@ -375,7 +394,8 @@ impl Held {
             let more = now.into_iter().map(|(id, adult)| (id, turned(adult))).collect();
             for mut open in in_words(db, batch, "people", &more).await? {
                 let adult = adults.get(&open.target_id) == Some(&true);
-                (open.grows, open.loses) = (adult, !adult);
+                (open.grows, open.shrinks) = (adult, !adult);
+                open.signs_in = self.adults.contains(&(open.target_id, true));
                 allowed.push(open);
             }
             return decided(db, batch, by, allowed).await;
@@ -390,33 +410,38 @@ impl Held {
         let same: Vec<Uuid> = sqlx::query_scalar(
             "UPDATE people.person p SET adult_said = NULL WHERE id = ANY($1) AND (birth_date IS NOT NULL OR (SELECT a.looks_adult FROM people.adult_now a WHERE a.person_id = p.id)) RETURNING id",
         )
-        .bind(&self.adults)
+        .bind(ids_of(&self.adults))
         .fetch_all(&mut *db)
         .await?;
         for id in grown {
             put(db, batch, "people", id, &turned(true)).await?;
         }
-        for id in self.adults.iter().filter(|id| !same.contains(id)) {
+        for (id, _) in self.adults.iter().filter(|a| !same.contains(&a.0)) {
             put(db, batch, "people", *id, &turned(false)).await?;
         }
         Ok(())
     }
 }
 
+fn ids_of(people: &[(Uuid, bool)]) -> Vec<Uuid> {
+    people.iter().map(|p| p.0).collect()
+}
+
 /// Whoever decides about files decides that every email in them belongs to whom they say, also one that was there before.
-/// Those that were told as `new` already are not told again.
-async fn decide_emails(db: &mut PgConnection, batch: Uuid, by: &Value, rows: Vec<(Uuid, String)>, new: &[NewEmail]) -> Result<()> {
-    let (ids, emails): (Vec<Uuid>, Vec<String>) = rows.into_iter().unzip();
+/// One that is on somebody else's record by now is not what the files say, so nothing is decided about it. Those that were
+/// told as `new` already are not told again.
+async fn decide_emails(db: &mut PgConnection, batch: Uuid, by: &Value, rows: Vec<Email>, new: &[NewEmail]) -> Result<()> {
     let decided: Vec<(Uuid, String, bool)> = sqlx::query_as(
-        "WITH made AS (INSERT INTO people.email_decision AS d (person_id, email, decided_by)
-           SELECT DISTINCT c.person_id, x.email, $4::jsonb FROM unnest($2::uuid[], $3::text[]) x(id, email)
-             JOIN people.person_contact c ON c.id = x.id AND c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = x.email
-           ON CONFLICT (person_id, email) DO UPDATE SET decided_by = excluded.decided_by, decided_at = now() WHERE d.decided_by IS NULL RETURNING person_id, email)
+        "WITH made AS (INSERT INTO people.email_decision (person_id, email, decided_by)
+           SELECT DISTINCT c.person_id, x.email, $5::jsonb FROM unnest($2::uuid[], $3::uuid[], $4::text[]) x(id, person, email)
+             JOIN people.person_contact c ON c.id = x.id AND c.person_id = x.person AND c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = x.email
+           ON CONFLICT (person_id, email) DO NOTHING RETURNING person_id, email)
          SELECT m.person_id, m.email, p.created_at < b.created_at FROM made m JOIN people.person p ON p.id = m.person_id JOIN platform.import_batch b ON b.id = $1",
     )
     .bind(batch)
-    .bind(ids)
-    .bind(emails)
+    .bind(rows.iter().map(|r| r.0).collect::<Vec<_>>())
+    .bind(rows.iter().map(|r| r.1).collect::<Vec<_>>())
+    .bind(rows.iter().map(|r| r.2.as_str()).collect::<Vec<_>>())
     .bind(by)
     .fetch_all(&mut *db)
     .await?;
@@ -524,8 +549,8 @@ pub struct AskPerson {
 pub struct AskEmail {
     #[schema(example = "ada@example.com")]
     pub email: String,
-    /// Whether a person at the club decided that it is theirs. Nobody did when a key or a feed brought it, or when it was
-    /// there before Harbor kept that. Allowing rights for them decides it.
+    /// Whether a person at the club decided that it is theirs. Nobody did when a key or a feed brought it, or when
+    /// Harbor cannot tell. Allowing rights for them decides it.
     pub decided: bool,
 }
 
@@ -571,14 +596,18 @@ struct Open {
     acts_for: Vec<String>,
     /// It makes an adult of a child.
     grows: bool,
-    /// It makes a child of somebody who can sign in.
-    loses: bool,
+    /// It makes a child of an adult.
+    shrinks: bool,
+    signs_in: bool,
+    /// Who would act for them then.
+    held_by: Vec<String>,
 }
 const FIELDS: &str = "SELECT a.id, a.file, a.target_id, a.stands, a.wants, p.id AS person_id, p.first_name || ' ' || p.last_name AS person, p.birth_date AS person_born, p.created_at >= b.created_at AS person_new,
     h.id AS holder_id, h.first_name || ' ' || h.last_name AS holder, h.birth_date AS holder_born, h.created_at >= b.created_at AS holder_new,
     ARRAY(SELECT c.first_name || ' ' || c.last_name FROM people.person c WHERE a.file = 'contacts' AND c.id = ANY(people.acts_for(p.id)) ORDER BY 1 LIMIT 5) AS acts_for,
     (SELECT coalesce(jsonb_agg(e), '[]') FROM people.emails_of(p.id) e) AS person_emails, (SELECT coalesce(jsonb_agg(e), '[]') FROM people.emails_of(h.id) e) AS holder_emails,
-    a.file = 'people' AND x.adult AND NOT people.is_adult(p) AS grows, a.file = 'people' AND NOT x.adult AND people.could_sign_in(p) AS loses";
+    a.file = 'people' AND x.adult AND NOT people.is_adult(p) AS grows, a.file = 'people' AND NOT x.adult AND people.is_adult(p) AS shrinks, people.could_sign_in(p) AS signs_in,
+    ARRAY(SELECT c.first_name || ' ' || c.last_name FROM people.person c WHERE c.id = ANY(people.held_by(p.id)) ORDER BY 1 LIMIT 5) AS held_by";
 const WHOM: &str = "JOIN platform.import_batch b ON b.id = $1
   JOIN people.person p ON p.id = CASE a.file WHEN 'people' THEN a.target_id WHEN 'contacts' THEN (a.wants ->> 'person_id')::uuid ELSE (a.wants ->> 'to_person_id')::uuid END
   LEFT JOIN people.person h ON a.file = 'relationships' AND h.id = (a.wants ->> 'from_person_id')::uuid
@@ -648,11 +677,17 @@ impl Open {
         if let Some(adult) = self.wants["adult_said"].as_bool() {
             parts.push(if adult { "is an adult in the files" } else { "is a child in the files" }.into());
         }
-        let so = match (self.grows, self.loses) {
-            (true, _) => ", so they would be an adult",
-            (_, true) => ", so they could not sign in any more",
-            _ => "",
-        };
+        let mut so = Vec::new();
+        if self.grows {
+            so.push("they would be an adult".to_string());
+        }
+        if self.shrinks && self.signs_in {
+            so.push("they could not sign in any more".into());
+        }
+        if self.shrinks && !self.held_by.is_empty() {
+            so.push(format!("{} could act for them", self.held_by.join(" and ")));
+        }
+        let so = if so.is_empty() { String::new() } else { format!(", so {}", so.join(", and ")) };
         Ok(format!("{who} {}{so}.", parts.join(", and ")))
     }
 
@@ -690,6 +725,9 @@ pub struct AsksSettled {
     pub ids: Vec<Uuid>,
     /// False leaves them out, and what is in Harbor stays.
     pub allow: bool,
+    /// For rights: the emails of whoever gets them that nobody has decided about, as `importWaiting` gave them and you looked at them.
+    #[serde(default)]
+    pub emails: Vec<TheirEmails>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -706,9 +744,10 @@ pub struct AsksDone {
 }
 
 /// Allow what waits of an import, or leave it out. Allowing rights also decides that the emails of whoever gets them are
-/// theirs. A person who signed in within the last ten minutes does this, at a club that knows everybody it is about.
+/// theirs, so send those along. When one is missing, nothing is settled and the answer is `email_undecided`. A person who
+/// signed in within the last ten minutes does this, at a club that knows everybody it is about.
 #[utoipa::path(post, path = "/v1/imports/{id}/waiting", operation_id = "settleImportWaiting", tag = "Moving data", params(("id" = Uuid, Path)), request_body = AsksSettled,
-    responses((status = 200, body = AsksDone), (status = 403, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 200, body = AsksDone), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AsksSettled>) -> Result<Answer> {
     caller.need("imports.run")?;
     let mine = caller.clubs("people.write")?;
@@ -722,6 +761,15 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     };
     let tx = &mut change.tx;
     let actor = caller.actor();
+    // An import that writes the same rows again takes the people first too.
+    let about: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT x::uuid FROM platform.import_ask a CROSS JOIN LATERAL unnest(ARRAY[a.wants ->> 'person_id', a.wants ->> 'from_person_id', a.wants ->> 'to_person_id',
+           CASE a.file WHEN 'people' THEN a.target_id::text END]) x WHERE a.id = ANY($1) AND x IS NOT NULL",
+    )
+    .bind(&body.ids)
+    .fetch_all(&mut **tx)
+    .await?;
+    people::lock(tx, &about).await?;
     sqlx::query("SELECT 1 FROM platform.import_ask WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&body.ids).execute(&mut **tx).await?;
     let open: Vec<Open> = sqlx::query_as(open("AND a.id = ANY($3) ORDER BY a.id")).bind(id).bind(&mine).bind(&body.ids).fetch_all(&mut **tx).await?;
     let mut done = Vec::new();
@@ -732,6 +780,10 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .filter(|id| !known.contains(id))
         .map(|id| AskProblem { id: *id, detail: "It is settled already, or your clubs do not know everybody it is about.".into() })
         .collect();
+    for holder in open.iter().filter(|_| body.allow).filter_map(|a| a.holder_id) {
+        let sent = body.emails.iter().find(|e| e.person_id == holder).map(|e| e.emails.as_slice()).unwrap_or_default();
+        emails::shown(tx, holder, sent).await?;
+    }
     for ask in open {
         if body.allow {
             // The rule about who runs a club's people holds here as it did for the import itself.
@@ -788,10 +840,7 @@ async fn still_loaded(db: &mut PgConnection, file: &str, target: Uuid, was: i32,
 
 async fn allow_tie(tx: &mut PgConnection, caller: &Caller, mine: &Option<Vec<Uuid>>, ask: &Open) -> Result<()> {
     let (stands, wants): (Tie, Tie) = (serde_json::from_value(ask.stands.clone())?, serde_json::from_value(ask.wants.clone())?);
-    let (open, shown) = (emails::undecided(tx, wants.from_person_id).await?, ask.undecided());
-    if open.iter().any(|e| !shown.contains(e)) {
-        return Err(changed_since());
-    }
+    let open = emails::undecided(tx, wants.from_person_id).await?;
     let before = family::tie(tx, ask.target_id).await?;
     let same = (before.from_person_id, before.to_person_id, before.ends_on) == (stands.from_person_id, stands.to_person_id, stands.ends_on)
         && before.rights.len() == stands.rights.len()

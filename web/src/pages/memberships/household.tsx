@@ -157,9 +157,9 @@ function ChangeTie({ tie: t, holder, who, whom, onClose }: { tie: Tie; holder: s
   const wrong = wrongIn(save);
   return (
     <Ask title={`${who} for ${whom}`} button="Save" save={save.error ? save : { ...save, error: end.error }} onClose={onClose} fields={["ends_on"]}>
+      {doubts.ask}
       <Rights legend={`${who} may`} value={all} onChange={setAll} />
       <DateField label="Last day" optional value={until} onChange={setUntil} hint="Leave it empty for no end." error={wrong("ends_on")} />
-      {doubts.ask}
       <p><TextButton onClick={() => { if (!end.isPending) end.mutate(); }}>End it now</TextButton></p>
     </Ask>
   );
@@ -179,6 +179,7 @@ function NewTie({ person, name, family, onClose }: { person: string; name: strin
   const wrong = wrongIn(save);
   return (
     <Ask title="Who may do what" button="Add" ready={who !== null && kind !== undefined} save={save} onClose={onClose} fields={["ends_on", "from_person_id", "to_person_id", "kind"]}>
+      {doubts.ask}
       <PersonField label="Other person" value={who} onChange={setWho} first={near} error={wrong("from_person_id") ?? wrong("to_person_id")} />
       <div className="two">
         <Choose label="Kind" value={code} onChange={(e) => { setCode(e.target.value); setAll(family.kinds.find((k) => k.code === e.target.value)?.default_rights ?? []); }} error={wrong("kind")}>{family.kinds.map((k) => <option key={k.code} value={k.code}>{k.name}</option>)}</Choose>
@@ -186,7 +187,6 @@ function NewTie({ person, name, family, onClose }: { person: string; name: strin
       </div>
       <Rights legend={`${from} may, for ${to}`} value={all} onChange={setAll} />
       <DateField label="Last day" optional value={until} onChange={setUntil} hint="Leave it empty for no end." error={wrong("ends_on")} />
-      {doubts.ask}
     </Ask>
   );
 }

@@ -5,6 +5,7 @@ import api, { Failure, type Schemas, ask, once, sure } from "../api";
 import { useClub } from "../club";
 import { Area, Button, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Section, Tick, toast } from "../ui";
 import { Proof } from "./developer-proof";
+import { EmailsWait } from "./emails-to-confirm";
 import "./developers.css";
 
 type App = Schemas["RegisteredApp"];
@@ -21,6 +22,7 @@ export function Developers() {
   const apps = useApps();
   return (
     <Page title="Developers" about="Show your classes and prices on your own website, and let members book there." actions={apps.data?.length ? <LinkButton kind="main" to="/developers/new">Add a website or app</LinkButton> : undefined}>
+      <EmailsWait />
       {apps.error ? <Failed error={apps.error} again={() => apps.refetch()} /> : !apps.data ? <Loading rows={3} /> : apps.data.length === 0
         ? <Empty title="No website or app yet" action={<LinkButton kind="main" to="/developers/new">Add a website or app</LinkButton>}>Add your website to get its key.</Empty>
         : (
@@ -50,7 +52,7 @@ export function DeveloperApp() {
   const { id } = useParams();
   const apps = useApps();
   const app = apps.data?.find((a) => a.id === id);
-  if (id === "new") return <Page title="Add a website or app"><Form /></Page>;
+  if (id === "new") return <Page title="Add a website or app"><EmailsWait /><Form /></Page>;
   if (apps.error) return <Page title="Website or app"><Failed error={apps.error} again={() => apps.refetch()} /></Page>;
   if (!apps.data) return <Page title="Website or app"><Loading rows={5} /></Page>;
   if (!app) return <Page title="Not found"><Empty title="This one is gone" action={<LinkButton to="/developers">See the others</LinkButton>} /></Page>;

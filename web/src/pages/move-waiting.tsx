@@ -6,9 +6,10 @@ import { count, date, local, many } from "../format";
 import { useMay } from "../session";
 import { Button, Failed, Loading, More, Section, Tick, toast } from "../ui";
 
-/** Tells one person from another of the same name. */
+/** Tells one person from another of the same name. An email nobody has confirmed is in the sentence above already. */
 function Who({ of }: { of: Schemas["AskPerson"] }) {
-  return <small><Link className="link" to={`/members/${of.id}`}>{of.name}</Link>, {of.birth_date ? `born ${date(of.birth_date)}` : "no birth date"}{of.is_new && ", new with this import"}{of.emails.length > 0 && `. ${of.emails.map((e) => e.email + (e.decided ? "" : ", which nobody has confirmed")).join("; ")}`}</small>;
+  const emails = of.emails.filter((e) => e.decided).map((e) => e.email);
+  return <small><Link className="link" to={`/members/${of.id}`}>{of.name}</Link>, {of.birth_date ? `born ${date(of.birth_date)}` : "no birth date"}{of.is_new && ", new with this import"}{emails.length > 0 && `. ${emails.join(", ")}`}</small>;
 }
 
 /** Rights, emails and birth dates that came without a person who may decide them. Whoever allows them has seen them, so nothing is chosen at first. */
@@ -21,13 +22,15 @@ export function Waiting({ import: i }: { import: Schemas["Import"] }) {
     queryFn: ({ pageParam }) => ask(api.GET("/v1/imports/{id}/waiting", { params: { ...path, query: { after: pageParam } } })),
     getNextPageParam: (last) => (last.length === 100 ? last.at(-1)?.id : undefined),
   });
-  const rows = q.data?.pages.flat() ?? [], chosen = rows.filter((r) => on.includes(r.id)).map((r) => r.id);
+  const rows = q.data?.pages.flat() ?? [], chosen = rows.filter((r) => on.includes(r.id));
   const settle = useMutation({
     mutationFn: async (allow: boolean) => {
       const all = { settled: 0, refused: [] as Schemas["AskProblem"][] };
       for (let at = 0; at < chosen.length; at += 100) {
-        const key = once();
-        const done = await sure(() => api.POST("/v1/imports/{id}/waiting", { params: path, headers: key, body: { ids: chosen.slice(at, at + 100), allow } }));
+        const key = once(), some = chosen.slice(at, at + 100);
+        // Harbor compares them with those it has by then, so nobody allows an email that was not here to read.
+        const emails = some.flatMap(({ holder: h }) => (h ? [{ person_id: h.id, emails: h.emails.filter((e) => !e.decided).map((e) => e.email) }] : []));
+        const done = await sure(() => api.POST("/v1/imports/{id}/waiting", { params: path, headers: key, body: { ids: some.map((r) => r.id), allow, emails } }));
         all.settled += done.settled;
         all.refused.push(...done.refused);
       }

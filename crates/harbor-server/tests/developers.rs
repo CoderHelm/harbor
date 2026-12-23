@@ -1604,6 +1604,41 @@ async fn joining_freezing_and_leaving_follow_the_plan(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_email_nobody_decided_about_ends_no_membership_that_others_are_on(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ada = w.sign_in("ada@example.com", &[]).await;
+    let plans = w.public(&format!("/v1/public/plans?club_id={}", w.club)).await.body;
+    let at = |n: u64| common::day() + chrono::Days::new(n);
+    let freeze = json!({ "kind": "freeze", "from": at(3), "until": at(30) });
+    let mut made = Vec::new();
+    for children in [json!([w.person("Ben").await]), json!([])] {
+        let ask = json!({ "plan_id": plans[0]["id"], "club_id": w.club, "children": children, "return_url": format!("{SITE}/welcome") });
+        let joined = w.me(&ada, "POST", "/v1/me/memberships", Some(ask)).await;
+        assert_eq!(joined.status, 201, "{}", joined.text);
+        made.push(format!("/v1/me/memberships/{}/changes", joined.body["membership_id"].as_str().unwrap()));
+    }
+    sqlx::query("DELETE FROM people.email_decision").execute(&w.app.pool).await.unwrap();
+    for path in [made[0].clone(), format!("{}/preview", made[0])] {
+        let r = w.me(&ada, "POST", &path, Some(freeze.clone())).await;
+        assert_eq!((r.status, r.body["type"].as_str()), (403, Some("email_undecided")), "{path}: {}", r.text);
+    }
+    // What they pay for they still see, and one that is only theirs is theirs to change.
+    let list = w.me(&ada, "GET", "/v1/me/memberships", None).await.body;
+    let family = list.as_array().unwrap().iter().find(|m| made[0].contains(m["id"].as_str().unwrap())).unwrap();
+    assert!(family["covers"].as_array().unwrap().contains(&json!("Ben")) && family["price"].is_object(), "{family}");
+    let r = w.me(&ada, "POST", &made[1], Some(freeze.clone())).await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    sqlx::query(
+        "INSERT INTO people.email_decision (person_id, email, decided_by) SELECT id, 'ada@example.com', '{}' FROM people.person WHERE first_name = 'Ada'",
+    )
+    .execute(&w.app.pool)
+    .await
+    .unwrap();
+    let r = w.me(&ada, "POST", &made[0], Some(freeze)).await;
+    assert_eq!(r.status, 201, "{}", r.text);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_member_moves_no_money_without_a_key_and_none_twice(pool: PgPool) {
     let w = World::new(pool).await;
     let ada = w.sign_in("ada@example.com", &[]).await;
