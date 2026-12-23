@@ -77,7 +77,7 @@ fn password_way() -> Way {
     Way { id: PASSWORD.into(), name: "Email and password".into(), kind: PASSWORD.into() }
 }
 
-#[utoipa::path(get, path = "/v1/session/options", operation_id = "signInOptions", tag = "Session", responses((status = 200, body = SignInOptions)))]
+#[utoipa::path(get, path = "/v1/session/options", operation_id = "signInOptions", tag = "Session", security(()), responses((status = 200, body = SignInOptions)))]
 pub async fn options(State(app): State<App>) -> Result<Json<SignInOptions>> {
     let on: Vec<(Uuid, String, String)> =
         sqlx::query_as("SELECT id, name, kind FROM platform.sign_in_provider WHERE on_at IS NOT NULL ORDER BY on_at, id").fetch_all(&app.pool).await?;
@@ -183,7 +183,7 @@ fn link_used_up(app: &App) -> &'static str {
 }
 
 /// Go to a sign-in page. The browser is remembered, and only it can come back.
-#[utoipa::path(post, path = "/v1/session/begin", operation_id = "beginSignIn", tag = "Session", request_body = Begin,
+#[utoipa::path(post, path = "/v1/session/begin", operation_id = "beginSignIn", tag = "Session", security(()), request_body = Begin,
     responses((status = 200, body = Trip), (status = 401, body = Problem), (status = 404, body = Problem)))]
 pub async fn begin(State(app): State<App>, method: Method, headers: HeaderMap, Json(body): Json<Begin>) -> Result<Response> {
     auth::same_site(&method, &headers)?;
@@ -302,7 +302,7 @@ struct Attempt {
 }
 
 /// Come back from a sign-in page.
-#[utoipa::path(post, path = "/v1/session/return", operation_id = "finishSignIn", tag = "Session", request_body = Return,
+#[utoipa::path(post, path = "/v1/session/return", operation_id = "finishSignIn", tag = "Session", security(()), request_body = Return,
     responses((status = 200, body = Arrived), (status = 202, body = Arrived), (status = 401, body = Problem), (status = 403, body = Problem)))]
 pub async fn come_back(State(app): State<App>, method: Method, headers: HeaderMap, Json(body): Json<Return>) -> Result<Response> {
     auth::same_site(&method, &headers)?;
@@ -681,7 +681,7 @@ pub struct LinkSignIn {
 }
 
 /// Sign in with a link that works once.
-#[utoipa::path(post, path = "/v1/session", operation_id = "signInWithLink", tag = "Session", request_body = LinkSignIn,
+#[utoipa::path(post, path = "/v1/session", operation_id = "signInWithLink", tag = "Session", security(()), request_body = LinkSignIn,
     responses((status = 204), (status = 401, body = Problem)))]
 pub async fn sign_in(State(app): State<App>, headers: HeaderMap, Json(body): Json<LinkSignIn>) -> Result<Response> {
     // A team gives none out itself. The front door makes one for whoever made the team, and the
@@ -954,7 +954,7 @@ pub struct SignedOut {
     pub go_to: Option<String>,
 }
 
-#[utoipa::path(delete, path = "/v1/session", operation_id = "signOut", tag = "Session", responses((status = 200, body = SignedOut)))]
+#[utoipa::path(delete, path = "/v1/session", operation_id = "signOut", tag = "Session", security(()), responses((status = 200, body = SignedOut)))]
 pub async fn sign_out(State(app): State<App>, method: Method, headers: HeaderMap) -> Result<Response> {
     auth::same_site(&method, &headers)?;
     // A locked session can be signed out of as well.

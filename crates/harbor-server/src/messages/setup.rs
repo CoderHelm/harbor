@@ -444,7 +444,7 @@ async fn stop_link(db: &mut PgConnection, code: &str) -> Result<StopRow> {
 }
 
 /// What a link under news stops. It works without signing in and changes nothing.
-#[utoipa::path(get, path = "/v1/unsubscribe/{code}", operation_id = "readNewsStop", tag = "Messages", params(("code" = String, Path)), responses((status = 200, body = NewsStop), (status = 404, body = Problem)))]
+#[utoipa::path(get, path = "/v1/unsubscribe/{code}", operation_id = "readNewsStop", tag = "Messages", security(()), params(("code" = String, Path)), responses((status = 200, body = NewsStop), (status = 404, body = Problem)))]
 pub async fn read_stop(State(app): State<App>, Path(code): Path<String>) -> Result<Json<NewsStop>> {
     let mut db = app.pool.acquire().await?;
     let (person, channel, club) = stop_link(&mut db, &code).await?;
@@ -453,7 +453,7 @@ pub async fn read_stop(State(app): State<App>, Path(code): Path<String>) -> Resu
 }
 
 /// Stop news. Mailboxes call this themselves when somebody presses their own button, so it asks for nothing else.
-#[utoipa::path(post, path = "/v1/unsubscribe/{code}", operation_id = "stopNews", tag = "Messages", params(("code" = String, Path)), responses((status = 200, body = NewsStop), (status = 404, body = Problem)))]
+#[utoipa::path(post, path = "/v1/unsubscribe/{code}", operation_id = "stopNews", tag = "Messages", security(()), params(("code" = String, Path)), responses((status = 200, body = NewsStop), (status = 404, body = Problem)))]
 pub async fn stop_news(State(app): State<App>, Path(code): Path<String>) -> Result<Json<NewsStop>> {
     let mut tx = app.pool.begin().await?;
     let (person, channel, club) = stop_link(&mut tx, &code).await?;

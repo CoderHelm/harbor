@@ -829,7 +829,7 @@ fn described() -> (Router<App>, utoipa::openapi::OpenApi) {
 }
 
 /// Whether Harbor and its database answer.
-#[utoipa::path(get, path = "/v1/health", tag = "Health", responses((status = 200, body = Health)))]
+#[utoipa::path(get, path = "/v1/health", tag = "Health", security(()), responses((status = 200, body = Health)))]
 async fn health(State(app): State<App>) -> Result<axum::Json<Health>> {
     sqlx::query("SELECT 1").execute(&app.pool).await?;
     Ok(axum::Json(Health { version: crate::version() }))

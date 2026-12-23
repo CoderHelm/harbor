@@ -228,8 +228,8 @@ fn came_back(r: &Reply) -> (String, String) {
     (get("code"), get("state"))
 }
 
-/// Every route of the API, with ids filled in.
-fn routes() -> Vec<(String, String)> {
+/// Every route that is not open to anyone, with ids filled in. tests/api.rs says which may be open.
+fn closed_routes() -> Vec<(String, String)> {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut all = Vec::new();
     for (path, item) in spec["paths"].as_object().unwrap() {
@@ -237,8 +237,10 @@ fn routes() -> Vec<(String, String)> {
         while let (Some(a), Some(b)) = (whole.find('{'), whole.find('}')) {
             whole.replace_range(a..=b, "0190a000-0000-7000-8000-000000000000");
         }
-        for method in item.as_object().unwrap().keys().filter(|k| ["get", "post", "put", "patch", "delete"].contains(&k.as_str())) {
-            all.push((method.to_uppercase(), whole.clone()));
+        for (method, route) in item.as_object().unwrap() {
+            if route["security"] != json!([]) {
+                all.push((method.to_uppercase(), whole.clone()));
+            }
         }
     }
     all
@@ -253,15 +255,8 @@ async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
     let token = ada["access_token"].as_str().unwrap();
     let (bearer, mut tried) = (format!("Bearer {token}"), 0);
     let session = format!("harbor={token}; __Host-harbor={token}");
-    // What needs nobody signed in. The table in tests/routes says which those are.
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut open = Vec::new();
-    for (path, item) in spec["paths"].as_object().unwrap() {
-        open.extend(item.as_object().unwrap().iter().filter(|o| o.1["security"] == json!([])).map(|o| (o.0.to_uppercase(), path.clone())));
-    }
-    for (method, path) in routes() {
-        let theirs = path.starts_with("/v1/oauth/") || path == "/v1/me" || path.starts_with("/v1/me/");
-        if theirs || open.contains(&(method.clone(), path.clone())) {
+    for (method, path) in closed_routes() {
+        if path == "/v1/me" || path.starts_with("/v1/me/") {
             continue;
         }
         for headers in [&[("authorization", bearer.as_str())][..], &[("x-api-key", token)], &[("cookie", &session), ("x-harbor-request", "1")]] {
@@ -281,7 +276,7 @@ async fn nothing_but_a_members_own_token_opens_their_things(pool: PgPool) {
     let (key, refresh) = (format!("Bearer {}", w.key), format!("Bearer {}", ada["refresh_token"].as_str().unwrap()));
     let staff_bearer = format!("Bearer {staff}");
     let mut tried = 0;
-    for (method, path) in routes().into_iter().filter(|r| r.1 == "/v1/me" || r.1.starts_with("/v1/me/")) {
+    for (method, path) in closed_routes().into_iter().filter(|r| r.1 == "/v1/me" || r.1.starts_with("/v1/me/")) {
         for headers in [
             &[][..],
             &[("x-api-key", staff.as_str())],
@@ -302,8 +297,8 @@ async fn nothing_but_a_members_own_token_opens_their_things(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_publishable_key_opens_only_what_is_public(pool: PgPool) {
     let w = World::new(pool).await;
-    for (method, path) in routes() {
-        if path.starts_with("/v1/public/") || path.starts_with("/v1/oauth/") || path.starts_with("/v1/session") || path == "/v1/health" {
+    for (method, path) in closed_routes() {
+        if path.starts_with("/v1/public/") {
             continue;
         }
         for headers in [&[("x-harbor-key", w.key.as_str())][..], &[("x-api-key", w.key.as_str())]] {
