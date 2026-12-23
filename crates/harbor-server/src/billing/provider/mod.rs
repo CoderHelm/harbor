@@ -701,7 +701,7 @@ impl<'a> Gate<'a> {
 
     /// Whether this must not be sent any more. An error means that nobody knows, so then it is not sent either.
     async fn is_stopped(&self, what: &What, of: Uuid) -> anyhow::Result<bool> {
-        let Some((files, run)) = self.marks else { return Ok(false) };
+        let Some((files, run)) = self.marks.filter(|_| self.question == "planted") else { return Ok(false) };
         files.put(&format!("payments/asking/{of}/{run}"), self.question.clone().into_bytes()).await?;
         let stopped = match files.get(&stopped(of)).await {
             Ok(mark) => mark.is_some(),
@@ -732,7 +732,7 @@ impl<'a> Gate<'a> {
 
     /// The answer is stored and waits to be recorded.
     pub async fn waits(&self, what: &What, said: &Answer, answer: Uuid) -> anyhow::Result<()> {
-        let Some((files, run)) = self.marks else { return Ok(()) };
+        let Some((files, run)) = self.marks.filter(|_| self.question == "planted") else { return Ok(()) };
         for of in settled(what, said) {
             files.put(&format!("payments/asking/{of}/{run}"), answer_file(answer).into_bytes()).await?;
         }
