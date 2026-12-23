@@ -24,7 +24,8 @@ pub async fn walk(w: &mut Walk, club: &Club) {
         json!({ "kind": "add_addon", "name": "Locker", "price_minor": 1500, "cadence": "monthly", "while_frozen": true }),
         json!({ "kind": "start_share", "agreement_id": deal }),
         json!({ "kind": "end_share", "on": day(3) }),
-        json!({ "kind": "extend", "ends_on": day(400) }),
+        json!({ "kind": "cancel", "last_day": day(60) }),
+        json!({ "kind": "extend", "ends_on": day(90) }),
         json!({ "kind": "extend", "ends_on": null }),
         json!({ "kind": "free_days", "on": day(1), "until": day(7) }),
     ];
@@ -39,10 +40,10 @@ pub async fn walk(w: &mut Walk, club: &Club) {
     for mut change in [
         json!({ "kind": "freeze", "freeze_kind": "medical", "on": day(0) }),
         json!({ "kind": "unfreeze", "on": day(3) }),
+        json!({ "kind": "transfer_club", "club_id": SOUTH }),
         json!({ "kind": "change_payer", "payer_id": EVE }),
         json!({ "kind": "transfer_person", "person_id": EVE }),
-        json!({ "kind": "transfer_club", "club_id": SOUTH }),
-        json!({ "kind": "change_plan", "plan_id": YEARLY, "price_minor": 48000, "price_reason": "list_price", "on": day(5) }),
+        json!({ "kind": "change_plan", "plan_id": YEARLY, "price_minor": 45000, "price_reason": "staff_override", "on": day(5) }),
         json!({ "kind": "cancel", "last_day": day(40) }),
     ] {
         change["reason"] = json!("Asked at the desk");
@@ -56,7 +57,7 @@ pub async fn walk(w: &mut Walk, club: &Club) {
     club.old(FAMILY, CAM, 12900, -40, None).await;
     let rise = |amount: i64| json!({ "plan_id": FAMILY, "club_id": NORTH, "effective_on": day(70), "how": "to", "amount": amount, "reason": "Costs went up" });
     let made = w.does("draftPriceIncrease", &[], rise(13900)).await;
-    let first = w.sql("SELECT membership_id::text FROM memberships.price_increase_item LIMIT 1").await;
+    let first = w.sql("SELECT membership_id::text FROM memberships.price_increase_item WHERE state = 'waiting' LIMIT 1").await;
     w.does("leaveOutOfPriceIncrease", &[&id(&made)], json!({ "membership_id": first, "left_out": true, "why": "Was promised this price" })).await;
     w.does("leaveOutOfPriceIncrease", &[&id(&made)], json!({ "membership_id": first, "left_out": false })).await;
     w.does("commitPriceIncrease", &[&id(&made)], json!({})).await;

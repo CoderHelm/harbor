@@ -317,7 +317,7 @@ mod tests {
         for r in all() {
             assert!(seen.insert(r.0), "{} is there twice", r.0);
             assert!(!r.1.is_empty() && !r.2.is_empty(), "{} says nothing", r.0);
-            assert!(r.2.chars().next().is_some_and(char::is_uppercase), "{}", r.2);
+            assert!(r.2.chars().next().is_some_and(|c| c.is_uppercase() || c == '{'), "{}", r.2);
             for text in [r.2, r.3] {
                 assert_eq!(text.matches('[').count(), text.matches(']').count(), "{text}");
                 assert_eq!(text.matches('{').count(), text.matches('}').count(), "{text}");

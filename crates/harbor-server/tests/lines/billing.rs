@@ -14,8 +14,13 @@ pub async fn walk(w: &mut Walk) {
     splits(w, &town).await;
     let last_month = month().0 - Days::new(3);
     let fees = [missed(&town, 0, last_month, Some(700)).await, missed(&town, 1, last_month, Some(900)).await];
+    // The first is from before Harbor began to charge, so a person decides about it.
+    w.sql(&format!("UPDATE bookings.booking SET cancelled_at = now() - interval '3 days' WHERE id = '{}' RETURNING id::text", fees[0])).await;
+    let began = "INSERT INTO platform.run_by (id, club_id, area, runner, charge_from)";
+    let began = w.sql(&format!("{began} VALUES (gen_random_uuid(), '{}', 'payments', 'here', now() - interval '1 day') RETURNING id::text", town.club)).await;
     w.does("billBookingFee", &[&fees[0].to_string()], json!({ "not_charged_elsewhere": true })).await;
     w.does("waiveBookingFee", &[&fees[1].to_string()], json!({ "reason": "The train was late" })).await;
+    w.sql(&format!("DELETE FROM platform.run_by WHERE id = '{began}' RETURNING id::text")).await;
     month_of_bills(w, &town).await;
     accounts(w, &town).await;
     owed(w, &town).await;

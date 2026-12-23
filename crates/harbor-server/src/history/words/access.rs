@@ -56,7 +56,7 @@ pub fn permission(code: &str) -> &str {
         "memberships.write" => "Start, freeze, change and end memberships",
         "billing.read" => "See bills and balances",
         "billing.write" => "Take payments and send bills",
-        "billing.refund" => "Refund a payment",
+        "billing.refund" => "Give back more than the limit, and approve",
         "schedule.own" => "See their own classes and check people in",
         "schedule.read" => "See the schedule",
         "schedule.write" => "Change the schedule",

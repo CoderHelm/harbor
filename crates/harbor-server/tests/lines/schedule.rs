@@ -51,7 +51,7 @@ async fn setup(w: &mut Walk, t: &Town) {
         let made = w.does("askRental", &[], ask.clone()).await;
         w.does("answerRental", &[&id(&made)], json!({ "state": state, "answer": "As we said" })).await;
     }
-    let hold = json!({ "space_id": t.room, "kind": "maintenance", "title": "New floor", "starts_local": at(10, "08:00"), "minutes": 60 });
+    let hold = json!({ "space_id": t.room, "kind": "upkeep", "title": "New floor", "starts_local": at(10, "08:00"), "minutes": 60 });
     let made = w.does("addHold", &[], hold).await;
     w.does("removeHold", &[&id(&made)], json!({})).await;
 }
@@ -100,11 +100,15 @@ async fn bookings(w: &mut Walk, t: &Town, ride: &str) {
     for p in &who {
         all.push(w.does("addBooking", &[], json!({ "session_id": full["id"], "person_id": p, "or_wait": true })).await);
     }
+    // So close to the start nobody moves up by themselves.
+    let soon = "starts_at = now() + interval '30 minutes', ends_at = now() + interval '90 minutes', on_date = (now() AT TIME ZONE 'America/New_York')::date";
+    w.sql(&format!("UPDATE bookings.session SET {soon} WHERE id = '{}' RETURNING id::text", id(&full))).await;
+    w.does("cancelBooking", &[&id(&all[1])], json!({ "waive": "The train was late" })).await;
     w.does("promoteBooking", &[&id(&all[2])], json!({})).await;
     t.went_by(&full).await;
     let mark = |n: usize, state: &str| json!({ "marks": [{ "booking_id": all[n]["id"], "state": state }] });
     w.does("markAttendance", &[&id(&full)], mark(0, "attended")).await;
-    w.does("markAttendance", &[&id(&full)], mark(1, "no_show")).await;
+    w.does("markAttendance", &[&id(&full)], mark(2, "no_show")).await;
     w.does("markAttendance", &[&id(&full)], mark(0, "booked")).await;
 
     let hour = t.activity(json!({ "name": "Coaching", "kind": "appointment", "capacity": 1 })).await;
