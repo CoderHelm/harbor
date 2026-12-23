@@ -230,6 +230,10 @@ pub enum Outcome {
     },
     /// The provider has never heard of it, so no money moved.
     Never,
+    /// A card reader has it, and is not done.
+    Begun,
+    /// A card reader does not know it. It may never have begun, or the reader was reset after money moved.
+    NotKnown,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -496,6 +500,7 @@ async fn asked(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer
         tokio::time::sleep(Duration::from_secs(wait)).await;
         match once(files, keys, &Ask { what: again.clone(), ..ask.clone() }).await {
             Answer::Unknown { why } | Answer::Refused { why } => last = Answer::Unknown { why },
+            Answer::Charge(Outcome::Begun) => last = Answer::Charge(Outcome::Begun),
             clear => return clear,
         }
     }
