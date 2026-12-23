@@ -2145,3 +2145,28 @@ async fn what_is_taken_on_for_one_group_is_asked_again_for_the_next_and_for_the_
     m.done("POST", &format!("{path}/settle"), json!({ "reason": "Asked them" })).await;
     assert_eq!(listed().await.len(), 2);
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_reader_that_took_the_money_is_believed_once_it_can_be_written_down(pool: PgPool) {
+    let (m, account) = owes_a_locker(pool).await;
+    let made = m.done("POST", &m.at("terminals"), json!({ "provider_account_id": m.provider, "device": "V400m-324688179", "name": "Desk" })).await;
+    let reader = format!("/v1/terminals/{}/payments", made["id"].as_str().unwrap());
+    sqlx::raw_sql(
+        "CREATE FUNCTION public.cannot() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'not now'; END $$;
+         CREATE TRIGGER cannot BEFORE UPDATE ON billing.payment FOR EACH ROW EXECUTE FUNCTION public.cannot()",
+    )
+    .execute(&m.pool)
+    .await
+    .unwrap();
+    let ask = json!({ "account_id": account, "amount_minor": LOCKER });
+    let said = m.ask("POST", &reader, ask.clone()).await;
+    assert_eq!((said.status, said.body["state"].as_str()), (StatusCode::CREATED, Some("sent")), "{}", said.body);
+    assert_eq!(m.ask("POST", &reader, ask).await.status, StatusCode::CONFLICT);
+    sqlx::raw_sql("DROP TRIGGER cannot ON billing.payment").execute(&m.pool).await.unwrap();
+    for _ in 0..2 {
+        payments::loose_ends(&m.app, m.club, None).await.unwrap();
+    }
+    assert_eq!(m.texts("SELECT state FROM billing.payment WHERE terminal_id IS NOT NULL").await, ["paid"]);
+    assert_eq!(m.number("SELECT count(*) FROM billing.payment WHERE terminal_id IS NOT NULL").await, 1);
+    assert_eq!(m.fake.taken().iter().map(|t| t.amount).sum::<i64>(), LOCKER);
+}

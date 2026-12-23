@@ -1,6 +1,10 @@
+use std::sync::{PoisonError, RwLock};
+use std::time::Instant;
+
 use anyhow::Context;
 use chrono::NaiveDate;
 use sqlx::migrate::Migrator;
+use sqlx::pool::PoolConnectionMetadata;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -9,7 +13,27 @@ pub static MIGRATIONS: Migrator = sqlx::migrate!();
 
 pub fn options(connections: u32) -> PgPoolOptions {
     // Long enough for a database that was asleep to wake.
-    PgPoolOptions::new().max_connections(connections).acquire_timeout(std::time::Duration::from_secs(25))
+    PgPoolOptions::new().max_connections(connections).acquire_timeout(std::time::Duration::from_secs(25)).before_acquire(|_, about| {
+        let young = young_enough(&about);
+        Box::pin(async move { Ok(young) })
+    })
+}
+
+/// When a statement was last found to be older than a change of the database.
+static CHANGED: RwLock<Option<Instant>> = RwLock::new(None);
+
+/// A connection keeps how it reads a table. After an update has changed the table, it answers with this error until it is closed.
+pub(crate) fn old_plan(e: &sqlx::Error) -> bool {
+    let old = e.as_database_error().is_some_and(|d| d.code().as_deref() == Some("0A000") && d.message().starts_with("cached plan"));
+    if old {
+        *CHANGED.write().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+    old
+}
+
+/// Whether a connection was made after that. One that was not is closed, and a new one takes its place.
+pub(crate) fn young_enough(about: &PoolConnectionMetadata) -> bool {
+    CHANGED.read().unwrap_or_else(PoisonError::into_inner).is_none_or(|at| about.age < at.elapsed())
 }
 
 pub async fn connect(options: PgConnectOptions, connections: u32) -> anyhow::Result<PgPool> {

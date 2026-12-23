@@ -454,8 +454,11 @@ stories = ["a_charge_that_was_not_saved_is_never_sent_and_does_not_vanish"]
 says = "nothing was saved, and the card was charged|the run did not finish"
 [[break.change]]
 file = "crates/harbor-server/src/billing/payments.rs"
-line = 'let Some(asked_at) = asked_at else { return Ok(Began::No(ON_ITS_WAY)) };'
-instead = 'let asked_at = asked_at.unwrap_or_else(Utc::now);'
+line = """
+    let Some(asked_at) = asked_at else {
+        // Something changed since the questions above, or the database has a reason of its own."""
+instead = """
+    let Some(asked_at) = asked_at.or_else(|| Some(Utc::now())) else {"""
 
 [[break]]
 name = "the program from before sends a charge although nothing was saved"
@@ -476,10 +479,10 @@ says = "the run did not finish|did not go on for the others|the run failed"
 [[break.change]]
 file = "crates/harbor-server/migrations/0013_moving_payments.sql"
 line = """
-  IF billing.why_not(NEW.account_id, NEW.method_id, NEW.cause) IS NOT NULL THEN
+    OR billing.tried_today(NEW.account_id, NEW.method_id, NEW.club_id, NEW.cause, NEW.run_item_id) THEN
     RETURN NULL;"""
 instead = """
-  IF billing.why_not(NEW.account_id, NEW.method_id, NEW.cause) IS NOT NULL THEN
+    OR billing.tried_today(NEW.account_id, NEW.method_id, NEW.club_id, NEW.cause, NEW.run_item_id) THEN
     RAISE EXCEPTION 'this way to pay may not be charged now';"""
 
 [[break]]
@@ -547,3 +550,33 @@ line = "ALTER TABLE billing.payment ADD COLUMN tried_on date;"
 instead = """
 ALTER TABLE billing.payment ADD COLUMN tried_on date;
 ALTER TABLE billing.club_settings ADD COLUMN planted int;"""
+
+[[break]]
+name = "the database does not keep on which day a card was tried"
+on = "server"
+stories = ["a_server_of_the_older_release_writes_one_more_refusal_beside_the_new_one"]
+says = "one card was tried 2 times"
+[[break.change]]
+file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+line = "NEW.tried_on := billing.today(NEW.club_id);"
+instead = "NULL;"
+
+[[break]]
+name = "whoever charges is told of an error after the money was taken"
+stories = ["an_answer_that_could_not_be_written_down_is_known_later"]
+on = "server"
+says = "the money was taken, and staff were answered 500"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "        send_saved(&app, *ask).await;"
+instead = "        send(&app, *ask).await?;"
+
+[[break]]
+name = "a payment that could not be saved is said to be on its way"
+on = "server"
+stories = ["a_charge_that_was_not_saved_is_never_sent_and_does_not_vanish"]
+says = "nothing was on its way"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "Ok(NOT_SAVED)"
+instead = "Ok(ON_ITS_WAY)"

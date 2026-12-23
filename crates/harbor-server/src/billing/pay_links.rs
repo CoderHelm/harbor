@@ -186,7 +186,7 @@ pub(crate) async fn begin(tx: &mut PgConnection, payer: &Payer, link: Uuid, kind
     if !payments::may_charge(tx, payer.id).await? {
         return Err(Error::conflict("The club does not take payments here yet. Ask your club how to pay."));
     }
-    let stopped: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.club_settings WHERE club_id = $1 AND pages_stopped_until > now())")
+    let stopped: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.pages_stopped WHERE club_id = $1 AND until > now())")
         .bind(payer.club_id)
         .fetch_one(&mut *tx)
         .await?;
@@ -311,7 +311,12 @@ pub async fn close_all(app: &App, club: Uuid) -> Result<()> {
     settings::club(&mut *app.pool.acquire().await?, club).await?;
     let mut tx = app.pool.begin().await?;
     not_long(&mut tx).await?;
-    sqlx::query("UPDATE billing.club_settings SET pages_stopped_until = now() + interval '2 hours' WHERE club_id = $1").bind(club).execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO billing.pages_stopped (club_id, until) VALUES ($1, now() + interval '2 hours') ON CONFLICT (club_id) DO UPDATE SET until = excluded.until",
+    )
+    .bind(club)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     let open: Vec<Uuid> =
         sqlx::query_scalar("SELECT account_id FROM billing.payment WHERE club_id = $1 AND cause = 'link' AND state IN ('sent', 'pending') ORDER BY id")

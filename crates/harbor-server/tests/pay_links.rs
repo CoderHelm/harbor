@@ -456,7 +456,7 @@ async fn nobody_goes_back_to_the_old_system_with_a_page_open(options: PgPoolOpti
     assert_eq!(open().await.status, StatusCode::CONFLICT, "and no new page gets in between");
     m.back(&turn).await;
     assert_eq!(m.chargeable().await, [""; 0]);
-    sqlx::query("UPDATE billing.club_settings SET pages_stopped_until = NULL").execute(&m.pool).await.unwrap();
+    sqlx::query("DELETE FROM billing.pages_stopped").execute(&m.pool).await.unwrap();
     assert_eq!(open().await.status, StatusCode::CONFLICT, "the old system charges now");
     harbor::billing::daily(&m.app).await;
     let pages = m.fake.books.lock().unwrap().pages.len();

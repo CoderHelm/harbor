@@ -617,3 +617,71 @@ async fn staff_see_why_and_what_to_say_and_hear_before_too_many_come_back(pool: 
     let say = debt["to_say"].as_str().unwrap();
     assert!(!say.contains("declined") && !say.contains("R10"), "{say}");
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_the_database_did_not_save_says_so_and_is_made_once_it_can(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let made = "CREATE FUNCTION public.vanish() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$";
+    sqlx::raw_sql(made).execute(&w.pool).await.unwrap();
+    let on = format!(
+        "CREATE TRIGGER vanish BEFORE INSERT ON billing.payment FOR EACH ROW WHEN (NEW.account_id = '{}') EXECUTE FUNCTION public.vanish()",
+        w.accounts[0]
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(on)).execute(&w.pool).await.unwrap();
+    let run = w.billed().await;
+    let item = async || {
+        let sql = "SELECT state, note, held_back FROM billing.run_item WHERE run_id = $1 AND account_id = $2";
+        sqlx::query_as::<_, (String, Option<String>, bool)>(sql).bind(run).bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap()
+    };
+    let (state, note, held_back) = item().await;
+    assert!(state == "declined" && held_back && note.as_ref().unwrap().contains("could not be saved"), "{state} {note:?}");
+    let press = json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "stored" });
+    let said = w.ask("POST", "/v1/payments", press).await;
+    assert_eq!(said.status, StatusCode::CONFLICT);
+    assert!(said.body["detail"].as_str().unwrap().contains("could not be saved"), "{}", said.body);
+    common::age_bills(&w.pool, w.club, 30).await;
+    for days in [0, 3, 7] {
+        pass(&w, days).await;
+    }
+    assert_eq!((tries(&w, 0).await, tries(&w, 1).await, w.owes(0).await, w.owes(1).await), (0, 1, PRICE, 0));
+    assert!(item().await.1.unwrap().contains("could not be saved"));
+    let list = w.get(&format!("/v1/billing/debts?club_id={}", w.club)).await;
+    assert_eq!((list["debts"].as_array().unwrap().len(), &list["debts"][0]["account_id"]), (1, &json!(w.accounts[0])), "{list}");
+    assert!(!list.to_string().contains("on its way"), "{list}");
+
+    sqlx::raw_sql("DROP TRIGGER vanish ON billing.payment").execute(&w.pool).await.unwrap();
+    for _ in 0..3 {
+        pass(&w, 1).await;
+    }
+    assert_eq!((tries(&w, 0).await, w.owes(0).await, item().await.0.as_str()), (1, 0, "paid"));
+    w.sound().await;
+}
+
+/// Saves a charge the way the release before this one does.
+async fn older_release_saves(w: &World, cause: &str) -> Option<Option<chrono::NaiveDate>> {
+    sqlx::query_scalar(
+        "INSERT INTO billing.payment (id, club_id, account_id, method_id, provider_account_id, how, amount_minor, currency, state, cause, provider, actor)
+         SELECT gen_random_uuid(), m.club_id, m.account_id, m.id, a.id, m.kind, 12900, 'USD', 'sent', $2, 'demo', '{}' FROM billing.payment_method m JOIN billing.provider_account a ON a.club_id = m.club_id
+         WHERE m.account_id = $1 ON CONFLICT DO NOTHING RETURNING tried_on",
+    )
+    .bind(w.accounts[0])
+    .bind(cause)
+    .fetch_optional(&w.pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn one_try_a_day_also_holds_for_the_release_before_this_one(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let today: chrono::NaiveDate = sqlx::query_scalar("SELECT billing.today($1)").bind(w.club).fetch_one(&w.pool).await.unwrap();
+    assert_eq!(older_release_saves(&w, "retry").await, Some(Some(today)));
+    assert_eq!(w.notice(no(w.last(0).await.0, "12 raw:51"), "no").await, StatusCode::OK);
+    for cause in ["retry", "run", "installment"] {
+        assert_eq!(older_release_saves(&w, cause).await, None, "{cause}: a second try on that day");
+    }
+    sqlx::query("UPDATE billing.payment SET tried_on = tried_on - 1").execute(&w.pool).await.unwrap();
+    assert_eq!(older_release_saves(&w, "retry").await, Some(Some(today)));
+    assert_eq!(w.notice(no(w.last(0).await.0, "12 raw:51"), "no again").await, StatusCode::OK);
+    assert_eq!(older_release_saves(&w, "staff").await, Some(None), "a person decides for themselves");
+}
