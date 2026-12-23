@@ -59,6 +59,9 @@ pub struct PersonTie {
     pub holds: bool,
     pub starts_on: Option<NaiveDate>,
     pub ends_on: Option<NaiveDate>,
+    /// Nobody at the club gave these rights, as far as Harbor can tell. The holder cannot use them as a member until somebody
+    /// confirms them with `confirmEmails`.
+    pub unconfirmed: bool,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -134,7 +137,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     }
     let ties = sqlx::query_as(
         "SELECT r.id, r.version, r.kind, CASE WHEN r.from_person_id = $1 THEN k.name ELSE k.inverse_name END AS reads, p.id AS person_id, p.first_name || ' ' || p.last_name AS name,
-           r.rights, r.from_person_id = $1 AS holds, r.starts_on, r.ends_on
+           r.rights, r.from_person_id = $1 AS holds, r.starts_on, r.ends_on, r.unconfirmed
          FROM people.relationship r JOIN people.relationship_kind k ON k.code = r.kind
          JOIN people.person p ON p.id = CASE WHEN r.from_person_id = $1 THEN r.to_person_id ELSE r.from_person_id END
          WHERE $1 IN (r.from_person_id, r.to_person_id) AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL)) AND r.rights <> '{}' ORDER BY holds DESC, name, r.id",
@@ -194,6 +197,21 @@ fn called(text: &str) -> Result<String> {
         return Err(Error::invalid("name", "Give the household a name of up to 200 characters."));
     }
     Ok(text.into())
+}
+
+/// Holds this person, everybody they live with, one of whom may take over as the main contact, and those they are tied to
+/// by `ties`. People come before places and ties, as an import takes them.
+async fn hold_with(db: &mut PgConnection, person: Uuid, ties: &[Uuid]) -> Result<()> {
+    let all: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT $1::uuid UNION SELECT o.person_id FROM people.household_member me JOIN people.household_member o ON o.household_id = me.household_id AND o.left_on IS NULL
+           WHERE me.person_id = $1 AND me.left_on IS NULL
+         UNION SELECT unnest(ARRAY[from_person_id, to_person_id]) FROM people.relationship WHERE id = ANY($2)",
+    )
+    .bind(person)
+    .bind(ties)
+    .fetch_all(&mut *db)
+    .await?;
+    people::lock(db, &all).await
 }
 
 /// Ends a person's place in every household they are in now. Someone else takes over as main contact.
@@ -284,6 +302,7 @@ pub async fn start(State(app): State<App>, caller: Caller, headers: HeaderMap, J
     };
     let tx = &mut change.tx;
     people::known_at(tx, body.person_id, &clubs).await.map_err(people::no_such("person_id"))?;
+    hold_with(tx, body.person_id, &body.end_ties).await?;
     let who = full_name(tx, body.person_id).await?;
     if body.leave_others {
         leave_all(tx, &caller, body.person_id, &who).await?;
@@ -388,8 +407,9 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     };
     let tx = &mut change.tx;
     ours(tx, id, &clubs, "household").await?;
-    locked(tx, id, expected).await?;
     people::known_at(tx, body.person_id, &clubs).await.map_err(people::no_such("person_id"))?;
+    hold_with(tx, body.person_id, &body.end_ties).await?;
+    locked(tx, id, expected).await?;
     let was = people::counts_as(tx, body.person_id).await?;
     let name = full_name(tx, body.person_id).await?;
     let there: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM people.household_member WHERE household_id = $1 AND person_id = $2 AND left_on IS NULL")
@@ -507,6 +527,9 @@ pub async fn leave(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    if let Some(who) = sqlx::query_scalar("SELECT person_id FROM people.household_member WHERE id = $1").bind(id).fetch_optional(&mut **tx).await? {
+        hold_with(tx, who, &body.end_ties).await?;
+    }
     let (_, person, _) = place(tx, id, expected, &clubs).await?;
     let name = full_name(tx, person).await?;
     let made = depart(tx, &caller, id, &name).await?;
@@ -578,6 +601,47 @@ pub(crate) async fn tie(db: &mut PgConnection, id: Uuid) -> Result<TieMade> {
         .fetch_optional(db)
         .await?
         .ok_or_else(|| Error::not_found("tie"))
+}
+
+/// People before ties, as an import takes them.
+pub(crate) async fn hold_tie(db: &mut PgConnection, id: Uuid) -> Result<TieMade> {
+    let both: Vec<Uuid> =
+        sqlx::query_scalar("SELECT unnest(ARRAY[from_person_id, to_person_id]) FROM people.relationship WHERE id = $1").bind(id).fetch_all(&mut *db).await?;
+    people::lock(db, &both).await?;
+    tie(db, id).await
+}
+
+/// From now on their holders can use these rights. It is no other version of the tie, so that an import does not take it for
+/// a change of what the files said. `how` says how it is known, for the record of both.
+pub(crate) async fn confirm_ties(db: &mut PgConnection, by: &Value, ids: &[Uuid], how: &Value) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let sure: Vec<(Uuid, Uuid, Uuid, Vec<String>, String, String)> = sqlx::query_as(
+        "WITH sure AS (UPDATE people.relationship SET unconfirmed = false WHERE id = ANY($1) AND unconfirmed RETURNING *)
+         SELECT s.id, s.from_person_id, s.to_person_id, s.rights, f.first_name || ' ' || f.last_name, t.first_name || ' ' || t.last_name
+         FROM sure s JOIN people.person f ON f.id = s.from_person_id JOIN people.person t ON t.id = s.to_person_id ORDER BY s.id",
+    )
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut lines = Vec::new();
+    for (id, from_id, to_id, rights, from, to) in sure {
+        let mut after = json!({ "title": "Rights confirmed", "says": format!("{from} can {} {to}.", in_words(&rights)), "rights": rights });
+        if let (Some(after), Some(how)) = (after.as_object_mut(), how.as_object()) {
+            after.extend(how.clone());
+        }
+        lines.extend([from_id, to_id].map(|p| json!({ "id": Uuid::now_v7(), "subject_id": id, "person_id": p, "after": after })));
+    }
+    sqlx::query(
+        "INSERT INTO platform.audit_log (id, actor, action, subject_type, subject_id, person_id, after)
+         SELECT id, $1, 'relationship.confirmed', 'relationship', subject_id, person_id, after FROM jsonb_to_recordset($2) r(id uuid, subject_id uuid, person_id uuid, after jsonb)",
+    )
+    .bind(by)
+    .bind(Value::Array(lines))
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Either of the two is enough: the tie is on both of their pages.
@@ -743,28 +807,27 @@ pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<U
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    // People before ties, as an import takes them.
-    let both: Vec<Uuid> =
-        sqlx::query_scalar("SELECT unnest(ARRAY[from_person_id, to_person_id]) FROM people.relationship WHERE id = $1").bind(id).fetch_all(&mut **tx).await?;
-    people::lock(tx, &both).await?;
-    let before = tie(tx, id).await?;
+    let before = hold_tie(tx, id).await?;
     our_tie(tx, &before, &clubs).await?;
     if before.version != expected {
         return Err(Error::stale());
     }
     let over = before.ends_on.is_some_and(|d| d < today);
     let longer = before.ends_on.is_some_and(|was| body.ends_on.is_none_or(|now| now > was));
-    if over || longer || given.iter().any(|g| !before.rights.contains(g)) {
+    let more = over || longer || given.iter().any(|g| !before.rights.contains(g));
+    if more {
         both_ours(tx, &before, &clubs).await?;
         caller.proved_person()?;
         emails::seen(tx, &caller, before.from_person_id, &clubs, &body.emails).await?;
     }
     let (from, to) = (full_name(tx, before.from_person_id).await?, full_name(tx, before.to_person_id).await?);
     old_enough(tx, before.from_person_id, &from, &given).await?;
-    sqlx::query("UPDATE people.relationship SET rights = $2, ends_on = CASE WHEN $3::date IS NOT NULL THEN greatest($3, starts_on) END, version = version + 1, updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE people.relationship SET rights = $2, ends_on = CASE WHEN $3::date IS NOT NULL THEN greatest($3, starts_on) END, unconfirmed = unconfirmed AND NOT $4, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(&given)
         .bind(body.ends_on)
+        // Whoever gives more has seen all of them.
+        .bind(more)
         .execute(&mut **tx)
         .await?;
     let made = tie(tx, id).await?;
@@ -786,7 +849,7 @@ pub async fn end_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let before = tie(tx, id).await?;
+    let before = hold_tie(tx, id).await?;
     our_tie(tx, &before, &clubs).await?;
     if before.version != expected {
         return Err(Error::stale());

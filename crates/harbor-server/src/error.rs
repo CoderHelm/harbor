@@ -127,10 +127,21 @@ impl From<Error> for anyhow::Error {
     }
 }
 
+/// Two changes that waited for each other. The database ends one of them, and nothing of it is written.
+fn ended_for_another(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<sqlx::Error>().and_then(|e| e.as_database_error()).and_then(|d| d.code()).as_deref() == Some("40P01")
+}
+
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let problem = match self {
             Error::Told(p) => *p,
+            Error::Broken(e) if ended_for_another(&e) => Problem {
+                kind: "conflict".into(),
+                status: 409,
+                detail: "Someone else was changing the same thing. Nothing of yours was saved. Try again.".into(),
+                field: None,
+            },
             Error::Broken(e) => {
                 tracing::error!(error = %format!("{e:#}"), "a request failed");
                 Problem { kind: "broken".into(), status: 500, detail: "Something went wrong in Harbor. Nothing was changed. Try again.".into(), field: None }

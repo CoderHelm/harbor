@@ -730,12 +730,14 @@ async fn load_chunk(
     let mut ready = Vec::new();
     let mut incoming = Vec::new();
     let mut arrived = Vec::new();
-    // Whoever decides about the files decides about an email in them that is there already too.
-    let mut same: Vec<asks::Email> = Vec::new();
-    let mut stays = |row: &Row, found: Option<&Here>, links: &Links| {
-        if let (Some(h), "contacts", Some(_), Some(email)) = (found, w.spec.name, w.decided_by, row.text("value")) {
-            same.extend(w.spec.columns.iter().find_map(|c| links.person(c, row)).map(|whose| (h.target, whose, email.to_lowercase())));
+    // Whoever decides about the files decides about the emails and rights in them, also about those that are there already.
+    let mut said = asks::Said::default();
+    let mut says = |row: &Row, target: Uuid, links: &Links| match (w.spec.name, w.decided_by, row.text("value")) {
+        ("contacts", Some(_), Some(email)) => {
+            said.emails.extend(w.spec.columns.iter().find_map(|c| links.person(c, row)).map(|whose| (target, whose, email.to_lowercase())));
         }
+        ("relationships", Some(_), _) => said.ties.extend(w.resolve(row, target, links).ok().map(|values| (target, values))),
+        _ => {}
     };
     let merged: Vec<Option<(Row, bool)>> = chunk
         .iter()
@@ -753,7 +755,8 @@ async fn load_chunk(
             }
         })
         .collect();
-    for (row, merged) in chunk.iter().zip(&merged) {
+    for (sent, merged) in chunk.iter().zip(&merged) {
+        let row = sent;
         let fingerprint = row.fingerprint();
         let found = here.get(&row.id);
         let mut what = fate(w.source, w.spec.name, found, &fingerprint, overwrite);
@@ -779,14 +782,18 @@ async fn load_chunk(
                 row
             }
             Some((_, false)) => {
-                stays(row, found, links);
+                if let Some(h) = found {
+                    says(sent, h.target, links);
+                }
                 counts.same += 1;
                 continue;
             }
             _ => row,
         };
         if matches!(what, Fate::Same | Fate::Kept) {
-            stays(row, found, links);
+            if let Some(h) = found {
+                says(sent, h.target, links);
+            }
             counts.add(what);
             continue;
         }
@@ -795,6 +802,7 @@ async fn load_chunk(
             None if w.source == HARBOR_SOURCE => row.id.parse().map_err(|e: uuid::Error| Error::Broken(e.into()))?,
             None => Uuid::now_v7(),
         };
+        says(sent, target, links);
         match w.resolve(row, target, links) {
             Ok(values) => ready.push((what, Ready { row, target, fingerprint, values })),
             Err((column, message)) => refused.push(Refused { line: row.line, id: row.id.clone(), column: Some(column), message }),
@@ -837,7 +845,7 @@ async fn load_chunk(
         return Ok((refused, told));
     }
     let rows = ready.iter_mut().map(|r| (r.target, &mut r.values)).collect();
-    let held = asks::hold_back(db, w.batch, w.spec.name, rows, same, w.decided_by).await?;
+    let held = asks::hold_back(db, w.batch, w.spec.name, rows, said, w.decided_by).await?;
     let mut together = db.begin().await?;
     let written: Vec<bool> = match w.write(&mut together, &ready).await {
         Ok(()) => {

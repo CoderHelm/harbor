@@ -35,13 +35,14 @@ pub(super) use begun;
 
 /// The children this member may act for today: the member is an adult, the other is not, and a relationship
 /// in force holds the right. An email that a key, a feed or the member brought opens none of it until a person at the
-/// club has decided whose it is. `$1` is the member, `$2` the right and `$4` their sign-in. `$3` are the clubs of the app: a child that only other
-/// clubs know is not there, and one that no club knows yet is. The one place the rule is written.
+/// club has decided whose it is, and neither do rights that nobody there has confirmed. `$1` is the member, `$2` the right
+/// and `$4` their sign-in. `$3` are the clubs of the app: a child that only other clubs know is not there, and one that no
+/// club knows yet is. The one place the rule is written.
 const CHILDREN: &str = "SELECT c.id FROM people.person c WHERE c.status = 'active' AND c.id <> $1 AND NOT people.is_adult(c)
     AND ($3::uuid[] IS NULL OR people.at_clubs(c.id, $3) OR NOT people.at_clubs(c.id, ARRAY(SELECT id FROM platform.club)))
     AND EXISTS (SELECT 1 FROM people.person m WHERE m.id = $1 AND m.status = 'active' AND people.is_adult(m))
     AND EXISTS (SELECT 1 FROM members.session s JOIN people.email_decision d ON d.person_id = s.person_id AND d.email = s.email WHERE s.id = $4 AND s.person_id = $1)
-    AND EXISTS (SELECT 1 FROM people.relationship r WHERE r.from_person_id = $1 AND r.to_person_id = c.id AND $2 = ANY(r.rights)
+    AND EXISTS (SELECT 1 FROM people.relationship r WHERE r.from_person_id = $1 AND r.to_person_id = c.id AND $2 = ANY(r.rights) AND NOT r.unconfirmed
       AND (r.starts_on IS NULL OR r.starts_on <= platform.today(NULL)) AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL)))";
 
 /// The member, and every child they hold this right for.

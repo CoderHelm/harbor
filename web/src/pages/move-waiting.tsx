@@ -12,17 +12,24 @@ function Who({ of }: { of: Schemas["AskPerson"] }) {
   return <small><Link className="link" to={`/members/${of.id}`}>{of.name}</Link>, {of.birth_date ? `born ${date(of.birth_date)}` : "no birth date"}{of.is_new && ", new with this import"}{emails.length > 0 && `. ${emails.join(", ")}`}</small>;
 }
 
+type Row = Schemas["ImportAsk"];
+/** What somebody says yes to. When any of it changes, nobody has looked at it yet. */
+const shown = (r: Row) => JSON.stringify([r.says, r.holder?.emails, r.person.emails]);
+
 /** Rights, emails and birth dates that came without a person who may decide them. Whoever allows them has seen them, so nothing is chosen at first. */
 export function Waiting({ import: i }: { import: Schemas["Import"] }) {
   const client = useQueryClient(), writes = useMay("people.write");
   const path = { path: { id: i.id } };
-  const [on, setOn] = useState<string[]>([]);
+  // Each as it was on the screen when it was ticked. That is what is sent, whatever has come since.
+  const [on, setOn] = useState<Record<string, Row>>({});
   const q = useInfiniteQuery({
     queryKey: ["import-waiting", i.id], initialPageParam: undefined as string | undefined, refetchOnMount: "always",
     queryFn: ({ pageParam }) => ask(api.GET("/v1/imports/{id}/waiting", { params: { ...path, query: { after: pageParam } } })),
     getNextPageParam: (last) => (last.length === 100 ? last.at(-1)?.id : undefined),
   });
-  const rows = q.data?.pages.flat() ?? [], chosen = rows.filter((r) => on.includes(r.id));
+  const rows = q.data?.pages.flat() ?? [], still = (r: Row) => { const was = on[r.id]; return was && shown(was) === shown(r) ? was : undefined; };
+  const chosen = rows.flatMap((r) => still(r) ?? []);
+  const tick = (r: Row, yes: boolean) => setOn((all) => { const { [r.id]: _, ...rest } = all; return yes ? { ...rest, [r.id]: r } : rest; });
   const settle = useMutation({
     mutationFn: async (allow: boolean) => {
       const all = { settled: 0, refused: [] as Schemas["AskProblem"][] };
@@ -54,9 +61,10 @@ export function Waiting({ import: i }: { import: Schemas["Import"] }) {
               {rows.map((r) => (
                 <tr key={r.id}>
                   <th scope="row">
-                    {writes ? <Tick label={local(r.says)} checked={on.includes(r.id)} onChange={(e) => setOn((all) => (e.target.checked ? [...all, r.id] : all.filter((x) => x !== r.id)))} /> : local(r.says)}
+                    {writes ? <Tick label={local(r.says)} checked={Boolean(still(r))} onChange={(e) => tick(r, e.target.checked)} /> : local(r.says)}
                     {r.holder && <Who of={r.holder} />}
                     <Who of={r.person} />
+                    {on[r.id] && !still(r) && <small className="problem" role="status">This changed since you ticked it. Look at it again.</small>}
                     {why(r.id) && <small className="problem">{why(r.id)}</small>}
                   </th>
                 </tr>

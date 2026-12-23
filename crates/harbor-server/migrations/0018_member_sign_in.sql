@@ -318,19 +318,25 @@ CREATE TABLE people.email_decision (
   decided_at  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (person_id, email)
 );
--- Emails that are here already: decided where the records still say that somebody at the club added the person with it, or
--- sent the files it is from word for word. What a key, a feed or a script brought, and what nobody can tell, is not.
+-- Emails that are here already: decided only where somebody at the club added the person with it and it is as it was then.
+-- What files, a key, a feed or a script brought, and what nobody can tell, is not.
 INSERT INTO people.email_decision (person_id, email, decided_by, decided_at)
-  SELECT DISTINCT ON (c.person_id, lower(c.value)) c.person_id, lower(c.value), o.by, o.at FROM people.person_contact c
-    CROSS JOIN LATERAL (
-      SELECT b.started_by AS by, b.created_at AS at FROM platform.import_record r JOIN platform.import_batch b ON b.id = r.batch_id
-        WHERE r.target_id = c.id AND r.file = 'contacts' AND r.target_version = c.version AND b.feed_id IS NULL AND b.recipe IS NULL
-      UNION ALL
-      SELECT l.actor, l.occurred_at FROM platform.audit_log l
-        WHERE l.person_id = c.person_id AND l.action = 'person.created' AND l.occurred_at = c.created_at AND c.version = 1) o
-    WHERE c.kind = 'email' AND c.ended_at IS NULL AND o.by ->> 'kind' = 'staff'
+  SELECT DISTINCT ON (c.person_id, lower(c.value)) c.person_id, lower(c.value), l.actor, l.occurred_at FROM people.person_contact c
+    JOIN platform.audit_log l ON l.person_id = c.person_id AND l.action = 'person.created' AND l.occurred_at = c.created_at
+    WHERE c.kind = 'email' AND c.ended_at IS NULL AND c.version = 1 AND l.actor ->> 'kind' = 'staff'
       AND NOT EXISTS (SELECT 1 FROM people.person_merge m WHERE m.kept_id = c.person_id)
-    ORDER BY c.person_id, lower(c.value), o.at DESC;
+    ORDER BY c.person_id, lower(c.value), l.occurred_at DESC;
+
+-- A right over a child is looked at in every request, so losing one ends nothing else. The adult may have another child.
+DROP TRIGGER right_ends ON people.relationship;
+DROP FUNCTION members.right_ends();
+
+-- Rights that nobody at the club gave open nothing for whoever holds them until a person confirms them. What is written from
+-- now on either comes from such a person or waits outside this table, so only rights that are here already are marked: all
+-- but those that somebody at the club gave and that are as they were then.
+ALTER TABLE people.relationship ADD COLUMN unconfirmed boolean NOT NULL DEFAULT false;
+UPDATE people.relationship t SET unconfirmed = true WHERE rights <> '{}' AND NOT (version = 1 AND EXISTS (SELECT 1 FROM platform.audit_log l
+  WHERE l.person_id = t.to_person_id AND l.action = 'relationship.added' AND l.subject_id = t.id AND l.occurred_at = t.created_at AND l.actor ->> 'kind' = 'staff'));
 
 -- The emails somebody can sign in with, the main one first, and whether a person decided that they are theirs.
 CREATE FUNCTION people.emails_of(who uuid) RETURNS TABLE (email text, decided boolean) LANGUAGE sql STABLE AS $$
@@ -340,10 +346,6 @@ CREATE FUNCTION people.emails_of(who uuid) RETURNS TABLE (email text, decided bo
 $$;
 CREATE FUNCTION people.undecided_emails(who uuid) RETURNS text[] LANGUAGE sql STABLE
   RETURN ARRAY(SELECT e.email FROM people.emails_of(who) e WHERE NOT e.decided);
-
--- A right over a child is looked at in every request, so losing one ends nothing else. The adult may have another child.
-DROP TRIGGER right_ends ON people.relationship;
-DROP FUNCTION members.right_ends();
 
 -- Whether these ways of proving who somebody is are enough for money. A code to a mailbox that other adults read
 -- is not, once there is something better that is switched on. Nor is a password from another system.
@@ -411,7 +413,8 @@ CREATE FUNCTION people.pays_for(who uuid) RETURNS uuid[] LANGUAGE sql STABLE
 -- Whether a key, a feed or a script brought somebody's record, an email of theirs or a right they hold, as far as Harbor
 -- still knows. Only the last import of a row is known.
 CREATE FUNCTION people.from_a_program(who uuid) RETURNS boolean LANGUAGE sql STABLE
-  RETURN EXISTS (SELECT 1 FROM platform.audit_log l WHERE l.person_id = who AND l.action = 'person.created' AND l.actor ->> 'kind' IN ('key', 'command'))
+  RETURN EXISTS (SELECT 1 FROM platform.audit_log l WHERE l.person_id = who AND l.actor ->> 'kind' IN ('key', 'command') AND (l.action = 'person.created'
+      OR l.action = 'relationship.added' AND l.subject_id IN (SELECT t.id FROM people.relationship t WHERE t.from_person_id = who)))
     OR EXISTS (SELECT 1 FROM platform.import_record r JOIN platform.import_batch b ON b.id = r.batch_id
       WHERE (b.started_by ->> 'kind' <> 'staff' OR b.feed_id IS NOT NULL) AND r.target_id IN (
         SELECT c.id FROM people.person_contact c WHERE c.person_id = who AND c.kind = 'email' AND c.ended_at IS NULL

@@ -6981,7 +6981,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Emails that nobody at the club has decided about, of people who act or pay for others, 100 at a time. With such an email\nsomebody signs in and sees what is theirs. They act for nobody, and freeze or cancel no membership that others are on.",
+        "summary": "Emails of people who act or pay for others, and rights over somebody, that nobody at the club has decided about: 100\npeople at a time. With such an email somebody signs in and sees what is theirs. They act for nobody, and freeze or cancel\nno membership that others are on. With such a right they act for nobody it is over. Somebody is here without a name in\n`acts_for`, `pays_for` or `rights` when it is about a person whom only other clubs know.",
         "operationId": "listEmailsToConfirm",
         "parameters": [
           {
@@ -7043,7 +7043,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Say that these emails are theirs, after you looked at them. From then on they act for those they hold rights over. A person\nwho signed in within the last ten minutes does this, and only one who looks after members at every club that knows them\nor anybody they hold rights over.",
+        "summary": "Say that these emails are theirs and that they do hold these rights, after you looked at them. From then on they act for\nthose they hold confirmed rights over. A person who signed in within the last ten minutes does this, and only one who\nlooks after members at every club that knows them or anybody they hold rights over.",
         "operationId": "confirmEmails",
         "requestBody": {
           "content": {
@@ -30232,11 +30232,12 @@
       },
       "EmailToConfirm": {
         "type": "object",
-        "description": "Somebody who acts or pays for others, with emails that nobody at the club has decided about.",
+        "description": "Somebody with something that nobody at the club has decided about: an email, when they act or pay for others, or a right.",
         "required": [
           "person_id",
           "name",
           "emails",
+          "rights",
           "acts_for",
           "pays_for",
           "from_a_program"
@@ -30283,6 +30284,13 @@
           "person_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RightToConfirm"
+            },
+            "description": "Rights they hold that nobody confirmed, over people whom your clubs know."
           }
         }
       },
@@ -30295,16 +30303,16 @@
         "properties": {
           "how": {
             "type": "string",
-            "description": "How you know that they are theirs. It stays in the history of each of them, with your name and the time.",
+            "description": "How you know. It stays in the history of each of them, with your name and the time.",
             "example": "Compared with the signed forms",
             "maxLength": 200
           },
           "people": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/TheirEmails"
+              "$ref": "#/components/schemas/TheirsConfirmed"
             },
-            "description": "Up to 100 people, each with every email that `listEmailsToConfirm` gave for them."
+            "description": "Up to 100 people, each with every email that `listEmailsToConfirm` gave for them, and with those of the rights that\nthey do hold. A right you leave out goes on waiting. End one that is wrong with `endRelationship`."
           }
         }
       },
@@ -39433,7 +39441,8 @@
           "person_id",
           "name",
           "rights",
-          "holds"
+          "holds",
+          "unconfirmed"
         ],
         "properties": {
           "ends_on": {
@@ -39477,6 +39486,10 @@
               "null"
             ],
             "format": "date"
+          },
+          "unconfirmed": {
+            "type": "boolean",
+            "description": "Nobody at the club gave these rights, as far as Harbor can tell. The holder cannot use them as a member until somebody\nconfirms them with `confirmEmails`."
           },
           "version": {
             "type": "integer",
@@ -41290,6 +41303,68 @@
               "null"
             ],
             "description": "The refresh token or the access token."
+          }
+        }
+      },
+      "RightSeen": {
+        "type": "object",
+        "description": "Rights of one person that you looked at.",
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "RightToConfirm": {
+        "type": "object",
+        "description": "Rights over somebody that nobody at the club has confirmed.",
+        "required": [
+          "id",
+          "version",
+          "person_id",
+          "name",
+          "rights"
+        ],
+        "properties": {
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "example": "Ben Moss"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Whom the rights are over."
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Send it along when you confirm, so that nobody confirms more than was on the screen."
           }
         }
       },
@@ -44956,6 +45031,34 @@
           "person_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "TheirsConfirmed": {
+        "type": "object",
+        "description": "What you looked at of one person.",
+        "required": [
+          "person_id"
+        ],
+        "properties": {
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "ada@example.com"
+            ]
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RightSeen"
+            }
           }
         }
       },

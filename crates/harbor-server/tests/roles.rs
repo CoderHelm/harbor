@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use common::{Browser, Client, actor, app, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Any, Both, ItsOwnKey, May, Nothing, PersonOnly, SignedIn};
+use routes::Asks::{Any, Both, BothAtIts, ItsOwnKey, May, Nothing, PersonOnly, SignedIn};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -69,7 +69,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     // Three people for each permission: with everything but it, with it and little else, and with that at one club.
     let needs = |a: &Asks| match inside(a) {
         May(p, _) => vec![*p],
-        Both(p, q) => vec![*p, *q],
+        Both(p, q) | BothAtIts(p, q) => vec![*p, *q],
         Any(list) => list.to_vec(),
         _ => vec![],
     };
@@ -144,10 +144,15 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         let with = needs(asks);
         for p in if matches!(asks, Any(_)) { &with[..] } else { &with[..with.len().min(1)] } {
             let r = match asks {
-                Both(p, q) => ask(&someone(&app, name, &[*p, *q, "staff.manage", "people.read"]).await).await,
+                Both(p, q) | BothAtIts(p, q) => ask(&someone(&app, name, &[*p, *q, "staff.manage", "people.read"]).await).await,
                 _ => ask(&people[p].1).await,
             };
             assert!(![401, 403].contains(&r.status.as_u16()), "{name} with {p}: {} {}", r.status, r.body);
+        }
+        if matches!(asks, BothAtIts(..)) {
+            let r = ask(&Browser::staff(&app, &format!("one-{name}@example.com"), &[(name, Some(vec![club]))]).await).await;
+            assert!(![401, 403].contains(&r.status.as_u16()), "{name} with both at one club: {} {}", r.status, r.body);
+            continue;
         }
         // The same permission at one club only. What names a club names another one here.
         for p in needs(asks) {

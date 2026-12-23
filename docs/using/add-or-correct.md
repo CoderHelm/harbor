@@ -41,13 +41,15 @@ When the person is known at a club you do not work at, that club has to agree, b
 
 A phone number is given when somebody is added.
 
-## Confirm emails
+## Confirm emails and rights
 
-Whoever reads the email of a parent can act for the child. So with an email that a key, a feed or a script brought, or that nobody can tell about, a member sees only what is their own until somebody here confirms it. The same goes for one you typed when your last sign-in was more than ten minutes ago.
+Whoever reads the email of a parent can act for the child. So with an email that a key, a feed or a script brought, or that nobody can tell about, a member sees only what is their own until somebody here confirms it. The same goes for one you typed when your last sign-in was more than ten minutes ago, and for rights that nobody at the club is known to have given.
 
-1. Open **Members**, **Emails to confirm**. Each row says whom the member acts or pays for.
-2. Tick the emails you know. Press **Change** beside a wrong one.
-3. Press **Confirm** and write how you know. Harbor may ask you to sign in again first.
+1. Open **Members**, **Emails and rights**. Each row says whom the member acts or pays for, and which rights nobody has confirmed.
+2. Tick what you know is right. Press **Change** beside a wrong email, and **End it** beside a right that should not be there.
+3. Press **Confirm**, read the emails and rights once more, and write how you know. Harbor may ask you to sign in again first.
+
+When something changes while the page is open, its tick goes and the row says so. Look at it again.
 
 Those that a key, a feed or a script brought come first. Every member you confirm has a line in **History** with your name.
 

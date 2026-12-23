@@ -99,7 +99,7 @@ test("an email nobody decided about is confirmed before it gives rights", async 
 test("staff look through the emails nobody has confirmed and confirm several", async ({ page, playwright }) => {
   const now = Date.now(), last = `Tarn ${now}`;
   const staff = () => ({ headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() } });
-  const made = await page.request.post("/v1/keys", { ...staff(), data: { name: `Adds families ${now}`, permissions: ["people.read", "people.write"] } });
+  const made = await page.request.post("/v1/keys", { ...staff(), data: { name: `Adds families ${now}`, permissions: ["people.read", "people.write", "imports.run"] } });
   const { key: secret } = (await made.json()) as { key: string };
   const key = await playwright.request.newContext({ baseURL: base, extraHTTPHeaders: { "x-api-key": secret } });
   const add = async (person: object) => {
@@ -111,16 +111,16 @@ test("staff look through the emails nobody has confirmed and confirm several", a
   const plans = (await (await page.request.get("/v1/plans")).json()) as { id: string; people_covered: number }[];
   const clubs = (await (await page.request.get("/v1/clubs")).json()) as { id: string }[];
   // Each pays for a membership the child is on.
+  const parents: Record<string, string> = {};
   for (const first of ["Ines", "Otis"]) {
-    const parent = await add({ first_name: first, birth_date: "1985-04-01", email: `${first.toLowerCase()}.${now}@example.com` });
+    const parent = (parents[first] = await add({ first_name: first, birth_date: "1985-04-01", email: `${first.toLowerCase()}.${now}@example.com` }));
     const sold = await page.request.post("/v1/memberships", { ...staff(), data: { plan_id: plans.find((p) => p.people_covered > 1)!.id, club_id: clubs[0]!.id, holder_id: parent, payer_id: parent, covers: [child], reason: "Walked in" } });
     expect(sold.ok(), await sold.text()).toBe(true);
   }
-  await key.dispose();
 
   await page.goto("/developers/new");
-  await page.getByRole("link", { name: "Confirm emails" }).click();
-  await expect(page.getByRole("heading", { name: "Emails to confirm" })).toBeVisible();
+  await page.getByRole("link", { name: "Confirm them" }).click();
+  await expect(page.getByRole("heading", { name: "Emails and rights" })).toBeVisible();
   const ines = page.getByLabel(`ines.${now}@example.com`), otis = page.getByLabel(`otis.${now}@example.com`);
   await expect(ines).not.toBeChecked();
   await expect(page.getByRole("row").filter({ has: ines }).getByText(`Pays for Pia ${last}.`)).toBeVisible();
@@ -128,13 +128,42 @@ test("staff look through the emails nobody has confirmed and confirm several", a
   await look(page, "emails-to-confirm");
   await ines.check();
   await otis.check();
+  // Another email behind the open page: nobody has looked at that one, so the tick goes, and what is asked is what was seen.
   await page.getByRole("button", { name: "Confirm 2" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "They are theirs" }).click();
+  const dialog = page.getByRole("dialog"), asked = dialog.getByRole("list", { name: "What you confirm" });
+  await expect(asked).toContainText(`ines.${now}@example.com is the email of Ines ${last}.`);
+  const files = {
+    "harbor.json": JSON.stringify({ format: "harbor-import", version: 1, source: "harbor" }),
+    "contacts.csv": `id,person_id,kind,value\n${crypto.randomUUID()},${parents.Otis},email,second.${now}@example.com\n`,
+  };
+  const started = await key.post("/v1/imports", { data: { files: Object.entries(files).map(([name, text]) => ({ name, size: text.length })) } });
+  expect(started.status(), await started.text()).toBe(201);
+  const { id, files: places } = (await started.json()) as { id: string; files: { url: string }[] };
+  for (const [n, text] of Object.values(files).entries()) expect((await key.put(places[n]!.url, { data: Buffer.from(text) })).ok()).toBe(true);
+  const state = async () => ((await (await key.get(`/v1/imports/${id}`)).json()) as { state: string }).state;
+  await key.post(`/v1/imports/${id}/check`);
+  await expect.poll(state).toBe("ready");
+  await key.post(`/v1/imports/${id}/load`, { data: {} });
+  await expect.poll(state).toBe("done");
+  await key.dispose();
+  const read = page.waitForResponse((r) => r.url().includes("/v1/emails-to-confirm") && r.request().method() === "GET");
+  await page.clock.install();
+  await page.clock.fastForward(20_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await read;
+  await expect(asked).not.toContainText("Otis");
+  await expect(asked).not.toContainText("second.");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  const both = page.getByLabel(new RegExp(`second.${now}@example.com`));
+  await expect(both).not.toBeChecked();
+  await expect(page.getByRole("row").filter({ has: both }).getByText("This changed since you ticked it. Look at it again.")).toBeVisible();
+  await both.check();
+  await page.getByRole("button", { name: "Confirm 2" }).click();
+  await dialog.getByRole("button", { name: "This is right" }).click();
   await expect(dialog.getByText("Say how you know, in up to 200 characters.")).toBeVisible();
-  await dialog.getByLabel("How do you know they are theirs?").fill("Compared with the signed forms");
-  await dialog.getByRole("button", { name: "They are theirs" }).click();
+  await dialog.getByLabel("How do you know?").fill("Compared with the signed forms");
+  await dialog.getByRole("button", { name: "This is right" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(ines).toHaveCount(0);
-  await expect(otis).toHaveCount(0);
+  await expect(both).toHaveCount(0);
 });

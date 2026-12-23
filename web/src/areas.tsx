@@ -70,7 +70,7 @@ const all: Place[] = [
   { area: "Members", name: "Everyone", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find" },
   { area: "Members", name: "Coming changes", to: "/coming", page: Coming, needs: ["memberships.read"], also: "planned freezes leaving upcoming" },
   { area: "Members", name: "Changed emails", to: "/changed-emails", page: ChangedEmails, needs: ["audit.read"], also: "account taken over not me" },
-  { area: "Members", name: "Emails to confirm", to: "/emails-to-confirm", page: EmailsToConfirm, needs: ["people.write"], also: "parents rights sign in undecided" },
+  { area: "Members", name: "Emails and rights", to: "/emails-to-confirm", page: EmailsToConfirm, needs: ["people.write"], also: "confirm parents sign in undecided" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["people.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
   { area: "Billing", name: "Runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage }, also: "bill month charge" },
   { area: "Billing", name: "Owed", to: "/owed", page: Owed, needs: ["billing.read"], also: "debt late failed payments declined" },

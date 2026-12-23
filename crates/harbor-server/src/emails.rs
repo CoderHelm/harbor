@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{FromRow, PgConnection};
+use sqlx::{Connection, FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -15,6 +15,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
+use crate::family;
 use crate::people::{self, Profile};
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -187,7 +188,21 @@ pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 
 // --------------------------------------------------------- those nobody decided about
 
-/// Somebody who acts or pays for others, with emails that nobody at the club has decided about.
+/// Rights over somebody that nobody at the club has confirmed.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct RightToConfirm {
+    pub id: Uuid,
+    /// Send it along when you confirm, so that nobody confirms more than was on the screen.
+    pub version: i32,
+    /// Whom the rights are over.
+    pub person_id: Uuid,
+    #[schema(example = "Ben Moss")]
+    pub name: String,
+    pub rights: Vec<String>,
+    pub ends_on: Option<NaiveDate>,
+}
+
+/// Somebody with something that nobody at the club has decided about: an email, when they act or pay for others, or a right.
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct EmailToConfirm {
     pub person_id: Uuid,
@@ -195,6 +210,9 @@ pub struct EmailToConfirm {
     pub name: String,
     pub birth_date: Option<NaiveDate>,
     pub emails: Vec<String>,
+    /// Rights they hold that nobody confirmed, over people whom your clubs know.
+    #[schema(value_type = Vec<RightToConfirm>)]
+    pub rights: sqlx::types::Json<Vec<RightToConfirm>>,
     /// Whom they hold rights over, now or from a later day, as far as your clubs know them.
     #[schema(example = json!(["Ben Moss"]))]
     pub acts_for: Vec<String>,
@@ -214,18 +232,26 @@ pub struct EmailsFind {
 
 const PAGE: usize = 100;
 
-/// Emails that nobody at the club has decided about, of people who act or pay for others, 100 at a time. With such an email
-/// somebody signs in and sees what is theirs. They act for nobody, and freeze or cancel no membership that others are on.
+/// Emails of people who act or pay for others, and rights over somebody, that nobody at the club has decided about: 100
+/// people at a time. With such an email somebody signs in and sees what is theirs. They act for nobody, and freeze or cancel
+/// no membership that others are on. With such a right they act for nobody it is over. Somebody is here without a name in
+/// `acts_for`, `pays_for` or `rights` when it is about a person whom only other clubs know.
 #[utoipa::path(get, path = "/v1/emails-to-confirm", operation_id = "listEmailsToConfirm", tag = "People", params(EmailsFind), responses((status = 200, body = [EmailToConfirm])))]
 pub async fn to_confirm(State(app): State<App>, caller: Caller, Query(q): Query<EmailsFind>) -> Result<Json<Vec<EmailToConfirm>>> {
-    let mine = caller.clubs("people.write")?;
+    let mine = both(caller.clubs("people.write")?, caller.clubs("people.read")?);
+    let open = "r.unconfirmed AND r.rights <> '{}' AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL))";
     let sql = format!(
         "WITH found AS (SELECT p.id, p.first_name, p.last_name, p.birth_date, people.undecided_emails(p.id) AS emails, people.from_a_program(p.id) AS from_a_program,
              people.acts_for(p.id) AS acts, people.pays_for(p.id) AS pays
-           FROM people.person p WHERE p.id = $2 OR p.status = 'active' AND EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND c.ended_at IS NULL
-             AND NOT EXISTS (SELECT 1 FROM people.email_decision d WHERE d.person_id = p.id AND d.email = lower(c.value)))
-             AND (people.acts_for(p.id) <> '{{}}' OR people.pays_for(p.id) <> '{{}}') AND people.at_clubs(p.id, $1))
+           FROM people.person p WHERE people.at_clubs(p.id, $1) AND (p.id = $2 OR p.status = 'active' AND (
+             EXISTS (SELECT 1 FROM people.relationship r WHERE r.from_person_id = p.id AND {open})
+             OR EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND c.ended_at IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM people.email_decision d WHERE d.person_id = p.id AND d.email = lower(c.value)))
+               AND (people.acts_for(p.id) <> '{{}}' OR people.pays_for(p.id) <> '{{}}'))))
          SELECT f.id AS person_id, f.first_name || ' ' || f.last_name AS name, f.birth_date, f.emails, f.from_a_program,
+           (SELECT coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'version', r.version, 'person_id', o.id, 'name', o.first_name || ' ' || o.last_name, 'rights', r.rights, 'ends_on', r.ends_on)
+               ORDER BY o.first_name, r.id), '[]') FROM people.relationship r JOIN people.person o ON o.id = r.to_person_id
+             WHERE r.from_person_id = f.id AND {open} AND people.at_clubs(o.id, $1)) AS rights,
            ARRAY(SELECT o.first_name || ' ' || o.last_name FROM people.person o WHERE o.id = ANY(f.acts) AND people.at_clubs(o.id, $1) ORDER BY 1) AS acts_for,
            ARRAY(SELECT o.first_name || ' ' || o.last_name FROM people.person o WHERE o.id = ANY(f.pays) AND people.at_clubs(o.id, $1) ORDER BY 1) AS pays_for
          FROM found f WHERE f.id IS DISTINCT FROM $2
@@ -233,6 +259,14 @@ pub async fn to_confirm(State(app): State<App>, caller: Caller, Query(q): Query<
          ORDER BY NOT f.from_a_program, f.last_name, f.first_name, f.id LIMIT {PAGE}"
     );
     Ok(Json(sqlx::query_as(crate::db::fixed(sql)).bind(mine).bind(q.after).fetch_all(&app.pool).await?))
+}
+
+/// The clubs that are in both.
+fn both(one: Option<Vec<Uuid>>, other: Option<Vec<Uuid>>) -> Option<Vec<Uuid>> {
+    match (one, other) {
+        (Some(one), Some(other)) => Some(one.into_iter().filter(|c| other.contains(c)).collect()),
+        (one, other) => one.or(other),
+    }
 }
 
 /// Emails of one person that you looked at.
@@ -243,11 +277,30 @@ pub struct TheirEmails {
     pub emails: Vec<String>,
 }
 
+/// Rights of one person that you looked at.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct RightSeen {
+    pub id: Uuid,
+    pub version: i32,
+}
+
+/// What you looked at of one person.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct TheirsConfirmed {
+    pub person_id: Uuid,
+    #[serde(default)]
+    #[schema(example = json!(["ada@example.com"]))]
+    pub emails: Vec<String>,
+    #[serde(default)]
+    pub rights: Vec<RightSeen>,
+}
+
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct EmailsConfirmed {
-    /// Up to 100 people, each with every email that `listEmailsToConfirm` gave for them.
-    pub people: Vec<TheirEmails>,
-    /// How you know that they are theirs. It stays in the history of each of them, with your name and the time.
+    /// Up to 100 people, each with every email that `listEmailsToConfirm` gave for them, and with those of the rights that
+    /// they do hold. A right you leave out goes on waiting. End one that is wrong with `endRelationship`.
+    pub people: Vec<TheirsConfirmed>,
+    /// How you know. It stays in the history of each of them, with your name and the time.
     #[schema(example = "Compared with the signed forms", max_length = 200)]
     pub how: String,
 }
@@ -265,9 +318,9 @@ pub struct EmailsDone {
     pub refused: Vec<EmailProblem>,
 }
 
-/// Say that these emails are theirs, after you looked at them. From then on they act for those they hold rights over. A person
-/// who signed in within the last ten minutes does this, and only one who looks after members at every club that knows them
-/// or anybody they hold rights over.
+/// Say that these emails are theirs and that they do hold these rights, after you looked at them. From then on they act for
+/// those they hold confirmed rights over. A person who signed in within the last ten minutes does this, and only one who
+/// looks after members at every club that knows them or anybody they hold rights over.
 #[utoipa::path(post, path = "/v1/emails-to-confirm", operation_id = "confirmEmails", tag = "People", request_body = EmailsConfirmed,
     responses((status = 200, body = EmailsDone), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn confirm(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<EmailsConfirmed>) -> Result<Answer> {
@@ -285,17 +338,24 @@ pub async fn confirm(State(app): State<App>, caller: Caller, headers: HeaderMap,
     people::lock(tx, &body.people.iter().map(|p| p.person_id).collect::<Vec<_>>()).await?;
     let mut done = EmailsDone { confirmed: 0, refused: Vec::new() };
     for them in &body.people {
-        match confirm_one(tx, &caller, &mine, them, how).await {
-            Ok(()) => done.confirmed += 1,
-            Err(Error::Told(p)) => done.refused.push(EmailProblem { person_id: them.person_id, detail: p.detail }),
+        // What is refused for one of them leaves the others as they are.
+        let mut one = Connection::begin(&mut **tx).await?;
+        match confirm_one(&mut one, &caller, &mine, them, how).await {
+            Ok(()) => {
+                one.commit().await?;
+                done.confirmed += 1;
+            }
+            Err(Error::Told(p)) => {
+                one.rollback().await?;
+                done.refused.push(EmailProblem { person_id: them.person_id, detail: p.detail });
+            }
             Err(e) => return Err(e),
         }
     }
     change.finish(&app, Answer::unversioned(StatusCode::OK, &done)?).await
 }
 
-/// What refuses here is said before anything is written.
-async fn confirm_one(tx: &mut PgConnection, caller: &Caller, mine: &Option<Vec<Uuid>>, them: &TheirEmails, how: &str) -> Result<()> {
+async fn confirm_one(tx: &mut PgConnection, caller: &Caller, mine: &Option<Vec<Uuid>>, them: &TheirsConfirmed, how: &str) -> Result<()> {
     if people::known_at(tx, them.person_id, mine).await? != them.person_id {
         return Err(Error::conflict("Their record was made one with another. Look at them again."));
     }
@@ -303,6 +363,19 @@ async fn confirm_one(tx: &mut PgConnection, caller: &Caller, mine: &Option<Vec<U
     if open.iter().any(|e| !them.emails.iter().any(|s| s.trim().to_lowercase() == *e)) {
         return Err(Error::conflict(format!("They have {} too by now. Look at them again.", open.join(" and "))));
     }
+    // Rights over somebody are confirmed by whoever could give them.
+    all_agree(tx, caller, them.person_id, mine).await?;
+    let mut sure = Vec::new();
+    for seen in &them.rights {
+        let now = family::tie(tx, seen.id).await?;
+        if now.from_person_id != them.person_id || now.version != seen.version {
+            return Err(Error::conflict("Their rights were changed since. Look at them again."));
+        }
+        family::both_ours(tx, &now, mine).await?;
+        family::old_enough(tx, now.from_person_id, "Whoever holds them", &now.rights).await?;
+        sure.push(now.id);
+    }
+    family::confirm_ties(tx, &caller.actor(), &sure, &json!({ "reason": how })).await?;
     decide(tx, caller, them.person_id, mine, &open, how).await
 }
 

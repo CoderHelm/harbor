@@ -15,7 +15,7 @@ type Home = Schemas["Home"];
 type HomePerson = Schemas["HomePerson"];
 const roles: Record<string, string> = { primary: "Main contact", partner: "Partner", child: "Child", other: "Other" };
 export const rights: Record<string, string> = { book_for: "Book", pay_for: "Pay", view: "See everything", sign_for: "Sign", pick_up: "Pick up" };
-const can = (all: string[]) => (all.length ? list.format(all.map((r) => (rights[r] ?? r).toLowerCase())) : "nothing");
+export const can = (all: string[]) => (all.length ? list.format(all.map((r) => (rights[r] ?? r).toLowerCase())) : "nothing");
 
 /** Who somebody lives with, and who may do what for whom. */
 export function Household({ person, name }: { person: string; name: string }) {
@@ -139,7 +139,7 @@ function TieRow({ tie: t, person, name }: { tie: Tie; person: string; name: stri
   return (
     <tr>
       <th scope="row"><Link className="link" to={`/members/${t.person_id}`}>{t.name}</Link><small>{name} is {t.reads.toLowerCase()} {t.name}</small></th>
-      <td>{t.rights.length ? <>{who} may {can(t.rights)} for {whom}.</> : <span className="quiet">Nothing</span>}{t.ends_on && <small>Until {date(t.ends_on)}</small>}</td>
+      <td>{t.rights.length ? <>{who} may {can(t.rights)} for {whom}.</> : <span className="quiet">Nothing</span>}{t.ends_on && <small>Until {date(t.ends_on)}</small>}{t.unconfirmed && <small>Nobody has confirmed this, so {who} cannot use it when they sign in.{writes && <> <Link className="link" to="/emails-to-confirm">Confirm it</Link></>}</small>}</td>
       <td className="right">{writes && <TextButton aria-label={`Change what ${who} may do for ${whom}`} onClick={() => setChanging(true)}>Change</TextButton>}{changing && <ChangeTie tie={t} holder={t.holds ? person : t.person_id} who={who} whom={whom} onClose={() => setChanging(false)} />}</td>
     </tr>
   );

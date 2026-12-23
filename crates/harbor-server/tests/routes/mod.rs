@@ -26,6 +26,8 @@ pub enum Asks {
     May(&'static str, Where),
     /// Each of these, at every club.
     Both(&'static str, &'static str),
+    /// Each of these, at the clubs it is about.
+    BothAtIts(&'static str, &'static str),
     /// One of these is enough, at the club of the record.
     Any(&'static [&'static str]),
     /// The same as the line inside, and never for a key, whatever it was given.

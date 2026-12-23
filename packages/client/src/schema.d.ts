@@ -1327,15 +1327,17 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Emails that nobody at the club has decided about, of people who act or pay for others, 100 at a time. With such an email
-         *     somebody signs in and sees what is theirs. They act for nobody, and freeze or cancel no membership that others are on.
+         * Emails of people who act or pay for others, and rights over somebody, that nobody at the club has decided about: 100
+         *     people at a time. With such an email somebody signs in and sees what is theirs. They act for nobody, and freeze or cancel
+         *     no membership that others are on. With such a right they act for nobody it is over. Somebody is here without a name in
+         *     `acts_for`, `pays_for` or `rights` when it is about a person whom only other clubs know.
          */
         get: operations["listEmailsToConfirm"];
         put?: never;
         /**
-         * Say that these emails are theirs, after you looked at them. From then on they act for those they hold rights over. A person
-         *     who signed in within the last ten minutes does this, and only one who looks after members at every club that knows them
-         *     or anybody they hold rights over.
+         * Say that these emails are theirs and that they do hold these rights, after you looked at them. From then on they act for
+         *     those they hold confirmed rights over. A person who signed in within the last ten minutes does this, and only one who
+         *     looks after members at every club that knows them or anybody they hold rights over.
          */
         post: operations["confirmEmails"];
         delete?: never;
@@ -6537,7 +6539,7 @@ export interface components {
             /** @description The new email is theirs, although somebody with the old one said it was not them. */
             theirs?: boolean;
         };
-        /** @description Somebody who acts or pays for others, with emails that nobody at the club has decided about. */
+        /** @description Somebody with something that nobody at the club has decided about: an email, when they act or pay for others, or a right. */
         EmailToConfirm: {
             /**
              * @description Whom they hold rights over, now or from a later day, as far as your clubs know them.
@@ -6560,15 +6562,20 @@ export interface components {
             pays_for: string[];
             /** Format: uuid */
             person_id: string;
+            /** @description Rights they hold that nobody confirmed, over people whom your clubs know. */
+            rights: components["schemas"]["RightToConfirm"][];
         };
         EmailsConfirmed: {
             /**
-             * @description How you know that they are theirs. It stays in the history of each of them, with your name and the time.
+             * @description How you know. It stays in the history of each of them, with your name and the time.
              * @example Compared with the signed forms
              */
             how: string;
-            /** @description Up to 100 people, each with every email that `listEmailsToConfirm` gave for them. */
-            people: components["schemas"]["TheirEmails"][];
+            /**
+             * @description Up to 100 people, each with every email that `listEmailsToConfirm` gave for them, and with those of the rights that
+             *     they do hold. A right you leave out goes on waiting. End one that is wrong with `endRelationship`.
+             */
+            people: components["schemas"]["TheirsConfirmed"][];
         };
         EmailsDone: {
             /** Format: int64 */
@@ -9657,6 +9664,11 @@ export interface components {
             rights: string[];
             /** Format: date */
             starts_on?: string | null;
+            /**
+             * @description Nobody at the club gave these rights, as far as Harbor can tell. The holder cannot use them as a member until somebody
+             *     confirms them with `confirmEmails`.
+             */
+            unconfirmed: boolean;
             /** Format: int32 */
             version: number;
         };
@@ -10232,6 +10244,33 @@ export interface components {
             client_secret?: string | null;
             /** @description The refresh token or the access token. */
             token?: string | null;
+        };
+        /** @description Rights of one person that you looked at. */
+        RightSeen: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @description Rights over somebody that nobody at the club has confirmed. */
+        RightToConfirm: {
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @example Ben Moss */
+            name: string;
+            /**
+             * Format: uuid
+             * @description Whom the rights are over.
+             */
+            person_id: string;
+            rights: string[];
+            /**
+             * Format: int32
+             * @description Send it along when you confirm, so that nobody confirms more than was on the screen.
+             */
+            version: number;
         };
         Role: {
             about: string;
@@ -11407,6 +11446,18 @@ export interface components {
             emails: string[];
             /** Format: uuid */
             person_id: string;
+        };
+        /** @description What you looked at of one person. */
+        TheirsConfirmed: {
+            /**
+             * @example [
+             *       "ada@example.com"
+             *     ]
+             */
+            emails?: string[];
+            /** Format: uuid */
+            person_id: string;
+            rights?: components["schemas"]["RightSeen"][];
         };
         TieChange: {
             /** @description As in `addRelationship`. Only more rights or a later end need it. */

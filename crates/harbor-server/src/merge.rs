@@ -470,7 +470,7 @@ async fn ties(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, id: Uuid
         // The same tie to the same person twice becomes one with the rights of both.
         let join = format!(
             "UPDATE people.relationship k SET rights = (SELECT array_agg(DISTINCT x) FROM unnest(k.rights || g.rights) x), ends_on = CASE WHEN k.ends_on IS NULL OR g.ends_on IS NULL THEN NULL ELSE greatest(k.ends_on, g.ends_on) END,
-               version = k.version + 1, updated_at = now() FROM people.relationship g
+               unconfirmed = k.unconfirmed AND k.rights <> '{{}}' OR g.unconfirmed AND g.rights <> '{{}}', version = k.version + 1, updated_at = now() FROM people.relationship g
              WHERE k.{mine} = $1 AND g.{mine} = $2 AND g.{theirs} = k.{theirs} AND g.kind = k.kind AND g.{theirs} <> $1
                AND (k.ends_on IS NULL OR k.ends_on >= platform.today(NULL)) AND (g.ends_on IS NULL OR g.ends_on >= platform.today(NULL)) RETURNING g.id"
         );

@@ -261,5 +261,7 @@ pub async fn change(
     known_for_others(tx, &me, id).await?;
     let actor = me.actor();
     let effect = parts.change(tx, Asker { person: me.id, actor: &actor }, id, &body).await?;
+    // The membership is held by now, so nobody can have been added to it since.
+    known_for_others(tx, &me, id).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &effect)?).await
 }
