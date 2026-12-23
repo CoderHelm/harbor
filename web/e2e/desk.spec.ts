@@ -352,7 +352,7 @@ test("a paper says who signed it, stops counting when somebody says so, and a ho
   await page.getByRole("button", { name: "Hold", exact: true }).click();
   await dialog.getByLabel("Why").fill("Claim about a fall in the pool");
   await dialog.getByRole("button", { name: "Hold", exact: true }).click();
-  await expect(page.getByText("Records are on hold")).toBeVisible();
+  await expect(page.getByText("Records are on hold", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await dialog.getByLabel("Who asked for it, and when").fill("Asked at the desk");
   await dialog.getByRole("button", { name: "Request deletion" }).click();
@@ -497,7 +497,7 @@ test("the words of a message are changed, seen, published and brought back", asy
   await expect(page.getByText("Your own text")).toBeVisible();
   await page.getByRole("button", { name: "Go back to Harbor's standard text" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Use it" }).click();
-  await expect(page.getByText("Harbor's standard text")).toBeVisible();
+  await expect(page.getByText("Harbor's standard text", { exact: true })).toBeVisible();
 });
 
 test("a message begins on a day, and is called off before it", async () => {
