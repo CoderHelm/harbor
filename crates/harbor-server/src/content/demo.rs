@@ -218,7 +218,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
     for (word, picture, name, about, terms, more) in [
         (
             "all",
-            "dusk",
+            "courts",
             "All Clubs",
             "Every club, every day, with pool and courts.",
             ("monthly", 1, Some(12), 30),
@@ -234,7 +234,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         ),
         (
             "family",
-            "morning",
+            "water",
             "Family",
             "Two adults and their children at one club.",
             ("monthly", 5, Some(12), 30),
@@ -259,7 +259,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
     let courts = d.all(&["lakeside", "foundry"]);
     for (word, picture, name, about, minutes, people, clubs) in [
         ("lesson", "hall", "Swim lesson, one to one", "Half an hour in the teaching pool with a coach.", 30, 1, None),
-        ("training", "studio", "Personal training", "An hour with a coach who knows your plan.", 60, 1, None),
+        ("training", "weights", "Personal training", "An hour with a coach who knows your plan.", 60, 1, None),
         ("court", "court_photo", "Tennis court", "An indoor court, rackets included.", 60, 4, Some(courts)),
     ] {
         let image = d.id(picture);
@@ -267,7 +267,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
             .await?;
     }
     for (word, picture, name, about, sessions, service, days, share) in [
-        ("pack10", "studio", "Ten training sessions", "One to one, at times you agree with your coach.", 10, "training", 180, false),
+        ("pack10", "weights", "Ten training sessions", "One to one, at times you agree with your coach.", 10, "training", 180, false),
         ("pack5", "pool", "Five swim lessons", "Enough to go from the steps to the deep end.", 5, "lesson", 90, true),
     ] {
         let values = json!({ "name": name, "description": about, "image": d.id(picture), "sessions": sessions, "services": [d.id(service)], "good_for_days": days, "can_share": share });
@@ -488,7 +488,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
         (
             "c_harbour",
             "harbour",
-            "dusk",
+            "hall",
             "Tidewater Harbour",
             "Our first club, in the old customs house. A 25 meter pool, two studios and a gym.",
             "12 Quay Road\nTidewater, NY 10004",
@@ -499,7 +499,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
         (
             "c_north",
             "north",
-            "morning",
+            "rowers",
             "Tidewater North Shore",
             "Down by the ferry. Rowing on the water from April to October.",
             "3 Pilot Lane\nTidewater, NY 10310",
@@ -521,7 +521,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
         (
             "c_foundry",
             "foundry",
-            "lockers",
+            "weights",
             "Tidewater Foundry",
             "Free weights, racks and a studio in the old iron works.",
             "77 Saltbox Way\nFoundry, CO 80202",
@@ -545,7 +545,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
         "holiday",
         "news",
         6,
-        json!({ "title": "Holiday opening hours", "summary": "We close early on Christmas Eve and take one day off.", "image": d.id("dusk"), "pinned": true,
+        json!({ "title": "Holiday opening hours", "summary": "We close early on Christmas Eve and take one day off.", "image": d.id("water"), "pinned": true,
             "ends_on": holiday + Days::new(2), "body": body }),
     )
     .await?;
@@ -564,7 +564,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
             "About Tidewater",
             "about",
             "Four clubs and one membership.",
-            Some("morning"),
+            Some("gym"),
             vec![
                 "Tidewater began in 1998 with one pool in an old customs house. There are four clubs now, and that pool is still in use every day.",
                 "# How we run things",
@@ -576,7 +576,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
             "Swim school",
             "swim-school",
             "From first splash to a racing dive.",
-            Some("pool"),
+            Some("water"),
             vec![
                 "Lessons run every day after school and on Saturday mornings, with four children to a coach.",
                 "# Where to start",
@@ -608,7 +608,7 @@ async fn under_way(d: &mut Demo<'_>) -> Result<()> {
         "spring",
         "news",
         -until,
-        json!({ "title": "Rowing is back in April", "summary": "Boats, coaches and a warm boathouse at North Shore.", "image": d.id("morning"), "clubs": [d.id("north")],
+        json!({ "title": "Rowing is back in April", "summary": "Boats, coaches and a warm boathouse at North Shore.", "image": d.id("rowers"), "clubs": [d.id("north")],
             "body": text(&["Learn in a week of evenings, then row with the crew on Sundays. No need to have been in a boat before."]) }),
     )
     .await?;
