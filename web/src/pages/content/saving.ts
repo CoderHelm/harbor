@@ -90,7 +90,8 @@ export function useDraft(id: string) {
           store(await ask(api.GET("/v1/content/{id}", { params: { path: { id } } })));
         }
       }
-      setSaving("saved");
+      // Words typed meanwhile, or that wait for a choice, are not saved yet.
+      setSaving(same(s.values, s.base) ? "saved" : "waiting");
       void client.invalidateQueries({ queryKey: ["content", "all"] });
       void client.invalidateQueries({ queryKey: ["content", "list"] });
       return s.item;
@@ -118,6 +119,7 @@ export function useDraft(id: string) {
     const s = now.current;
     s.clashes = s.clashes.filter((c) => c.field !== clash.field);
     setClashes(s.clashes);
+    setSaving("waiting");
     if (!mine) {
       setEpoch((n) => n + 1);
       set(clash.field, clash.theirs);
