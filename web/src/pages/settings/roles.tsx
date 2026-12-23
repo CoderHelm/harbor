@@ -1,11 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { Failure, once, sure } from "../../api";
 import { useClub } from "../../club";
 import { many } from "../../format";
 import { type Session, useSession } from "../../session";
-import { Button, Choose, Dialog, Failed, Field, LinkButton, List, Loading, Page, Section, Empty, toast } from "../../ui";
+import { Button, Choose, Dialog, Failed, Field, LinkButton, List, Loading, Page, Section, Empty, toast, useLine } from "../../ui";
 import { canGive, Changes, RightsPicker, type Role, useClubs, useRoles, useStaff } from "./parts";
 import { clubNames, grouped, why } from "./rights";
 
@@ -15,8 +15,10 @@ const Yes = () => <svg className="yes" width="18" height="18" viewBox="0 0 18 18
 
 /** Every right in its group, with columns that say who has it. */
 function Matrix({ label, head, every, cells, plain }: { label: string; head: ReactNode; every: string[]; cells: (permission: string) => ReactNode[]; plain?: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLine(box);
   return (
-    <div className="scroll" role="region" aria-label={label} tabIndex={0}>
+    <div className="scroll" ref={box} role="region" aria-label={label} tabIndex={0}>
       <table className={plain ? "matrix two-wide" : "matrix"} aria-label={label}>
         <thead><tr><td />{head}</tr></thead>
         {grouped(every).map((g) => (
@@ -131,7 +133,7 @@ export function Check() {
   const set = (name: string, value: string) => setQuery((q) => { q.set(name, value); return q; }, { replace: true });
   const who = staff.data?.find((s) => s.id === person);
   const body = () => {
-    if (error) return <Failed error={error} />;
+    if (error) return <Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} />;
     if (!staff.data || !roles.data || !clubs.data) return <Loading />;
     const all = clubs.data;
     return (

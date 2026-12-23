@@ -8,7 +8,9 @@ body:has(.days):has(.drawer) .top { flex-wrap: wrap; gap: 16px; } body:has(.days
 .section > header + .season-line { margin-top: 0; } .season-line + p { margin-top: 12px; } .season-line + .list > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .section > header + .with-heads { margin-top: 0; } .with-heads thead th { padding-top: 14px; border-color: var(--line); }
 /* Tables under one another that share their columns */
-@media (min-width: 821px) { .even .list { table-layout: fixed; } .even .list tbody th { width: 46%; } .teams { display: grid; grid-template-columns: 1fr 1fr; gap: 0 40px; } }
+@media (min-width: 821px) { .even .list { table-layout: fixed; } .even .list thead th:first-child { width: 46%; } .even .season-line + .list thead th:first-child { width: 30%; } .teams { display: grid; grid-template-columns: 1fr 1fr; gap: 0 40px; } }
+/* A table takes its widths from its first row, so the names of the columns stay in place and take no room */
+.section .even .list > thead, .even .section .list > thead { position: static; width: auto; height: auto; clip-path: none; } .even .section .list thead th { height: 0; padding-block: 0; border: 0; font-size: 0; line-height: 0; }
 .plain-rows > li { display: flex; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--line); } .plain-rows span { color: var(--mute); }
 
 /* The days of the week, one of them chosen */

@@ -29,17 +29,17 @@ export function Kinds() {
         <select aria-label="Which" value={show} onChange={(e) => setShow(e.target.value)}><option value="">All</option><option value="on">On</option><option value="off">Off</option><option value="missing">Cannot be sent yet</option></select>
       </Search>
       {!rows.length && <Empty title="No message fits" action={<Button onClick={() => { setText(""); setShow(""); }}>Show all</Button>} />}
-      {groups.map((g) => (
+      <div className="even">{groups.map((g) => (
         <Section key={g} title={g}>
           <List label={g} first="Message" rows={rows.filter((k) => k.group === g)} id={(k) => k.kind} name={(k) => k.name} to={(k) => `/messages/texts/${k.kind}`}
             sub={(k) => (k.own && k.event ? eventWords(k.event) : k.when)}
             columns={[
               { name: "Goes as", phone: true, cell: (k) => (k.missing ? "Not yet" : howOf(k)) },
-              { name: "Text", cell: (k) => (k.draft ? "Changes not published" : k.changed ? "Yours" : "As it came") },
-              { name: "Last 30 days", right: true, cell: (k) => <>{k.sent_30_days > 0 && count(k.sent_30_days)}{k.failed_30_days > 0 && <small><Problem>{count(k.failed_30_days)} did not arrive</Problem></small>}</> },
+              { name: "Text", cell: (k) => (k.draft ? "Changes not published" : k.changed ? "Your words" : "Harbor's words") },
+              { name: "Last 30 days", right: true, cell: (k) => <>{k.sent_30_days > 0 && `${count(k.sent_30_days)} sent`}{k.failed_30_days > 0 && <small><Problem>{count(k.failed_30_days)} did not arrive</Problem></small>}</> },
             ]} />
         </Section>
-      ))}
+      ))}</div>
       <Before kinds={["message"]}>Older messages written under Website</Before>
     </>
   );

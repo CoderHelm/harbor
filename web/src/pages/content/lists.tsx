@@ -6,7 +6,7 @@ import { useClub } from "../../club";
 import { ago, count, every, local } from "../../format";
 import { useMay } from "../../session";
 import { Button, type Column, Empty, Failed, List, Loading, Page, Search, Views } from "../../ui";
-import { image, type Kind, listed, pageOf, range, type Row, standing, useAddress, useKinds } from "./data";
+import { image, type Kind, listed, newOne, pageOf, range, type Row, standing, useAddress, useKinds } from "./data";
 import { New } from "./dialogs";
 import "../content.css";
 
@@ -40,7 +40,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
   const held = useQuery({ queryKey: ["plans"], queryFn: () => ask(api.GET("/v1/plans")), enabled: kind.code === "plan", retry: false });
   const rows = q.data?.pages.flatMap((p) => p.items) ?? [];
   const counts = q.data?.pages[0]?.counts ?? {};
-  const writes = useMay("content.write"), add = writes && !kind.ended && <Button kind="main" onClick={() => setAdding(true)}>New {kind.name.toLowerCase()}</Button>;
+  const writes = useMay("content.write"), add = writes && !kind.ended && <Button kind="main" onClick={() => setAdding(true)}>{newOne(kind)}</Button>;
   const pictures = kind.section === "say" && rows.some((r) => r.image);
   const columns: Column<Row>[] = [
     ...(kind.sold ? [{ name: "Price", phone: true, cell: (r: Row) => { const cadence = held.data?.find((p) => p.id === r.id)?.billing_cadence; return r.prices.length ? <>{range(r.prices)}{cadence && <small>{every[cadence]}</small>}</> : <span className="quiet">None</span>; } }] : []),

@@ -26,8 +26,8 @@ export function Companies() {
       {(search || Boolean(q.data?.length)) && <Search label="Search companies" hint="Name" value={text} onChange={setText} />}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : !q.data.length ? (search ? <Empty title="No company matches" /> : <Empty title="No companies yet" />) : (
         <List label="Companies" first="Company" rows={q.data} id={(c) => c.id} to={(c) => `/companies/${c.id}`} name={(c) => c.name} sub={(c) => c.contact_name ?? c.contact_email} columns={[
-          { name: "Agreements", cell: (c) => (c.agreements ? count(c.agreements) : <span className="quiet">None now</span>) },
-          { name: "People on the list", cell: (c) => <>{count(c.employees)}<small>{count(c.members)} in Harbor</small></> },
+          { name: "Agreements", right: true, cell: (c) => (c.agreements ? count(c.agreements) : <span className="quiet">None now</span>) },
+          { name: "People on the list", right: true, cell: (c) => <>{count(c.employees)}<small>{count(c.members)} in Harbor</small></> },
           { name: "Pays for", right: true, phone: true, cell: (c) => many(c.shares, "membership") },
         ]} />
       )}
@@ -72,7 +72,7 @@ export function CompanyPage() {
                 <tr key={a.id}>
                   <th scope="row">{a.name}<small>{a.who_qualifies}</small></th>
                   <td>{a.basis_points / 100}% of {a.plan ?? "any plan"}<small>{a.family_allowed ? `And ${many(a.family_allowed, "membership")} of family` : "Not for family"}</small></td>
-                  <td>{a.ends_on && a.ends_on < today ? `Ended ${date(a.ends_on)}` : `From ${date(a.starts_on)}`}{a.ends_on && a.ends_on >= today && <small>Until {date(a.ends_on)}</small>}<small>{many(a.used_by, "membership")}</small></td>
+                  <td>{a.ends_on && a.ends_on < today ? <>Ended <span className="whole-name">{date(a.ends_on)}</span></> : <>From <span className="whole-name">{date(a.starts_on)}</span></>}{a.ends_on && a.ends_on >= today && <small>Until {date(a.ends_on)}</small>}<small>{many(a.used_by, "membership")}</small></td>
                   <td className="right">{writes && <TextButton aria-label={`Change ${a.name}`} onClick={() => setDoing(a)}>Change</TextButton>}</td>
                 </tr>
               ))}</tbody>

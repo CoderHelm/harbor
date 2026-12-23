@@ -59,7 +59,7 @@ export function Ways() {
           <div className="section">
             <List label="Ways to sign in" rows={rows} id={(r) => r.id} name={(r) => (r.to ? <Link to={r.to} className="opens">{r.name}</Link> : r.name)} sub={(r) => r.about}
               columns={[
-                { name: "State", phone: true, cell: (r) => r.state }, { name: "Two step", cell: (r) => r.second }, { name: "Used by", cell: (r) => r.used },
+                { name: "State", phone: true, cell: (r) => r.state }, { name: "Two step", cell: (r) => r.second || <span className="quiet">None</span> }, ...(rows.some((r) => r.used) ? [{ name: "Used by", cell: (r: Row) => r.used }] : []),
                 { name: "Edit", quiet: true, right: true, cell: (r) => r.to && <span className="link">Edit</span> },
               ]} />
           </div>
@@ -83,7 +83,7 @@ function Sessions() {
     mutationFn: () => { const key = once(); return sure(() => api.PUT("/v1/sign-in/settings", { params: { header: { "If-Match": kept.data!.etag } }, headers: key, body: { idle_minutes: now!.idle, session_hours: now!.hours } })); },
     onSuccess: async () => { await client.invalidateQueries({ queryKey: ["sign-in-settings"] }); client.invalidateQueries({ queryKey: ["session"] }); setForm(undefined); toast("Changes saved."); },
   });
-  if (kept.error) return <Failed error={kept.error} />;
+  if (kept.error) return <Failed error={kept.error} again={() => kept.refetch()} />;
   if (!now) return null;
   const pick = (have: number, list: number[]) => [...new Set([...list, have])].toSorted((a, b) => a - b);
   return (

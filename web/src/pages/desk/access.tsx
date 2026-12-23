@@ -157,9 +157,9 @@ function Machines({ club }: { club?: Club }) {
   const m = machines.data?.find((x) => x.id === open);
   return (
     <>
-      <Section title="Machines" aside={club && <TextButton onClick={() => setAdding(true)}>Add a machine</TextButton>}>
+      <Section title={club?.name ?? "All clubs"} aside={club && <TextButton onClick={() => setAdding(true)}>Add a machine</TextButton>}>
         {machines.error ? <Failed error={machines.error} again={() => machines.refetch()} /> : !machines.data ? <Loading /> : !machines.data.length ? <Empty title="No machines yet">A desk with a scanner that types needs none. Add one for a door, or for a desk that must work without a connection.</Empty> : (
-          <List label="Machines" rows={machines.data} id={(x) => x.id} name={(x) => x.name} sub={(x) => `${x.point}, ${x.club}`} open={(x) => setOpen(x.id)} current={open} columns={[
+          <List headed label="Machines" rows={machines.data} id={(x) => x.id} name={(x) => x.name} sub={(x) => `${x.point}, ${x.club}`} open={(x) => setOpen(x.id)} current={open} columns={[
             { name: "Kind", cell: (x) => x.kind_name }, { name: "Last heard from", cell: (x) => (x.last_seen_at ? ago(x.last_seen_at) : <span className="quiet">Never</span>) }, { name: "Status", phone: true, cell: stateOf },
           ]} />
         )}

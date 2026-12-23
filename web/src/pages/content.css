@@ -1,6 +1,6 @@
 /* The form of a record, and beside it what people see */
 .editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 72px; align-items: start; } .editor.alone { grid-template-columns: minmax(0, 760px); }
-.editor > aside { position: sticky; top: 24px; max-height: calc(100dvh - 48px); overflow-y: auto; padding-right: 2px; }
+.editor > aside { position: sticky; top: 24px; max-height: calc(100dvh - 48px); overflow-y: auto; margin-right: -2px; padding-right: 2px; }
 .bare { min-width: 0; padding: 0; border: 0; }
 .saving { min-height: 1.375rem; margin-bottom: 24px; }
 .write { display: grid; gap: 24px; } .section > header + .write { margin-top: 20px; }
@@ -39,7 +39,7 @@
 :is(td, .in-row) summary { padding: 0; font-weight: 400; list-style: none; color: var(--blue); } :is(td, .in-row) summary::-webkit-details-marker { display: none; } :is(td, .in-row) summary:hover { text-decoration: underline; text-underline-offset: 3px; } :is(td, .in-row) details .changes { margin-top: 8px; } :is(td, .in-row) details .changes > li { padding: 10px 0; }
 
 /* Lists with pictures, and the images themselves */
-.with-pictures tbody th { min-width: 300px; } .with-pictures td:has(> img) { width: 1%; } .whole-name { white-space: nowrap; } .with-pictures td > img { display: block; width: 104px; height: 68px; border-radius: 6px; object-fit: cover; }
+.with-pictures tbody th { min-width: 300px; } .with-pictures td:has(> img) { width: 1%; padding-right: 32px; } .whole-name { white-space: nowrap; } .with-pictures td > img { display: block; width: 104px; height: 68px; border-radius: 6px; object-fit: cover; }
 .pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 32px 24px; } .pictures button { display: block; width: 100%; text-align: left; } .pictures img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 8px; background: var(--soft); } .pictures span { display: block; margin-top: 10px; } .pictures button:hover span, .pictures [aria-current] span { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; } .pictures button:focus-visible { outline-offset: 4px; border-radius: 8px; }
 .pictures.small { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; min-height: 120px; } .library { min-height: 50vh; } .aimed { outline: 2px dashed var(--edge); outline-offset: 10px; border-radius: 4px; }
 .whole, .sending:not([hidden]) { display: block; width: 100%; border-radius: 8px; margin-bottom: 20px; } .sending { max-height: 280px; object-fit: contain; margin: 0; background: var(--soft); } .drawer form + .facts { margin-top: 24px; }
@@ -50,7 +50,7 @@
 .inside > li { display: flex; justify-content: space-between; gap: 32px; padding: 20px 0; border-bottom: 1px solid var(--line); } .inside > li > div { flex: 1; min-width: 0; } .inside > li > p { flex: none; display: flex; align-items: baseline; gap: 24px; } .inside h3 a:hover { text-decoration: underline; text-underline-offset: 3px; } .inside .problem { margin-top: 8px; font-weight: 400; } .inside .changes { margin-top: 10px; } .inside .changes > li { padding: 8px 0; border: 0; }
 
 /* A month */
-.month-head { display: flex; align-items: center; gap: 4px; margin-bottom: 16px; } .month-head h2 { margin: 0 16px 0 8px; }
+.month-head { display: flex; align-items: center; gap: 4px; margin: 0 0 16px -12px; } .month-head h2 { margin: 0 16px 0 8px; }
 .month { table-layout: fixed; } .month td { height: 116px; padding: 8px 10px 8px 0; } .month td + td { padding-left: 10px; border-left: 1px solid var(--line); } .month th { padding-left: 0; } .month th + th { padding-left: 10px; } .month .outside .day { color: var(--mute); } .month [aria-current] .day { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
 .month td div { margin-top: 6px; } .month a, .by-day a { display: block; } :is(.month, .by-day) a:hover b { text-decoration: underline; text-underline-offset: 3px; } .month small { overflow-wrap: anywhere; } .by-day { display: none; }
 
