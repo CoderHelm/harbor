@@ -18,6 +18,7 @@ export const english = {
   later: "Later",
   classes: (n: number) => (n === 1 ? "1 class" : `${n} classes`),
   noClasses: "No classes this day.",
+  dayOver: "Every class today has begun.",
   time: "Time",
   className: "Class",
   coach: "Coach",

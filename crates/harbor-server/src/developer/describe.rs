@@ -3,8 +3,9 @@
 
 use std::collections::HashMap;
 use std::fmt::Write;
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
+use axum::body::Bytes;
 use axum::extract::Query;
 use axum::http::header;
 use axum::response::{IntoResponse, Response as Answer};
@@ -151,8 +152,21 @@ fn words(code: &str) -> &'static str {
 
 // ------------------------------------------------------------ the reference
 
-/// The first page has no name.
-static PAGES: LazyLock<HashMap<String, String>> = LazyLock::new(|| render(&serde_json::to_value(crate::app::openapi()).unwrap_or_default()));
+/// The description as it is sent: the file, and the pages made from it.
+pub struct Finished {
+    pub file: Bytes,
+    /// The first page has no name.
+    pages: HashMap<String, Bytes>,
+}
+
+/// Made with the routes, before the first request. It is far too much work for the thread that answers one.
+pub fn finished(spec: &OpenApi) -> &'static Finished {
+    static FINISHED: OnceLock<Finished> = OnceLock::new();
+    FINISHED.get_or_init(|| Finished {
+        file: serde_json::to_vec(spec).unwrap_or_default().into(),
+        pages: render(&serde_json::to_value(spec).unwrap_or_default()).into_iter().map(|(name, page)| (name, page.into())).collect(),
+    })
+}
 
 #[derive(Deserialize)]
 pub struct Part {
@@ -161,9 +175,9 @@ pub struct Part {
 }
 
 /// The reference as pages: no script, nothing from anywhere else.
-pub async fn reference(Query(asked): Query<Part>) -> Answer {
-    let Some(page) = PAGES.get(&asked.part) else { return Error::not_found("page").into_response() };
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=300")], page.as_str()).into_response()
+pub async fn reference(Query(asked): Query<Part>, all: &'static Finished) -> Answer {
+    let Some(page) = all.pages.get(&asked.part) else { return Error::not_found("page").into_response() };
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=300")], page.clone()).into_response()
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {

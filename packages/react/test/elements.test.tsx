@@ -37,6 +37,20 @@ test("the schedule shows a day, moves to another and is easy to read out", async
   expect((screen.getByRole("button", { name: "Earlier" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
+test("late in the evening it says that every class of the day has begun", async () => {
+  const w = world();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2030-01-07T23:00:00-05:00"));
+  w.state.classes = w.state.classes.map((c) => (c.date === "2030-01-07" ? { ...c, state: "closed" } : c));
+  const { container } = render(<w.Wrap hour12={false}><Schedule /></w.Wrap>);
+  expect(await screen.findByText("Every class today has begun.")).toBeTruthy();
+  expect(screen.getAllByText("Closed")).toHaveLength(4);
+  await clean(container);
+  press("Tuesday January 8");
+  expect(screen.getByText("1 class")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Book Swim/ })).toBeTruthy();
+  clock.mockRestore();
+});
+
 test("a member books, sees it, and cancels after being told the cost", async () => {
   const w = world({ signedIn: true });
   render(<w.Wrap hour12={false}><Schedule /></w.Wrap>);
