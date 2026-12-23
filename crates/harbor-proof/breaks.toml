@@ -787,8 +787,8 @@ instead = '_ if outcome == "waiting" => {}'
 name = "guard: the regular work leaves a notice that waits"
 on = "server"
 stories = [
-  "a_payment_not_collected_as_it_is_taken_is_seen_after_a_stop",
-  "a_payment_disputed_as_it_is_taken_is_seen_after_a_stop",
+  "a_payment_not_collected_as_it_is_taken_is_seen_after_the_power_was_cut",
+  "a_payment_disputed_as_it_is_taken_is_seen_after_the_power_was_cut",
 ]
 says = "the regular work came by. the provider has not got the 129.00"
 [[break.change]]

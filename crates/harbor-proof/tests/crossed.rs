@@ -454,14 +454,14 @@ async fn a_payment_that_is_disputed_in_the_moment_it_is_taken_is_seen() -> Resul
     in_one_moment(Member::card, "CHARGEBACK", false).await
 }
 
-/// Harbor stops right after it has saved the last of the two, and only the regular work comes by afterwards.
+/// The power goes right after Harbor has saved the last of the two, and only the regular work comes by afterwards.
 #[tokio::test]
-async fn a_payment_not_collected_as_it_is_taken_is_seen_after_a_stop() -> Result<()> {
+async fn a_payment_not_collected_as_it_is_taken_is_seen_after_the_power_was_cut() -> Result<()> {
     in_one_moment(Member::card, "CAPTURE_FAILED", true).await
 }
 
 #[tokio::test]
-async fn a_payment_disputed_as_it_is_taken_is_seen_after_a_stop() -> Result<()> {
+async fn a_payment_disputed_as_it_is_taken_is_seen_after_the_power_was_cut() -> Result<()> {
     in_one_moment(Member::card, "CHARGEBACK", true).await
 }
 
