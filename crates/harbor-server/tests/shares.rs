@@ -77,7 +77,8 @@ struct Move {
 impl Move {
     async fn of(app: &App) -> Move {
         let club = desk(app).await.club;
-        let lead = common::someone(app, &["imports.run", "people.read", "settings.manage", "billing.read", "billing.write", "billing.refund"]).await;
+        let lead =
+            common::someone(app, &["imports.run", "people.read", "people.write", "settings.manage", "billing.read", "billing.write", "billing.refund"]).await;
         let about = json!({ "name": "Tidewater a", "club_id": club, "source": "old", "size": "small", "switch_on": month().1 + Days::new(20), "billing_day": 1, "lead": "Rosa" });
         let mut it = Move { lead, path: String::new() };
         it.path = format!("/v1/moves/{}", it.does("POST", "/v1/moves", about).await["id"].as_str().unwrap());
@@ -158,6 +159,16 @@ impl Move {
         let mark = self.sees(&format!("{path}/shares")).await["mark"].clone();
         self.does("POST", &format!("{path}/back"), json!({ "reason": "The new reader does not work", "shares": mark })).await;
         self.work(turn).await;
+    }
+
+    /// Deals with what was changed while Harbor ran the club. What somebody owes stays with Harbor, and the other system is right about the rest.
+    async fn deals_with_changes(&self, turn: &str) {
+        for c in self.sees(&format!("{}/turns/{turn}/changes", self.path)).await.as_array().unwrap().iter().filter(|c| c["state"] == "open") {
+            let state = if c["file"] == "debts" { "harbor" } else { "theirs" };
+            let path = format!("{}/changes/{}", self.path, c["id"].as_str().unwrap());
+            let r = send(&self.lead, "PUT", &path, json!({ "state": state }), c["version"].as_i64()).await;
+            assert_eq!(r.status, StatusCode::OK, "{c}: {}", r.body);
+        }
     }
 }
 
@@ -452,6 +463,7 @@ async fn a_club_that_went_back_brings_new_parts_and_keeps_what_was_billed(pool: 
     let done = run_folder(&app, &other, "files", true, &actor()).await.unwrap();
     assert!(agrees(&done), "{:?} {:?}", done.reconcile, problems(&pool, &done).await);
     assert_ne!(held(&pool).await, parts);
+    to_harbor.deals_with_changes(&turn).await;
     to_harbor.switched(&other).await;
     run(&app).await;
     assert_eq!((ledger(&pool).await, asked(&pool).await), (before, first), "what was billed before stays with whoever was billed");
