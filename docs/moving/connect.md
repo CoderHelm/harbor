@@ -18,12 +18,6 @@
 
 Both read the same way, with the same recipe, and both only read. What they bring goes through the same checks as any file.
 
-```mermaid
-flowchart LR
-  db[(Your current system)] -- reads only --> reader[Harbor's reader, or harbor bring on your computer]
-  reader -- files --> check[The same checks as for any file] --> data[(Members, memberships, balances, classes)]
-```
-
 ## Harbor reads by itself
 
 1. Open the move, then **Files**, and press **Connect the database**.
