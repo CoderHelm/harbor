@@ -1,5 +1,5 @@
 import type { Schemas } from "@harborforclubs/client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ClubChoice, type ElementProps, Field, Frame, Panel, carry, useCarried } from "./frame.tsx";
 import { useClub, useGiveUpPaying, useGoOnPaying, useHousehold, useJoin, useMemberships, usePlans, useQuote, useSignIn } from "./hooks.ts";
 import { useInside } from "./provider.tsx";
@@ -102,8 +102,25 @@ function JoinPanel({ plan, clubId, onClose, returnUrl, onJoined }: Back & { plan
   const quote = useQuote(ask);
   const join = useJoin();
   const [joined, setJoined] = useState<Schemas["JoinedPlan"]>();
-  const unpaid = useMemberships().data?.find((m) => m.state === "waiting" && m.club_id === clubId);
-  const stillPaying = [quote.error, join.error].some((e) => e?.type === "still_paying") ? unpaid : undefined;
+  const mine = useMemberships();
+  const unpaid = mine.data?.find((m) => m.state === "waiting" && m.club_id === clubId);
+  const refused = [quote.error, join.error].some((e) => e?.type === "still_paying");
+  const stillPaying = refused ? unpaid : undefined;
+  const known = useRef<"asked" | "shown">(undefined);
+  useEffect(() => {
+    if (!refused || mine.loading) return;
+    if (unpaid) known.current = "shown";
+    else if (known.current === "shown") {
+      // Its page is over, so they can choose again.
+      known.current = undefined;
+      join.clear();
+      quote.reload();
+    } else if (!known.current) {
+      // Begun in another window, so this one has not heard of it.
+      known.current = "asked";
+      mine.reload();
+    }
+  }, [refused, unpaid, mine.loading]);
 
   async function submit() {
     if (!ask) return;
@@ -174,14 +191,18 @@ function JoinPanel({ plan, clubId, onClose, returnUrl, onJoined }: Back & { plan
 
 /** A membership somebody has begun to pay for. They go on with it, or give it up to choose something else. */
 export function Unpaid({ m, returnUrl }: { m: Schemas["MyMembership"]; returnUrl?: string }) {
-  const { p, words, parts, go } = useInside();
+  const { p, words, write, parts, go } = useInside();
   const goOn = useGoOnPaying(m.id), giveUp = useGiveUpPaying(m.id);
   async function pay() {
     const page = await goOn.run({ return_url: returnUrl ?? window.location.href.split("#")[0] ?? "" });
     if (page) go(page.url);
   }
   if (m.payment === "on_its_way") return <p role="status">{words.paymentOnItsWay(m.plan)}</p>;
-  if (m.payment === "closing") return <p role="status">{words.pageClosing(m.plan)}</p>;
+  if (m.payment === "closing") {
+    // A time that has passed helps nobody. It is asked again each minute then.
+    const at = m.choose_at && Date.parse(m.choose_at) > Date.now() ? write.clock(m.choose_at) : null;
+    return <p role="status">{words.pageClosing(m.plan, at)}</p>;
+  }
   const error = goOn.error ?? giveUp.error;
   return (
     <>

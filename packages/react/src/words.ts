@@ -69,7 +69,8 @@ export const english = {
   goOn: (plan: string) => `Continue with ${plan}`,
   chooseElse: "Choose something else",
   paymentOnItsWay: (plan: string) => `Your payment for ${plan} is on its way. You do not need to do anything.`,
-  pageClosing: (plan: string) => `The page to pay for ${plan} is being closed. That takes about half an hour, so that nobody pays twice. Then you can choose again. You owe nothing for it.`,
+  pageClosing: (plan: string, at: string | null) =>
+    `The page to pay for ${plan} is being closed, so that nobody pays twice. You owe nothing for it. ${at ? `You can choose again at ${at}.` : "You can choose again as soon as that is done."}`,
   payElsewhere: "You pay on our payment provider's own page.",
 
   overdue: (amount: string) => `${amount} is due`,
@@ -85,6 +86,8 @@ export const english = {
   price: (amount: string, every: string) => `${amount} ${every}`,
   coversLabel: "Covers",
   state: "Standing",
+  nextPayment: "Next payment",
+  nextPaymentOn: (amount: string, day: string | null) => (day ? `${amount} on ${day}` : `${amount} with the next bill`),
   states: { active: "Active", frozen: "Frozen", pending: "Not started", waiting: "Waiting for the first payment", ended: "Ended" } as Record<string, string>,
   since: (day: string) => `Since ${day}`,
   starts: (day: string) => `Starts ${day}`,

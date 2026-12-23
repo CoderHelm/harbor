@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
-use chrono::{NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::membership::Life;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -106,7 +106,14 @@ pub(super) struct FirstBill {
     with_tax: bool,
     /// The tax category of each line.
     taxed: Vec<String>,
-    total_minor: i64,
+    pub(super) total_minor: i64,
+}
+
+impl FirstBill {
+    /// What a whole period costs with tax.
+    pub(super) fn of_a_period(&self, price_minor: i64) -> i64 {
+        self.taxed.first().map_or(price_minor, |category| invoices::price(&[(price_minor, category.as_str())], &self.rates, self.with_tax).total())
+    }
 }
 
 /// Writes the membership under this id, and its first bill. A quote does the same and undoes it, so it always says what joining
@@ -145,8 +152,8 @@ pub(super) async fn write(
         line.tax_category.clone_from(category);
     }
     let with_tax = club.settings.prices_include_tax;
-    let then = lines.first().map_or(price_minor, |l| invoices::price(&[(price_minor, l.tax_category.as_str())], &rates, with_tax).total());
     let mut first = FirstBill { taxed: lines.iter().map(|l| l.tax_category.clone()).collect(), with_tax, total_minor: 0, rates };
+    let then = first.of_a_period(price_minor);
     let (mut due, mut bill) = (0, None);
     // A run bills what begins in a later month.
     if month <= month_of(club.today).0 {
@@ -289,6 +296,13 @@ async fn lead_back(tx: &mut PgConnection, by: &Asker<'_>, w: &Waiting, return_ur
     Ok(JoinedPlan { membership_id: w.id, state: w.state.clone(), starts_on: w.starts_on, pay_url: Some(url), link: Some(link) })
 }
 
+/// The purchase somebody has begun already, when they ask for the same one again.
+async fn begun_before(tx: &mut PgConnection, by: &Asker<'_>, ask: &JoinAsk) -> Result<Option<Waiting>> {
+    let Some(account) = account_at(tx, by.person, ask.club_id).await? else { return Ok(None) };
+    let payer = hold(tx, account).await?;
+    waiting::same(tx, &payer, ask).await
+}
+
 /// The account somebody pays a club with, when they have one already.
 async fn account_at(db: &mut PgConnection, person: Uuid, club: Uuid) -> Result<Option<Uuid>> {
     let sql =
@@ -320,6 +334,9 @@ impl Parts for Billed {
 
     fn quote<'a>(&'a self, db: &'a mut PgConnection, by: Asker<'a>, ask: &'a JoinAsk) -> Later<'a, JoinQuote> {
         Box::pin(async move {
+            if let Some(w) = begun_before(db, &by, ask).await? {
+                return waiting::quote(&w);
+            }
             let o = self.order(db, &by, ask).await?;
             let q = o.ready.quote;
             let Sold { due, then, .. } = write(db, by.actor, Uuid::now_v7(), &o.club, &o.payer, o.ready.life, &o.new, None).await?;
@@ -340,11 +357,8 @@ impl Parts for Billed {
     fn join<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, ask: &'a JoinAsk, return_url: &'a str) -> Later<'a, JoinedPlan> {
         Box::pin(async move {
             // Somebody who is back finds the page they have, also when the club has changed the plan since.
-            if let Some(account) = account_at(tx, by.person, ask.club_id).await? {
-                let payer = hold(tx, account).await?;
-                if let Some(w) = waiting::same(tx, &payer, ask).await? {
-                    return lead_back(tx, &by, &w, return_url).await;
-                }
+            if let Some(w) = begun_before(tx, &by, ask).await? {
+                return lead_back(tx, &by, &w, return_url).await;
             }
             let o = self.order(tx, &by, ask).await?;
             if let Some(w) = &o.led_back {
@@ -373,7 +387,7 @@ impl Parts for Billed {
                 price_minor: quote.price_minor,
                 due_minor: sold.due,
                 currency: quote.currency,
-                agreed: sqlx::types::Json(Agreed { life, first: sold.first }),
+                agreed: sqlx::types::Json(Agreed { life, first: sold.first, cool_off_until: Some(quote.cool_off_until) }),
                 state: "waiting".into(),
                 payment_id: None,
                 made_by: by.actor.clone(),
@@ -441,18 +455,25 @@ pub struct WayBack {
     pub buys: Option<String>,
     /// Whether that membership has begun. A payment that comes too late begins nothing, and the club looks at it.
     pub begun: bool,
+    /// While the page to pay for it is being closed: when they can choose again on the site. Null until the provider has said that it is closed.
+    pub choose_at: Option<DateTime<Utc>>,
 }
 
 /// Read where to send a payer after the page behind a link. Whoever has the link needs no sign in.
 #[utoipa::path(post, path = "/v1/method-links/way-back", operation_id = "readWayBack", tag = "Moving payments", request_body = LinkSecret, responses((status = 200, body = WayBack)))]
 pub async fn way_back(State(app): State<App>, Json(body): Json<LinkSecret>) -> Result<Json<WayBack>> {
-    let found: Option<(String, Option<String>, bool)> = sqlx::query_as(
-        "SELECT b.url, w.agreed #>> '{life,terms,0,plan}', coalesce(w.state = 'begun', false) FROM members.way_back b JOIN billing.method_link l ON l.id = b.link_id LEFT JOIN members.waiting_membership w ON w.id = b.waiting_id
+    let mut db = app.pool.acquire().await?;
+    let found: Option<(String, Option<String>, bool, Option<Uuid>)> = sqlx::query_as(
+        "SELECT b.url, w.agreed #>> '{life,terms,0,plan}', coalesce(w.state = 'begun', false), CASE WHEN w.state = 'waiting' THEN w.id END FROM members.way_back b JOIN billing.method_link l ON l.id = b.link_id LEFT JOIN members.waiting_membership w ON w.id = b.waiting_id
          WHERE l.secret_hash = $1",
     )
         .bind(auth::hash(&body.secret))
-        .fetch_optional(&app.pool)
+        .fetch_optional(&mut *db)
         .await?;
-    let (url, buys, begun) = found.map_or((None, None, false), |(url, buys, begun)| (Some(url), buys, begun));
-    Ok(Json(WayBack { url, buys, begun }))
+    let Some((url, buys, begun, waits)) = found else { return Ok(Json(WayBack { url: None, buys: None, begun: false, choose_at: None })) };
+    let choose_at = match waits {
+        Some(id) => waiting::stage_of(&mut db, id).await?.choose_at,
+        None => None,
+    };
+    Ok(Json(WayBack { url: Some(url), buys, begun, choose_at }))
 }

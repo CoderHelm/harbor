@@ -21,26 +21,28 @@ async function sound(page: Page, name: string) {
 }
 
 /** What the page to pay says at every end of a payment. Expired is a link that Harbor answers for no more. */
-const ends: Record<string, { answer: Schemas["LinkPage"] | null; title: string; says: RegExp; button?: string }> = {
+const ends: Record<string, { answer: Schemas["LinkPage"] | null; title: string; says: RegExp; also?: RegExp; choose?: number; button?: string }> = {
   "before paying": { answer: link("new"), title: "Pay $62.44", says: /first payment for One Club .* Until then you owe nothing/, button: "Pay" },
   paid: { answer: link("done"), title: "Thank you, this is paid", says: /One Club at Tidewater Harbour has begun/ },
   "paid too late": { answer: link("done"), title: "Thank you, this is paid", says: /One Club has not begun. The money is yours/ },
   "on its way": { answer: link("on_its_way"), title: "Your payment is on its way", says: /Please do not pay again/ },
-  closed: { answer: link("closing"), title: "The payment page is closed", says: /If you did not, you owe nothing/ },
+  closing: { answer: link("closing"), title: "The payment page is closed", says: /If you did not, you owe nothing/, also: /After that you can choose again on/ },
+  closed: { answer: link("closing"), title: "The payment page is closed", says: /If you did not, you owe nothing/, also: /You can choose again on the club's own site at \d+:\d\d [AP]M\./, choose: 36 },
   refused: { answer: link("failed"), title: "Pay $62.44", says: /could not be opened. Try again/, button: "Pay" },
   expired: { answer: null, title: "This link no longer works", says: /The time to pay for One Club is over/ },
 };
 
 for (const colorScheme of ["light", "dark"] as const) {
-  for (const [name, { answer, title, says, button }] of Object.entries(ends)) {
+  for (const [name, { answer, title, says, also, choose, button }] of Object.entries(ends)) {
     test(`the page to pay for a membership, ${name}, ${colorScheme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-      await page.route("**/v1/method-links/way-back", (route) => route.fulfill({ json: { url: "https://www.example.com/account", buys: "One Club", begun: name === "paid" } }));
+      await page.route("**/v1/method-links/way-back", (route) => route.fulfill({ json: { url: "https://www.example.com/account", buys: "One Club", begun: name === "paid", choose_at: choose ? new Date(Date.now() + choose * 60_000).toISOString() : null } }));
       await page.route("**/v1/method-links/read", (route) =>
         answer ? route.fulfill({ json: answer }) : route.fulfill({ status: 404, json: { type: "not_found", status: 404, detail: "There is no link with that id." } }));
       await page.goto("/pay#a-secret");
       await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
       await expect(page.getByText(says)).toBeVisible();
+      if (also) await expect(page.getByText(also)).toBeVisible();
       await expect(page.getByRole("link", { name: "Back to www.example.com" })).toHaveAttribute("href", "https://www.example.com/account");
       if (button) await expect(page.getByRole("button", { name: button, exact: true })).toBeVisible();
       else await expect(page.getByRole("button")).toHaveCount(0);

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
@@ -18,7 +18,7 @@ use super::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, JoinAsk, JoinQ
 use super::public::club_today;
 use super::waiting;
 use crate::app::App;
-use crate::billing::settings;
+use crate::billing::{ahead, settings};
 use crate::change::{self, Answer, Begin};
 use crate::error::{Error, Problem, Result};
 use crate::memberships::known;
@@ -51,6 +51,18 @@ pub struct MyMembership {
     pub notice_days: Option<i32>,
     /// Only for one that is `waiting`: `to_pay`, `on_its_way`, or `closing` while its page to pay is being closed.
     pub payment: Option<String>,
+    /// While that page is being closed: when something else can be chosen. Null until the provider has said that it is closed.
+    pub choose_at: Option<DateTime<Utc>>,
+    /// What the next bill takes for it, by how it stands today. Only for the member who pays. Null when nothing more is billed.
+    pub next_payment: Option<NextPayment>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct NextPayment {
+    /// The first day it can be taken. Today for days that have begun and are not billed yet: they come with the club's next bill.
+    pub on: NaiveDate,
+    /// With tax, less the credit there is.
+    pub amount: Money,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -98,7 +110,7 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
     let bought = waiting::of_person(&mut db, me.id, None).await?;
     let mut all = Vec::with_capacity(rows.len() + 1);
     for w in bought.into_iter().filter(|w| w.payer_id == me.id) {
-        let payment = waiting::stage_of(&mut db, w.id).await?;
+        let stage = waiting::stage_of(&mut db, w.id).await?;
         all.push(MyMembership {
             id: w.id,
             plan: w.plan,
@@ -114,16 +126,23 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
             billing_cadence: w.billing_cadence,
             commitment_ends_on: None,
             notice_days: None,
-            payment: Some(payment.into()),
+            payment: Some(stage.payment.into()),
+            choose_at: stage.choose_at,
+            next_payment: None,
         });
     }
     // Members keep the terms they bought, whatever the plan says by now.
     let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
-    let mut bought: HashMap<Uuid, _> = known(&mut db, &ids).await?.into_iter().map(|k| (k.membership_id, k.life)).collect();
+    let mut bought: HashMap<Uuid, _> = known(&mut db, &ids).await?.into_iter().map(|k| (k.membership_id, k)).collect();
     for mut r in rows {
-        if let Some(life) = bought.remove(&r.id) {
+        let mut next_payment = None;
+        if let Some(k) = bought.remove(&r.id) {
+            if r.pays && r.state != "ended" {
+                let next = Box::pin(ahead::of(&mut db, &k)).await?.next.filter(|n| n.amount_minor > 0);
+                next_payment = next.map(|n| NextPayment { on: n.on, amount: Money { amount_minor: n.amount_minor, currency: r.currency.clone() } });
+            }
             let day = settings::club(&mut db, r.club_id).await?.today;
-            let term = life.term_on(day);
+            let term = k.life.term_on(day);
             (r.billing_cadence, r.notice_days) = (term.cadence.text().into(), i32::try_from(term.notice_days).ok());
             r.plan.clone_from(&term.plan);
         }
@@ -156,6 +175,8 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
             commitment_ends_on: r.commitment_ends_on.filter(|_| r.pays),
             notice_days: r.notice_days.filter(|_| r.pays),
             payment: None,
+            choose_at: None,
+            next_payment,
         });
     }
     Ok(Json(all))
@@ -258,6 +279,8 @@ pub struct GivenUp {
     /// `ended`: something else can be chosen now. `closing`: the page to pay is being closed, which takes about half an hour, so that
     /// nobody pays twice. It is `ended` after that.
     pub state: String,
+    /// While it is `closing`: when something else can be chosen. Null until the provider has said that the page is closed.
+    pub choose_at: Option<DateTime<Utc>>,
 }
 
 /// Give up a membership that is `waiting`, to choose something else. It is refused with `on_its_way` while a payment is on its way.
@@ -265,7 +288,8 @@ pub struct GivenUp {
     responses((status = 200, body = GivenUp), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn give_up(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> Result<Json<GivenUp>> {
     me.asks("membership")?;
-    Ok(Json(GivenUp { state: waiting::give_up(&app, me.id, &me.actor(), id).await?.into() }))
+    let (state, choose_at) = waiting::give_up(&app, me.id, &me.actor(), id).await?;
+    Ok(Json(GivenUp { state: state.into(), choose_at }))
 }
 
 // -------------------------------------------------------------------- changing

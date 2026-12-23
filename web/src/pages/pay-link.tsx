@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router";
 import api, { ask, Failure, type Schemas } from "../api";
-import { money } from "../format";
+import { clock, money } from "../format";
 import { Button, Failed, Loading, Logo } from "../ui";
 import { useWayBack } from "./way-back";
 import "./moving-payments.css";
@@ -26,7 +26,7 @@ function useAddress() {
 type Link = Schemas["LinkPage"];
 
 /** What the page says before the payer goes on, or once there is nothing left to do. */
-function words(l: Link, buys?: string | null, begun?: boolean): { title: string; says: string; more?: string; go?: string } {
+function words(l: Link, { buys, begun, choose_at }: Partial<Schemas["WayBack"]> = {}): { title: string; says: string; more?: string; go?: string } {
   const what = l.kind === "bank" ? "bank account" : "card", amount = l.currency ? money(l.amount_minor ?? 0, l.currency) : "";
   if (l.what === "store") {
     return l.state === "done"
@@ -37,7 +37,7 @@ function words(l: Link, buys?: string | null, begun?: boolean): { title: string;
   if (l.state === "done") return { title: "Thank you, this is paid", says: `Nothing else is due at ${l.club}. You can close this page.` };
   if (l.state === "settled") return { title: "Nothing is due", says: `You owe ${l.club} nothing right now. You can close this page.` };
   if (l.state === "on_its_way") return { title: "Your payment is on its way", says: `${l.club} waits for the bank to confirm ${amount}. Please do not pay again.` };
-  if (l.state === "closing" && buys) return { title: "The payment page is closed", says: `If you paid for ${buys}, you need do nothing more. If you did not, you owe nothing.`, more: "It is made sure now that nothing was paid. After that, in about an hour, you can join again on the club's own site." };
+  if (l.state === "closing" && buys) return { title: "The payment page is closed", says: `If you paid for ${buys}, you need do nothing more. If you did not, you owe nothing.`, more: choose_at && Date.parse(choose_at) > Date.now() ? `It is made sure now that nothing was paid. You can choose again on the club's own site at ${clock(choose_at)}.` : "It is made sure now that nothing was paid. After that you can choose again on the club's own site." };
   if (l.state === "closing") return { title: "The payment page is closed", says: `It was open for too long, or ${l.club} closed it. Nothing is asked of you now. If you did pay on it, you need do nothing more.`, more: "If you did not, open this link again in about an hour. Until then it is made sure that nothing was paid, so that you never pay twice." };
   return { title: `Pay ${amount}`, says: buys ? `This is your first payment for ${buys} at ${l.club}. It begins when the payment has arrived. Until then you owe nothing.` : `This is what you owe ${l.club} today.`, more: `You pay by ${what} on the page of the club's payment provider. The club never sees the full number.`, go: l.state === "ready" ? "Go on to pay" : "Pay" };
 }
@@ -58,8 +58,8 @@ export function PayLink() {
   });
   const l = link.data, url = open.data ? l?.url : undefined;
   const waiting = Boolean(open.data) && l?.state === "asked";
-  const { buys, begun } = useWayBack(secret).data ?? {};
-  const said = l && words(l, buys, begun);
+  const from = useWayBack(secret, l?.state === "closing").data, buys = from?.buys;
+  const said = l && words(l, from);
   useEffect(() => { document.title = `${said?.title ?? "Your club"} · Harbor`; }, [said?.title]);
   useEffect(() => { if (url) window.location.assign(url); }, [url]);
   const gone = link.error instanceof Failure && link.error.status === 404;
@@ -67,7 +67,7 @@ export function PayLink() {
     <div className="member-page">
       <header className="bar"><div className="wide"><Logo /></div></header>
       <main>
-        {!secret ? <><h1>Open your link again</h1><p>This page only works from the link your club sent you. If you went on in another browser, open the link there or here to see how it went.</p></> : gone ? <><h1>This link no longer works</h1><p>{buys ? `The time to pay for ${buys} is over. If you did not pay, you owe nothing and can join again on the club's own site.` : "Ask your club for a new one."}</p></> : link.error ? <><h1>Your link</h1><Failed error={link.error} again={() => link.refetch()} /></> : !l || !said || back.isPending ? <Loading rows={3} /> : (
+        {!secret ? <><h1>Open your link again</h1><p>This page only works from the link your club sent you. If you went on in another browser, open the link there or here to see how it went.</p></> : gone ? <><h1>This link no longer works</h1><p>{buys ? `The time to pay for ${buys} is over. If you did not pay, you owe nothing and can choose again on the club's own site.` : "Ask your club for a new one."}</p></> : link.error ? <><h1>Your link</h1><Failed error={link.error} again={() => link.refetch()} /></> : !l || !said || back.isPending ? <Loading rows={3} /> : (
           <>
             <h1>{said.title}</h1>
             <p>{said.says}</p>

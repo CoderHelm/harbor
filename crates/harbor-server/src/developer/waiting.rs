@@ -5,7 +5,7 @@
 //! transaction that records the payment. When the page to pay is over without one, the row ends.
 
 use axum::http::HeaderMap;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, SubsecRound, TimeDelta, Timelike, Utc};
 use harbor_core::membership::Life;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,10 +16,12 @@ use uuid::Uuid;
 
 use super::billed::{FirstBill, at_home, blocked, no_other, write};
 use super::door::{Member, home};
-use super::parts::{JoinAsk, Page};
+use super::parts::{JoinAsk, JoinQuote, Money, Page};
 use crate::app::App;
 use crate::auth;
-use crate::billing::invoices::{Payer, hold, payer};
+use crate::billing::invoices::{Payer, hold, paid_ahead, payer};
+use crate::billing::ledger::{self, Post, post};
+use crate::billing::owed::month_of;
 use crate::billing::{harbor, pay_links, payments, settings, stops};
 use crate::change::{Answer, Secret, audit, event};
 use crate::db::not_long;
@@ -50,6 +52,9 @@ pub(super) struct Waiting {
 pub(super) struct Agreed {
     pub life: Life,
     pub first: FirstBill,
+    /// Until when they were told that they can take it back.
+    #[serde(default)]
+    pub cool_off_until: Option<NaiveDate>,
 }
 
 const ROW: &str = "SELECT w.id, w.account_id, w.club_id, w.plan_id, w.agreed #>> '{life,terms,0,plan}' AS plan, w.children, w.starts_on, w.price_minor, w.due_minor, w.currency::text AS currency, w.state,
@@ -97,7 +102,55 @@ pub(super) async fn begin(tx: &mut PgConnection, payer: &Payer, w: &Waiting) -> 
     .bind(&w.agreed)
     .execute(&mut *tx)
     .await?;
+    set_aside(tx, payer, w).await?;
     say(tx, &w.made_by, "membership.waiting", payer, w, 1, None).await
+}
+
+/// Keeps the credit that the page counts on, so that no other bill uses it and what the page asks for stays right. What was paid
+/// ahead goes first, as with every bill.
+async fn set_aside(tx: &mut PgConnection, payer: &Payer, w: &Waiting) -> Result<()> {
+    let uses = w.agreed.first.total_minor - w.due_minor;
+    let ahead = paid_ahead(tx, payer.id).await?.min(uses);
+    let credit = uses - ahead;
+    if ahead < 0 || credit < 0 || credit > ledger::credit(tx, payer.id).await? {
+        return Err(Error::conflict("Your credit at this club has just changed. Look at the price again before you join."));
+    }
+    let lines = [("receivable", Some(payer.id), ahead), ("credit", Some(payer.id), credit), ("set_aside", Some(payer.id), -uses)];
+    move_credit(tx, payer, w, "set_aside", "Set aside for a membership bought online", &lines).await
+}
+
+/// Gives back what was set aside, to where it came from. However often it is asked for, that happens once.
+async fn give_back(tx: &mut PgConnection, payer: &Payer, w: &Waiting) -> Result<()> {
+    let aside: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT ledger_code, -sum(amount_minor)::bigint FROM billing.ledger_line WHERE source_id = $1 AND kind IN ('set_aside', 'set_aside_back')
+         GROUP BY ledger_code HAVING sum(amount_minor) <> 0 ORDER BY ledger_code",
+    )
+    .bind(w.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let lines: Vec<_> = aside.iter().map(|(code, minor)| (code.as_str(), Some(payer.id), *minor)).collect();
+    move_credit(tx, payer, w, "set_aside_back", "No longer set aside", &lines).await
+}
+
+async fn move_credit(tx: &mut PgConnection, payer: &Payer, w: &Waiting, kind: &str, memo: &str, lines: &[(&str, Option<Uuid>, i64)]) -> Result<()> {
+    let club = settings::club(tx, payer.club_id).await?;
+    post(tx, Post { club: club.id, kind, source: w.id, on: club.today, currency: &payer.currency, memo, actor: &w.made_by }, lines).await
+}
+
+/// What somebody is told who looks at the same purchase again: what they agreed to.
+pub(super) fn quote(w: &Waiting) -> Result<JoinQuote> {
+    let (life, money) = (&w.agreed.life, |amount_minor| Money { amount_minor, currency: w.currency.clone() });
+    let term = life.terms.first().ok_or_else(|| Error::not_found("plan"))?;
+    Ok(JoinQuote {
+        plan: term.plan.clone(),
+        starts_on: w.starts_on,
+        due_now: money(w.due_minor),
+        then: money(w.agreed.first.of_a_period(w.price_minor)),
+        billing_cadence: term.cadence.text().into(),
+        commitment_ends_on: life.commitment_ends_on,
+        notice_days: i32::try_from(term.notice_days).unwrap_or(i32::MAX),
+        cool_off_until: w.agreed.cool_off_until,
+    })
 }
 
 async fn say(tx: &mut PgConnection, by: &Value, action: &str, payer: &Payer, w: &Waiting, version: i32, reason: Option<&str>) -> Result<()> {
@@ -124,6 +177,7 @@ async fn close(tx: &mut PgConnection, payer: &Payer, w: &Waiting, why: &str) -> 
         .bind(why)
         .execute(&mut *tx)
         .await?;
+    give_back(tx, payer, w).await?;
     say(tx, &harbor(), "membership.taken_back", payer, w, 2, Some(why)).await
 }
 
@@ -238,9 +292,22 @@ async fn start(tx: &mut PgConnection, payer: &Payer, w: &Waiting) -> Result<Opti
         return Err(Error::conflict("Somebody it covers is blocked from buying by now."));
     }
     no_other(tx, w.plan_id, &people, w.starts_on).await?;
+    give_back(tx, payer, w).await?;
     let sold = Box::pin(write(tx, &w.made_by, w.id, &club, payer, life, &new, Some(&w.agreed.first))).await?;
     sqlx::query("UPDATE members.waiting_membership SET state = 'begun', settled_at = now() WHERE id = $1").bind(w.id).execute(&mut *tx).await?;
     sqlx::query("UPDATE billing.payment SET invoice_id = $2 WHERE id = $1").bind(w.payment_id).bind(sold.bill).execute(&mut *tx).await?;
+    let month = month_of(club.today).0;
+    if w.starts_on < month {
+        // The run for this month may be over already, and then somebody has to bill the month. Its check names the membership.
+        sqlx::query(
+            "UPDATE billing.run SET left_over = coalesce(left_over, 0) + 1, version = version + 1, updated_at = now()
+             WHERE id = (SELECT id FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state = 'done' AND period_start = $2 ORDER BY id DESC LIMIT 1)",
+        )
+        .bind(w.club_id)
+        .bind(month)
+        .execute(&mut *tx)
+        .await?;
+    }
     stops::here().await;
     Ok(sold.bill)
 }
@@ -307,15 +374,25 @@ pub(super) async fn go_on(tx: &mut PgConnection, person: Uuid, id: Uuid, harbor:
 }
 
 /// How far a purchase is that waits, in the words of the API.
-async fn stage(db: &mut PgConnection, payer: &Payer) -> Result<&'static str> {
-    Ok(match pay_links::shown(db, Uuid::nil(), payer).await?.state {
+pub(super) struct Stage {
+    pub payment: &'static str,
+    /// When something else can be chosen, while the page is being closed. None until the provider has said once that it is closed.
+    pub choose_at: Option<DateTime<Utc>>,
+}
+
+async fn stage(db: &mut PgConnection, payer: &Payer) -> Result<Stage> {
+    let payment = match pay_links::shown(db, Uuid::nil(), payer).await?.state {
         "on_its_way" => "on_its_way",
         "closing" => "closing",
         _ => "to_pay",
-    })
+    };
+    let over_at = if payment == "closing" { pay_links::over_at(db, payer.id).await? } else { None };
+    // People read a time without its seconds, and then it has to have come.
+    let choose_at = over_at.map(|at| if at.second() == 0 { at } else { at + TimeDelta::seconds(60 - i64::from(at.second())) }.trunc_subsecs(0));
+    Ok(Stage { payment, choose_at })
 }
 
-pub(super) async fn stage_of(db: &mut PgConnection, id: Uuid) -> Result<&'static str> {
+pub(super) async fn stage_of(db: &mut PgConnection, id: Uuid) -> Result<Stage> {
     let account: Uuid = sqlx::query_scalar("SELECT account_id FROM members.waiting_membership WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
     let payer = payer(db, account).await?;
     stage(db, &payer).await
@@ -323,17 +400,17 @@ pub(super) async fn stage_of(db: &mut PgConnection, id: Uuid) -> Result<&'static
 
 /// Somebody wants to choose something else. What no page was opened for ends at once. A page that is open is closed the way staff
 /// close one, and the purchase ends when the provider has said for certain that nobody paid.
-pub(super) async fn give_up(app: &App, person: Uuid, by: &Value, id: Uuid) -> Result<&'static str> {
+pub(super) async fn give_up(app: &App, person: Uuid, by: &Value, id: Uuid) -> Result<(&'static str, Option<DateTime<Utc>>)> {
     let paying = || Error::because(409, "on_its_way", "Your payment is on its way, so this cannot be given up now. Look again in a few minutes.");
     let mut tx = app.pool.begin().await?;
     not_long(&mut tx).await?;
     let (payer, w) = held(&mut tx, person, id).await?;
     let stage_now = stage(&mut tx, &payer).await?;
-    if stage_now == "on_its_way" {
+    if stage_now.payment == "on_its_way" {
         return Err(paying());
     }
-    if stage_now == "closing" {
-        return Ok("closing");
+    if stage_now.payment == "closing" {
+        return Ok(("closing", stage_now.choose_at));
     }
     audit(&mut tx, by, "membership.given_up", ("membership", w.id), payer.person_id, None, Some(json!({ "plan": w.plan, "club_id": w.club_id }))).await?;
     if w.payment_id.is_none() {
@@ -341,7 +418,7 @@ pub(super) async fn give_up(app: &App, person: Uuid, by: &Value, id: Uuid) -> Re
         stops::here().await;
         tx.commit().await?;
         app.publish().await;
-        return Ok("ended");
+        return Ok(("ended", None));
     }
     stops::here().await;
     tx.commit().await?;
@@ -350,11 +427,12 @@ pub(super) async fn give_up(app: &App, person: Uuid, by: &Value, id: Uuid) -> Re
     let (state, account): (String, Uuid) =
         sqlx::query_as("SELECT state, account_id FROM members.waiting_membership WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
     match state.as_str() {
-        "ended" => Ok("ended"),
+        "ended" => Ok(("ended", None)),
         "begun" => Err(Error::because(409, "not_waiting", "This was paid just now, and your membership has begun.")),
         _ => {
             let payer = self::payer(&mut db, account).await?;
-            if stage(&mut db, &payer).await? == "on_its_way" { Err(paying()) } else { Ok("closing") }
+            let stage = stage(&mut db, &payer).await?;
+            if stage.payment == "on_its_way" { Err(paying()) } else { Ok(("closing", stage.choose_at)) }
         }
     }
 }
@@ -467,6 +545,55 @@ pub(crate) async fn of_person(db: &mut PgConnection, person: Uuid, clubs: Option
     )
     .bind(person)
     .bind(clubs)
+    .fetch_all(db)
+    .await?)
+}
+
+/// What stands in the way of making two records of one person one: a purchase whose page to pay is open, which only the provider can end.
+pub(crate) async fn in_the_way(db: &mut PgConnection, people: &[Uuid]) -> Result<Vec<(Uuid, String)>> {
+    let open: Vec<(Uuid, Uuid, String, String)> = sqlx::query_as(
+        "SELECT a.person_id, w.account_id, w.agreed #>> '{life,terms,0,plan}', c.name FROM members.waiting_membership w JOIN billing.account a ON a.id = w.account_id
+           JOIN platform.club c ON c.id = w.club_id WHERE a.person_id = ANY($1) AND w.state = 'waiting' AND w.payment_id IS NOT NULL ORDER BY w.created_at, w.id",
+    )
+    .bind(people)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut out = Vec::new();
+    for (person, account, plan, club) in open {
+        let payer = payer(db, account).await?;
+        let text = if stage(db, &payer).await?.payment == "on_its_way" {
+            format!("A payment for {plan} at {club}, bought online, is on its way. Make these one when it has arrived.")
+        } else {
+            format!(
+                "{plan} at {club} was bought online, and its page to pay is open. Make these one when it is paid or over. Without a payment that is usually within two hours."
+            )
+        };
+        out.push((person, text));
+    }
+    Ok(out)
+}
+
+/// Both records of one person wait to pay for something at one club, and no page was opened for either. The one of the record that goes is taken back.
+pub(crate) async fn settle_two(tx: &mut PgConnection, kept: Uuid, gone: Uuid) -> Result<()> {
+    if of_account(tx, kept).await?.is_none() {
+        return Ok(());
+    }
+    if let Some(w) = of_account(tx, gone).await? {
+        let payer = payer(tx, gone).await?;
+        end(tx, &payer, &w, "Two records of one person were made one, and the other one waits for something too.").await?;
+    }
+    Ok(())
+}
+
+/// The plans that [`settle_two`] would take back.
+pub(crate) async fn bought_twice(db: &mut PgConnection, keep: Uuid, gone: Uuid) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT g.agreed #>> '{life,terms,0,plan}' FROM members.waiting_membership g JOIN billing.account ga ON ga.id = g.account_id
+           JOIN billing.account ka ON ka.club_id = ga.club_id AND ka.currency = ga.currency JOIN members.waiting_membership k ON k.account_id = ka.id
+         WHERE ka.person_id = $1 AND ga.person_id = $2 AND k.state = 'waiting' AND g.state = 'waiting' ORDER BY g.id",
+    )
+    .bind(keep)
+    .bind(gone)
     .fetch_all(db)
     .await?)
 }

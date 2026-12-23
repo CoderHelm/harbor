@@ -113,6 +113,15 @@ const OPEN_FOR: TimeDelta = TimeDelta::hours(1);
 /// takes minutes and not hours.
 const ASK_TWICE: TimeDelta = TimeDelta::minutes(30);
 
+/// Harbor looks at open pages every five minutes, and needs a moment for all of them.
+const NEXT_LOOK: TimeDelta = TimeDelta::minutes(6);
+
+/// When a page that is being closed lets go of its payer, if nothing is heard of a payment until then. None while the provider has
+/// not said that it is closed.
+pub(crate) async fn over_at(db: &mut PgConnection, account: Uuid) -> Result<Option<DateTime<Utc>>> {
+    Ok(open(db, account).await?.filter(Open::is_page).and_then(|o| o.gone_at).map(|at| at + ASK_TWICE + NEXT_LOOK))
+}
+
 /// What stands between a payer and paying.
 #[derive(FromRow)]
 struct Open {

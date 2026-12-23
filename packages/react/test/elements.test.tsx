@@ -133,9 +133,51 @@ test("somebody who has begun to pay for another plan goes on with it or chooses 
   expect(w.asked("POST /v1/me/memberships/m9/payment-page")[0]?.body).toEqual({ return_url: "https://www.example.com/welcome" });
   await clean(container);
   press("Choose something else");
-  expect(await screen.findByText(/is being closed. That takes about half an hour/)).toBeTruthy();
+  expect(await screen.findByText(/is being closed.*You can choose again as soon as that is done/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Choose something else" })).toBeNull();
   await clean(container);
+});
+
+test("the page says when they can choose again, and the button to join comes back by itself", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: new Date("2030-01-07T19:04:00-05:00"), shouldAdvanceTime: true });
+  try {
+    const w = world({ signedIn: true });
+    w.state.unpaid = "to_pay";
+    w.state.choose_at = "2030-01-08T00:40:00Z";
+    render(<w.Wrap><Plans /></w.Wrap>);
+    fireEvent.click(await screen.findByRole("button", { name: "Join Family" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Choose something else" }));
+    const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(new Date(w.state.choose_at));
+    expect((await screen.findByText(/is being closed/)).textContent).toContain(`You can choose again at ${clock}.`);
+    const asked = () => w.asked("GET /v1/me/memberships").length;
+    const before = asked();
+    await act(() => vi.advanceTimersByTimeAsync(35 * 60_000));
+    expect(asked(), "nothing is asked before the time").toBe(before);
+
+    // The time has come and Harbor is not done, so it no longer names one, and asks each minute.
+    await act(() => vi.advanceTimersByTimeAsync(70_000));
+    expect(asked()).toBe(before + 1);
+    expect((await screen.findByText(/is being closed/)).textContent).toContain("as soon as that is done");
+    expect(screen.queryByRole("button", { name: /Join and pay/ })).toBeNull();
+    w.state.unpaid = null;
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(await screen.findByRole("button", { name: "Join and pay $149.00" })).toBeTruthy();
+    expect(screen.queryByText(/is being closed/)).toBeNull();
+    const last = asked();
+    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+    expect(asked(), "and then it is quiet").toBe(last);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a purchase begun in another window is found when joining is refused", async () => {
+  const w = world({ signedIn: true });
+  render(<w.Wrap><Account /><Plans /></w.Wrap>);
+  await screen.findByText("$289.00 on Feb 1, 2030");
+  w.state.unpaid = "to_pay";
+  fireEvent.click(screen.getByRole("button", { name: "Join Family" }));
+  expect((await screen.findAllByRole("button", { name: "Continue with One Club" })).length).toBeGreaterThan(0);
 });
 
 test("a membership that is not paid yet says so in the account", async () => {

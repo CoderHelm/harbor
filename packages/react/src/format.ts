@@ -22,6 +22,8 @@ export function writer(locale: string, hour12?: boolean) {
     day: (date: string) => day(date, { month: "short", day: "numeric", year: "numeric" }),
     month: (date: string) => day(date, { month: "2-digit", year: "2-digit" }),
     time: (at: string, zone: string) => format(locale, { hour: "2-digit", minute: "2-digit", hour12, timeZone: zone }).format(new Date(at)),
+    /** A moment in the reader's own zone. */
+    clock: (at: string) => format(locale, { hour: "numeric", minute: "2-digit", hour12 }).format(new Date(at)),
     dayAndTime: (at: string, zone: string) => format(locale, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12, timeZone: zone }).format(new Date(at)),
     shortDay: (at: string, zone: string) => format(locale, { month: "short", day: "numeric", timeZone: zone }).format(new Date(at)),
     list: (names: string[]) => new Intl.ListFormat(locale, { type: "conjunction" }).format(names),

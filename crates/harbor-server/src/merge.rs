@@ -17,6 +17,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
+use crate::developer::waiting;
 use crate::error::{Error, Problem, Result};
 use crate::memberships;
 use crate::schedule::{By, joining};
@@ -111,6 +112,16 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
         .collect();
     let twice = joining::look(db, keep.id, other.id).await?;
     stops.extend(twice.stops.into_iter().map(|(text, program)| MergeStop { text, person_id: None, program_id: Some(program) }));
+    stops.extend(waiting::in_the_way(db, &[keep.id, other.id]).await?.into_iter().map(|(person, text)| MergeStop {
+        text,
+        person_id: Some(person),
+        program_id: None,
+    }));
+    let mut settles = twice.settles;
+    let bought = waiting::bought_twice(db, keep.id, other.id).await?;
+    settles.extend(
+        bought.iter().map(|plan| format!("Both began to buy something online and paid for neither. {plan}, which the other record began, is taken back.")),
+    );
     let mut doubts = Vec::new();
     if let (Some(a), Some(b)) = (keep.birth_date, other.birth_date)
         && a != b
@@ -121,7 +132,7 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
         doubts.push(format!("Their last names differ: {} and {}.", keep.last_name, other.last_name));
     }
     doubts.extend(twice.doubts);
-    Ok(Pair { keep, other, stops, settles: twice.settles, doubts })
+    Ok(Pair { keep, other, stops, settles, doubts })
 }
 
 /// Two records side by side, before they are made one.
@@ -437,6 +448,7 @@ async fn accounts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, acto
             .bind(old)
             .execute(&mut *db)
             .await?;
+        waiting::settle_two(db, kept, old).await?;
         for (table, column) in &columns {
             // The ledger is only added to, an opening balance belongs to its entry, and a billing run keeps who was in it.
             if !["billing.account", "billing.ledger_entry", "billing.opening_balance", "billing.run_item"].contains(&table.as_str()) {

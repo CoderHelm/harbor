@@ -31,6 +31,9 @@ CREATE TABLE members.waiting_membership (
 -- One payer never has two of them to pay for.
 CREATE UNIQUE INDEX waiting_membership_once ON members.waiting_membership (account_id) WHERE state = 'waiting';
 
+-- The part of a payer's credit that such a purchase counts on. Nothing else uses it while the page to pay is open.
+INSERT INTO billing.ledger_account VALUES ('set_aside', 'Credit set aside for a purchase', 'liability') ON CONFLICT DO NOTHING;
+
 -- What Harbor remembers of a link to pay that was made on the club's own site.
 CREATE TABLE members.way_back (
   link_id     uuid PRIMARY KEY REFERENCES billing.method_link (id),

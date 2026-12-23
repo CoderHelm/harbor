@@ -26,6 +26,7 @@ export function world(options: { signedIn?: boolean; clubs?: number; children?: 
     household: options.children ? [{ id: "ben", first_name: "Ben", last_name: "Moss", birth_date: "2020-05-06" as string | null, rights: ["view", "book_for", "pay_for", "sign_for"] }] : [],
     owes: 28900,
     /** How far the payment for another plan is, when one was begun. */
+    choose_at: null as string | null,
     unpaid: null as null | "to_pay" | "on_its_way" | "closing",
     fail: {} as Record<string, unknown>,
     seen: [] as { route: string; body: Record<string, unknown> | null }[],
@@ -44,12 +45,12 @@ export function world(options: { signedIn?: boolean; clubs?: number; children?: 
       case "GET /v1/me/balance": return [[{ club_id: "club-1", club: CLUB.name, owes_minor: state.owes, currency: "USD", pays_with: "Visa ending 4242", pays_with_expires_on: "2031-08-31" }]];
       case "GET /v1/me/receipts": return [{ receipts: [{ id: "r1", number: "S3001", date: "2030-01-01", club_id: "club-1", what: "Family, January", total: usd(28900), state: "paid" }], next: null }];
       case "GET /v1/me/memberships":
-        return [[...(state.unpaid ? [{ id: "m9", plan: "One Club", club_id: "club-1", club: CLUB.name, state: "waiting", payment: state.unpaid, starts_on: "2030-01-07", ends_on: null, freeze: null, covers: ["Ada"], pays: true, price: usd(12900), billing_cadence: "monthly", commitment_ends_on: null, notice_days: null }] : []), { id: "m1", plan: "Family", club_id: "club-1", club: CLUB.name, state: "active", starts_on: "2024-01-01", ends_on: null, freeze: null, covers: ["Ada", "Ben"], pays: true, price: usd(28900), billing_cadence: "monthly", commitment_ends_on: null, notice_days: 30 }]];
+        return [[...(state.unpaid ? [{ id: "m9", plan: "One Club", club_id: "club-1", club: CLUB.name, state: "waiting", payment: state.unpaid, choose_at: state.choose_at, next_payment: null, starts_on: "2030-01-07", ends_on: null, freeze: null, covers: ["Ada"], pays: true, price: usd(12900), billing_cadence: "monthly", commitment_ends_on: null, notice_days: null }] : []), { id: "m1", plan: "Family", club_id: "club-1", club: CLUB.name, state: "active", starts_on: "2024-01-01", ends_on: null, freeze: null, covers: ["Ada", "Ben"], pays: true, price: usd(28900), billing_cadence: "monthly", commitment_ends_on: null, notice_days: 30, payment: null, choose_at: null, next_payment: { on: "2030-02-01", amount: usd(28900) } }]];
       case "GET /v1/me/memberships/ID/options": return [{ freeze: { first_day: "2030-01-08", least_days: 14, most_days: 90, fee: null }, cancel: { first_last_day: "2030-02-06", notice_days: 30 }, note: null }];
       case "POST /v1/me/memberships/ID/changes/preview":
       case "POST /v1/me/memberships/ID/changes": return [{ says: ["Your last day is February 6."], from: "2030-02-06", fee: null }];
       case "POST /v1/me/memberships/ID/payment-page": return [{ url: "https://pay.example.com/9" }, 201];
-      case "DELETE /v1/me/memberships/ID/payment-page": state.unpaid = "closing"; return [{ state: "closing" }];
+      case "DELETE /v1/me/memberships/ID/payment-page": state.unpaid = "closing"; return [{ state: "closing", choose_at: state.choose_at }];
       case "POST /v1/me/memberships/quote":
         if (state.unpaid) return [{ type: "still_paying", status: 409, detail: "You have begun to pay for One Club, and that page is not closed yet." }, 409];
         return [{ plan: "Family", starts_on: "2030-01-07", due_now: usd(14900), then: usd(28900), billing_cadence: "monthly", commitment_ends_on: "2031-01-07", notice_days: 30, cool_off_until: "2030-01-10" }];

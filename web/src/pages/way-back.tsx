@@ -6,9 +6,9 @@ import "./way-back.css";
 
 const hostOf = (url: string) => (/^https?:/.test(url) ? new URL(url).host : "the app");
 
-/** Where a payer came from, and what they buy with the link. */
-export const useWayBack = (secret: string) =>
-  useQuery({ queryKey: ["way-back", secret], queryFn: () => ask(api.POST("/v1/method-links/way-back", { body: { secret } })), enabled: Boolean(secret) });
+/** Where a payer came from, and what they buy with the link. While its page is being closed also when they can choose again. */
+export const useWayBack = (secret: string, closing = false) =>
+  useQuery({ queryKey: ["way-back", secret], queryFn: () => ask(api.POST("/v1/method-links/way-back", { body: { secret } })), enabled: Boolean(secret), refetchInterval: closing ? 20_000 : false });
 
 /** The way back to the club's own site, for a payer who came from there. A link that staff sent has none. */
 export function WayBack() {

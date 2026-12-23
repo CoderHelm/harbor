@@ -8,7 +8,8 @@ export type Asked<T> = Answer<T> & { reload: () => void };
 /** Something that can be done. `run` gives back the answer, or null when it did not work and `error` says why. */
 export type Doing<A extends unknown[], T> = { run: (...a: A) => Promise<T | null>; busy: boolean; error?: HarborError; clear: () => void };
 
-function useAsked<T>(key: string | null, question: (h: Harbor) => Promise<T>): Asked<T> {
+/** `next` says how long an answer holds by itself, for one that is known to change. */
+function useAsked<T>(key: string | null, question: (h: Harbor) => Promise<T>, next?: (data: T) => number | undefined): Asked<T> {
   const { store, harbor } = useInside();
   const latest = useRef(question);
   latest.current = question;
@@ -19,6 +20,15 @@ function useAsked<T>(key: string | null, question: (h: Harbor) => Promise<T>): A
     if (key !== null) void store.load(key, () => latest.current(harbor));
     // `nothing` asks again after a sign-in or sign-out has cleared the store.
   }, [key, store, harbor, nothing]);
+  const latestNext = useRef(next);
+  latestNext.current = next;
+  useEffect(() => {
+    const wait = key === null || answer.loading || answer.data === undefined ? undefined : latestNext.current?.(answer.data);
+    if (key === null || wait === undefined) return;
+    // An answer counts as fresh for half a minute, however many elements ask.
+    const timer = setTimeout(() => void store.load(key, () => latest.current(harbor)), Math.max(wait, 31_000));
+    return () => clearTimeout(timer);
+  }, [key, store, harbor, answer]);
   const reload = useCallback(() => {
     if (key !== null) void store.load(key, () => latest.current(harbor), true);
   }, [key, store, harbor]);
@@ -88,14 +98,20 @@ export function useSignIn(): { ready: boolean; signedIn: boolean; error?: Harbor
 }
 
 /** A question only a signed in member can ask, when they agreed to it. */
-function useMine<T>(name: string, scope: string, question: (h: Harbor) => Promise<T>): Asked<T> {
+function useMine<T>(name: string, scope: string, question: (h: Harbor) => Promise<T>, next?: (data: T) => number | undefined): Asked<T> {
   const { signedIn, may } = useSignIn();
-  return useAsked(signedIn && may(scope) ? `me:${name}` : null, question);
+  return useAsked(signedIn && may(scope) ? `me:${name}` : null, question, next);
 }
 
 export const useMember = () => useMine("profile", "profile", (h) => ask(h.api.GET("/v1/me")));
 export const useHousehold = () => useMine("household", "profile", (h) => ask(h.api.GET("/v1/me/household")));
-export const useMemberships = () => useMine("memberships", "membership", (h) => ask(h.api.GET("/v1/me/memberships")));
+/** While a page to pay is being closed it asks again by itself, at the time something else can be chosen and each minute until then is over. */
+export const useMemberships = () =>
+  useMine("memberships", "membership", (h) => ask(h.api.GET("/v1/me/memberships")), (all) => {
+    const closing = all.find((m) => m.payment === "closing");
+    const left = closing?.choose_at ? Date.parse(closing.choose_at) - Date.now() : 0;
+    return closing && (left > 0 ? left + 1000 : 60_000);
+  });
 export const useBalance = () => useMine("balance", "billing", (h) => ask(h.api.GET("/v1/me/balance")));
 export const useDocuments = () => useMine("documents", "documents", (h) => ask(h.api.GET("/v1/me/documents")));
 export const useMembershipOptions = (id: string | undefined) =>
