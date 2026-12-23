@@ -75,6 +75,7 @@ When payment after payment meets the same trouble, Harbor stops the run and says
 
 - **The payment could not be saved.** Then nothing was sent to the provider and nothing was taken. The bill says so, and Harbor tries it again every day.
 - **It was sent, and the answer could not be saved.** Whoever pressed the button sees the payment as sent, without an end. The money may have been taken, so nothing else is charged until Harbor has asked the provider again, which it does by itself.
+- **It was given up after several tries.** On your own AWS account, whoever installed Harbor gets an email with `payments-stuck` or `jobs-stuck` in it. Ask them to do what is on [Stuck payment work](../running/stuck-payment-work.md), since a notice of the provider that is stuck there does not come a second time.
 
 ## When nobody knows whether it was taken
 

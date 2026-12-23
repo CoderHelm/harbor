@@ -43,7 +43,7 @@ The credential has to have access to every merchant account you name. Leave out 
 
 Adyen sends nothing [when a payment has settled](https://docs.adyen.com/development-resources/webhooks/webhook-types). Harbor learns that from the settlement details report, so the report is not optional.
 
-A notice Harbor does not know is kept. It is listed under **Billing**, **To decide**, as news from the provider, and changes nothing by itself. A line of the report that Harbor does not know is listed under **Billing**, **Matching** with its amount.
+A notice Harbor does not know is kept. It is listed under **Billing**, **Owed**, **To decide**, as news from the provider, and changes nothing by itself. A line of the report that Harbor does not know is listed under **Billing**, **Matching** with its amount. A notice or a report that Harbor could not take in after several tries is [kept aside](../running/stuck-payment-work.md), and whoever installed Harbor gets an email.
 
 ## Setting it up
 
