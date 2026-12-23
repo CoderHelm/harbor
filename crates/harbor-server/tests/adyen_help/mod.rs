@@ -506,9 +506,23 @@ impl Mover {
         format!("/v1/moves/{}", self.leads("POST", "/v1/moves", body).await["id"].as_str().unwrap())
     }
 
+    /// Says that nobody shares a bill, when no file does.
+    async fn nobody_shares(&self) {
+        let last: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM platform.import_batch WHERE source = 'old' AND state = 'done' AND whole AND platform.shares_open('old') = 'not_said' ORDER BY finished_at DESC, id DESC LIMIT 1",
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .unwrap();
+        if let Some(last) = last {
+            self.leads("POST", &format!("/v1/imports/{last}/nobody-shares"), json!({ "name": "Rosa Hale" })).await;
+        }
+    }
+
     /// Switches a club or some people. Nobody is charged by it.
     pub async fn turn(&self, body: Value) -> String {
         let path = self.the_move().await;
+        self.nobody_shares().await;
         if body["what"] == "club" {
             for gate in ["data", "billing", "payments", "staff", "back"] {
                 self.leads("PUT", &format!("{path}/gates/{gate}/pass"), json!({ "reason": "This is only a test club." })).await;
