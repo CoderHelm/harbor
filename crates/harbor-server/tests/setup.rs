@@ -273,7 +273,7 @@ async fn a_payment_through_the_provider_is_the_proof(pool: PgPool) {
     let app = app(pool);
     let ada = administrator(&app, "Ada").await;
     is(&ada, "payments", "todo", "Add a club first").await;
-    let w = world(app.clone(), &["good", "broke"]).await;
+    let w = world(app.clone(), &["good", "stolen"]).await;
     is(&ada, "payments", "done", "no real money").await;
     // The demo provider proves nothing on an install that is meant for members.
     let aws = Client { app: App { work: Work::Queue, ..app.clone() }, headers: ada.headers.clone() };
@@ -284,7 +284,7 @@ async fn a_payment_through_the_provider_is_the_proof(pool: PgPool) {
     let pay = |n: usize| json!({ "account_id": w.accounts[n], "amount_minor": 1_000, "how": "stored" });
     w.done("POST", "/v1/invoices", owed(1)).await;
     w.ask("POST", "/v1/payments", pay(1)).await;
-    is(&ada, "test_payment", "wrong", "did not go through").await;
+    is(&ada, "test_payment", "wrong", "reported stolen").await;
     w.done("POST", "/v1/invoices", owed(0)).await;
     let paid = w.done("POST", "/v1/payments", pay(0)).await;
     is(&ada, "test_payment", "done", "It was not real money").await;

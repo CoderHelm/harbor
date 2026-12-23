@@ -194,6 +194,7 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
         // A function outside this network does it.
         directory: None,
         may_call: Arc::new(var("HARBOR_MAY_CALL").unwrap_or_default().split_whitespace().map(Into::into).collect()),
+        address: var("HARBOR_URL").ok().map(Into::into),
         place: None,
         team: None,
     })

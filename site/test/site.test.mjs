@@ -7,7 +7,7 @@ import vm from "node:vm";
 import { build } from "../build.mjs";
 import { MOVED, SITE } from "../config.mjs";
 import { OLD_ANCHORS } from "../anchors.mjs";
-import { moved, operations, request, RESOURCES, response, routePage } from "../lib/api.mjs";
+import { moved, operations, plainResource, request, RESOURCES, response, routePage } from "../lib/api.mjs";
 import { AFTER, BEFORE, REFERENCE } from "../reference.mjs";
 import { DRAWINGS, filesFor, FOLDER } from "../drawings.mjs";
 import { TEMPLATE } from "../infra/headers.mjs";
@@ -139,6 +139,11 @@ test("an example that is not recorded says so, and shows believable values", () 
   assert.match(text, /200, example values/);
   const empty = ROUTES.filter((r) => /(&quot;|")string\1/.test(routePage(r).html));
   assert.deepEqual(empty.map((r) => r.id), []);
+  // A value that is the word null, or the name of its own field, says that nobody gave one.
+  const poor = (v, name, at) => (typeof v === "string" ? (v === "null" || v.toLowerCase() === name.replaceAll("_", " ") || v === name ? [`${at}: ${v}`] : []) : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => poor(x, Array.isArray(v) ? name : k, `${at}.${k}`)) : []);
+  assert.deepEqual(poor({ url: "null", to_say: "to say", kind: ["kind"], secret: "secret", token_ref: "token_ref", state: "paid" }, "", "x"), ["x.url: null", "x.to_say: to say", "x.kind.0: kind", "x.secret: secret", "x.token_ref: token_ref"]);
+  assert.deepEqual(ROUTES.flatMap((r) => [...poor(request(r).body, "", `${r.id} sends`), ...poor(response(r).value, "", `${r.id} answers`)]), []);
+  assert.deepEqual(RESOURCES.flatMap((r) => [...plainResource(r).matchAll(/```json\n([\s\S]*?)\n```/g)].flatMap((m) => poor(JSON.parse(m[1]), "", r.slug))), []);
 });
 
 test("the answer to a change has the version after the one that was sent", () => {
@@ -153,7 +158,7 @@ test("the answer to a change has the version after the one that was sent", () =>
 
 test("what a route leaves behind is made of fields its answer has", () => {
   const { components: { schemas }, paths } = JSON.parse(readFileSync(join(import.meta.dirname, "../../web/openapi.json"), "utf8"));
-  const names = (s) => (s.$ref ? names(schemas[s.$ref.split("/").pop()]) : [...Object.keys(s.properties ?? {}), ...(s.allOf ?? []).flatMap(names)]);
+  const names = (s) => (s.items ? names(s.items) : s.$ref ? names(schemas[s.$ref.split("/").pop()]) : [...Object.keys(s.properties ?? {}), ...(s.allOf ?? []).flatMap(names)]);
   const all = new Map(Object.values(paths).flatMap((p) => Object.values(p)).map((op) => [op.operationId, op]));
   for (const [id, after] of Object.entries(AFTER)) {
     const shape = Object.entries(all.get(id).responses).find(([s]) => s < 300)[1].content["application/json"].schema;

@@ -127,7 +127,7 @@ function Steps({ all }: Shown) {
   return (
     <Section title="Steps" aside={sets && <TextButton onClick={() => setEditing(true)}>Change</TextButton>}>
       <Facts rows={all.steps.map((s) => [s.after_days ? `After ${many(s.after_days, "day")}` : "At once", <>{steps[s.action]}{s.message && <small>{s.message}</small>}</>])} />
-      <p className="quiet part">Each step is taken once. A promise to pay holds them back, and paying ends them.</p>
+      <p className="quiet part">Each step is taken once for a debt, also when you change them. A promise to pay holds them back, and paying ends them.</p>
       {editing && <EditSteps all={all} onClose={() => setEditing(false)} />}
     </Section>
   );

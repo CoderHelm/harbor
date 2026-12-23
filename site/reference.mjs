@@ -198,6 +198,7 @@ export const REFERENCE = [
       ["changeAccount", "Update an account", "Changes how an account is collected."],
       ["giveCredit", "Add credit", "Gives an account credit. It pays what is owed first, and then the next bills."],
       ["sayWhatCreditWasFor", "Explain a credit"],
+      ["listAgreements", "List payment agreements", "Returns what a payer agreed to, newest first, and the words for a new agreement."],
       ["listPayingCompanies", "List company accounts", "Lists companies with what they pay for and what they owe."],
     ] },
     { slug: "invoices", name: "Invoices", object: "Invoice", about: "What was billed, and the credit notes that take it back.", routes: [
@@ -229,6 +230,8 @@ export const REFERENCE = [
       ["readBillingSettings", "Get billing settings", "Returns everything a club decided about its billing."],
       ["changeBillingSettings", "Update billing settings", "Changes a club's billing settings."],
       ["setBillingPart", "Set one part of the settings", "Adds or replaces one part of a club's billing settings. Only a person can change the payment provider."],
+      ["testProviderAccount", "Test a provider account", "Tries the keys of a provider account with a call that charges nothing."],
+      ["readProviderTest", "Get a provider test", "Returns what came of trying the keys of a provider account."],
     ] },
   ] },
   { name: "Payments and debts", resources: [
@@ -238,7 +241,24 @@ export const REFERENCE = [
       ["takePayment", "Create a payment", "Takes a payment. A payment method on file is charged, and the answer says how that went. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`."],
       ["refundPayment", "Refund a payment", "Refunds a payment or a part of it, the way it was paid."],
       ["askAboutPayment", "Refresh a payment", "Asks the provider again what became of a payment and its refunds."],
+      ["cancelPayment", "Cancel a payment", "Asks the provider to stop a payment that has no answer yet. The provider says later whether that worked."],
+      ["foundPaymentAtProvider", "Record a payment found at the provider", "Records the number under which a payment without an answer stands at the provider. Harbor goes on waiting for the provider's own notice and charges nothing else meanwhile. Without a number, takes that back."],
+      ["letGoOfPayment", "Stop waiting for a payment", "Ends the wait for a payment, after a person has looked in the provider's own records. How long to wait first depends on how it was paid: `409` until then. Nothing is charged from the payer automatically until someone allows it."],
+      ["pretendToPay", "Finish a payment in the demo", "Finishes the page of the demo provider. It sends the same signed notice a real provider would."],
+      ["makePayLink", "Create a payment link", "Creates a link with which a payer pays what is due. It replaces the link made before, and works for 30 days."],
       ["markPaymentLookedAt", "Mark a payment as reviewed", "Clears the mark on a payment that a person has looked at."],
+    ] },
+    { slug: "failed-payments", name: "Failed payments", object: "Failure", about: "Payments that did not work or came back, and what a person decides about them.", routes: [
+      ["listPaymentFailures", "List failed payments", "Lists the latest 500 payments that did not work or came back, and what follows from each, the soonest deadline first."],
+      ["decideOnFailure", "Decide about a failed payment", "Records what a person decided about a failed payment. `allow` lets Harbor charge the payer automatically again."],
+      ["listUnplacedNotices", "List unmatched provider notices", "Lists the latest 500 notices from a provider that fit no payment and no payer."],
+      ["listReturnRates", "List bank debit return rates", "Lists how often bank debits came back, for each club that takes them."],
+    ] },
+    { slug: "card-readers", name: "Card readers", object: "Terminal", about: "The readers at a club's desk that members hold a card to.", routes: [
+      ["listTerminals", "List card readers", "Lists the card readers of a club."],
+      ["addTerminal", "Create a card reader", "Adds a card reader to a club."],
+      ["payAtTerminal", "Take a payment at a card reader", "Takes a payment at a card reader. The answer comes once the member has held the card to it, or a little later."],
+      ["removeTerminal", "Remove a card reader", "Takes a card reader out of use."],
     ] },
     { slug: "payment-methods", name: "Payment methods", object: "StoreSetup", about: "Storing a card or a bank account at the club's payment provider.", routes: [
       ["storePaymentMethod", "Start storing a payment method", "Asks the club's provider for a page where a card or bank account can be stored."],
@@ -410,6 +430,39 @@ export const REFERENCE = [
       ["listSharedBills", "List shared bills", "Lists bills that several people pay together, which the current system has to know before the club goes back to it."],
       ["sharedBillsFile", "Download shared bills as CSV", "Returns the same as a spreadsheet, for whoever types them in there."],
     ] },
+    { slug: "moving-payments", name: "Moving payments", object: "PaymentsReady", about: "Whether Harbor can take over a club's payments, and what each membership will be paid with.", routes: [
+      ["readPaymentsReady", "Get payment readiness", "Returns whether Harbor can take over a club's payments, and what stands in the way."],
+      ["listOpenPayments", "List payment blockers", "Lists everything that stands in the way of taking over payments, by person."],
+      ["listPaysWith", "List payment methods by membership", "Lists what each membership is paid with, and which rule decided it."],
+      ["compareLastRun", "Compare the last billing run", "Compares what Harbor would charge with the last run of the previous system."],
+      ["listSwitchExceptions", "List accepted exceptions", "Lists what someone accepted by name before the switch."],
+      ["acceptSwitchExceptions", "Accept exceptions", "Accepts listed people by name, so that they no longer stop the switch. Needs `billing.refund`."],
+      ["withdrawSwitchException", "Withdraw an exception", "Takes an exception back, so that it stops the switch again."],
+      ["listUnseenCharges", "List clubs with unseen charges", "Lists clubs that moved although Harbor may not see whom the previous system charges, until that is settled."],
+      ["settleUnseenCharges", "Settle unseen charges", "Records that the previous system charges no one at a club any more, so that no one has to compare. Needs `billing.refund`."],
+      ["listNobodyCharges", "List clubs no one charges", "Lists clubs with memberships that no system charges, as far as Harbor knows."],
+      ["listPaidThere", "List payers charged elsewhere", "Lists the latest 500 payers whom the previous system charged although Harbor charges them now."],
+    ] },
+    { slug: "moving-cards", name: "Moving cards", object: "Proving", about: "Stored cards and bank accounts that come along, by a file between providers or by a link to the payer.", routes: [
+      ["downloadCardsToMove", "Download the cards to move as CSV", "Returns the payers of a club with the reference each will have at the new provider, for whoever sends the cards."],
+      ["readStoredFile", "Import a provider's card file", "Reads the file a provider gave back after moving cards, or a report of its stored cards, and matches it to the payers."],
+      ["readProving", "Get the state of a card check", "Returns how far checking a club's stored cards and bank accounts is, and what came of it."],
+      ["changeProving", "Check stored cards", "Looks up every stored card and bank account of a club at its provider. Nothing is charged."],
+      ["fixStoredMethods", "Correct stored references", "Takes the provider's own reference in place of a number that belonged only to the previous system."],
+      ["listProvedMethods", "List checked cards", "Lists the stored cards and bank accounts of a club, with what the provider said of each."],
+      ["downloadProvedMethods", "Download checked cards as CSV", "Returns the same list as a spreadsheet, to work through in the previous system or at the provider."],
+      ["listMethodLinks", "List card links", "Lists who has a link to store a card or bank account, and who has used it."],
+      ["makeMethodLinks", "Create card links", "Creates a link for each payer to store a card or bank account. It replaces the links made for them before, and works for 30 days."],
+      ["readMethodLink", "Get a card link", "Returns what a link is for. Whoever has the link needs no sign in."],
+      ["openMethodLink", "Open a card link", "Returns the provider's page for a link. Asking twice gives the same page while it is fresh."],
+      ["backFromMethodLink", "Return from a card link", "Records that the payer is back from the provider's page. Harbor asks the provider what came of it."],
+    ] },
+    { slug: "previous-payments", name: "Previous payments", object: "OldPayments", about: "What the previous system billed and took, kept to look at and to refund.", routes: [
+      ["listOldPayments", "List previous payments", "Lists the payments the previous system took at a club, newest first. They are only shown."],
+      ["listOldInvoices", "List previous invoices", "Lists the bills the previous system made for one payer, newest first."],
+      ["takeOnOldPayment", "Prepare a previous payment for refund", "Gets a payment of the previous system ready to be refunded through Harbor. Refused while that system still charges, because it has to know of the refund."],
+      ["sayWhatOldPaymentWasFor", "Record what a previous payment was for", "Records what a payment was for that the previous system took beside Harbor. Days that Harbor has billed already are refused: one of the two has to be given back."],
+    ] },
   ] },
   { name: "Administration", resources: [
     { slug: "staff", name: "Staff", object: "StaffMember", about: "Who can sign in, and what they may do.", routes: [
@@ -494,6 +547,10 @@ export const PLACES = {
   "header.If-Match": "The `version` you read, in double quotes. If the record has changed since, the response is `412`. See [Repeating a request safely](/docs/api/repeating-a-request/#avoid-overwriting-changes).",
 };
 
+/** What the payer reads, as harbor-core/src/paying/agree.rs has it. */
+const CARD_WORDS = { version: "2026-12-22", text: "I authorize Tidewater Harbour to store the card I enter on the next page and to charge it for what I owe Tidewater Harbour: my membership and what I add to it, on the day each payment is due, for the amount on the bill I get. This authorization stays in force until I end it by telling Tidewater Harbour in writing or in person. Payments that were due before that day are still owed." };
+const BANK_WORDS = { version: "2026-12-22", text: "I authorize Tidewater Harbour to debit the bank account I enter on the next page for what I owe Tidewater Harbour: my membership and what I add to it, on the day each payment is due, for the amount on the bill I get. If a debit comes back because there was not enough money, Tidewater Harbour may send it again up to two times. Tidewater Harbour may also credit the account to correct a mistake. This authorization stays in force until I end it by telling Tidewater Harbour in writing or in person, at least three business days before the next debit. The account is mine, or I may sign for it." };
+
 /**
  * Invented values for the examples that are not recorded, by the name of the field, or of its shape and the field.
  * The same club, people and amounts everywhere: Tidewater, June Harrow and 129.00 dollars.
@@ -575,7 +632,46 @@ export const SAMPLES = {
   "AskNow.why": "Everything else points at a person by member number.", "AskNow.holds": "Member number, name and birth date.", "AskNow.state": "here", "AskNow.later": false, "AskNow.from_payments": false, "Asks.cannot_move": [["Passwords", "No system can read them back. Members choose a new one."]],
   "SampleMember.changed_since": false, "SampleMember.why": ["Pays for somebody else"], "PassOver.reason": "One company pays by bank transfer and is checked by hand.", "NewReason.reason": "Test account", "ChangeBack.kind": "changed", "Turn.rehearsal": false, "Turn.state": "switched", "MoveRow.state": "switched", "Move.state": "switched",
   "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.people": 6,
-  "DeskStaff.email": "lena.marsh@tidewater.example.com", "StaffProfile.email": "lena.marsh@tidewater.example.com", "OpenSession.locked": false, "Provider.people": 14, "Provider.state": "checked", "Arrived.purpose": "sign_in",
+  "DeskStaff.email": "lena.marsh@tidewater.example.com", "DeskStaffChoice.email": "lena.marsh@tidewater.example.com", "StaffProfile.email": "lena.marsh@tidewater.example.com", "OpenSession.locked": false, "Provider.people": 14, "Provider.state": "checked", "Arrived.purpose": "sign_in",
+
+  // Payments that failed, card readers and moving payments. A link's secret and a stored card's reference are made up on purpose.
+  "Payment.amount_minor": 12900, "Paid.amount_minor": 12900,
+  "Failure.kind": "declined", "Failure.code": "insufficient_funds", "Failure.cause": "no_money", "Failure.next": "again", "Failure.held": false, "Failure.to_say": "Your bank did not accept your payment. We will try again in a few days. You can also pay now, or use another card.",
+  "Decide.reason": "They looked at their statement, and this payment is not on it.", "UnplacedNotice.kind": "payment", "UnplacedNotice.notice_id": "example-notice-0041",
+  "ReturnRate.debits": 412, "ReturnRate.returned": 9, "ReturnRate.returned_ppm": 21844, "ReturnRate.administrative": 4, "ReturnRate.administrative_ppm": 9708, "ReturnRate.unauthorized": 1, "ReturnRate.unauthorized_ppm": 2427, "ReturnRate.over": false, "ReturnRate.warning": false,
+  "Terminal.device": "EXAMPLE-READER-01", "Terminal.name": "Front desk reader", "NewTerminal.device": "EXAMPLE-READER-01", "NewTerminal.name": "Front desk reader",
+  "FoundThere.reason": "It is in their list of payments, with the same amount and time.", "LetGo.reason": "The provider has no payment of this amount on that day.",
+  "PaymentsReady.ready": false, "PaymentsReady.memberships": 257, "PaymentsReady.payers": 185, "PaymentsReady.proven": 181, "PaymentsReady.blockers": [{ problem: "no_method", count: 3, accepted: 1 }, { problem: "expired", count: 1, accepted: 0 }, { problem: "other_amount", count: 1, accepted: 0 }],
+  "PaymentsReady.rules": [{ rule: "named", count: 198 }, { rule: "no_method", count: 3 }, { rule: "usual", count: 56 }], "OldNotices.heard": 171, "OldNotices.no_payer": 0, "OldNotices.no_how": 0, "OldNotices.still": false,
+  "Open.problem": "no_method", "PaysWith.rule": "named", "Accept.problem": "no_method", "SwitchException.problem": "no_method", "NewExceptions.note": "They pay at the desk until their new card is here.", "SwitchException.note": "They pay at the desk until their new card is here.",
+  "LastRunCompared.month": "2029-12-01", "LastRunCompared.same": 183, "LastRunCompared.explained": 1, "LastRunCompared.unexplained": 1, "LastRunCompared.there_minor": 2385500, "LastRunCompared.here_minor": 2373600,
+  "LastRunCompared.differences": [
+    { kind: "other_amount", account_id: "01a2a01b-365b-7524-9e54-4ee67f35a849", payer: "June Harrow", plan: "One Club", there_minor: 11900, here_minor: 12900, payments: ["P-20418"], reason: null },
+    { kind: "only_there", account_id: "01a2a01f-e192-768f-9964-65d1eab55ff3", payer: "Maya Lindqvist", plan: "One Club", there_minor: 12900, here_minor: 0, payments: ["P-20431"], reason: { ended: { on: "2029-12-20" } } },
+  ],
+  "Unseen.said": "No notice about a payment of the old system came from your provider in the last 31 days. Harbor will not notice when the old system charges somebody too. Compare the payouts of both every day for the first month.", "Unseen.note": "The office compares the payouts every morning.",
+  "SettleUnseen.reason": "The old system took its last payment on 31 December.", "PaidThere.refunded_minor": 0,
+  "FileRead.rows": 4, "FileRead.matched": 3, "FileRead.stored": 3, "FileRead.saved": false, "FileRead.not_in_file": ["Maya Lindqvist"], "FileRow.found": "nobody", "FileRow.line": 5, "FileRow.label": "Visa ending 4242", "FileRow.message": "Harbor does not know the number M-10977. The card may be fine.",
+  "Proving.findings": [{ finding: "matched", count: 181 }, { finding: "expired", count: 1 }],
+  "Fixed.left": [], "ProvedMethod.kind": "card", "ProvedMethod.finding": "matched", "ProvedMethod.holds": [], "ProvedMethod.token_ref": "example-stored-card-0001", "Listed.token": "example-stored-card-0001", "Listed.label": "Visa ending 4242",
+  "LinkRow.kind": "card", "LinkRow.expires_at": "2030-02-14T14:00:00Z", "PayLinkMade.expires_at": "2030-02-14T14:00:00Z", "LinkPage.kind": "card", "LinkSecret.secret": "example-link-secret", "OpenLink.secret": "example-link-secret",
+  "MethodLinkMade.url": "https://harbor.tidewater.example.com/pay#example-link-secret", "PayLinkMade.url": "https://harbor.tidewater.example.com/pay#example-link-secret",
+  "OldPayments.count": 1, "OldPayments.declined": 0, "OldPayments.paid_minor": 12900, "OldPayments.refunded_minor": 0, "OldPayment.refunded_minor": 0,
+  "WhatFor.reason": "Their January, paid there before the switch.", "PaidDays.from": "2030-01-01", "PaidDays.to": "2030-01-31", "GivenAgreement.kind": "card",
+  "NewExceptions.accept": [{ problem: "no_method", account_id: "{account}", membership_id: "{membership}" }], "Wording.version": CARD_WORDS.version, "Wording.text": CARD_WORDS.text, "Fixed.fixed": 1, "StaffChange.name": "Lena Marsh", "ProviderChange.address": "https://harbor.tidewater.example.com",
+};
+
+/** A payment that somebody let go of, and a check of the stored cards. */
+const LET_GO = { state: "missed", paid: [], version: 3, decline_text: "Somebody looked at the provider and let go of it.", settled_at: "2030-01-17T15:00:00Z" };
+const CHECK = { id: "01a2a01b-365b-7524-9e54-4ee67f35a849", created_at: "2030-01-15T14:00:00Z", next_run: "2030-02-01", started_by: "Lena Marsh", total: 182 };
+
+/** Somebody without a card whom staff took on by name. */
+const TAKEN_ON = { account_id: "01a2a01b-365b-7524-9e54-4ee67f35a849", membership_id: "01a2a01b-365b-7524-9e54-4ee67f35a849", payer: "June Harrow", accepted_by: "Lena Marsh" };
+
+/** What a request says that it may leave out, where the answer beside it makes no sense without. */
+export const ALSO_SENT = {
+  foundPaymentAtProvider: { provider_ref: "example-payment-0117" },
+  openMethodLink: { agreed: CARD_WORDS.version },
 };
 
 /**
@@ -611,4 +707,23 @@ export const AFTER = {
   inviteStaff: { state: "invited" },
   revokeKey: { revoked_at: "2030-01-15T14:00:00Z" },
   switchProviderOn: { state: "on" },
+  // Asking to stop a payment changes nothing yet: the provider says later whether it worked.
+  cancelPayment: { state: "unknown", paid: [] },
+  foundPaymentAtProvider: { state: "unknown", paid: [], version: 3, found_ref: "example-payment-0117", look: "Somebody found this at the provider as example-payment-0117. Harbor waits for the provider's notice, and charges nothing else until then. Have the provider send the notice again." },
+  letGoOfPayment: LET_GO,
+  decideOnFailure: { ...LET_GO, cause: "run" },
+  payAtTerminal: { cause: "desk", settled_at: "2030-01-15T14:00:00Z" },
+  pretendToPay: { cause: "link", provider: "demo", settled_at: "2030-01-15T14:00:00Z" },
+  markPaymentLookedAt: { version: 3, look: null },
+  testProviderAccount: { answer: "works" },
+  readProviderTest: { answer: "works" },
+  listOpenPayments: { payer: "Maya Lindqvist", plan: "One Club" },
+  listSwitchExceptions: TAKEN_ON,
+  acceptSwitchExceptions: TAKEN_ON,
+  listAgreements: { card: CARD_WORDS, bank: BANK_WORDS },
+  readProving: { last: { ...CHECK, state: "done", done: 182, finished_at: "2030-01-15T14:06:00Z" } },
+  changeProving: { last: { ...CHECK, state: "running", done: 0 }, findings: [{ finding: "new", count: 182 }] },
+  readMethodLink: { words: CARD_WORDS },
+  openMethodLink: { state: "ready", url: "https://pay.example.com/store-a-card", words: CARD_WORDS },
+  backFromMethodLink: { state: "done", words: CARD_WORDS },
 };
