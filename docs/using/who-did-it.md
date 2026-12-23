@@ -1,17 +1,20 @@
 ---
-title: Who did it?
-menu: Who did it?
-description: Asking who cancelled a membership, who gave somebody access, or what somebody did yesterday.
-order: 9
+menu: See who changed something
+description: Ask who cancelled a membership, who gave somebody access, or what somebody did yesterday.
+order: 40
+who: Any role that can see activity, such as Administrator, Club manager or Finance
+also: audit log activity history undo mistake cancelled changed who did it question access
 ---
 
-# Who did it?
+# See who changed something
 
-Harbor writes down every change with the name of whoever made it, the time, and what it was before. You can ask for it in your own words.
+You ask in your own words, and Harbor answers with the name, the day and the reason. It writes down every change, and nobody can change or delete these lines, not even an administrator.
 
-## Ask a question
+1. Open **Settings**, **Activity**.
+2. Type a question and press **Ask**.
+3. Read the answer above the list, and the lines it comes from below.
 
-Open **Settings**, then **Activity**. Type a question and press Enter.
+**For one member:** open the person and choose **History**. It has what was done, by whom and why.
 
 | You ask | You get |
 | --- | --- |
@@ -23,33 +26,43 @@ Open **Settings**, then **Activity**. Type a question and press Enter.
 | when did Grace Lin change prices at Tidewater North | The time, and what the prices were before |
 | why was Wren Holt's booking cancelled | The reason that was given |
 
-You can name a member, someone on your staff, an API key, a club, a day, a month, an amount, and what was done.
-
-Harbor does not send your question anywhere. It looks for names, days, amounts and the words for what people do.
+You can name a member, somebody on your staff, an API key, a club, a day, a month, an amount, and what was done. Your question stays in Harbor. It is not sent to anybody else.
 
 ## Check what was understood
 
 Under the field are the filters your question was turned into: who, to whom, what, club and when. Change any of them and the list follows.
 
-- **A word it does not know** is named, so you can see it was left out.
-- **A name that fits more than one person** gives you the choice. Nothing is answered until you pick one.
+| What it says | What to do |
+| --- | --- |
+| Not understood, and a word | That word was left out. Say it another way, or choose a filter. |
+| Who is “Holt”? | The name fits more than one person. Choose one of the names below it. |
 
 ## Read a line
 
 A line is one sentence, such as **Cancelled the All Clubs membership of Wren Holt**. Below it are what changed, what it was before, and the reason if one was asked for. Times are those of the club.
 
-Many changes made at once are one line. Open it to see each of them.
+Many changes made at once are one line. Press **Show all** to see each of them.
 
 | Who it says | What it means |
 | --- | --- |
-| A name | Somebody on your staff |
+| A name | Somebody on your staff, or the member |
 | A name with **API key** | A program with a key. It also says who made the key |
-| **Harbor** | Something that happens by itself, such as a freeze that ends on its day |
+| **Harbor** | It happened by itself, such as a freeze that ends on its day |
 | **From your former system** | It was brought in with your data. Nobody here did it |
+
+Lines are also written when somebody looks at what is sensitive, such as an export or a file of members, and when somebody tries what they are not allowed to do.
 
 ## When a club moves to Harbor
 
-Each decision has its line, with the reason that was given: who chose the members who come first, who let the club switch without a check, who switched it, who confirmed that the former system stopped billing, and who gave it back. Ask **who switched Tidewater North** or choose **Switching to Harbor** under **What**. Members who were chosen have it in their own history too.
+Each decision has its line, with the reason that was given:
+
+- who chose the members who come first
+- who let the club switch without a check
+- who switched it
+- who confirmed that the former system stopped billing
+- who gave it back
+
+Ask **who switched Tidewater North**, or choose **Switching to Harbor** where it says **Anything done**. Members who were chosen have it in their own history too.
 
 ## Look where you are
 
@@ -62,17 +75,12 @@ The same lines are on the page of what they are about.
 
 ## Who may see it
 
-Someone who can **See activity** sees all of it for their clubs. Everybody else sees the history of the members and memberships they can open, without what is about health, documents or the access of other staff.
+If you do not see **Activity**, your role does not include it. [What each role can do](../staff/roles.md) says who can give it to you.
 
-Nobody can change or delete a line, not even the owner. When a person has to be erased by law, the line stays and their name is gone.
+You still see the history of the members and memberships you can open, without what is about health, documents or the access of other staff. A role for one club shows the lines of that club.
 
-## What else is written down
-
-- **Looks at what is sensitive**, such as an export or a file of members. The same look again within the hour is one line.
-- **What was refused.** When somebody tries what they are not allowed to do, there is a line with how often.
-
-If Harbor ever changes something and writes nothing down, **Activity** and **Updates** say so in red. Report it with the name of the route that is shown there.
+When a person has to be erased by law, the line stays and their name is gone.
 
 ## Take it with you
 
-**Download these lines** gives you exactly the lines the filters show, for a spreadsheet. The [API](../api.md) answers the same questions at `GET /v1/audit-log`, and [an event](../events.md) goes out for each change of access.
+**Download these lines** gives you the lines the filters show, for a spreadsheet. A program gets the same from the [API](../api.md) at `GET /v1/audit-log`, and hears of each change of access from [an event](../events.md).

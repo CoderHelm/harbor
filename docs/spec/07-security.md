@@ -52,7 +52,6 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 ## Personal data
 
 - **Access.** A person's record can be exported.
-- **Erasure.** Planned: replace a person's names, contacts and notes with blanks while keeping ledger lines, which hold no personal detail.
 - **Children.** A child's record is visible to staff and to people with an explicit right over them.
 - **No reports home.** Harbor sends nothing to this project or anyone else.
 
