@@ -159,7 +159,10 @@ fn intent(v: &Value) -> Answer {
 fn trouble(reply: &Reply) -> Answer {
     let error = reply.body.get("error").unwrap_or(&Value::Null);
     let message = text(error, "/message").unwrap_or_else(|| format!("Stripe answered {}.", reply.status));
+    // An earlier request with this key reached Stripe, so this answer says nothing about what became of it.
+    let known = text(error, "/type").as_deref() == Some("idempotency_error") || text(error, "/code").as_deref() == Some("idempotency_key_in_use");
     match reply.status {
+        _ if known => Answer::Unknown { why: message },
         402 => Answer::Charge(declined(error, text(error, "/payment_intent/id"))),
         400 | 401 | 403 | 404 => Answer::Refused { why: message },
         _ => Answer::Unknown { why: message },
@@ -411,12 +414,12 @@ impl Stripe<'_> {
             "payment_intent.succeeded" | "payment_intent.payment_failed" | "payment_intent.processing" | "payment_intent.canceled" => {
                 match (intent(object), text(object, "/id")) {
                     (Answer::Charge(outcome), Some(provider_ref)) => About::Charge { reference: our(object, "harbor_payment"), provider_ref, outcome },
-                    _ => About::Other,
+                    _ => About::Unknown,
                 }
             }
             "refund.created" | "refund.updated" | "refund.failed" => match (refund_outcome(object), text(object, "/id")) {
                 (Answer::Refund(outcome), Some(provider_ref)) => About::Refund { reference: our(object, "harbor_refund"), provider_ref, outcome },
-                _ => About::Other,
+                _ => About::Unknown,
             },
             "charge.dispute.created" | "charge.dispute.closed" => {
                 let state = match text(object, "/status").as_deref() {
@@ -425,7 +428,7 @@ impl Stripe<'_> {
                     // A warning takes no money yet.
                     Some("warning_needs_response" | "warning_under_review") => {
                         let answer_by = object.pointer("/evidence_details/due_by").and_then(Value::as_i64).and_then(|t| chrono::DateTime::from_timestamp(t, 0));
-                        return Ok(text(object, "/payment_intent").map_or(About::Other, |payment_ref| About::Warned {
+                        return Ok(text(object, "/payment_intent").map_or(About::Unknown, |payment_ref| About::Warned {
                             payment_ref,
                             kind: "inquiry".into(),
                             code: text(object, "/reason"),
@@ -443,12 +446,30 @@ impl Stripe<'_> {
                         reason: text(object, "/reason").map(|r| r.replace('_', " ")),
                         code: text(object, "/reason"),
                     },
-                    _ => About::Other,
+                    _ => About::Unknown,
                 }
             }
             "checkout.session.completed" if text(object, "/mode").as_deref() == Some("setup") => self.stored(object).await?,
             "payout.paid" => About::PayoutReady,
-            _ => About::Other,
+            // Each of these comes beside one that Harbor reads, or moves no money.
+            "charge.succeeded"
+            | "charge.pending"
+            | "charge.failed"
+            | "charge.captured"
+            | "charge.updated"
+            | "charge.refunded"
+            | "charge.refund.updated"
+            | "charge.dispute.updated"
+            | "charge.dispute.funds_withdrawn"
+            | "charge.dispute.funds_reinstated"
+            | "payment_intent.created"
+            | "payment_intent.requires_action"
+            | "payout.created"
+            | "payout.updated"
+            | "payout.reconciliation_completed"
+            | "balance.available" => About::Other,
+            _ if ["checkout.session.", "setup_intent.", "customer."].iter().any(|k| kind.starts_with(k)) => About::Other,
+            _ => About::Unknown,
         })
     }
 }
@@ -647,6 +668,25 @@ mod tests {
         }
         assert!(matches!(reply(200, Value::Null), Answer::Unknown { .. }));
         assert!(matches!(reply(401, json!({ "error": { "message": "Invalid API Key" } })), Answer::Refused { .. }));
+    }
+
+    #[test]
+    fn a_key_stripe_knows_already_is_never_a_no() {
+        for (status, error) in [
+            (400, json!({ "type": "idempotency_error", "message": "Keys for idempotent requests can only be used with the same parameters." })),
+            (402, json!({ "type": "idempotency_error" })),
+            (400, json!({ "type": "invalid_request_error", "code": "idempotency_key_in_use" })),
+            (409, json!({ "type": "invalid_request_error", "code": "idempotency_key_in_use" })),
+        ] {
+            let reply = || Reply { status, body: json!({ "error": error }), retry: false };
+            for (what, answer) in [("charge", read_charge(&reply())), ("refund", read_refund(&reply())), ("page", page(reply()))] {
+                assert!(matches!(answer, Answer::Unknown { .. }), "{what} {status} {error}: {answer:?}");
+            }
+        }
+        let other = || Reply { status: 400, body: json!({ "error": { "type": "invalid_request_error", "message": "x" } }), retry: false };
+        assert!(matches!(read_charge(&other()), Answer::Refused { .. }));
+        assert!(matches!(read_refund(&other()), Answer::Refund(RefundOutcome::Failed { provider_ref: None, .. })));
+        assert!(matches!(page(other()), Answer::Refused { .. }));
     }
 
     #[test]

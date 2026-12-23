@@ -35,8 +35,11 @@ pub(crate) const UNREAD: &str =
 pub(super) const LET_GO: &str = "let_go";
 
 /// Until when the provider can still collect payment `p`, while nobody knows whether it did.
-pub(super) const COLLECTS_UNTIL: &str =
-    "(SELECT d.created_at + interval '10 days' FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open' AND d.provider_ref LIKE 'capture:%')";
+pub(super) const COLLECTS_UNTIL: &str = "(SELECT d.created_at + CASE WHEN d.reason = 'The money has not reached the provider.' THEN interval '0' ELSE interval '10 days' END FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open' AND d.provider_ref LIKE 'capture:%')";
+
+/// Since when the money of payment `p` is missing at the provider, which had paid it out already.
+pub(super) const MISSING_SINCE: &str =
+    "(SELECT d.created_at FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open' AND d.reason = 'The money has not reached the provider.')";
 
 /// What happened to a payment, as the provider tells it.
 pub(crate) struct Heard<'a> {
@@ -294,6 +297,8 @@ pub struct Failure {
     pub happened_at: DateTime<Utc>,
     /// Until when the provider can still collect a payment it could not collect at first.
     pub collects_until: Option<DateTime<Utc>>,
+    /// Since when the provider waits for money it had paid out already.
+    pub missing_since: Option<DateTime<Utc>>,
     /// Whether charging by itself is held back until somebody decides.
     pub held: bool,
     /// What the payer can be told.
@@ -321,7 +326,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Failur
     let sql = format!(
         "SELECT f.payment_id, p.club_id, f.account_id, a.person_id, {PAYER} AS payer, m.label AS method, p.amount_minor, p.currency::text AS currency, f.kind, f.code, f.cause, f.next, f.answer_by,
            f.updated_at AS happened_at, f.lifted_at IS NULL AND f.next IN ('person', 'stop') AS held, p.how,
-           {COLLECTS_UNTIL} AS collects_until
+           {COLLECTS_UNTIL} AS collects_until, {MISSING_SINCE} AS missing_since
          FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id JOIN billing.account a ON a.id = f.account_id LEFT JOIN billing.payment_method m ON m.id = f.method_id
          WHERE ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) AND ($3::uuid IS NULL OR f.account_id = $3)
            AND ($5::uuid IS NULL OR p.id = $5) AND ($4::boolean IS NULL OR (f.lifted_at IS NULL AND f.next IN ('person', 'stop')) = $4)
@@ -459,8 +464,9 @@ pub struct UnplacedNotice {
     /// The provider's own word for what happened.
     pub kind: String,
     /// `not_ours` when nobody here is known to have made the payment, `several` when more than
-    /// one payer fits, `other_club` for a payment of a club with keys of its own, or `waiting`
-    /// for a payment that was never heard of. Money that left is listed at once, anything else after a day.
+    /// one payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when
+    /// Harbor does not know what it means, or `waiting` for a payment that was never heard of.
+    /// Money that left is listed at once, anything else after a day.
     pub why: String,
     pub provider_ref: Option<String>,
     /// How the provider knows the payer.
@@ -482,10 +488,10 @@ pub async fn unplaced(State(app): State<App>, caller: Caller, Query(q): Query<No
     Ok(Json(
         sqlx::query_as(
             "SELECT n.provider_account_id, n.notice_id, p.club_id, p.provider, n.kind, n.outcome AS why,
-               coalesce(n.about #>> '{charge,provider_ref}', n.about #>> '{refund,provider_ref}', n.about #>> '{dispute,payment_ref}', n.about #>> '{warned,payment_ref}') AS provider_ref,
+               coalesce(n.about #>> '{charge,provider_ref}', n.about #>> '{refund,provider_ref}', n.about #>> '{dispute,payment_ref}', n.about #>> '{warned,payment_ref}', n.seen ->> 'payment_ref') AS provider_ref,
                n.seen ->> 'payer' AS payer_ref, (n.seen ->> 'amount_minor')::bigint AS amount_minor, n.received_at
              FROM billing.provider_notice n JOIN billing.provider_account p ON p.id = n.provider_account_id
-             WHERE (n.outcome IN ('not_ours', 'several', 'other_club') OR (n.outcome = 'waiting' AND (n.about -> 'dispute' IS NOT NULL OR n.received_at < now() - interval '1 day')))
+             WHERE (n.outcome IN ('not_ours', 'several', 'other_club', 'unknown') OR (n.outcome = 'waiting' AND (n.about -> 'dispute' IS NOT NULL OR n.received_at < now() - interval '1 day')))
                AND ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) ORDER BY n.received_at DESC, n.notice_id LIMIT 500",
         )
         .bind(clubs)
@@ -583,9 +589,10 @@ fn not_said() -> Error {
 /// What the provider could not collect and nobody has decided on: its name, how much, and whether it can still come.
 async fn capture(db: &mut PgConnection, payment: Uuid) -> Result<Option<(String, i64, bool)>> {
     Ok(sqlx::query_as(
-        "SELECT provider_ref, amount_minor, created_at > now() - interval '10 days' FROM billing.dispute WHERE payment_id = $1 AND state = 'open' AND provider_ref LIKE 'capture:%'",
+        "SELECT provider_ref, amount_minor, created_at > now() - interval '10 days' AND reason IS DISTINCT FROM $2 FROM billing.dispute WHERE payment_id = $1 AND state = 'open' AND provider_ref LIKE 'capture:%'",
     )
     .bind(payment)
+    .bind(super::provider::MISSING)
     .fetch_optional(db)
     .await?)
 }

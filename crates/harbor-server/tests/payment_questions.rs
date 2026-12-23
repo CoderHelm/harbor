@@ -334,6 +334,98 @@ async fn nothing_is_sent_when_the_mark_cannot_be_written(pool: PgPool) {
     assert_eq!((b.fake.taken().len(), b.state(payment).await.as_str()), (1, "paid"));
 }
 
+/// A bucket of S3 with its rules for a file that must be new.
+#[cfg(feature = "aws")]
+mod s3 {
+    use super::*;
+    use axum::body::Bytes;
+    use axum::extract::Request;
+    use axum::http::Method;
+
+    #[derive(Default)]
+    pub struct Kept {
+        pub files: HashMap<String, Bytes>,
+        /// Whether two writes are said to be at work on every new file.
+        pub conflict: bool,
+    }
+
+    pub type Shared = Arc<Mutex<Kept>>;
+
+    fn refused(status: StatusCode, code: &str) -> (StatusCode, Bytes) {
+        (status, format!("<?xml version=\"1.0\"?><Error><Code>{code}</Code><Message>x</Message></Error>").into())
+    }
+
+    async fn serve(State(kept): State<Shared>, request: Request) -> (StatusCode, Bytes) {
+        let (parts, body) = request.into_parts();
+        let body = axum::body::to_bytes(body, 1_000_000).await.unwrap();
+        let key = parts.uri.path().trim_start_matches("/files/").to_string();
+        let mut kept = kept.lock().unwrap();
+        match parts.method {
+            Method::PUT => {
+                let new = parts.headers.get("if-none-match").is_some_and(|v| v == "*");
+                if new && kept.conflict {
+                    return refused(StatusCode::CONFLICT, "ConditionalRequestConflict");
+                }
+                if new && kept.files.contains_key(&key) {
+                    return refused(StatusCode::PRECONDITION_FAILED, "PreconditionFailed");
+                }
+                kept.files.insert(key, body);
+                (StatusCode::OK, Bytes::new())
+            }
+            Method::DELETE => {
+                kept.files.remove(&key);
+                (StatusCode::NO_CONTENT, Bytes::new())
+            }
+            _ => kept.files.get(&key).map_or_else(|| refused(StatusCode::NOT_FOUND, "NoSuchKey"), |b| (StatusCode::OK, b.clone())),
+        }
+    }
+
+    pub async fn start() -> (Files, Shared) {
+        let kept = Shared::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = aws_sdk_s3::Config::builder()
+            .behavior_version(aws_sdk_s3::config::BehaviorVersion::latest())
+            .region(aws_sdk_s3::config::Region::new("us-east-1"))
+            .endpoint_url(format!("http://{}", listener.local_addr().unwrap()))
+            .force_path_style(true)
+            .allow_no_auth()
+            .build();
+        let app = Router::new().fallback(serve).with_state(kept.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        (Files::Bucket { client: aws_sdk_s3::Client::from_conf(config), bucket: "files".into(), lists: true }, kept)
+    }
+}
+
+#[cfg(feature = "aws")]
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_bucket_that_cannot_say_who_was_first_stops_the_question(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (_, key) = b.charge().await;
+    let question = b.files().get(&key).await.unwrap().unwrap();
+    let (files, kept) = s3::start().await;
+    files.put(&key, question.clone()).await.unwrap();
+    let names = || {
+        let mut names: Vec<String> = kept.lock().unwrap().files.keys().map(|k| k.rsplit_once('/').unwrap().0.to_string()).collect();
+        names.sort();
+        names
+    };
+
+    kept.lock().unwrap().conflict = true;
+    // The queue brings a question back that ended in an error.
+    assert!(tell(&files, &HashMap::new(), &key).await.is_err());
+    assert_eq!((b.fake.taken().len(), names()), (0, vec!["payments/asks".to_string()]));
+
+    kept.lock().unwrap().conflict = false;
+    tell(&files, &HashMap::new(), &key).await.unwrap();
+    assert_eq!((b.fake.taken().len(), names()), (1, ["jobs", "payments/answers", "payments/begun"].map(String::from).to_vec()));
+
+    // Announced once more, the mark is there, and Adyen is only asked what became of it.
+    files.put(&key, question).await.unwrap();
+    tell(&files, &HashMap::new(), &key).await.unwrap();
+    assert_eq!(b.fake.taken().len(), 1);
+    assert_eq!(names().iter().filter(|n| *n == "payments/begun").count(), 2);
+}
+
 /// The question as Harbor wrote it down.
 async fn question(b: &Bucket, what: &str) -> Ask {
     let body: Value = sqlx::query_scalar("SELECT body FROM billing.provider_ask WHERE what = $1 LIMIT 1").bind(what).fetch_one(&b.w.pool).await.unwrap();
@@ -843,5 +935,51 @@ async fn a_refund_of_what_was_taken_back_is_only_looked_for(pool: PgPool) {
     }
     assert!(b.look(refunds[0]).await.unwrap().contains("may still go out"));
     assert!(b.look(refunds[1]).await.unwrap().contains("refunded and also taken back"));
+    b.w.sound().await;
+}
+
+/// The names of the news that is listed for a person.
+async fn news(b: &Bucket) -> Vec<(String, String, Option<String>)> {
+    let all = b.w.get("/v1/billing/notices").await;
+    let text = |v: &serde_json::Value| v.as_str().map(String::from);
+    all.as_array().unwrap().iter().map(|n| (text(&n["kind"]).unwrap(), text(&n["why"]).unwrap(), text(&n["provider_ref"]))).collect()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_notice_harbor_does_not_know_is_kept_and_listed(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    b.tell(&key).await;
+    b.record().await;
+    let psp = b.fake.taken().remove(0).psp;
+    for event in ["SOMETHING_NEW", "REFUND_NOT_CLEARED"] {
+        for _ in 0..2 {
+            b.notice(item(event, &format!("{event}1"), &psp, &payment.to_string(), OWED, true, json!({}))).await;
+        }
+    }
+    b.notice(item("OFFER_CLOSED", "OFFER1", "", "", 0, true, json!({}))).await;
+    let mut all = news(&b).await;
+    all.sort();
+    let one = |kind: &str| (kind.to_string(), "unknown".to_string(), Some(psp.clone()));
+    assert_eq!(all, [one("REFUND_NOT_CLEARED"), one("SOMETHING_NEW")]);
+    assert_eq!((b.state(payment).await.as_str(), b.w.owes(0).await), ("paid", 0));
+    b.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn money_that_never_came_is_listed_once_and_nothing_is_charged_again(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    b.tell(&key).await;
+    b.record().await;
+    let psp = b.fake.taken().remove(0).psp;
+    for event in ["SETTLED_REVERSED", "CAPTURE_FAILED"] {
+        b.notice(item(event, &format!("{event}1"), &psp, &payment.to_string(), OWED, true, json!({}))).await;
+        let disputes: Vec<(String, i64)> = sqlx::query_as("SELECT state, counted_minor FROM billing.dispute").fetch_all(&b.w.pool).await.unwrap();
+        assert_eq!(disputes, [("open".to_string(), OWED)], "{event}");
+        assert!(b.look(payment).await.unwrap().contains("can still arrive"));
+    }
+    b.regular_work(&HashMap::new()).await;
+    assert_eq!(b.fake.taken().len(), 1);
     b.w.sound().await;
 }

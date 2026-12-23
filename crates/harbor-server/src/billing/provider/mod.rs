@@ -387,7 +387,16 @@ pub enum About {
     Payouts(Vec<Payout>),
     /// Nothing Harbor needs to act on.
     Other,
+    /// Something Harbor does not know. It is kept, for a person to look at.
+    Unknown,
 }
+
+/// The name of what a provider could not collect begins with this, and the reference of the payment follows.
+pub const NOT_COLLECTED: &str = "capture:";
+
+/// Why a payment is taken back when the provider had paid it out and never got the money itself. It can still come, and
+/// nobody knows until when.
+pub const MISSING: &str = "The money has not reached the provider.";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Payout {
