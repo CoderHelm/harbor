@@ -88,6 +88,10 @@ name = "changed"
 required-features = ["stories"]
 
 [[test]]
+name = "crossed"
+required-features = ["stories"]
+
+[[test]]
 name = "worlds"
 required-features = ["stories"]
 

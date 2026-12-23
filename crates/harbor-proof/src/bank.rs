@@ -155,9 +155,10 @@ pub enum Event {
         key: String,
         merchant: String,
     },
-    /// So many answers about refunds never arrive. What was asked for is done.
-    RefundAnswersLost {
+    /// So many requests for a refund never get an answer. They are `done` all the same, or never arrive.
+    RefundsLost {
         many: u32,
+        done: bool,
     },
     /// Every key is refused for so many hours, from the moment the next charge or refund is made.
     KeysRefusedAfterNext {
@@ -301,7 +302,7 @@ pub struct Bank {
     companies: Vec<Company>,
     /// The company that is asking, of which 0 is the first.
     asker: usize,
-    refund_answers_lost: u32,
+    refunds_lost: (u32, bool),
     /// By company, since each has a book of its own.
     keys: HashMap<(usize, String), Answered>,
     pub(crate) keys_last: TimeDelta,
@@ -334,7 +335,7 @@ impl Default for Bank {
             readers: Readers::default(),
             companies: Vec::new(),
             asker: 0,
-            refund_answers_lost: 0,
+            refunds_lost: (0, false),
             keys: HashMap::new(),
             keys_last: KEYS_LAST,
             codes: HashMap::new(),
@@ -436,10 +437,11 @@ impl Bank {
         self.company(&c.asked_by) == Some(self.asker)
     }
 
-    pub fn loses_refund_answer(&mut self) -> bool {
-        let lost = self.refund_answers_lost > 0;
-        self.refund_answers_lost = self.refund_answers_lost.saturating_sub(1);
-        lost
+    /// What becomes of a request for a refund: whether it arrives, and whether its answer does.
+    pub fn refund_comes(&mut self) -> (bool, bool) {
+        let (many, done) = self.refunds_lost;
+        self.refunds_lost.0 = many.saturating_sub(1);
+        if many == 0 { (true, true) } else { (done, false) }
     }
 
     pub fn refuses_keys(&self) -> Option<(u16, Value)> {
@@ -828,7 +830,7 @@ impl Bank {
                     self.companies.push(Company { key, merchant });
                 }
             }
-            Event::RefundAnswersLost { many } => self.refund_answers_lost = many,
+            Event::RefundsLost { many, done } => self.refunds_lost = (many, done),
             Event::KeysRefusedAfterNext { hours } => self.refuses_after_next = Some(TimeDelta::hours(hours)),
             Event::AnswersHeld { refusals, others } => {
                 let came = if self.held.refusals || self.held.others { self.held.came } else { 0 };

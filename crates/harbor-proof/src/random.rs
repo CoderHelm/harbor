@@ -277,7 +277,7 @@ impl World {
     }
 
     /// From one day to the next, and no month goes by without its bills.
-    async fn live_on(&mut self, days: u32, notices: bool) -> Result<()> {
+    pub async fn live_on(&mut self, days: u32, notices: bool) -> Result<()> {
         for _ in 0..days {
             if self.month_is_open()? {
                 self.bill().await?;

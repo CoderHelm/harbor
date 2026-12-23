@@ -68,7 +68,7 @@ impl Asks {
     pub async fn answer_is_lost(&self, w: &mut World) -> Result<()> {
         match self {
             Asks::Charge => w.next(0, vec![Next::LoseAnswer, Next::LoseRequest, Next::LoseRequest]).await?,
-            Asks::Refund(_) => w.bank(Event::RefundAnswersLost { many: 3 }).await?,
+            Asks::Refund(_) => w.bank(Event::RefundsLost { many: 3, done: true }).await?,
         }
         self.press(w).await?;
         ensure!(self.done(w).await? == 1, "it was not done once, so this story shows nothing");

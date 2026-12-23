@@ -92,8 +92,9 @@ async fn sync(State(s): State<Shared>, headers: HeaderMap, Path((merchant, devic
 
 async fn refund(State(s): State<Shared>, headers: HeaderMap, Path(payment): Path<String>, Json(body): Json<Value>) -> Response {
     let asked = s.bank_for(&head(&headers, "x-api-key")).map(|mut b| {
-        let said = b.refund(&payment, &head(&headers, "idempotency-key"), &body, Utc::now());
-        (!b.loses_refund_answer()).then_some(said)
+        let (arrives, answered) = b.refund_comes();
+        let said = arrives.then(|| b.refund(&payment, &head(&headers, "idempotency-key"), &body, Utc::now()));
+        said.filter(|_| answered)
     });
     match asked {
         None => signed_out(),
@@ -176,8 +177,9 @@ async fn stripe_charges(State(s): State<Shared>, headers: HeaderMap, Query(asked
 
 async fn stripe_refund(State(s): State<Shared>, headers: HeaderMap, Form(form): Form<stripe::Form>) -> Response {
     let asked = s.bank_for(&bearer(&headers).unwrap_or_default()).map(|mut b| {
-        let said = b.stripe_refund(&head(&headers, "idempotency-key"), &form, Utc::now());
-        (!b.loses_refund_answer()).then_some(said)
+        let (arrives, answered) = b.refund_comes();
+        let said = arrives.then(|| b.stripe_refund(&head(&headers, "idempotency-key"), &form, Utc::now()));
+        said.filter(|_| answered)
     });
     asked.map_or_else(signed_out, or_lost)
 }

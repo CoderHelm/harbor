@@ -261,3 +261,48 @@ async fn a_refund_two_functions_ask_for_is_made_once() -> Result<()> {
     }
     Ok(())
 }
+
+/// The question to charge a card waited on its way, and the card was removed meanwhile. It comes to the provider
+/// after all, sooner or later. Nobody could call
+/// it back, so the money may be taken, and then it is paid and not owed as well.
+async fn a_question_comes_late(rounds: u32, nights: u32) -> Result<()> {
+    let Some((mut w, cloud)) = club(1).await? else { return Ok(()) };
+    cloud.stop_before_saving(0, true);
+    cloud.stop("payments", Duration::ZERO);
+    let run = w.preview().await?;
+    w.act(&run, json!({ "action": "start" })).await?;
+    w.until_quiet(Duration::from_secs(5)).await?;
+    ensure!(taken(&w).await? == 0, "the question had arrived already, so this story shows nothing");
+    w.remove_card_after_asking(0).await?;
+    for _ in 0..rounds {
+        w.minutes(11)?;
+        w.nightly().await?;
+    }
+    w.nights_without_word(nights).await?;
+    cloud.hand_on();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    w.quiet().await?;
+    let came = taken(&w).await?;
+    ensure!(came <= 1, "one question took the money {came} times");
+    w.live_on(2, true).await?;
+    w.a_person_ends_the_others().await?;
+    ensure!(taken(&w).await? == came, "the card was removed, and charged again");
+    let owes = if came == 1 { 0 } else { PRICE };
+    ensure!(w.owes(0).await? == owes, "the money was taken {came} times, and Harbor says that {} is owed", w.owes(0).await?);
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_question_that_comes_between_two_rounds_is_paid_once() -> Result<()> {
+    a_question_comes_late(1, 0).await
+}
+
+#[tokio::test]
+async fn a_question_that_comes_after_two_rounds_is_paid_once_or_owed_once() -> Result<()> {
+    a_question_comes_late(2, 0).await
+}
+
+#[tokio::test]
+async fn a_question_that_comes_days_later_is_paid_once_or_owed_once() -> Result<()> {
+    a_question_comes_late(2, 3).await
+}

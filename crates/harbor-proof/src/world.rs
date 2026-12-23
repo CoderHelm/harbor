@@ -617,7 +617,7 @@ impl World {
     }
 
     /// The work of a night, as a clock starts it.
-    pub(crate) async fn nightly(&self) -> Result<()> {
+    pub async fn nightly(&self) -> Result<()> {
         if self.pages {
             self.pages_are_asked_about().await?;
         }
@@ -947,8 +947,14 @@ impl World {
 
     /// Takes the usual card away and chooses no other.
     pub async fn remove_card(&mut self, n: usize) -> Result<()> {
-        ensure!(self.change_method(n, &format!("100{n}"), "remove").await?, "the card could not be removed");
+        self.remove_card_after_asking(n).await?;
         self.bar(n, "the card was removed")
+    }
+
+    /// The same while a question to charge it has gone out already and nobody can call it back.
+    pub async fn remove_card_after_asking(&mut self, n: usize) -> Result<()> {
+        ensure!(self.change_method(n, &format!("100{n}"), "remove").await?, "the card could not be removed");
+        Ok(())
     }
 
     /// Somebody bills a member for something that is no membership. Gives the bill.
