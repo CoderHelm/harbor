@@ -20,6 +20,36 @@ Harbor asks five questions, and answers them from its own data:
 
 Somebody with the right to manage settings can let a club pass without one of them, and has to write why. It stays in the activity log. Think of it as a door with an alarm: it opens, and everyone hears it.
 
+**Who shares a bill** has to be known as well, and nobody can pass over that. After the switch, files no longer change who pays, so a parent or a company who is missing by then would pay nothing, and somebody else would pay for them. Harbor stops the switch until one of these is true:
+
+- the files say who pays how much, in `membership_payers.csv`
+- somebody wrote under the last import that nobody shares a bill
+
+If payments or invoices show more than one payer, only the file counts. Harbor names those memberships. It asks again at the moment of the switch, and once more before it charges anybody.
+
+**Who pays how much has to be the same on both sides** as well. Harbor compares the payers, the price and the currency of every membership with your last complete import, from the first day that is not billed yet. This matters most for an export that comes after the switch: it changes nothing here. A second payer who is only in that file would pay nothing, and a price that was raised there last week would be charged as it was.
+
+Harbor lists each one under **Who pays how much is not the same**. Beside each other stand what the import asks of everybody, from its own price, and what Harbor would charge. The list names the import it was compared with and its day. If a newer one was only checked, or holds only what changed, the list says that too, because it was not compared.
+
+For each membership, do one of these:
+
+- **Change who pays.** The link leads to the member. Open the membership there and press **Share the bill** to add a second payer, change a part or end one.
+- **Change the price** on the membership, from the first day that is not billed.
+- Tick **Harbor is right** and say why. You can tick several that differ for the same cause and answer them together. Each is kept by itself with your name, and Harbor asks again when either side changes. Only a person can say this, never a program with a key.
+
+**Nobody would be billed** stands beside a membership that is not in Harbor, because its rows were refused: a price that cannot be read, a plan that is not there, no plan at all beside a price, no payer, or two rows for one membership that differ in the payer, the price, the state or the dates. A row you left out in the matching, by a word such as "Former", is on the list too when it has a price and no last day that has passed. Your current system is paid for it, and after the switch nobody would be. The list has the name, the plan, the price and the line in your file.
+
+- **Correct the file and load it again.** When many have one cause, the list says so above. That is most likely one thing to correct.
+- **Say why nobody pays**, for what should stay out. That is one membership at a time.
+
+Until each is corrected or has a reason, the club cannot switch, and Harbor charges nobody. A membership that is free or has ended is not on the list. One whose row is too broken to tell counts as paid.
+
+Above the list Harbor counts what each word left out, such as "214 rows were left out because membership status is Former, and 80 of them have a price". If 80 former members still pay, look again at the matching.
+
+**The last import has to be a complete one.** When a delivery with only changes came after it, the switch waits until you send a complete export.
+
+A membership that your last import does not have at all is listed too, because Harbor would charge for it. One that ended in Harbor before the first day that is not billed is no question.
+
 > **Not joined yet.** The third question needs what the payment part of Harbor finds out. Until your version has it, that question stays shut, and can only be passed over with a reason. Do not pass over it with real cards.
 
 > **Not built yet.** Harbor does not run doors. What opens them today has to go on working after the switch. [Find that out](questions.md#what-opens-the-doors) before you choose a date.
@@ -30,7 +60,7 @@ Somebody with the right to manage settings can let a club pass without one of th
 2. Stop changes in your current system, and **turn its next billing run off**.
 3. Press **Stop the regular updates**.
 4. Make the last export. Send it, and say that it is the last one for this club.
-5. Read the five questions. All of them say yes, or somebody has written why not.
+5. Read the five questions. All of them say yes, or somebody has written why not. Harbor also has nothing open about shared bills.
 6. Press **Switch**. If you signed in more than ten minutes ago, Harbor asks you to do it again. It takes a few seconds. If the power fails in the middle, nothing has changed, and you can press again.
 7. Do the desk checks on the sheet: look three members up, let one in at the door, change a phone number, compare what three people owe.
 8. Open the doors.

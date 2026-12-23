@@ -31,6 +31,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `bookings.write` | Booking, cancelling, checking in and enrolling |
 | `health.read` | Reading answers about health and opening private files. A key gets it only from someone who may do everything |
 | `imports.run` | Checking and running imports |
+| `imports.deliver` | Handing over the files of one system. Harbor makes such a key itself |
 | `export.read` | Taking all data out |
 | `audit.read` | Reading the audit log |
 | `staff.manage` | Inviting staff and giving roles, never more than one holds |
@@ -46,7 +47,7 @@ Writing down an agreement with a company takes such a person, and so does making
 
 With `billing.write` a key sends bills, works out runs and takes payments, and gives nothing back. With `billing.refund` it gives back up to the club's limit, and no key goes above it. What a key does is in the audit log with its name and `made_by`, the person who made it.
 
-In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
+In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, saying that nobody shares a bill or that Harbor is right about a payer or a price, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
 
 ## Events
 
