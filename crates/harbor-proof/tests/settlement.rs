@@ -135,6 +135,8 @@ async fn stands_at(w: &World, owes: i64, credit: i64) -> Result<()> {
 async fn money_that_comes_late_is_not_taken_twice() -> Result<()> {
     let (mut w, payment) = nothing_came().await?;
     stands_at(&w, 0, 0).await?;
+    // Nobody has said yet that it will not come, so a press for it would only take it twice.
+    ensure!(!w.charge(0, PRICE, None).await?.went()?, "one press charged it again, and nobody had to decide about the missing payment");
     it_comes_late(&mut w, payment).await?;
     ensure!(w.book().await?.charges.len() == 1, "the money came late, and it was charged again");
     ensure!(w.to_decide(0).await?.is_empty(), "the money came, and it still stands as missing");
