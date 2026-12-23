@@ -172,8 +172,12 @@ ALTER TABLE billing.payment ADD COLUMN tried_on date;
 UPDATE billing.payment p SET tried_on = (p.created_at AT TIME ZONE c.time_zone)::date FROM platform.club c
   WHERE c.id = p.club_id AND p.cause IN ('run', 'retry', 'installment');
 CREATE INDEX payment_tried_on ON billing.payment (account_id, tried_on) WHERE tried_on IS NOT NULL;
--- no page to pay on is opened before then
-ALTER TABLE billing.club_settings ADD COLUMN pages_stopped_until timestamptz;
+-- Until when no page to pay on is opened at a club. Not in billing.club_settings, which the release before
+-- this one reads whole: it may be at work while this is applied, and could not read the changed table.
+CREATE TABLE billing.pages_stopped (
+  club_id uuid PRIMARY KEY REFERENCES platform.club (id),
+  until   timestamptz NOT NULL
+);
 ALTER TABLE billing.run_item DROP CONSTRAINT run_item_run_id_account_id_key;
 ALTER TABLE billing.run_item ADD CONSTRAINT run_item_once UNIQUE NULLS NOT DISTINCT (run_id, account_id, method_id);
 
@@ -372,13 +376,25 @@ CREATE FUNCTION billing.needs_person(d billing.debt_case) RETURNS boolean LANGUA
           AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done x WHERE x.case_id = d.id AND x.step_id = s.id)))))
 $$;
 
+-- One try a day is made by itself. Runs for two months can be on one day, so a run only minds one that
+-- was paid when it was for something else.
+CREATE FUNCTION billing.tried_today(payer uuid, method uuid, club uuid, asked_for text, item uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT asked_for IN ('run', 'retry', 'installment') AND EXISTS (
+    SELECT 1 FROM billing.payment p WHERE p.account_id = payer AND p.method_id = method AND p.tried_on = billing.today(club)
+      AND (asked_for <> 'run' OR p.cause <> 'run' OR p.state <> 'paid' OR EXISTS (SELECT 1 FROM billing.run_item WHERE id = item AND held_back)))
+$$;
+
 -- Whoever charges has asked before. If it changed since, or the release before this one asks, which does
 -- not know these rules, the charge is not saved, and an unsaved charge is never sent. An error would
 -- stop the whole run of that release.
 CREATE FUNCTION billing.within_the_limits() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF billing.why_not(NEW.account_id, NEW.method_id, NEW.cause) IS NOT NULL THEN
+  IF billing.why_not(NEW.account_id, NEW.method_id, NEW.cause) IS NOT NULL
+    OR billing.tried_today(NEW.account_id, NEW.method_id, NEW.club_id, NEW.cause, NEW.run_item_id) THEN
     RETURN NULL;
+  END IF;
+  IF NEW.cause IN ('run', 'retry', 'installment') THEN
+    NEW.tried_on := billing.today(NEW.club_id);
   END IF;
   IF NEW.cause <> 'run' THEN
     NEW.retry_of := billing.first_try(NEW.account_id, NEW.method_id);

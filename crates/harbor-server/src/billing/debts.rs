@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::failures;
 use super::invoices::{Payer, hold, put, reason, use_credit};
 use super::ledger::{self, PAYER, Post, post};
-use super::payments::{Began, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send};
+use super::payments::{Began, NOT_SAVED, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send, send_saved};
 use super::settings::{self, Club};
 use super::{harbor, stops};
 use crate::app::App;
@@ -204,7 +204,7 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
                             ask = Some(*asked);
                         }
                         // Nothing was tried, so this step and all that follow it stay due.
-                        Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE) => break,
+                        Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE | NOT_SAVED) => break,
                         // Due again once somebody has looked, or there is a way to pay. The other steps go on.
                         Began::No(_) => continue,
                     }
@@ -533,10 +533,10 @@ pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         Began::No(why) => return Err(Error::conflict(why)),
     };
     let before = answer(tx, payer.id).await?;
-    change.finish(&app, before).await?;
-    send(&app, *ask).await?;
-    let mut db = app.pool.acquire().await?;
-    answer(&mut db, payer.id).await
+    let before = change.finish(&app, before).await?;
+    send_saved(&app, *ask).await;
+    let now = async { answer(&mut *app.pool.acquire().await?, payer.id).await };
+    Ok(now.await.unwrap_or(before))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

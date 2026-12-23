@@ -71,6 +71,11 @@ When payment after payment meets the same trouble, Harbor stops the run and says
 2. Try the connection in **Billing**, **Setup**.
 3. When it works, press **Go on billing**. Nobody who was charged is charged again.
 
+## When Harbor itself could not write something down
+
+- **The payment could not be saved.** Then nothing was sent to the provider and nothing was taken. The bill says so, and Harbor tries it again every day.
+- **It was sent, and the answer could not be saved.** Whoever pressed the button sees the payment as sent, without an end. The money may have been taken, so nothing else is charged until Harbor has asked the provider again, which it does by itself.
+
 ## After an update
 
 Payments that failed or were disputed before Harbor kept why are read once by the same rules, as part of the update. A card that was refused as stolen stays unused, and what worked again since then is left alone. Until an earlier payment has been read, nobody can charge the card or account it was made with. A bill that waits for this is charged by itself afterwards, and if a payment cannot be read, the payer stands under **Needs attention** with that reason. Where the reason was not kept, as for a bank debit that came back, nothing is charged by itself and the payer stands under **Needs attention**.

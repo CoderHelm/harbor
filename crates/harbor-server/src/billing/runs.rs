@@ -29,7 +29,7 @@ use super::fees::{self, Which};
 use super::invoices::{self, Line, New, hold, use_credit};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
-use super::payments::{self, Began, NOT_OURS, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send};
+use super::payments::{self, Began, NOT_OURS, NOT_SAVED, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops, tries};
 use crate::app::{App, Job};
@@ -1304,6 +1304,10 @@ impl Run<'_> {
                 Began::No(UNREAD) => {
                     held_back = true;
                     ("declined", Some(UNREAD))
+                }
+                Began::No(NOT_SAVED) => {
+                    held_back = true;
+                    ("declined", Some("This payment could not be saved, so nothing was taken. Harbor tries it again every day."))
                 }
                 Began::No(TRIED_TODAY) => {
                     held_back = true;

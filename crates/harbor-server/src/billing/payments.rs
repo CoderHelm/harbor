@@ -102,6 +102,7 @@ pub async fn question(tx: &mut PgConnection, account: &ProviderAccount, kind: &s
 /// Something else was paid or taken off meanwhile.
 const SETTLED: &str = "Less is owed by now, so this payment was not sent.";
 pub const ON_ITS_WAY: &str = "Another payment is still on its way.";
+pub const NOT_SAVED: &str = "This payment could not be saved, so nothing was taken.";
 pub const TRIED_TODAY: &str = "This card or account was tried already today.";
 /// Another system took a payment since Harbor charges this payer, and nobody has said what it was for.
 pub const PAID_THERE: &str = "The old system took a payment too. Say what it was for before Harbor charges.";
@@ -165,6 +166,7 @@ async fn no_longer(db: &mut PgConnection, id: Uuid, first: bool) -> Result<Optio
 /// Every charge leaves through here, also one that is sent again, and who may be charged can
 /// have changed since it was saved.
 pub async fn send(app: &App, ask: Ask) -> Result<()> {
+    crate::change::something_left();
     if let What::Charge(charge) | What::ChargeState(charge) = &ask.what {
         // At Adyen, asking what became of a charge sends it again.
         let first = matches!(ask.what, What::Charge(_));
@@ -192,6 +194,15 @@ pub async fn send(app: &App, ask: Ask) -> Result<()> {
     Ok(())
 }
 
+/// Asks about money that is written down as asked for. Whatever goes wrong from here on, the money may have moved. So
+/// it is no error for whoever asked, who hears how the payment stands, and the regular work finds out the rest.
+pub(super) async fn send_saved(app: &App, ask: Ask) {
+    let question = ask.id;
+    if let Err(e) = send(app, ask).await {
+        tracing::error!(%question, error = %e, "what became of a payment could not be written down yet");
+    }
+}
+
 /// Whether a question may go to the function that calls providers.
 fn leaves(app: &App) -> bool {
     app.place.is_none() && app.team.is_none()
@@ -210,7 +221,13 @@ async fn ask_now(app: App, ask: Ask) -> Result<Taken> {
 
 /// Boxed, since an answer can lead to another question.
 fn record(app: App, h: Heard) -> Pin<Box<dyn Future<Output = Result<Taken>> + Send>> {
-    Box::pin(async move { heard(&app, &h).await })
+    Box::pin(async move {
+        match heard(&app, &h).await {
+            // Nothing was written, and another connection can. The provider is not asked again.
+            Err(e) if e.old_plan() => heard(&app, &h).await,
+            done => done,
+        }
+    })
 }
 
 /// A question with its answer, as it comes back from the function outside the network.
@@ -549,6 +566,31 @@ pub enum Began {
     No(&'static str),
 }
 
+async fn tried_today(tx: &mut PgConnection, payer: &Payer, method: Uuid, want: &Want<'_>) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT billing.tried_today($1, $2, $3, $4, $5)")
+        .bind(payer.id)
+        .bind(method)
+        .bind(payer.club_id)
+        .bind(want.cause)
+        .bind(want.run_item)
+        .fetch_one(tx)
+        .await?)
+}
+
+/// Why the database did not save a payment that nothing was against. What is not saved is never sent.
+pub(super) async fn not_saved(tx: &mut PgConnection, payer: Uuid) -> Result<&'static str> {
+    let on_its_way: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = $1 AND state IN ('sent', 'unknown', 'pending'))")
+            .bind(payer)
+            .fetch_one(tx)
+            .await?;
+    if on_its_way {
+        return Ok(ON_ITS_WAY);
+    }
+    tracing::error!(%payer, "the database saved no payment and did not say why");
+    Ok(NOT_SAVED)
+}
+
 /// Saves a charge that is about to be asked for. The payer must be held.
 pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) -> Result<Began> {
     #[derive(FromRow)]
@@ -577,28 +619,14 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
     let account: Option<ProviderAccount> =
         sqlx::query_as(fixed(sql)).bind(payer.club_id).bind(&method.provider).bind(&method.kind).fetch_optional(&mut *tx).await?;
     let Some(account) = account else { return Ok(Began::No(failures::says("off"))) };
-    let by_itself = matches!(want.cause, "run" | "retry" | "installment");
-    // Runs for two months can be on one day, so a run only minds one that was paid when it was for something else.
-    let tried: bool = sqlx::query_scalar(
-        "SELECT $4 AND EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = $1 AND p.method_id = $2 AND p.tried_on = billing.today($3)
-           AND ($5 <> 'run' OR p.cause <> 'run' OR p.state <> 'paid' OR EXISTS (SELECT 1 FROM billing.run_item WHERE id = $6 AND held_back)))",
-    )
-    .bind(payer.id)
-    .bind(method.id)
-    .bind(payer.club_id)
-    .bind(by_itself)
-    .bind(want.cause)
-    .bind(want.run_item)
-    .fetch_one(&mut *tx)
-    .await?;
-    if tried {
+    if tried_today(tx, payer, method.id, &want).await? {
         return Ok(Began::No(TRIED_TODAY));
     }
     let id = Uuid::now_v7();
     let mut saving = Connection::begin(&mut *tx).await?;
     let asked_at: sqlx::Result<Option<DateTime<Utc>>> = sqlx::query_scalar(
-        "INSERT INTO billing.payment (id, club_id, account_id, invoice_id, run_item_id, method_id, provider_account_id, how, amount_minor, currency, state, cause, provider, actor, tried_on)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'sent', $11, $12, $13, CASE WHEN $14 THEN billing.today($2) END) ON CONFLICT DO NOTHING RETURNING created_at",
+        "INSERT INTO billing.payment (id, club_id, account_id, invoice_id, run_item_id, method_id, provider_account_id, how, amount_minor, currency, state, cause, provider, actor)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'sent', $11, $12, $13) ON CONFLICT DO NOTHING RETURNING created_at",
     )
     .bind(id)
     .bind(payer.club_id)
@@ -613,7 +641,6 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
     .bind(want.cause)
     .bind(&method.provider)
     .bind(want.actor)
-    .bind(by_itself)
     .fetch_optional(&mut *saving)
     .await;
     let asked_at = match asked_at {
@@ -626,7 +653,15 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
         Err(e) => return Err(e.into()),
     };
     saving.commit().await?;
-    let Some(asked_at) = asked_at else { return Ok(Began::No(ON_ITS_WAY)) };
+    let Some(asked_at) = asked_at else {
+        // Something changed since the questions above, or the database has a reason of its own.
+        let why = match failures::cannot_charge(tx, payer.id, want.method, want.cause).await? {
+            Some(why) => why,
+            None if tried_today(tx, payer, method.id, &want).await? => TRIED_TODAY,
+            None => not_saved(tx, payer.id).await?,
+        };
+        return Ok(Began::No(why));
+    };
     let charge = Charge {
         reference: id,
         token: method.token_ref,
@@ -2297,18 +2332,23 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let answer = Answer::new(StatusCode::CREATED, payment.row.version, &payment)?;
     let answer = change.finish(&app, answer).await?;
     if let Some(ask) = ask {
-        send(&app, *ask).await?;
+        send_saved(&app, *ask).await;
         return fresh(&app, answer).await;
     }
     Ok(answer)
 }
 
-/// The same answer with the payment as it stands now.
+/// The same answer with the payment as it stands now, or as it stood when it was saved.
 pub(crate) async fn fresh(app: &App, mut answer: Answer) -> Result<Answer> {
     if let Some(id) = answer.body.get("id").and_then(Value::as_str).and_then(|id| id.parse().ok()) {
-        let payment = one(&mut *app.pool.acquire().await?, id).await?;
-        answer.version = Some(payment.row.version);
-        answer.body = serde_json::to_value(payment)?;
+        let now = async { one(&mut *app.pool.acquire().await?, id).await };
+        match now.await {
+            Ok(payment) => {
+                answer.version = Some(payment.row.version);
+                answer.body = serde_json::to_value(payment)?;
+            }
+            Err(e) => tracing::error!(payment = %id, error = %e, "a payment could not be read again after it was saved"),
+        }
     }
     Ok(answer)
 }
@@ -2483,7 +2523,7 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let answer = Answer::new(StatusCode::CREATED, payment.row.version, &payment)?;
     let answer = change.finish(&app, answer).await?;
     if let Some(ask) = ask {
-        send(&app, ask).await?;
+        send_saved(&app, ask).await;
     }
     fresh(&app, answer).await
 }

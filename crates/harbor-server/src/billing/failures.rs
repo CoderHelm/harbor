@@ -180,7 +180,7 @@ pub(crate) async fn read_earlier(pool: &PgPool) -> Result<()> {
     loop {
         let mut tx = pool.begin().await?;
         let found: Vec<Earlier> = sqlx::query_as(
-            "SELECT u.*, u.dispute IS DISTINCT FROM 'open' AND NOT EXISTS (SELECT 1 FROM billing.payment_method m WHERE m.id = u.method_id AND m.ended_at IS NULL
+            "SELECT u.payment_id, u.account_id, u.method_id, u.how, u.dispute, u.decline_code, u.happened_at, u.dispute IS DISTINCT FROM 'open' AND NOT EXISTS (SELECT 1 FROM billing.payment_method m WHERE m.id = u.method_id AND m.ended_at IS NULL
                  AND NOT EXISTS (SELECT 1 FROM billing.payment n WHERE n.method_id = m.id AND n.state = 'paid' AND n.created_at > u.happened_at
                    AND NOT EXISTS (SELECT 1 FROM billing.dispute x WHERE x.payment_id = n.id AND x.state <> 'won'))) AS over
              FROM billing.unread_failure u JOIN billing.payment p ON p.id = u.payment_id WHERE p.id <> ALL($1) ORDER BY p.id LIMIT 500 FOR UPDATE OF p SKIP LOCKED",

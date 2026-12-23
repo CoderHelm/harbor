@@ -559,7 +559,10 @@ pub(crate) fn routes() -> Router<App> {
 
 /// The routes on one database, with what stands before each of them.
 pub(crate) fn on(routes: Router<App>, app: App) -> Router {
-    routes.route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key)).with_state(app)
+    routes
+        .route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key))
+        .route_layer(axum::middleware::from_fn(change::once_more))
+        .with_state(app)
 }
 
 /// What every answer carries, whoever gives it.

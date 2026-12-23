@@ -12,7 +12,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::invoices::hold;
-use super::payments::{self, Pay, Payment, fresh, provider_account, question, send};
+use super::payments::{self, Pay, Payment, fresh, provider_account, question, send_saved};
 use super::provider::{AtDesk, Charge, What};
 use super::settings;
 use crate::app::App;
@@ -184,7 +184,7 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     .bind(&actor)
     .fetch_optional(&mut **tx)
     .await?;
-    let asked_at = asked_at.ok_or_else(|| Error::conflict("Another payment of this payer is still on its way."))?;
+    let Some(asked_at) = asked_at else { return Err(Error::conflict(payments::not_saved(tx, payer.id).await?)) };
     let charge = Charge {
         reference: payment,
         token: String::new(),
@@ -201,7 +201,7 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     let shown = payments::one(tx, payment).await?;
     let answer = Answer::new(StatusCode::CREATED, shown.row.version, &shown)?;
     let answer = change.finish(&app, answer).await?;
-    send(&app, ask).await?;
+    send_saved(&app, ask).await;
     fresh(&app, answer).await
 }
 
@@ -238,6 +238,6 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     )
     .await?;
     tx.commit().await?;
-    send(&app, ask).await?;
+    send_saved(&app, ask).await;
     Ok(Json(payments::one(&mut *app.pool.acquire().await?, id).await?))
 }
