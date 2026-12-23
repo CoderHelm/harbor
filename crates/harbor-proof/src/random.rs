@@ -558,7 +558,7 @@ mod tests {
     #[test]
     fn every_kind_of_step_happens() {
         let kinds: HashSet<String> = (0..300).flat_map(steps).map(|s| format!("{s:?}").chars().take_while(|c| c.is_alphabetic()).collect()).collect();
-        assert_eq!(kinds.len(), 31, "{kinds:?}");
+        assert_eq!(kinds.len(), 32, "{kinds:?}");
     }
 
     #[test]

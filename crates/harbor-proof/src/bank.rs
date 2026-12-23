@@ -1179,7 +1179,7 @@ mod tests {
             if !b.is_asked_by(who) {
                 return 401;
             }
-            let mut request = ask("T1", "p1");
+            let mut request = ask("CARD", "p1");
             request["merchantAccount"] = merchant.into();
             b.pay(who, merchant, &request, now).unwrap().0
         };
