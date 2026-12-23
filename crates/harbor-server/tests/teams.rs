@@ -994,7 +994,7 @@ async fn a_lost_import_is_taken_up_in_its_own_team(pool: PgPool) {
         async |app: &App| sqlx::query_as::<_, (Uuid, String, i16)>("SELECT id, state, taken_up FROM platform.import_batch").fetch_one(&app.pool).await.unwrap();
     let left = async |app: &App| {
         let told: i32 = sqlx::query_scalar("SELECT cardinality(brought) FROM platform.connection").fetch_one(&app.pool).await.unwrap();
-        (told, app.files.list("incoming/").await.unwrap().len())
+        (told, app.files.list("incoming/old").await.unwrap().len())
     };
     // Nobody does the jobs that are started here, so both checks are lost.
     s.teams.tidy_all().await.unwrap();

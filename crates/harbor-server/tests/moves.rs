@@ -3848,17 +3848,7 @@ async fn waits_for(pool: PgPool, name: &str, of_a_company: bool, by_agreement: b
     let company = if of_a_company { Some(company(&pool, name).await) } else { None };
     if by_agreement {
         let half = half_for_fay(&pool, company.unwrap()).await;
-        // Said before either of them moved, so nobody was asked who charges the company.
-        let what = json!({ "what": "start_share", "agreement_id": half, "company_id": company, "company": name, "basis_points": 5_000, "until": null });
-        sqlx::query(
-            "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by) VALUES (gen_random_uuid(), $1, 1, 'start_share', $2, $3, 'Works there', 'done', '{}')",
-        )
-        .bind(m4)
-        .bind(month(0))
-        .bind(what)
-        .execute(&pool)
-        .await
-        .unwrap();
+        // It came with the files, so nobody was asked who charges the company.
         sqlx::query(
             "INSERT INTO memberships.membership_share (membership_id, agreement_id, company_id, basis_points, starts_on) VALUES ($1, $2, $3, 5000, $4)",
         )
