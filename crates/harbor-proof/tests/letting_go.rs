@@ -1,6 +1,8 @@
 //! Somebody says that the provider knows nothing of a payment, and Harbor stops waiting for it. They
 //! can be wrong, and the provider's word can still come. A provider can also say yes twice.
 
+use std::time::Duration;
+
 use anyhow::{Context, Result, ensure};
 use chrono::Days;
 use harbor_proof::bank::{Event, Next, State};
@@ -199,6 +201,44 @@ async fn letting_go_of_what_the_reader_took_finds_it_paid() -> Result<()> {
     ensure!(now["state"] == "paid", "the reader says that it was paid, and somebody could let go of it: {now}");
     w.nights_without_word(9).await?;
     the_word_comes(w, &paid).await
+}
+
+/// Harbor was down for so long that the reader has forgotten the payment. The member left without paying,
+/// and nobody can know that but a person. Until they say so the member is listed, and neither a run nor
+/// a step charges anything. Then all that is owed is charged once.
+/// Red until other programs are told of a payment the reader has forgotten, as of any other that hangs.
+#[tokio::test]
+async fn what_a_reader_forgot_while_harbor_was_down_waits_for_a_person() -> Result<()> {
+    let mut w = World::open(vec![Member::card()]).await?;
+    w.days(27).await?;
+    let reader = owes(&mut w).await?;
+    w.at_reader(DESK, vec![AtReader::Waits]).await?;
+    let asked = id(&w.pay_at_reader(&reader, 0, PRICE).await?.done()?);
+    w.minutes(2)?;
+    w.bank(Event::NobodyAtReader { device: DESK.into() }).await?;
+    w.is_down_for(3).await?;
+    w.days(1).await?;
+    let look = payment(&w, &asked).await?["look"].as_str().unwrap_or_default().to_string();
+    ensure!(look.contains("let go of it"), "nobody is told what to do about it: {look:?}");
+    let run = w.preview().await?;
+    w.act(&run, json!({ "action": "start" })).await?;
+    w.until_quiet(Duration::from_secs(5)).await?;
+    w.days(8).await?;
+    assert_eq!(taken(&w).await?, 0, "something was charged while nobody knew what became of the payment at the reader");
+    ensure!(!w.lists_with(0).await?.is_empty(), "this member is on no list");
+    let who = w.sign_in().await?;
+    w.press(&who, &let_go(&asked)).await?.done()?;
+    w.nights_without_word(2).await?;
+    assert_eq!(taken(&w).await?, 0, "somebody let go of it, and nobody had allowed a charge yet");
+    let who = w.sign_in().await?;
+    let allow = Press::new(format!("/v1/billing/failures/{asked}"), json!({ "action": "allow", "reason": "They left without paying" }));
+    w.press(&who, &allow).await?.done()?;
+    w.days(ALL_STEPS).await?;
+    w.rest().await?;
+    assert_eq!(taken(&w).await?, 2 * PRICE, "both months are owed, each once");
+    w.holds().await?;
+    assert_eq!(w.told_others("payment.pending_long", &asked).await?, 1, "other programs are told once that it hangs");
+    w.proven().await
 }
 
 fn let_go_without_an_answer(payment: &str) -> Press {

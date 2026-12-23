@@ -101,10 +101,10 @@ async fn a_debt_of_a_company_is_tried_again_after_it_left_the_reader() -> Result
     at_the_reader_when_a_step_is_due(true, false).await
 }
 
-/// The member leaves on the same day and nobody at the desk asks what became of it. The nightly work
-/// asks while the reader still knows, and then tries the card.
+/// The member leaves on the same day and nobody at the desk asks what became of it. Harbor asks by
+/// itself while the reader still knows, and then tries the card.
 #[tokio::test]
-async fn the_night_alone_charges_whoever_left_the_reader() -> Result<()> {
+async fn harbor_alone_charges_whoever_left_the_reader() -> Result<()> {
     for company in [false, true] {
         let (mut w, n) = payer(company).await?;
         let reader = w.add_reader(DESK).await?;
@@ -115,9 +115,11 @@ async fn the_night_alone_charges_whoever_left_the_reader() -> Result<()> {
         w.pay_at_reader(&reader, n, PRICE).await?.done()?;
         w.minutes(6)?;
         w.bank(Event::NobodyAtReader { device: DESK.into() }).await?;
+        w.days(2).await?;
+        assert_eq!(taken(&w, n).await?, PRICE, "nobody pressed anything, and after two days the month was not taken once");
         w.days(ALL_STEPS).await?;
         w.rest().await?;
-        assert_eq!(taken(&w, n).await?, PRICE, "nobody pressed anything, and the month was not taken once");
+        assert_eq!(taken(&w, n).await?, PRICE, "the month was taken again later");
         w.proven().await?;
     }
     Ok(())

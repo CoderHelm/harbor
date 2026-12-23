@@ -513,6 +513,23 @@ impl World {
         Ok(())
     }
 
+    /// Nothing of Harbor runs for some days, and then it is started again.
+    pub async fn is_down_for(&mut self, days: i64) -> Result<()> {
+        self.power_cut().await?;
+        self.clock.set(self.clock.shift()? + days * 86_400)?;
+        self.start().await
+    }
+
+    /// How often Harbor told other programs this about a payment.
+    pub async fn told_others(&self, kind: &str, payment: &str) -> Result<i64> {
+        let (times,): (i64,) = sqlx::query_as("SELECT count(*) FROM platform.outbox_event WHERE type = $1 AND subject_id = $2::uuid")
+            .bind(kind)
+            .bind(payment)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(times)
+    }
+
     /// Bills this month while the power goes at one of the statements, starts Harbor again and
     /// lets it go on. Gives false when the work was done before it came to that statement.
     pub async fn bill_through_a_power_cut(&mut self, cut: Cut) -> Result<bool> {
