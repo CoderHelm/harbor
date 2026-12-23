@@ -122,7 +122,7 @@ fn a_change_reads_in_plain_words() {
     let before =
         values(json!({ "name": "All Clubs", "notice_days": 30, "price": { "amount_minor": 18900, "currency": "USD" }, "change": "percent", "percent": 5 }));
     let after = values(
-        json!({ "name": "All Clubs", "notice_days": 1, "price": { "amount_minor": 19900, "currency": "USD" }, "change": "set", "percent": 5, "clubs": [club] }),
+        json!({ "name": "All Clubs", "notice_days": 1, "price": { "amount_minor": 19900, "currency": "USD" }, "change": "set", "percent": 5, "clubs": [club], "path": "all-clubs" }),
     );
     let said: Vec<_> =
         changes(&kind(), Some(&before), &after, &names).into_iter().map(|c| (c.label, c.before.unwrap_or_default(), c.after.unwrap_or_default())).collect();
@@ -136,6 +136,7 @@ fn a_change_reads_in_plain_words() {
             // Hidden now, so it no longer counts.
             row("Percentage", "5%", ""),
             row("Clubs", "Every club", "Tidewater Harbour"),
+            row("Address", "", "/all-clubs"),
         ]
     );
 }
