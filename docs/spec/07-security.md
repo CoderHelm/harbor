@@ -102,7 +102,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 ## Personal data
 
 - **Access.** Everything Harbor holds about one person can be written out as one zip, with their signed papers and files. The tables come from the database itself, so a new one is never forgotten. It needs the right to read about health.
-- **Erasure.** Papers and files can be deleted, as said above. Planned: replace a person's names, contacts and notes with blanks while keeping ledger lines, which hold no personal detail.
+- **Erasure.** Papers and files can be deleted, as said above.
 - **Children.** A child's record is visible to staff and to people with an explicit right over them.
 - **No reports home.** Harbor sends nothing to this project or anyone else.
 

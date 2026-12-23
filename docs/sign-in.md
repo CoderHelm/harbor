@@ -1,8 +1,12 @@
+---
+also: login password sso microsoft entra okta google directory saml oidc passkey authenticator mfa two step lost phone
+---
+
 # Signing in
 
 Staff sign in with your company's own directory, with a password and a second step, or both. This page sets each one up, and says what Harbor checks.
 
-> **What has been tried.** The whole flow is tested against a provider made for the tests. It has not been run in a real AWS account, or against a real Microsoft, Okta or Google directory. The steps below follow the providers' own documentation as it was in December 2026. Tell us where they differ from what you see.
+To give one colleague access, you only need [Invite a colleague](staff/invite.md).
 
 ## The first administrator
 
@@ -60,7 +64,7 @@ Google hands out the pass that Harbor needs for its hourly check only the first 
 
 ### Any other OpenID Connect provider
 
-SAML is not built. Microsoft, Okta and Google all speak OpenID Connect, which is what Harbor uses.
+Harbor uses OpenID Connect, which Microsoft, Okta and Google all speak. It does not use SAML.
 
 Any other provider has to publish `/.well-known/openid-configuration` under its issuer, take the authorization code flow with a client secret, sign with RS, PS or ES keys, and send `email` with `email_verified` as true. If it offers `offline_access`, Harbor uses it for the hourly check.
 
@@ -92,7 +96,7 @@ A role is a list of things someone can do. It is given for every club or for the
 - There is always at least one administrator who was made one by name. A group does not count, because someone outside Harbor decides who is in it.
 - **Check a person** under Roles shows what someone can do at a club, and which role lets them.
 - A change to a role, a group or a person works from their next click.
-- Staff at some clubs see the people who belong to them: by home club, by where they pay, or by a membership there. They can book and sell to those people and no others. Someone with a membership at two clubs is seen at both. A plan does not say yet at which clubs it is good, so that does not count.
+- Staff at some clubs see the people who belong to them: by home club, by where they pay, or by a membership there. They can book and sell to those people and no others. Someone with a membership at two clubs is seen at both.
 - Making two records one, and changing a company or what it agreed to pay, take a role for every club, because they reach every club.
 
 ## Staying signed in
@@ -119,9 +123,9 @@ Taking payments and giving money back are two choices, off by default and marked
 
 | What you see | What to do |
 | --- | --- |
-| The provider does not accept Harbor's client ID and secret | The secret ran out or was pasted wrong. Make a new one and paste it. The provider stays on |
-| The provider does not say that an address is verified | Microsoft: add `xms_edov`. Others: verify the address with the provider |
-| Someone with this email already signs in another way | They sign in that way, and add this one under their own name |
-| After a restore from a snapshot, nobody can use the directory | Secrets are not in the snapshot. Sign in with a password and paste the client secret again |
+| The provider does not accept Harbor's client ID and secret | The secret ran out or was pasted wrong. Make a new one and paste it. The provider stays on. |
+| The provider does not say that an address is verified | Microsoft: add `xms_edov`. Others: verify the address with the provider. |
+| Someone with this email already signs in another way | They sign in that way, and add this one under their own name. |
+| After a restore from a snapshot, nobody can use the directory | Secrets are not in the snapshot. Sign in with a password and paste the client secret again. |
 
 Every sign in, every refusal with its reason, and every change to staff, roles, providers and keys is under **Activity**.

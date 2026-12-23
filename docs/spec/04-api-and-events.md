@@ -14,7 +14,7 @@
 | Limits | Routes for other sites count requests and answer with `RateLimit` and `RateLimit-Policy`, and `429` with `Retry-After` over the limit |
 | Compatibility | Within `/v1` fields are only added. Removing or changing one needs `/v2`, with the old version kept for at least twelve months |
 
-A read only GraphQL endpoint for screens that need many related records is planned. Changes will always go through the routes above, so there is one path to audit.
+Every change goes through these routes, so there is one path to audit.
 
 ## Permissions
 

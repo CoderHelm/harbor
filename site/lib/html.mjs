@@ -10,7 +10,7 @@ export function noComments(text) {
   } while (text !== before);
   return text;
 }
-function noTags(html, instead) {
+export function noTags(html, instead) {
   let before;
   do {
     before = html;
