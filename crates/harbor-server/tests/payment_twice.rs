@@ -563,6 +563,72 @@ async fn two_sales_of_one_price_with_a_bill_each_are_not_asked_about(pool: PgPoo
     w.sound().await;
 }
 
+/// A part of a bill fits it twice, so the amount alone does not stop the second one.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_part_of_a_bill_pressed_twice_is_asked_about(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let mut owed = 0;
+    for how in ["stored", "cash", "check", "wire"] {
+        let (bill, amount) = (invoice(&w, 20_000).await, 5_000);
+        owed += 20_000;
+        let pay = |more: Value| {
+            let mut body = json!({ "account_id": w.accounts[0], "amount_minor": amount, "how": how, "invoice_id": bill });
+            body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            body
+        };
+        w.done("POST", "/v1/payments", pay(json!({}))).await;
+        owed -= amount;
+        let told = w.ask("POST", "/v1/payments", pay(json!({}))).await;
+        assert_eq!((told.status, told.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("again")), "{how}: {}", told.body);
+        assert!(told.body["detail"].as_str().unwrap().ends_with("Nothing was taken now."), "{}", told.body);
+        // What they saw is compared when it is sent, also by whoever means it once more.
+        let late = w.ask("POST", "/v1/payments", pay(json!({ "owed_minor": owed + amount, "again": true }))).await;
+        assert_eq!(late.status, StatusCode::CONFLICT, "{how}: {}", late.body);
+        assert_eq!(w.owes(0).await, owed, "{how}");
+        w.done("POST", "/v1/payments", pay(json!({ "owed_minor": owed, "again": true }))).await;
+        owed -= amount;
+        assert_eq!(w.owes(0).await, owed, "{how}");
+    }
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payment_without_a_bill_counts_and_one_for_another_bill_does_not(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let (one, other) = (invoice(&w, 20_000).await, invoice(&w, 20_000).await);
+    let pay = |bill: Option<Uuid>, amount: i64| json!({ "account_id": w.accounts[0], "amount_minor": amount, "how": "cash", "invoice_id": bill });
+    w.done("POST", "/v1/payments", pay(Some(one), 3_000)).await;
+    w.done("POST", "/v1/payments", pay(Some(other), 3_000)).await;
+    w.done("POST", "/v1/payments", pay(None, 4_000)).await;
+    let told = w.ask("POST", "/v1/payments", pay(Some(other), 4_000)).await;
+    assert_eq!((told.status, told.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("again")), "{}", told.body);
+    assert_eq!(w.owes(0).await, 30_000);
+    // Later it is a payment like any other.
+    sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '11 minutes', settled_at = settled_at - interval '11 minutes'")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    w.done("POST", "/v1/payments", pay(Some(other), 4_000)).await;
+    assert_eq!(w.owes(0).await, 26_000);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_who_take_a_part_of_one_bill_at_the_same_moment_take_it_once(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    for (how, left) in [("cash", 15_000), ("stored", 30_000)] {
+        let bill = invoice(&w, 20_000).await;
+        let pay = || json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": how, "invoice_id": bill });
+        let (one, other) = tokio::join!(w.ask("POST", "/v1/payments", pay()), w.ask("POST", "/v1/payments", pay()));
+        let (took, told) = if one.status == StatusCode::CREATED { (one, other) } else { (other, one) };
+        assert_eq!(took.status, StatusCode::CREATED, "{how}: {}", took.body);
+        // A card that has no answer yet is the other reason.
+        assert!(told.body["field"] == "again" || (how == "stored" && told.status == StatusCode::CONFLICT), "{how}: {} {}", told.status, told.body);
+        assert_eq!(w.owes(0).await, left, "{how}");
+    }
+    w.sound().await;
+}
+
 /// Two screens show the same, and both people say that they mean it once more.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn two_screens_that_both_mean_it_take_it_once(pool: PgPool) {

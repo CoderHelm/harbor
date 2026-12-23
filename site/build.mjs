@@ -60,12 +60,13 @@ export function build(dist = join(HERE, "dist")) {
     });
   }
   const privacy = render(read("pages/privacy.md"), "site/pages/privacy.md", { picture });
-  add("/privacy/", { title: "Privacy", about: "This site has no tracking, no cookies and nothing from any other site.", kind: "plain-page", body: `<div class="wrap"><article class="prose">${privacy.html}</article></div>` });
+  add("/privacy/", { title: "Privacy", about: "What this site counts, and how to turn it off.", kind: "plain-page", body: `<div class="wrap"><article class="prose">${privacy.html}</article></div>` });
   add("/404.html", { title: "Page not found", about: "There is no page at this address.", kind: "plain-page lost", robots: "noindex", body: `<div class="wrap"><article class="prose"><h1>Page not found</h1><p>There is no page at this address. It may have moved.</p><p class="go"><a class="button main" href="/docs/">Go to the docs</a><a class="button" href="/">Go to the front page</a></p></article></div>` });
 
   names["moved.json"] = files.keep("moved.json", JSON.stringify(moved()));
   names["search.json"] = files.keep("search.json", JSON.stringify({ same: SAME, pages: index }));
   names["site.js"] = files.keep("site.js", read("client/site.js").replace("__SEARCH__", names["search.json"]).replace("__MOVED__", names["moved.json"]));
+  names["analytics.js"] = files.keep("analytics.js", read("client/analytics.js"));
   for (const { path, ...options } of pages) write(path.endsWith("/") ? `${path}index.html` : path, shell({ path, asset, ...options }));
 
   // An address that is gone sends people on. A page and not a rule of the front door, so that it works on any host.

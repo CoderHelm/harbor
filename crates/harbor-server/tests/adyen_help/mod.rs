@@ -30,7 +30,7 @@ pub const ACCOUNT: &str = "TidewaterCards";
 /// A merchant account of another company, which knows nothing of the keys of requests at the first.
 pub const OTHER_ACCOUNT: &str = "TidewaterNew";
 pub const OTHER_KEY: &str = "other-company";
-const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
+pub const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
 
 /// One charge the bank really made.
 #[derive(Clone, Debug, PartialEq)]
