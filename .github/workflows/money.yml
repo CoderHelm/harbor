@@ -51,7 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         path: [server, aws]
-        name: [payments, waiting, beside, links]
+        name: [payments, waiting, beside, links, letting_go]
         include:
           - name: payments
             parts: functions stories
@@ -61,6 +61,8 @@ jobs:
             parts: beside companies_beside
           - name: links
             parts: links
+          - name: letting_go
+            parts: letting_go
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

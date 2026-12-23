@@ -29,6 +29,8 @@ pub enum AtReader {
     PaysUnheard { shopper: String },
     /// The request never reaches the reader.
     Unreached,
+    /// The request is under way for so long that the connection gives up before it arrives.
+    Slow,
 }
 
 struct Asked {
@@ -47,6 +49,7 @@ pub struct Readers {
     next: HashMap<String, VecDeque<AtReader>>,
     /// By the reader, and by the number and sender of the request.
     asked: HashMap<(String, String), Asked>,
+    under_way: Vec<((String, String), Asked)>,
 }
 
 fn minor(v: Option<&Value>) -> Option<i64> {
@@ -98,6 +101,17 @@ impl Bank {
 
     pub(crate) fn reader_forgets(&mut self, device: &str) {
         self.readers.asked.retain(|(d, _), _| d != device);
+    }
+
+    /// The requests that were slow are at the reader now, which waits for a card.
+    pub(crate) fn arrives_at_reader(&mut self, device: &str) -> Result<(), String> {
+        let (here, elsewhere): (Vec<_>, Vec<_>) = std::mem::take(&mut self.readers.under_way).into_iter().partition(|((d, _), _)| d == device);
+        self.readers.under_way = elsewhere;
+        if here.is_empty() {
+            return Err(format!("nothing is under way to {device}"));
+        }
+        self.readers.asked.extend(here);
+        Ok(())
     }
 
     /// The member who took so long holds the card to the reader at last.
@@ -171,6 +185,10 @@ impl Bank {
                     currency: text(body, "/PaymentTransaction/AmountsReq/Currency"),
                     said: None,
                 };
+                if next == AtReader::Slow {
+                    self.readers.under_way.push((key, asked));
+                    return None;
+                }
                 let said = match &next {
                     AtReader::Pays { shopper } | AtReader::PaysUnheard { shopper } => {
                         let psp = self.taken_at_reader(&asked, shopper, now);
@@ -178,7 +196,7 @@ impl Bank {
                     }
                     AtReader::Refused => Some(ended(&asked, now, Err(("Refusal", "Refused")))),
                     AtReader::Stops => Some(ended(&asked, now, Err(("Cancel", "108 Shopper cancelled tx")))),
-                    AtReader::Waits | AtReader::Unreached => None,
+                    AtReader::Waits | AtReader::Unreached | AtReader::Slow => None,
                 };
                 asked.said.clone_from(&said);
                 self.readers.asked.insert(key, asked);
@@ -216,6 +234,7 @@ impl Bank {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bank::Event;
 
     fn message(category: &str, service: &str, name: &str, body: Value) -> Value {
         json!({ "SaleToPOIRequest": {
@@ -273,6 +292,33 @@ mod tests {
         assert!(b.book.charges.is_empty());
         b.reader_forgets("R1");
         assert_eq!(status(&mut b, "P1")["Response"]["ErrorCondition"], "NotFound");
+    }
+
+    #[test]
+    fn a_slow_request_is_not_known_before_it_arrives() {
+        let mut b = Bank::default();
+        b.at_reader("R1".into(), vec![AtReader::Slow]);
+        assert!(b.arrives_at_reader("R1").is_err(), "nothing was sent yet");
+        assert_eq!(pay(&mut b, "P1", json!(12)), None);
+        assert_eq!(status(&mut b, "P1")["Response"]["ErrorCondition"], "NotFound");
+        assert!(b.finish_at_reader("R1", "S1", Utc::now()).is_err(), "the reader does not wait for a card yet");
+        b.arrives_at_reader("R1").unwrap();
+        assert_eq!(status(&mut b, "P1")["Response"]["ErrorCondition"], "InProgress");
+        b.finish_at_reader("R1", "S1", Utc::now()).unwrap();
+        assert_eq!(b.book.charges.len(), 1);
+    }
+
+    #[test]
+    fn a_payment_taken_again_has_another_number() {
+        let mut b = Bank::default();
+        b.at_reader("R1".into(), vec![AtReader::Pays { shopper: "S1".into() }]);
+        pay(&mut b, "P1", json!(12)).unwrap();
+        let first = b.book.charges[0].clone();
+        b.happen(Event::TakenAgain { payment: first.psp.clone() }, Utc::now()).unwrap();
+        let second = &b.book.charges[1];
+        assert_eq!((&second.reference, second.amount, second.state), (&first.reference, first.amount, State::Taken));
+        assert_ne!(second.psp, first.psp);
+        assert_eq!(b.outbox.iter().filter(|n| n.reference == "ref" && n.success).count(), 2);
     }
 
     #[test]

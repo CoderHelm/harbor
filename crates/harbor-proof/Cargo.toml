@@ -63,6 +63,10 @@ name = "waiting"
 required-features = ["stories"]
 
 [[test]]
+name = "letting_go"
+required-features = ["stories"]
+
+[[test]]
 name = "worlds"
 required-features = ["stories"]
 

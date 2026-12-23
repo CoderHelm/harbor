@@ -161,6 +161,10 @@ pub enum Event {
     CaptureFailed {
         payment: String,
     },
+    /// The provider takes the same payment once more, under another number.
+    TakenAgain {
+        payment: String,
+    },
     /// The provider tried again by itself, and this time it got the money.
     CapturedAfterAll {
         payment: String,
@@ -190,6 +194,10 @@ pub enum Event {
     },
     /// A reader was reset, and knows no payment from before.
     ReaderForgets {
+        device: String,
+    },
+    /// A request that was slow reaches the reader.
+    ArrivesAtReader {
         device: String,
     },
     /// The member a reader waits for holds the card to it.
@@ -645,6 +653,7 @@ impl Bank {
             Event::AtReader { device, what } => self.at_reader(device, what),
             Event::NobodyAtReader { device } => self.nobody_at_reader(&device, now),
             Event::ReaderForgets { device } => self.reader_forgets(&device),
+            Event::ArrivesAtReader { device } => self.arrives_at_reader(&device)?,
             Event::FinishAtReader { device, shopper } => self.finish_at_reader(&device, &shopper, now)?,
             Event::Settle { payment } => {
                 let n = self.charge_at(&payment)?;
@@ -664,6 +673,16 @@ impl Bank {
                 let (psp, amount) = (self.number(), self.book.charges[n].amount);
                 self.book.disputes.push(Dispute { psp, payment: payment.clone(), amount, withdrawn: true, at: now });
                 self.dispute(&payment, "CHARGEBACK", true, &reason, now)?;
+            }
+            Event::TakenAgain { payment } => {
+                let mut c = self.book.charges[self.charge_at(&payment)?].clone();
+                if c.state != State::Taken {
+                    return Err(format!("{payment} was not taken"));
+                }
+                (c.psp, c.at) = (self.number(), now);
+                self.book.charges.push(c.clone());
+                self.moved(&c, "", "Settled", c.amount, now);
+                self.tell(&c, "AUTHORISATION", &c.psp, About { original: "", reference: &c.reference, amount: c.amount, success: true, reason: "" }, now);
             }
             Event::DisputeLost { payment } => self.dispute(&payment, "DISPUTE_DEFENSE_PERIOD_ENDED", true, "", now)?,
             Event::DisputeWon { payment } => self.dispute(&payment, "CHARGEBACK_REVERSED", false, "", now)?,

@@ -144,7 +144,7 @@ impl World {
         Ok(())
     }
 
-    /// The payer paid at a moment when Harbor could no longer prevent it. It has to be shown.
+    /// The payer paid, or was charged, at a moment when Harbor could no longer prevent it. It has to be shown.
     pub fn paid_late(&mut self, n: usize, amount: i64) {
         self.told[n].paid_late += amount;
     }
