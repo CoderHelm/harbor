@@ -11,5 +11,5 @@ summary { width: fit-content; padding: 12px 0; color: var(--blue); font-weight: 
 .dates { max-width: 340px; margin-top: 20px; } .asked { display: grid; gap: 20px; }
 .example { margin: 8px 0 12px; } .example > div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line); } .example dt { color: var(--mute); } .example dd { text-align: right; overflow-wrap: anywhere; min-width: 0; }
 @media (max-width: 1100px) { .match { grid-template-columns: minmax(0, 1fr); gap: 0; } .match > aside { position: static; max-height: none; } .both { gap: 0 40px; } }
-@media (max-width: 820px) { .both { grid-template-columns: minmax(0, 1fr); } .steps { gap: 8px 20px; } }
+@media (max-width: 820px) { .both { grid-template-columns: minmax(0, 1fr); } .steps { gap: 8px 20px; } .agree :is(td, thead th):last-child { display: none; } .agree :is(td, thead th):nth-last-child(2) { padding-right: 0; } }
 @media (max-width: 560px) { .steps { gap: 8px 12px; } .holds, .columns-of li { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
