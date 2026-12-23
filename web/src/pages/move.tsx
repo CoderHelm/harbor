@@ -6,6 +6,7 @@ import { ago, count, local, many, money, size } from "../format";
 import { DEMO, InventedFiles, NoRealPeople } from "./demo";
 import { may, useSession } from "../session";
 import { useNewMemberPrices } from "./content/new-members";
+import { Outcome } from "./left-out";
 import { Match } from "./match";
 import { Moves } from "./moving/list";
 import { NeverBilled } from "./never-billed";
@@ -161,7 +162,7 @@ export function Import() {
         </Section>
       )}
       {counts.length > 0 && !matching && <Section title={i.state === "done" ? "What was done" : "File by file"}><Files counts={counts} /></Section>}
-      {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <Problems import={i} />}
+      {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <div id="rows"><Problems import={i} /></div>}
     </Page>
   );
 }
@@ -173,16 +174,9 @@ function Working({ text, value, max }: { text: string; value?: number; max?: num
 function Proof({ import: i, refused }: { import: Import; refused: number }) {
   const r = i.reconcile!;
   const off = r.files.filter((f) => f.unaccounted > 0);
-  const unbilled = sum(i.counts.filter((c) => c.file === "memberships"), "refused");
   return (
     <>
-      <div role="status">
-        {unbilled > 0
-          ? <Now problem title={`${many(unbilled, "membership")} did not come in`}><p>Harbor would not bill {unbilled === 1 ? "it" : "them"}. The reasons are listed below. Fix {unbilled === 1 ? "it" : "them"} in your old system's export and send the files again.</p></Now>
-          : r.agrees
-          ? <Now title={`Every row is accounted for${r.money.length > 0 ? " and all money agrees" : ""}`} action={<LinkButton to="/members">See your members</LinkButton>}><p>{refused ? `${many(refused, "row was", "rows were")} refused. They are listed below.` : "Nothing was refused."}</p></Now>
-          : <Now problem title="Harbor does not agree with your files"><p>{off.map((f) => `${title(f.file)}: ${many(f.unaccounted, "row")} missing. `)}Load again, and ask for help if it stays.</p></Now>}
-      </div>
+      <div role="status"><Outcome import={i} refused={refused} missing={off.map((f) => `${title(f.file)}: ${many(f.unaccounted, "row")} missing. `).join("")} /></div>
       {r.money.length > 0 && (
         <Section title="Money, in your files and in Harbor">
           <div className="scroll"><table className="headed">

@@ -2195,6 +2195,92 @@ async fn every_paid_membership_that_was_refused_holds_the_switch_until_each_is_d
     assert_eq!(turn(&app, &boss, &north, json!({ "what": "club" })).await["state"], "switched");
 }
 
+/// What did not come in, as the page of an import has it.
+async fn out_of(boss: &Client, load: &Import) -> Value {
+    boss.get(&format!("/v1/imports/{}", load.id)).await.body["reconcile"]["out"].clone()
+}
+
+/// The switch is refused and not offered as long as one of these memberships has no decision, and goes on after the last.
+async fn switches_once_decided(app: &App, boss: &Client, north: &str, memberships: usize) {
+    let open = who_pays(boss, north).await;
+    assert_eq!(open.len(), memberships, "{open:?}");
+    for a in &open {
+        let no = boss.send("POST", &format!("/v1/moves/{north}/turns"), Some(json!({ "what": "club" }))).await;
+        assert_eq!(no.status, 409, "{}", no.body);
+        let way = step(boss, north, "switch").await["in_the_way"].clone();
+        assert!(way.as_array().unwrap().iter().any(|w| w["step"] == "who_pays"), "{way}");
+        harbor_is_right(boss, north, a).await;
+    }
+    assert_eq!(turn(app, boss, north, json!({ "what": "club" })).await["state"], "switched");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_price_of_what_did_not_come_in_is_named_and_waits_for_a_decision(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    let rows = [row_of("a1", "zed"), row_of("a2", "zed"), row_of("a3", "cy").replace(",solo,", ",gold,"), row_of("a4", "zed").replace(",active,", ",ended,")];
+    let load = load(&app, &with_rows(&rows)).await;
+    pass(&boss, &north).await;
+
+    let out = out_of(&boss, &load).await;
+    assert_eq!((&out["memberships"], &out["price_unknown"], &out["as_before"]), (&json!(3), &json!(0), &json!(0)), "{out}");
+    let prices = json!([
+        { "cadence": null, "currency": "USD", "amount_minor": 8_000, "memberships": 1 },
+        { "cadence": "monthly", "currency": "USD", "amount_minor": 16_000, "memberships": 2 },
+    ]);
+    assert_eq!(out["prices"], prices);
+    assert_eq!((&out["owed"], &out["owed_unknown"]), (&json!([]), &json!(0)));
+    assert_eq!((&out["club_ids"], &out["club_unknown"]), (&json!([id(&pool, "clubs", "N").await]), &json!(false)));
+    // What is out is in neither sum, so the rest can agree.
+    let proof = boss.get(&format!("/v1/imports/{}", load.id)).await.body["reconcile"].clone();
+    assert_eq!(proof["agrees"], true, "{proof}");
+    let trial = step(&boss, &north, "trial").await;
+    assert_eq!(trial["evidence"], "Every row that came in is accounted for, and its money is the same on both sides.");
+    switches_once_decided(&app, &boss, &north, 3).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_is_owed_for_a_membership_that_did_not_come_in_is_named_once(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    let gold = |id: &str, payer: &str| row_of(id, payer).replace(",solo,", ",gold,");
+    // Ada owes 20.00 and pays for two of them. Di has credit, at the other club.
+    let mut files = with_rows(&[gold("a1", "ada"), gold("a2", "ada"), gold("a3", "di").replace(",N,", ",S,")]);
+    files.get_mut("balances.csv").unwrap().extend(b"b8,zed,N,31.00,USD,2030-01-31\nb9,yan,N,0.00,USD,2030-01-31\n");
+    let load = load(&app, &files).await;
+    pass(&boss, &north).await;
+
+    let out = out_of(&boss, &load).await;
+    assert_eq!(out["owed"], json!([{ "currency": "USD", "owed_minor": 2_000, "credit_minor": 500 }]), "{out}");
+    // A balance that did not come in is out as well, and one of nothing is not worth a word.
+    assert_eq!((&out["balances"], &out["balances_unknown"]), (&json!(1), &json!(0)));
+    assert_eq!(out["balances_sum"], json!([{ "currency": "USD", "owed_minor": 3_100, "credit_minor": 0 }]));
+    switches_once_decided(&app, &boss, &north, 2).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn money_that_cannot_be_read_is_said_and_never_counted_as_nothing(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    let mut files = with_rows(&[row_of("a1", "fay").replace(",80.00,", ",eighty,"), row_of("a2", "fay").replace(",USD", ","), "a3,solo\n".into()]);
+    files.get_mut("balances.csv").unwrap().extend(b"b8,cy,N,some,USD,2030-01-31\n");
+    let load = load(&app, &files).await;
+    pass(&boss, &north).await;
+
+    let out = out_of(&boss, &load).await;
+    assert_eq!((&out["memberships"], &out["prices"], &out["price_unknown"]), (&json!(3), &json!([]), &json!(3)), "{out}");
+    // The last one names nobody who pays, and no club.
+    assert_eq!((&out["owed"], &out["owed_unknown"], &out["club_unknown"]), (&json!([]), &json!(1), &json!(true)));
+    assert_eq!((&out["balances"], &out["balances_sum"], &out["balances_unknown"]), (&json!(1), &json!([]), &json!(1)));
+    let check = step(&boss, &north, "check").await;
+    assert_eq!(check["evidence"], "3 memberships would be billed by nobody.");
+    assert!(check["in_the_way"].as_array().unwrap().iter().any(|w| w["message"].as_str().unwrap().starts_with("balances: amount")), "{check}");
+    switches_once_decided(&app, &boss, &north, 3).await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn two_prices_are_one_question_and_a_club_switches_from_a_complete_import(pool: PgPool) {
     let app = app(pool.clone());

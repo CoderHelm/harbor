@@ -15,14 +15,16 @@ At the end a copy of your club is in Harbor and agrees with your files. Your sta
 4. Compare the same sums with a report of your current system that you did **not** send. This finds what the files themselves left out.
 5. Open five people you know.
 
-![After a load: every row accounted for, and the money of each club on both sides](../images/move-trial-light.webp)
+![After a load: two memberships did not come in, every other row is accounted for, and its money agrees](../images/move-trial-light.webp)
 
-The step is done when all rows are accounted for and the money of this club is the same on both sides. Another club's trouble does not hold this one up.
+The step is done when every row that came in is accounted for and its money is the same on both sides for this club. What was refused is a matter of the step before. Another club's trouble does not hold this one up.
 
 ## What can go wrong
 
 | What happens | What to do |
 | --- | --- |
+| It says that memberships **did not come in**. | Harbor bills nobody for them. Their price, and what is owed by whoever pays, stand beside it, and they are in no sum on the page. Put the rows right in your current system's export and send the files again, or press **Decide** and say why nobody pays. The club cannot switch before each has an answer. |
+| It says that a **balance did not come in**. | Harbor asks nobody for that money. Put the row right and send the files again. |
 | The money is off by a round factor. | A price a year was read as a price a month. Look at how often it is billed under [Match](02-match.md). |
 | The balances have the wrong sign. | Owed and in credit were swapped. Change the answer under Match, and load again. |
 | Memberships are refused because of the last billed day. | Harbor bills nobody whose last billed day it does not know. Ask for [that column](matching.md#the-last-day-already-billed), and send the files again. |

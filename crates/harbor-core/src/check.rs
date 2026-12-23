@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::format::{self, Column, FILES, File, Kind};
 use crate::money;
 use crate::shares::billed::{NEVER, Never};
-use crate::shares::{self, Again, Listed, Seen, Time, Told, Unbilled, Unsettled};
+use crate::shares::{self, Again, Listed, Owing, Seen, Time, Told, Unbilled, Unsettled};
 
 /// The files of a folder or a zip, by file name.
 pub type Folder = BTreeMap<String, Vec<u8>>;
@@ -82,6 +82,8 @@ pub struct Checked {
     pub never_billed: Vec<Never>,
     /// Memberships somebody pays for that were refused, those above among them.
     pub unbilled: Vec<Unbilled>,
+    /// Refused rows of balances.csv, unless they say that nothing is owed.
+    pub owing: Vec<Owing>,
     /// Memberships that others pay a part of, about which the files say nothing this time. Their parts stay.
     pub as_is: HashSet<String>,
     /// What the files say about shared bills.
@@ -188,7 +190,7 @@ pub fn check(folder: &Folder, known: &Known) -> Result<Checked, Unreadable> {
     unsettled.extend(unclear);
     shares::hints(&files, &seen, known, own, &mut problems);
     let shares = shares::told(&files, known, own, &mut problems);
-    Ok(Checked { source, files, problems, unsettled, never_billed, unbilled, as_is, shares })
+    Ok(Checked { source, files, problems, unsettled, never_billed, unbilled, owing: seen.owing, as_is, shares })
 }
 
 struct FileCheck<'a> {
@@ -248,8 +250,10 @@ impl FileCheck<'_> {
                 Err(e) => {
                     self.seen.unreadable |= self.spec.name == "membership_payers";
                     let line = e.position().map(|p| p.line());
-                    if self.spec.name == "memberships" {
-                        self.seen.broken.push(Unbilled { lines: line.into_iter().collect(), ..Unbilled::default() });
+                    match self.spec.name {
+                        "memberships" => self.seen.broken.push(Unbilled { lines: line.into_iter().collect(), ..Unbilled::default() }),
+                        "balances" => self.seen.owing.push(Owing::default()),
+                        _ => {}
                     }
                     self.report(Severity::Refused, line, None, None, "The file could not be read past this line.".into());
                     break;
@@ -262,7 +266,7 @@ impl FileCheck<'_> {
             let line = record.position().map_or(0, |p| p.line());
             if !usable {
                 self.seen.unreadable |= self.spec.name == "membership_payers";
-                self.nobody_bills(line, "", None);
+                self.remember(line, "", None);
                 continue;
             }
             if let Some(row) = self.row(line, &headers, &places, &record, &mut seen, &mut once) {
@@ -295,7 +299,7 @@ impl FileCheck<'_> {
         if record.len() != headers.len() {
             // Nobody can say which membership such a row is about.
             self.seen.unreadable |= self.spec.name == "membership_payers";
-            self.nobody_bills(line, &id, None);
+            self.remember(line, &id, None);
             self.report(
                 Severity::Refused,
                 Some(line),
@@ -355,7 +359,7 @@ impl FileCheck<'_> {
                 None => self.seen.unreadable = true,
             }
         }
-        self.nobody_bills(line, &row.id, Some(&raw));
+        self.remember(line, &row.id, Some(&raw));
         let about = raw.get("membership_id").copied().unwrap_or_default();
         match (self.spec.name, raw.get("person_id")) {
             ("membership_people", Some(person)) => self.seen.covered.push((about.into(), person.to_string())),
@@ -376,11 +380,24 @@ impl FileCheck<'_> {
         None
     }
 
+    /// Remembers the money of a refused row, so that it is never missing from the sums without a word.
+    fn remember(&mut self, line: u64, id: &str, raw: Option<&HashMap<&'static str, &str>>) {
+        match self.spec.name {
+            "memberships" => self.nobody_bills(line, id, raw),
+            "balances" => {
+                let get = |c: &str| raw.and_then(|r| r.get(c)).copied().unwrap_or_default();
+                let currency = get("currency").to_uppercase();
+                let amount_minor = money::parse(get("amount"), &currency).ok().filter(|_| !currency.is_empty());
+                if amount_minor != Some(0) {
+                    self.seen.owing.push(Owing { currency, amount_minor });
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Remembers a refused membership that somebody may pay for. Without values nobody can tell, and it counts as paid.
     fn nobody_bills(&mut self, line: u64, id: &str, raw: Option<&HashMap<&'static str, &str>>) {
-        if self.spec.name != "memberships" {
-            return;
-        }
         let get = |c: &str| raw.and_then(|r| r.get(c)).copied().unwrap_or_default();
         let on = |c: &str| date(get(c)).ok().and_then(|d| d.parse::<NaiveDate>().ok());
         let (starts, ends, billed) = (on("starts_on"), on("ends_on"), on("billed_through"));

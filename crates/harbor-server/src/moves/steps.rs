@@ -211,6 +211,9 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     let mut trial = match (&proof, &club) {
         (None, _) => found(false, "Nothing was loaded yet."),
         (_, None) => found(false, format!("No club called {} was in the files.", about.name)),
+        (Some(p), _) if agrees && p.files.iter().any(|f| f.refused > 0) => {
+            found(true, "Every row that came in is accounted for, and its money is the same on both sides.")
+        }
         _ if agrees => found(true, "Every row is accounted for and the money is the same on both sides."),
         _ => found(false, "Harbor and the files do not agree."),
     };

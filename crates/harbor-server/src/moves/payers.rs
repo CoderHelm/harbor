@@ -245,7 +245,20 @@ struct LeftOutRow {
     payers: Vec<String>,
     covers: Vec<String>,
     concerns: Vec<Uuid>,
-    billed: bool,
+}
+
+/// Those of these memberships that Harbor has and that cost something, as an earlier import left them.
+pub(crate) async fn still_billed(db: &mut PgConnection, source: &str, keys: &[&str]) -> Result<HashSet<String>> {
+    let found: Vec<String> = sqlx::query_scalar(
+        "SELECT r.source_key FROM platform.import_record r JOIN memberships.membership m ON m.id = r.target_id
+         WHERE r.source = $1 AND r.file = 'memberships' AND r.source_key = ANY($2) AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= platform.today(m.club_id))
+           AND EXISTS (SELECT 1 FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.amount_minor > 0 AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id)))",
+    )
+    .bind(source)
+    .bind(keys)
+    .fetch_all(db)
+    .await?;
+    Ok(found.into_iter().collect())
 }
 
 /// Memberships of a club, or that concern these people, that somebody pays for in the current system and that the last
@@ -260,10 +273,7 @@ async fn left_out(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]
            ARRAY(SELECT coalesce(p.first_name || ' ' || p.last_name, 'Number ' || w.key) FROM jsonb_array_elements_text(u.it -> 'covers') WITH ORDINALITY w(key, at)
              LEFT JOIN platform.import_record h ON h.source = $2 AND h.file = 'people' AND h.source_key = w.key LEFT JOIN people.person p ON p.id = h.target_id ORDER BY w.at) AS covers,
            ARRAY(SELECT h.target_id FROM (SELECT jsonb_array_elements_text(u.it -> 'covers') UNION SELECT w ->> 'key' FROM jsonb_array_elements(u.it -> 'payers') w WHERE w ->> 'file' = 'people') k(key)
-             JOIN platform.import_record h ON h.source = $2 AND h.file = 'people' AND h.source_key = k.key) AS concerns,
-           EXISTS (SELECT 1 FROM platform.import_record r JOIN memberships.membership m ON m.id = r.target_id WHERE r.source = $2 AND r.file = 'memberships' AND r.source_key = u.it ->> 'id'
-             AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= platform.today(m.club_id)) AND EXISTS (SELECT 1 FROM memberships.membership_price_line l
-               WHERE l.membership_id = m.id AND l.amount_minor > 0 AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id)))) AS billed
+             JOIN platform.import_record h ON h.source = $2 AND h.file = 'people' AND h.source_key = k.key) AS concerns
          FROM (SELECT shares FROM platform.import_batch WHERE source = $2 AND state = 'done' AND whole ORDER BY finished_at DESC, id DESC LIMIT 1) b
          CROSS JOIN LATERAL jsonb_array_elements(b.shares -> 'unbilled') WITH ORDINALITY u(it, at)
          LEFT JOIN platform.import_record c ON c.source = $2 AND c.file = 'clubs' AND c.source_key = u.it ->> 'club'
@@ -273,10 +283,13 @@ async fn left_out(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]
     )
     .bind(club)
     .bind(source)
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
+    let keys: Vec<&str> = rows.iter().map(|r| r.it.0.it.id.as_str()).collect();
+    let still = still_billed(db, source, &keys).await?;
     let mut out = Vec::new();
-    for LeftOutRow { it: Held(LeftOut { it: u, why, rows }), plan, payers, covers, concerns, billed } in rows {
+    for LeftOutRow { it: Held(LeftOut { it: u, why, rows }), plan, payers, covers, concerns } in rows {
+        let billed = still.contains(&u.id);
         // One that names nobody could be anybody's.
         let nameless = payers.is_empty() && covers.is_empty();
         if !nameless && people.is_some_and(|p| !concerns.iter().any(|c| p.contains(c))) {

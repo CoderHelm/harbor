@@ -33,7 +33,7 @@ use crate::moves::choose::Chosen;
 use crate::moves::classes;
 use crate::moves::handback::{Merge, Open, entered};
 use crate::moves::owner::{Reach, Stand, ids, keep_incoming, reach};
-use crate::moves::payers::{LeftOut, SentRow, SkippedRows, SkippedSum};
+use crate::moves::payers::{LeftOut, SentRow, SkippedRows, SkippedSum, still_billed};
 use crate::moves::{self, feeds};
 use crate::schedule::outside::Ref;
 
@@ -1515,7 +1515,8 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     }
     keep_payers(&mut tx, batch, &checked).await?;
     let left_out = left_out(&mut tx, batch, &checked, &origin).await?;
-    let proof = reconcile(&mut tx, &checked, &around.stands).await?;
+    let mut proof = reconcile(&mut tx, &checked, &around.stands).await?;
+    proof.out = money_out(&mut tx, batch, &checked, &around.stands, &left_out).await?;
     // Everything there was makes up for a load of the same system that was given up before.
     sqlx::query("UPDATE platform.import_batch SET half_written = false WHERE half_written AND (id = $1 OR ($2 AND source = $3))")
         .bind(batch)
@@ -1580,12 +1581,57 @@ pub struct MoneyProof {
     pub harbor_minor: i64,
 }
 
+/// The price of memberships that did not come in, by how often it is billed and by currency.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PriceOut {
+    /// `once`, `monthly` or `yearly`. Nothing when their plan is not known.
+    pub cadence: Option<String>,
+    pub currency: String,
+    pub amount_minor: i64,
+    pub memberships: i64,
+}
+
+/// Money that is owed, and credit apart from it, by currency.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct OwedOut {
+    pub currency: String,
+    pub owed_minor: i64,
+    pub credit_minor: i64,
+}
+
+/// What did not come in, and so is in no sum of `money`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct MoneyOut {
+    /// Memberships somebody pays for that did not come in. Harbor bills nobody for them.
+    pub memberships: i64,
+    pub prices: Vec<PriceOut>,
+    /// How many of them have no price that can be read, or more than one. They are in none of `prices`.
+    pub price_unknown: i64,
+    /// What whoever pays for them owes at that club by the balances that did come in.
+    pub owed: Vec<OwedOut>,
+    /// How many of them name nobody who pays, or are of a load without balances. What is owed for them is not known.
+    pub owed_unknown: i64,
+    /// The clubs they are at, as far as that can be told.
+    pub club_ids: Vec<Uuid>,
+    /// For some of them it cannot be told.
+    pub club_unknown: bool,
+    /// Memberships that did not come in this time and that Harbor goes on billing as an earlier import left them.
+    pub as_before: i64,
+    /// Balances that did not come in, whoever owes them.
+    pub balances: i64,
+    pub balances_sum: Vec<OwedOut>,
+    /// How many of those have no amount that can be read. They are not in the sum.
+    pub balances_unknown: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Reconcile {
-    /// Every row is accounted for and all money agrees.
+    /// Every row that came in is accounted for, and its money agrees. What did not come in is in `out`.
     pub agrees: bool,
     pub files: Vec<FileProof>,
     pub money: Vec<MoneyProof>,
+    #[serde(default)]
+    pub out: MoneyOut,
 }
 
 /// Compares the files with what Harbor holds now, reading Harbor's own tables.
@@ -1690,7 +1736,96 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, stands: &Stands
         files.push(proof);
     }
     let agrees = files.iter().all(|f| f.unaccounted == 0) && money.iter().all(|m| m.files_minor == m.harbor_minor);
-    Ok(Reconcile { agrees, files, money })
+    Ok(Reconcile { agrees, files, money, out: MoneyOut::default() })
+}
+
+fn owe(sums: &mut Vec<OwedOut>, currency: &str, amount_minor: i64) {
+    let at = sums.iter().position(|s| s.currency == currency).unwrap_or_else(|| {
+        sums.push(OwedOut { currency: currency.into(), ..OwedOut::default() });
+        sums.len() - 1
+    });
+    let sum = if amount_minor < 0 { &mut sums[at].credit_minor } else { &mut sums[at].owed_minor };
+    *sum = sum.saturating_add(amount_minor.saturating_abs());
+}
+
+/// The money that this import could not bring. What cannot be read is counted and never taken for nothing.
+async fn money_out(db: &mut PgConnection, batch: Uuid, checked: &Checked, stands: &Stands, left: &[LeftOut]) -> Result<MoneyOut> {
+    let mut out = MoneyOut::default();
+    let keys: Vec<&str> = left.iter().map(|l| l.it.id.as_str()).collect();
+    let still = still_billed(db, &checked.source, &keys).await?;
+    let (before, left): (Vec<&LeftOut>, Vec<&LeftOut>) = left.iter().partition(|l| still.contains(&l.it.id));
+    (out.as_before, out.memberships) = (before.len() as i64, left.len() as i64);
+
+    let named: Vec<&str> = left.iter().map(|l| l.it.plan.as_str()).collect();
+    let mut cadences: HashMap<String, String> = sqlx::query_as(
+        "SELECT r.source_key, p.billing_cadence FROM platform.import_record r JOIN catalog.plan p ON p.id = r.target_id WHERE r.source = $1 AND r.file = 'plans' AND r.source_key = ANY($2)",
+    )
+    .bind(&checked.source)
+    .bind(&named)
+    .fetch_all(&mut *db)
+    .await?
+    .into_iter()
+    .collect();
+    cadences.extend(rows_of(checked, "plans").iter().filter_map(|r| Some((r.id.clone(), r.text("billing_cadence")?.to_string()))));
+
+    let refused: Vec<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT line FROM platform.import_problem WHERE batch_id = $1 AND severity = 'refused' AND file = 'balances' AND line IS NOT NULL",
+    )
+    .bind(batch)
+    .fetch_all(&mut *db)
+    .await?;
+    let refused: HashSet<u64> = refused.into_iter().map(|l| l as u64).collect();
+    // Rows that passed the check and were refused by the database are still among the rows of the file.
+    let (late, came): (Vec<&Row>, Vec<&Row>) = rows_of(checked, "balances").iter().partition(|r| refused.contains(&r.line));
+    let came: Vec<&Row> = came.into_iter().filter(|r| stands.of("balances", r) == Stand::Take).collect();
+    let amount = |r: &Row| r.values.get("amount").and_then(Value::as_i64).unwrap_or_default();
+
+    let sent = checked.files.iter().any(|f| f.spec.name == "balances");
+    let mut counted: HashSet<&str> = HashSet::new();
+    let mut clubs: HashSet<&str> = HashSet::new();
+    for l in &left {
+        let it = &l.it;
+        // A price of nothing is one that changes later.
+        match it.prices[..] {
+            [amount_minor] if amount_minor != 0 && !it.currency.is_empty() => {
+                let cadence = cadences.get(&it.plan);
+                match out.prices.iter_mut().find(|p| p.cadence.as_ref() == cadence && p.currency == it.currency) {
+                    Some(p) => (p.amount_minor, p.memberships) = (p.amount_minor.saturating_add(amount_minor), p.memberships + 1),
+                    None => out.prices.push(PriceOut { cadence: cadence.cloned(), currency: it.currency.clone(), amount_minor, memberships: 1 }),
+                }
+            }
+            _ => out.price_unknown += 1,
+        }
+        if !sent || it.payers.is_empty() {
+            out.owed_unknown += 1;
+        }
+        clubs.insert(&it.club);
+        for r in &came {
+            let pays = it.payers.iter().any(|p| r.text(if p.file == "companies" { "company_id" } else { "person_id" }) == Some(p.key.as_str()));
+            let there = it.club.is_empty() || r.text("club_id") == Some(it.club.as_str());
+            if pays && there && amount(r) != 0 && counted.insert(&r.id) {
+                owe(&mut out.owed, r.text("currency").unwrap_or_default(), amount(r));
+            }
+        }
+    }
+    let clubs: Vec<&str> = clubs.into_iter().collect();
+    let known = here_ids(db, &checked.source, "clubs", &clubs).await?;
+    out.club_unknown = known.len() < clubs.len();
+    out.club_ids = known.into_values().collect();
+    out.club_ids.sort();
+    out.prices.sort_by(|a, b| (&a.cadence, &a.currency).cmp(&(&b.cadence, &b.currency)));
+
+    let late = late.into_iter().filter(|r| amount(r) != 0).map(|r| (r.text("currency").unwrap_or_default().to_string(), Some(amount(r))));
+    for (currency, amount_minor) in checked.owing.iter().map(|o| (o.currency.clone(), o.amount_minor)).chain(late) {
+        out.balances += 1;
+        match amount_minor {
+            Some(n) => owe(&mut out.balances_sum, &currency, n),
+            None => out.balances_unknown += 1,
+        }
+    }
+    out.owed.sort_by(|a, b| a.currency.cmp(&b.currency));
+    out.balances_sum.sort_by(|a, b| a.currency.cmp(&b.currency));
+    Ok(out)
 }
 
 /// Whether an import is complete, and the day its files are from.

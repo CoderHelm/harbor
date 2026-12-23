@@ -453,7 +453,11 @@ fn show_proof(proof: &imports::Reconcile) -> anyhow::Result<()> {
     if !proof.agrees {
         bail!("Harbor does not agree with the files");
     }
-    println!("Every row is accounted for and all money agrees.");
+    if proof.files.iter().any(|f| f.refused > 0) {
+        println!("Every row that came in is accounted for, and its money agrees. The refused rows are in no sum.");
+    } else {
+        println!("Every row is accounted for and all money agrees.");
+    }
     Ok(())
 }
 

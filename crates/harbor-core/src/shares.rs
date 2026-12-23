@@ -256,6 +256,7 @@ pub(crate) struct Seen {
     pub strangers: Vec<(&'static str, String, String)>,
     /// Refused rows of memberships.csv that somebody pays for, as far as can be told.
     pub broken: Vec<Unbilled>,
+    pub owing: Vec<Owing>,
     /// Refused rows of membership_people.csv: the membership and the person.
     pub covered: Vec<(String, String)>,
     /// Memberships that refused rows of price_changes.csv are about.
@@ -558,6 +559,14 @@ pub struct Unbilled {
     pub covers: Vec<String>,
     /// The first day that is not billed yet.
     pub from: Option<NaiveDate>,
+}
+
+/// What a refused row of balances.csv says. Without an amount when that cannot be read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Owing {
+    pub currency: String,
+    /// Negative for credit.
+    pub amount_minor: Option<i64>,
 }
 
 /// Whether an accepted row costs anything after the last day that was billed.
