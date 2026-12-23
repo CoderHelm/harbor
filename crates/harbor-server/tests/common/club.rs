@@ -56,7 +56,7 @@ pub async fn open(pool: PgPool) -> Club {
         );
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
     }
-    let desk = with_person(&app, &["people.read", "people.write", "memberships.read", "memberships.write"]).await;
+    let desk = with_person(&app, &["people.read", "people.write", "memberships.read", "memberships.sell", "memberships.write", "memberships.except"]).await;
     Club { app, pool, desk }
 }
 

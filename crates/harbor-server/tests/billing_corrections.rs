@@ -7,7 +7,7 @@ mod common;
 use axum::http::StatusCode;
 use billing_help::{World, change, club, days_in_month, dispute, membership, month, on, send, world};
 use chrono::{Days, Months};
-use common::{app, with_key};
+use common::{app, with_key, with_person};
 use harbor::billing::{check, payments, runs, stops};
 use harbor_core::membership::What;
 use serde_json::{Value, json};
@@ -372,7 +372,7 @@ async fn the_sum_said_at_the_desk_is_the_sum_that_is_taken(pool: PgPool) {
     w.billed().await;
     let before = w.provider_took().await;
     let id = membership(&w, 0).await;
-    let desk = with_key(&w.app, &["memberships.read", "memberships.write", "people.read"]).await;
+    let desk = with_person(&w.app, &["memberships.read", "memberships.sell", "memberships.write", "people.read"]).await;
     let today = harbor::billing::settings::today("America/New_York");
     let until = month().0 + Months::new(2);
     let ask = json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": today, "until": until, "reason": "Asked at the desk" });

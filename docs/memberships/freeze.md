@@ -1,7 +1,7 @@
 ---
 description: Pause a membership for some weeks or months, and see what the member pays meanwhile.
 order: 20
-who: Any role that can change memberships, such as Member services or Club manager
+who: Any role that can freeze memberships, such as Front desk or Member services
 also: pause hold suspend break medical injury travel stop for a while unfreeze
 ---
 
@@ -36,7 +36,7 @@ If you do not know the last day, tick **No last day yet**. The member then shows
 
 | What it says | What to do |
 | --- | --- |
-| The terms allow 90 days in twelve months, and this makes 120. | Choose fewer days. If you have to, tick **Do it anyway, against the terms**. The history keeps your name. |
+| The terms allow 90 days in twelve months, and this makes 120. | Choose fewer days. If you have to, tick **Do it anyway, against the terms**. It takes a role that can make exceptions, such as Club manager, and the history keeps your name. |
 | The terms allow 90 days in twelve months, so give it a last day. | Choose a last day. |
 | Choose today or a later day. | An ordinary freeze cannot begin in the past. A medical one can begin up to 30 days back. |
 | The last day is before the first. | Check the month and the year. |

@@ -7,7 +7,7 @@ import { many } from "../../format";
 import { type Session, useSession } from "../../session";
 import { Button, Choose, Dialog, Failed, Field, LinkButton, List, Loading, Page, Section, Empty, toast } from "../../ui";
 import { canGive, Changes, RightsPicker, type Role, useClubs, useRoles, useStaff } from "./parts";
-import { clubNames, grouped, why } from "./rights";
+import { clubNames, grouped, right, why } from "./rights";
 
 const people = (r: Role) => `${many(r.people, "person", "people")}${r.groups ? ` and ${many(r.groups, "group")}` : ""}`;
 const everywhere = (s?: Session) => s?.permissions["staff.manage"] === null;
@@ -30,6 +30,23 @@ function Matrix({ label, head, every, cells, plain }: { label: string; head: Rea
   );
 }
 
+/** A permission that is new in Harbor and suggested for this role. Either answer saves the role, and it is not asked again. */
+function Offer({ role }: { role: Role }) {
+  const client = useQueryClient();
+  const answer = useMutation({
+    mutationFn: (permissions: string[]) => { const key = once(); return sure(() => api.PUT("/v1/roles/{id}", { params: { path: { id: role.id }, header: { "If-Match": `"${role.version}"` } }, headers: key, body: { name: role.name, about: role.about, permissions } })); },
+    onSuccess: (_, permissions) => { for (const key of ["roles", "session", "audit"]) client.invalidateQueries({ queryKey: [key] }); toast(permissions.length > role.permissions.length ? "Role saved." : `${role.name} stays as it is.`); },
+  });
+  const can = role.offered.map((p) => right(p)).map((w) => w.charAt(0).toLowerCase() + w.slice(1)).join(", ");
+  return (
+    <div className="section" role="group" aria-label={`New for ${role.name}`}>
+      <p>New: {role.name} can {can}. Add it?</p>
+      {answer.error && <Failed error={answer.error} />}
+      <div className="actions"><Button busy={answer.isPending} onClick={() => answer.mutate([...role.permissions, ...role.offered])}>Add it</Button><Button kind="plain" disabled={answer.isPending} onClick={() => answer.mutate(role.permissions)}>No</Button></div>
+    </div>
+  );
+}
+
 export function Roles() {
   const [roles, session] = [useRoles(), useSession()];
   const all = roles.data?.roles ?? [];
@@ -38,6 +55,7 @@ export function Roles() {
       actions={<><LinkButton to="/settings/roles/check">Check a person</LinkButton>{everywhere(session.data) && <LinkButton kind="main" to="/settings/roles/new">Add a role</LinkButton>}</>}>
       {roles.error ? <Failed error={roles.error} again={() => roles.refetch()} /> : !roles.data ? <Loading rows={12} /> : (
         <>
+          {everywhere(session.data) && all.filter((r) => r.offered.length > 0 && canGive(session.data, r, roles.data.permissions)).map((r) => <Offer key={r.id} role={r} />)}
           <div className="all-roles">
             <Matrix label="What each role can do" every={roles.data.permissions} cells={(p) => all.map((r) => r.everything || r.permissions.includes(p))}
               head={all.map((r) => <th key={r.id} scope="col"><Link to={`/settings/roles/${r.id}`}>{r.name}</Link><small>{people(r)}</small></th>)} />
@@ -99,6 +117,7 @@ function Edit({ role, from, every, session }: { role?: Role; from?: Role; every:
   const submit = (e: FormEvent) => { e.preventDefault(); if (role && !changed) go("/settings/roles"); else if (!save.isPending) save.mutate(); };
   return (
     <Page title={role ? role.name : "Add a role"} about={role && (holders ? `${holders} ${role.people + role.groups === 1 ? "has" : "have"} this role.` : "Nobody has this role.")} actions={role && copy(role, session)}>
+      {role && role.offered.length > 0 && <Offer role={role} />}
       <form className="narrow" noValidate onSubmit={submit}>
         <Field label="Name" value={form.name} error={wrong("name")} maxLength={80} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <Field label="What it is for" optional value={form.about} error={wrong("about")} onChange={(e) => setForm({ ...form, about: e.target.value })} />

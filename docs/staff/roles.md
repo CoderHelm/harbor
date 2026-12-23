@@ -13,7 +13,7 @@ A role is a list of things a person can do, at every club or at the ones you nam
 | Administrator | Runs Harbor: staff, sign-in, keys, updates and everything else |
 | Club manager | Runs a club day to day, its staff included |
 | Member services | Looks after memberships, from joining to leaving |
-| Front desk | Greets members, checks them in, books them. Sees memberships and does not change them |
+| Front desk | Greets members, checks them in, books them. Sells and freezes memberships, and changes nothing else in them |
 | Schedule manager | Builds the timetable and looks after bookings |
 | Coach | Sees the classes they teach and who is booked, checks people in and takes cover |
 | Finance | Follows the money: invoices, payments, refunds and unpaid balances |
@@ -22,6 +22,16 @@ A role is a list of things a person can do, at every club or at the ones you nam
 | Read only | Sees members, memberships, balances and the timetable, and changes nothing |
 
 All but Administrator can be changed. Open **Settings**, **Roles** to see and change what each can do.
+
+Three permissions share the work on memberships:
+
+| Permission | What it lets somebody do | Who begins with it |
+| --- | --- | --- |
+| Sell and freeze memberships | Sell a plan at its price, freeze as the terms allow, end a freeze | Front desk, Member services, Club manager |
+| Change terms, prices and end memberships | Every other change, and a price set by hand | Member services, Club manager |
+| Make exceptions to the rules | Go ahead when the terms say no | Club manager |
+
+An update of Harbor never gives a role more than it had. When a new permission would suit a role, **Roles** asks you once whether to add it.
 
 ## Create a role
 

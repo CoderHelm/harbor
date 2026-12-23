@@ -1,7 +1,7 @@
 ---
 description: See every change that is planned, and undo one before its day.
 order: 50
-who: Any role that can change memberships, such as Member services or Club manager
+who: Any role that can change memberships, such as Member services or Club manager. Front desk can undo a freeze
 also: revert take back mistake planned upcoming scheduled coming changes
 ---
 

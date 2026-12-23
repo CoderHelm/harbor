@@ -9,8 +9,8 @@ import { ClubPicker, Copy, RightsPicker, useClubs, when } from "./parts";
 import { clubNames, rightOfKey, sensitive } from "./rights";
 
 type Key = Schemas["ApiKey"];
-/** Only a person decides who comes in, so a key is not offered these. */
-const never = ["staff.manage", "settings.manage"];
+/** Only a person decides who comes in and what goes against the rules, so a key is not offered these. */
+const never = ["staff.manage", "settings.manage", "memberships.except"];
 const gone = (k: Key) => Boolean(k.revoked_at) || Boolean(k.expires_at && new Date(k.expires_at) < new Date());
 
 export function Keys() {
@@ -91,7 +91,7 @@ export function NewKey() {
         <Choose label="Works for" value={form.days} error={wrong("expires_at")} onChange={(e) => setForm({ ...form, days: e.target.value })}><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option><option value="">Until you turn it off</option></Choose>
         <ClubPicker clubs={clubs.data} at={form.clubs} error={wrong("clubs")} onChange={(at) => setForm({ ...form, clubs: at })} />
         <Section title="Can do">
-          {(every.includes("billing.write") || every.includes("memberships.write") || every.includes("people.write")) && <p>Whatever you choose, a person who just signed in has to approve, start or go on with a billing run, approve a write-off, change the payment provider or who pays or shares a bill, write down what a company agreed to pay, and give back more than the limit of the club.</p>}
+          {(every.includes("billing.write") || every.includes("memberships.sell") || every.includes("memberships.write") || every.includes("people.write")) && <p>Whatever you choose, a person who just signed in has to approve, start or go on with a billing run, approve a write-off, change the payment provider or who pays or shares a bill, write down what a company agreed to pay, and give back more than the limit of the club.</p>}
           <RightsPicker forKey every={every} chosen={form.permissions} session={session.data} onChange={(permissions) => setForm({ ...form, permissions })} />
         </Section>
         {make.error && !wrong("name") && !wrong("clubs") && !wrong("expires_at") && <Failed error={make.error} />}
