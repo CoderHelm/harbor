@@ -98,6 +98,7 @@ test("a server that cannot do things to many shows no button for it", async ({ p
 });
 
 const seen: [string, string, ((page: Page) => Promise<unknown>)?][] = [
+  ["products", "/plans"], ["prices with a panel", "/prices", (p) => p.locator(".row .lead a").first().click()], ["club hours", "/settings/club-hours"],
   ["members", "/members"], ["members with a panel", "/members?own=1&search=mateo+abara+north+shore", (p) => p.locator(".row .lead a").first().click()], ["unpaid", "/owed"],
   ["unpaid with a panel", "/owed?own=1&search=mateo+abara+north+shore", async (p) => { await p.locator(".row .lead a").first().click(); await p.getByRole("button", { name: "Take payment" }).waitFor(); }], ["who to call", "/owed?filter=person"],
 ];
@@ -112,7 +113,7 @@ for (const [name, path, go] of seen) for (const colorScheme of ["light", "dark"]
   expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")}`)).toEqual([]);
 });
 
-for (const path of ["/members", "/owed", "/owed?filter=person"]) test(`nothing moves while ${path} is on its way`, async ({ page }) => {
+for (const path of ["/members", "/owed", "/owed?filter=person", "/plans"]) test(`nothing moves while ${path} is on its way`, async ({ page }) => {
   await page.addInitScript(() => { const w = window as unknown as { moved: number }; w.moved = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) w.moved += (e as unknown as { value: number }).value; }).observe({ type: "layout-shift", buffered: true }); });
   await world(page, { hold: 1500 });
   await page.goto(path);
@@ -159,7 +160,7 @@ test("links from before and from the overview open the same people", async ({ pa
 test("a row is one line, with the club in a column of its own", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await world(page);
-  for (const path of ["/members", "/owed", "/owed?filter=person"]) {
+  for (const path of ["/members", "/owed", "/owed?filter=person", "/settings/club-hours"]) {
     await page.goto(path);
     await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "Club" })).toBeVisible();
@@ -205,4 +206,54 @@ test("those to call come by the hundreds as one looks further", async ({ page })
   await page.keyboard.press("End");
   await expect(page.locator(".row:not(.wait)").last()).toBeVisible();
   await expect(page.locator(".row.wait")).toHaveCount(0);
+});
+
+test("a product, its price and its clubs are columns, and each kind is a view", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await world(page);
+  await page.goto("/plans/pack");
+  await expect(page).toHaveURL(/\/plans\?view=pack$/);
+  await expect(page.getByRole("button", { name: "New session pack" })).toBeVisible();
+  for (const [path, heads] of [["/plans", ["Name", "Type", "Price", "Clubs"]], ["/prices", ["Product", "Price", "Clubs", "Status"]]] as const) {
+    await page.goto(path);
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    for (const name of heads) await expect(page.getByRole("columnheader", { name, exact: true })).toBeVisible();
+    expect(await page.locator(".row:not(.wait)").count()).toBeGreaterThanOrEqual(20);
+  }
+  // What is over is only there for somebody who asks for it.
+  await expect(page.getByRole("status").filter({ hasText: /prices$/ })).toBeVisible();
+  const usual = await page.getByRole("status").filter({ hasText: /prices$/ }).textContent();
+  await page.goto("/prices?own=1&where=state:any:gone");
+  await expect(page.locator(".row:not(.wait)").first()).toContainText("Not offered any more");
+  expect(await page.getByRole("status").filter({ hasText: /prices$/ }).textContent()).not.toBe(usual);
+});
+
+test("one holiday is set for several clubs at once", async ({ page }) => {
+  await world(page);
+  const sent: Record<string, unknown>[] = [];
+  await page.route("**/v1/bulk/club-hours.day", (r) => { const body = r.request().postDataJSON(); if (!body.dry_run) sent.push(body); return r.fallback(); });
+  await page.goto("/settings/club-hours");
+  await expect(row(page, 1).locator("input")).toBeVisible();
+  await row(page, 1).locator(".pick").click();
+  await row(page, 12).locator(".pick").click({ modifiers: ["Shift"] });
+  await page.getByRole("button", { name: "Set a different day" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Set a different day" });
+  await dialog.getByLabel("Day", { exact: true }).fill("1/1/2027");
+  await dialog.getByLabel("Day", { exact: true }).press("Tab");
+  // The club without hours is left out, and the button counts the others.
+  await expect(dialog.getByText("No hours yet")).toBeVisible();
+  await dialog.getByRole("button", { name: "Set for 11 clubs" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent.map((s) => s.set)).toEqual([{ on: "2027-01-01", closed: true, why: null }]);
+});
+
+test("new club hours are offered only while a club has none", async ({ page }) => {
+  await world(page);
+  await page.goto("/settings/club-hours");
+  await expect(page.getByRole("button", { name: "New club hours" })).toBeVisible();
+  await page.unrouteAll();
+  await world(page, { at: "club-0-3" });
+  await page.reload();
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "New club hours" })).toHaveCount(0);
 });
