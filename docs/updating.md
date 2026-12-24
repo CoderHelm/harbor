@@ -18,6 +18,10 @@ Harbor looks for a release every hour and shows it under **Settings**, **Updates
 - A card that worked again since then goes on as before. Nothing is charged twice, also not on the day of the update.
 - A club whose members or cards were brought over from another system, and that Harbor has never billed, counts as charged by that system. Every billing page says so. Harbor charges nobody there until somebody [confirms the switch](moving/09-switch.md). A club that Harbor bills already changes nothing.
 
+## What changes for roles after the update that parts one member from the whole club
+
+Roles and API keys that could only see members or memberships no longer see balances, lists of who owes, price increases, or the list of every planned change. Changing a company now takes the right to change memberships as well. Roles that could see billing keep all of it, and **Settings**, **Roles** asks once whether some of them, such as Front desk, still need it. Reports have a permission of their own, **See reports about whole clubs**. Roles that could see billing have it. Schedule manager is asked about once, and any other role gets it only from you.
+
 ## Automatic updates
 
 Set `AutoUpdate` to `on` and Harbor updates itself in the hour you choose with `UpdateDay`, `UpdateHour` and `UpdateTimezone`. A release that was taken back once is not tried again by itself.

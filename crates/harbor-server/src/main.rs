@@ -107,7 +107,7 @@ enum Command {
         #[command(flatten)]
         store: Store,
         name: String,
-        /// One or more of people.read, people.write, imports.run, export.read, audit.read, billing.read, billing.write, billing.refund
+        /// One or more of people.read, people.write, imports.run, export.read, audit.read, accounts.read, billing.read, billing.write, billing.refund
         #[arg(required = true)]
         permissions: Vec<String>,
     },

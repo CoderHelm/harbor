@@ -45,7 +45,7 @@ Each area has a file in `crates/harbor-server/tests/routes`. A new area adds its
 ("addLevel", May("schedule.write", Every), json!({ "group_id": NOBODY, "name": "x" })),
 ```
 
-What only a person may do is written `person(...)`:
+`Any` takes one of several permissions, `Both` takes two, and `Bills` is for a change about the billing of a whole club, for which a person also needs to see it. What only a person may do is written `person(...)`:
 
 ```rust
 ("changeBillingRun", person(May("billing.write", Its)), json!({ "action": "start" })),
@@ -67,10 +67,12 @@ What only a person may do is written `person(...)`:
 
 A route that changes something also goes in one of two lists. `NEEDS_KEY` in `change.rs` is for what moves money or changes what somebody owes, so it is refused without an `Idempotency-Key`. `FREE` in `tests/keys.rs` is for the rest. A field that is a secret is a `change::Secret`, which is shown once and not kept. `cargo test --test keys` fails for a route in neither list.
 
+Then place the operation in `tests/routes/who.rs`, beside the others that the same roles need for their work. The test asks for every route as every role Harbor begins with, and fails for a route that is missing there or that a role may use and should not. A route about one member's money asks for `accounts.read`, and a list, a total or anything else about a club for `billing.read`.
+
 ## 4. Test the club of a record
 
 The table asks for a record that does not exist, so it cannot see whether `Its` looks at the club. That takes a test of its own, with two clubs: someone with the permission at the first one works there, and gets for the same thing at the second the very answer an id that does not exist gets. `a_manager_of_one_club_changes_the_schedule_there` in `tests/roles.rs` is one to copy, and `the_money_of_another_club_is_not_there` in `tests/billing_clubs.rs` does it for every record of an area at once. For a list, check that nothing of the second club is in it, counts and totals included.
 
 ## 5. Hide what a person may not use
 
-A page names what it `needs` in `web/src/areas.tsx`. A button inside a page asks `useMay("x.write")`, or `everywhere(session, "x.write")` for what every club shares.
+A page names what it `needs` in `web/src/areas.tsx`, and with `below` what a page under it needs instead. The menu shows what somebody may open: `web/e2e/roles.spec.ts` compares the two for every role Harbor begins with, and a page that is hidden while its data is open needs its reason there. A button inside a page asks `useMay("x.write")`, or `everywhere(session, "x.write")` for what every club shares.

@@ -299,7 +299,7 @@ test("whoever may only look sees who can do the rest", async ({ page }) => {
   await chooseClub(page);
   await page.route("**/v1/session", async (route) => {
     const answer = await route.fetch(), session = await answer.json();
-    await route.fulfill({ response: answer, json: { ...session, permissions: { "billing.read": null, "people.read": null, "memberships.read": null } } });
+    await route.fulfill({ response: answer, json: { ...session, permissions: { "billing.read": null, "accounts.read": null, "people.read": null, "memberships.read": null } } });
   });
   const debt = (await debts(page)).find((d) => d.person_id)!, open = (await runs(page)).find((r) => r.state === "ready")!;
   const { invoices } = await get<{ invoices: { id: string }[] }>(page, "/v1/invoices?state=open&limit=1");

@@ -12,6 +12,9 @@ import "../content.css";
 
 const states: [value: string, name: string][] = [["", "Any status"], ["live", "Live"], ["draft", "Has a draft"], ["asked", "Waits for review"], ["approved", "Approved"], ["next", "Starts later"], ["gone", "Not offered any more"]];
 
+/** An amount with how often it is paid. */
+const often = (amount: string, r: Row) => (r.cadence ? `${amount} ${every[r.cadence] ?? ""}`.trimEnd() : amount);
+
 /** The records of every kind that belongs on this page, one view for each kind. An address from before a kind moved leads to where it is now. */
 function Lists({ page, title, about }: { page: string; title: string; about?: string }) {
   const { kind: code } = useParams();
@@ -39,16 +42,17 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
     getNextPageParam: (last) => last.next ?? undefined,
   });
   // How many hold a plan is counted by the members, not kept with the words about it.
-  const held = useQuery({ queryKey: ["plans"], queryFn: () => ask(api.GET("/v1/plans")), enabled: kind.code === "plan", retry: false });
+  const counts = useMay("people.read") && kind.code === "plan";
+  const held = useQuery({ queryKey: ["plans"], queryFn: () => ask(api.GET("/v1/plans")), enabled: counts, retry: false });
   const rows = q.data?.pages.flatMap((p) => p.items) ?? [];
   const writes = useMay("content.write"), add = writes && <Button kind="main" onClick={() => setAdding(true)}>{newOne(kind)}</Button>;
   const pictures = kind.section === "say" && rows.some((r) => r.image);
   const columns: Column<Row>[] = [
-    ...(kind.sold ? [{ name: "Price", phone: true, cell: (r: Row) => { const cadence = held.data?.find((p) => p.id === r.id)?.billing_cadence; return r.prices.length ? <>{range(r.prices)}{cadence && <small>{every[cadence]}</small>}</> : <span className="quiet">None</span>; } }] : []),
+    ...(kind.sold ? [{ name: "Price", phone: true, cell: (r: Row) => (r.prices.length ? often(range(r.prices), r) : <span className="quiet">None</span>) }] : []),
     ...(pictures ? [{ name: "Image", quiet: true, cell: (r: Row) => r.image && <img src={image(r.image, 320)} alt="" loading="lazy" /> }] : []),
     { name: "Status", phone: !kind.sold, cell: (r) => { const [word, coming] = standing(r); return <>{word}{coming && <small>{coming}</small>}</>; } },
     { name: "Last change", cell: (r) => <>{ago(r.updated_at)}{r.updated_by && <small>{r.updated_by}</small>}</> },
-    ...(kind.code === "plan" ? [{ name: "Members", right: true, cell: (r: Row) => { const n = held.data?.find((p) => p.id === r.id)?.live; return n ? count(n) : ""; } }] : []),
+    ...(counts ? [{ name: "Members", right: true, cell: (r: Row) => { const n = held.data?.find((p) => p.id === r.id)?.live; return n ? count(n) : ""; } }] : []),
   ];
   const narrowed = search || state || club;
   return (
@@ -67,7 +71,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
           <List
             label={kind.plural} rows={rows} old={q.isPlaceholderData} id={(r) => r.id} to={(r) => address(kind.code, r.id)}
             name={(r) => r.title || `Unnamed ${kind.name.toLowerCase()}`}
-            sub={(r) => listed(r.summary.map(local))} columns={columns} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => void q.fetchNextPage() } : undefined}
+            sub={(r) => listed(r.summary.map((part, n) => (r.kind === "price" && !n ? often(local(part), r) : local(part))))} columns={columns} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => void q.fetchNextPage() } : undefined}
           />
         </div>
       )}

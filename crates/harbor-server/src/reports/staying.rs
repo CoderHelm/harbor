@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::{moment, reaches, scope};
+use super::{may, moment, reaches, scope};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Result};
@@ -67,7 +67,7 @@ fn stayed() -> String {
 #[utoipa::path(get, path = "/v1/reports/staying", operation_id = "readReportStaying", tag = "Reports", params(ReportStayingAsked),
     responses((status = 200, body = ReportStaying), (status = 422, body = crate::error::Problem)))]
 pub async fn report_staying(State(app): State<App>, caller: Caller, Query(q): Query<ReportStayingAsked>) -> Result<Json<ReportStaying>> {
-    let reach = caller.clubs("memberships.read")?;
+    let reach = may(&caller, "memberships.read")?;
     let mut tx = moment(&app).await?;
     let only = scope(&mut tx, q.scope.as_deref(), |club| reaches(&reach, club)).await?;
     let clubs: Vec<(Uuid, NaiveDate)> = sqlx::query_as("SELECT id, (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE $1::uuid IS NULL OR id = $1")

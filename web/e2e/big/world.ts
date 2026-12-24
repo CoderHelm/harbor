@@ -54,10 +54,10 @@ export function person(i: number) {
 }
 export type Person = ReturnType<typeof person>;
 
-const everything = "people.read,people.write,memberships.read,memberships.write,billing.read,billing.write,billing.refund,schedule.read,schedule.write,bookings.write,desk.use,access.manage,documents.read,documents.write,messages.send,content.read,content.write,staff.manage,export.read,audit.read".split(",");
+const everything = "people.read,people.write,memberships.read,memberships.write,accounts.read,billing.read,billing.write,billing.refund,schedule.read,schedule.write,bookings.write,desk.use,access.manage,documents.read,documents.write,messages.send,content.read,content.write,staff.manage,export.read,audit.read".split(",");
 export const roles = {
   "regional-manager": { name: "Nora Whitfield", permissions: everything, at: regionRows.slice(0, 3).flatMap((r) => r.clubs) as string[] | null },
-  "front-desk": { name: "Jo Ek", permissions: "people.read,people.write,memberships.read,schedule.read,bookings.write,desk.use,documents.read,documents.write,content.read".split(","), at: ["club-0-3"] as string[] | null },
+  "front-desk": { name: "Jo Ek", permissions: "people.read,people.write,memberships.read,accounts.read,schedule.read,bookings.write,desk.use,documents.read,documents.write,content.read".split(","), at: ["club-0-3"] as string[] | null },
   administrator: { name: "Grace Lin", permissions: [...everything, "health.read", "content.publish", "imports.run", "settings.manage", "webhooks.manage"], at: null as string[] | null },
 };
 export type Role = keyof typeof roles;

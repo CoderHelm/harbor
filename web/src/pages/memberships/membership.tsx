@@ -62,7 +62,7 @@ function Membership({ held: m, person }: { held: Held; person: string }) {
         {changes && <Menu words="More" label="More changes to this membership" look="link" items={more} />}
       </>
     )}>
-      <Facts rows={rows(m, person, can("billing.read"))} />
+      <Facts rows={rows(m, person, can("accounts.read"))} />
       {doing && <doing.it held={m} onClose={() => setDoing(undefined)} />}
     </Section>
   );
