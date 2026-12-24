@@ -44,10 +44,10 @@ jobs:
           tar -xzf "$RUNNER_TEMP/al.tgz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color
 
-  rust:
-    name: Rust
+  rust-checks:
+    name: Rust, before the tests
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 30
     services: &database
       postgres:
         image: postgres:16-alpine
@@ -55,7 +55,8 @@ jobs:
           POSTGRES_USER: harbor
           POSTGRES_PASSWORD: harbor
         ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
+        # The usual 64 MB ran out in a run where many tests failed, and hid why they did.
+        options: --shm-size 256m --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,8 +69,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --features aws -- -D warnings
-      - run: cargo test --locked --features aws --no-fail-fast
-        if: ${{ !cancelled() }}
       - name: The written format and the API description are current
         if: ${{ !cancelled() }}
         run: |
@@ -86,6 +85,47 @@ jobs:
             docs/import-format-v1.md
           retention-days: 7
 
+  rust-tests:
+    name: Rust tests, part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    services: *database
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # What a test writes is gone with the machine, so nothing waits for the disk.
+      - name: A database that is not kept
+        run: |
+          for off in fsync full_page_writes synchronous_commit; do psql "$DATABASE_URL" -qc "ALTER SYSTEM SET $off = off"; done
+          psql "$DATABASE_URL" -qc "SELECT pg_reload_conf()"
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust-tests
+          save-if: ${{ matrix.part == 1 }}
+      - run: .github/rust-tests.sh ${{ matrix.part }} 4
+
+  # The one name that has to be green before a change goes into main.
+  rust:
+    name: Rust
+    needs: [rust-checks, rust-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part is green
+        env:
+          CHECKS: ${{ needs.rust-checks.result }}
+          TESTS: ${{ needs.rust-tests.result }}
+        run: |
+          echo "before the tests: $CHECKS, tests: $TESTS"
+          [ "$CHECKS" = success ] && [ "$TESTS" = success ]
+
   web:
     name: Web
     runs-on: ubuntu-latest
@@ -95,6 +135,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # What a test writes is gone with the machine, so nothing waits for the disk.
+      - name: A database that is not kept
+        run: |
+          for off in fsync full_page_writes synchronous_commit; do psql "$DATABASE_URL" -qc "ALTER SYSTEM SET $off = off"; done
+          psql "$DATABASE_URL" -qc "SELECT pg_reload_conf()"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -163,7 +208,7 @@ jobs:
         working-directory: infra
       - run: npm test
         working-directory: installer
-      - run: shellcheck install.sh infra/package.sh infra/fetch-release.sh
+      - run: shellcheck install.sh infra/package.sh infra/fetch-release.sh .github/rust-tests.sh
       - name: CloudFormation accepts the template
         run: |
           pip install --quiet cfn-lint==1.64.0
