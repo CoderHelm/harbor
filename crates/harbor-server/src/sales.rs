@@ -996,6 +996,6 @@ mod tests {
         for (of, quantity) in [(100, 3), (7, 5), (0, 2), (999, 7)] {
             assert_eq!((0..quantity).map(|n| share(of, 1, quantity, n)).sum::<i64>(), of);
         }
-        assert_eq!((tax_on(1000, 888), tax_on(1, 5000), tax_on(0, 888)), (89, 1, 0));
+        assert_eq!((tax_on(1000, 88_800), tax_on(1, 500_000), tax_on(0, 88_800), tax_on(400, 88_750), tax_on(1200, 88_750)), (89, 1, 0, 36, 107));
     }
 }
