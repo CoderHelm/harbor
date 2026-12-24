@@ -62,6 +62,8 @@ The sums are kept by day and by month. Whoever posts a line only adds a row besi
 
 `GET /v1/payments/{id}/life` traces one payment both ways: back to its invoice, the lines, the membership and its price, and on to refunds, disputes, the payout and the entries in the books. Every state is written down when it changes, so a payment that was declined first and paid later shows both. `missing` names each step that is not known, such as a payout that has not come yet. Harbor knows the day a provider gives for a payout. It does not hear from the bank.
 
+`GET /v1/payments/page?search=` finds a payment by whatever somebody has in hand: `129.00 4 nov 3270` is a sum, a day and the last four digits. Numbers of invoices, providers and payouts work, and names. `understood` says what each word was taken for. The text that a bank prints on a statement is not kept, so it cannot be searched.
+
 `GET /v1/money/open` lists what does not add up, the oldest first: money at the provider that fits nobody here, payout lines that do not match, payments without an answer after an hour, deposits without an owner, payments that are in no payout or deposit after a week, and a provider that has sent no payout for longer than between any of its last ones. `POST /v1/money/open/{kind}/{id}` says who takes care of one. Each is settled where it was before, and leaves the list by itself.
 
 The payment providers' side of this, such as fees and payouts, has been tried with the practice provider and not yet with a real account at Stripe or Adyen.
