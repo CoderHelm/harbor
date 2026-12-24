@@ -13,6 +13,8 @@ async fn what_the_clubs_cost(pool: PgPool) {
     let filled = app(pool.clone());
     harbor::demo::fill(&filled, 1_200, false).await.unwrap();
     harbor::moves::demo::fill(&filled).await.unwrap();
+    // As in a database that has run for a while.
+    sqlx::raw_sql("ANALYZE").execute(&pool).await.unwrap();
     let mut said = String::new();
     for (compiles, most) in [(true, 3), (false, 4)] {
         let mut options = (*pool.connect_options()).clone();
