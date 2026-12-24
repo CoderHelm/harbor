@@ -77,7 +77,7 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
         {here?.area === "Billing" && <WhoCharges />}
         <WithClubs>
           <Routes>
-            {places.filter((p) => !p.part_of).flatMap((p) => [
+            {places.flatMap((p) => [
               <Route key={p.to} path={p.to} element={p.to === "/" && !areas.some((a) => a.pages.includes(p)) && areas[0] ? <Navigate to={areas[0].pages[0]!.to} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,
               ...Object.entries(p.inner ?? {}).map(([path, inner]) => <Route key={p.to + path} path={`${p.to}/${path}`} element={<Needs session={session} any={p.needs}><Fresh page={inner} /></Needs>} />),
             ])}

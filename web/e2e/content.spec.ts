@@ -128,9 +128,26 @@ test("a change waits for a second person, and goes out once it is approved", asy
   await expect(page.locator(".top")).toContainText("live since");
 });
 
-test("nobody approves what they wrote", async () => {
+test("prices, discounts and codes each have one place", async () => {
+  const menu = page.getByRole("navigation", { name: "Menu" }), marked = menu.locator("[aria-current]");
+  await page.goto("/prices");
+  await expect(marked).toHaveText(["Prices"]);
+  await expect(page.locator(".views")).toHaveCount(0);
   await page.goto("/prices/offer");
-  await page.getByRole("button", { name: "New price rule or offer" }).click();
+  await expect(page).toHaveURL(/\/discounts$/);
+  await expect(marked).toHaveText(["Discounts"]);
+  await page.goto("/settings/clubs");
+  await page.getByLabel("Find a setting").fill("accounting");
+  await menu.getByRole("link", { name: "Tax and account codes" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tax and account codes");
+  const codes = await (await page.request.get("/v1/content?kind=account_map&limit=1")).json();
+  await page.goto(`/prices/account_map/${codes.items[0].id}`);
+  await expect(page).toHaveURL(/\/settings\/tax-codes\/account_map\//);
+});
+
+test("nobody approves what they wrote", async () => {
+  await page.goto("/discounts");
+  await page.getByRole("button", { name: "New discount" }).click();
   await page.getByLabel("Name").fill("Rowers");
   await page.getByLabel("Percentage off").fill("10");
   await page.getByRole("button", { name: "Start a draft" }).click();

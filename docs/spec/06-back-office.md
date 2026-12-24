@@ -39,9 +39,10 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Members, Companies | Agreements, and the people a company says it employs | built |
 | Products, Price changes | A new price for everybody on a plan, looked at and corrected before it is planned | built |
 | Products, Products | Plans, packs, services, fees, shop items and what they allow, with price, members and status | built |
-| Products, Prices and Discounts | Prices, price rules and offers, accounting | built |
+| Products, Prices | Prices | built |
+| Products, Discounts | Discounts, codes and other price rules | built |
 | Products, Policies | Freezes, cancellations, unpaid balances, bookings | built |
-| Products, Paperwork | Documents, forms, who signs what, messages | built |
+| Products, Paperwork | Documents, forms, signature rules | built |
 | Approvals | What waits for a second person, releases, and a calendar of what goes out when | built |
 | Settings, Website and news | Pages, news, clubs and hours | built |
 | Settings, Images | The image library, each image with words for people who cannot see it | built |
@@ -64,6 +65,8 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Billing, Payments | Every payment and refund | built |
 | Billing, Payouts | What the provider paid out and what was brought to the bank, against the payments in it | built |
 | Settings, Billing setup | Numbering, tax, accounts, the payment provider, the steps when somebody owes, bills to companies, and the export | built |
+| Settings, Tax and account codes | Which income account and tax category a sale belongs to | built |
+| Settings, Automatic messages | What is sent, and what sets it off | built |
 | Settings, Staff and Roles | Who may come in, what each role can do, and a check of what one person can do and why | built |
 | Settings, Sign in | Company directories, two step, how long a sign-in lasts | built |
 | Settings, API keys | Keys for other programs | built |

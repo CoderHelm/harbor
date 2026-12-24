@@ -64,6 +64,29 @@ test("the menu starts folded on a tablet, and stays as somebody leaves it", asyn
   await expect(page.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: "Room bookings" })).toBeVisible();
 });
 
+test("the area somebody is in stays open after the page is loaded again", async ({ page }) => {
+  await world(page, { at: "club-0-3" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/schedule");
+  const inside = page.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: "Room bookings" });
+  await expect(inside).toBeVisible();
+  await page.reload();
+  await expect(inside).toBeVisible();
+});
+
+test("forty clubs that nobody charges take a few lines, and none is left out", async ({ page }) => {
+  await world(page);
+  await page.route("**/v1/run-by", (r) => r.fulfill({ json: [] }));
+  await page.route("**/v1/billing/nobody-charges", (r) => r.fulfill({ json: Array.from({ length: 40 }, (_, n) => ({ club_id: `club-9-${n}`, club: `Tidewater ${n + 1}`, currency: "USD", memberships: 100 + n, monthly_minor: 1_000_000, since: "2026-12-01T00:00:00Z", why: "nobody_said" })) }));
+  await page.goto("/billing");
+  const lines = page.locator(".who-charges");
+  await expect(lines).toHaveCount(4);
+  await expect(lines.first()).toContainText("Tidewater 40");
+  await expect(lines.last()).toContainText("The same at 37 more clubs, with 4,366 memberships.");
+  await lines.last().getByRole("button", { name: "Show them" }).click();
+  await expect(lines).toHaveCount(40);
+});
+
 test("signing out leaves nothing about the person behind", async ({ page }) => {
   await world(page, { at: "club-0-3" });
   await page.goto("/schedule");

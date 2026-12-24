@@ -12,11 +12,11 @@ const places: Record<string, string | ((get: Get) => Promise<string>)> = {
   "a member who owes": async (get) => `/members/${((await get("/v1/people?standing=owes&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "a frozen member": async (get) => `/members/${((await get("/v1/people?standing=frozen&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "the history of a member": async (get) => `/members/${((await get("/v1/people?limit=1")) as { people: Row[] }).people[0]!.id}/history`,
-  plans: "/plans", prices: "/prices", "price rules": "/prices/offer", rules: "/rules", paperwork: "/paperwork", website: "/website", images: "/images",
+  plans: "/plans", prices: "/prices", discounts: "/discounts", "tax codes": "/settings/tax-codes", "automatic messages": "/settings/messages", rules: "/rules", paperwork: "/paperwork", website: "/website", images: "/images",
   "waiting for review": "/changes", "a review with a code in its name": "/changes", releases: "/changes/releases", calendar: "/changes/calendar",
   "a release": async (get) => `/changes/releases/${((await get("/v1/content/releases")) as Row[])[0]!.id}`,
-  "a plan": record("plan", "/plans"), "a price rule": record("offer", "/prices"), "a freeze rule": record("freeze_policy", "/rules"), "a document": record("document", "/paperwork"), "a form": record("form", "/paperwork"),
-  "a message": record("message", "/paperwork"), "a page": record("page", "/website"), "a club": record("club_details", "/website"), "the versions of a plan": record("plan", "/plans", "/history"), "a change to look at": record("freeze_policy", "/rules", "/changes"),
+  "a plan": record("plan", "/plans"), "a discount": record("offer", "/discounts"), "a freeze rule": record("freeze_policy", "/rules"), "a document": record("document", "/paperwork"), "a form": record("form", "/paperwork"),
+  "a message": record("message", "/settings/messages"), "a page": record("page", "/website"), "a club": record("club_details", "/website"), "the versions of a plan": record("plan", "/plans", "/history"), "a change to look at": record("freeze_policy", "/rules", "/changes"),
   "signing in": "/sign-in", "signing in with a company account": "/sign-in",
   clubs: "/settings/clubs", "adding a club": "/settings/clubs/new", users: "/settings/staff", "inviting someone": "/settings/staff/invite", roles: "/settings/roles", "adding a role": "/settings/roles/new", "sign-in": "/settings/sign-in",
   "connecting microsoft": "/settings/sign-in/new/microsoft", "api keys": "/settings/keys", "adding a key": "/settings/keys/new", "your account": "/account",
@@ -36,7 +36,7 @@ test("the page fits when the clubs come late", async ({ page }) => {
 
 /** What opens on top of a page. */
 const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> = {
-  "a new price rule": ["/prices/offer", (page) => page.getByRole("button", { name: "New price rule or offer" }).click()],
+  "a new discount": ["/discounts", (page) => page.getByRole("button", { name: "New discount" }).click()],
   "about an image": ["/images", async (page) => {
     await page.getByRole("button", { name: "A row of blue tennis courts with white benches" }).click();
     await expect(page.getByRole("complementary", { name: "Image" })).toBeVisible();

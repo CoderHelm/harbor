@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useState } from "react";
-import { useParams } from "react-router";
+import { Navigate, useParams } from "react-router";
 import api, { ask } from "../../api";
 import { useClub } from "../../club";
 import { ago, count, every, local } from "../../format";
@@ -12,7 +12,7 @@ import "../content.css";
 
 const states: [value: string, name: string][] = [["", "Any status"], ["live", "Live"], ["draft", "Has a draft"], ["asked", "Waits for review"], ["approved", "Approved"], ["next", "Starts later"], ["gone", "Not offered any more"]];
 
-/** The records of every kind that belongs on this page, one view for each kind. */
+/** The records of every kind that belongs on this page, one view for each kind. An address from before a kind moved leads to where it is now. */
 function Lists({ page, title, about }: { page: string; title: string; about?: string }) {
   const { kind: code } = useParams();
   const kinds = useKinds();
@@ -20,6 +20,8 @@ function Lists({ page, title, about }: { page: string; title: string; about?: st
   const kind = code ? here.find((k) => k.code === code) : here[0];
   if (kinds.error) return <Page title={title}><Failed error={kinds.error} again={() => kinds.refetch()} /></Page>;
   if (!kinds.data) return <Page title={title}><Loading rows={8} /></Page>;
+  const moved = !kind && kinds.data.find((k) => k.code === code);
+  if (moved) return <Navigate to={pageOf(moved)} replace />;
   if (!kind) return <Page title="Not found"><Empty title="There is nothing at this address" /></Page>;
   return <Kinds key={kind.code} {...{ page, title, about, here, kind }} />;
 }
@@ -76,6 +78,9 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
 
 export const Sell = () => <Lists page="/plans" title="Products" />;
 export const Prices = () => <Lists page="/prices" title="Prices" />;
+export const Discounts = () => <Lists page="/discounts" title="Discounts" />;
+export const TaxCodes = () => <Lists page="/settings/tax-codes" title="Tax and account codes" />;
+export const Messages = () => <Lists page="/settings/messages" title="Automatic messages" />;
 export const Rules = () => <Lists page="/rules" title="Policies" />;
 export const Paperwork = () => <Lists page="/paperwork" title="Paperwork" />;
 export const Website = () => <Lists page="/website" title="Website and news" about="What people read on your website and in your app." />;
