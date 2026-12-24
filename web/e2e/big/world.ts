@@ -5,7 +5,9 @@ export const PEOPLE = 1_000_000;
 export const NOW = "2026-12-23";
 const h = (n: number, salt: number) => { let x = Math.imul(n ^ (salt * 0x9e3779b1), 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); return (x ^ (x >>> 16)) >>> 0; };
 const of = <T,>(list: readonly T[], n: number) => list[n % list.length]!;
-const day = (back: number) => new Date(Date.parse(`${NOW}T12:00:00Z`) - back * 86_400_000).toISOString().slice(0, 10);
+const days = new Map<number, string>();
+/** A million people share a few thousand days, so each is written once. */
+const day = (back: number) => days.get(back) ?? days.set(back, new Date(Date.parse(`${NOW}T12:00:00Z`) - back * 86_400_000).toISOString().slice(0, 10)).get(back)!;
 
 const bases = "Abara,Adeyemi,Aldana,Almeida,Amari,Anders,Arrow,Asante,Aziz,Baird,Banks,Barros,Bell,Benning,Berg,Bianchi,Blum,Boateng,Brandt,Bristow,Calder,Calloway,Cardoso,Castellano,Chen,Cole,Conti,Cruz,Dahl,Danso,Dekker,Diallo,Dorsey,Duarte,Eastwick,Ek,Ellery,Engel,Esposito,Falk,Farah,Ferreira,Finch,Fontaine,Frost,Garrido,Grady,Greco,Gupta,Haas,Hale,Harrow,Hassan,Hollis,Ibarra,Ito,Jansen,Jensen,Kaur,Keane,Kimura,Klein,Kovac,Laurent,Lind,Lopes,Lund,Marchetti,Marlow,Mbeki,Mensah,Moran,Moreau,Moreno,Moss,Nadeem,Nakano,Nasser,Novak,Nwosu,Okafor,Okonjo,Olsen,Ortega,Osei,Palmer,Park,Patel,Pell,Petrov,Pruitt,Quint,Rahman,Ramos,Reyes,Ricci,Rossi,Rowe,Saito,Santoro,Sarr,Shah,Silva,Singh,Sorrel,Sousa,Stone,Strand,Tanaka,Teller,Toure,Tran,Umar,Vale,Varga,Vega,Voss,Ward,Weiss,Whitfield,Whitlock,Winters,Wolfe,Yamada,Yilmaz,Young,Zamora,Zhang,Ziegler".split(",");
 const seconds = ["Bell", "Cole", "Dahl", "Finch", "Lund", "Rowe", "Vale", "Ward"];
@@ -58,6 +60,7 @@ const everything = "people.read,people.write,memberships.read,memberships.write,
 export const roles = {
   "regional-manager": { name: "Nora Whitfield", permissions: everything, at: regionRows.slice(0, 3).flatMap((r) => r.clubs) as string[] | null },
   "front-desk": { name: "Jo Ek", permissions: "people.read,people.write,memberships.read,memberships.sell,accounts.read,schedule.read,bookings.write,desk.use,documents.read,documents.write".split(","), at: ["club-0-3"] as string[] | null },
+  finance: { name: "Ada Rowe", permissions: "people.read,memberships.read,accounts.read,billing.read,billing.write,billing.refund,content.read,export.read".split(","), at: null as string[] | null },
   administrator: { name: "Grace Lin", permissions: [...everything, "health.read", "content.publish", "imports.run", "settings.manage", "webhooks.manage"], at: null as string[] | null },
 };
 export type Role = keyof typeof roles;

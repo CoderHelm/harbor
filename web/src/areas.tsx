@@ -94,11 +94,11 @@ export const places: Place[] = [
   { area: "Products", name: "Prices", to: "/prices", page: Prices, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Prices, ":kind/:id/*": Entry }, also: "price list cost" },
   { area: "Products", name: "Policies", to: "/rules", page: Rules, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Rules, ":kind/:id/*": Entry }, also: "freeze cancel unpaid booking policy signature rules agreements" },
   { area: "Products", name: "Paperwork", to: "/paperwork", page: Paperwork, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Paperwork, ":kind/:id/*": Entry }, also: "documents waivers contracts forms signatures" },
+  { area: "Products", name: "Images", to: "/images", page: Images, needs: ["content.read"], menu: ["content.write"], also: "photos pictures media library" },
   { area: "Products", name: "Price changes", to: "/price-increases", page: Increases, needs: ["memberships.read"], menu: ["content.write", "content.publish"], inner: { ":id": Increase } },
   { area: "Products", name: "Approvals", to: "/changes", page: Reviews, needs: ["content.read"], inner: { releases: Releases, "releases/:id": OneRelease, calendar: Calendar }, also: "review approve publish release calendar changes yes second person", linked: true },
   { area: "Settings", part: "Organization", name: "Clubs", to: "/settings/clubs", page: Clubs, needs: ["settings.manage"], inner: { new: NewClub }, also: "locations sites time zone currency" },
   { area: "Settings", part: "Organization", name: "Club hours", to: "/settings/club-hours", page: ClubHours, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": ClubHours, ":kind/:id/*": Entry }, also: "opening hours holidays closed address contact" },
-  { area: "Settings", part: "Organization", name: "Images", to: "/images", page: Images, needs: ["content.read"], menu: ["content.write"], also: "photos pictures media library" },
   ...(HOSTED ? [{ area: "Settings" as const, part: "Organization" as const, name: "Your organization", to: "/settings/team", page: YourTeam, needs: ["settings.manage"], also: "address delete close leave" }] : []),
   // Whoever runs a server with many teams updates it, and may be let in to help.
   HOSTED ? { area: "Settings", part: "Organization", name: "Support", to: "/settings/support", page: Help, needs: ["settings.manage"], also: "help let in" }
