@@ -14788,6 +14788,218 @@
         }
       }
     },
+    "/v1/reports/attendance": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Who came to the classes of a span, by class, coach, room, hour, weekday or club, against the span before or a year before.",
+        "operationId": "readReportAttendance",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day. Left out it follows from `days`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "How many days up to the last one, when `from` is left out. Left out is 28.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day. Left out is the last one that is over at all of these clubs, and it cannot be later.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "`class`, `coach`, `room`, `hour`, `weekday` or `club`. Left out is `class`. By coach it only counts clubs where you may change the schedule.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "against",
+            "in": "query",
+            "description": "`before`, as many whole weeks back as the span needs, or `year`, 52 weeks back. Left out is `before`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Only rows whose name has these words.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`name`, `classes`, `places`, `booked`, `came`, `no_shows`, `late_cancellations`, `not_marked`, `fill`, `average` or `change`. With `-` in front, the largest first.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportAttendance"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports/members": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "How many members there were, who joined and who left in a span, by plan or club, against the span before or a year before.",
+        "operationId": "readReportMembers",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day. Left out it follows from `days`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "How many days up to the last one, when `from` is left out. Left out is 28.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day. Left out is the last one that is over at all of these clubs, and it cannot be later.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "`plan` or `club`. Left out is `plan`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "against",
+            "in": "query",
+            "description": "`before`, as many whole weeks back as the span needs, or `year`, 52 weeks back. Left out is `before`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Only rows whose name has these words.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`name`, `members`, `joined`, `left`, `moved`, `frozen`, `leaving` or `change`. With `-` in front, the largest first. Left out is `-members`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportMembers"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/reports/overview": {
       "get": {
         "tags": [
@@ -14852,13 +15064,13 @@
         "tags": [
           "Reports"
         ],
-        "summary": "The rows one number counts on a day: classes by the time they begin, people by name. For what is about a person it also takes the permission to see people there.",
+        "summary": "The rows one number counts on a day or over several: classes by the time they begin, people by the day and then by name. For what is about a person it also takes the permission to see people there.",
         "operationId": "listReportRows",
         "parameters": [
           {
             "name": "number",
             "in": "query",
-            "description": "The code of the number, such as `joined`.",
+            "description": "The code of the number, such as `joined`, or `left` for the memberships whose last day it was.",
             "required": true,
             "schema": {
               "type": "string"
@@ -14871,6 +15083,33 @@
             "schema": {
               "type": "string",
               "format": "date"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day, when it is about several. Then `day` is the last one.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "Only what one row of a report counts, with the id of that row in `key`. For classes `class`, `coach`, `room`, `hour`, `weekday` or `club`, and for people `plan` or `club`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -35069,6 +35308,215 @@
           }
         }
       },
+      "ReportAttendance": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "before_from",
+          "before_to",
+          "as_of",
+          "clubs",
+          "clubs_compared",
+          "total",
+          "days",
+          "rows",
+          "found",
+          "limits"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "before_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "before_to": {
+            "type": "string",
+            "format": "date"
+          },
+          "clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs it counts."
+          },
+          "clubs_compared": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them had classes on the same day of both spans at least once."
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportAttendedDay"
+            },
+            "description": "Every day of the span."
+          },
+          "found": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "limits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportSplitLimit"
+            },
+            "description": "The splits that cannot show every span at these clubs, so that a page can say it before somebody chooses one."
+          },
+          "median_fill": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The fill rate of the row in the middle, from 0 to 1."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportAttendedRow"
+            },
+            "description": "At most 500. `found` says how many there are."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "total": {
+            "$ref": "#/components/schemas/ReportAttended"
+          }
+        }
+      },
+      "ReportAttended": {
+        "type": "object",
+        "description": "The classes of a span added up. The fill rate is `booked` of `places`.",
+        "required": [
+          "classes",
+          "places",
+          "booked",
+          "came",
+          "no_shows",
+          "late_cancellations",
+          "not_marked",
+          "now"
+        ],
+        "properties": {
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Those who came on the days before that they are compared with. Null when no day can be compared."
+          },
+          "booked": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "came": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People marked as there."
+          },
+          "classes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "late_cancellations": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "no_shows": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "not_marked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Classes that are over, had bookings, and nobody said who came."
+          },
+          "now": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those who came on days that can be compared: the club had classes on that day and on the same day of the span before."
+          },
+          "percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The change in percent. Null when the earlier number is under 50, where a percentage says nothing."
+          },
+          "places": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ReportAttendedDay": {
+        "type": "object",
+        "required": [
+          "day",
+          "came",
+          "now"
+        ],
+        "properties": {
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "came": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "now": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those who came at the clubs that can be compared on this day."
+          }
+        }
+      },
+      "ReportAttendedRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "sums"
+        ],
+        "properties": {
+          "club_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The club of a room, or of a class that only one club has."
+          },
+          "id": {
+            "type": "string",
+            "description": "The class, coach, room or club, the hour from `00` to `23`, the weekday from `1` for Monday, or `none`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "sums": {
+            "$ref": "#/components/schemas/ReportAttended"
+          }
+        }
+      },
       "ReportClub": {
         "type": "object",
         "required": [
@@ -35189,6 +35637,230 @@
           },
           "year": {
             "$ref": "#/components/schemas/ReportCompared"
+          }
+        }
+      },
+      "ReportMemberSums": {
+        "type": "object",
+        "description": "`began` + `joined` - `left` + `moved` is `members`.",
+        "required": [
+          "began",
+          "joined",
+          "left",
+          "moved",
+          "members",
+          "frozen",
+          "leaving"
+        ],
+        "properties": {
+          "against": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportMembersAgainst",
+                "description": "Against the span before, only at clubs that had members then. Null when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "began": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that were going on, frozen or not, before the first day."
+          },
+          "frozen": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of `members` that were frozen on the last day."
+          },
+          "joined": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that began in the span, at the club and on the plan where they began."
+          },
+          "leaving": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of `members` whose last day is known by now."
+          },
+          "left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those whose last day was in the span. Going on at another club or on another plan is not leaving."
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that went on after the last day, frozen or not."
+          },
+          "moved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that came from another club or plan, less those that went to one."
+          }
+        }
+      },
+      "ReportMembers": {
+        "type": "object",
+        "description": "The memberships of a span. A membership that covers a family counts once.",
+        "required": [
+          "from",
+          "to",
+          "before_from",
+          "before_to",
+          "as_of",
+          "clubs",
+          "clubs_compared",
+          "total",
+          "days",
+          "rows"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "before_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "before_to": {
+            "type": "string",
+            "format": "date"
+          },
+          "clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs it counts."
+          },
+          "clubs_compared": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them had members at the end of the span before."
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportMembersDay"
+            },
+            "description": "Every day of the span."
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportMembersRow"
+            }
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "total": {
+            "$ref": "#/components/schemas/ReportMemberSums"
+          }
+        }
+      },
+      "ReportMembersAgainst": {
+        "type": "object",
+        "required": [
+          "members",
+          "joined",
+          "left"
+        ],
+        "properties": {
+          "joined": {
+            "$ref": "#/components/schemas/ReportMembersChange"
+          },
+          "left": {
+            "$ref": "#/components/schemas/ReportMembersChange"
+          },
+          "members": {
+            "$ref": "#/components/schemas/ReportMembersChange"
+          }
+        }
+      },
+      "ReportMembersChange": {
+        "type": "object",
+        "required": [
+          "now",
+          "before"
+        ],
+        "properties": {
+          "before": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "now": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The change in percent. Null when the earlier number is under 50, where a percentage says nothing."
+          }
+        }
+      },
+      "ReportMembersDay": {
+        "type": "object",
+        "required": [
+          "day",
+          "joined",
+          "left",
+          "moved",
+          "members"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "joined": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "left": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that went on after this day."
+          },
+          "moved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that came from a club that is not counted here, less those that went to one."
+          }
+        }
+      },
+      "ReportMembersRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "sums"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The plan or the club."
+          },
+          "name": {
+            "type": "string"
+          },
+          "sums": {
+            "$ref": "#/components/schemas/ReportMemberSums"
           }
         }
       },
@@ -35452,13 +36124,13 @@
           "total": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ReportRowsTotal"
+                "$ref": "#/components/schemas/ReportRowsTotal",
+                "description": "How many rows there are, on the first page only."
               },
               {
                 "type": "null"
               }
-            ],
-            "description": "How many rows there are, on the first page only."
+            ]
           }
         }
       },
@@ -35482,6 +36154,24 @@
             "type": "integer",
             "format": "int64",
             "description": "The number itself."
+          }
+        }
+      },
+      "ReportSplitLimit": {
+        "type": "object",
+        "required": [
+          "by",
+          "days"
+        ],
+        "properties": {
+          "by": {
+            "type": "string",
+            "description": "`class`, `coach`, `room` or `hour`."
+          },
+          "days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "About how many days it can show at once: whole weeks, when it is one at least."
           }
         }
       },
