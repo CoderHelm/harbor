@@ -4990,3 +4990,85 @@ async fn whoever_is_free_now_and_pays_later_is_counted_before_payments_move(pool
     let ready = boss.get(&format!("/v1/clubs/{club}/moving/ready")).await.body;
     assert_eq!((&ready["memberships"], &ready["payers"]), (&json!(3), &json!(2)), "{ready}");
 }
+
+/// Loads a credit for Fay that cannot be read in. Whether anything waits for it, and what the page of the import says of it.
+async fn a_credit_lost(app: &App, boss: &Client, club: &str) -> (bool, Vec<String>) {
+    let import = load(app, &with_balances(&format!("b8,fay,{club},-31.00,USD,31 January\n"))).await;
+    let waits = boss.get(&format!("/v1/imports/{}/balances", import.id)).await.body.as_array().unwrap().iter().any(|b| b["open"] == json!(true));
+    let sql = "SELECT message FROM platform.import_problem WHERE batch_id = $1 AND severity = 'refused' AND file = 'balances' ORDER BY id";
+    (waits, sqlx::query_scalar(sql).bind(import.id).fetch_all(&app.pool).await.unwrap())
+}
+
+const GIVE_IT_HERE: &str = "Fay Lund: 31.00 USD in credit did not come in. Harbor charges them already, so nothing waits for this. Give it to them in Harbor as a credit, or they pay too much.";
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_credit_lost_where_harbor_charges_is_told_and_holds_nothing(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    start(&boss, "Tidewater North").await;
+    load(&app, &export("fay", month(0), "80.00")).await;
+    let (n, fay) = (id(&pool, "clubs", "N").await, id(&pool, "people", "fay").await);
+    let (waits, said) = a_credit_lost(&app, &boss, "N").await;
+    assert!(waits && !said.iter().any(|s| s == GIVE_IT_HERE), "{said:?}");
+    // Switched, and nobody has confirmed it. The first bill is still to come, so the credit has to wait for a person.
+    harbor_charges(&pool, n, true).await;
+    sqlx::query("UPDATE platform.run_by SET charge_from = NULL WHERE club_id = $1 AND area = 'payments'").bind(n).execute(&pool).await.unwrap();
+    let (waits, said) = a_credit_lost(&app, &boss, "N").await;
+    assert!(waits && !said.iter().any(|s| s == GIVE_IT_HERE), "{said:?}");
+    // Confirmed.
+    harbor_charges(&pool, n, true).await;
+    let (waits, said) = a_credit_lost(&app, &boss, "N").await;
+    assert!(!waits && said.iter().filter(|s| *s == GIVE_IT_HERE).count() == 1, "{said:?}");
+    assert_eq!(whose(&pool, n, fay).await, (true, true, true));
+    // So it is at a club that Harbor always ran, where nobody ever said who charges.
+    sqlx::query("DELETE FROM platform.run_by WHERE club_id = $1 AND area = 'payments'").bind(n).execute(&pool).await.unwrap();
+    let (waits, said) = a_credit_lost(&app, &boss, "N").await;
+    assert!(!waits && said.iter().any(|s| s == GIVE_IT_HERE), "{said:?}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_credit_of_an_unknown_club_holds_only_where_harbor_does_not_charge_yet(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    let (waits, _) = a_credit_lost(&app, &boss, "Z9").await;
+    pass(&boss, &north).await;
+    let (n, fay) = (id(&pool, "clubs", "N").await, id(&pool, "people", "fay").await);
+    let holds = async || sqlx::query_scalar::<_, bool>("SELECT platform.credit_waits($1, $2, NULL)").bind(n).bind(fay).fetch_one(&pool).await.unwrap();
+    assert_eq!((waits, holds().await), (true, true));
+    assert!(no_switch(&boss, &north).await.contains("Fay Lund: 31.00 USD in credit"));
+    harbor_charges(&pool, n, true).await;
+    assert_eq!((holds().await, whose(&pool, n, fay).await), (false, (true, true, true)));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_month_that_waits_for_somebodys_credit_says_so(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = only_fay_is_here(&app, &boss, &pool).await;
+    let (n, cy) = (id(&pool, "clubs", "N").await, id(&pool, "people", "cy").await);
+    shared_anyway(&pool, None).await;
+    comes(&app, &boss, &north, cy).await;
+    let waits = async |on: bool| {
+        let sql = if on {
+            "INSERT INTO platform.balance_out (id, source, key, batch_id, old_id, payer_file, payer_key, club_key, currency, amount_text, amount_minor, file, line, cause, why)
+             SELECT gen_random_uuid(), 'old', 'b9', id, 'b9', 'people', 'cy', 'N', 'USD', '-5.00', -500, 'balances', 2, 'as_of', 'as_of is not a date.'
+             FROM platform.import_batch WHERE source = 'old' ORDER BY created_at DESC LIMIT 1"
+        } else {
+            "UPDATE platform.balance_out SET gone_at = now()"
+        };
+        assert_eq!(sqlx::query(sql).execute(&pool).await.unwrap().rows_affected(), 1);
+    };
+    waits(true).await;
+    let held = bill_month(&app, n, month(0)).await;
+    assert_eq!(bills(&pool).await, []);
+    let check = boss.get(&format!("/v1/billing/runs/{held}/check")).await.body;
+    let row = check["listed"].as_array().unwrap().iter().find(|l| l["payer"] == "Fay Lund").unwrap_or_else(|| panic!("{check}"));
+    assert_eq!(row["in_the_way"], json!([{ "person_id": cy, "company_id": null, "name": "Cy Moss", "reason": "credit_waits" }]));
+    assert!(row["note"].as_str().unwrap().starts_with("Cy Moss pays a part, and credit of Cy Moss from the switch is still open."), "{row}");
+    waits(false).await;
+    bill_month(&app, n, month(0)).await;
+    let mut billed: Vec<_> = bills(&pool).await.into_iter().map(|(who, _, total, _)| (who, total)).collect();
+    billed.sort();
+    assert_eq!(billed, [("Cy".to_string(), 2_640), ("Fay".to_string(), 5_360)]);
+}

@@ -2049,7 +2049,16 @@ async fn keep_balances(db: &mut PgConnection, batch: Uuid, checked: &Checked, or
     let here: Vec<&str> = rows.iter().filter(|r| !late.contains_key(&r.line)).map(|r| r.id.as_str()).collect();
     // Files without any balances say nothing about those that wait.
     let sent = checked.files.iter().any(|f| f.spec.name == "balances");
-    balances::keep(db, batch, &checked.source, whole && sent, &lost, &here).await
+    let out: Vec<&Lost> = balances::keep(db, batch, &checked.source, whole && sent, &lost, &here).await?.into_iter().map(|n| &lost[n]).collect();
+    if out.is_empty() {
+        return Ok(());
+    }
+    let told = balances::told(db, &checked.source, &out).await?;
+    let rows = out
+        .iter()
+        .zip(told)
+        .map(|(l, message)| origin.mark(json!({ "severity": "refused", "file": "balances", "line": l.it.line, "old_id": l.it.id, "message": message })));
+    save_problems(db, batch, &rows.collect::<Vec<_>>()).await
 }
 
 /// An opening balance that a person types in.

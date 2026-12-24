@@ -1,3 +1,10 @@
+-- A balance whose club cannot be told holds its payer only where Harbor does not charge yet. Before a club switches
+-- it is asked about, whichever club it may be for.
+CREATE OR REPLACE FUNCTION platform.credit_waits(club uuid, person uuid, company uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM platform.balance_waits w WHERE w.open AND (w.person_id = $2 OR w.company_id = $3) AND (w.amount_minor < 0 OR w.amount_minor IS NULL)
+    AND (w.club_id = $1 OR w.club_id IS NULL AND NOT billing.charged_here($1)))
+$$;
+
 -- Nobody is charged while credit of theirs has not come in. Whoever pays in person is not charged by a system, and a
 -- payment that was taken is only written down.
 CREATE OR REPLACE FUNCTION platform.guard_charge() RETURNS trigger LANGUAGE plpgsql AS $$
