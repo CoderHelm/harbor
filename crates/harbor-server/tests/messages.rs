@@ -560,7 +560,7 @@ async fn a_message_says_truthfully_why_it_comes(pool: PgPool) {
     // A parent who is no member hears of the child.
     sql(&p, "UPDATE memberships.membership SET state = 'ended', ends_on = starts_on").await;
     let waiver = p.template("waiver", "Waiver", "At your own risk, {{full_name}}.", json!([])).await;
-    p.made("/v1/document-requirements", json!({ "template_id": waiver, "age_to": 17 })).await;
+    p.asks_for(json!({ "template_id": waiver, "age_to": 17 })).await;
     p.made(&format!("/v1/people/{}/sign-links", p.leo), json!({ "address": "https://harbor.example.com", "send": true })).await;
     ends("because you are a parent or guardian of Leo").await;
 }
@@ -757,7 +757,7 @@ async fn a_paper_is_reminded_of_once_and_the_copy_comes_by_mail(pool: PgPool) {
     let p = place(pool).await;
     p.sends().await;
     let waiver = p.template("waiver", "Waiver", "At your own risk, {{full_name}}.", json!([])).await;
-    p.made("/v1/document-requirements", json!({ "template_id": waiver, "age_to": 17 })).await;
+    p.asks_for(json!({ "template_id": waiver, "age_to": 17 })).await;
     p.made(&format!("/v1/people/{}/sign-links", p.leo), json!({ "address": "https://harbor.example.com", "send": true })).await;
     assert_eq!(log(&p).await[0].0, "guardian_asked");
     sql(&p, "UPDATE messages.club_rule SET sends_from = now() - interval '9 days'").await;
