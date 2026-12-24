@@ -19,7 +19,7 @@ use super::text::put;
 use super::{CLUB_RULE, ClubRule, club_rule, prepare, prices};
 use crate::access::{AtClub, Club};
 use crate::app::{App, Job};
-use crate::auth::{self, Caller};
+use crate::auth::{self, Caller, Someone};
 use crate::change::{Answer, audit, begin_change, event};
 use crate::error::{Error, Problem, Result};
 use crate::outside::{check_url, signed_by};
@@ -229,6 +229,34 @@ pub async fn save_person_language(
     let actor = caller.actor();
     audit(tx, &actor, "language.set", ("person", id), Some(id), None, Some(serde_json::to_value(&body)?)).await?;
     event(tx, &actor, "person.updated", ("person", id), 1, json!({ "changed": ["language"] })).await?;
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &body)?).await
+}
+
+/// The language Harbor writes to you in.
+#[utoipa::path(get, path = "/v1/session/language", operation_id = "readOwnLanguage", tag = "Session", responses((status = 200, body = PersonLanguage)))]
+pub async fn own_language(State(app): State<App>, Someone(caller): Someone) -> Result<Json<PersonLanguage>> {
+    let staff = caller.person()?;
+    let own: Option<PersonLanguage> =
+        sqlx::query_as("SELECT language FROM messages.staff_language WHERE staff_id = $1").bind(staff).fetch_optional(&app.pool).await?;
+    Ok(Json(own.unwrap_or(PersonLanguage { language: None })))
+}
+
+/// Choose the language Harbor writes to you in. A message without a text in it comes in that of the club.
+#[utoipa::path(put, path = "/v1/session/language", operation_id = "changeOwnLanguage", tag = "Session", request_body = PersonLanguage,
+    responses((status = 200, body = PersonLanguage), (status = 422, body = Problem)))]
+pub async fn save_own_language(State(app): State<App>, Someone(caller): Someone, headers: HeaderMap, Json(body): Json<PersonLanguage>) -> Result<Answer> {
+    let staff = caller.person()?;
+    if let Some(l) = &body.language {
+        language("language", l)?;
+    }
+    let mut change = begin_change!(app, caller, headers, body, "PUT /v1/session/language");
+    let tx = &mut change.tx;
+    sqlx::query("INSERT INTO messages.staff_language (staff_id, language) VALUES ($1, $2) ON CONFLICT (staff_id) DO UPDATE SET language = excluded.language, updated_at = now()")
+        .bind(staff)
+        .bind(&body.language)
+        .execute(&mut **tx)
+        .await?;
+    audit(tx, &caller.actor(), "language.set", ("staff_user", staff), None, None, Some(serde_json::to_value(&body)?)).await?;
     change.finish(&app, Answer::unversioned(StatusCode::OK, &body)?).await
 }
 
