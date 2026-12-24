@@ -137,7 +137,7 @@ export function Calendar() {
 
   const month = useMonth(id, day, view === "month"), ofMonth = useMemo(() => (view === "month" ? matching(monthSessions(month.weeks), v).toSorted(byStart) : []), [view, month.weeks, v.kinds.join(), v.rooms.join(), v.coaches.join(), v.shows.join(), v.search]);
   const look = useClassColumns(kinds, now);
-  const inView = view === "month" ? ofMonth : inWeek ? found : inDay, on = inView.filter((s) => s.state !== "cancelled"), ahead = inView.filter((s) => startOf(s) > at), planned = span.data?.planned ?? 0;
+  const inView = view === "month" ? ofMonth.filter((s) => s.starts_local.startsWith(day.slice(0, 7))) : inWeek ? found : inDay, on = inView.filter((s) => s.state !== "cancelled"), ahead = inView.filter((s) => startOf(s) > at), planned = span.data?.planned ?? 0;
   const toggle = (name: "kind" | "show", its: string[], one: string) => set({ [name]: its.includes(one) ? its.filter((x) => x !== one) : [...its, one] });
   const number = (t: Trouble) => ahead.filter((s) => has(s, t)).length, open1 = number("cover") + number("coach");
   const title = inWeek ? daySpan(from, to) : view === "month" ? monthName.format(new Date(`${day}T00:00:00Z`)) : phone ? `${dayName(day, true)}, ${shortDay(day)}` : longDay(day);
@@ -189,6 +189,7 @@ export function Calendar() {
           ]} />}
           {slim && !seeking && !v.search ? <IconButton icon="search" label={finds} onClick={() => setSeeking(true)} /> : <input type="search" className="cal-search" autoFocus={slim && seeking} placeholder={v.by === "club" ? "Club" : "Class, room or coach"} aria-label={finds} value={v.search} onChange={(e) => set({ q: e.target.value })} onBlur={() => setSeeking(false)} />}
           {chips.map(([key, name, off]) => <button type="button" key={key} className="cal-chip" aria-label={`Remove ${name}`} onClick={off}>{name}<Icon name="close" size={14} /></button>)}
+          {v.by === "club" && <p className="cal-facts"><span>Classes in each hour</span><span className="cal-shade">Empty<i aria-hidden="true" />Full</span></p>}
           {v.by !== "club" && (view === "month" ? month.weeks.some((w) => w.data) : span.data && !span.isPlaceholderData) && <p className="cal-facts" role="status">
             {open1 > 0 && <button type="button" className="bad" onClick={() => set({ cover: "yes", class: undefined })}>{slim ? `${count(open1)} no coach` : [number("cover") && `${count(number("cover"))} ${counted("cover", number("cover"))}`, number("coach") && `${count(number("coach"))} no coach`].filter(Boolean).join(", ")}</button>}
             {number("closed") > 0 && <button type="button" className="bad" aria-pressed={v.shows.includes("closed")} onClick={() => toggle("show", v.shows, "closed")}>{count(number("closed"))} {slim ? "closed" : counted("closed", number("closed"))}</button>}
@@ -211,7 +212,7 @@ export function Calendar() {
       </div>
       {v.open && <SessionPanel key={v.open} id={v.open} onClose={() => set({ class: undefined })} />}
       {away && !v.open && !v.covers && <AwayPanel key={away.id} coach={away} day={day < today ? today : day} onClose={() => setAway(undefined)} />}
-      {v.covers && !v.open && span.data && <CoverPanel club={id} title={title} from={view === "month" ? month.weeks[0]!.from : inWeek ? from : day} to={view === "month" ? shift(month.weeks.at(-1)!.from, 6) : inWeek ? to : day} sessions={inView} today={today} coaches={lists.coaches} setup={lists.setup} writes={writes} onOpen={(x) => set({ class: x })} onClose={() => set({ cover: undefined })} />}
+      {v.covers && !v.open && span.data && <CoverPanel club={id} title={title} from={view === "month" ? `${day.slice(0, 7)}-01` : inWeek ? from : day} to={view === "month" ? shift(turnMonth(day, 1), -1) : inWeek ? to : day} sessions={inView} today={today} coaches={lists.coaches} setup={lists.setup} writes={writes} onOpen={(x) => set({ class: x })} onClose={() => set({ cover: undefined })} />}
       {adding && <ClassForm club={id} start={adding} onClose={() => setAdding(undefined)} />}
       {publishing && club && <Publish club={club} from={today} onClose={() => setPublishing(false)} />}
       {making && <PublishChosen club={id} its={chosen} sessions={all ?? []} now={now} onClose={() => setMaking(false)} onDone={() => { setMaking(false); clear(); }} />}

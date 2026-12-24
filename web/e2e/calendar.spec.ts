@@ -348,8 +348,12 @@ test("a month says of each day how much is on and what needs somebody", async ({
   const day = page.locator(".cal-month [role=cell] > button[aria-description^='Wednesday, January 13,']");
   await expect(day).toHaveAccessibleDescription("Wednesday, January 13, 138 classes, 4 need cover, 1 no coach, 2 in a closed room, 3 not published");
   // Each day names the kinds in the same order.
-  const kinds = await page.locator(".cal-month [role=cell]").evaluateAll((all) => all.map((c) => [...c.querySelectorAll(".cal-month-line")].map((l) => l.children[1]!.textContent).join()));
+  const kinds = await page.locator(".cal-month [role=cell]:not(.other)").evaluateAll((all) => all.map((c) => [...c.querySelectorAll(".cal-month-line")].map((l) => l.children[1]!.textContent).join()));
   expect(new Set(kinds).size).toBe(1);
+  // Of the days of another month only how many classes there are.
+  await expect(page.locator(".cal-month .other")).toHaveCount(4);
+  await expect(page.locator(".cal-month .other .cal-month-line")).toHaveCount(0);
+  await expect(page.locator(".cal-month .other").first()).toContainText("128 classes");
   await page.getByRole("button", { name: "Next month" }).click();
   await expect(page.getByRole("heading", { name: "February 2027" })).toBeVisible();
   await page.getByRole("button", { name: "Month before" }).click();
@@ -405,6 +409,7 @@ test("a day of 250 clubs asks only for the clubs in sight", async ({ page }) => 
   await page.goto("/schedule?view=day&by=club");
   await expect(page.locator(".cal-club").filter({ hasText: "Tidewater Bay" }).first()).toContainText("3 need cover");
   expect(asked).toBeLessThan(40);
+  await expect(page.getByText("EmptyFull")).toBeVisible();
   await page.getByLabel("Find a club").fill("grove 12");
   await expect(page.locator(".cal-club:not(.heads)")).toHaveCount(1);
   await page.getByRole("button", { name: "Tidewater Grove 12" }).click();
