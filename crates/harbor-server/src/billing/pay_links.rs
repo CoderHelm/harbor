@@ -19,7 +19,7 @@ use super::{failures, harbor, provider_said, settings};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, event};
-use crate::db::not_long;
+use crate::db::{fixed, not_long};
 use crate::error::{Error, Problem, Result};
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -347,22 +347,26 @@ pub async fn follow(app: &App) -> Result<()> {
             tracing::error!(%payment, error = %e, "could not ask about a page to pay on");
         }
     }
-    let mut tx = app.pool.begin().await?;
-    let late: Vec<Uuid> = sqlx::query_scalar(
-        "WITH late AS (
-           UPDATE billing.method_link l SET listed_at = now() FROM billing.payment p WHERE p.id = l.payment_id AND p.cause = 'link' AND p.state IN ('sent', 'pending')
-             AND p.created_at < now() - interval '1 day' AND (l.listed_at IS NULL OR l.listed_at < now() - interval '1 day') RETURNING p.id, l.page_state)
+    let late = "p.id = l.payment_id AND p.cause = 'link' AND p.state IN ('sent', 'pending') AND p.created_at < now() - interval '1 day'
+      AND (l.listed_at IS NULL OR l.listed_at < now() - interval '1 day')";
+    let open: Vec<Uuid> = sqlx::query_scalar(fixed(format!("SELECT DISTINCT p.id FROM billing.payment p JOIN billing.method_link l ON {late} ORDER BY p.id")))
+        .fetch_all(&app.pool)
+        .await?;
+    let list = format!(
+        "WITH late AS (UPDATE billing.method_link l SET listed_at = now() FROM billing.payment p WHERE p.id = $1 AND {late} RETURNING p.id, l.page_state)
          UPDATE billing.payment p SET version = p.version + 1, look = CASE WHEN p.found_ref IS NOT NULL THEN p.look WHEN late.page_state = 'done'
              THEN 'The provider says that this was paid on its page, and its notice has not come. Nothing else is charged. Look why at the provider, and have it send the notice again.'
              ELSE 'The provider has not said for a day how its page ended, so this may still be paid. Nothing else is charged. Look for it at the provider.' END
-         FROM late WHERE p.id = late.id RETURNING p.id",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    for id in late {
-        failures::hangs(&mut tx, id).await?;
+         FROM late WHERE p.id = late.id"
+    );
+    for id in open {
+        let mut tx = app.pool.begin().await?;
+        payments::held(&mut tx, id).await?;
+        if sqlx::query(fixed(list.clone())).bind(id).execute(&mut *tx).await?.rows_affected() > 0 {
+            failures::hangs(&mut tx, id).await?;
+        }
+        tx.commit().await?;
     }
-    tx.commit().await?;
     app.publish().await;
     Ok(())
 }
@@ -544,6 +548,9 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if let Some(number) = pay.found_ref.as_ref().filter(|_| waits(&pay)) {
         return Err(Error::conflict(format!("Somebody found this at the provider as {number}. Say first that it was another payment.")));
     }
+    if !payments::record_what_waits(&app, id).await? {
+        return Err(Error::conflict(payments::NOT_WRITTEN_DOWN));
+    }
     let at_reader = pay.terminal_id.is_some() && matches!(pay.state.as_str(), "sent" | "unknown") && !pay.took_other();
     let reader = if at_reader { ask_reader(&app, id).await? } else { None };
 
@@ -585,6 +592,11 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 "The card reader gives no answer at the moment, so only the provider's own records can say whether this was paid. Ask again later, or confirm that you looked there.",
             ));
         }
+        if payments::stop_unless_asked(&app, id).await? {
+            return Err(Error::conflict(
+                "Harbor is asking the provider about this at this moment, or waits for a question that stopped halfway, so it can have been taken. Try again in five minutes, or in two hours if it still says this. Look at the provider again before that.",
+            ));
+        }
         let club = settings::club(&mut tx, pay.club_id).await?;
         payments::not_taken(&mut tx, &club, &pay, &why, failures::LET_GO).await?;
     }
@@ -592,6 +604,7 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let what = json!({ "looked_there": true, "reader": reader, "given_back": pay.took_other(), "club_id": pay.club_id, "reason": found, "amount_minor": pay.amount_minor, "currency": pay.currency });
     audit(&mut tx, &caller.actor(), "payment.let_go", ("payment", id), payer.person_id, None, Some(what)).await?;
     event(&mut tx, &caller.actor(), "payment.let_go", ("payment", id), pay.version + 1, json!({ "account_id": payer.id })).await?;
+    payments::stop_what_is_wrong(&app, &mut tx, Some(payer.id)).await?;
     let payment = payments::one(&mut tx, id).await?;
     tx.commit().await?;
     app.publish().await;

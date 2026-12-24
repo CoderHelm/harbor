@@ -171,6 +171,7 @@ pub(crate) async fn disputed(tx: &mut PgConnection, account: Uuid, payment_ref: 
         .fetch_optional(&mut *tx)
         .await?;
     let Some((old, payer)) = old else { return Ok(false) };
+    hold(tx, payer).await?;
     let state = back.outcome();
     sqlx::query("UPDATE billing.old_payment SET dispute = $2, updated_at = now() WHERE id = $1 AND (dispute IS NULL OR dispute = 'open')")
         .bind(old)

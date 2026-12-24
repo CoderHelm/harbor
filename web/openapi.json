@@ -23016,6 +23016,13 @@
             "type": "string",
             "description": "`cash`, `check` or `wire`."
           },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What whoever matched this has to know now. Only in the answer to matching it."
+          },
           "payments": {
             "type": "integer",
             "format": "int64"
@@ -23836,6 +23843,7 @@
           "code",
           "cause",
           "next",
+          "to_answer",
           "happened_at",
           "held",
           "to_say"
@@ -23896,6 +23904,14 @@
               "null"
             ]
           },
+          "missing_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the provider waits for money it had paid out already."
+          },
           "next": {
             "type": "string",
             "description": "`again`, `nobodys_fault`, `link`, `rest`, `person`, `another` or `stop`."
@@ -23916,6 +23932,10 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "to_answer": {
+            "type": "boolean",
+            "description": "Whether the bank waits for an answer. Without `answer_by`, the provider has not said until when."
           },
           "to_say": {
             "type": "string",
@@ -32321,6 +32341,13 @@
                 "format": "date",
                 "description": "The day it reached the bank, once it is known."
               },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What whoever recorded this has to know now. Only in the answer to recording it."
+              },
               "paid": {
                 "type": "array",
                 "items": {
@@ -32443,6 +32470,14 @@
               "null"
             ],
             "description": "Why a person should look at it."
+          },
+          "missing_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the provider waits for money it had paid out already. It can still come, and somebody has to decide."
           },
           "payer": {
             "type": [
@@ -39396,7 +39431,7 @@
           },
           "why": {
             "type": "string",
-            "description": "`not_ours` when nobody here is known to have made the payment, `several` when more than\none payer fits, `other_club` for a payment of a club with keys of its own, or `waiting`\nfor a payment that was never heard of. Money that left is listed at once, anything else after a day."
+            "description": "`not_ours` when nobody here is known to have made the payment, `several` when more than\none payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when\nHarbor does not know what it means, or `waiting` for a payment that was never heard of.\nMoney that left is listed at once, anything else after a day."
           }
         }
       },
@@ -39693,11 +39728,17 @@
           "unanswered",
           "look",
           "decide",
+          "answer_soon",
           "unmatched",
           "collected_minor",
           "on_the_way_minor"
         ],
         "properties": {
+          "answer_soon": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of these, the ones the bank takes an answer for during less than three more days."
+          },
           "collected_minor": {
             "type": "integer",
             "format": "int64",

@@ -68,9 +68,9 @@ pub struct Books {
     pub looks: HashMap<String, usize>,
     pub report: String,
     pub down: bool,
-    /// The next charge says that it arrived, and waits here before anything is taken.
+    /// The next charge or refund says that it arrived, and waits here before any money moves.
     pub wait: Option<Arc<(Notify, Notify)>>,
-    /// No charge gets an answer, and none is made.
+    /// No charge or refund gets an answer, and none is made.
     pub mute: bool,
     pub terminal: HashMap<String, Value>,
     pub terminal_silent: bool,
@@ -109,12 +109,16 @@ fn may_at(headers: &HeaderMap, account: &Value) -> Result<(), Said> {
     may(headers)
 }
 
-async fn payments(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Said, Said> {
+async fn waits(books: &Mutex<Books>) {
     let wait = books.lock().unwrap().wait.take();
     if let Some(wait) = wait {
         wait.0.notify_one();
         wait.1.notified().await;
     }
+}
+
+async fn payments(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Said, Said> {
+    waits(&books).await;
     may_at(&headers, &body["merchantAccount"])?;
     let key = headers["idempotency-key"].to_str().unwrap();
     assert!(key.len() <= 64);
@@ -171,11 +175,15 @@ async fn stored(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Quer
 }
 
 async fn refund(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Path(psp): Path<String>, Json(body): Json<Value>) -> Result<Said, Said> {
+    waits(&books).await;
     may_at(&headers, &body["merchantAccount"])?;
     let mut b = books.lock().unwrap();
     let key = format!("{} {}", body["merchantAccount"], headers["idempotency-key"].to_str().unwrap());
     if let Some(said) = b.answers.get(&key) {
         return Ok((StatusCode::CREATED, Json(said.clone())));
+    }
+    if b.mute {
+        return Err((StatusCode::BAD_GATEWAY, Json(Value::Null)));
     }
     if b.taken.iter().any(|t| t.psp == psp && body["merchantAccount"] != t.account.as_str()) {
         return Err(no(StatusCode::UNPROCESSABLE_ENTITY, "167", "Original pspReference required for this operation"));
