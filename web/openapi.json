@@ -17507,7 +17507,7 @@
         "tags": [
           "Developers"
         ],
-        "summary": "Save Harbor's own address, and the ways members may sign in. From a browser it has to be the address the browser is on. Passkeys work only at the host they were made for, so another host ends them.",
+        "summary": "Save whether members can sign in, Harbor's own address, and the ways members may sign in. From a browser it has to be the address the browser is on. Passkeys work only at the host they were made for, so another host ends them.",
         "operationId": "changeMemberSignIn",
         "parameters": [
           {
@@ -27352,26 +27352,6 @@
               }
             }
           },
-          "401": {
-            "description": "Nobody is signed in, or the key or token is not known",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Signed in, but not allowed to do this",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
           "503": {
             "description": "See the problem",
             "content": {
@@ -27383,14 +27363,7 @@
             }
           }
         },
-        "security": [
-          {
-            "staff": []
-          },
-          {
-            "secret_key": []
-          }
-        ]
+        "security": []
       }
     },
     "/v1/relationships": {
@@ -43732,6 +43705,13 @@
             ],
             "description": "Left as it is when this is left out."
           },
+          "on": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether members can sign in at all. Left as it is when this is left out."
+          },
           "passkeys": {
             "type": [
               "boolean",
@@ -43752,9 +43732,11 @@
         "type": "object",
         "description": "How members sign in here.",
         "required": [
+          "on",
           "passkeys",
           "password",
           "old_password",
+          "sends_codes",
           "version"
         ],
         "properties": {
@@ -43770,6 +43752,10 @@
             "type": "boolean",
             "description": "Whether a member may show the password of the system the club comes from, once."
           },
+          "on": {
+            "type": "boolean",
+            "description": "Whether members can sign in at all. While it is off, `/v1/me` and `/v1/oauth` answer `404` like an address Harbor does not have."
+          },
           "passkeys": {
             "type": "boolean",
             "description": "Whether members may sign in with a passkey."
@@ -43778,6 +43764,10 @@
             "type": "string",
             "description": "`off`, `alone` when a password is enough by itself, or `with_code` when a code by email follows it.",
             "example": "off"
+          },
+          "sends_codes": {
+            "type": "boolean",
+            "description": "Whether Harbor can send a code by email here. Where it cannot, no page offers one."
           },
           "version": {
             "type": "integer",

@@ -3324,7 +3324,7 @@ export interface paths {
         };
         /** How members sign in here. */
         get: operations["readMemberSignIn"];
-        /** Save Harbor's own address, and the ways members may sign in. From a browser it has to be the address the browser is on. Passkeys work only at the host they were made for, so another host ends them. */
+        /** Save whether members can sign in, Harbor's own address, and the ways members may sign in. From a browser it has to be the address the browser is on. Passkeys work only at the host they were made for, so another host ends them. */
         put: operations["changeMemberSignIn"];
         post?: never;
         delete?: never;
@@ -3432,7 +3432,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sell a membership. A key can name somebody else as the payer only when they pay for a membership of the holder already.
+         * Sell a membership. A price other than the plan's own needs `memberships.write` as well. A key can name somebody else as the payer only when they pay for a membership of the holder already.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["joinMembership"];
@@ -3486,7 +3486,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make or schedule a change. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
+         * Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`, which no key has. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["changeMembership"];
@@ -10210,6 +10210,8 @@ export interface components {
             address: string;
             /** @description Left as it is when this is left out. */
             old_password?: boolean | null;
+            /** @description Whether members can sign in at all. Left as it is when this is left out. */
+            on?: boolean | null;
             /** @description Left as it is when this is left out. */
             passkeys?: boolean | null;
             /** @description `off`, `alone` or `with_code`. Left as it is when this is left out. */
@@ -10224,6 +10226,8 @@ export interface components {
             address?: string | null;
             /** @description Whether a member may show the password of the system the club comes from, once. */
             old_password: boolean;
+            /** @description Whether members can sign in at all. While it is off, `/v1/me` and `/v1/oauth` answer `404` like an address Harbor does not have. */
+            on: boolean;
             /** @description Whether members may sign in with a passkey. */
             passkeys: boolean;
             /**
@@ -10231,6 +10235,8 @@ export interface components {
              * @example off
              */
             password: string;
+            /** @description Whether Harbor can send a code by email here. Where it cannot, no page offers one. */
+            sends_codes: boolean;
             /** Format: int32 */
             version: number;
         };
@@ -13100,6 +13106,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description New permissions Harbor suggests for it. Saving the role answers them, whether they are taken or not. */
+            offered: string[];
             /**
              * Format: int64
              * @description Staff who hold it by name.
@@ -33205,24 +33213,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Ready"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description See the problem */
