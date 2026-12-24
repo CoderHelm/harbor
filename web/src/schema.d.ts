@@ -7041,6 +7041,8 @@ export interface components {
             names: Record<string, never>;
             /** Format: date */
             on: string;
+            /** @description The whole rule in a few sentences. Given for a freeze rule. */
+            says?: string | null;
             sold?: components["schemas"]["ContentSold"] | null;
             title: string;
             values: Record<string, never>;
@@ -7171,6 +7173,10 @@ export interface components {
             not_applied: boolean;
             /** @description The standing prices of something that is sold. */
             prices: components["schemas"]["ContentAmountAt"][];
+            /** @description What a rule says in each of its fields, in words, by the name of the field. Empty for anything that is no rule. */
+            says: {
+                [key: string]: string;
+            };
             /** @description What tells it from the next one, in words. */
             summary: string[];
             title: string;

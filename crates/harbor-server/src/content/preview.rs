@@ -12,7 +12,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::read::as_version;
-use super::{Kinds, STORED, Stored, by_code, drafts, ids_in, kind_of, names, overlaps, seen, stored, title};
+use super::{Kinds, STORED, Stored, by_code, drafts, ids_in, kind_of, names, overlaps, seen, sentence, stored, title};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::catalog::{self, Price, Shelf, Version, Who};
@@ -82,6 +82,8 @@ pub struct Preview {
     #[schema(value_type = Object)]
     pub values: Values,
     pub facts: Vec<Fact>,
+    /// The whole rule in a few sentences. Given for a freeze rule.
+    pub says: Option<String>,
     pub sold: Option<Sold>,
     /// What the words in braces turn into for this person.
     pub fill: BTreeMap<String, String>,
@@ -163,8 +165,10 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     if let Some(s) = &sold {
         called.insert(s.id, s.title.clone());
     }
+    let says = if this.kind == "freeze_policy" { Some(freeze(&mut db, &this).await?) } else { None };
     Ok(Json(Preview {
         on,
+        says,
         here: !retires && (this.clubs.is_empty() || this.clubs.contains(&ask.club_id)),
         facts: facts(&this),
         kind: this.kind.clone(),
@@ -174,6 +178,16 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
         fill,
         names: called,
     }))
+}
+
+async fn freeze(db: &mut PgConnection, this: &Version) -> Result<String> {
+    let known = names(db, &ids_in(&this.values)).await?;
+    let called = |ids: Vec<Uuid>| ids.iter().map(|id| known.get(id).cloned().unwrap_or_else(|| "something removed".into())).collect::<Vec<_>>();
+    let kind = this.ids("freeze_kind").first().copied();
+    let ordinary: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT FROM memberships.freeze_kind WHERE item_id = $1 AND code = 'ordinary')").bind(kind).fetch_one(db).await?;
+    let kind = kind.filter(|_| !ordinary).and_then(|k| known.get(&k));
+    Ok(sentence::freeze(&this.values, kind.map(String::as_str), &called(this.ids("products")), &called(this.ids("clubs"))))
 }
 
 fn after_ids(this: &Version, shelf: &Shelf, product: Option<Uuid>) -> Vec<Uuid> {

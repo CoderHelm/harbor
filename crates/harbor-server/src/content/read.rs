@@ -13,6 +13,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::draft::cannot_answer;
+use super::sentence::listed;
 use super::{
     By, Kinds, STORED, Status, Stored, by_code, covers, drafts, ids_in, kind_of, kinds, names, open_clubs, overlaps, seen, sees, stored, title, today,
 };
@@ -47,6 +48,8 @@ pub struct ItemRow {
     pub title: String,
     /// What tells it from the next one, in words.
     pub summary: Vec<String>,
+    /// What a rule says in each of its fields, in words, by the name of the field. Empty for anything that is no rule.
+    pub says: std::collections::BTreeMap<String, String>,
     /// None is every club.
     pub clubs: Vec<Uuid>,
     pub image: Option<Uuid>,
@@ -162,6 +165,7 @@ pub async fn list_items(State(app): State<App>, caller: Caller, Query(q): Query<
             id: r.id,
             title,
             summary: summary(kind, &r.body, &known),
+            says: if kind.section == "rules" { says(kind, &r.body, &known) } else { Default::default() },
             image: r.body.get("image").and_then(Value::as_str).and_then(|i| i.parse().ok()),
             live: r.live,
             not_applied: r.not_applied,
@@ -187,6 +191,14 @@ pub async fn list_items(State(app): State<App>, caller: Caller, Query(q): Query<
     let more = items.len() > limit;
     items.truncate(limit);
     Ok(Json(ItemPage { next: items.last().filter(|_| more).map(|i| i.id), items, counts }))
+}
+
+fn says(kind: &Kind, values: &Values, names: &Names) -> std::collections::BTreeMap<String, String> {
+    let words = |f: &content::Field| match content::ids(values, &f.name)[..] {
+        [] | [_] => content::say(f, values.get(&f.name), names),
+        ref many => Some(listed(&many.iter().filter_map(|id| names.get(id).cloned()).collect::<Vec<_>>(), &f.label.to_lowercase())),
+    };
+    kind.fields.iter().filter(|f| content::shown(f, values)).filter_map(|f| Some((f.name.clone(), words(f)?))).collect()
 }
 
 pub(super) fn summary(kind: &Kind, values: &Values, names: &Names) -> Vec<String> {

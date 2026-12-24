@@ -22643,6 +22643,13 @@
             "type": "string",
             "format": "date"
           },
+          "says": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The whole rule in a few sentences. Given for a freeze rule."
+          },
           "sold": {
             "oneOf": [
               {
@@ -23016,6 +23023,7 @@
           "kind",
           "title",
           "summary",
+          "says",
           "clubs",
           "live",
           "not_applied",
@@ -23078,6 +23086,16 @@
               "$ref": "#/components/schemas/ContentAmountAt"
             },
             "description": "The standing prices of something that is sold."
+          },
+          "says": {
+            "type": "object",
+            "description": "What a rule says in each of its fields, in words, by the name of the field. Empty for anything that is no rule.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "summary": {
             "type": "array",

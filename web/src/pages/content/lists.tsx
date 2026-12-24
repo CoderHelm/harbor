@@ -47,6 +47,12 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
   const columns: Column<Row>[] = [
     ...(kind.sold ? [{ name: "Price", phone: true, cell: (r: Row) => { const cadence = held.data?.find((p) => p.id === r.id)?.billing_cadence; return r.prices.length ? <>{range(r.prices)}{cadence && <small>{every[cadence]}</small>}</> : <span className="quiet">None</span>; } }] : []),
     ...(pictures ? [{ name: "Image", quiet: true, cell: (r: Row) => r.image && <img src={image(r.image, 320)} alt="" loading="lazy" /> }] : []),
+    ...(kind.code === "freeze_policy" ? [
+      { name: "Plans", cell: (r: Row) => r.says.products ?? "All plans" },
+      { name: "Clubs", cell: (r: Row) => r.says.clubs ?? "All clubs" },
+      { name: "Limit", cell: (r: Row) => <>{r.says.days_a_year ? `${r.says.days_a_year} a year` : "None in a year"}{r.says.max_days && <small>{r.says.max_days} at a time</small>}</> },
+      { name: "Fee", right: true, cell: (r: Row) => r.says.monthly_fee ? <>{local(r.says.monthly_fee)}<small>{r.says.fee_once === "Yes" ? "once" : "a month"}</small></> : "None" },
+    ] : []),
     { name: "Status", phone: !kind.sold, cell: (r) => { const [word, coming] = standing(r); return <>{word}{coming && <small>{coming}</small>}</>; } },
     { name: "Last change", cell: (r) => <>{ago(r.updated_at)}{r.updated_by && <small>{r.updated_by}</small>}</> },
     ...(kind.code === "plan" ? [{ name: "Members", right: true, cell: (r: Row) => { const n = held.data?.find((p) => p.id === r.id)?.live; return n ? count(n) : ""; } }] : []),
@@ -69,7 +75,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
           <List
             label={kind.plural} rows={rows} old={q.isPlaceholderData} id={(r) => r.id} to={(r) => address(kind.code, r.id)}
             name={(r) => r.title || `Unnamed ${kind.name.toLowerCase()}`}
-            sub={(r) => listed(r.summary.map(local))} columns={columns} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => void q.fetchNextPage() } : undefined}
+            sub={(r) => (kind.code === "freeze_policy" ? r.says.freeze_kind : listed(r.summary.map(local)))} columns={columns} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => void q.fetchNextPage() } : undefined}
           />
         </div>
       )}

@@ -4,8 +4,9 @@ import { useNavigate, useSearchParams } from "react-router";
 import api, { ask, Failure } from "../../api";
 import { todayAt, useClub } from "../../club";
 import { age, date, local, many, money } from "../../format";
-import { Button, Choose, Columns, DateField, Facts, Failed, Field, Page, PersonField, Problem, type Someone, Tick } from "../../ui";
+import { Button, Choose, Columns, DateField, Facts, Failed, Field, Page, PersonField, PickerField, Problem, type Someone, Tick } from "../../ui";
 import { addMonths } from "../../ui/dates";
+import { among } from "../../lists";
 import { AddPerson } from "../members";
 import { noPrice, OwnPrice, priced } from "./ask";
 import { useAgreements } from "./changes";
@@ -29,6 +30,8 @@ export function Join() {
   const plans = usePlans().filter((p) => !p.currency || !club || p.currency === club.currency);
   const [planId, setPlan] = useState("");
   const plan = plans.find((p) => p.id === planId);
+  const what = (p: (typeof plans)[number]) => [p.people_covered > 1 ? `Up to ${p.people_covered} people` : "1 person", committed(p, club?.id)].join(", ");
+  const costs = (p: (typeof plans)[number]) => (p.usual_minor != null && p.currency ? price(p.usual_minor, p.currency, p.billing_cadence) : "");
   const now = todayAt(working.clubs, club);
   const [picked, setFrom] = useState<string | null>();
   const from = picked === undefined ? now : picked;
@@ -91,17 +94,21 @@ export function Join() {
         )}>
           <div className="join">
             <PersonField label="Member" value={holder} onChange={choose} error={wrong("holder_id")} onAdd={(typed) => setAdding({ typed, as: "holder" })} />
-            {working.clubs.length > 1 && <Choose label="Club" value={club?.id ?? ""} onChange={(e) => setClub(e.target.value)}><option value="">Choose a club</option>{working.clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
+            {working.clubs.length > 8 ? <PickerField label="Club" find={among("clubs", working.clubs.map((c) => ({ id: c.id, name: c.name })))} value={club ? [club.id] : []} onChange={([id]) => setClub(id ?? "")} /> : working.clubs.length > 1 && <Choose label="Club" value={club?.id ?? ""} onChange={(e) => setClub(e.target.value)}><option value="">Choose a club</option>{working.clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
+            {plans.length > 8 ? (
+              <PickerField label="Plan" find={among(`plans ${club?.id ?? ""}`, plans.map((p) => ({ id: p.id, name: p.name, detail: what(p), state: costs(p) })))} value={planId ? [planId] : []} onChange={([id]) => { setPlan(id ?? ""); setAgreement(""); }} />
+            ) : (
             <fieldset className="plans">
               <legend>Plan</legend>
               {plans.map((p) => (
                 <label key={p.id}>
                   <input type="radio" name="plan" checked={p.id === planId} onChange={() => { setPlan(p.id); setAgreement(""); }} />
-                  <span><strong>{p.name}</strong><small>{[p.people_covered > 1 ? `Up to ${p.people_covered} people` : "1 person", committed(p, club?.id)].join(", ")}</small></span>
-                  <span>{p.usual_minor != null && p.currency ? price(p.usual_minor, p.currency, p.billing_cadence) : ""}</span>
+                  <span><strong>{p.name}</strong><small>{what(p)}</small></span>
+                  <span>{costs(p)}</span>
                 </label>
               ))}
             </fieldset>
+            )}
             <DateField label="First day" value={from} onChange={setFrom} from={now} min={addMonths(now, -1)} quick={[{ name: "Today", day: now }, { name: `${date(`${addMonths(now, 1).slice(0, 8)}01`)}`, day: `${addMonths(now, 1).slice(0, 8)}01` }]} error={wrong("starts_on")} />
             {holder && room > 0 && (
               <fieldset>

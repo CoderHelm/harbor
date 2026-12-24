@@ -59,8 +59,8 @@ export function Note({ title, label, hint, button, needed, run, onClose, childre
   return (
     <Dialog title={title} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (needed && !note.trim()) setError(needed); else send.mutate(); }}>
-        <Area label={label} hint={hint} optional={!needed} error={error} maxLength={1000} value={note} onChange={(e) => { setNote(e.target.value); setError(undefined); }} />
         {children}
+        <Area label={label} hint={hint} optional={!needed} error={error} maxLength={1000} value={note} onChange={(e) => { setNote(e.target.value); setError(undefined); }} />
         <Trouble error={send.error} />
         <footer><Button onClick={onClose}>Cancel</Button><Button kind="main" type="submit" busy={send.isPending}>{button}</Button></footer>
       </form>

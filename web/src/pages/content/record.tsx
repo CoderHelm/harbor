@@ -12,6 +12,7 @@ import { type Change, clubNames, draftWord, inside, type Item, type Kind, listed
 import { Counted, IntoRelease, New, Note, Publish, Sure } from "./dialogs";
 import { Form } from "./fields";
 import { Preview } from "./preview";
+import { RuleForm, ruled } from "./rule";
 import { act, type Clash, useDraft } from "./saving";
 import "../content.css";
 
@@ -26,7 +27,7 @@ type Open = "send" | "back" | "publish" | "release" | "drop" | "retire" | { add:
 export function Entry() {
   const { id = "", "*": view = "" } = useParams(), { pathname } = useLocation();
   const kinds = useKinds();
-  const d = useDraft(id);
+  const d = useDraft(id, (i) => !ruled(i.kind));
   const { item } = d;
   const kind = kinds.data?.find((k) => k.code === item?.kind);
   const error = d.error ?? kinds.error;
@@ -92,10 +93,11 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
     onError: (e) => toast(e.message),
   });
 
+  const rule = ruled(kind.code), typing = rule && Object.keys(d.typed).length > 0;
   const waiting = draft?.status === "asked", done = draft?.status === "approved" || !kind.needs_review;
   const main = !draft || waiting ? null
     : done ? draft.release ? <LinkButton kind="main" to={`/changes/releases/${draft.release.id}`}>Open the release</LinkButton> : item.may.publish && <Button kind="main" onClick={() => void after("publish")}>Publish</Button>
-    : item.may.write && <Button kind="main" onClick={() => void after("send")}>Send for review</Button>;
+    : item.may.write && <Button kind={typing ? "plain" : "main"} onClick={() => void after("send")}>Send for review</Button>;
   const more: Action[] = [
     ...(item.may.write && draft && !draft.release ? [{ name: "Put in a release", do: () => void after("release") }] : []),
     ...(item.may.write && draft?.release ? [{ name: `Take out of ${draft.release.name}`, do: () => leave.mutate() }] : []),
@@ -105,7 +107,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
   const changes = draft?.changes.length ?? 0;
   const tabs = [
     { to: base, name: kind.ended ? "Read" : "Edit", end: true },
-    ...(phone && !kind.ended ? [{ to: `${base}/preview`, name: "Preview", end: true }] : []),
+    ...(phone && !kind.ended && !rule ? [{ to: `${base}/preview`, name: "Preview", end: true }] : []),
     ...(draft && (item.live || item.later.length) ? [{ to: `${base}/changes`, name: "What changed", count: changes || undefined, end: true }] : []),
     { to: `${base}/history`, name: "History", end: true },
   ];
@@ -118,8 +120,9 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
     <Page title={item.title || `New ${kind.name.toLowerCase()}`} about={stands(item, kind)} actions={(main || more.length > 0) && <>{more.length > 0 && <Menu words="More" items={more} />}{main}</>}>
       {waiting && (
         <Now label="Review" title={`${draft.asked?.by.name ?? "Somebody"} asks for a review`} action={item.may.not_approve ? undefined : <><Button onClick={() => setOpen("back")}>Send back</Button><Button kind="main" busy={approve.isPending} onClick={() => approve.mutate()}>Approve</Button></>}>
-          {draft.asked?.note && <p className="their-words">{draft.asked.note}</p>}
+          {rule && <Said changes={draft.changes} />}
           {kind.section === "rules" && <Counted item={item} />}
+          {draft.asked?.note && <p className="their-words">{draft.asked.note}</p>}
           {item.may.not_approve && <p>{item.may.not_approve}</p>}
           {approve.error && <p className="wrong" role="alert">{approve.error.message}</p>}
         </Now>
@@ -137,7 +140,8 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
       {view === "history" ? <History item={item} kind={kind} onBack={(next) => { fresh(next); void go(base); }} onChange={fresh} />
         : view === "changes" ? !draft ? <Empty title="Nothing waits to be published" action={<LinkButton to={base}>Open {item.title || "it"}</LinkButton>}>There is no draft, so everything is as members see it.</Empty> : <Changes changes={draft.changes} back={item.may.write ? (c) => { const old = (item.live ?? item.later[0])?.values as { [f: string]: unknown } | undefined; d.set(c.field, old?.[c.field]); toast(`${c.label} is as it was.`); } : undefined} />
         : view === "preview" ? preview
-        : view ? <Empty title="There is nothing at this address" /> : (
+        : view ? <Empty title="There is nothing at this address" />
+        : rule ? <RuleForm item={item} d={d} wrong={wrong} /> : (
           <div className={kind.ended ? "editor alone" : "editor"}>
             <fieldset disabled={!item.may.write} className="bare">
               <legend className="hidden">{kind.name}</legend>
@@ -152,7 +156,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
             {!phone && !kind.ended && <aside aria-label="Preview">{preview}</aside>}
           </div>
         )}
-      {open === "send" && <Note title="Send for review" label="What should they know?" hint="Somebody who did not write any of it has to approve it." button="Send" onClose={close} run={async (note) => { fresh(await act.ask(item.id, draft!.version, note)); toast("Sent for review."); }}>{kind.section === "rules" && <Counted item={item} />}</Note>}
+      {open === "send" && <Note title="Send for review" label="What should they know?" hint="Somebody who did not write any of it has to approve it." button="Send" onClose={close} run={async (note) => { fresh(await act.ask(item.id, draft!.version, note)); toast("Sent for review."); }}>{rule && (item.live || item.later.length > 0) && <Said changes={draft?.changes ?? []} />}{kind.section === "rules" && <Counted item={item} />}</Note>}
       {open === "back" && <Note title="Send back" label="What has to change?" needed="Say what has to change." button="Send back" onClose={close} run={async (note) => { fresh(await act.answer(item.id, draft!.version, false, note)); toast("Sent back."); }} />}
       {open === "publish" && draft && <Publish item={item} onClose={close} onDone={(next) => { fresh(next); toast(next.later.length ? `Set for ${date(next.later.at(-1)!.starts_on ?? "")}.` : draft.retires ? "Not offered any more." : "Published."); }} />}
       {open === "release" && draft && <IntoRelease item={item} onClose={close} onDone={fresh} />}
@@ -246,6 +250,9 @@ function Both({ clash, who, onChoose }: { clash: Clash; who?: string; onChoose: 
     </div>
   );
 }
+
+/** What differs in a line each, such as "Limit in a year: 90 days, now 120 days". */
+const Said = ({ changes }: { changes: Change[] }) => <ul className="said">{changes.map((c) => <li key={c.field}><b>{c.label}:</b> {c.before ? local(c.before) : "nothing"}, now {c.after ? local(c.after) : "nothing"}</li>)}</ul>;
 
 /** What differs, field by field, the old beside the new. The names are headings, one level below what stands above. */
 export function Changes({ changes, back, as: Name = "h2" }: { changes: Change[]; back?: (change: Change) => void; as?: "h2" | "h4" }) {

@@ -1,0 +1,124 @@
+//! A whole rule in a few sentences, as somebody would say it.
+
+use harbor_core::content::Values;
+use harbor_core::money;
+use serde_json::Value;
+
+fn days(n: i64) -> String {
+    if n == 1 { "1 day".into() } else { format!("{n} days") }
+}
+
+/// Three names at most. A rule can be for hundreds of clubs.
+pub(super) fn listed(names: &[String], what: &str) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] if names.len() <= 3 => format!("{} and {last}", rest.join(", ")),
+        _ => format!("{} {what}", names.len()),
+    }
+}
+
+/// What a freeze rule allows and asks for. `kind` is named when it is not the ordinary freeze.
+pub(super) fn freeze(v: &Values, kind: Option<&str>, plans: &[String], clubs: &[String]) -> String {
+    let number = |f: &str| v.get(f).and_then(Value::as_i64);
+    let yes = |f: &str| v.get(f).and_then(Value::as_bool).unwrap_or(false);
+    let text = |f: &str| v.get(f).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
+    let counts = yes("counts");
+    let year = if text("year") == Some("own") { "each year since they joined" } else { "any twelve months" };
+
+    let who = match kind {
+        Some(kind) => format!("{kind}: members"),
+        None => "Members".into(),
+    };
+    let on = if plans.is_empty() { String::new() } else { format!(" on {}", listed(plans, "plans")) };
+    let at = if clubs.is_empty() { String::new() } else { format!(" at {}", listed(clubs, "clubs")) };
+    let once = number("max_days").map(|n| format!("{} at a time", days(n)));
+    let all = number("days_a_year").filter(|_| counts).map(|n| format!("{} in {year}", days(n)));
+    let long = match (once, all) {
+        (Some(once), Some(all)) => format!("up to {once} and {all}"),
+        (Some(one), None) | (None, Some(one)) => format!("up to {one}"),
+        (None, None) => "for as long as they like".into(),
+    };
+    let cost = v.get("monthly_fee").and_then(|m| Some((m["amount_minor"].as_i64()?, m["currency"].as_str()?))).filter(|m| m.0 > 0);
+    let cost = match cost {
+        Some((minor, currency)) => format!("for {} {currency} {}", money::format(minor, currency), if yes("fee_once") { "once" } else { "a month" }),
+        None => "at no cost".into(),
+    };
+    let mut out = vec![format!("{who}{on}{at} can freeze {long}, {cost}.")];
+    if let Some(n) = number("times_a_year").filter(|_| counts) {
+        out.push(format!("They can do it {} in {year}.", if n == 1 { "once".into() } else { format!("{n} times") }));
+    }
+    if let Some(n) = number("min_days").filter(|n| *n > 1) {
+        out.push(format!("A freeze is at least {}.", days(n)));
+    }
+    if !counts {
+        out.push("It does not count toward the limit in a year.".into());
+    }
+    match (number("notice_days").unwrap_or(0), number("back_days").unwrap_or(0)) {
+        (0, 0) => {}
+        (0, back) => out.push(format!("It can start up to {} in the past.", days(back))),
+        (notice, _) => out.push(format!("They ask for it at least {} ahead.", days(notice))),
+    }
+    if text("begins") == Some("month") {
+        out.push("It starts on the first day of a month.".into());
+    }
+    let not: Vec<String> = [
+        number("not_first_days").filter(|n| *n > 0).map(|n| format!("in the first {} of a membership", days(n))),
+        yes("not_while_owing").then(|| "while a payment is late".into()),
+        yes("not_after_notice").then(|| "after a cancellation".into()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    match &not[..] {
+        [] => {}
+        [one] => out.push(format!("They cannot freeze {one}.")),
+        [rest @ .., last] => out.push(format!("They cannot freeze {} or {last}.", rest.join(", "))),
+    }
+    if let Some(paper) = text("paper") {
+        out.push(format!("Staff have to see this first: {}.", paper.trim_end_matches('.')));
+    }
+    out.push(if yes("extends_commitment") { "Their shortest stay gets longer by the same time." } else { "Their shortest stay does not get longer." }.into());
+    out.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    fn says(rule: serde_json::Value, kind: Option<&str>, plans: &[&str], clubs: &[&str]) -> String {
+        let own = |names: &[&str]| names.iter().map(|n| (*n).to_string()).collect::<Vec<_>>();
+        super::freeze(rule.as_object().unwrap(), kind, &own(plans), &own(clubs))
+    }
+
+    #[test]
+    fn the_common_rule_is_two_sentences() {
+        let rule = json!({ "counts": true, "days_a_year": 60, "monthly_fee": { "amount_minor": 1500, "currency": "USD" }, "extends_commitment": true });
+        assert_eq!(
+            says(rule, None, &["Annual"], &[]),
+            "Members on Annual can freeze up to 60 days in any twelve months, for 15.00 USD a month. Their shortest stay gets longer by the same time."
+        );
+    }
+
+    #[test]
+    fn every_limit_is_said() {
+        let rule = json!({ "counts": true, "max_days": 30, "days_a_year": 60, "times_a_year": 2, "year": "own", "min_days": 7, "notice_days": 1, "back_days": 9, "begins": "month",
+            "not_first_days": 90, "not_while_owing": true, "not_after_notice": true, "paper": "A letter.", "monthly_fee": { "amount_minor": 1500, "currency": "USD" }, "fee_once": true });
+        assert_eq!(
+            says(rule, Some("Travel"), &["Annual", "Family"], &["A", "B", "C", "D"]),
+            "Travel: members on Annual and Family at 4 clubs can freeze up to 30 days at a time and 60 days in each year since they joined, for 15.00 USD once. \
+             They can do it 2 times in each year since they joined. A freeze is at least 7 days. They ask for it at least 1 day ahead. It starts on the first day of a month. \
+             They cannot freeze in the first 90 days of a membership, while a payment is late or after a cancellation. Staff have to see this first: A letter. \
+             Their shortest stay does not get longer."
+        );
+    }
+
+    #[test]
+    fn a_limit_in_a_year_is_not_said_when_the_freeze_does_not_count() {
+        let said = says(json!({ "counts": false, "days_a_year": 60, "times_a_year": 2, "back_days": 30 }), Some("Medical"), &[], &[]);
+        assert_eq!(
+            said,
+            "Medical: members can freeze for as long as they like, at no cost. It does not count toward the limit in a year. It can start up to 30 days in the past. Their shortest stay does not get longer."
+        );
+    }
+}
