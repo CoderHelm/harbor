@@ -1,22 +1,24 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { Link, NavLink, useLocation } from "react-router";
+import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { Failure } from "../api";
-import { clock } from "../format";
+import { clock, count } from "../format";
 import { Button } from "./button";
+import { Icon } from "./icon";
+import { Options } from "./pop";
+import { parted } from "./words";
 
 /** The head of a page: its name, one plain fact, and at most one black button. `initials` is for the page of a person. */
-export function Page({ title, about, actions, initials, children }: { title: string; about?: ReactNode; actions?: ReactNode; initials?: string; children: ReactNode }) {
+export function Page({ title, beside, views, about, actions, initials, fill, children }: { title: string; /** Beside the title, such as the arrows to another week. */ beside?: ReactNode; /** The views of a list, in one line with the title. */ views?: ReactNode; about?: ReactNode; actions?: ReactNode; initials?: string; /** Takes the whole height under the bar, and what is in it scrolls by itself. */ fill?: boolean; children: ReactNode }) {
   useEffect(() => { document.title = `${title} · Harbor`; }, [title]);
-  return (
-    <>
+  const head = (
       <header className={initials ? "top person" : "top"}>
         {initials && <span className="initials" aria-hidden="true">{lettersOf(initials)}</span>}
-        <div><h1 tabIndex={-1}>{title}</h1>{about && <p>{about}</p>}</div>
+        <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && <p>{parted(about)}</p>}</div>
+        {views}
         {actions && <div className="actions">{actions}</div>}
       </header>
-      {children}
-    </>
   );
+  return fill ? <div className="whole">{head}<div className="whole-in">{children}</div></div> : <>{head}{children}</>;
 }
 
 /** Ana Reyes is AR. */
@@ -47,8 +49,26 @@ export function useLine(line: RefObject<HTMLElement | null>) {
   }, [line, pathname]);
 }
 
+export type ListView = { key: string; name: string; to: string; on: boolean; /** How many wait, only where that is work. */ waits?: number; /** Found behind the button, not in the line. */ later?: boolean; note?: string };
+const MOST = 4;
+
+/** The views of a long list, in one line with the title. More than four are not read, so the others are behind a button, where one types part of the name. */
+export function ViewLine({ views, children }: { views: ListView[]; children?: ReactNode }) {
+  const line = useRef<HTMLElement>(null), button = useRef<HTMLButtonElement>(null), go = useNavigate(), [open, setOpen] = useState(false);
+  useLine(line);
+  const tabs = views.filter((v) => !v.later).slice(0, MOST), others = views.filter((v) => !tabs.includes(v)), here = others.find((v) => v.on);
+  return (
+    <nav className="view-line" aria-label="Views" ref={line}>
+      {tabs.map((v) => <Link key={v.key} to={v.to} aria-current={v.on ? "page" : undefined}>{v.name}{v.waits ? <span className="waits"><span aria-hidden="true">{count(v.waits)}</span><span className="hidden">, {count(v.waits)} waiting</span></span> : null}</Link>)}
+      {others.length > 0 && <button type="button" ref={button} aria-haspopup="listbox" aria-expanded={open} aria-current={here ? "page" : undefined} onClick={() => setOpen(!open)}>{here ? <><span className="hidden">Views, now </span>{here.name}</> : "Views"}<Icon name="down" size={14} /></button>}
+      {open && <Options at={button} label="Find a view" find options={others.map((v) => ({ value: v.key, name: v.name, note: v.note }))} value={here?.key} onChoose={(k) => { button.current?.focus(); void go(others.find((v) => v.key === k)!.to); }} onClose={() => setOpen(false)} />}
+      {children}
+    </nav>
+  );
+}
+
 /** Views of a list and tabs of a page. Each has its own address, so back works and a link opens the same one. */
-export function Views({ label, items }: { label: string; items: { to: string; name: string; count?: ReactNode; on?: boolean; end?: boolean }[] }) {
+export function Views({ label, items }: { label: string; items: { to: string; name: string; /** Only for work that waits for somebody, with the words for it: 3 to approve. */ waits?: { count: number; words: string }; on?: boolean; end?: boolean }[] }) {
   const bar = useRef<HTMLElement>(null);
   useLine(bar);
   return (
@@ -61,7 +81,7 @@ export function Views({ label, items }: { label: string; items: { to: string; na
       }}
     >
       {items.map((t) => {
-        const inside = <>{t.name}{t.count !== undefined && <> {t.count}</>}</>;
+        const inside = <>{t.name}{t.waits && t.waits.count > 0 && <span className="waits"><span aria-hidden="true">{t.waits.count}</span><span className="hidden">, {t.waits.count} {t.waits.words}</span></span>}</>;
         return t.on === undefined ? <NavLink key={t.to} to={t.to} end={t.end} replace>{inside}</NavLink> : <Link key={t.to} to={t.to} replace aria-current={t.on ? "page" : undefined}>{inside}</Link>;
       })}
     </nav>
@@ -76,7 +96,7 @@ export const Columns = ({ aside, children }: { aside: ReactNode; children: React
 export const Aside = ({ title, children }: { title: string; children: ReactNode }) => <div className="aside"><h3>{title}</h3>{children}</div>;
 
 /** Label and value rows. An empty value leaves its row out. */
-export const Facts = ({ rows }: { rows: [name: string, value: ReactNode][] }) => <dl className="facts">{rows.filter(([, v]) => v !== null && v !== undefined && v !== false && v !== "").map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>;
+export const Facts = ({ rows }: { rows: [name: string, value: ReactNode][] }) => <dl className="facts">{rows.filter(([, v]) => v !== null && v !== undefined && v !== false && v !== "").map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{parted(value)}</dd></div>)}</dl>;
 
 /** The only box on a page, for the one thing that needs doing now. */
 export const Now = ({ title, problem, action, label, children }: { title: ReactNode; problem?: boolean; action?: ReactNode; label?: string; children?: ReactNode }) =>
@@ -95,9 +115,10 @@ export const Empty = ({ title, children, action }: { title: string; children?: R
 /** What went wrong and what to do now, where it happened. A page somebody may not see is no error, and is not tried again. */
 export function Failed({ error, again }: { error: unknown; again?: () => void }) {
   const refused = error instanceof Failure && error.status === 403;
+  const said = error instanceof Failure ? error.message : "Something went wrong. Try again.";
   return (
     <div className="failed" role="alert">
-      <p className={refused && again ? undefined : "problem"}>{error instanceof Failure ? error.message : "Something went wrong. Try again."}</p>
+      <p className={refused && again ? undefined : "problem"}>{again ? said.replace(/ Try again\.$/, "") : said}</p>
       {again && !refused && <Button small onClick={again}>Try again</Button>}
     </div>
   );

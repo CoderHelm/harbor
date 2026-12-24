@@ -90,7 +90,7 @@ async function withoutClubs(page: Page) {
   const there = new Promise<void>((done) => { arrive = done; });
   await page.route((url) => url.pathname === "/v1/clubs", async (route) => { await there; await route.continue(); });
   const offered = async (what: Locator) => {
-    await expect(page.getByRole("navigation", { name: "Areas" }).first()).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Menu" }).first()).toBeVisible();
     return what.first().waitFor({ timeout: 3_000 }).then(() => true, () => false);
   };
   /** Presses as early as the page lets somebody. */

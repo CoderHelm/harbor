@@ -23,8 +23,8 @@ use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
 use crate::{
-    billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people, plans,
-    providers, ready, schedule, staff, updates, watch, web,
+    billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people,
+    people_find, plan_find, plans, providers, ready, reports, schedule, staff, staff_find, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -205,6 +205,15 @@ impl App {
         if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
             tracing::error!(error = %e, "could not follow the pages payers have open");
         }
+        if let Err(e) = Box::pin(billing::debts::refresh(self)).await {
+            tracing::error!(error = %e, "could not look again at who needs somebody");
+        }
+        if let Err(e) = people_find::later(self).await {
+            tracing::error!(error = %e, "some members are not up to date in the list");
+        }
+        if let Err(e) = plan_find::keep_counts(self).await {
+            tracing::error!(error = %e, "could not count the members of each plan");
+        }
         let fed = Box::pin(feeds::look(self)).await;
         if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
             tracing::error!(error = %e, "could not ask the card readers");
@@ -252,6 +261,8 @@ async fn tidy(app: &App) -> Result<()> {
     ] {
         sqlx::query(sql).execute(&app.pool).await?;
     }
+    reports::mend(app, chrono::Utc::now()).await?;
+    reports::keep(app, chrono::Utc::now()).await?;
     Ok(())
 }
 
@@ -281,7 +292,20 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(providers::off))
         .routes(routes!(providers::add_group))
         .routes(routes!(providers::remove_group))
+        .routes(routes!(people_find::page))
+        .routes(routes!(people_find::marks))
+        .routes(routes!(people_find::find))
+        .routes(routes!(plan_find::page))
+        .routes(routes!(plan_find::marks))
+        .routes(routes!(plan_find::find))
+        .routes(routes!(plan_find::find_club))
+        .routes(routes!(plan_find::find_company))
+        .routes(routes!(people_find::unpaid))
+        .routes(routes!(people_find::unpaid_marks))
         .routes(routes!(staff::list, staff::invite))
+        .routes(routes!(staff_find::page))
+        .routes(routes!(staff_find::marks))
+        .routes(routes!(staff_find::find))
         .routes(routes!(staff::update))
         .routes(routes!(staff::sign_out))
         .routes(routes!(staff::second_step))
@@ -290,6 +314,14 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(keys::list, keys::make))
         .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
+        .routes(routes!(reports::list))
+        .routes(routes!(reports::report_overview))
+        .routes(routes!(reports::report_unusual))
+        .routes(routes!(reports::report_attendance))
+        .routes(routes!(reports::report_members))
+        .routes(routes!(reports::report_staying))
+        .routes(routes!(reports::report_coaches))
+        .routes(routes!(reports::report_rows))
         .routes(routes!(plans::clubs, plans::add_club))
         .routes(routes!(help::read, help::let_in, help::end))
         .routes(routes!(plans::plans))
@@ -550,6 +582,12 @@ pub fn router(app: App) -> Router {
 
 /// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
 pub(crate) fn routes() -> Router<App> {
+    // Describing them all is slow, and each test asks for a router with every request.
+    static ONCE: std::sync::LazyLock<Router<App>> = std::sync::LazyLock::new(all_routes);
+    ONCE.clone()
+}
+
+fn all_routes() -> Router<App> {
     let (routes, spec) = described();
     routes
         // Only a local server takes files itself. With a bucket the browser sends them there.

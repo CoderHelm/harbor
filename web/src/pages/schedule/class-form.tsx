@@ -2,24 +2,31 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useDeferredValue, useMemo, useState } from "react";
 import api, { type Key, type Schemas } from "../../api";
 import { date, many } from "../../format";
-import { Button, Choose, DateField, Dialog, Effect, Failed, Field, Loading, Problem, Tick } from "../../ui";
+import { among, find } from "../../lists";
+import { Button, DateField, Dialog, Effect, Failed, Field, FormWait, Group, Line, PickerField, Problem, Segments, Tick } from "../../ui";
 import { ask, changeSession, dayName, inWords, loose, match, useChange, useLists, useSpan, weekdayName, weekdays, wrong } from "./data";
 import { clash, dayOf, minutesOf, type Session, timeOf, weekday } from "./plan";
 
-export type Start = { local: string; space?: string | null; coach?: string };
+export type Start = { local: string; space?: string | null; coach?: string; minutes?: number };
 type Lists = ReturnType<typeof useLists>;
 
 const fields = ["activity_id", "starts_local", "at_time", "minutes", "capacity", "space_id", "staff", "weekdays", "starts_on", "ends_on"];
 /** What a coach who is not qualified needs is asked where the server says so. */
 const needsReason = (error: unknown) => Boolean(wrong(error, "staff"));
 
-/** The coach and the room of a class, with what is in the way of either said before anything is saved. */
-function Where({ lists, space, coach, onSpace, onCoach, error }: { lists: Lists; space: string; coach: string; onSpace: (id: string) => void; onCoach: (id: string) => void; error: unknown }) {
+/** What the hour and the class are, so that the coaches who fit come first. */
+type For = { activity: string; club: string; day: string | null; time: string; minutes: number; except?: string };
+
+/** The coach and the room of a class. Who can teach it and is free stands first, and what is in the way is said beside a name. */
+function Where({ lists, space, coach, onSpace, onCoach, reason, onReason, error, of: f }: { lists: Lists; space: string; coach: string; onSpace: (id: string) => void; onCoach: (id: string, asksReason: boolean) => void; reason: string; /** Set when this coach needs one. */ onReason?: (reason: string) => void; error: unknown; of: For }) {
+  const rooms = useMemo(() => among(`rooms ${f.club}`, lists.spaces.map((r) => ({ id: r.id, name: r.name, detail: r.holds ? `Holds ${r.holds}` : null }))), [lists.spaces, f.club]);
+  const coaches = find("coaches", { activity_id: f.activity, club_id: f.club, starts_local: f.day && f.time ? `${f.day}T${f.time}` : undefined, minutes: f.minutes, except_session_id: f.except });
   return (
-    <div className="two">
-      <Choose label="Room" value={space} error={wrong(error, "space_id")} onChange={(e) => onSpace(e.target.value)}><option value="">No room</option>{lists.spaces.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Choose>
-      <Choose label="Coach" value={coach} error={wrong(error, "staff")} onChange={(e) => onCoach(e.target.value)}><option value="">Nobody yet</option>{lists.coaches.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>
-    </div>
+    <>
+      <PickerField label="Coach" empty="Nobody yet" find={coaches} value={coach ? [coach] : []} error={wrong(error, "staff")} onChange={([id = ""], rows) => onCoach(id, Boolean(rows.find((r) => r.id === id)?.asks_reason))} />
+      {onReason && <Field label="Reason" placeholder="Why they may teach it" value={reason} onChange={(e) => onReason(e.target.value)} />}
+      <PickerField label="Room" empty="No room" find={rooms} value={space ? [space] : []} error={wrong(error, "space_id")} onChange={([id = ""]) => onSpace(id)} />
+    </>
   );
 }
 
@@ -29,6 +36,17 @@ export function Days({ value, onChange, error }: { value: number[]; onChange: (d
       {[1, 2, 3, 4, 5, 6, 7].map((n) => <button type="button" key={n} aria-pressed={value.includes(n)} aria-label={weekdayName(n)} onClick={() => onChange(value.includes(n) ? value.filter((d) => d !== n) : [...value, n].sort())}>{weekdayName(n, true)}</button>)}
       {error && <p className="wrong">{error}</p>}
     </fieldset>
+  );
+}
+
+/** When it starts and how long it takes, in one line. */
+function Hours({ time, onTime, length, onLength, usual, error }: { time: string; onTime: (time: string) => void; length: string; onLength: (minutes: string) => void; usual: string; error: unknown }) {
+  const said = wrong(error, "starts_local") ?? wrong(error, "at_time") ?? wrong(error, "minutes");
+  return (
+    <Line label="Time">
+      <span className="at-hours"><input type="time" step={300} aria-label="Starts at" value={time} aria-invalid={said ? true : undefined} onChange={(e) => onTime(e.target.value)} /><span>for</span><input inputMode="numeric" aria-label="Minutes" placeholder={usual} value={length} onChange={(e) => onLength(e.target.value.replace(/\D/g, ""))} /><span>minutes</span></span>
+      {said && <p className="wrong">{said}</p>}
+    </Line>
   );
 }
 
@@ -42,17 +60,18 @@ export function ClassForm({ club, start, weekly: always, offering, onClose }: { 
   const [activity, setActivity] = useState(offering?.activity_id ?? "");
   const [day, setDay] = useState<string | null>(dayOf(start.local));
   const [time, setTime] = useState(timeOf(start.local));
-  const [length, setLength] = useState("");
+  const [length, setLength] = useState(start.minutes ? String(start.minutes) : "");
   const [places, setPlaces] = useState("");
   const [space, setSpace] = useState(start.space ?? "");
   const [coach, setCoach] = useState(start.coach ?? "");
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(""), [asks, setAsks] = useState(false);
   const [on, setOn] = useState([weekday(dayOf(start.local))]);
   const [ends, setEnds] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const what = lists.activities.find((a) => a.id === activity);
   const here = what?.clubs.find((c) => c.club_id === club);
   const minutes = Number(length) || here?.minutes || what?.minutes || 60;
+  const what_ = useMemo(() => among(`classes ${club}`, [...lists.groups].flatMap(([id, name]) => lists.activities.filter((a) => a.group_id === id).map((a) => ({ id: a.id, name: a.name, state: `${a.minutes} min`, group: name })))), [club, lists.groups, lists.activities]);
   const body = { activity_id: activity, club_id: club, space_id: space || null, minutes: Number(length) || null, capacity: Number(places) || null, offering_id: offering?.id ?? null, staff: staffOf(coach, reason) };
   const pattern = { ...body, weekdays: on, at_time: time, starts_on: day ?? "", ends_on: ends, publishes: open, dry_run: true };
   const ready = Boolean(activity && day && /^\d{2}:\d{2}$/.test(time));
@@ -67,21 +86,21 @@ export function ClassForm({ club, start, weekly: always, offering, onClose }: { 
   const error = save.error ?? (weekly ? look.error : null);
   return (
     <Dialog title={offering ? `Add to ${offering.name}` : "Add a class"} wide onClose={onClose}>
-      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <Loading rows={4} /> : (
-        <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
+      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <FormWait groups={[["Class", "Repeats", "Day", "Time"], ["Coach", "Room", "Places"]]} /> : (
+        <form className="form" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
           {loose(save.error, ...fields) && <Failed error={save.error} />}
-          {!offering && <Choose label="Class" value={activity} error={wrong(error, "activity_id")} onChange={(e) => setActivity(e.target.value)}><option value="">Choose what it is</option>{[...lists.groups].map(([id, name]) => { const its = lists.activities.filter((a) => a.group_id === id); return its.length > 0 && <optgroup key={id} label={name}>{its.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</optgroup>; })}</Choose>}
-          {always === undefined && <Tick label="Every week" checked={weekly} onChange={(e) => setWeekly(e.target.checked)} />}
-          {weekly && <Days value={on} onChange={setOn} error={wrong(error, "weekdays")} />}
-          <div className="two">
+          <Group>
+            {!offering && <PickerField label="Class" empty="Choose a class" find={what_} value={activity ? [activity] : []} error={wrong(error, "activity_id")} onChange={([id = ""]) => setActivity(id)} />}
+            {always === undefined && <Segments label="Repeats" value={weekly ? "weekly" : "once"} options={[{ value: "once", name: "Once" }, { value: "weekly", name: "Every week" }]} onChange={(v) => setWeekly(v === "weekly")} />}
+            {weekly && <Days value={on} onChange={setOn} error={wrong(error, "weekdays")} />}
             <DateField label={weekly ? "First day" : "Day"} value={day} onChange={setDay} error={wrong(error, "starts_on")} />
-            {weekly ? <DateField label="Last day" optional value={ends} min={day ?? undefined} onChange={setEnds} error={wrong(error, "ends_on")} /> : null}
-            <Field label="Starts at" type="time" step={300} value={time} onChange={(e) => setTime(e.target.value)} error={wrong(error, "starts_local") ?? wrong(error, "at_time")} />
-            <Field label="Minutes" inputMode="numeric" placeholder={what ? String(here?.minutes ?? what.minutes) : ""} value={length} onChange={(e) => setLength(e.target.value.replace(/\D/g, ""))} error={wrong(error, "minutes")} />
-            {!offering && <Field label="Places" inputMode="numeric" placeholder={what ? String(here?.capacity ?? what.capacity) : ""} value={places} onChange={(e) => setPlaces(e.target.value.replace(/\D/g, ""))} error={wrong(error, "capacity")} />}
-          </div>
-          <Where lists={lists} space={space} coach={coach} onSpace={setSpace} onCoach={(id) => { setCoach(id); setReason(""); }} error={error} />
-          {(needsReason(error) || reason) && <Field label="Let them teach it because" value={reason} onChange={(e) => setReason(e.target.value)} />}
+            {weekly && <DateField label="Last day" value={ends} min={day ?? undefined} onChange={setEnds} error={wrong(error, "ends_on")} />}
+            <Hours time={time} onTime={setTime} length={length} onLength={setLength} usual={what ? String(here?.minutes ?? what.minutes) : ""} error={error} />
+          </Group>
+          <Group>
+            <Where lists={lists} space={space} coach={coach} onSpace={setSpace} onCoach={(id, why) => { setCoach(id); setReason(""); setAsks(why); }} reason={reason} onReason={asks || needsReason(error) ? setReason : undefined} error={error} of={{ activity, club, day, time, minutes }} />
+            {!offering && <Field label="Places" inputMode="numeric" className="short" placeholder={what ? String(here?.capacity ?? what.capacity) : ""} value={places} onChange={(e) => setPlaces(e.target.value.replace(/\D/g, ""))} error={wrong(error, "capacity")} />}
+          </Group>
           {hit && <p role="status"><Problem>{hit.says}.</Problem> {hit.next}</p>}
           <Tick label={weekly ? "People can see and book each one at once" : "People can see and book it at once"} checked={open} onChange={(e) => setOpen(e.target.checked)} />
           {weekly && ready && on.length > 0 && !look.error && look.data && (
@@ -114,7 +133,7 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
   const [places, setPlaces] = useState(String(s.capacity));
   const [space, setSpace] = useState(s.space_id ?? "");
   const [coach, setCoach] = useState(lead?.instructor_id ?? "");
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(""), [asks, setAsks] = useState(false);
   const [note, setNote] = useState(s.note ?? "");
   const [all, setAll] = useState(false);
   const patterns = useQuery({ queryKey: ["schedule", "patterns", s.club_id], enabled: Boolean(s.pattern_id), queryFn: () => ask(api.GET("/v1/schedule/patterns", { params: { query: { club_id: s.club_id } } })) });
@@ -139,17 +158,17 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
   const told = !later && s.state === "published" && s.taken + s.waiting > 0 && (`${day}T${time}` !== s.starts_local || Number(length) !== s.minutes || space !== (s.space_id ?? "") || staff);
   return (
     <Dialog title={`Change ${s.name}`} wide onClose={onClose}>
-      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <Loading rows={4} /> : (
-        <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
+      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <FormWait groups={[["Class", "Repeats", "Day", "Time"], ["Coach", "Room", "Places"]]} /> : (
+        <form className="form" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
           {loose(error, ...fields) && <Failed error={error} />}
-          <div className="two">
+          <Group>
             <DateField label="Day" value={day} onChange={setDay} />
-            <Field label="Starts at" type="time" step={300} value={time} onChange={(e) => setTime(e.target.value)} error={wrong(error, "starts_local") ?? wrong(error, "at_time")} />
-            <Field label="Minutes" inputMode="numeric" value={length} onChange={(e) => setLength(e.target.value.replace(/\D/g, ""))} error={wrong(error, "minutes")} />
-            {!s.offering_id && <Field label="Places" inputMode="numeric" value={places} onChange={(e) => setPlaces(e.target.value.replace(/\D/g, ""))} error={wrong(error, "capacity")} />}
-          </div>
-          <Where lists={lists} space={space} coach={coach} onSpace={setSpace} onCoach={(id) => { setCoach(id); setReason(""); }} error={error} />
-          {(needsReason(error) || reason) && <Field label="Let them teach it because" value={reason} onChange={(e) => setReason(e.target.value)} />}
+            <Hours time={time} onTime={setTime} length={length} onLength={setLength} usual="" error={error} />
+          </Group>
+          <Group>
+            <Where lists={lists} space={space} coach={coach} onSpace={setSpace} onCoach={(id, why) => { setCoach(id); setReason(""); setAsks(why); }} reason={reason} onReason={asks || needsReason(error) ? setReason : undefined} error={error} of={{ activity: s.activity_id, club: s.club_id, day, time, minutes: Number(length) || s.minutes, except: s.id }} />
+            {!s.offering_id && <Field label="Places" inputMode="numeric" className="short" value={places} onChange={(e) => setPlaces(e.target.value.replace(/\D/g, ""))} error={wrong(error, "capacity")} />}
+          </Group>
           {hit && <p role="status"><Problem>{hit.says}.</Problem> {hit.next}</p>}
           {!later && <Field label="Note" optional hint="Everyone who may see the class can read it." value={note} onChange={(e) => setNote(e.target.value)} />}
           {s.pattern_id && <Which all={all} onChange={setAll} ready={Boolean(pattern)} />}

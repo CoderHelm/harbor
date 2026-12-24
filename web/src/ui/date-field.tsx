@@ -61,7 +61,7 @@ const firstDay = () => {
 const dayName = (n: number, width: "short" | "long") => new Intl.DateTimeFormat(undefined, { weekday: width, timeZone: "UTC" }).format(Date.UTC(1970, 0, 4 + n));
 
 /** Arrows move a day or a week, Page Up and Page Down a month, Home and End to the ends of the week. */
-function Calendar({ at, day, chosen, today: now, onChoose, onClose, onLeave, ...limits }: Limits & { at: React.RefObject<HTMLElement | null>; day: string; chosen: string | null; today: string; onChoose: (day: string) => void; onClose: () => void; onLeave: () => void }) {
+export function Calendar({ at, day, chosen, today: now, onChoose, onClose, onLeave, ...limits }: Limits & { at: React.RefObject<HTMLElement | null>; day: string; chosen: string | null; today: string; onChoose: (day: string) => void; onClose: () => void; onLeave: () => void }) {
   const [hand, setHand] = useState(day);
   const moved = useRef(true);
   const id = useId();

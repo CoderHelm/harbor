@@ -4,7 +4,7 @@ import { money } from "../../format";
 type Entry = Schemas["AuditEntry"];
 const said: Record<string, string> = {
   "payment.taken": "Took a payment from", "payment.paid": "Payment arrived from", "payment.declined": "Payment refused for", "payment.refunded": "Refunded", "payment.looked_at": "Looked into a payment of",
-  "payment_method.added": "Added a way to pay for", "payment_method.removed": "Removed a way to pay of", "payment_method.chosen": "Chose which way to pay is used first for",
+  "payment_method.added": "Added a way to pay for", "payment_method.removed": "Removed a way to pay of", "payment_method.ended": "Ended a way to pay of", "payment_method.finished": "A way to pay cannot be used any more:", "payment_method.renewed": "The bank sent a new last day for a card of", "payment_method.new_details": "The bank sent new details for a way to pay of", "payment_method.reference_fixed": "Put right the reference of a way to pay of", "payment_method.chosen": "Chose which way to pay is used first for",
   "refund.asked": "Asked for a refund for", "refund.failed": "A refund did not go through for", "credit.given": "Gave credit to", "credit.explained": "Said what a credit was for",
   "credit_note.issued": "Made a credit note for", "invoice.issued": "Sent an invoice to", "invoice.credited": "Took an amount off a bill of", "invoice.installments_agreed": "Agreed to be paid in parts by",
   "gift_card.sold": "Sold a gift card to", "gift_card.used": "Used a gift card for", "deposit.recorded": "Recorded a deposit", "deposit.matched": "Said whose a deposit was", "payout_line.settled": "Settled a line of a payout",

@@ -25,7 +25,7 @@ export const useMoves = () => useQuery({ queryKey: ["moves"], queryFn: () => ask
 /** A move, looked at more often while a switch is under way. The rest of its pages is read again once a switch has come further. */
 export function useMove(id: string) {
   const client = useQueryClient();
-  const q = useQuery({ queryKey: ["move", id], queryFn: () => ask(api.GET("/v1/moves/{id}", { params: { path: { id } } })), refetchInterval: (q) => (q.state.data && turning(q.state.data) ? 1500 : 60_000) });
+  const q = useQuery({ queryKey: ["move", id], queryFn: () => ask(api.GET("/v1/moves/{id}", { params: { path: { id } } })), refetchInterval: (q) => (q.state.data && turning(q.state.data) ? 1500 : q.state.data && q.state.status === "error" ? 5000 : 60_000) });
   const now = q.data?.turns.map((t) => `${t.id} ${t.state}`).join();
   const before = useRef(now);
   useEffect(() => {
@@ -36,6 +36,10 @@ export function useMove(id: string) {
   }, [client, id, now]);
   return q;
 }
+
+/** What is said while something is under way. Without news of it nobody is promised a few seconds. */
+export const wait = (lost?: boolean) => (lost ? "How far it is cannot be read right now. It is done as a whole or not at all, so nothing is left half changed." : "This takes a few seconds. You can leave this page.");
+export const underWay = (state: string, lost?: boolean) => (!lost ? turnWords[state] : state === "switching" ? "The switch was started" : state === "returning" ? "Going back was started" : turnWords[state]);
 
 /** Where a step is worked on. */
 const views: Record<string, string> = { collect: "/ask", match: "/files", check: "/files", trial: "/files", look: "/look", current: "/files", billing: "/billing", rehearse: "/switch", switch: "/switch", close: "/after" };

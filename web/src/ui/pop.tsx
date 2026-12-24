@@ -10,10 +10,15 @@ export function Pop({ at, end, onClose, children, className = "", ...rest }: HTM
   useLayoutEffect(() => {
     const pop = box.current!;
     pop.showPopover();
+    let over: boolean | undefined;
     const place = () => {
       const a = at.current?.getBoundingClientRect(), p = pop.getBoundingClientRect();
       if (!a) return;
-      const over = a.bottom + 4 + p.height > window.innerHeight - 8 && a.top - 4 - p.height > 8;
+      const below = window.innerHeight - a.bottom - 12, above = a.top - 12;
+      // A list grows and shrinks while one types, so it keeps the side it opened on.
+      over ??= (pop.classList.contains("finder") ? 400 : p.height) > below && above > below;
+      pop.style.setProperty("--room", `${Math.max(120, over ? above : below)}px`);
+      pop.classList.toggle("above", over);
       pop.style.top = `${over ? a.top - 4 - p.height : a.bottom + 4}px`;
       pop.style.left = `${Math.max(8, Math.min(end ? a.right - p.width : a.left, window.innerWidth - p.width - 8))}px`;
     };
@@ -95,9 +100,9 @@ export function useOptions(length: number, choose: (n: number) => void) {
 export type Option = { value: string; name: string; note?: string };
 
 /** A list to choose one thing from, with a field to type in when it is long. */
-export function Options({ at, end, label, options, value, onChoose, onClose }: { at: RefObject<HTMLElement | null>; end?: boolean; label: string; options: Option[]; value?: string; onChoose: (value: string) => void; onClose: () => void }) {
+export function Options({ at, end, label, options, find, value, onChoose, onClose }: { at: RefObject<HTMLElement | null>; end?: boolean; label: string; options: Option[]; /** The field is there also when the list is short, since it grows. */ find?: boolean; value?: string; onChoose: (value: string) => void; onClose: () => void }) {
   const [text, setText] = useState("");
-  const long = options.length > 8;
+  const long = find || options.length > 8;
   const shown = options.filter((o) => o.name.toLowerCase().includes(text.trim().toLowerCase()));
   const o = useOptions(shown.length, (n) => { onClose(); onChoose(shown[n]!.value); });
   const id = useId();

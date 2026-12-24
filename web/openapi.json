@@ -7019,6 +7019,463 @@
         }
       }
     },
+    "/v1/find/clubs": {
+      "get": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Find a club to choose, among those the caller has anything to do with.",
+        "operationId": "findClub",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. The likely ones come when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "description": "The names of these instead, up to 100 ids with commas between them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "20 when it is left out, and 50 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChoiceList"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/find/coaches": {
+      "get": {
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "Find an instructor to choose. Those who are qualified and free come first, and among them whoever teaches this here most.",
+        "operationId": "findCoaches",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. The likely ones come when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "description": "The names of these instead, up to 100 ids with commas between them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "20 when it is left out, and 50 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "activity_id",
+            "in": "query",
+            "description": "What they are to teach. Says who is qualified for it.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "club_id",
+            "in": "query",
+            "description": "Where. Only those who teach at this club are found.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "starts_local",
+            "in": "query",
+            "description": "When it starts on the club's clock, such as `2030-01-31T18:00`. Says who is free.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "minutes",
+            "in": "query",
+            "description": "How long it is. An hour when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "except_session_id",
+            "in": "query",
+            "description": "A session whose own instructors do not count as busy because of it.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChoiceList"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/find/companies": {
+      "get": {
+        "tags": [
+          "Companies"
+        ],
+        "summary": "Find a company to choose.",
+        "operationId": "findCompany",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. The likely ones come when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "description": "The names of these instead, up to 100 ids with commas between them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "20 when it is left out, and 50 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChoiceList"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/find/people": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Find a member to choose.",
+        "operationId": "findPerson",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. The likely ones come when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "description": "The names of these instead, up to 100 ids with commas between them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "20 when it is left out, and 50 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChoiceList"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/find/plans": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Find a plan to choose.",
+        "operationId": "findPlan",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. The likely ones come when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "description": "The names of these instead, up to 100 ids with commas between them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "20 when it is left out, and 50 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChoiceList"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/find/staff": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Find a member of staff to choose.",
+        "operationId": "findStaff",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. The likely ones come when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "description": "The names of these instead, up to 100 ids with commas between them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "20 when it is left out, and 50 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChoiceList"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/games/{id}/score": {
       "put": {
         "tags": [
@@ -8205,6 +8662,238 @@
                   "items": {
                     "$ref": "#/components/schemas/QualificationException"
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/instructors/marks": {
+      "get": {
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "Places spread over the list of instructors, for moving through it quickly.",
+        "operationId": "markInstructors",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/instructors/page": {
+      "get": {
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "A page of the list of instructors.",
+        "operationId": "pageInstructors",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstructorPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -13012,6 +13701,238 @@
         }
       }
     },
+    "/v1/people/marks": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Places spread over the list of members, for moving through it quickly.",
+        "operationId": "markPeople",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/people/page": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "A page of the members.",
+        "operationId": "pagePeople",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/people/{id}": {
       "get": {
         "tags": [
@@ -13521,6 +14442,238 @@
                   "items": {
                     "$ref": "#/components/schemas/Plan"
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/plans/marks": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Places spread over the list of plans, for moving through it quickly.",
+        "operationId": "markPlans",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/plans/page": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "A page of the plans, with their price.",
+        "operationId": "pagePlans",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -14846,6 +15999,602 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "The numbers you may see, and what each of them means.",
+        "operationId": "listReportNumbers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReportNumber"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports/attendance": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Who came to the classes of a span, by class, coach, room, hour, weekday or club, against the span before or a year before.",
+        "operationId": "readReportAttendance",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day. Left out it follows from `days`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "How many days up to the last one, when `from` is left out. Left out is 28.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day. Left out is the last one that is over at all of these clubs, and it cannot be later.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "`class`, `coach`, `room`, `hour`, `weekday` or `club`. Left out is `class`. By coach it only counts clubs where you may change the schedule.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "against",
+            "in": "query",
+            "description": "`before`, as many whole weeks back as the span needs, or `year`, 52 weeks back. Left out is `before`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Only rows whose name has these words.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`name`, `classes`, `places`, `booked`, `came`, `no_shows`, `late_cancellations`, `not_marked`, `fill`, `average` or `change`. With `-` in front, the largest first.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportAttendance"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports/coaches": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "What each coach taught in a span, their hours in class, their pay and their cover, against the span before or a year before.",
+        "operationId": "readReportCoaches",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club where you may change the schedule.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day. Left out it is as many days as `days` says.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "1 to 364 days up to `to`. Left out is 28, or as many as `most_days` allows.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day. Left out is the last one that is over at all of these clubs.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "`coach` or `club`. Left out is `coach`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "against",
+            "in": "query",
+            "description": "`before` is the span before, moved by whole weeks, and `year` is 52 weeks earlier. Left out is `before`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words that the name has to contain.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`name`, `led`, `assisted`, `covered`, `minutes`, `cover_asked`, `cover_found`, `no_rate` or `change`, with `-` before it for the largest first. Left out is `name`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportCoaches"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports/members": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "How many members there were, who joined and who left in a span, by plan or club, against the span before or a year before.",
+        "operationId": "readReportMembers",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day. Left out it follows from `days`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "How many days up to the last one, when `from` is left out. Left out is 28.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day. Left out is the last one that is over at all of these clubs, and it cannot be later.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "`plan` or `club`. Left out is `plan`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "against",
+            "in": "query",
+            "description": "`before`, as many whole weeks back as the span needs, or `year`, 52 weeks back. Left out is `before`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Only rows whose name has these words.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`name`, `members`, `joined`, `left`, `moved`, `frozen`, `leaving` or `change`. With `-` in front, the largest first. Left out is `-members`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportMembers"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports/overview": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "How a day went, over all your clubs and at each of them, against the same weekday a week and a year before.",
+        "operationId": "readReportOverview",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "day",
+            "in": "query",
+            "description": "The day to look at, at each club by its own clock. Left out is the last day that is over at all of them.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "year",
+            "in": "query",
+            "description": "What a year before is: `weekday`, the same day of the week 364 days before, or `date`, the same date.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportOverview"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports/rows/page": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "The rows one number counts on a day or over several: classes by the time they begin, people by the day and then by name. For what is about a person it also takes the permission to see people there.",
+        "operationId": "listReportRows",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "query",
+            "description": "The code of the number, such as `joined`, `left` for the memberships whose last day it was, or `taught` for the classes of one coach.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "day",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day, when it is about several. Then `day` is the last one.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "Only what one row of a report counts, with the id of that row in `key`. For classes `class`, `coach`, `room`, `hour`, `weekday` or `club`, and for people `plan` or `club`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "What `next` said on the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportRows"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports/staying": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "How long members stay: of those who joined in each month, how many were still there after 1, 3, 6, 12 and 24 months.",
+        "operationId": "readReportStaying",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportStaying"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports/unusual": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Which numbers of a day are unusual, over all your clubs and at each of them. It looks at a whole year, so it is asked for after the overview.",
+        "operationId": "listReportUnusual",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "day",
+            "in": "query",
+            "description": "The day to look at. Left out is the last day that is over at all of them.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReportUnusual"
+                  }
                 }
               }
             }
@@ -16886,6 +18635,238 @@
         }
       }
     },
+    "/v1/staff/marks": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Places spread over the staff list, for moving through it quickly.",
+        "operationId": "markStaff",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/staff/page": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "A page of the staff list.",
+        "operationId": "pageStaff",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/staff/{id}": {
       "patch": {
         "tags": [
@@ -17316,6 +19297,238 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/unpaid/marks": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Places spread over the list of who owes, for moving through it quickly.",
+        "operationId": "markUnpaid",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/unpaid/page": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "A page of the people who owe, with why. What a company owes is not in it.",
+        "operationId": "pageUnpaid",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnpaidPage"
                 }
               }
             }
@@ -19530,6 +21743,85 @@
           }
         }
       },
+      "Choice": {
+        "type": "object",
+        "description": "One to choose.",
+        "required": [
+          "id",
+          "name",
+          "can",
+          "asks_reason"
+        ],
+        "properties": {
+          "asks_reason": {
+            "type": "boolean",
+            "description": "Whether it needs a reason."
+          },
+          "can": {
+            "type": "boolean",
+            "description": "False when it would be refused."
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "More that tells them apart, such as the club and the role."
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Tells two with the same name apart."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why this is not a good choice."
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ChoiceList": {
+        "type": "object",
+        "required": [
+          "rows",
+          "more"
+        ],
+        "properties": {
+          "more": {
+            "type": "boolean",
+            "description": "There are more. Type more to find them."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Choice"
+            }
+          }
+        }
+      },
       "Choices": {
         "type": "object",
         "description": "What staff choose from when they change a membership.",
@@ -20071,6 +22363,22 @@
               "null"
             ],
             "format": "int32"
+          }
+        }
+      },
+      "ClubName": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -22875,9 +25183,21 @@
           "count",
           "people",
           "companies",
-          "total"
+          "total",
+          "clubs",
+          "clubs_up_to_date",
+          "new_rules"
         ],
         "properties": {
+          "clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs this is about, and for how many of them `needs_person` has been worked out by the rules of today. For the\nothers it is what it was before, until the regular work has reached them. Amounts are always those of now."
+          },
+          "clubs_up_to_date": {
+            "type": "integer",
+            "format": "int64"
+          },
           "companies": {
             "type": "integer",
             "format": "int64"
@@ -22892,6 +25212,10 @@
             "items": {
               "$ref": "#/components/schemas/Debt"
             }
+          },
+          "new_rules": {
+            "type": "boolean",
+            "description": "Whether clubs are waiting because their rules have changed."
           },
           "people": {
             "type": "integer",
@@ -26086,6 +28410,97 @@
           }
         }
       },
+      "InstructorPage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InstructorRow"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "InstructorRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "has_photo",
+          "status",
+          "clubs",
+          "club_count",
+          "qualifications",
+          "next_week",
+          "version"
+        ],
+        "properties": {
+          "club_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "clubs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClubName"
+            },
+            "description": "The first three clubs they teach at, by name."
+          },
+          "has_photo": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_week": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions in the next seven days."
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The number of their staff record."
+          },
+          "qualifications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QualificationHeld"
+            }
+          },
+          "staff_user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "description": "`active` or `left`."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "Invite": {
         "type": "object",
         "required": [
@@ -27262,6 +29677,113 @@
           }
         }
       },
+      "ListMark": {
+        "type": "object",
+        "required": [
+          "position",
+          "value"
+        ],
+        "properties": {
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Send this as `after` for the rows from here on. Null for the top of the list."
+          },
+          "position": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many rows are above it in this part of the list."
+          },
+          "value": {
+            "type": "string",
+            "description": "What the first field in `sort` holds there."
+          }
+        }
+      },
+      "ListMarks": {
+        "type": "object",
+        "required": [
+          "marks",
+          "exact"
+        ],
+        "properties": {
+          "exact": {
+            "type": "boolean",
+            "description": "Whether the positions were counted."
+          },
+          "marks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListMark"
+            }
+          }
+        }
+      },
+      "ListPlace": {
+        "type": "object",
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Send this as `after` for the rows below. Null at the end."
+          },
+          "prev": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Send this as `before` for the rows above. Null at the top."
+          },
+          "sums": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Sums over everything that matches, by currency. Only on the first page of a list that has them, and only when they\ncould be added up in time.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/Sum"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "total": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ListTotal",
+                "description": "How many match. Only on the first page."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ListTotal": {
+        "type": "object",
+        "required": [
+          "count",
+          "exact"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "exact": {
+            "type": "boolean",
+            "description": "Whether it was counted. Otherwise it is about so many."
+          }
+        }
+      },
       "Listed": {
         "type": "object",
         "description": "What the provider holds for the payer.",
@@ -27584,6 +30106,119 @@
               "type": "integer",
               "format": "int32"
             }
+          }
+        }
+      },
+      "MemberPage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MemberRow"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "MemberRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "owes_minor"
+        ],
+        "properties": {
+          "age": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "club": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "company": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "joined": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "name": {
+            "type": "string"
+          },
+          "needs": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What is missing: `guardian` for a child nobody signs for, `way_to_pay`, `nobody_covered` for somebody who pays for a membership\nnobody is on, or `no_end` for a freeze without a last day. Only the first of these that holds."
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their number in the system they were brought over from."
+          },
+          "owes_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What they owe in `currency`, at the clubs you asked for. For somebody who owes in several currencies this is the largest."
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The plan of the membership that says most about them."
+          },
+          "status": {
+            "type": "string",
+            "description": "`active`, `leaving` when the membership ends in the next 30 days, `frozen`, `starts` when it has not begun, `ended`, or `none`."
           }
         }
       },
@@ -30302,6 +32937,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The number the club gives them."
           },
           "roles": {
             "type": "array",
@@ -33479,6 +36121,101 @@
           }
         }
       },
+      "PlanPage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PlanRow"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "PlanRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "state",
+          "every",
+          "where",
+          "members"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its price where you look. Null when it has none there."
+          },
+          "billed_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What its members are billed a month, in `currency`. A yearly price counts for a twelfth. Null for whoever may not read bills."
+          },
+          "changes_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day its price becomes `next_minor`."
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "every": {
+            "type": "string",
+            "description": "`monthly`, `yearly` or `once`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships on it today, frozen ones included."
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "description": "`live`, `later` when its day has not come, or `draft` when it was never published."
+          },
+          "where": {
+            "type": "string",
+            "description": "The club where it is sold, or how many there are."
+          }
+        }
+      },
       "Planned": {
         "type": "object",
         "required": [
@@ -34440,6 +37177,34 @@
           }
         }
       },
+      "QualificationHeld": {
+        "type": "object",
+        "required": [
+          "qualification_id",
+          "name",
+          "level"
+        ],
+        "properties": {
+          "expires_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "level": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "qualification_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "Quote": {
         "type": "object",
         "description": "What selling it would mean.",
@@ -35162,6 +37927,1165 @@
           }
         }
       },
+      "ReportAttendance": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "before_from",
+          "before_to",
+          "as_of",
+          "clubs",
+          "clubs_compared",
+          "total",
+          "days",
+          "rows",
+          "found",
+          "limits"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "before_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "before_to": {
+            "type": "string",
+            "format": "date"
+          },
+          "clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs it counts."
+          },
+          "clubs_compared": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them had classes on the same day of both spans at least once."
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportAttendedDay"
+            },
+            "description": "Every day of the span."
+          },
+          "found": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "limits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportSplitLimit"
+            },
+            "description": "The splits that cannot show every span at these clubs, so that a page can say it before somebody chooses one."
+          },
+          "median_fill": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The fill rate of the row in the middle, from 0 to 1."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportAttendedRow"
+            },
+            "description": "At most 500. `found` says how many there are."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "total": {
+            "$ref": "#/components/schemas/ReportAttended"
+          }
+        }
+      },
+      "ReportAttended": {
+        "type": "object",
+        "description": "The classes of a span added up. The fill rate is `booked` of `places`.",
+        "required": [
+          "classes",
+          "places",
+          "booked",
+          "came",
+          "no_shows",
+          "late_cancellations",
+          "not_marked",
+          "now"
+        ],
+        "properties": {
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Those who came on the days before that they are compared with. Null when `now` is less than half of `came`, as that says nothing about the rest."
+          },
+          "booked": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "came": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People marked as there."
+          },
+          "classes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "late_cancellations": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "no_shows": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "not_marked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Classes that are over, had bookings, and nobody said who came."
+          },
+          "now": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those who came on days that can be compared: the club had classes on that day and on the same day of the span before."
+          },
+          "percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The change in percent. Null when the earlier number is under 50, where a percentage says nothing."
+          },
+          "places": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ReportAttendedDay": {
+        "type": "object",
+        "required": [
+          "day",
+          "came",
+          "now"
+        ],
+        "properties": {
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Those who came at these clubs on the same day of the span before. Null when there are none."
+          },
+          "came": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "now": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those who came at the clubs that can be compared on this day."
+          }
+        }
+      },
+      "ReportAttendedRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "sums"
+        ],
+        "properties": {
+          "club_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The club of a room, or of a class that only one club has."
+          },
+          "id": {
+            "type": "string",
+            "description": "The class, coach, room or club, the hour from `00` to `23`, the weekday from `1` for Monday, or `none`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "sums": {
+            "$ref": "#/components/schemas/ReportAttended"
+          }
+        }
+      },
+      "ReportClub": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "country",
+          "day_over",
+          "numbers"
+        ],
+        "properties": {
+          "country": {
+            "type": "string"
+          },
+          "day_over": {
+            "type": "boolean",
+            "description": "False while the day goes on there. It is not compared until it is over."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "numbers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportFigure"
+            },
+            "description": "Without the numbers you may not see at this club."
+          }
+        }
+      },
+      "ReportCoaches": {
+        "type": "object",
+        "description": "What coaches taught in a span: classes, courses and appointments that were held and are over.",
+        "required": [
+          "from",
+          "to",
+          "before_from",
+          "before_to",
+          "as_of",
+          "clubs",
+          "clubs_compared",
+          "total",
+          "rows",
+          "found"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "before_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "before_to": {
+            "type": "string",
+            "format": "date"
+          },
+          "clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs it counts."
+          },
+          "clubs_compared": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them had classes in the first week of the span before, so that they can be compared with it."
+          },
+          "found": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "most_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many days can be asked for at once at these clubs, when it is less than a year."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportTaughtRow"
+            },
+            "description": "Up to 5,000 of them."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "total": {
+            "$ref": "#/components/schemas/ReportTaught"
+          }
+        }
+      },
+      "ReportCompared": {
+        "type": "object",
+        "description": "A number beside the one of an earlier day. Only clubs that have both days are in it.",
+        "required": [
+          "on",
+          "now",
+          "clubs"
+        ],
+        "properties": {
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Null when no club can be compared."
+          },
+          "clubs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "now": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number of the clubs that are compared. It is less than `value` when some are left out."
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The change in percent. Null when the earlier number is under 50, where a percentage says nothing."
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a club is left out: `day_not_over`, `before_harbor`, `closed`, `closed_then` or `no_classes`. For several clubs, only when none can be compared."
+          }
+        }
+      },
+      "ReportFigure": {
+        "type": "object",
+        "required": [
+          "code",
+          "value",
+          "clubs",
+          "also",
+          "week",
+          "year"
+        ],
+        "properties": {
+          "also": {
+            "type": "object",
+            "description": "What comes with it, by code.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs it counts."
+          },
+          "code": {
+            "type": "string",
+            "description": "The number this is. `GET /v1/reports` says what it means."
+          },
+          "value": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "week": {
+            "$ref": "#/components/schemas/ReportCompared"
+          },
+          "year": {
+            "$ref": "#/components/schemas/ReportCompared"
+          }
+        }
+      },
+      "ReportMemberSums": {
+        "type": "object",
+        "description": "`began` + `joined` - `left` + `moved` is `members`.",
+        "required": [
+          "began",
+          "joined",
+          "left",
+          "moved",
+          "members",
+          "frozen",
+          "leaving"
+        ],
+        "properties": {
+          "against": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportMembersAgainst",
+                "description": "Against the span before, only at clubs that had members then. Null when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "began": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that were going on, frozen or not, before the first day."
+          },
+          "frozen": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of `members` that were frozen on the last day."
+          },
+          "joined": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that began in the span, at the club and on the plan where they began."
+          },
+          "leaving": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of `members` whose last day is known by now."
+          },
+          "left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those whose last day was in the span. Going on at another club or on another plan is not leaving."
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that went on after the last day, frozen or not."
+          },
+          "moved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that came from another club or plan, less those that went to one."
+          }
+        }
+      },
+      "ReportMembers": {
+        "type": "object",
+        "description": "The memberships of a span. A membership that covers a family counts once.",
+        "required": [
+          "from",
+          "to",
+          "before_from",
+          "before_to",
+          "as_of",
+          "clubs",
+          "clubs_compared",
+          "total",
+          "days",
+          "rows"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "before_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "before_to": {
+            "type": "string",
+            "format": "date"
+          },
+          "clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs it counts."
+          },
+          "clubs_compared": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them had members at the end of the span before."
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportMembersDay"
+            },
+            "description": "Every day of the span."
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportMembersRow"
+            }
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "total": {
+            "$ref": "#/components/schemas/ReportMemberSums"
+          }
+        }
+      },
+      "ReportMembersAgainst": {
+        "type": "object",
+        "required": [
+          "members",
+          "joined",
+          "left"
+        ],
+        "properties": {
+          "joined": {
+            "$ref": "#/components/schemas/ReportMembersChange"
+          },
+          "left": {
+            "$ref": "#/components/schemas/ReportMembersChange"
+          },
+          "members": {
+            "$ref": "#/components/schemas/ReportMembersChange"
+          }
+        }
+      },
+      "ReportMembersChange": {
+        "type": "object",
+        "required": [
+          "now",
+          "before"
+        ],
+        "properties": {
+          "before": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "now": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The change in percent. Null when the earlier number is under 50, where a percentage says nothing."
+          }
+        }
+      },
+      "ReportMembersDay": {
+        "type": "object",
+        "required": [
+          "day",
+          "joined",
+          "left",
+          "moved",
+          "members"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "joined": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "left": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that went on after this day."
+          },
+          "moved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that came from a club that is not counted here, less those that went to one."
+          }
+        }
+      },
+      "ReportMembersRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "sums"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The plan or the club."
+          },
+          "name": {
+            "type": "string"
+          },
+          "sums": {
+            "$ref": "#/components/schemas/ReportMemberSums"
+          }
+        }
+      },
+      "ReportNumber": {
+        "type": "object",
+        "description": "One number of the overview.",
+        "required": [
+          "code",
+          "name",
+          "about",
+          "needs",
+          "also"
+        ],
+        "properties": {
+          "about": {
+            "type": "string",
+            "description": "What is counted, in one or two sentences to show beside the number."
+          },
+          "also": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportNumberPart"
+            },
+            "description": "What comes with it."
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "needs": {
+            "type": "string",
+            "description": "The permission it takes, at every club it counts."
+          }
+        }
+      },
+      "ReportNumberPart": {
+        "type": "object",
+        "required": [
+          "code",
+          "name"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ReportOverview": {
+        "type": "object",
+        "required": [
+          "day",
+          "week_before",
+          "year_before",
+          "as_of",
+          "numbers",
+          "clubs"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When this was counted. A change made later changes the numbers of its day."
+          },
+          "clubs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportClub"
+            }
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "numbers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportFigure"
+            },
+            "description": "The numbers of all these clubs together."
+          },
+          "week_before": {
+            "type": "string",
+            "format": "date"
+          },
+          "year_before": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "ReportPay": {
+        "type": "object",
+        "required": [
+          "currency",
+          "amount_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          }
+        }
+      },
+      "ReportRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "club_id",
+          "club_name",
+          "value"
+        ],
+        "properties": {
+          "booked": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "came_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`staff` sold it, a website or another system did with an API `key`, or it is from an `import`."
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "club_name": {
+            "type": "string"
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "every": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How often that is billed, such as `monthly`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The membership or the session."
+          },
+          "last_day": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day of a membership that ends."
+          },
+          "late_cancellations": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "The member, or the class."
+          },
+          "no_shows": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "not_marked": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "People booked, and nobody said who came."
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "places": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The plan of a membership."
+          },
+          "price_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What the membership costs, without what holds only for a while."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the coach did in a class they taught: `lead`, `assistant` or `cover`."
+          },
+          "sold_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who sold it, or the name of the key that did."
+          },
+          "starts_local": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When a class began, as the club's clock shows it."
+          },
+          "starts_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first day of a membership."
+          },
+          "taken_back": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "It was cancelled, and that was taken back later."
+          },
+          "value": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What it adds to the number."
+          }
+        }
+      },
+      "ReportRows": {
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportRow"
+            }
+          },
+          "total": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportRowsTotal",
+                "description": "How many rows there are, on the first page only."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ReportRowsTotal": {
+        "type": "object",
+        "required": [
+          "count",
+          "exact",
+          "value"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "exact": {
+            "type": "boolean",
+            "description": "Always true here: these are the very rows the number counts."
+          },
+          "value": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number itself."
+          }
+        }
+      },
+      "ReportSplitLimit": {
+        "type": "object",
+        "required": [
+          "by",
+          "days"
+        ],
+        "properties": {
+          "by": {
+            "type": "string",
+            "description": "`class`, `coach`, `room` or `hour`."
+          },
+          "days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "About how many days it can show at once: whole weeks, when it is one at least."
+          }
+        }
+      },
+      "ReportStaying": {
+        "type": "object",
+        "description": "Of the memberships that began in a month, those that still went on some months after their first day. Never an average of those who left,\nas that knows only the ones who left early.",
+        "required": [
+          "as_of",
+          "clubs",
+          "after",
+          "rows",
+          "brought_in"
+        ],
+        "properties": {
+          "after": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The months after the first day that `stayed` of each row is about, in its order."
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "brought_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that began in these months and were brought in from another system. They are not counted: those that ended before the move are not known, so more would seem to stay."
+          },
+          "clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs it counts."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportStayingRow"
+            },
+            "description": "The latest month first."
+          }
+        }
+      },
+      "ReportStayingRow": {
+        "type": "object",
+        "required": [
+          "month",
+          "joined",
+          "stayed"
+        ],
+        "properties": {
+          "joined": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that began in it, at the club where they began."
+          },
+          "month": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of the month."
+          },
+          "stayed": {
+            "type": "array",
+            "items": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            },
+            "description": "Those of them that still went on so many months after their first day. Null while that day is not over for all of them."
+          }
+        }
+      },
+      "ReportTaught": {
+        "type": "object",
+        "description": "A class with two coaches counts once for each of them.",
+        "required": [
+          "led",
+          "assisted",
+          "covered",
+          "minutes",
+          "now",
+          "cover_asked",
+          "cover_found",
+          "no_rate",
+          "pay"
+        ],
+        "properties": {
+          "assisted": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The minutes at these clubs in the span before. Null when none can be compared."
+          },
+          "cover_asked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How often somebody asked for cover in this span, without those who took it back."
+          },
+          "cover_found": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How often somebody took such a class over."
+          },
+          "covered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Classes taken over from somebody else."
+          },
+          "led": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The length of all of these together. It is not the time somebody worked: Harbor knows only what is in the schedule."
+          },
+          "no_rate": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Classes for which no rate was set on their day. They are not in `pay`."
+          },
+          "now": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of `minutes` at clubs that can be compared."
+          },
+          "pay": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportPay"
+            },
+            "description": "What the classes come to, each at the rate of its day, for each currency."
+          },
+          "percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The change in percent. Null when the earlier number is under 50, where a percentage says nothing."
+          }
+        }
+      },
+      "ReportTaughtRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "sums"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The coach or the club."
+          },
+          "name": {
+            "type": "string"
+          },
+          "sums": {
+            "$ref": "#/components/schemas/ReportTaught"
+          }
+        }
+      },
+      "ReportUnusual": {
+        "type": "object",
+        "description": "A number that lies further from the middle of the same weekdays of the twelve months before than any of them did.",
+        "required": [
+          "code",
+          "unusual"
+        ],
+        "properties": {
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null for all the clubs together."
+          },
+          "code": {
+            "type": "string",
+            "description": "The number this is."
+          },
+          "unusual": {
+            "type": "string",
+            "description": "`high` or `low`."
+          }
+        }
+      },
       "Return": {
         "type": "object",
         "required": [
@@ -35343,6 +39267,43 @@
         ],
         "properties": {
           "role": {
+            "type": "string"
+          }
+        }
+      },
+      "RoleHeld": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "by_group",
+          "clubs"
+        ],
+        "properties": {
+          "by_group": {
+            "type": "boolean",
+            "description": "Whether it comes from a directory group."
+          },
+          "club_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "At how many clubs it counts. Null for every club."
+          },
+          "clubs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClubName"
+            },
+            "description": "The first three clubs it counts at, by name."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
             "type": "string"
           }
         }
@@ -38205,6 +42166,13 @@
               "null"
             ]
           },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty takes it away."
+          },
           "off": {
             "type": [
               "boolean",
@@ -38275,6 +42243,13 @@
           "name": {
             "type": "string"
           },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The number the club gives them, where it gives one."
+          },
           "open_sessions": {
             "type": "integer",
             "format": "int64",
@@ -38298,6 +42273,13 @@
             "type": "string",
             "description": "`active`, `invited` until the first sign in, `waiting` for a role, or `off`."
           },
+          "two_step": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether their last sign in showed a second step. Null when their directory did not say."
+          },
           "version": {
             "type": "integer",
             "format": "int32"
@@ -38309,6 +42291,27 @@
             }
           }
         }
+      },
+      "StaffPage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/StaffRow"
+                }
+              }
+            }
+          }
+        ]
       },
       "StaffProfile": {
         "type": "object",
@@ -38350,6 +42353,71 @@
             "items": {
               "$ref": "#/components/schemas/OwnWay"
             }
+          }
+        }
+      },
+      "StaffRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email",
+          "status",
+          "roles",
+          "version"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When they last used Harbor."
+          },
+          "name": {
+            "type": "string"
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong with their password account."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleHeld"
+            }
+          },
+          "status": {
+            "type": "string",
+            "description": "`active`, `invited` until the first sign in, `waiting` for a role, or `off`."
+          },
+          "two_step": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether their last sign in showed a second step. Null when their directory did not say."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -39453,6 +43521,80 @@
           }
         }
       },
+      "UnpaidPage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UnpaidRow"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "UnpaidRow": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MemberRow"
+          },
+          {
+            "type": "object",
+            "required": [
+              "late_days",
+              "tries",
+              "invoices"
+            ],
+            "properties": {
+              "card": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The usual way to pay in words."
+              },
+              "invoices": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "late_days": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How long the oldest part has been due. 0 when nothing is due yet."
+              },
+              "told_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date",
+                "description": "When they were last reminded of it."
+              },
+              "tries": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How often a card or bank account was tried for this debt."
+              },
+              "why": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "`no_method` when there is no usual way to pay, `closed`, `expired`, `funds` when there was not enough money, `declined` for any\nother refusal, or `invoice` for somebody who is sent invoices. Null when nothing went wrong yet."
+              }
+            }
+          }
+        ]
+      },
       "UnplacedNotice": {
         "type": "object",
         "required": [
@@ -39844,7 +43986,7 @@
           "needs_person": {
             "type": "integer",
             "format": "int64",
-            "description": "Debts whose steps have come to one that needs a person."
+            "description": "Debts whose steps have come to one that needs a person. After a change of the rules it takes some minutes until this is true again."
           },
           "on_the_way_minor": {
             "type": "integer",
