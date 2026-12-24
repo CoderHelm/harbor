@@ -152,9 +152,10 @@ async fn what_changes_no_billed_day_still_comes_in(pool: PgPool) {
         assert_eq!(i.counts.iter().map(|c| c.refused).sum::<i64>(), 0);
         assert_eq!(took(&w).await, MONTH);
     }
-    // Paid ahead over there, by one month.
+    // Paid ahead over there, by one month. Harbor would leave a month out, so somebody has to say yes first.
     let i = load(&w, &files(&[row("Ma0", last + Months::new(1))], &[]), true).await;
-    assert_eq!((memberships(&i).refused, memberships(&i).updated), (0, 1));
+    assert_eq!((memberships(&i).refused, memberships(&i).updated), (1, 0));
+    assert_eq!(took(&w).await, MONTH);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -693,12 +694,9 @@ async fn a_program_changes_nothing_that_harbor_charges_for(pool: PgPool) {
         let asks = key.get(&path).await.body;
         assert_eq!(asks["needs_person"], json!(["Tidewater a"]), "{what}: {asks}");
         let r = send(&key, "POST", &format!("{path}/load"), json!({}), None).await;
-        assert_eq!(
-            (r.status, &r.body["type"], r.body["detail"].as_str()),
-            (StatusCode::FORBIDDEN, &json!("needs_person"), Some(FOR_A_PERSON)),
-            "{what}: {}",
-            r.body
-        );
+        // Files with cards are refused to a key at every club, whoever charges there.
+        let (kind, why) = if what == "card" { ("forbidden", "Only a person who signed in can do this. A key cannot.") } else { ("needs_person", FOR_A_PERSON) };
+        assert_eq!((r.status, &r.body["type"], r.body["detail"].as_str()), (StatusCode::FORBIDDEN, &json!(kind), Some(why)), "{what}: {}", r.body);
         // One that was let through all the same stops before its first row.
         sqlx::query("UPDATE platform.import_batch SET state = 'loading' WHERE id = $1").bind(id).execute(&w.pool).await.unwrap();
         w.app.run(Job::Load(id), None).await.unwrap();
@@ -742,13 +740,13 @@ async fn a_person_allows_the_files_they_saw(pool: PgPool) {
     w.app.run(Job::Load(id), None).await.unwrap();
     let done = who.get(&path).await.body;
     assert_eq!((&done["state"], done["allowed_by"].is_string()), (&json!("done"), true), "{done}");
+    // The next one is another one.
+    let next = with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", "149.00")]);
+    let (next, _) = sent(&w, &key, &next).await;
+    assert_eq!(send(&key, "POST", &format!("/v1/imports/{next}/load"), json!({}), None).await.status, StatusCode::FORBIDDEN);
     assert_eq!(took(&w).await, 13_900);
     let acts = w.text("SELECT action || ' ' || (actor ->> 'kind') FROM platform.audit_log WHERE action IN ('import.started', 'import.allowed', 'import.finished') AND subject_id = (SELECT id FROM platform.import_batch WHERE allowed_by IS NOT NULL AND started_by ->> 'kind' = 'key') AND $1::uuid IS NOT NULL ORDER BY 1").await;
     assert_eq!(acts, ["import.allowed staff", "import.allowed staff", "import.finished staff", "import.started key"]);
-    // The next one is another one.
-    let next = with(files(&[row("Ma0", month().1)], &[]), &[(MS, "129.00", "149.00")]);
-    let (next, _) = sent(&w, &key, &next).await;
-    assert_eq!(send(&key, "POST", &format!("/v1/imports/{next}/load"), json!({}), None).await.status, StatusCode::FORBIDDEN);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -812,7 +810,7 @@ async fn a_delivery_waits_for_a_person_where_harbor_charges(pool: PgPool) {
     assert_eq!(delivered(&w, &key, &priced("159.00")).await["state"], "done");
     assert_ne!(pays(&w).await, was);
     let was = pays(&w).await;
-    let (id, _) = sent(&w, &key, &priced("169.00")).await;
+    let (id, _) = sent(&w, &key, &with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", "169.00")])).await;
     assert_eq!(send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await.status, StatusCode::ACCEPTED);
     sqlx::query("DELETE FROM platform.run_by WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
     w.app.run(Job::Load(id), None).await.unwrap();

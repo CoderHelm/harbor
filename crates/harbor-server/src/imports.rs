@@ -1402,7 +1402,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         around.open.seen_gone(&mut tx, &checked).await?;
     }
     // An answer was for this load. The next change is asked about again.
-    sqlx::query("DELETE FROM platform.incoming_change WHERE source = $1 AND file = 'memberships' AND fingerprint = $2")
+    sqlx::query("UPDATE platform.incoming_change SET settled_at = NULL WHERE source = $1 AND file = 'memberships' AND fingerprint = $2")
         .bind(source)
         .bind(twice::AGREED)
         .execute(&mut *tx)
