@@ -134,9 +134,9 @@ pub async fn large(pool: &PgPool, people: usize) -> Result<()> {
     let mut db = pool.acquire().await?;
     // All of it is one transaction, so a run that stops leaves nothing behind.
     // Classes are most of the work. A few people need only a few weeks of them.
-    let (full, back, ahead) = if people < 100_000 { (2, 1, 1) } else { (26, 8, 2) };
+    let (busy, back, ahead) = if people < 100_000 { (2, 1, 1) } else { (26, 8, 2) };
     let sql = format!(
-        "SET large.people = {people}; SET large.full = {full}; SET large.back = {back}; SET large.ahead = {ahead}; SET large.bills = 2;\n{}",
+        "SET large.people = {people}; SET large.busy = {busy}; SET large.back = {back}; SET large.ahead = {ahead}; SET large.bills = 2;\n{}",
         include_str!("demo_large.sql")
     );
     sqlx::raw_sql(fixed(sql)).execute(&mut *db).await?;

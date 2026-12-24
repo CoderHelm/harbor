@@ -743,9 +743,13 @@ async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
     assert_eq!(greeter.get("/v1/clubs/page?sort=-overdue").await.status, 403);
     assert_eq!(greeter.get("/v1/invoices/page").await.status, 403);
     // Nor whom the money is missing from: neither as a filter, nor as a line of the overview.
-    for filter in ["owes:empty:no", "needs:any:way_to_pay", "way_to_pay:any:none", "needs:empty:no"] {
+    for filter in ["owes:empty:no", "needs:any:way_to_pay", "way_to_pay:any:none"] {
         assert_eq!(greeter.get(&format!("/v1/people/page?where={filter}")).await.status, 403, "{filter}");
     }
+    // Whoever misses something is found by them, but not somebody who only has no way to pay.
+    let missing = page(&greeter, "people", "where=needs:empty:no&limit=200").await;
+    let needs: Vec<&str> = missing["rows"].as_array().unwrap().iter().map(|r| r["needs"].as_str().unwrap_or("nothing they may see")).collect();
+    assert!(!needs.is_empty() && needs.iter().all(|n| ["guardian", "nobody_covered", "no_end"].contains(n)), "{needs:?}");
     let today = greeter.get("/v1/overview").await.body;
     let codes: BTreeSet<&str> = today["attention"].as_array().unwrap().iter().map(|a| a["code"].as_str().unwrap()).collect();
     assert!(!codes.contains("owes") && !codes.contains("no_payment_method") && !codes.is_empty(), "{codes:?}");
