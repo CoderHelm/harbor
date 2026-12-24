@@ -485,7 +485,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "The accounts of a person or a company, at each club.",
+        "summary": "The accounts of a person or a company, at each club. Those of a person take `accounts.read`, those of a company `billing.read`.",
         "operationId": "findAccounts",
         "parameters": [
           {
@@ -1425,7 +1425,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Payments that did not work or came back, and what follows from each. The latest 500, with\nthe soonest deadline first. One the provider had time to collect and did not is due from the end of that time.",
+        "summary": "Payments that did not work or came back, and what follows from each. The latest 500, with\nthe soonest deadline first. One the provider had time to collect and did not is due from the end of that time.\nWith a payment or the account of one member it takes `accounts.read`, otherwise `billing.read`.",
         "operationId": "listPaymentFailures",
         "parameters": [
           {
@@ -4122,7 +4122,7 @@
         "tags": [
           "Moving payments"
         ],
-        "summary": "The payments the old system took at a club, newest first. They are only shown.",
+        "summary": "The payments the old system took at a club, newest first. They are only shown. With the account of one member it takes\n`accounts.read`, otherwise `billing.read`.",
         "operationId": "listOldPayments",
         "parameters": [
           {
@@ -9038,7 +9038,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Find invoices and credit notes, newest first.",
+        "summary": "Find invoices and credit notes, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.",
         "operationId": "findInvoices",
         "parameters": [
           {
@@ -11341,7 +11341,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "The members staff compare by eye, with what Harbor holds on each.",
+        "summary": "The members staff compare by eye, with what Harbor holds on each. What they owe and pay with takes `accounts.read`.",
         "operationId": "readSample",
         "parameters": [
           {
@@ -11984,7 +11984,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "What changed in Harbor between the switch and going back.",
+        "summary": "What changed in Harbor between the switch and going back. The bills somebody owes are left out without `billing.read`.",
         "operationId": "listChangesBack",
         "parameters": [
           {
@@ -12683,7 +12683,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Find payments, newest first.",
+        "summary": "Find payments, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.",
         "operationId": "findPayments",
         "parameters": [
           {
@@ -13331,7 +13331,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Find people.",
+        "summary": "Find people. What they owe, and finding people by it, takes `billing.read`.",
         "operationId": "findPeople",
         "parameters": [
           {
@@ -13434,7 +13434,7 @@
         "tags": [
           "People"
         ],
-        "summary": "One person, with everything staff need to help them.",
+        "summary": "One person, with everything staff need to help them. Their accounts, and what is said about them, take `accounts.read`.",
         "operationId": "readPerson",
         "parameters": [
           {
@@ -13608,6 +13608,49 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PersonBookings"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/people/{id}/company-agreements": {
+      "get": {
+        "tags": [
+          "Companies"
+        ],
+        "summary": "The agreements one person may use, through their own work or that of somebody in their household. Without the ones that are over.",
+        "operationId": "listCompanyAgreements",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OfferedAgreement"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -20825,7 +20868,6 @@
           "name",
           "active",
           "frozen",
-          "monthly_minor",
           "currency"
         ],
         "properties": {
@@ -20845,9 +20887,12 @@
             "format": "uuid"
           },
           "monthly_minor": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "What live monthly memberships are worth each month."
+            "description": "What live monthly memberships are worth each month. Empty for whoever does not see the billing of the club."
           },
           "name": {
             "type": "string"
@@ -28749,15 +28794,18 @@
           "club",
           "state",
           "starts_on",
-          "amount_minor",
           "currency",
           "payer_id",
           "payer_name"
         ],
         "properties": {
           "amount_minor": {
-            "type": "integer",
-            "format": "int64"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What it costs now. Empty for whoever may not see memberships."
           },
           "billed_through": {
             "type": [
@@ -31512,6 +31560,57 @@
           }
         }
       },
+      "OfferedAgreement": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "company_id",
+          "company",
+          "basis_points",
+          "starts_on"
+        ],
+        "properties": {
+          "basis_points": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The part it pays, in hundredths of a percent."
+          },
+          "company": {
+            "type": "string"
+          },
+          "company_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plan_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "None is any plan."
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "Offering": {
         "type": "object",
         "required": [
@@ -32466,7 +32565,7 @@
             "items": {
               "$ref": "#/components/schemas/NobodyCharges"
             },
-            "description": "Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well."
+            "description": "Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well, and for whoever does not see their billing."
           },
           "totals": {
             "$ref": "#/components/schemas/Totals"
@@ -34066,7 +34165,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "What they owe across clubs, when it is all in one currency. Empty for someone without an account of their own."
+            "description": "What they owe across clubs, when it is all in one currency. Empty for someone without an account of their own, and for\nwhoever does not see the billing of a club."
           },
           "phone": {
             "type": [
@@ -36207,6 +36306,7 @@
           "everything",
           "permissions",
           "offered",
+          "offered_away",
           "people",
           "groups",
           "version"
@@ -36237,6 +36337,13 @@
               "type": "string"
             },
             "description": "New permissions Harbor suggests for it. Saving the role answers them, whether they are taken or not."
+          },
+          "offered_away": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Permissions Harbor suggests to take from it. The same answer settles these."
           },
           "people": {
             "type": "integer",
@@ -37519,9 +37626,14 @@
           "name",
           "email",
           "kind",
-          "permissions"
+          "permissions",
+          "coach"
         ],
         "properties": {
+          "coach": {
+            "type": "boolean",
+            "description": "Whether this person teaches, so that they have a day of their own."
+          },
           "email": {
             "type": "string"
           },

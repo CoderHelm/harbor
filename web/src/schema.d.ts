@@ -164,7 +164,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The accounts of a person or a company, at each club. */
+        /** The accounts of a person or a company, at each club. Those of a person take `accounts.read`, those of a company `billing.read`. */
         get: operations["findAccounts"];
         put?: never;
         /** Open an account for somebody who has not paid anything here yet. Gives back the one there is. */
@@ -483,6 +483,7 @@ export interface paths {
         /**
          * Payments that did not work or came back, and what follows from each. The latest 500, with
          *     the soonest deadline first. One the provider had time to collect and did not is due from the end of that time.
+         *     With a payment or the account of one member it takes `accounts.read`, otherwise `billing.read`.
          */
         get: operations["listPaymentFailures"];
         put?: never;
@@ -1291,7 +1292,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The payments the old system took at a club, newest first. They are only shown. */
+        /**
+         * The payments the old system took at a club, newest first. They are only shown. With the account of one member it takes
+         *     `accounts.read`, otherwise `billing.read`.
+         */
         get: operations["listOldPayments"];
         put?: never;
         post?: never;
@@ -2725,7 +2729,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Find invoices and credit notes, newest first. */
+        /** Find invoices and credit notes, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`. */
         get: operations["findInvoices"];
         put?: never;
         /**
@@ -3479,7 +3483,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The members staff compare by eye, with what Harbor holds on each. */
+        /** The members staff compare by eye, with what Harbor holds on each. What they owe and pay with takes `accounts.read`. */
         get: operations["readSample"];
         put?: never;
         /**
@@ -3661,7 +3665,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What changed in Harbor between the switch and going back. */
+        /** What changed in Harbor between the switch and going back. The bills somebody owes are left out without `billing.read`. */
         get: operations["listChangesBack"];
         put?: never;
         post?: never;
@@ -3911,7 +3915,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Find payments, newest first. */
+        /** Find payments, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`. */
         get: operations["findPayments"];
         put?: never;
         /**
@@ -4109,7 +4113,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Find people. */
+        /** Find people. What they owe, and finding people by it, takes `billing.read`. */
         get: operations["findPeople"];
         put?: never;
         /** Add a person. */
@@ -4127,7 +4131,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One person, with everything staff need to help them. */
+        /** One person, with everything staff need to help them. Their accounts, and what is said about them, take `accounts.read`. */
         get: operations["readPerson"];
         put?: never;
         post?: never;
@@ -4164,6 +4168,23 @@ export interface paths {
         };
         /** What a person has booked, and what they came to. */
         get: operations["listPersonBookings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/company-agreements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The agreements one person may use, through their own work or that of somebody in their household. Without the ones that are over. */
+        get: operations["listCompanyAgreements"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6459,9 +6480,9 @@ export interface components {
             id: string;
             /**
              * Format: int64
-             * @description What live monthly memberships are worth each month.
+             * @description What live monthly memberships are worth each month. Empty for whoever does not see the billing of the club.
              */
-            monthly_minor: number;
+            monthly_minor?: number | null;
             name: string;
         };
         Coming: {
@@ -9083,8 +9104,11 @@ export interface components {
             price_minor: number;
         };
         MembershipTerms: {
-            /** Format: int64 */
-            amount_minor: number;
+            /**
+             * Format: int64
+             * @description What it costs now. Empty for whoever may not see memberships.
+             */
+            amount_minor?: number | null;
             /** Format: date */
             billed_through?: string | null;
             billing_cadence: string;
@@ -10055,6 +10079,28 @@ export interface components {
             /** @description What the previous system must go on billing them, because it is at another club. */
             stays?: string | null;
         };
+        OfferedAgreement: {
+            /**
+             * Format: int32
+             * @description The part it pays, in hundredths of a percent.
+             */
+            basis_points: number;
+            company: string;
+            /** Format: uuid */
+            company_id: string;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description None is any plan.
+             */
+            plan_id?: string | null;
+            /** Format: date */
+            starts_on: string;
+        };
         Offering: {
             activity: string;
             /** Format: uuid */
@@ -10366,7 +10412,7 @@ export interface components {
             attention: components["schemas"]["Attention"][];
             clubs: components["schemas"]["ClubStanding"][];
             months: components["schemas"]["Month"][];
-            /** @description Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well. */
+            /** @description Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well, and for whoever does not see their billing. */
             nobody_charges: components["schemas"]["NobodyCharges"][];
             totals: components["schemas"]["Totals"];
         };
@@ -10880,7 +10926,8 @@ export interface components {
             membership_state?: string | null;
             /**
              * Format: int64
-             * @description What they owe across clubs, when it is all in one currency. Empty for someone without an account of their own.
+             * @description What they owe across clubs, when it is all in one currency. Empty for someone without an account of their own, and for
+             *     whoever does not see the billing of a club.
              */
             owes_minor?: number | null;
             phone?: string | null;
@@ -11554,6 +11601,8 @@ export interface components {
             name: string;
             /** @description New permissions Harbor suggests for it. Saving the role answers them, whether they are taken or not. */
             offered: string[];
+            /** @description Permissions Harbor suggests to take from it. The same answer settles these. */
+            offered_away: string[];
             /**
              * Format: int64
              * @description Staff who hold it by name.
@@ -11986,6 +12035,8 @@ export interface components {
             url?: components["schemas"]["Secret"] | null;
         };
         Session: {
+            /** @description Whether this person teaches, so that they have a day of their own. */
+            coach: boolean;
             email: string;
             /** Format: date-time */
             expires_at?: string | null;
@@ -22107,6 +22158,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PersonBookings"];
+                };
+            };
+        };
+    };
+    listCompanyAgreements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferedAgreement"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
