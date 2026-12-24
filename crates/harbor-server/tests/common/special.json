@@ -30,6 +30,7 @@
   "catalog.release": { "published_at": "now" },
   "catalog.version": { "origin": "import" },
   "desk.deposit_part": { "drawer_id": null },
+  "desk.loan": { "returned_at": "now" },
   "desk.sale": { "total_minor": 2, "kind": "sale", "returns_id": null },
   "desk.sale_payment": { "method": "check", "drawer_id": null, "hands_back": null },
   "desk.stock_movement": { "kind": "recount", "transfer_id": null, "sale_id": null },

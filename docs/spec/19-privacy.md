@@ -14,9 +14,9 @@ Harbor helps a club to answer requests, to delete what it no longer needs and to
 
 ## Each duty
 
-The last column has what Harbor does not do. Articles are those of [Regulation 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
+The last column has the limits. Articles are those of [Regulation 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
 
-| Duty | What Harbor does | What the club does | Open |
+| Duty | What Harbor does | What the club does | Good to know |
 | --- | --- | --- | --- |
 | **5** Only what is needed, correct, no longer than needed, and able to show it | One list of all that is held. Times for each kind, chosen by the club. An audit log that cannot be changed | Decides what to ask for and how long to keep it | Harbor cannot tell whether a note is needed |
 | **6** A legal ground for each use | Proposes a ground for each purpose, in the record of processing | Decides on the ground and writes down why. Weighs its interests where it relies on them | |
@@ -30,7 +30,7 @@ The last column has what Harbor does not do. Articles are those of [Regulation 2
 | **17** Erase | A preview, a second person who agrees, and then everything but what must stay | Says what the law of its country wants kept. Erases in its other systems, from a list Harbor makes | What a connected program does with the event |
 | **18** Keep and not use | A restricted person gets no messages, is in no list for marketing and goes to no other program. What has to go on is named | Decides, and tells the person before it ends | |
 | **19** Tell those who received it | Events for connected programs, and a list for staff of what they do by hand | Works through the list | |
-| **20** Take data along | The same copy, in files a program can read | Gives it out | Sending it straight to another club is not built. The Regulation asks for it where it is feasible |
+| **20** Take data along | The same copy, in files a program can read | Gives it out | The person, or the club when asked to, passes the files to the other club |
 | **21** Object | An objection to marketing works at once and always. Any other is a request a person decides | Weighs its grounds against those of the person | |
 | **22** No decision by a machine alone | Nothing in Harbor scores a person. Two things happen without a person: a door that stays shut for a debt or a missing paper, and the steps of a debt. Each names its reason, and staff can overrule it | Decides whether to use them. Hears whoever objects | |
 | **25** Privacy by default | Nothing is ticked beforehand. News is off until somebody agrees. Notes and health have rights of their own | Gives each role only what it needs | |
