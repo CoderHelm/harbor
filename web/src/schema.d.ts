@@ -5081,7 +5081,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Look at the address, the alarms and the backups again. The answer is there within a minute, under a later `checked_at`. */
+        /** Look at the address, the alarms and the backups again. AWS is asked once a minute at most, whoever asks. The answer comes under a later `checked_at`. */
         post: operations["checkSetupSteps"];
         delete?: never;
         options?: never;
@@ -11837,6 +11837,7 @@ export interface components {
              * @description Until when the most serious actions need no new sign in.
              */
             proved_until?: string | null;
+            setup?: components["schemas"]["SetupLeft"] | null;
             /** @description The name of the team, on a server that holds many. */
             team?: string | null;
             way?: components["schemas"]["Way"] | null;
@@ -12040,16 +12041,30 @@ export interface components {
             next?: string | null;
             steps: components["schemas"]["SetupStep"][];
         };
+        SetupCopy: {
+            name: string;
+            value: string;
+        };
         SetupLater: {
             /** Format: date-time */
             at: string;
             by?: string | null;
         };
+        /** @description How many steps are left that nobody put off, and whether every one is settled. */
+        SetupLeft: {
+            finished: boolean;
+            /** Format: int32 */
+            left: number;
+        };
         SetupStep: {
             /** @description Such as `address` or `club`. */
             code: string;
+            /** @description What has to be put in somewhere else, letter by letter. */
+            copy: components["schemas"]["SetupCopy"][];
             /** @description What was found. */
             found: string;
+            /** @description Whether it has waited longer than it usually takes. */
+            late: boolean;
             later?: components["schemas"]["SetupLater"] | null;
             /** @description Whether you may do it yourself. */
             may: boolean;
