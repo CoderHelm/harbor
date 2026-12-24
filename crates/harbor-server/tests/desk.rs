@@ -628,7 +628,7 @@ async fn nothing_is_said_about_what_is_not_there(pool: PgPool) {
         assert_eq!(r.status, 404, "{path}: {}", r.body);
     }
     // An item of one club has no movements to show at the other.
-    let made = p.made("/v1/stock", json!({ "club_id": p.club, "name": "Lock", "price_minor": 900, "tax_rate": 0, "counted": true, "on_hand": 3 })).await;
+    let made = p.made("/v1/stock", json!({ "club_id": p.club, "name": "Lock", "barcodes": [], "price_minor": 900, "tax_rate": 0, "counted": true, "on_hand": 3 })).await;
     let moved = async |club: Uuid| p.staff.get(&format!("/v1/stock/{}/movements?club_id={club}", id(&made))).await.status;
     assert_eq!((moved(p.club).await, moved(p.other_club).await), (axum::http::StatusCode::OK, axum::http::StatusCode::NOT_FOUND));
 }
