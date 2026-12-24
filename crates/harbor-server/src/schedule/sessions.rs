@@ -95,6 +95,11 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Session> {
 /// Every change to a session or to its bookings starts here.
 pub async fn held(tx: &mut PgConnection, by: &By, id: Uuid) -> Result<Session> {
     sqlx::query("SELECT 1 FROM bookings.session WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *tx).await?;
+    changeable(tx, by, id).await
+}
+
+/// The session, when it may be changed here. Whoever goes on to change it holds it first.
+pub async fn changeable(tx: &mut PgConnection, by: &By, id: Uuid) -> Result<Session> {
     let s = one(tx, id).await?;
     may_write(tx, by, s.club_id, s.activity_id, s.pattern_id).await?;
     if !by.quiet {

@@ -648,21 +648,26 @@ pub struct Taught {
     pub currency: Option<String>,
 }
 
+/// How long a session `s` is, as `m`. The reports use it too, so hours are the same everywhere.
+pub(crate) const MINUTES: &str = "CROSS JOIN LATERAL (SELECT (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes) m";
+/// What a coach `st` gets for it, at the rate of its day.
+pub(crate) const PAY: &str = "CASE st.pay_basis WHEN 'session' THEN st.pay_minor WHEN 'hour' THEN round(st.pay_minor * m.minutes / 60.0)::bigint END";
+
 async fn taught(db: &mut PgConnection, q: &Period) -> Result<Vec<Taught>> {
     if q.to < q.from || (q.to - q.from).num_days() > 366 {
         return Err(Error::invalid("to", "Ask for at most a year at a time."));
     }
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT i.id AS instructor_id, i.name AS instructor, s.id AS session_id, coalesce(s.title, o.name, a.name) AS name, st.role,
            to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, m.minutes, (SELECT count(*) FROM bookings.booking WHERE session_id = s.id AND state = 'attended') AS came,
-           st.pay_basis AS basis, st.pay_minor AS rate_minor, CASE st.pay_basis WHEN 'session' THEN st.pay_minor WHEN 'hour' THEN round(st.pay_minor * m.minutes / 60.0)::bigint END AS amount_minor,
+           st.pay_basis AS basis, st.pay_minor AS rate_minor, {PAY} AS amount_minor,
            st.pay_currency::text AS currency
          FROM bookings.session_staff st JOIN bookings.session s ON s.id = st.session_id JOIN bookings.instructor i ON i.id = st.instructor_id JOIN bookings.activity a ON a.id = s.activity_id
          JOIN platform.club c ON c.id = s.club_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
-         CROSS JOIN LATERAL (SELECT (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes) m
+         {MINUTES}
          WHERE s.club_id = $1 AND s.on_date BETWEEN $2 AND $3 AND s.state = 'published' AND s.ends_at <= now() AND st.removed_at IS NULL
-         ORDER BY lower(i.name), i.id, s.starts_at, s.id",
-    )
+         ORDER BY lower(i.name), i.id, s.starts_at, s.id"
+    )))
     .bind(q.club_id)
     .bind(q.from)
     .bind(q.to)
