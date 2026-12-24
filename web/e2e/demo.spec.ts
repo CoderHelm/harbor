@@ -171,23 +171,24 @@ const pictures = async () => {
 };
 
 test("what the invented clubs sell and say is there with its pictures", async () => {
-  for (const [name, path] of [["website", "/website"], ["images", "/images"]] as const) {
-    await page.goto(path);
-    await expect(page.locator(".loading")).toHaveCount(0);
-    await pictures();
-    await works(name);
-  }
-  await expect(page.getByText("up to 5 MB")).toBeVisible();
-  await page.goto("/website");
-  await page.getByRole("table").getByRole("link", { name: "About Tidewater" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("About Tidewater");
-  await page.getByLabel("In one sentence").fill("Four clubs, one card.");
-  await expect(page.locator(".saving")).toContainText("Saved");
-  await expect(page.getByRole("complementary", { name: "Preview" })).toContainText("Four clubs, one card.");
+  await page.goto("/images");
+  await expect(page.locator(".loading")).toHaveCount(0);
   await pictures();
-  await works("page");
+  await works("images");
+  await expect(page.getByText("up to 5 MB")).toBeVisible();
+  await page.evaluate(() => localStorage.removeItem("harbor-club"));
+  await page.goto("/settings/club-hours");
+  await page.getByRole("grid").getByRole("link", { name: "Tidewater Foundry" }).click();
+  await page.getByRole("link", { name: "Edit hours" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tidewater Foundry");
+  await page.getByLabel("Phone").fill("+1 303 555 0144");
+  await expect(page.locator(".saving")).toContainText("Saved");
+  await expect(page.getByRole("complementary", { name: "Preview" })).toContainText("+1 303 555 0144");
+  await pictures();
+  await works("club");
   await page.goto("/plans");
-  await page.getByRole("table").getByRole("link", { name: "All Clubs" }).click();
+  await page.getByRole("grid").getByRole("link", { name: "All Clubs" }).click();
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
   await expect(page.getByRole("complementary", { name: "Preview" })).toBeVisible();
   await pictures();
   await works("plan");
@@ -257,7 +258,7 @@ test("a visitor can take every role, and each opens on its own first page", asyn
       const menu = page.getByRole("navigation", { name: "Menu" });
       // Checking in fills the screen, so the menu is looked at from the page next to it.
       await page.goto("/entries");
-      await expect(menu.getByRole("link")).toHaveText(["Check in", "Check-ins", "Sales", "Stock", "Calendar", "Members", "Signatures"]);
+      await expect(menu.getByRole("link")).toHaveText(["Front desk", "Check-ins", "Sales", "Stock", "Calendar", "Members", "Signatures"]);
       await expect(page.getByRole("link", { name: /^Approvals/ })).toHaveCount(0);
       for (const to of ["/billing", "/owed", "/invoices", "/payments", "/matching", "/companies", "/coming", "/plans", "/changes", "/images", "/settings/tax-codes", "/billing-setup", "/moving-payments", "/activity"]) {
         await page.goto(to);
@@ -281,7 +282,7 @@ test("a visitor can take every role, and each opens on its own first page", asyn
 test("the front desk opens with people in line, and a sample card is scanned like any other", async () => {
   await page.goto("/?as=front-desk");
   await expect(page).toHaveURL("/desk");
-  await expect(page.getByRole("heading", { level: 1, name: "Check in" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Front desk" })).toBeVisible();
   await expect(page.getByRole("complementary", { name: "People" }).getByRole("listitem").first()).toBeVisible();
   // Two who may come in, one who may not, and something from the shelf.
   for (const what of ["active", "frozen", "active", "shelf"]) {

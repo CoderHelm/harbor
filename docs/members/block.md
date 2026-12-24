@@ -9,7 +9,7 @@ also: ban refuse stop suspend door access behavior
 
 A blocked person cannot do what you ticked until the block ends or is lifted, and everyone who opens their page sees why.
 
-1. Open the person and choose **More**, **Block**.
+1. Open the person and press the three dots at the top, then **Block**.
 2. Tick what to stop: coming in, booking, buying or signing in online.
 3. Write the reason. The desk sees it.
 4. Choose one club or every club.

@@ -3,7 +3,7 @@
 mod common;
 
 use chrono::{Days, NaiveDate};
-use common::{Browser, Client, Reply, actor, app, day, folder, with_key};
+use common::{Browser, Client, Reply, actor, app, day, folder, shape, with_key};
 use harbor::app::App;
 use harbor::catalog::{self, Policy};
 use harbor::imports::run_folder;
@@ -36,6 +36,16 @@ fn refused(reply: &Reply, status: u16, words: &str) {
     assert!(reply.body.to_string().contains(words), "{} does not say {words}", reply.body);
 }
 
+/// A form, which nobody has to approve. `Club::open` lets them be written.
+fn form(name: &str, clubs: Value) -> Value {
+    json!({ "name": name, "questions": [{ "question": "Can you swim?", "answer": "yes_no" }], "clubs": clubs })
+}
+
+/// What a club says about itself, which nobody has to approve either.
+fn about(name: &str, clubs: Value) -> Value {
+    json!({ "name": name, "clubs": clubs, "about": [{ "type": "text", "text": [{ "text": "Come by." }] }] })
+}
+
 fn usd(n: i64) -> Value {
     json!({ "amount_minor": n, "currency": "USD" })
 }
@@ -53,6 +63,8 @@ struct Club {
 impl Club {
     async fn open(pool: PgPool) -> Club {
         let app = app(pool.clone());
+        // Forms are written as papers now. Here they stand for any kind that nobody has to approve.
+        sqlx::query("UPDATE catalog.kind SET ended = false WHERE code = 'form'").execute(&pool).await.unwrap();
         run_folder(&app, &folder(&[("plans", PLANS)]), "one", false, &actor()).await.unwrap();
         let club = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&pool).await.unwrap();
         let plan = sqlx::query_scalar("SELECT id FROM catalog.plan").fetch_one(&pool).await.unwrap();
@@ -134,8 +146,7 @@ async fn the_log_says_who_did_what_to_a_price_and_why(pool: PgPool) {
     ok(c.publish(&c.price, None).await);
 
     // Two that go out together say so, and one of them goes away again later.
-    let (one, two) =
-        (c.write("news", json!({ "title": "One", "summary": "Come by." })).await, c.write("news", json!({ "title": "Two", "summary": "Come by." })).await);
+    let (one, two) = (c.write("form", form("One", json!([]))).await, c.write("form", form("Two", json!([]))).await);
     let release = ok(c.ada.send("POST", "/v1/content/releases", Some(json!({ "name": "Spring", "add": [one, two] }))).await);
     let id = release["id"].as_str().unwrap();
     ok(at(&c.ada, release["version"].as_i64().unwrap()).send("POST", &format!("/v1/content/releases/{id}/publish"), None).await);
@@ -161,8 +172,8 @@ async fn the_log_says_who_did_what_to_a_price_and_why(pool: PgPool) {
         assert_eq!((&after["amount_minor"], &after["currency"], &after["club_id"]), (&json!(amount), &json!("USD"), &json!(c.club)), "{action}");
         assert_eq!(after["part_of"], Value::Null, "{action}");
     }
-    for news in [&one, &two] {
-        let after = &last("content.published", news)["after"];
+    for form in [&one, &two] {
+        let after = &last("content.published", form)["after"];
         assert_eq!((&after["part_of"], &after["count"], &after["amount_minor"]), (&json!(id), &json!(2), &Value::Null));
     }
     assert_eq!(last("release.published", id)["after"]["count"], 2);
@@ -266,11 +277,11 @@ async fn an_approval_is_for_one_revision_by_somebody_else(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn two_people_on_one_draft_never_write_over_each_other(pool: PgPool) {
     let c = Club::open(pool).await;
-    let id = c.write("news", json!({ "title": "Pool party" })).await;
+    let id = c.write("form", json!({ "name": "Pool party" })).await;
     let path = format!("/v1/content/{id}/draft");
     let saves = (0..12).map(|n| {
         let (who, path) = (at(if n % 2 == 0 { &c.ada } else { &c.ben }, 1), path.clone());
-        tokio::spawn(async move { who.send("PATCH", &path, Some(json!({ "values": { "title": format!("Title {n}") } }))).await.status.as_u16() })
+        tokio::spawn(async move { who.send("PATCH", &path, Some(json!({ "values": { "name": format!("Title {n}") } }))).await.status.as_u16() })
     });
     let mut answers = Vec::new();
     for s in saves.collect::<Vec<_>>() {
@@ -281,15 +292,15 @@ async fn two_people_on_one_draft_never_write_over_each_other(pool: PgPool) {
     assert_eq!(c.version(&id).await, 2);
     refused(&c.ada.send("PATCH", &path, Some(json!({ "values": {} }))).await, 428, "");
     // Saving the same words again is not a change.
-    let title = ok(c.ada.get(&format!("/v1/content/{id}")).await)["draft"]["values"]["title"].clone();
-    ok(at(&c.ada, 2).send("PATCH", &path, Some(json!({ "values": { "title": title } }))).await);
+    let title = ok(c.ada.get(&format!("/v1/content/{id}")).await)["draft"]["values"]["name"].clone();
+    ok(at(&c.ada, 2).send("PATCH", &path, Some(json!({ "values": { "name": title } }))).await);
     assert_eq!(c.version(&id).await, 2);
     // Only the fields that were sent change, and null clears one.
-    ok(at(&c.ben, 2).send("PATCH", &path, Some(json!({ "values": { "summary": "Bring a towel." } }))).await);
-    let now = ok(at(&c.ada, 3).send("PATCH", &path, Some(json!({ "values": { "title": null } }))).await);
-    assert_eq!((&now["draft"]["values"], &now["draft"]["writers"].as_array().unwrap().len()), (&json!({ "summary": "Bring a towel.", "pinned": false }), &2));
-    assert_eq!(now["draft"]["problems"][0], json!({ "field": "title", "message": "This is needed." }));
-    refused(&at(&c.ada, 4).send("PATCH", &path, Some(json!({ "values": { "title": 5 } }))).await, 422, "This is not text.");
+    ok(at(&c.ben, 2).send("PATCH", &path, Some(json!({ "values": { "intro": "Bring a towel." } }))).await);
+    let now = ok(at(&c.ada, 3).send("PATCH", &path, Some(json!({ "values": { "name": null } }))).await);
+    assert_eq!((&now["draft"]["values"], &now["draft"]["writers"].as_array().unwrap().len()), (&json!({ "intro": "Bring a towel." }), &2));
+    assert_eq!(now["draft"]["problems"][0], json!({ "field": "name", "message": "This is needed." }));
+    refused(&at(&c.ada, 4).send("PATCH", &path, Some(json!({ "values": { "name": 5 } }))).await, 422, "This is not text.");
     refused(&at(&c.ada, 4).send("PATCH", &path, Some(json!({ "values": { "html": "<b>" } }))).await, 422, "There is no such field.");
 }
 
@@ -421,21 +432,21 @@ async fn a_later_date_counts_from_that_date_and_can_be_called_off(pool: PgPool) 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_earlier_version_comes_back_as_a_new_one(pool: PgPool) {
     let c = Club::open(pool).await;
-    let id = c.write("page", json!({ "title": "Hours", "path": "hours", "body": [{ "type": "text", "text": [{ "text": "Six to ten." }] }] })).await;
+    let id = c.write("form", form("Hours", json!([]))).await;
     let first = ok(c.publish(&id, None).await)["live"]["version_id"].clone();
-    c.change(&id, json!({ "title": "Opening hours" })).await;
+    c.change(&id, json!({ "name": "Opening hours" })).await;
     ok(c.publish(&id, None).await);
     let restore = format!("/v1/content/{id}/restore");
     let back = ok(c.ada.send("POST", &restore, Some(json!({ "version_id": first }))).await);
     assert_eq!(
-        (&back["draft"]["values"]["title"], &back["live"]["values"]["title"], &back["draft"]["restored_from"]),
+        (&back["draft"]["values"]["name"], &back["live"]["values"]["name"], &back["draft"]["restored_from"]),
         (&json!("Hours"), &json!("Opening hours"), &json!(1))
     );
     // It does not take the place of what somebody is writing without being told to.
     refused(&c.ben.send("POST", &restore, Some(json!({ "version_id": first }))).await, 409, "Somebody is working on a draft");
     ok(c.ben.send("POST", &restore, Some(json!({ "version_id": first, "replaces_draft": 1 }))).await);
     let out = ok(c.publish(&id, None).await);
-    assert_eq!((&out["live"]["number"], &out["live"]["restored_from"], &out["live"]["values"]["title"]), (&json!(3), &json!(1), &json!("Hours")));
+    assert_eq!((&out["live"]["number"], &out["live"]["restored_from"], &out["live"]["values"]["name"]), (&json!(3), &json!(1), &json!("Hours")));
     assert_eq!(ok(c.ada.get(&format!("/v1/content/{id}/history")).await).as_array().unwrap().len(), 3);
     refused(&c.ada.send("POST", &format!("/v1/content/{}/restore", c.price), Some(json!({ "version_id": first }))).await, 404, "");
 }
@@ -476,8 +487,8 @@ async fn an_import_and_the_editor_change_the_same_plan(pool: PgPool) {
 async fn a_website_reads_what_is_published_and_nothing_else(pool: PgPool) {
     let c = Club::open(pool).await;
     let site = with_key(&c.app, &["content.read"]).await;
-    let page =
-        c.write("page", json!({ "title": "Swim <school>", "path": "swim", "body": [{ "type": "text", "text": [{ "text": "Dive & <b>swim</b>" }] }] })).await;
+    let page = json!({ "name": "Swim <school>", "clubs": [c.club], "about": [{ "type": "text", "text": [{ "text": "Dive & <b>swim</b>" }] }] });
+    let page = c.write("club_details", page).await;
     let offer = json!({ "name": "Secret", "change": "percent", "percent": 50, "products": [c.plan], "code": "HUSH" });
     c.out("offer", offer, None).await;
     c.change(&c.plan.to_string(), json!({ "staff_note": "Never say this." })).await;
@@ -508,8 +519,8 @@ async fn a_website_reads_what_is_published_and_nothing_else(pool: PgPool) {
     ok(c.publish(&page, None).await);
     let fresh = again.get("/v1/published").await;
     assert_eq!((fresh.status.as_u16(), fresh.body["records"].as_array().unwrap().len()), (200, 2));
-    let one = ok(site.get("/v1/published?kind=page&path=swim").await);
-    assert_eq!(one["records"][0]["html"]["body"], "<p>Dive &amp; &lt;b&gt;swim&lt;/b&gt;</p>");
+    let one = ok(site.get("/v1/published?kind=club_details").await);
+    assert_eq!(one["records"][0]["html"]["about"], "<p>Dive &amp; &lt;b&gt;swim&lt;/b&gt;</p>");
     // Asked for one club, a plan comes with what it costs there.
     let sold = ok(site.get(&format!("/v1/published/{}?club_id={}", c.plan, c.club)).await);
     assert_eq!((&sold["price"]["amount_minor"], &sold["values"]["staff_note"]), (&json!(10_000), &Value::Null));
@@ -587,16 +598,16 @@ async fn an_image_is_looked_at_and_shown_only_once_published(pool: PgPool) {
     let open = format!("/v1/published/images/{}/800", sent["id"].as_str().unwrap());
     let guest = Client::new(&c.app);
     assert_eq!(guest.get(&open).await.status, 404);
-    let news = c.write("news", json!({ "title": "New pool", "summary": "It is wet.", "image": sent["id"] })).await;
+    let shows = c.write("club_details", json!({ "name": "Harbour", "clubs": [c.club], "image": sent["id"] })).await;
     assert_eq!(guest.get(&open).await.status, 404);
-    ok(c.publish(&news, None).await);
+    ok(c.publish(&shows, None).await);
     let seen = guest.get(&open).await;
     assert_eq!((seen.status.as_u16(), seen.headers["content-type"].to_str().unwrap()), (200, "image/jpeg"));
     let library = ok(c.ada.get("/v1/content/images").await);
     assert_eq!((&library["images"][0]["used"], &library["largest"]), (&json!(1), &json!(15_000_000)));
     // An image that never arrived cannot be published.
-    let odd = c.write("news", json!({ "title": "Cat", "summary": "Meow.", "image": bad["id"] })).await;
-    refused(&c.publish(&odd, None).await, 409, "This image did not arrive");
+    c.change(&shows, json!({ "image": bad["id"] })).await;
+    refused(&c.publish(&shows, None).await, 409, "This image did not arrive");
     // Where to send it is told once.
     let twice = Client { app: c.app.clone(), headers: c.ada.headers.clone() }.with("idempotency-key", "one image");
     let ask = json!({ "name": "twice.png", "size": 100, "alt": "The pool" });
@@ -630,7 +641,7 @@ async fn the_demo_could_have_been_published_by_hand(pool: PgPool) {
     assert_eq!(sqlx::query_scalar::<_, i64>(count).fetch_one(&pool).await.unwrap(), n);
     let ada = staff(&app, "Ada").await;
     let list = ok(ada.get("/v1/content?limit=500").await);
-    assert_eq!(list["counts"].as_object().unwrap().len(), 16, "{}", list["counts"]);
+    assert_eq!(list["counts"].as_object().unwrap().len(), 14, "{}", list["counts"]);
     // Begin a change to each and check it: only the second person may be missing.
     for i in list["items"].as_array().unwrap().iter().filter(|i| i["draft"].is_null() && i["live"] == json!(true)) {
         let path = format!("/v1/content/{}", i["id"].as_str().unwrap());
@@ -668,13 +679,14 @@ async fn one_club(c: &Club) -> (Uuid, Browser) {
 async fn an_editor_of_one_club_keeps_to_that_club(pool: PgPool) {
     let c = Club::open(pool).await;
     let (south, dan) = one_club(&c).await;
-    let news = |title: &str, clubs: Value| json!({ "title": title, "summary": "Come by.", "clubs": clubs });
-    let everyone = c.out("news", news("For everyone", json!([])), None).await;
-    let theirs = c.out("news", news("South only", json!([south])), None).await;
-    let both = c.out("news", news("Two clubs", json!([c.club, south])), None).await;
+    let everyone = c.out("form", form("For everyone", json!([])), None).await;
+    let theirs = c.out("form", form("South only", json!([south])), None).await;
+    let both = c.out("form", form("Two clubs", json!([c.club, south])), None).await;
 
     // Their own, from the first word to the website.
-    let made = dan.post("/v1/content", json!({ "kind": "news", "values": { "title": "North only", "summary": "Come by." } })).await;
+    let made = dan
+        .post("/v1/content", json!({ "kind": "form", "values": { "name": "North only", "questions": [{ "question": "Can you swim?", "answer": "yes_no" }] } }))
+        .await;
     assert_eq!((made.status.as_u16(), &made.body["draft"]["values"]["clubs"]), (201, &json!([c.club])), "{}", made.body);
     let own = made.body["id"].as_str().unwrap().to_string();
     let out = dan.send("POST", &format!("/v1/content/{own}/publish"), Some(1), Some(json!({}))).await;
@@ -687,16 +699,16 @@ async fn an_editor_of_one_club_keeps_to_that_club(pool: PgPool) {
         assert_eq!(dan.post(&format!("/v1/content/{id}/draft"), json!({})).await.status, 403);
     }
     for clubs in [json!([south]), json!([c.club, south])] {
-        assert_eq!(dan.post("/v1/content", json!({ "kind": "news", "values": news("X", clubs) })).await.status, 403);
+        assert_eq!(dan.post("/v1/content", json!({ "kind": "form", "values": form("X", clubs) })).await.status, 403);
     }
     // Nor do they take it over once somebody has narrowed the draft of it to their club.
     c.change(&everyone, json!({ "clubs": [c.club] })).await;
     let v = Some(c.version(&everyone).await);
-    assert_eq!(dan.send("PATCH", &format!("/v1/content/{everyone}/draft"), v, Some(json!({ "values": { "title": "Mine" } }))).await.status, 403);
+    assert_eq!(dan.send("PATCH", &format!("/v1/content/{everyone}/draft"), v, Some(json!({ "values": { "name": "Mine" } }))).await.status, 403);
     assert_eq!(dan.send("POST", &format!("/v1/content/{everyone}/publish"), v, Some(json!({}))).await.status, 403);
 
     // A record of another club gets the very answer of one that does not exist.
-    c.change(&theirs, json!({ "title": "South again" })).await;
+    c.change(&theirs, json!({ "name": "South again" })).await;
     let live: Uuid = sqlx::query_scalar("SELECT id FROM catalog.version WHERE item_id = $1::uuid").bind(&theirs).fetch_one(&c.app.pool).await.unwrap();
     let version = json!({ "version_id": live });
     for (method, end, body) in [
@@ -717,9 +729,9 @@ async fn an_editor_of_one_club_keeps_to_that_club(pool: PgPool) {
         let (there, nowhere) = (ask(&theirs).await, ask("0190a000-0000-7000-8000-000000000000").await);
         assert_eq!((there.status.as_u16(), &there.body), (404, &nowhere.body), "{method} {end}");
     }
-    let list = dan.get("/v1/content?kind=news").await.body;
+    let list = dan.get("/v1/content?kind=form").await.body;
     let titles: Vec<&str> = list["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()).collect();
-    assert_eq!((titles, &list["counts"]["news"]), (vec!["For everyone", "North only", "Two clubs"], &json!(3)));
+    assert_eq!((titles, &list["counts"]["form"]), (vec!["For everyone", "North only", "Two clubs"], &json!(3)));
     assert_eq!(dan.post(&format!("/v1/content/{own}/preview"), json!({ "club_id": south })).await.status, 403);
     // Naming it in a record of their own finds nothing either.
     let price = json!({ "kind": "price", "values": { "product": theirs, "amount": usd(100) } });
@@ -730,65 +742,59 @@ async fn an_editor_of_one_club_keeps_to_that_club(pool: PgPool) {
 async fn a_record_is_not_widened_and_the_refusal_tells_nothing(pool: PgPool) {
     let c = Club::open(pool).await;
     let (south, dan) = one_club(&c).await;
-    let page = |title: &str, path: &str, clubs: Value| json!({ "title": title, "path": path, "clubs": clubs, "body": [{ "type": "text", "text": [{ "text": "Come by." }] }] });
-    c.out("page", page("South only", "spring", json!([south])), None).await;
-    // The first has the web address of a page at South, and the second one that nobody has.
-    let taken = c.out("page", page("Spring", "spring", json!([c.club])), None).await;
-    let free = c.out("page", page("Autumn", "autumn", json!([c.club])), None).await;
+    c.out("club_details", about("South only", json!([south])), None).await;
+    let own = c.out("club_details", about("Harbour", json!([c.club])), None).await;
     let nowhere = Uuid::now_v7();
     let mut refusals = Vec::new();
-    for (id, path) in [(&taken, "spring"), (&free, "autumn")] {
-        let draft = format!("/v1/content/{id}/draft");
-        assert_eq!(dan.post(&draft, json!({})).await.status, 200);
-        for clubs in [json!([south]), json!([c.club, south]), json!([c.club, nowhere])] {
-            refusals.push(dan.send("PATCH", &draft, Some(1), Some(json!({ "values": { "clubs": clubs } }))).await);
-            refusals.push(dan.post("/v1/content", json!({ "kind": "page", "values": page("New", path, clubs) })).await);
-        }
-        let kept = dan.get(&format!("/v1/content/{id}")).await.body;
-        assert_eq!((&kept["draft"]["version"], &kept["draft"]["values"]["clubs"]), (&json!(1), &json!([c.club])));
-        // Every club is refused too, whether the list is empty or cleared.
-        for clubs in [json!([]), json!(null)] {
-            let every = dan.send("PATCH", &draft, Some(1), Some(json!({ "values": { "clubs": clubs } }))).await;
-            assert_eq!(every.status, 403, "{}", every.body);
-            assert!(!every.body.to_string().contains("South"), "{}", every.body);
-        }
-        // At their own club the page at South is not in the way, and nothing speaks of it.
-        let check = dan.post(&format!("/v1/content/{id}/check"), json!({})).await.body;
-        assert_eq!((&check["ready"], &check["found"]), (&json!(true), &json!([])));
+    let draft = format!("/v1/content/{own}/draft");
+    assert_eq!(dan.post(&draft, json!({})).await.status, 200);
+    for clubs in [json!([south]), json!([c.club, south]), json!([c.club, nowhere])] {
+        refusals.push(dan.send("PATCH", &draft, Some(1), Some(json!({ "values": { "clubs": clubs } }))).await);
+        refusals.push(dan.post("/v1/content", json!({ "kind": "club_details", "values": about("New", clubs) })).await);
     }
+    let kept = dan.get(&format!("/v1/content/{own}")).await.body;
+    assert_eq!((&kept["draft"]["version"], &kept["draft"]["values"]["clubs"]), (&json!(1), &json!([c.club])));
+    // Every club is refused too, whether the list is empty or cleared.
+    for clubs in [json!([]), json!(null)] {
+        let every = dan.send("PATCH", &draft, Some(1), Some(json!({ "values": { "clubs": clubs } }))).await;
+        assert_eq!(every.status, 403, "{}", every.body);
+        assert!(!every.body.to_string().contains("South"), "{}", every.body);
+    }
+    // At their own club the record of South is not in the way, and nothing speaks of it.
+    let check = dan.post(&format!("/v1/content/{own}/check"), json!({})).await.body;
+    assert_eq!((&check["ready"], &check["found"]), (&json!(true), &json!([])));
     for r in &refusals {
         assert_eq!((r.status.as_u16(), &r.body), (403, &refusals[0].body));
     }
-    assert_eq!(c.number("SELECT count(*) FROM catalog.item WHERE kind = 'page'").await, 3);
+    assert_eq!(c.number("SELECT count(*) FROM catalog.item WHERE kind = 'club_details'").await, 2);
 
-    // A draft for both clubs would run into the page at South. Only somebody who sees that page is told.
-    let both = c.write("page", page("Two clubs", "spring", json!([c.club, south]))).await;
+    // A draft for both clubs would run into the record of South. Only somebody who sees that one is told.
+    let both = c.write("club_details", about("Two clubs", json!([c.club, south]))).await;
     let check = format!("/v1/content/{both}/check");
     let (mine, all) = (dan.post(&check, json!({})).await.body, ok(c.ada.send("POST", &check, Some(json!({}))).await));
     assert!(all.to_string().contains("South only"), "{all}");
     assert_eq!(mine["ready"], json!(false));
-    assert!(mine.to_string().contains("The page Spring has this address") && !mine.to_string().contains("South only"), "{mine}");
+    assert!(mine.to_string().contains("Harbour already describes this club") && !mine.to_string().contains("South only"), "{mine}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_release_of_two_clubs_goes_out_by_somebody_who_covers_both(pool: PgPool) {
     let c = Club::open(pool).await;
     let (south, dan) = one_club(&c).await;
-    let news = |title: &str, club: Uuid| json!({ "title": title, "summary": "Come by.", "clubs": [club] });
-    let (here, there) = (c.write("news", news("North news", c.club)).await, c.write("news", news("South news", south)).await);
+    let (here, there) = (c.write("form", form("North form", json!([c.club]))).await, c.write("form", form("South form", json!([south]))).await);
     let release = async |name: &str, add: Value| ok(c.ada.send("POST", "/v1/content/releases", Some(json!({ "name": name, "add": add }))).await)["id"].clone();
     let (mixed, away) = (release("Spring", json!([here, there])).await, release("Secret", json!([])).await);
     let list = dan.get("/v1/content/releases").await.body;
     assert_eq!((list.as_array().unwrap().len(), &list[0]["name"], &list[0]["items"]), (1, &json!("Spring"), &json!(1)));
     let path = format!("/v1/content/releases/{}", mixed.as_str().unwrap());
     let seen = dan.get(&path).await.body;
-    assert_eq!((seen["items"].as_array().unwrap().len(), &seen["items"][0]["title"]), (1, &json!("North news")));
-    assert!(!seen.to_string().contains("South news"));
+    assert_eq!((seen["items"].as_array().unwrap().len(), &seen["items"][0]["title"]), (1, &json!("North form")));
+    assert!(!seen.to_string().contains("South form"));
     assert_eq!(dan.get(&format!("/v1/content/releases/{}", away.as_str().unwrap())).await.status, 404);
     assert_eq!(dan.send("PATCH", &path, Some(1), Some(json!({ "name": "Mine" }))).await.status, 403);
     assert_eq!(dan.send("PATCH", &path, Some(1), Some(json!({ "add": [there] }))).await.status, 404);
     assert_eq!(dan.send("POST", &format!("{path}/publish"), Some(1), None).await.status, 403);
-    assert_eq!(c.number("SELECT count(*) FROM catalog.version v JOIN catalog.item i ON i.id = v.item_id WHERE i.kind = 'news'").await, 0);
+    assert_eq!(c.number("SELECT count(*) FROM catalog.version v JOIN catalog.item i ON i.id = v.item_id WHERE i.kind = 'form'").await, 0);
     // They take out their own part, and that goes out alone.
     assert_eq!(dan.send("PATCH", &path, Some(1), Some(json!({ "remove": [here] }))).await.status, 200);
     assert_eq!(dan.send("POST", &format!("/v1/content/{here}/publish"), Some(1), Some(json!({}))).await.status, 200);
@@ -798,7 +804,7 @@ async fn a_release_of_two_clubs_goes_out_by_somebody_who_covers_both(pool: PgPoo
 async fn a_website_key_for_one_club_reads_that_club(pool: PgPool) {
     let c = Club::open(pool).await;
     let (south, _) = one_club(&c).await;
-    c.out("news", json!({ "title": "South only", "summary": "Come by.", "clubs": [south] }), None).await;
+    c.out("form", form("South only", json!([south])), None).await;
     let boss = Browser::staff(&c.app, "eve@example.com", &[("Administrator", None)]).await;
     let made = boss.post("/v1/keys", json!({ "name": "Site", "permissions": ["content.read"], "clubs": [c.club] })).await;
     let site = Client::new(&c.app).with("x-api-key", made.body["key"].as_str().unwrap());
@@ -894,14 +900,14 @@ async fn what_was_written_about_papers_and_messages_stays_readable(pool: PgPool)
     for m in harbor::db::MIGRATIONS.iter().filter(|m| m.version < one_home) {
         sqlx::raw_sql(m.sql.clone()).execute(&pool).await.unwrap();
     }
-    let (paper, rule, message, news, release) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let (paper, rule, message, club, release) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     sqlx::query("INSERT INTO catalog.release (id, name, created_by) VALUES ($1, 'Spring', '{}')").bind(release).execute(&pool).await.unwrap();
     let text = json!([{ "type": "text", "text": [{ "text": "I agree." }] }]);
     let written = [
         (paper, "document", "Old waiver", json!({ "name": "Old waiver", "use": "waiver", "body": text }), true),
         (rule, "requirement", "Old waiver", json!({ "document": paper, "signer": "member", "before": "entry" }), true),
         (message, "message", "Old birthday", json!({ "name": "Old birthday", "when": "birthday", "by": ["email"], "subject": "Hello", "body": text }), false),
-        (news, "news", "New pool", json!({ "title": "New pool", "summary": "It is wet." }), false),
+        (club, "club_details", "New pool", json!({ "name": "New pool", "phone": "+1 303 555 0133" }), false),
     ];
     for (id, kind, title, body, live) in written {
         sqlx::query("INSERT INTO catalog.item (id, kind) VALUES ($1, $2)").bind(id).bind(kind).execute(&pool).await.unwrap();
@@ -947,6 +953,91 @@ async fn what_was_written_about_papers_and_messages_stays_readable(pool: PgPool)
     }
     let r = c.ada.send("POST", &format!("/v1/content/{paper}/restore"), Some(json!({ "version_id": paper }))).await;
     refused(&r, 409, "Members, Documents");
+}
+
+/// What somebody wrote before pages and news were taken out can still be read in the database, and so in every copy.
+#[sqlx::test(migrations = false)]
+async fn pages_and_news_from_before_are_kept_to_be_read(pool: PgPool) {
+    let earlier: Vec<_> = harbor::db::MIGRATIONS.iter().filter(|m| m.version < 71).cloned().collect();
+    sqlx::migrate::Migrator::with_migrations(earlier).run(&pool).await.unwrap();
+    let [page, news, form] = [(); 3].map(|()| Uuid::now_v7());
+    for (id, kind) in [(page, "page"), (news, "news"), (form, "form")] {
+        sqlx::query("INSERT INTO catalog.item (id, kind) VALUES ($1, $2)").bind(id).bind(kind).execute(&pool).await.unwrap();
+    }
+    let who = json!({ "kind": "staff", "name": "Ada" });
+    for (item, number, title) in [(page, 1, "Visit"), (page, 2, "Come and visit"), (form, 1, "Health")] {
+        let sql = "INSERT INTO catalog.version (id, item_id, number, title, body, clubs, starts_on, origin, written_by, published_by) VALUES ($1, $2, $3, $4, $5, '{}', '2030-01-01', 'harbor', $6, $7)";
+        let id = Uuid::now_v7();
+        sqlx::query(sql)
+            .bind(id)
+            .bind(item)
+            .bind(number)
+            .bind(title)
+            .bind(json!({ "title": title }))
+            .bind(json!([who]))
+            .bind(&who)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO catalog.due (version_id, club_id, starts_on) VALUES ($1, $2, '2030-01-01')")
+            .bind(id)
+            .bind(Uuid::now_v7())
+            .execute(&pool)
+            .await
+            .unwrap();
+        if number == 2 {
+            sqlx::query("INSERT INTO catalog.called_off (version_id, by) VALUES ($1, $2)").bind(id).bind(&who).execute(&pool).await.unwrap();
+        }
+    }
+    sqlx::query("INSERT INTO catalog.draft (item_id, title, body, writers) VALUES ($1, 'Pool party', '{\"title\": \"Pool party\"}', $2)")
+        .bind(news)
+        .bind(json!([who]))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let answer =
+        "INSERT INTO catalog.approval (id, item_id, draft_version, approved, body, retires, note, by) VALUES ($1, $2, 1, false, '{}', false, 'Too long.', $3)";
+    sqlx::query(answer).bind(Uuid::now_v7()).bind(news).bind(&who).execute(&pool).await.unwrap();
+    let line = "INSERT INTO platform.audit_log (id, actor, action, subject_type, subject_id, after) VALUES ($1, $2, 'content.published', 'content', $3, '{\"kind\": \"page\"}')";
+    sqlx::query(line).bind(Uuid::now_v7()).bind(&who).bind(page).execute(&pool).await.unwrap();
+    let log = "SELECT string_agg(a::text, ' ' ORDER BY id) FROM platform.audit_log a";
+    let logged: String = sqlx::query_scalar(log).fetch_one(&pool).await.unwrap();
+
+    harbor::db::migrate(&pool).await.unwrap();
+    let kept: Vec<(Uuid, String, String, Option<Value>, Value, Value)> =
+        sqlx::query_as("SELECT id, kind, title, draft, versions, approvals FROM catalog.website_record ORDER BY kind").fetch_all(&pool).await.unwrap();
+    assert_eq!(kept.len(), 2);
+    let (first, second) = (&kept[0], &kept[1]);
+    assert_eq!((first.0, first.2.as_str(), &first.3.as_ref().unwrap()["body"]["title"], &first.4), (news, "Pool party", &json!("Pool party"), &json!([])));
+    assert_eq!((&first.5[0]["note"], &second.5), (&json!("Too long."), &json!([])));
+    assert_eq!((second.0, second.2.as_str(), &second.3), (page, "Come and visit", &None));
+    assert_eq!(
+        (&second.4[0]["body"]["title"], &second.4[0]["called_off"], &second.4[1]["called_off"]["by"]["name"]),
+        (&json!("Visit"), &Value::Null, &json!("Ada"))
+    );
+    // Nothing else went with them, and what is only added to is so again.
+    let left: Vec<(Uuid,)> = sqlx::query_as("SELECT item_id FROM catalog.version").fetch_all(&pool).await.unwrap();
+    assert_eq!(left, [(form,)]);
+    let kinds: i64 = sqlx::query_scalar("SELECT count(*) FROM catalog.kind WHERE code IN ('page', 'news')").fetch_one(&pool).await.unwrap();
+    assert_eq!(kinds, 0);
+    for table in ["version", "approval", "called_off", "website_record"] {
+        for change in [
+            format!("UPDATE catalog.{table} SET {} = {0}", if table == "called_off" { "version_id" } else { "id" }),
+            format!("DELETE FROM catalog.{table}"),
+            format!("TRUNCATE catalog.{table} CASCADE"),
+        ] {
+            let refused = sqlx::query(sqlx::AssertSqlSafe(change.clone())).execute(&pool).await.unwrap_err().to_string();
+            assert!(refused.contains("is only added to"), "{change}: {refused}");
+        }
+    }
+    assert_eq!(sqlx::query_scalar::<_, String>(log).fetch_one(&pool).await.unwrap(), logged, "the audit log is as it was");
+    // An install with pages comes out as an empty one does.
+    let updated = shape::shape(&pool).await;
+    shape::empty(&pool).await;
+    harbor::db::migrate(&pool).await.unwrap();
+    let found = shape::differ(&shape::shape(&pool).await, &updated);
+    assert!(found.is_empty(), "{found:#?}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

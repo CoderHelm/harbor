@@ -11,24 +11,28 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(() => page.close());
 
 const saved = () => expect(page.locator(".saving")).toContainText("Saved");
-// A name people could read on a website, and another one the next time.
-const title = `Night swim in ${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][Date.now() % 12]}`;
+const clubPage = async (name: string) => {
+  const { items } = (await (await page.request.get("/v1/content?kind=club_details")).json()) as { items: { id: string; title: string }[] };
+  return `/settings/club-hours/club_details/${items.find((i) => i.title === name)!.id}`;
+};
 
-test("a page is written beside its preview, published, changed and brought back", async () => {
-  await page.goto("/website");
-  await page.getByRole("button", { name: "New page" }).click();
-  await page.getByRole("dialog").getByLabel("Title").fill(title);
-  await page.getByRole("button", { name: "Start a draft" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+test("what a club says is written beside its preview, published, changed and brought back", async () => {
+  await page.goto("/settings/club-hours");
+  await page.getByRole("grid").getByRole("link", { name: "Tidewater Foundry" }).click();
+  await page.getByRole("link", { name: "Edit hours" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tidewater Foundry");
 
   // What is missing is pointed at, and nothing goes out.
+  const name = page.getByLabel(/^Name/);
+  await name.fill("");
+  await saved();
   await page.getByRole("button", { name: "Publish" }).click();
-  const text = page.getByRole("textbox", { name: "Page", exact: true });
-  await expect(text).toBeFocused();
-  await expect(page.locator("[data-field=body] .wrong")).toBeVisible();
-
-  await text.pressSequentially("Lanes by lamplight until ten.");
-  await expect(page.getByRole("complementary", { name: "Preview" })).toContainText("Lanes by lamplight until ten.");
+  await expect(name).toBeFocused();
+  await expect(page.locator("[data-field=name] .wrong")).toBeVisible();
+  await name.fill("Tidewater Foundry");
+  const text = page.getByRole("textbox", { name: "About the club", exact: true });
+  await text.pressSequentially("Bring a friend this week. ");
+  await expect(page.getByRole("complementary", { name: "Preview" })).toContainText("Bring a friend this week.");
   await saved();
 
   // Only a link that leads to a page is taken.
@@ -45,12 +49,14 @@ test("a page is written beside its preview, published, changed and brought back"
   await saved();
   await page.getByRole("button", { name: "Publish" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
-  await expect(page.locator(".top")).toContainText("live");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".top")).not.toContainText("has a draft");
 
-  await page.getByLabel("In one sentence").fill("Swim after dark.");
+  const telephone = page.getByLabel("Phone", { exact: true });
+  await telephone.fill("+1 303 555 0144");
   await saved();
   await page.getByRole("link", { name: /What changed/ }).click();
-  await expect(page.locator(".changes")).toContainText("Swim after dark.");
+  await expect(page.locator(".changes")).toContainText("555 0144");
   await page.getByRole("link", { name: "Edit", exact: true }).click();
   await page.getByRole("button", { name: "Publish" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
@@ -61,22 +67,22 @@ test("a page is written beside its preview, published, changed and brought back"
   const wide = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator("tbody summary:visible").first().click();
-  await expect(page.locator("tbody .changes:visible")).toContainText("Swim after dark.");
+  await expect(page.locator("tbody .changes:visible")).toContainText("555 0144");
   await page.getByRole("button", { name: "Bring back version 1" }).click();
   await page.getByRole("button", { name: "Bring it back" }).click();
   await page.setViewportSize(wide);
-  await expect(page.getByLabel("In one sentence")).toHaveValue("");
+  await expect(telephone).toHaveValue("+1 303 555 0133");
   await expect(page.locator(".top")).toContainText("has a draft");
 });
 
 test("what two people type at once is never lost", async ({ browser }) => {
-  await page.goto("/website/news");
-  await page.getByRole("link", { name: "The sauna is being rebuilt" }).click();
-  await expect(page.getByLabel("Title")).toHaveValue("The sauna is being rebuilt");
+  await page.goto(await clubPage("Tidewater Lakeside"));
+  const named = (on: Page) => on.getByLabel(/^Name/), telephone = (on: Page) => on.getByLabel("Phone", { exact: true });
+  await expect(named(page)).toHaveValue("Tidewater Lakeside");
   const other = await browser.newPage({ storageState: await page.context().storageState() });
   await other.goto(page.url());
-  await expect(other.getByLabel("Title")).toHaveValue("The sauna is being rebuilt");
-  await other.getByLabel("In one sentence").fill("Back in spring.");
+  await expect(named(other)).toHaveValue("Tidewater Lakeside");
+  await telephone(other).fill("+1 312 555 0190");
   await expect(other.locator(".saving")).toContainText("Saved");
   // Both write the same field, and the other's words arrive first, whatever the clock does.
   let arrive = () => {};
@@ -84,32 +90,33 @@ test("what two people type at once is never lost", async ({ browser }) => {
   const draft = /\/v1\/content\/[^/]+\/draft$/;
   await page.route(draft, async (route) => { await held; await route.continue(); });
   const sending = page.waitForRequest(draft);
-  await page.getByLabel("Title").fill("The sauna closes");
+  await named(page).fill("Lakeside and garden");
   await sending;
-  await other.getByLabel("Title").fill("A new sauna");
+  await named(other).fill("Tidewater by the lake");
   await expect(other.locator(".saving")).toContainText("Saved");
   arrive();
   // Whoever comes second is told, keeps their words and chooses. The first has nothing to decide.
   const both = page.getByRole("alert");
-  await expect(both).toContainText("Theirs: A new sauna");
+  await expect(both).toContainText("Theirs: Tidewater by the lake");
   await expect(page.locator(".saving")).toContainText("Choose which words to keep.");
-  await expect(page.getByLabel("Title")).toHaveValue("The sauna closes");
+  await expect(named(page)).toHaveValue("Lakeside and garden");
   await expect(other.getByRole("alert")).toHaveCount(0);
-  await expect(other.getByLabel("Title")).toHaveValue("A new sauna");
+  await expect(named(other)).toHaveValue("Tidewater by the lake");
   // Another field from the other person comes in by itself.
-  await expect(page.getByLabel("In one sentence")).toHaveValue("Back in spring.");
+  await expect(telephone(page)).toHaveValue("+1 312 555 0190");
   await both.getByRole("button", { name: "Keep mine" }).click();
   await expect(both).toHaveCount(0);
   await saved();
   await other.reload();
-  await expect(other.getByLabel("Title")).toHaveValue("The sauna closes");
+  await expect(named(other)).toHaveValue("Lakeside and garden");
   await page.unroute(draft);
   await other.close();
 });
 
 test("a plan says what it will cost, from when and who has to approve it", async () => {
   await page.goto("/plans");
-  await page.getByRole("link", { name: "One Club", exact: true }).click();
+  await page.getByRole("grid").getByRole("link", { name: "One Club", exact: true }).click();
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
   const change = page.locator(".around li").filter({ hasText: "Waits for approval by" });
   await expect(change).toContainText("Live");
   await expect(change).toContainText(/\$134\.00 from .*20\d\d/);
@@ -132,7 +139,6 @@ test("prices, discounts and codes each have one place", async () => {
   const menu = page.getByRole("navigation", { name: "Menu" }), marked = menu.locator("[aria-current]");
   await page.goto("/prices");
   await expect(marked).toHaveText(["Prices"]);
-  await expect(page.locator(".views")).toHaveCount(0);
   await page.goto("/prices/offer");
   await expect(page).toHaveURL(/\/discounts$/);
   await expect(marked).toHaveText(["Discounts"]);
@@ -145,12 +151,10 @@ test("prices, discounts and codes each have one place", async () => {
   await expect(page).toHaveURL(/\/settings\/tax-codes\/account_map\//);
 });
 
-test("opening hours are found in the settings, also without a website", async () => {
+test("opening hours are found in the settings", async () => {
   const menu = page.getByRole("navigation", { name: "Menu" });
   const session = await (await page.request.get("/v1/session")).json();
-  await page.route("**/v1/session", (r) => r.fulfill({ json: { ...session, website: false } }));
   await page.goto("/settings/clubs");
-  await expect(menu.getByRole("link", { name: "Website and news" })).toHaveCount(0);
   for (const words of ["opening hours", "holidays"]) {
     await page.getByLabel("Find a setting").fill(words);
     await expect(menu.locator(".settings a")).toHaveText(["Club hours"]);
@@ -158,7 +162,7 @@ test("opening hours are found in the settings, also without a website", async ()
   await menu.getByRole("link", { name: "Club hours" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Club hours");
   await expect(page.locator(".views")).toHaveCount(0);
-  await expect(page.getByRole("table", { name: "Club hours" }).getByRole("link").first()).toBeVisible();
+  await expect(page.getByRole("grid", { name: "Club hours" }).getByRole("link").first()).toBeVisible();
   // Whoever may only read content finds it too.
   await page.unroute("**/v1/session");
   const reads = JSON.parse(JSON.stringify(session).replaceAll('"content.write"', '"content.read"').replaceAll('"content.publish"', '"content.read"'));
@@ -189,7 +193,7 @@ test("a release says what is left to do, and the calendar shows its day", async 
   await expect(page.getByRole("button", { name: "Publish" })).toBeDisabled();
   await page.goto("/changes/calendar");
   await page.getByRole("button", { name: "The month after" }).click();
-  await expect(page.getByRole("table")).toContainText("Rowing is back in April");
+  await expect(page.getByRole("table")).toContainText("Tennis court");
 });
 
 test("an image is described before it is added", async () => {

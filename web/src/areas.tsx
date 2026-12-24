@@ -4,7 +4,9 @@ import { Activity } from "./pages/activity";
 import { PretendPage, PretendToPay, Stored } from "./pages/billing/account";
 import { Calendar, OneRelease, Releases, Reviews } from "./pages/content/going";
 import { Images } from "./pages/content/images";
-import { ClubHours, Discounts, Kept, Prices, Rules, Sell, TaxCodes, Website } from "./pages/content/lists";
+import { ClubHours } from "./pages/lists/club-hours";
+import { Prices } from "./pages/lists/prices";
+import { Discounts, Kept, Rules, Sell, TaxCodes } from "./pages/lists/records";
 import { Entry } from "./pages/content/record";
 import { InvoicePage, Invoices } from "./pages/billing/invoices";
 import { Matching, PayoutPage } from "./pages/billing/matching";
@@ -34,7 +36,7 @@ import { MovingPayments } from "./pages/moving-payments";
 import { Classes } from "./pages/schedule/classes";
 import { Closures } from "./pages/schedule/closures";
 import { Coach } from "./pages/schedule/coach";
-import { Coaches, CoverBoard, MyDay, Payroll } from "./pages/schedule/coaches";
+import { CoverBoard, MyDay, Payroll } from "./pages/schedule/coaches";
 import { Program } from "./pages/schedule/program";
 import { Programs } from "./pages/schedule/programs";
 import { Rooms } from "./pages/schedule/rooms";
@@ -44,7 +46,9 @@ import { Clubs, NewClub } from "./pages/settings/clubs";
 import { Help } from "./pages/settings/help";
 import { Keys, NewKey } from "./pages/settings/keys";
 import { Check, RolePage, Roles } from "./pages/settings/roles";
-import { Invite, User, Users } from "./pages/settings/users";
+import { Invite, User } from "./pages/settings/users";
+import { CoachList } from "./pages/lists/coaches";
+import { StaffList } from "./pages/lists/staff";
 import { Way, Ways } from "./pages/settings/ways";
 import { YourTeam } from "./pages/team";
 import { Today } from "./pages/today";
@@ -64,8 +68,6 @@ export type Place = {
   menu?: string[];
   /** In the menu only when this is so of whoever is signed in. */
   when?: (session?: Session) => boolean;
-  /** Part of the website, which an organization turns on. */
-  website?: boolean;
   /** Pages below it, such as ":id". A page with views of its own ends in "/*". */
   inner?: Record<string, ComponentType>;
   /** What a page below it needs, where that is another right than the one for the list. */
@@ -85,14 +87,14 @@ const oneMember = ["accounts.read"];
 export const places: Place[] = [
   { area: "Overview", name: "Overview", to: "/", page: Today, needs: ["people.read"], menu: ["billing.read"], also: "overview home start today" },
   { area: "Overview", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], when: (s) => s?.coach === true, also: "coach teach own classes" },
-  { area: "Front desk", name: "Check in", to: "/desk", page: FrontDesk, needs: ["desk.use"], alone: true, also: "check in scan sell guest front desk" },
+  { area: "Front desk", name: "Front desk", to: "/desk", page: FrontDesk, needs: ["desk.use"], alone: true, also: "check in scan sell guest front desk" },
   { area: "Front desk", name: "Check-ins", to: "/entries", page: Entries, needs: ["desk.use"], also: "visits door log entries who came in refused" },
   { area: "Front desk", name: "Sales", to: "/sales", page: Sales, needs: ["desk.use"], also: "receipts returns cash drawer desk" },
   { area: "Front desk", name: "Stock", to: "/stock", page: Stock, needs: ["desk.use"], also: "items barcode prices shop" },
   { area: "Calendar", name: "Calendar", to: "/schedule", page: Classes, needs: ["schedule.read"], also: "timetable calendar week check in classes" },
   { area: "Calendar", name: "Edit the usual week", to: "/weekly", page: Weekly, needs: ["schedule.write"], also: "pattern repeat series" },
   { area: "Calendar", name: "Programs", to: "/programs", page: Programs, needs: ["schedule.read"], menu: ["schedule.write"], inner: { ":id": Program }, also: "seasons camps leagues lessons teams" },
-  { area: "Calendar", name: "Coaches", to: "/coaches", page: Coaches, needs: ["schedule.read"], menu: ["schedule.write"], inner: { cover: CoverBoard, pay: Payroll, ":id": Coach }, also: "instructors teachers cover payroll hours" },
+  { area: "Calendar", name: "Coaches", to: "/coaches", page: CoachList, needs: ["schedule.read"], menu: ["schedule.write"], inner: { cover: CoverBoard, pay: Payroll, ":id": Coach }, also: "instructors teachers cover payroll hours" },
   { area: "Calendar", name: "Room bookings", to: "/rooms", page: Rooms, needs: ["schedule.read"], menu: ["schedule.write"], also: "rooms studios spaces courts pools" },
   { area: "Calendar", name: "Closures", to: "/closures", page: Closures, needs: ["schedule.read"], inner: { "*": Closures }, also: "holds rent rental requests", linked: true },
   { area: "Members", name: "Members", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find everyone" },
@@ -110,17 +112,16 @@ export const places: Place[] = [
   { area: "Products", name: "Discounts", to: "/discounts", page: Discounts, needs: ["content.read"], inner: { ":kind": Discounts, ":kind/:id/*": Entry }, also: "offers codes promotions price rules" },
   { area: "Products", name: "Prices", to: "/prices", page: Prices, needs: ["content.read"], inner: { ":kind": Prices, ":kind/:id/*": Entry }, also: "price list cost" },
   { area: "Products", name: "Policies", to: "/rules", page: Rules, needs: ["content.read"], inner: { ":kind": Rules, ":kind/:id/*": Entry }, also: "freeze cancel unpaid booking policy signature rules agreements" },
+  { area: "Products", name: "Images", to: "/images", page: Images, needs: ["content.read"], menu: ["content.write"], also: "photos pictures media library" },
   { area: "Products", name: "Price changes", to: "/price-increases", page: Increases, needs: ["memberships.write", "billing.read"], inner: { ":id": Increase } },
   { area: "Products", name: "Approvals", to: "/changes", page: Reviews, needs: ["content.read"], inner: { releases: Releases, "releases/:id": OneRelease, calendar: Calendar }, also: "review approve publish release calendar changes yes second person", linked: true },
   { area: "Settings", part: "Organization", name: "Clubs", to: "/settings/clubs", page: Clubs, needs: ["settings.manage"], inner: { new: NewClub }, also: "locations sites time zone currency" },
   { area: "Settings", part: "Organization", name: "Club hours", to: "/settings/club-hours", page: ClubHours, needs: ["content.read"], inner: { ":kind": ClubHours, ":kind/:id/*": Entry }, also: "opening hours holidays closed address contact" },
-  { area: "Settings", part: "Organization", name: "Website and news", to: "/website", page: Website, needs: ["content.read"], website: true, inner: { ":kind": Website, ":kind/:id/*": Entry }, also: "pages content cms" },
-  { area: "Settings", part: "Organization", name: "Images", to: "/images", page: Images, needs: ["content.read"], also: "photos pictures media library" },
   ...(HOSTED ? [{ area: "Settings" as const, part: "Organization" as const, name: "Your organization", to: "/settings/team", page: YourTeam, needs: ["settings.manage"], also: "address delete close leave" }] : []),
   // Whoever runs a server with many teams updates it, and may be let in to help.
   HOSTED ? { area: "Settings", part: "Organization", name: "Support", to: "/settings/support", page: Help, needs: ["settings.manage"], also: "help let in" }
     : { area: "Settings", part: "Organization", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
-  { area: "Settings", part: "People", name: "Staff", to: "/settings/staff", page: Users, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite users" },
+  { area: "Settings", part: "People", name: "Staff", to: "/settings/staff", page: StaffList, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite users" },
   { area: "Settings", part: "People", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", part: "People", name: "Sign in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
   { area: "Settings", part: "People", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
@@ -136,14 +137,12 @@ export const places: Place[] = [
 
 /** The first page of somebody. Whoever works at the front desk and not with the money starts at the desk. */
 /** The areas and pages somebody may use. */
-export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && !p.linked && may(session, p.needs) && may(session, p.menu) && (!p.when || p.when(session)) && !(p.website && websiteOff(session))) })).filter((a) => a.pages.length > 0);
+export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && !p.linked && may(session, p.needs) && may(session, p.menu) && (!p.when || p.when(session))) })).filter((a) => a.pages.length > 0);
 /** The page Harbor opens with: how the clubs stand for whoever runs them, and for everybody else the first page of their work. */
 export function firstOf(session?: Session) {
   const all = areasFor(session).flatMap((a) => a.pages).map((p) => p.to);
   const work = ["/", "/my-day", "/desk", ...(may(session, ["schedule.write"]) ? ["/schedule"] : []), "/members"];
   return work.find((to) => all.includes(to)) ?? all[0];
 }
-/** Off until an organization turns it on. Its pages can still be opened by their address. */
-const websiteOff = (session?: Session) => (session as { website?: boolean } | undefined)?.website !== true;
 /** The page an address belongs to. */
 export const placeOf = (path: string) => places.find((p) => p.to === path || (p.to !== "/" && path.startsWith(`${p.to}/`)));

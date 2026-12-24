@@ -91,7 +91,7 @@ fn parts(life: &Life, owed: &[Owed], own: Uuid) -> Vec<ExpectedPart> {
         .map(|l| {
             let text = match &l.item {
                 Item::Membership => life.term_on(l.from).plan.clone(),
-                Item::Frozen => "Frozen".into(),
+                Item::Frozen => if l.amount_minor > 0 { "Freeze fee" } else { "Frozen" }.into(),
                 Item::Free => "Free days".into(),
                 Item::Addon { name, .. } => name.clone(),
                 Item::Once { .. } => "To leave before the commitment ends".into(),

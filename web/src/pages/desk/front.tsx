@@ -35,7 +35,7 @@ const dialogOpen = () => document.querySelector("dialog[open]") !== null;
 /** Full screen, for somebody with a line in front of them. A scan or a name can be typed at any moment, wherever the focus is. */
 export function FrontDesk() {
   const { clubs, club, choose } = useOneClub();
-  useEffect(() => { document.title = "Check in · Harbor"; }, []);
+  useEffect(() => { document.title = "Front desk · Harbor"; }, []);
   if (!clubs.length) return <div className="desk"><Loading rows={4} /></div>;
   if (!club) return <WhichClub clubs={clubs} onChoose={choose} />;
   return <Desk key={club.id} club={club} onLeave={clubs.length > 1 ? () => choose("") : undefined} />;
@@ -249,7 +249,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   return (
     <div className="desk">
       <header className="desk-bar">
-        <h1 tabIndex={-1}>Check in</h1>
+        <h1 tabIndex={-1}>Front desk</h1>
         <div className="desk-search" role="search">
           <Icon name="search" size={18} />
           <input

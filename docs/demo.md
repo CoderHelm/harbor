@@ -53,7 +53,7 @@ A visitor chooses a role on the first page and can change it at any time in the 
 | Coach | `?as=coach` | Priya Santoro | Harbour |
 | Billing | `?as=billing` | Ines Duarte | All |
 
-Whoever chooses **Front desk** starts at **Check in**. Nobody has a card in hand there, so **Scan a sample card** reads the code of an invented member, the way a scanner would. Most may come in, some may not, and one press in five brings something from the shelf. **Try this** in the bar at the top lists what else there is to do, and says **Done** beside what was tried.
+Whoever chooses **Front desk** starts on that page. Nobody has a card in hand there, so **Scan a sample card** reads the code of an invented member, the way a scanner would. Most may come in, some may not, and one press in five brings something from the shelf. **Try this** in the bar at the top lists what else there is to do, and says **Done** beside what was tried.
 
 They can do what that person can, except these:
 

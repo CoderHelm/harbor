@@ -474,6 +474,13 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "readImage",
             "listPublished",
             "readPublished",
+            "pageContent",
+            "markContent",
+            "pagePrices",
+            "markPrices",
+            "listProductPrices",
+            "pageClubHours",
+            "markClubHours",
         ],
     ),
     (
