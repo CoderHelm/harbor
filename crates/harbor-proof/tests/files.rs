@@ -65,7 +65,7 @@ async fn nobody_is_billed_before_their_free_month_is_loaded() -> Result<()> {
 async fn two_people_load_while_a_run_goes_on() -> Result<()> {
     let mut w = World::with_three_payers().await?;
     let first = w.children_are_agreed_to().await?;
-    let second = w.sends(MANAGER, w.export(&CHILDREN)).await?;
+    let second = w.sends_files(MANAGER, w.export(&CHILDREN)).await?;
     let run = w.preview().await?;
     let bills = w.hold(Saving::Bill).await?;
     let memberships = w.stands_before(Before::Memberships).await?;
@@ -94,11 +94,11 @@ async fn two_people_load_while_a_run_goes_on() -> Result<()> {
 async fn an_old_yes(now: Newcomer) -> Result<()> {
     let agreed = Newcomer::of(0, "Bea");
     let mut w = World::with_three_payers().await?;
-    let path = w.sends(FINANCE, w.export(&[agreed])).await?;
+    let path = w.sends_files(FINANCE, w.export(&[agreed])).await?;
     ensure!(w.asks_about(&path, &agreed).await?, "nobody was asked about the first file");
     w.says_yes(FINANCE, &path).await?;
 
-    let path = w.sends(MANAGER, w.export(&[now])).await?;
+    let path = w.sends_files(MANAGER, w.export(&[now])).await?;
     let asked = w.asks_about(&path, &now).await?;
     ensure!(w.presses_load(MANAGER, &path).await?, "the load did not begin");
     w.is_loaded(MANAGER, &path).await?;
@@ -108,7 +108,7 @@ async fn an_old_yes(now: Newcomer) -> Result<()> {
     ensure!(asked, "NOBODY IS ASKED AGAIN: {why}");
 
     // Now somebody agrees to this one, and it is billed as it says.
-    let path = w.sends(MANAGER, w.export(&[now])).await?;
+    let path = w.sends_files(MANAGER, w.export(&[now])).await?;
     w.says_yes(MANAGER, &path).await?;
     w.presses_load(MANAGER, &path).await?;
     w.is_loaded(MANAGER, &path).await?;
@@ -142,7 +142,7 @@ async fn a_yes_to_another_first_day_is_no_yes() -> Result<()> {
 async fn a_yes_holds_for_the_same_file() -> Result<()> {
     let w = World::with_three_payers().await?;
     w.children_are_agreed_to().await?;
-    let path = w.sends(MANAGER, w.export(&CHILDREN)).await?;
+    let path = w.sends_files(MANAGER, w.export(&CHILDREN)).await?;
     let waits = w.waits_in(&path).await?;
     ensure!(waits.is_empty(), "ASKED AGAIN about what somebody has answered: {waits:?}");
     ensure!(w.presses_load(MANAGER, &path).await?, "the load did not begin");
@@ -161,7 +161,7 @@ async fn changed_by_a_file(row: &str, was: &str, is: &str) -> Result<()> {
         let path = w.children_are_agreed_to().await?;
         ensure!(w.presses_load(FINANCE, &path).await?, "the load did not begin");
         w.is_loaded(FINANCE, &path).await?;
-        let path = w.sends(MANAGER, w.export_with_another_dee(row)?).await?;
+        let path = w.sends_files(MANAGER, w.export_with_another_dee(row)?).await?;
         let waits = w.waits_in(&path).await?;
         // Nobody answers, and the rest is loaded.
         let began = if over { w.presses_load_over(MANAGER, &path).await? } else { w.presses_load(MANAGER, &path).await? };
@@ -224,7 +224,7 @@ async fn a_new_price_is_charged_after_a_yes() -> Result<()> {
     let path = w.children_are_agreed_to().await?;
     ensure!(w.presses_load(FINANCE, &path).await?, "the load did not begin");
     w.is_loaded(FINANCE, &path).await?;
-    let path = w.sends(MANAGER, w.export_with_another_dee("L1,C1,P2,active,2030-08-01,2031-02-28,139.00,USD")?).await?;
+    let path = w.sends_files(MANAGER, w.export_with_another_dee("L1,C1,P2,active,2030-08-01,2031-02-28,139.00,USD")?).await?;
     w.says_yes(MANAGER, &path).await.context("NOBODY IS ASKED about a new price")?;
     ensure!(w.presses_load(MANAGER, &path).await?, "the load did not begin");
     w.is_loaded(MANAGER, &path).await?;
