@@ -7,6 +7,7 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA platform TO harbor_app;
 GRANT EXECUTE ON FUNCTION billing.forget_old_days TO harbor_app;
 GRANT DELETE ON catalog.draft, catalog.due, catalog.plan_reach TO harbor_app;
 REVOKE UPDATE ON billing.ledger_entry, platform.audit_log, catalog.version, catalog.approval, catalog.called_off FROM harbor_app;
+REVOKE UPDATE ON catalog.website_record FROM harbor_app;
 -- These rows are worked out from a membership's changes, which are never removed.
 GRANT DELETE ON memberships.membership_price_line, memberships.membership_person, memberships.membership_freeze, memberships.membership_addon, memberships.membership_share, memberships.brought_price TO harbor_app;
 REVOKE UPDATE ON memberships.membership_start, people.person_merge FROM harbor_app;

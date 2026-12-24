@@ -96,6 +96,35 @@ test("a permission that is new is offered once", async ({ page }) => {
   await expect(offer).toHaveCount(0);
 });
 
+test("a role that can do more than its work needs gives it back when somebody says so", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/settings/roles");
+  let answered: string[] | undefined;
+  await page.route("**/v1/roles", async (route) => {
+    const got = await route.fetch(), body = await got.json();
+    const desk = body.roles.find((r: { name: string }) => r.name === "Front desk");
+    if (!answered) Object.assign(desk, { permissions: [...desk.permissions, "billing.read", "content.read"], offered_away: ["billing.read", "content.read"] });
+    await route.fulfill({ response: got, json: body });
+  });
+  // The answer is only looked at, so that the role stays as it is for the other tests.
+  await page.route("**/v1/roles/*", async (route) => { answered = route.request().postDataJSON().permissions; await route.fulfill({ status: 200, json: {} }); });
+  await page.reload();
+  const offer = page.getByRole("group", { name: "New for Front desk" });
+  await expect(offer).toContainText("Front desk can do more than this work needs. Take these away?");
+  await expect(offer.getByRole("listitem")).toHaveText(["See billing for the whole club", "See drafts of plans and club hours"]);
+  await works(page, "roles with something to take away");
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.screenshot({ path: `shots/roles-take-away-${width}.png` });
+  }
+  await offer.getByRole("button", { name: "Take away" }).click();
+  await expect(page.getByText("Front desk can no longer: See billing for the whole club, See drafts of plans and club hours.")).toBeVisible();
+  expect(answered).toContain("accounts.read");
+  expect(answered).not.toContain("billing.read");
+  expect(answered).not.toContain("content.read");
+  await expect(offer).toHaveCount(0);
+});
+
 test("what is wrong with a role is said at its field, and the first one has the focus", async ({ page }) => {
   await signIn(page);
   await page.goto("/settings/roles/new");

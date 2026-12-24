@@ -339,12 +339,41 @@ async fn somebody_with_one_club_sees_its_members_and_what_they_owe_there(pool: P
     let sum = number(&pool, &format!("SELECT sum(owes)::bigint FROM {at} x")).await;
     assert_eq!(page(&manager, "unpaid", "").await["sums"]["owes_minor"][0]["amount_minor"], sum);
     // What is owed is not for everybody who may see the members.
-    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Greeter', '{people.read}')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Greeter', '{people.read,content.read}')").execute(&pool).await.unwrap();
     let greeter = Browser::staff(&app, "greeter@example.com", &[("Greeter", Some(vec![club]))]).await;
     assert_eq!(greeter.get("/v1/unpaid/page").await.status, 403);
-    let plans = page(&greeter, "plans", "").await;
-    assert!(plans["rows"].as_array().unwrap().iter().all(|r| r["billed_minor"].is_null()) && plans["sums"].is_null(), "{plans}");
-    assert_eq!(greeter.get("/v1/plans/page?sort=-billed").await.status, 422);
+    assert_eq!(all(&greeter, "people", "").await, theirs);
+    let rows = page(&greeter, "people", "limit=200").await["rows"].clone();
+    assert!(rows.as_array().unwrap().iter().all(|r| r["owes_minor"].is_null() && r["needs"] != "way_to_pay"), "{rows}");
+    for asks in
+        ["sort=-owes", "sort=name,owes", "where=owes:empty:no", "where=way_to_pay:any:none", "where=needs:any:guardian,way_to_pay", "where=currency:any:USD"]
+    {
+        for part in ["page", "marks"] {
+            assert_eq!(greeter.get(&format!("/v1/people/{part}?{asks}")).await.status, 403, "{part} {asks}");
+        }
+    }
+    for (who, needs) in [(&greeter, "guardian,nobody_covered,no_end"), (&manager, "guardian,nobody_covered,no_end,way_to_pay")] {
+        assert_eq!(all(who, "people", "where=needs:empty:no").await, all(who, "people", &format!("where=needs:any:{needs}")).await, "{needs}");
+    }
+    assert_eq!(greeter.get("/v1/find/companies").await.status, 403);
+    // Somebody who reads the bills of one of their two clubs learns what is owed there, and nothing of the other.
+    let second: Uuid =
+        sqlx::query_scalar("SELECT club_id FROM billing.owing WHERE open_minor > 0 AND club_id <> $1 GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1")
+            .bind(club)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Biller', '{people.read,billing.read}')").execute(&pool).await.unwrap();
+    let both = Browser::staff(&app, "both@example.com", &[("Greeter", Some(vec![second])), ("Biller", Some(vec![club]))]).await;
+    assert_eq!(all(&both, "people", "sort=-owes&where=owes:empty:no").await, owing);
+    let only = page(&both, "people", "limit=200&sort=-owes&where=owes:empty:no").await;
+    assert_eq!(only["rows"], page(&manager, "people", "limit=200&sort=-owes&where=owes:empty:no").await["rows"]);
+    let there = page(&both, "people", &format!("limit=200&scope=club:{second}")).await;
+    assert!(there["rows"].as_array().unwrap().iter().all(|r| r["owes_minor"].is_null()));
+    assert_eq!(both.get(&format!("/v1/people/page?scope=club:{second}&where=owes:empty:no")).await.status, 403);
+    let plans = page(&greeter, "content", "where=kind:any:plan").await;
+    assert!(plans["rows"].as_array().unwrap().iter().all(|r| r["billed_minor"].is_null()), "no amount without the billing");
+    assert_eq!(greeter.get("/v1/content/page?sort=-billed").await.status, 422);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -357,23 +386,20 @@ async fn plans_say_what_they_cost_and_what_hangs_on_them(pool: PgPool) {
       WHERE m.state IN ('active', 'frozen')";
     let same = async || {
         for (scope, only) in [(String::new(), "true".to_string()), (format!("scope=club:{club}"), format!("m.club_id = '{club}'"))] {
-            let plans = page(&boss, "plans", &format!("limit=200&{scope}")).await;
+            let plans = page(&boss, "content", &format!("limit=200&where=kind:any:plan&{scope}")).await;
             let rows = plans["rows"].as_array().unwrap();
             assert!(rows.len() > 2);
-            let mut sum = 0;
             for r in rows {
                 let its = format!("m.plan_id = '{}' AND {only}", r["id"].as_str().unwrap());
                 let members = number(&pool, &format!("SELECT count(*) FROM memberships.membership m WHERE m.state IN ('active', 'frozen') AND {its}")).await;
                 let billed = number(&pool, &format!("{BILLED} AND {its}")).await;
                 assert_eq!(r["members"], members, "{r}");
                 assert!((r["billed_minor"].as_i64().unwrap() - billed).abs() <= 3, "{billed}: {r}");
-                sum += r["billed_minor"].as_i64().unwrap();
             }
-            assert_eq!(plans["sums"]["billed_minor"], json!([{ "currency": "USD", "amount_minor": sum }]));
         }
     };
     same().await;
-    let priced = page(&boss, "plans", "where=price:over:0&sort=-price").await;
+    let priced = page(&boss, "content", "where=kind:any:plan&where=price:over:0&sort=-price").await;
     assert!(priced["total"]["count"].as_i64().unwrap() > 0);
     // Counted ahead and counted at once say the same, also after a change that nobody has counted yet.
     harbor::plan_find::keep_counts(&app).await.unwrap();
@@ -488,11 +514,115 @@ async fn the_large_organization_is_whole_and_its_lists_are_right(pool: PgPool) {
     let (token, _) = harbor::auth::sign_in_link(&pool, "staff1@tidewater.example.com", "").await.unwrap();
     assert!(!token.is_empty());
     let boss = Browser::staff(&app, "boss@example.com", &[("Administrator", None)]).await;
-    for list in ["people", "unpaid", "plans", "staff", "instructors"] {
+    for list in ["people", "unpaid", "content", "staff", "instructors"] {
         assert!(page(&boss, list, "").await["total"]["count"].as_i64().unwrap() > 50, "{list}");
     }
     // Four countries, so a price is asked for in one currency.
-    assert_eq!(boss.get("/v1/plans/page?where=price:over:100").await.status, 422);
-    let plans = page(&boss, "plans", "where=price:over:100&where=currency:any:EUR").await;
+    assert_eq!(boss.get("/v1/content/page?where=price:over:100").await.status, 422);
+    let plans = page(&boss, "content", "where=kind:any:plan&where=price:over:100&where=currency:any:EUR").await;
     assert!(plans["rows"].as_array().unwrap().iter().all(|r| r["currency"] == "EUR"));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn records_of_every_kind_are_found_by_what_they_say(pool: PgPool) {
+    let (_, boss) = filled(&pool).await;
+    let club = busiest(&pool).await;
+    let rows = |p: &Value| p["rows"].as_array().unwrap().clone();
+    let every = all(&boss, "content", "").await;
+    assert_eq!(every.len() as i64, number(&pool, "SELECT count(*) FROM catalog.item").await, "a record is one row");
+    assert_eq!(every.iter().collect::<BTreeSet<_>>().len(), every.len());
+    // A price is called after what it is for, and says its own amount.
+    let price = &rows(&page(&boss, "content", "where=kind:any:price&where=state:any:live&sort=-price&limit=1").await)[0];
+    let its =
+        "(SELECT v.body FROM catalog.standing_version v WHERE v.item_id = 'ID' ORDER BY number DESC LIMIT 1)".replace("ID", price["id"].as_str().unwrap());
+    assert_eq!(price["amount_minor"], number(&pool, &format!("SELECT ({its} -> 'amount' ->> 'amount_minor')::bigint")).await);
+    let product: String = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT v.body ->> 'name' FROM catalog.standing_version v WHERE v.item_id::text = coalesce({its} -> 'product' ->> 0, {its} ->> 'product') ORDER BY number DESC LIMIT 1"
+    )))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(price["name"].as_str().unwrap().starts_with(&product), "a price is called after its product");
+    // At one club there is what is for that club or for every club.
+    let here = page(&boss, "content", &format!("scope=club:{club}&limit=200&where=kind:any:price&where=state:any:live")).await;
+    assert_eq!(
+        here["total"]["count"],
+        number(
+            &pool,
+            &format!(
+                "SELECT count(*) FROM (SELECT DISTINCT ON (item_id) clubs, retires FROM catalog.standing_version WHERE kind = 'price' AND (starts_on IS NULL OR starts_on <= platform.today(NULL))
+                   ORDER BY item_id, starts_on DESC NULLS LAST, number DESC) n WHERE NOT retires AND (cardinality(clubs) = 0 OR '{club}' = ANY(clubs))"
+            )
+        )
+        .await
+    );
+    // A draft is its own state, and beside what is live it says so.
+    let made = boss.post("/v1/content", json!({ "kind": "fee", "values": { "name": "Towel left behind" } })).await;
+    assert!(made.status.is_success(), "{}", made.body);
+    let draft = rows(&page(&boss, "content", "search=towel+left").await);
+    assert_eq!((draft.len(), &draft[0]["state"], &draft[0]["draft"], &draft[0]["amount_minor"]), (1, &json!("draft"), &json!("writing"), &Value::Null));
+    assert_eq!(boss.get("/v1/content/page?where=kind:any:nothing").await.status, 422);
+    assert_eq!(boss.get("/v1/content/marks?where=kind:any:price").await.status, 200);
+
+    // The hours of the clubs: one row a club, whoever wrote them.
+    let hours = page(&boss, "club-hours", "limit=200").await;
+    assert_eq!(rows(&hours).len() as i64, number(&pool, "SELECT count(*) FROM platform.club WHERE state <> 'closed'").await);
+    let set = rows(&page(&boss, "club-hours", "limit=200&where=set:is:yes").await);
+    assert!(!set.is_empty() && set.iter().all(|r| r["live"] == true && r["phone"].is_string()), "hours that are set, each with a phone");
+    assert!(
+        set[0]["week"].as_array().unwrap().iter().all(|w| w["opens"].is_string() && !w["days"].as_array().unwrap().is_empty()),
+        "each line of a week has its days"
+    );
+    let days: Vec<&str> = set[0]["ahead"].as_array().unwrap().iter().map(|d| d["on"].as_str().unwrap()).collect();
+    assert!(days.is_sorted(), "{days:?}");
+    assert_eq!(boss.get("/v1/club-hours/marks").await.status, 200);
+}
+
+/// A product has one row, and its price at each club is the one somebody joining there pays.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn prices_say_which_clubs_have_none(pool: PgPool) {
+    let (_, boss) = filled(&pool).await;
+    let rows = page(&boss, "prices", "limit=200").await["rows"].as_array().unwrap().clone();
+    let clubs: Vec<Uuid> = asked(&pool, "SELECT id FROM platform.club WHERE state <> 'closed' ORDER BY id").await;
+    let mut db = pool.acquire().await.unwrap();
+    let mut seen = 0;
+    for row in &rows {
+        let id: Uuid = row["id"].as_str().unwrap().parse().unwrap();
+        let each = boss.get(&format!("/v1/content/{id}/prices")).await;
+        assert_eq!(each.status, 200, "{}", each.body);
+        let each = each.body.as_array().unwrap().clone();
+        let paid: Vec<i64> = each.iter().filter_map(|c| c["amount_minor"].as_i64()).collect();
+        assert_eq!((row["clubs"].as_u64(), row["missing"].as_u64()), (Some(paid.len() as u64), Some((each.len() - paid.len()) as u64)), "{row}");
+        assert_eq!((row["lowest_minor"].as_i64(), row["highest_minor"].as_i64()), (paid.iter().min().copied(), paid.iter().max().copied()), "{row}");
+        for club in &clubs {
+            let on = sqlx::query_scalar("SELECT platform.today($1)").bind(club).fetch_one(&mut *db).await.unwrap();
+            let shelf = harbor::catalog::Shelf::load(&mut db, *club, on).await.unwrap();
+            if shelf.item(id).is_none() {
+                continue;
+            }
+            let its = each.iter().find(|c| c["club_id"] == club.to_string()).unwrap();
+            assert_eq!(its["price_id"].as_str().map(String::from), shelf.standing_price(id).map(|p| p.item_id.to_string()), "{its}");
+            seen += 1;
+        }
+    }
+    assert!(seen > clubs.len());
+    // Something sold nowhere yet at a price is the row to look for before a sale fails.
+    let made = boss.post("/v1/content", json!({ "kind": "retail", "values": { "name": "Swim cap" } })).await;
+    assert!(made.status.is_success(), "{}", made.body);
+    sqlx::query("ALTER TABLE catalog.version DISABLE TRIGGER USER").execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO catalog.version (id, item_id, number, title, body, starts_on, origin, written_by, published_by)
+         SELECT gen_random_uuid(), i.id, 1, 'Swim cap', '{\"name\": \"Swim cap\"}', '2020-01-01', 'harbor', '[]', '{}' FROM catalog.draft d JOIN catalog.item i ON i.id = d.item_id WHERE d.title = 'Swim cap'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let bare = page(&boss, "prices", "where=missing:over:0").await;
+    let cap = &bare["rows"].as_array().unwrap()[0];
+    assert_eq!(
+        (&cap["name"], &cap["clubs"], cap["missing"].as_u64(), &cap["lowest_minor"]),
+        (&json!("Swim cap"), &json!(0), Some(clubs.len() as u64), &Value::Null)
+    );
+    assert_eq!(boss.get(&format!("/v1/content/{}/prices", Uuid::nil())).await.status, 404);
+    assert_eq!(boss.get("/v1/prices/marks").await.status, 200);
 }

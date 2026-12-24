@@ -41,8 +41,6 @@ export const REFERENCE = [
   { name: "Plans and memberships", resources: [
     { slug: "plans", name: "Plans", object: "Plan", about: "What a club sells, with its prices.", routes: [
       ["listPlans", "List plans", "Lists every plan with its prices at each club."],
-      ["pagePlans", "List plans by page", "Returns one page of the plans with their price, how many are on them, and what those are billed a month."],
-      ["markPlans", "Get places in the plan list", "Returns about a hundred places spread over the plan list, to jump to."],
       ["findPlan", "Find a plan to choose", "Returns the few plans that match what was typed, for a field where one is chosen."],
     ] },
     { slug: "memberships", name: "Memberships", object: "HeldMembership", about: "A plan that one person holds and one person pays for, who can be the same.", routes: [
@@ -72,6 +70,7 @@ export const REFERENCE = [
       ["listCompanies", "List companies", "Lists companies, or finds them by name."],
       ["findCompany", "Find a company to choose", "Returns the few companies that match what was typed, for a field where one is chosen."],
       ["readCompany", "Get a company", "Returns one company with its agreements and its people."],
+      ["listCompanyAgreements", "List agreements for a person", "Returns the agreements that may pay a part of a membership for one person, through their own work or that of somebody in their household."],
       ["addCompany", "Create a company", "Creates a company."],
       ["changeCompany", "Update a company", "Changes the name of a company or its contact."],
       ["addAgreement", "Create an agreement", "Records what a company agreed to pay, and for whom. Takes a person who has just signed in."],
@@ -329,6 +328,8 @@ export const REFERENCE = [
   { name: "Content", resources: [
     { slug: "content", name: "Content", object: "Content", about: "Records with drafts and versions, for what members see.", routes: [
       ["listContent", "List content", "Lists records by name."],
+      ["pageContent", "List records by page", "Returns one page of the records, with the filters and the order you ask for."],
+      ["markContent", "Get places in the record list", "Returns about a hundred places spread over the list of records, to jump to."],
       ["readContent", "Get a record", "Returns one record: its draft, what members see now, what comes later, and what refers to it."],
       ["listContentKinds", "List the kinds of record", "Lists every kind of record with its fields. Forms are made from this."],
       ["addContent", "Create a record", "Starts a new record. Nothing is published."],
@@ -342,6 +343,15 @@ export const REFERENCE = [
       ["readContentHistory", "List the versions of a record", "Lists every version of a record, newest first, each with what differs from the one before."],
       ["restoreContent", "Restore a version", "Brings an earlier version back as a new draft. Nothing is published by this."],
       ["readContentCalendar", "Get the content calendar", "Returns what changes for members between two days."],
+    ] },
+    { slug: "prices", name: "Prices", object: "PricedRow", about: "What each product costs, and where.", routes: [
+      ["pagePrices", "List prices by page", "Returns one page of the products with what they cost, with the filters and the order you ask for."],
+      ["markPrices", "Get places in the price list", "Returns about a hundred places spread over the list of prices, to jump to."],
+      ["listProductPrices", "List the prices of a product", "Returns what a product costs at each club that sells it. Clubs without a price come first."],
+    ] },
+    { slug: "club-hours", name: "Club hours", object: "ClubHoursRow", about: "When each club is open.", routes: [
+      ["pageClubHours", "List club hours by page", "Returns one page of the clubs with when each is open, with the filters and the order you ask for."],
+      ["markClubHours", "Get places in the list of club hours", "Returns about a hundred places spread over the clubs, to jump to."],
     ] },
     { slug: "content-reviews", name: "Content reviews", object: "ContentWaiting", about: "A second person who looks at a draft before it is published.", routes: [
       ["listContentReviews", "List drafts to review", "Lists drafts that wait for a second person, the longest wait first."],
@@ -614,7 +624,10 @@ export const SAMPLES = {
 
   // Content
   "ContentKind.code": "plan", "ContentKind.name": "Plan", "ContentKind.plural": "Plans", "ContentKind.about": "What a member can join.", "ContentKind.section": "Memberships", "ContentKind.title_from": "name", "ContentKind.summary_from": "cadence",
-  "Content.kind": "plan", "ContentFound.kind": "plan", "ContentPreview.kind": "plan", "ContentRelated.kind": "plan", "ContentReleaseItem.kind": "plan", "ContentRow.kind": "plan", "ContentWaiting.kind": "plan", "NewContent.kind": "plan", "Published.kind": "plan",
+  "RecordRow.kind": "plan", "RecordRow.name": "One Club", "RecordRow.where": "Tidewater Harbour", "RecordRow.state": "live", "RecordRow.draft": null, "RecordRow.every": "monthly", "RecordRow.members": 1840,
+  "PricedRow.kind": "plan", "PricedRow.name": "One Club", "PricedRow.where": "Every club", "PricedRow.every": "monthly", "PricedRow.currencies": 1, "PricedRow.prices": 4, "PricedRow.clubs": 4, "PricedRow.missing": 0,
+  "ClubHoursRow.name": "Tidewater Harbour", "ClubHoursRow.live": true, "ClubHoursRow.draft": false, "OpenFor.opens": "06:00", "OpenFor.closes": "22:00", "WeekHours.opens": "06:00", "WeekHours.closes": "22:00",
+  "Content.kind": "plan", "ContentFound.kind": "plan", "ContentPreview.kind": "plan", "ContentRelated.kind": "plan", "ContentReleaseItem.kind": "plan", "ContentRow.kind": "plan", "ContentRow.cadence": "monthly", "ContentWaiting.kind": "plan", "NewContent.kind": "plan", "Published.kind": "plan",
   "Content.title": "One Club", "ContentFound.title": "One Club", "ContentPreview.title": "One Club", "ContentRelated.title": "One Club", "ContentReleaseItem.title": "One Club", "ContentRow.title": "One Club", "ContentWaiting.title": "One Club", "ContentVersion.title": "One Club", "ContentComing.title": "One Club", "Published.title": "One Club",
   summary: "Monthly, 129.00 USD", "ContentFact.label": "Billed", "ContentFact.value": "Monthly", "ContentField.name": "cadence", "ContentField.label": "Billed", "ContentChange.field": "cadence", "ContentChange.label": "Billed", "ContentRelated.field": "plans",
   "ContentWrong.field": "name", "ContentWrong.message": "This is needed.", "ContentFound.message": "This is needed.", "ContentVersion.number": 3, "Published.number": 3, "ContentVersion.origin": "harbor", held_by: 184,
@@ -676,7 +689,7 @@ export const SAMPLES = {
   "ReportRowsTotal.count": 14, "ReportRowsTotal.exact": true, "ReportRowsTotal.value": 188,
   "ClassSession.minutes": 45, "ClassSession.needs_coach": false, "Cover.minutes": 45, "Offering.name": "Junior Sailing", "Offering.activity": "Learn to Sail", "Offering.capacity": 24, "Offering.taken": 21, "Offering.planned_sessions": 10, "Offering.sessions": 10, "Meets.weekdays": [1],
   "Enrolment.state": "enrolled", "Rental.purpose": "Choir practice",
-  "Company.agreements": 1, "Company.employees": 1, "Company.members": 1, "Agreement.used_by": 1,
+  "Company.agreements": 1, "Company.employees": 1, "Company.members": 1, "Agreement.used_by": 1, "OfferedAgreement.name": "Staff membership", "OfferedAgreement.company": "Larkfield Studios",
   "IncreaseRow.by": "Lena Marsh", "Increase.by": "Lena Marsh",
   "Invoice.credit_notes": [], "Invoice.settlements": [], "Installment.amount_minor": 13020, "BillingAccount.entries": [], "BillingAccount.booking_fees": [], "BillingAccount.way_to_pay": "chosen",
   "BillingRun.kind": "bill", "BillingRun.odd": [], "BillingRun.payers": 185, "BillingRun.total_minor": 4216404, "BillingRun.net_minor": 3900094, "BillingRun.tax_minor": 316310, "BillingRun.previous_minor": 3575658,
@@ -690,7 +703,7 @@ export const SAMPLES = {
   "Import.held_why": [], "NewImportFile.name": "members.csv", "SendTo.name": "members.csv", "Feed.full_late": false, "Feed.waiting": 0, "RunBy.waits_to_charge": false, "Refused.rows": 1,
   "AskNow.why": "Everything else points at a person by member number.", "AskNow.holds": "Member number, name and birth date.", "AskNow.state": "here", "AskNow.later": false, "AskNow.from_payments": false, "Asks.cannot_move": [["Passwords", "No system can read them back. Members choose a new one."]],
   "SampleMember.changed_since": false, "SampleMember.why": ["Pays for somebody else"], "PassOver.reason": "One company pays by bank transfer and is checked by hand.", "NewReason.reason": "Test account", "ChangeBack.kind": "changed", "Turn.rehearsal": false, "Turn.state": "switched", "MoveRow.state": "switched", "Move.state": "switched",
-  "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.offered": [], "Role.people": 6,
+  "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.offered": [], "Role.offered_away": [], "Role.people": 6,
   "DeskStaff.email": "lena.marsh@tidewater.example.com", "DeskStaffChoice.email": "lena.marsh@tidewater.example.com", "StaffProfile.email": "lena.marsh@tidewater.example.com", "OpenSession.locked": false, "Provider.people": 14, "Provider.state": "checked", "Arrived.purpose": "sign_in",
 
   // Payments that failed, card readers and moving payments. A link's secret and a stored card's reference are made up on purpose.

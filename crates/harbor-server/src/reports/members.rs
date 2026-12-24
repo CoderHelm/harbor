@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::overview::percent;
 use super::span::Span;
-use super::{moment, reaches, scope};
+use super::{may, moment, reaches, scope};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Result};
@@ -279,7 +279,7 @@ pub async fn report_members(State(app): State<App>, caller: Caller, Query(q): Qu
     if !SORTS.contains(&sort.strip_prefix('-').unwrap_or(sort)) {
         return Err(Error::invalid("sort", "It cannot be sorted by this."));
     }
-    let reach = caller.clubs("memberships.read")?;
+    let reach = may(&caller, "memberships.read")?;
     let mut tx = moment(&app).await?;
     let only = scope(&mut tx, q.scope.as_deref(), |club| reaches(&reach, club)).await?;
     let clubs: Vec<(Uuid, String, NaiveDate)> =

@@ -287,8 +287,9 @@ A card or bank payment that no payout has named is listed once it has waited lon
 
 | Permission | Allows |
 | --- | --- |
-| `billing.read` | Seeing invoices, payments, runs, debts and the journal |
-| `billing.write` | Billing, charging, taking payments, small refunds, matching |
+| `accounts.read` | Seeing the balance, bills, payments and agreements of one member. A list counts as one member only when it is asked for one account, which the server holds to |
+| `billing.read` | Seeing the lists of invoices, payments and debts, the runs, payouts, settings and the journal, and what companies owe. It includes `accounts.read` |
+| `billing.write` | Billing, charging, taking payments, small refunds. What is about the whole club, such as working out a run and matching, also takes `billing.read` from a person |
 | `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. A key gives back only with this one, and only up to the limit. Taking on a risk before a switch, settling it, deciding about a failed payment and letting go of a payment page |
 | `settings.manage` | Changing accounts, tax, debt steps and providers. The provider only by a person |
 

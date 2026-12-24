@@ -502,7 +502,7 @@ pub struct FoundThere {
     pub reason: String,
 }
 
-const LET_GO: &str = "Somebody looked at the provider and let go of it.";
+pub(super) const LET_GO: &str = "Somebody looked at the provider and let go of it.";
 
 async fn may_let_go(tx: &mut PgConnection, pay: &Pay) -> Result<()> {
     let page: Option<(Option<String>, Option<DateTime<Utc>>)> =

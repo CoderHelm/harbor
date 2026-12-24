@@ -3,11 +3,10 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useClub, useToday } from "../../club";
-import { count, date, many, money } from "../../format";
+import { count, many, money } from "../../format";
 import { useMay } from "../../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, LinkButton, List, Loading, Page, Problem, Section, Views } from "../../ui";
-import { Profile } from "./coach";
-import { ask, dayName, type Instructor, longDay, useChange, useInstructors, useOneClub } from "./data";
+import { ask, dayName, longDay, useChange, useOneClub } from "./data";
 import { places } from "./grid";
 import { clockOf, dayOf, monday, shift, span } from "./plan";
 import { SessionPanel } from "./session";
@@ -19,41 +18,11 @@ function useCovers() {
   const { id } = useClub();
   return useQuery({ queryKey: ["schedule", "covers", id], queryFn: () => ask(api.GET("/v1/cover", { params: { query: { club_id: id || undefined } } })) });
 }
+/** How many classes wait for somebody to take them. */
+export const useOpenCovers = () => useCovers().data?.filter((c) => c.state === "open").length;
 function Tabs() {
-  const writes = useMay("schedule.write");
-  const open = useCovers().data?.filter((c) => c.state === "open").length;
+  const writes = useMay("schedule.write"), open = useOpenCovers();
   return <Views label="Coaches" items={[{ to: "/coaches", name: "Everyone", end: true }, { to: "/coaches/cover", name: "Cover", waits: { count: open ?? 0, words: "without a coach" } }, ...(writes ? [{ to: "/coaches/pay", name: "Hours and pay" }] : [])]} />;
-}
-
-const expiry = (i: Instructor, today: string) => {
-  const soon = i.qualifications.filter((h) => h.expires_on && h.expires_on <= shift(today, 30)).toSorted((a, b) => a.expires_on!.localeCompare(b.expires_on!))[0];
-  return soon && (soon.expires_on! < today ? `${soon.name} ran out on ${date(soon.expires_on!)}` : `${soon.name} runs out on ${date(soon.expires_on!)}`);
-};
-
-/** Everyone who teaches. */
-export function Coaches() {
-  const { club, id } = useClub();
-  const q = useInstructors();
-  const today = useToday();
-  const [adding, setAdding] = useState(false);
-  const [left, setLeft] = useState(false);
-  const writes = useMay("schedule.write");
-  const all = (q.data ?? []).filter((i) => !id || i.club_ids.includes(id));
-  const rows = all.filter((i) => left || i.state === "active");
-  const gone = all.filter((i) => i.state !== "active").length;
-  return (
-    <Page title="Coaches" about={q.data && all.length > 0 && `${many(all.length - gone, "person teaches", "people teach")}${club ? ` at ${club.name}` : ""}.`} actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Add a coach</Button>}>
-      <Tabs />
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? <Empty title="Nobody teaches yet" action={writes && <Button onClick={() => setAdding(true)}>Add a coach</Button>}>Add the people who teach and what they may teach. Then they can be put on classes.</Empty> : (
-        <List label="Coaches" rows={rows} id={(i) => i.id} to={(i) => `/coaches/${i.id}`} name={(i) => i.name} sub={(i) => (i.state === "left" ? "No longer teaches" : i.bio?.split(". ")[0]?.replace(/\.$/, ""))} columns={[
-          { name: "May teach", cell: (i) => { const said = expiry(i, today); return <>{i.qualifications.map((h) => h.name).join(", ") || <span className="quiet">Nothing recorded</span>}{said && <small><Problem>{said}</Problem></small>}</>; } },
-          { name: "Next seven days", right: true, phone: true, cell: (i) => (i.next_week ? many(i.next_week, "class", "classes") : "None") },
-        ]} />
-      )}
-      {gone > 0 && <p className="more"><Button onClick={() => setLeft(!left)}>{left ? "Hide those who left" : `Show ${count(gone)} who left`}</Button></p>}
-      {adding && <Profile onClose={() => setAdding(false)} />}
-    </Page>
-  );
 }
 
 /** Classes that need someone else, and who could take them. */
@@ -159,7 +128,7 @@ export function MyDay() {
   if (!d.instructor) return <Page title="My day"><Empty title="This page is for coaches" action={looks && <LinkButton to="/coaches">Go to coaches</LinkButton>}>Your sign in is not linked to a coach. Someone who runs the schedule can add your email to your coach page.</Empty></Page>;
   const live = d.sessions.filter((s) => s.state !== "cancelled");
   return (
-    <Page title={at === today ? "Your day" : longDay(at)} about={live.length ? `${many(live.length, "class", "classes")}, ${many(live.reduce((n, s) => n + s.taken, 0), "person", "people")}.` : "Nothing to teach."}>
+    <Page title={at === today ? "My day" : longDay(at)} about={live.length ? `${many(live.length, "class", "classes")}, ${many(live.reduce((n, s) => n + s.taken, 0), "person", "people")}.` : "Nothing to teach."}>
       <nav className="days" aria-label="Days"><ol>{Array.from({ length: 7 }, (_, n) => shift(monday(at), n)).map((x) => (
         <li key={x}><button type="button" aria-current={x === at ? "date" : undefined} onClick={() => setDay(x)}><span><span className="long">{dayName(x)}</span><span className="short" aria-hidden="true">{dayName(x, true)}</span></span><b>{Number(x.slice(8))}</b>{d.busy_days.includes(x) && <span className="hidden">, you teach</span>}</button></li>
       ))}</ol></nav>
