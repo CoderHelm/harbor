@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
 import { count } from "../../format";
 import { Failed, Icon, Loading } from "../../ui";
@@ -24,8 +25,9 @@ const said = (e: Schemas["CameIn"]) => [
 ].filter(Boolean).join(", ");
 
 /** Left on the desk: who was refused and waits, and who came in. */
-export function Line({ club, open, onOpen }: { club: Schemas["Club"]; open?: string; onOpen: (id: string, name: string, came?: Schemas["CameIn"]) => void }) {
+export function Line({ club, open, folds, onOpen }: { club: Schemas["Club"]; open?: string; /** Something is open, so on a phone the lists are one line to press. */ folds: boolean; onOpen: (id: string, name: string, came?: Schemas["CameIn"]) => void }) {
   const floor = useFloor(club.id);
+  const [shown, setShown] = useState(false);
   const waiting = floor.data?.waiting ?? [], came = floor.data?.came_in ?? [];
   const row = (w: Waiting, says: boolean) => (
     <li key={w.person_id}>
@@ -37,7 +39,8 @@ export function Line({ club, open, onOpen }: { club: Schemas["Club"]; open?: str
     </li>
   );
   return (
-    <aside className="desk-line" aria-label="People">
+    <aside className={folds && !shown ? "desk-line folded" : "desk-line"} aria-label="People">
+      {folds && <button type="button" className="line-fold" aria-expanded={shown} onClick={() => setShown(!shown)}><span>At the desk {count(waiting.length)}, came in {count(floor.data?.in_today ?? 0)}</span><Icon name="down" size={16} /></button>}
       <section aria-label="At the desk">
         <h2>At the desk<span>{waiting.length > 0 && count(waiting.length)}</span></h2>
         {floor.error && !floor.data && <Failed error={floor.error} again={() => floor.refetch()} />}

@@ -250,7 +250,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
         </div>
       </header>
       <div className={["desk-body", selling && "selling", basket.length > 0 && "has-sale"].filter(Boolean).join(" ")}>
-        <Line club={club} open={person} onOpen={go} />
+        <Line club={club} open={person} folds={adding || panel === "join" || Boolean(opening) || Boolean(now && now.kind !== "unknown") || typed.length > 1} onOpen={go} />
         <div className="desk-now">
           {Boolean(error) && <Failed error={error} />}
           {centre()}
