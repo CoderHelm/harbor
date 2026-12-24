@@ -96,7 +96,7 @@ Resources:
       ResponseHeadersPolicyConfig:
         Name: harbor-site-headers
         SecurityHeadersConfig:
-          ContentSecurityPolicy: { Override: true, ContentSecurityPolicy: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests" }
+          ContentSecurityPolicy: { Override: true, ContentSecurityPolicy: "default-src 'none'; script-src 'self' https://www.googletagmanager.com; style-src 'self'; img-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com; font-src 'self'; connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests" }
           ContentTypeOptions: { Override: true }
           FrameOptions: { Override: true, FrameOption: DENY }
           ReferrerPolicy: { Override: true, ReferrerPolicy: strict-origin-when-cross-origin }

@@ -2318,9 +2318,9 @@ pub struct NewPayment {
     pub method_id: Option<Uuid>,
     /// The invoice it is for. No more is taken than it has open. The oldest ones are paid when it is left out.
     pub invoice_id: Option<Uuid>,
-    /// What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice.
+    /// What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken.
     pub owed_minor: Option<i64>,
-    /// Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice.
+    /// Take the same amount although it was taken from them in the last ten minutes. With an invoice, one for another invoice does not count.
     #[serde(default)]
     pub again: bool,
     /// A check number or bank reference.
@@ -2364,18 +2364,21 @@ async fn owed_after_credit(tx: &mut PgConnection, club: &Club, payer: &Payer, am
 const JUST_NOW: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 
 /// Says how much was taken from a payer a moment ago and not given back, when and by whom. With an amount, only when it is the same.
-async fn just_taken(tx: &mut PgConnection, payer: &Payer, amount: Option<i64>) -> Result<Option<String>> {
+/// With a bill, one that was taken for another bill does not count.
+async fn just_taken(tx: &mut PgConnection, payer: &Payer, bill: Option<Uuid>, amount: Option<i64>) -> Result<Option<String>> {
     let last: Option<(i64, String, String)> = sqlx::query_as(
         "SELECT p.taken_minor, trim(to_char(coalesce(p.settled_at, p.created_at) AT TIME ZONE c.time_zone, 'FMHH12:MI AM')),
            CASE WHEN p.cause = 'link' THEN 'the payer, on a page' ELSE coalesce(p.actor ->> 'name', 'Harbor') END
          FROM billing.payment p JOIN platform.club c ON c.id = p.club_id
          WHERE p.account_id = $1 AND p.state = 'paid' AND ($2::bigint IS NULL OR p.taken_minor = $2) AND coalesce(p.settled_at, p.created_at) > $3
+           AND ($4::uuid IS NULL OR p.invoice_id IS NULL OR p.invoice_id = $4)
            AND NOT EXISTS (SELECT 1 FROM billing.refund r WHERE r.payment_id = p.id AND r.state <> 'failed') AND NOT EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'lost')
          ORDER BY p.id DESC LIMIT 1",
     )
     .bind(payer.id)
     .bind(amount)
     .bind(Utc::now() - JUST_NOW)
+    .bind(bill)
     .fetch_optional(tx)
     .await?;
     Ok(last.map(|(minor, at, by)| format!("{} {} was taken from them at {at} by {by}.", harbor_core::money::format(minor, &payer.currency), payer.currency)))
@@ -2383,25 +2386,30 @@ async fn just_taken(tx: &mut PgConnection, payer: &Payer, amount: Option<i64>) -
 
 /// Refuses to charge a debt a moment after something else was taken, since what is due now is not what was seen.
 pub(crate) async fn none_just_taken(tx: &mut PgConnection, payer: &Payer) -> Result<()> {
-    match just_taken(tx, payer, None).await? {
+    match just_taken(tx, payer, None, None).await? {
         None => Ok(()),
         Some(took) => Err(Error::conflict(format!("{took} Nothing was taken now. Look at what they still owe, and take that as a payment."))),
     }
 }
 
-/// What whoever takes a payment without naming a bill saw and meant.
+/// What whoever takes a payment saw and meant.
 pub(crate) struct Meant {
+    pub bill: Option<Uuid>,
     pub amount: i64,
     pub saw_owed: Option<i64>,
     pub again: bool,
 }
 
-/// Tells whoever names no bill, before anything is taken, that somebody else was faster or that something new was billed.
+/// Tells whoever takes a payment, before anything is taken, that somebody else was faster or that something new was billed.
 pub(crate) async fn as_seen(tx: &mut PgConnection, payer: &Payer, m: &Meant) -> Result<()> {
+    // First, since a bill that is paid takes nothing more, whatever they say to the question below.
+    if let Some(bill) = m.bill {
+        still_open(tx, payer, bill).await?;
+    }
     let shown = |minor| format!("{} {}", harbor_core::money::format(minor, &payer.currency), payer.currency);
     let owed = ledger::owes(tx, payer.id).await?.max(0);
     if let Some(saw) = m.saw_owed.filter(|saw| *saw != owed) {
-        let why = just_taken(tx, payer, None).await?.map(|took| format!("{took} ")).unwrap_or_default();
+        let why = just_taken(tx, payer, None, None).await?.map(|took| format!("{took} ")).unwrap_or_default();
         return Err(Error::conflict(format!(
             "{why}They owe {} now, and it was {} when you looked. Nothing was taken now. Look again.",
             shown(owed),
@@ -2411,7 +2419,7 @@ pub(crate) async fn as_seen(tx: &mut PgConnection, payer: &Payer, m: &Meant) -> 
     if m.again {
         return Ok(());
     }
-    if let Some(took) = just_taken(tx, payer, Some(m.amount)).await? {
+    if let Some(took) = just_taken(tx, payer, m.bill, Some(m.amount)).await? {
         return Err(Error::invalid("again", format!("{took} Nothing was taken now.")));
     }
     Ok(())
@@ -2504,9 +2512,7 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     } else if let Some(asks) = pay_links::asks_for(tx, payer.id).await? {
         return Err(page_open(&payer, asks, ""));
     }
-    if body.invoice_id.is_none() {
-        as_seen(tx, &payer, &Meant { amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again }).await?;
-    }
+    as_seen(tx, &payer, &Meant { bill: body.invoice_id, amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again }).await?;
     not_too_much(tx, &club, &payer, body.invoice_id, body.amount_minor, body.more_than_owed, &actor).await?;
     let (id, ask) = if body.how == "stored" {
         let want = Want { amount: body.amount_minor, invoice: body.invoice_id, run_item: None, cause: "staff", method: body.method_id, actor: &actor };

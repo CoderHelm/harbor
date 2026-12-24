@@ -592,7 +592,8 @@ fn never_billed_is_believed_of_a_new_membership_and_asked_about_an_old_one() {
     for new in ["2030-02-12", "2030-03-15", "2030-05-01"] {
         let c = billed("129.00", "active", new, "", "Never", &[]);
         let m = &rows(&c.files, "memberships")[0];
-        assert_eq!((c.problems.len(), m.text("billed_through"), next_day(m)), (0, None, Some(d(new))), "{new}: {:?}", c.problems);
+        let before = d(new).pred_opt().unwrap().to_string();
+        assert_eq!((c.problems.len(), m.text("billed_through"), next_day(m)), (0, Some(before.as_str()), Some(d(new))), "{new}: {:?}", c.problems);
     }
     let old = billed("129.00", "active", "2030-02-11", "", "never", &[]);
     assert_eq!((old.unsettled.len(), old.never_billed.len(), old.unbilled.len()), (1, 1, 1));

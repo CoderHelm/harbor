@@ -2,8 +2,8 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useParams } from "react-router";
 import api, { ask, Failure, type Schemas, sure } from "../../api";
-import { date, every, local, moment, money } from "../../format";
-import { useClub } from "../../club";
+import { date, every, local, momentIn, money } from "../../format";
+import { useZone } from "../../club";
 import { Button, Choose, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, Loading, MoneyField, Page, type Someone, PersonField, Problem, Section, Sum, TextButton, toast } from "../../ui";
 import { addDays } from "../../ui/dates";
 import { useSettled } from "../memberships/data";
@@ -28,7 +28,7 @@ const left = (others: string[]) => (others.length ? `What is left after ${and(ot
 export function SharePage() {
   const { id = "" } = useParams();
   const q = useQuery({ queryKey: ["billing", "shares", id], queryFn: () => ask(api.GET("/v1/memberships/{id}/shares", { params: { path: { id } } })) });
-  const zone = useClub().clubs.find((x) => x.id === q.data?.club_id)?.time_zone;
+  const zone = useZone(q.data?.club_id);
   const [doing, setDoing] = useState<ReactNode>(), writes = useCan(q.data?.club_id ?? "")("billing.write");
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such membership" action={<LinkButton to="/members">Go to members</LinkButton>} /></Page>;
   if (q.error) return <Page title="Who pays"><Failed error={q.error} again={() => q.refetch()} /></Page>;
@@ -69,7 +69,7 @@ export function SharePage() {
       <Section title="Next bills">{s.bills.length ? <div className="half"><Bills shares={s} /></div> : <p className="quiet">Nothing more is billed for this membership.</p>}</Section>
       {s.changes.length > 0 && (
         <Section title="Changes">
-          <Facts rows={s.changes.map((h) => [moment(h.at, zone), <>{said[h.what]?.(h.payer ?? "Somebody") ?? h.what}{h.by && ` by ${h.by}`}<small>{howMuch(h, c)}{h.starts_on && `. ${days(h.starts_on, h.ends_on)}`}{h.note && `. ${h.note}`}</small></>])} />
+          <Facts rows={s.changes.map((h) => [zone ? momentIn(h.at, zone) : "", <>{said[h.what]?.(h.payer ?? "Somebody") ?? h.what}{h.by && ` by ${h.by}`}<small>{howMuch(h, c)}{h.starts_on && `. ${days(h.starts_on, h.ends_on)}`}{h.note && `. ${h.note}`}</small></>])} />
         </Section>
       )}
       {doing}

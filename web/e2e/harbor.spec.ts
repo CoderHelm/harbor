@@ -83,7 +83,8 @@ test("a person is added, put right and written about, and it is all on record", 
   await page.getByRole("button", { name: "Add a member" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Add member" }).click();
-  await expect(dialog.getByText("This is needed.")).toBeVisible();
+  // Both names are marked at once.
+  await expect(dialog.getByText("This is needed.")).toHaveCount(2);
   const last = `Test${Date.now()}`;
   await dialog.getByLabel("First name").fill("Wren");
   await dialog.getByLabel("Last name").fill(last);

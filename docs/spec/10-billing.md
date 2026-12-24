@@ -260,9 +260,13 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 | No permission, a dispute, a question from the bank, an unknown code | Nothing is charged | What the bank looks into. Never that a payment was declined | At once |
 
 - Harbor does not send the messages yet. It writes the event `debt.message_due` with the cause, for a rule on the event bus to act on, and the debt has the words to say as `to_say`. The bank's own words are shown to staff and never sent.
+- Where trying again could not take any money, the page asks for a card and says why.
 - A promise to pay holds the steps back until its day has passed.
 - Paying ends the debt and lifts the block at once.
 - A debt is written off only when somebody other than the person who asked approves it.
+- **Who owes is one number.** Today, Members and Owed count the same people: everybody with an account that has something unpaid, at the club it is owed to. What is not due yet counts too, and account credit does not, because it pays what is owed as soon as it is given. Somebody who owes at two clubs is one person with two lines. Companies are counted beside the people.
+- Owed also lists whoever is not being collected from yet, and says why: the day it is due, a payment on its way, a billing run that is not finished, the day the steps begin, or that Harbor may not charge them. The other views, such as Refused, hold only what is being collected.
+- An unpaid bill is not added to the next billing run. The steps collect it.
 
 ## Refunds
 
@@ -271,6 +275,8 @@ One action, for all or a part of a payment, with a reason. The person also owes 
 ## Matching with the bank
 
 Each night Harbor asks the provider for its payouts and matches every line with a payment, a refund or a dispute. Whatever it cannot place is listed with the reason and held apart in the ledger until somebody says what it was. A line can come before the notice about its payment, refund or dispute. Harbor looks at it again when it hears of that, and each night, and places it by itself. What a person has settled stays. Cash, checks and wires are matched by hand: a deposit is made of payments, or waits until it is known whose money it is.
+
+A card or bank payment that no payout has named is listed once it has waited longer than usual at this club. Usual is what nineteen of twenty payments took, in the ninety days up to the provider's last payout, and never less than a day. Before a payout report has named a payment, Harbor cannot know, and the page says so. Payments from before the first report are left out. The list only shows: nobody owes anything because of it.
 
 ## Permissions
 
@@ -315,7 +321,7 @@ Staff make a link for one payer (`POST /v1/billing/accounts/{id}/pay-link`). Who
 - Should a notice still come after the page was given up, it counts. The part that is not owed any more becomes credit, and it is listed that day. The same is true when one page is paid twice: the second payment is recorded on its own and listed to be given back.
 - When something else was taken from the payer since the page was opened, a page that is paid after all is listed as well, however much they owe otherwise.
 - A payment that names a bill never takes more than that bill has open, and nothing once it is paid. When several people press at once, the first is charged and the others are told so, also when the payer owes something else.
-- A payment that names no bill can say what was owed on the screen of whoever takes it (`owed_minor`), and nothing is taken when that has changed. The same amount within ten minutes is refused until they say that it is meant once more (`again`). The button that charges a debt takes nothing within ten minutes of another payment.
+- A payment can say what was owed on the screen of whoever takes it (`owed_minor`), and nothing is taken when that has changed. The same amount within ten minutes is refused until they say that it is meant once more (`again`). When the payment names a bill, an earlier one for that bill or for none counts, and one for another bill does not, so two bills of the same amount are paid one after the other. This holds for every way to pay: on file, cash, check, wire and at a card reader. The button that charges a debt takes nothing within ten minutes of another payment.
 - A charge that was saved and leaves later is not sent any more when the bill it is for was paid meanwhile, whatever else is owed.
 - A link opened after everything is paid says so and starts nothing.
 - No link is made for a payer whom another system still charges.

@@ -19,7 +19,7 @@ mod store;
 pub mod terms;
 mod words;
 
-pub(crate) use store::today_in;
+pub(crate) use store::{run_here, today_in};
 
 /// What one membership owes for the dates asked about.
 #[derive(Clone, Debug, Serialize)]

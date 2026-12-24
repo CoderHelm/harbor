@@ -90,6 +90,11 @@ impl Reach {
     pub fn always_ours(&self, id: &str) -> bool {
         self.ways.contains(id)
     }
+
+    /// A row that says again what another one says.
+    pub fn leave_out(&mut self, file: &'static str, id: String) {
+        self.0.entry(file).or_default().insert(id, Stand::NotChosen);
+    }
 }
 
 /// Which area the rows of a file belong to.

@@ -1,16 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useParams } from "react-router";
-import api, { ask, Failure, once, type Schemas } from "../api";
+import api, { ask, Failure, type Schemas } from "../api";
+import { useKept } from "../kept";
 import { age, date, local, money, month, phone } from "../format";
 import { everywhere, may, useSession } from "../session";
-import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, Problem, TextButton, toast, Views } from "../ui";
-import { MemberPayments } from "./billing/account";
+import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, TextButton, toast, Views } from "../ui";
+import { MemberPayments, Owes } from "./billing/account";
 import { BlockDialog, Blocked } from "./memberships/blocks";
 import { History } from "./memberships/history";
 import { Household } from "./memberships/household";
 import { Memberships } from "./memberships/membership";
 import { Merge } from "./memberships/merge";
+import { wrongIn } from "./memberships/saving";
 import { RunBy } from "./moving/run-by";
 import { MemberBookings } from "./schedule/member";
 
@@ -57,8 +59,11 @@ export function Member() {
 
 /** What needs doing. The end of a membership and a freeze stand with the membership itself. */
 function Attention({ person: p }: { person: Person }) {
-  const flags = p.flags.filter((f) => !["closed", "frozen", "ending", "starting"].includes(f.code)).map((f) => local(f.text));
+  const reads = may(useSession().data, ["billing.read"]);
+  const flags = p.flags.filter((f) => !["closed", "frozen", "ending", "starting", ...(reads ? ["owes"] : [])].includes(f.code)).map((f) => local(f.text));
+  const owing = reads ? p.accounts.filter((a) => a.owes_minor > 0) : [];
   const [first, ...others] = flags;
+  if (owing.length) return owing.map((a, n) => <Owes key={a.id} person={p.id} account={a} many={p.accounts.length > 1} label={n ? `Owed at ${a.club}` : "Needs attention"}>{!n && flags.map((f) => <p key={f}>{f}</p>)}</Owes>);
   if (!first) return null;
   return <Now label="Needs attention" problem title={first.replace(/\.$/, "")}>{others.map((o) => <p key={o}>{o}</p>)}</Now>;
 }
@@ -96,7 +101,7 @@ function Beside({ person: p }: { person: Person }) {
             <li key={c.id}>
               {c.kind === "email" ? <a href={`mailto:${c.value}`}>{c.value}</a> : c.kind === "phone" ? <a href={`tel:${c.value}`}>{phone(c.value ?? "")}</a>
                 : <address>{[c.line1, c.line2, [c.city, c.region, c.postal_code].filter(Boolean).join(" ")].filter(Boolean).map((l) => <span key={l}>{l}</span>)}</address>}
-              {c.label && <small>{c.label}</small>}
+              {c.label && <small className="first-big">{c.label}</small>}
             </li>
           ))}
         </ul>
@@ -116,13 +121,13 @@ function Beside({ person: p }: { person: Person }) {
               <li key={a.id}>
                 {a.pays_with ?? (a.way_to_pay === "none_chosen" ? "No way to pay is chosen" : "Nothing stored")}
                 {a.pays_with_expires_on && <small>Expires {date(a.pays_with_expires_on)}</small>}
-                <small>{a.owes_minor > 0 ? <Problem>Owes {money(a.owes_minor, a.currency)}</Problem> : a.owes_minor < 0 ? `${money(-a.owes_minor, a.currency)} credit` : "Nothing due"}{p.accounts.length > 1 && ` at ${a.club}`}</small>
+                {(a.owes_minor <= 0 || p.accounts.length > 1) && <small>{[a.owes_minor > 0 ? "" : a.owes_minor < 0 ? `${money(-a.owes_minor, a.currency)} credit` : "Nothing due", p.accounts.length > 1 && `at ${a.club}`].filter(Boolean).join(" ").replace(/^at /, "At ")}</small>}
               </li>
             ))}
           </ul>
         </Aside>
       )}
-      {p.old_ids.length > 0 && <Aside title="Numbers"><ul>{p.old_ids.map((o) => <li key={o.system + o.value}>{o.value}<small>{o.system === "card" ? "Card" : o.system}</small></li>)}</ul></Aside>}
+      {p.old_ids.length > 0 && <Aside title="Numbers"><ul>{p.old_ids.map((o) => <li key={o.system + o.value}>{o.value}<small className="first-big">{o.system.replace(/[-_]+/g, " ")}</small></li>)}</ul></Aside>}
       <Aside title="Notes">
         <ul className="notes">{p.notes.map((n) => <li key={n.id}><p>{n.body}</p><small>{n.author ?? "Unknown"}, {date(n.written_at.slice(0, 10))}</small></li>)}</ul>
         {writes && <TextButton onClick={() => setWriting(true)}>Add a note</TextButton>}
@@ -134,12 +139,10 @@ function Beside({ person: p }: { person: Person }) {
 
 function Note({ person: p, onClose }: { person: Person; onClose: () => void }) {
   const client = useQueryClient();
-  const [key] = useState(once);
-  const add = useMutation({
-    mutationFn: (body: string) => ask(api.POST("/v1/people/{id}/notes", { params: { path: { id: p.id } }, headers: key, body: { body } })),
-    onSuccess: () => { for (const k of ["person", "audit", "timeline"]) client.invalidateQueries({ queryKey: [k] }); toast("Note saved."); onClose(); },
-    onError: () => Object.assign(key, once()),
-  });
+  const add = useKept(
+    (body: string, key) => ask(api.POST("/v1/people/{id}/notes", { params: { path: { id: p.id } }, headers: key, body: { body } })),
+    () => { for (const k of ["person", "audit", "timeline"]) client.invalidateQueries({ queryKey: [k] }); toast("Note saved."); onClose(); },
+  );
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); if (!add.isPending) add.mutate(String(new FormData(e.currentTarget).get("body") ?? "")); };
   return (
     <Dialog title={`Note about ${p.first_name}`} onClose={onClose}>
@@ -154,7 +157,7 @@ function Note({ person: p, onClose }: { person: Person; onClose: () => void }) {
 function Edit({ person: p, onClose }: { person: Person; onClose: () => void }) {
   const client = useQueryClient();
   const clubs = useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000 });
-  const send = (version: number, body: Schemas["PersonChange"]) => ask(api.PATCH("/v1/people/{id}", { params: { path: { id: p.id }, header: { "If-Match": `"${version}"` } }, headers: once(), body }));
+  const send = (version: number, body: Schemas["PersonChange"]) => ask(api.PATCH("/v1/people/{id}", { params: { path: { id: p.id }, header: { "If-Match": `"${version}"` } }, body }));
   const fresh = () => { for (const key of ["person", "people", "audit", "timeline", "family"]) client.invalidateQueries({ queryKey: [key] }); };
   const save = useMutation({
     mutationFn: (form: FormData) => {
@@ -170,7 +173,7 @@ function Edit({ person: p, onClose }: { person: Person; onClose: () => void }) {
       toast("Changes saved.", p.home_club_id || !now.home_club_id ? async () => { await send(now.version, before); fresh(); } : undefined);
     },
   });
-  const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
+  const wrong = wrongIn(save, ["first_name", "last_name"]);
   const stale = save.error instanceof Failure && save.error.status === 412;
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); if (!save.isPending) save.mutate(new FormData(e.currentTarget)); };
   return (
