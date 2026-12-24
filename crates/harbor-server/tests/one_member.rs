@@ -165,7 +165,8 @@ async fn two_roles_at_two_clubs_are_not_added_up(pool: PgPool) {
     let shown: Vec<bool> = all["people"].as_array().unwrap().iter().map(|p| p["owes_minor"].is_null()).collect();
     assert_eq!((shown.len(), shown.iter().filter(|hidden| **hidden).count()), (3, 2), "{all}");
     let invoices = omar.get("/v1/invoices").await.body;
-    assert!(invoices["invoices"].as_array().unwrap().iter().all(|i| i["club_id"] == json!(there.club)), "{invoices}");
+    let clubs: Vec<&Value> = invoices["invoices"].as_array().unwrap().iter().map(|i| &i["club"]).collect();
+    assert_eq!(clubs, ["Tidewater b"], "{invoices}");
     for (at, says) in [(w.club, 403), (there.club, 200)] {
         assert_eq!(status(&omar, &format!("/v1/billing?club_id={at}")).await, says);
         // Each may look at one member.
@@ -176,13 +177,13 @@ async fn two_roles_at_two_clubs_are_not_added_up(pool: PgPool) {
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn billing_a_club_takes_seeing_it_and_a_key_keeps_what_it_was_given(pool: PgPool) {
-    let w = world(app(pool), &["good"]).await;
+    let w = billed(pool).await;
     let run = json!({ "club_id": w.club, "month": month().0, "compare": true });
     let desk = with_person(&w.app, &["billing.write", "accounts.read"]).await.with("idempotency-key", "desk");
     assert_eq!(desk.send("POST", "/v1/billing/runs", Some(run.clone())).await.status, 403);
     let deposit = json!({ "club_id": w.club, "kind": "wire", "amount_minor": 1, "received_on": month().0, "payment_ids": [] });
     assert_eq!(desk.send("POST", "/v1/billing/deposits", Some(deposit)).await.status, 403);
-    let cash = json!({ "account_id": w.accounts[0], "amount_minor": 500, "how": "cash" });
+    let cash = json!({ "account_id": w.accounts[1], "amount_minor": 500, "how": "cash" });
     let taken = desk.send("POST", "/v1/payments", Some(cash)).await;
     assert_eq!(taken.status, 201, "{}", taken.body);
     let key = with_key(&w.app, &["billing.write"]).await.with("idempotency-key", "key");
