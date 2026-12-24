@@ -145,9 +145,9 @@ async fn the_list_is_what_the_ledger_and_the_rules_say_for_every_payer(pool: PgP
 async fn days_that_pass_without_a_change_change_the_list_as_the_rules_do(pool: PgPool) {
     let (_, client) = filled(&pool).await;
     // Cards that rest for 30 days, from different days on, and one that can be used until today.
-    let rest = "WITH some AS (SELECT f.id, row_number() OVER (ORDER BY f.id) AS nr FROM billing.payment_failure f JOIN billing.debt_case d ON d.account_id = f.account_id AND d.state = 'open'
+    let rest = "WITH picked AS (SELECT f.id, row_number() OVER (ORDER BY f.id) AS nr FROM billing.payment_failure f JOIN billing.debt_case d ON d.account_id = f.account_id AND d.state = 'open'
         JOIN billing.payment_method m ON m.id = f.method_id AND m.is_default AND m.ended_at IS NULL LIMIT 8)
-      UPDATE billing.payment_failure f SET next = 'rest', lifted_at = NULL, lifted_by = NULL, created_at = now() - s.nr * interval '3 days' FROM some s WHERE s.id = f.id";
+      UPDATE billing.payment_failure f SET next = 'rest', lifted_at = NULL, lifted_by = NULL, created_at = now() - s.nr * interval '3 days' FROM picked s WHERE s.id = f.id";
     assert!(sqlx::query(rest).execute(&pool).await.unwrap().rows_affected() > 2);
     let card = "UPDATE billing.payment_method SET expires_on = platform.today(NULL) WHERE id = (SELECT m.id FROM billing.payment_method m JOIN billing.owing o ON o.account_id = m.account_id AND o.open_minor > 0 WHERE m.is_default AND m.ended_at IS NULL ORDER BY m.id LIMIT 1)";
     assert_eq!(sqlx::query(card).execute(&pool).await.unwrap().rows_affected(), 1);
@@ -186,11 +186,13 @@ async fn of_two_changes_at_once_the_later_one_sees_both(pool: PgPool) {
     let other = tokio::spawn({
         let pool = pool.clone();
         async move {
-            sqlx::query("UPDATE billing.debt_case SET promised_on = opened_on + 60, promises_broken = 1 WHERE account_id = $1 AND state = 'open'")
-                .bind(payer)
-                .execute(&pool)
-                .await
-                .unwrap()
+            sqlx::query(
+                "UPDATE billing.debt_case SET promised_on = opened_on + 60, promised_minor = 100, promises_broken = 1 WHERE account_id = $1 AND state = 'open'",
+            )
+            .bind(payer)
+            .execute(&pool)
+            .await
+            .unwrap()
         }
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -236,7 +238,6 @@ async fn every_table_the_rules_read_renews_the_rows(pool: PgPool) {
     // The number of the rules itself, and what is read only about a payment another system took. Such a payer is asked about each time.
     let known = [
         "billing.billed_days",
-        "billing.owing",
         "billing.owing_rules",
         "billing.refund",
         "memberships.membership",
