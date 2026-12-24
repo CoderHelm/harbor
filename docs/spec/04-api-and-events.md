@@ -124,11 +124,14 @@ A reader that keeps its own copy of members needs `person.merged`.
 
 ### Events about the schedule
 
+An event with `tell` set to false sends no message: whoever did it chose to tell nobody. It is written, logged and handed to webhooks all the same. Without the field the messages go as they are switched on.
+
 | Event | Written when |
 | --- | --- |
 | `session.created`, `session.published`, `session.changed`, `session.cancelled` | A session is planned, opened, moved or called off |
 | `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled` | Somebody has a place, waits, moves up, or gives it back. A session that is called off writes one `booking.cancelled` for each person |
 | `session.covered` | A session was given to somebody else. With `instructor_id`, and `instead_of` for whoever could not teach it. `took_it` says that the coach took it by themselves. Those settled at once share `part_of` |
+| `cover.settled` | Classes that needed somebody else were settled together, in one request or in several parts, and the last part is through. `part_of` is the one of their events, `count` how many. Tell coaches from this one, not from each class. When a page is closed halfway it comes 5 minutes after the newest part |
 | `booking.session_changed` | The time, room or instructor changed for somebody booked. One for each person, with what changed |
 | `booking.attended`, `booking.missed` | Somebody came or did not |
 | `booking.fee_waived` | The fee for a late cancel or a no show was let go. With `credit_note_id` when it was billed already |
