@@ -285,6 +285,8 @@ export const REFERENCE = [
     { slug: "money", name: "Money", object: "Money", about: "The money of one club or of many, for any days. Every number is a sum of lines in the books, and opens to them.", routes: [
       ["readMoney", "Get the money of some days", "Returns what became of what was owed, and where the money is. Each half begins with a sum, and its parts come to the sum it ends with. Amounts are never added across currencies."],
       ["readMoneyBy", "Get the money by club, plan or way of paying", "Returns the same numbers told apart by club, plan, way of paying or provider account."],
+      ["listPayouts", "List payouts", "Lists what the providers paid out, the newest first, with the fees and how many payments are in each. The sums are of all that fit the filters."],
+      ["tracePayout", "Trace a payout", "Returns one payout with every payment, refund, dispute and fee it is made of, and the payer and invoice behind each. The lines come to its sum."],
       ["listOpenMoney", "List what does not add up", "Lists what needs somebody, the oldest first: money at the provider that fits nobody here, payout lines that do not match, payments without an answer, and money that is on its way for more than a week."],
       ["takeCareOfOpenMoney", "Say who takes care", "Says who takes care of something that does not add up, with a note. It changes nothing about the money."],
       ["listMoneyLines", "List the lines of a number", "Lists the rows one number is made of, the newest first. They come to the number to the cent."],
