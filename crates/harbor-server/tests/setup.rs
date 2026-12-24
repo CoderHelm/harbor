@@ -413,3 +413,41 @@ async fn how_many_steps_are_left_comes_with_who_is_signed_in(pool: PgPool) {
     let done = setup(&ada).await["steps"].as_array().unwrap().iter().find(|s| s["code"] == "administrator").unwrap()["state"].clone();
     assert_eq!((done, said(&ada).await["left"].as_i64()), (json!("done"), Some(left - 1)));
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn when_every_step_is_done_nothing_is_left_until_one_breaks(pool: PgPool) {
+    let w = world(app(pool.clone()), &["good"]).await;
+    let (ada, ben) = (administrator(&w.app, "Ada").await, administrator(&w.app, "Ben").await);
+    let said = async || {
+        let its = ada.get("/v1/session").await.body["setup"].clone();
+        (its["left"].as_i64(), its["finished"].as_bool())
+    };
+    sqlx::query(
+        "INSERT INTO platform.sign_in_provider (id, kind, name, issuer, client_id, address, domains, checked_at, tried_at, on_at)
+         VALUES ($1, 'okta', 'Okta', 'https://id.example.com', 'x', 'https://harbor.example.com', '{example.com}', now(), now(), now())",
+    )
+    .bind(Uuid::now_v7())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let hours = json!([{ "days": ["mon", "tue"], "opens": "06:00", "closes": "22:00" }]);
+    publish(&ada, &ben, "club_details", json!({ "name": "Tidewater a", "clubs": [w.club], "hours": hours })).await;
+    publish(&ada, &ben, "account_map", json!({ "name": "Income", "account": "4000", "tax": "Services", "kinds": ["plan"] })).await;
+    let plan = approved(&ada, &ben, "plan", json!({ "name": "All Clubs", "billing_cadence": "monthly", "people_covered": 1 })).await;
+    let price = approved(&ada, &ben, "price", json!({ "product": plan, "amount": { "amount_minor": 8_900, "currency": "USD" } })).await;
+    let release = ada.send("POST", "/v1/content/releases", Some(json!({ "name": "Opening", "add": [plan, price] }))).await.body;
+    let out = at(&ada, &release["version"], &format!("/v1/content/releases/{}/publish", release["id"].as_str().unwrap()), json!(null)).await;
+    assert!(out.status.is_success(), "{}", out.body);
+    assert_eq!(setup(&ada).await["next"], "test_payment");
+    assert_eq!(said().await, (Some(1), Some(false)));
+
+    w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[0], "lines": [{ "description": "Locker", "amount_minor": 1_000 }] })).await;
+    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 1_000, "how": "stored" })).await;
+    let all = setup(&ada).await;
+    assert_eq!(all["next"], Value::Null, "{all}");
+    assert_eq!(said().await, (Some(0), Some(true)));
+
+    sqlx::query("UPDATE platform.sign_in_provider SET problem = 'The secret has run out.'").execute(&pool).await.unwrap();
+    harbor::setup::keep(&w.app).await.unwrap();
+    assert_eq!(said().await, (Some(1), Some(false)));
+}

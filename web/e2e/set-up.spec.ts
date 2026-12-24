@@ -243,6 +243,8 @@ test("an install on AWS shows what to copy, says more when it takes long, and lo
 
 test("when every step is done the page says so and leaves the menu", async () => {
   await ada.route("**/v1/setup", (route) => route.fulfill({ json: { next: null, can_look: false, checked_at: null, steps: [step("club", "done", "Tidewater North has its opening hours.")] } }));
+  // The menu goes by the count that comes with who is signed in.
+  await ada.route("**/v1/session", async (route) => { const answer = await route.fetch(); await route.fulfill({ response: answer, json: { ...(await answer.json()), setup: { left: 0, finished: true } } }); });
   await ada.goto("/set-up");
   await expect(ada.getByRole("heading", { level: 2, name: "Harbor is set up" })).toBeVisible();
   await works("finished");
