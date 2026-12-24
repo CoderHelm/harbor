@@ -1,8 +1,8 @@
 # 9. Many teams on one server
 
-One install can hold many teams, for organizations that want Harbor without an account of their own. A team has its own staff, roles, settings and data, and one club or many. This page says how that is built and what is still a plan.
+One install can hold many teams, for organizations that want Harbor without an account of their own. A team has its own staff, roles, settings and data, and one club or many. This page says how that is built.
 
-> **It has not run on AWS yet, and nobody from outside has reviewed the walls.** No real team belongs on it before both are done. [The walls between teams](../hosted-doors.md) lists every door and the test that tries it.
+[The walls between teams](../hosted-doors.md) lists every door and the test that tries it.
 
 Running Harbor yourself stays free and complete. It is the same program and the same template, with `Hosting` left at `one`.
 
@@ -71,7 +71,7 @@ Passwords are in Cognito, in **a user pool for each team**. One pool for all wou
 - An administrator who switches off an account or resets a second step would do it for every team that person works for.
 - A pool of its own has its own issuer, so a token of one team is refused by the others before anything is looked up.
 
-The price of it is AWS's limits: 1,000 pools in an account, which AWS can raise, and 15 changes to pools a second. A team that meets the limit waits, and the keeper carries on. The page for passwords is still Cognito's own, with the team's name on it and an address of AWS. Our own page is a later step.
+The price of it is AWS's limits: 1,000 pools in an account, which AWS can raise, and 15 changes to pools a second. A team that meets the limit waits, and the keeper carries on. The page for passwords is still Cognito's own, with the team's name on it and an address of AWS.
 
 ## Updates
 
@@ -116,11 +116,11 @@ aws rds create-db-instance --db-cluster-identifier harbor-hosted-back \
 
 Then use the address of the new cluster in `--from`, and delete the cluster afterwards. A server whose name does not begin like this one's is refused. The team must have had the same database at that second, so this reaches back to its last restore and not further.
 
-A copy has to be made and put back within the 15 minutes a function has. How large a team that allows has not been measured. Before payments are switched on, a restore also needs a way to compare what was charged since with the provider.
+A copy has to be made and put back within the 15 minutes a function has.
 
 ## Taking everything out
 
-**Move data**, then **Make a copy**, works as it does in every Harbor. It is never slowed, limited or refused because of an unpaid bill or a planned deletion. A team that moves to its own AWS account loads the copy there. What the format does not hold yet, such as staff, settings and signed papers, has to be added before a first team is hosted.
+**Move data**, then **Make a copy**, works as it does in every Harbor. It is never slowed, limited or refused because of an unpaid bill or a planned deletion. A team that moves to its own AWS account loads the copy there. Staff, settings and signed papers are not part of the copy.
 
 ## Deleting a team
 
@@ -155,12 +155,3 @@ What it costs to be on such a server is not decided, and nothing in Harbor asks 
 ## Who can look in
 
 Whoever runs the server sees names, versions, sizes and when a team was last used, with [a command](../commands.md#the-installer). No command shows what is in a team. An administrator can let support in for up to 72 hours, to read and not to change, and each visit is in the team's activity.
-
-## What is there and what is missing
-
-| | |
-| --- | --- |
-| **Built** | Making a team, the first page, staff and sign in for each team, updates one after another, limits, closing and opening, letting support in, a copy of each team every day and putting one back, and tests that try to cross over |
-| **Missing** | Their own host name, deletion after a waiting time, and leaving with everything |
-| **Switched off** | Payments and member sign in, until each has had its own review |
-| **Before a first team** | A run on AWS, an outside review of the walls, and a restore of one team that was timed |
