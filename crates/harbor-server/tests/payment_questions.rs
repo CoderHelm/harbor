@@ -109,7 +109,7 @@ impl Bucket {
     async fn record(&self) {
         for key in self.files().list("payments/answers").await.unwrap() {
             let id = key.trim_start_matches("payments/answers/").trim_end_matches(".json");
-            heard_file(&self.w.app, id.parse().unwrap()).await.unwrap();
+            heard_file(&crate::common::program(&self.w.app).await, id.parse().unwrap()).await.unwrap();
         }
     }
 
@@ -130,7 +130,7 @@ impl Bucket {
             sqlx::query(sql).bind(hours).execute(&self.w.pool).await.unwrap();
         }
         common::marks_are_old(self.files());
-        harbor::billing::daily(&self.w.app).await;
+        harbor::billing::daily(&crate::common::program(&self.w.app).await).await;
     }
 
     /// What staff read about it: what happened, and what they have to do.
@@ -158,7 +158,7 @@ impl Bucket {
         let provider: Uuid = sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE state = 'on'").fetch_one(&self.w.pool).await.unwrap();
         let body = json!({ "live": "false", "notificationItems": [{ "NotificationRequestItem": item }] }).to_string();
         let r = axum::http::Request::post(format!("/v1/payments/notices/{provider}")).body(axum::body::Body::from(body)).unwrap();
-        assert!(harbor::app::router(self.w.app.clone()).oneshot(r).await.unwrap().status().is_success());
+        assert!(harbor::app::router(crate::common::program(&self.w.app).await).oneshot(r).await.unwrap().status().is_success());
         for key in self.files().list("payments/asks").await.unwrap() {
             self.tell(&key).await;
         }
@@ -212,7 +212,7 @@ async fn a_refund_whose_answer_was_lost_is_never_given_twice(pool: PgPool) {
     let look = b.look(payment).await.unwrap();
     assert!(look.contains(&refund.to_string()), "{look}");
     b.w.done("POST", &format!("/v1/payments/{payment}/looked"), json!({})).await;
-    harbor::billing::daily(&b.w.app).await;
+    harbor::billing::daily(&crate::common::program(&b.w.app).await).await;
     assert_eq!(b.look(payment).await, None, "a person is told once");
     assert!(!b.refund(payment).await.is_success());
 
@@ -486,7 +486,7 @@ async fn the_certain_answer_stays_in_either_order(pool: PgPool) {
     let unclear = || [Answer::Unknown { why: "No answer.".into() }, Answer::Refused { why: "The key is wrong.".into() }];
     let ask = question(&b, "charge").await;
     for said in unclear() {
-        heard(&b.w.app, &Heard { ask: Ask { what: ask.what.once_more(), ..ask.clone() }, said }).await.unwrap();
+        heard(&crate::common::program(&b.w.app).await, &Heard { ask: Ask { what: ask.what.once_more(), ..ask.clone() }, said }).await.unwrap();
     }
     let kept = |what: &'static str| sqlx::query_scalar::<_, String>("SELECT answer FROM billing.provider_ask WHERE what = $1").bind(what).fetch_one(&b.w.pool);
     assert_eq!((b.state(payment).await.as_str(), kept("charge").await.unwrap().as_str()), ("paid", "paid"));
@@ -498,7 +498,7 @@ async fn the_certain_answer_stays_in_either_order(pool: PgPool) {
     let [none, refused] = unclear();
     for said in [none.clone(), accepted(), none, refused, failed, accepted()] {
         let taken = matches!(said, Answer::Refund(RefundOutcome::Accepted { .. }));
-        heard(&b.w.app, &Heard { ask: Ask { what: ask.what.once_more(), ..ask.clone() }, said }).await.unwrap();
+        heard(&crate::common::program(&b.w.app).await, &Heard { ask: Ask { what: ask.what.once_more(), ..ask.clone() }, said }).await.unwrap();
         let state = b.refund_state().await;
         assert_eq!(state, if taken || state.1 { ("sent".into(), true) } else { ("unknown".into(), false) });
     }
@@ -512,7 +512,7 @@ async fn a_refusal_ends_nothing_while_another_question_is_open(pool: PgPool) {
     let (payment, first) = b.charge().await;
     // It waits so long that the regular work asks what became of it, and that question takes the money.
     sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '11 minutes'").execute(&b.w.pool).await.unwrap();
-    payments::loose_ends(&b.w.app, b.w.club, None).await.unwrap();
+    payments::loose_ends(&crate::common::program(&b.w.app).await, b.w.club, None).await.unwrap();
     let second = b.files().list("payments/asks").await.unwrap().into_iter().find(|k| *k != first).unwrap();
     let away = b.files().get(&second).await.unwrap().unwrap();
     b.files().remove(&second).await.unwrap();
@@ -566,7 +566,7 @@ impl Bucket {
     async fn regular_work(&self, keys: &HashMap<String, Keys>) {
         sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '11 minutes'").execute(&self.w.pool).await.unwrap();
         sqlx::query("UPDATE billing.refund SET created_at = created_at - interval '11 minutes'").execute(&self.w.pool).await.unwrap();
-        payments::loose_ends(&self.w.app, self.w.club, None).await.unwrap();
+        payments::loose_ends(&crate::common::program(&self.w.app).await, self.w.club, None).await.unwrap();
         for key in self.files().list("payments/asks").await.unwrap() {
             tell(self.files(), keys, &key).await.unwrap();
         }
@@ -982,7 +982,7 @@ async fn a_refund_of_what_was_taken_back_is_only_looked_for(pool: PgPool) {
         };
         let notice = Notice { id: format!("evt_{n}"), kind: "charge.dispute.closed".into(), about, seen: Default::default() };
         let ask = Ask { what: What::Notice { headers: HashMap::new(), body: String::new() }, ..question(&b, "charge").await };
-        heard(&b.w.app, &Heard { ask, said: Answer::Notices(vec![notice]) }).await.unwrap();
+        heard(&crate::common::program(&b.w.app).await, &Heard { ask, said: Answer::Notices(vec![notice]) }).await.unwrap();
         refunds.push(payment);
     }
     for _ in 0..2 {
@@ -1334,14 +1334,14 @@ async fn an_answer_that_cannot_be_recorded_is_said_on_the_payment(pool: PgPool) 
     let said = async || b.look(payment).await.unwrap_or_default().matches("could not write the answer down").count();
     // The regular work finds it, without anybody asking for it.
     let app = App { work: Work::Queue, ..b.w.app.clone() };
-    assert!(harbor::billing::payments::loose_ends(&app, b.w.club, None).await.is_err());
+    assert!(harbor::billing::payments::loose_ends(&crate::common::program(&app).await, b.w.club, None).await.is_err());
     assert_eq!(said().await, 1);
     let no = b.let_go(payment).await;
     assert_eq!((no.status, said().await), (StatusCode::CONFLICT, 1), "{}", no.body);
     assert!(no.body["detail"].as_str().unwrap().contains("could not write the answer down"), "{}", no.body);
     b.payer_is_held().await;
     run(&b, "DROP TRIGGER no ON billing.payment").await;
-    harbor::billing::payments::loose_ends(&app, b.w.club, None).await.unwrap();
+    harbor::billing::payments::loose_ends(&crate::common::program(&app).await, b.w.club, None).await.unwrap();
     assert_eq!((b.state(payment).await.as_str(), b.w.owes(0).await, said().await, b.fake.taken().len()), ("paid", 0, 0, 1));
     b.w.sound().await;
 }
@@ -1426,22 +1426,22 @@ async fn regular_work_that_is_tried_again_charges_once(pool: PgPool) {
         (taken.len(), b.w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1").await)
     };
     common::age_bills(&b.w.pool, b.w.club, 40).await;
-    assert_eq!((harbor::billing::daily(&b.w.app).await, charges().await), (vec![], (0, 0)));
+    assert_eq!((harbor::billing::daily(&crate::common::program(&b.w.app).await).await, charges().await), (vec![], (0, 0)));
     run(&b, "UPDATE billing.debt_case SET opened_on = opened_on - 3").await;
     // Nothing can be saved, so nothing is asked for in any of the three tries.
     run(&b, "CREATE FUNCTION no() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the disk is full'; END $$").await;
     run(&b, "CREATE CONSTRAINT TRIGGER no AFTER INSERT ON billing.payment DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION no()").await;
-    assert_eq!((harbor::billing::daily(&b.w.app).await, charges().await), (vec!["debts"], (0, 0)));
+    assert_eq!((harbor::billing::daily(&crate::common::program(&b.w.app).await).await, charges().await), (vec!["debts"], (0, 0)));
     run(&b, "DROP TRIGGER no ON billing.payment").await;
 
     // The charge is made, and its answer cannot be saved.
     run(&b, "CREATE CONSTRAINT TRIGGER no AFTER UPDATE ON billing.payment DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.state = 'paid') EXECUTE FUNCTION no()").await;
-    harbor::billing::daily(&b.w.app).await;
+    harbor::billing::daily(&crate::common::program(&b.w.app).await).await;
     assert_eq!(charges().await, (1, 1));
-    assert_eq!(harbor::billing::daily(&b.w.app).await, ["asking again about payments"]);
+    assert_eq!(harbor::billing::daily(&crate::common::program(&b.w.app).await).await, ["asking again about payments"]);
     assert_eq!(charges().await, (1, 1));
     run(&b, "DROP TRIGGER no ON billing.payment").await;
-    assert!(harbor::billing::daily(&b.w.app).await.is_empty());
+    assert!(harbor::billing::daily(&crate::common::program(&b.w.app).await).await.is_empty());
     assert_eq!((charges().await, b.w.owes(0).await, b.w.credit(0).await), ((1, 1), 0, 0));
     b.w.sound().await;
 }
@@ -1552,7 +1552,7 @@ impl Crossing {
     }
 
     async fn is_heard(&self) -> bool {
-        heard_file(&self.b.w.app, self.news).await.is_ok()
+        heard_file(&crate::common::program(&self.b.w.app).await, self.news).await.is_ok()
     }
 
     /// The payment or refund that is on its way is still open.
@@ -1740,7 +1740,7 @@ async fn staff_could_not_know(pool: PgPool, way: Way, about: fn(String) -> About
     let hears = async |b: &Bucket, name: &str| {
         let notice = Notice { id: name.into(), kind: "news".into(), about: about(payment_ref.clone()), seen: Default::default() };
         let ask = Ask { what: What::Notice { headers: HashMap::new(), body: String::new() }, ..question(b, "charge").await };
-        heard(&b.w.app, &Heard { ask, said: Answer::Notices(vec![notice]) }).await.unwrap();
+        heard(&crate::common::program(&b.w.app).await, &Heard { ask, said: Answer::Notices(vec![notice]) }).await.unwrap();
     };
     hears(&b, "NEWS1").await;
     lost(&b, false);
@@ -1806,7 +1806,7 @@ async fn staff_who_press_while_the_news_is_written_did_not_know(pool: PgPool) {
         if news {
             let notice = Notice { id: "NEWS1".into(), kind: "news".into(), about: reported(b.fake.taken().remove(0).psp), seen: Default::default() };
             let ask = Ask { what: What::Notice { headers: HashMap::new(), body: String::new() }, ..question(&b, "charge").await };
-            heard(&b.w.app, &Heard { ask, said: Answer::Notices(vec![notice]) }).await.unwrap();
+            heard(&crate::common::program(&b.w.app).await, &Heard { ask, said: Answer::Notices(vec![notice]) }).await.unwrap();
         }
         let payer = harbor::billing::invoices::hold(&mut tx, b.w.accounts[0]).await.unwrap();
         let want = payments::Want { amount: OWED, invoice: None, run_item: None, cause: "staff", method: None, actor };
@@ -1943,7 +1943,7 @@ async fn alarms(app: &App) -> (Vec<&'static str>, Vec<Value>) {
         tracing::callsite::rebuild_interest_cache();
     });
     LINES.take();
-    let left = harbor::billing::daily(app).await;
+    let left = harbor::billing::daily(&crate::common::program(app).await).await;
     let all = String::from_utf8(LINES.take()).unwrap();
     let all = all.lines().map(|l| serde_json::from_str::<Value>(l).unwrap());
     (left, all.filter(|l| l["fields"]["alarm"].is_string()).collect())
