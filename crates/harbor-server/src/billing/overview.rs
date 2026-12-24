@@ -278,7 +278,8 @@ pub(super) async fn check_banked(app: &App, club: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// The billing of every club, each with its newest run and what waits there.
+/// The billing of every club, each with its newest run and what waits there. With more than a few clubs ask for
+/// `/v1/billing/clubs/page`, which gives them a page at a time, those where something waits first.
 #[utoipa::path(get, path = "/v1/billing/clubs", operation_id = "listBillingClubs", tag = "Billing", responses((status = 200, body = [ClubBilling])))]
 pub async fn clubs(State(app): State<App>, caller: Caller) -> Result<Json<Vec<ClubBilling>>> {
     let own = caller.clubs("billing.read")?;
