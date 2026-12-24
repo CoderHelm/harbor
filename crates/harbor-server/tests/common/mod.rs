@@ -40,8 +40,8 @@ pub fn app(pool: PgPool) -> App {
 /// Harbor as a club runs it. The program works in the database as a user of its own, with the rights in src/grants.sql and
 /// no more, and a test sets things up as the owner. So a right that is missing turns a test red here, and not at a club.
 pub async fn program(app: &App) -> App {
-    // The program of a team or of the demo has its own user already.
-    if app.team.is_some() || app.place.is_some() {
+    // The program of a team has its own user already.
+    if app.team.is_some() {
         return app.clone();
     }
     // One for each database, with as many connections as the test itself may have.
