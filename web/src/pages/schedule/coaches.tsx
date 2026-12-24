@@ -22,7 +22,7 @@ function useCovers() {
 function Tabs() {
   const writes = useMay("schedule.write");
   const open = useCovers().data?.filter((c) => c.state === "open").length;
-  return <Views label="Coaches" items={[{ to: "/coaches", name: "Everyone", end: true }, { to: "/coaches/cover", name: "Cover", count: open || undefined }, ...(writes ? [{ to: "/coaches/pay", name: "Hours and pay" }] : [])]} />;
+  return <Views label="Coaches" items={[{ to: "/coaches", name: "Everyone", end: true }, { to: "/coaches/cover", name: "Cover", waits: { count: open ?? 0, words: "without a coach" } }, ...(writes ? [{ to: "/coaches/pay", name: "Hours and pay" }] : [])]} />;
 }
 
 const expiry = (i: Instructor, today: string) => {

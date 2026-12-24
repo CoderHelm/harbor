@@ -242,7 +242,7 @@ test("with all clubs chosen the pages of one club open with a line about each", 
     const first = clubs.locator(".opens").first(), club = await first.innerText();
     await first.click();
     await expect(clubs).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^Club: / })).toHaveAccessibleName(`Club: ${club}. Change`);
+    await expect(page.getByRole("button", { name: /^Shown: / })).toHaveAccessibleName(`Shown: ${club}. Change`);
   }
 });
 

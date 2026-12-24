@@ -857,7 +857,7 @@ fn due_key(membership: Uuid, from: NaiveDate) -> String {
 /// Bills that fell due around the switch, which neither system is known to have made.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/unbilled", operation_id = "listUnbilled", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, body = [Unbilled])))]
 pub async fn unbilled_now(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Json<Vec<Unbilled>>> {
-    let mut db = app.pool.acquire().await?;
+    let mut db = crate::db::one_moment(&app.pool).await?;
     let about = one(&mut db, &caller, "billing.read", id).await?;
     let at = turn(&mut db, id, at).await?;
     Ok(Json(if at.what == "classes" || at.rehearsal || !matches!(at.state.as_str(), "switched" | "closed") {

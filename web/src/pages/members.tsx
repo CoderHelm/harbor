@@ -10,7 +10,7 @@ import { Button, Choose, DateField, Dialog, Empty, Failed, Field, LinkButton, Li
 import { wrongIn } from "./memberships/saving";
 import { aboutMoney, howMany, useCount, useOverview } from "./people";
 
-const every = [["", "All"], ["owes", "Owing"], ["frozen", "Frozen"], ["ending_soon", "Leaving soon"]] as const;
+const views = [["", "All"], ["owes", "Owing"], ["frozen", "Frozen"], ["ending_soon", "Leaving soon"]] as const;
 const statuses = [["", "Any status"], ["active", "Active"], ["frozen", "Frozen"], ["endless_freeze", "Frozen with no last day"], ["pending", "Starts soon"], ["ended", "Ended"], ["none", "No membership"], ["owes", "Owing"], ["ending_soon", "Leaving soon"], ["no_payment_method", "No way to pay"], ["no_guardian", "Child without a guardian"], ["nobody_covered", "Membership without people"]];
 
 export function Members() {
@@ -38,8 +38,6 @@ export function Members() {
   });
   const totals = useOverview().data?.totals;
   const everyone = useCount("", club);
-  const counts: Record<string, string | undefined> = { "": at || !totals ? everyone : count(totals.people), owes: useCount("owes", club, bills), frozen: useCount("frozen", club), ending_soon: useCount("ending_soon", club) };
-  const views = shown(every);
   const rows = people.data?.pages.flatMap((p) => p.people) ?? [];
   const total = people.data?.pages[0]?.count ?? 0;
   const address = (value: string) => { const q = new URLSearchParams(query); if (value) q.set("standing", value); else q.delete("standing"); return `/members${q.size ? `?${q}` : ""}`; };
@@ -47,7 +45,7 @@ export function Members() {
   const nobody = !rows.length && !search && !standing && !club;
   return (
     <Page title="Members" about={!nobody && about} actions={<>{!nobody && sells && <LinkButton to="/members/join">Sell a membership</LinkButton>}{writes && <Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}</>}>
-      <Views label="Views" items={views.map(([value, name]) => ({ to: address(value), name, count: counts[value], on: standing === value }))} />
+      <Views label="Views" items={shown(views).map(([value, name]) => ({ to: address(value), name, on: standing === value }))} />
       <Search label="Search members" hint="Name, email, phone or card number" value={text} onChange={setText} results={total > 0 && (search || standing) && `${howMany(total)} ${total === 1 ? "person" : "people"}`}>
         <select aria-label="Status" value={standing} onChange={(e) => set("standing", e.target.value)}>{shown(statuses).map(([v, w]) => <option key={v} value={v}>{w}</option>)}</select>
       </Search>

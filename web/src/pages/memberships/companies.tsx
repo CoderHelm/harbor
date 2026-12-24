@@ -12,7 +12,7 @@ import { Ask, useSave, wrongIn } from "./saving";
 
 type Company = Schemas["Company"];
 type Agreement = Schemas["Agreement"];
-const pays = (e: Schemas["Employee"]) => e.plan ?? <span className="quiet">{e.person_id ? "Nothing" : "Not in Harbor yet"}</span>;
+const pays = (e: Schemas["Employee"]) => e.plan ?? <span className="quiet">{e.person_id ? "No plan" : "Not in Harbor yet"}</span>;
 
 export function Companies() {
   const [text, setText] = useState("");
@@ -26,8 +26,8 @@ export function Companies() {
       {(search || Boolean(q.data?.length)) && <Search label="Search companies" hint="Name" value={text} onChange={setText} />}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : !q.data.length ? (search ? <Empty title="No company matches" /> : <Empty title="No companies yet" />) : (
         <List label="Companies" first="Company" rows={q.data} id={(c) => c.id} to={(c) => `/companies/${c.id}`} name={(c) => c.name} sub={(c) => c.contact_name ?? c.contact_email} columns={[
-          { name: "Agreements", cell: (c) => (c.agreements ? count(c.agreements) : <span className="quiet">None now</span>) },
-          { name: "People on the list", cell: (c) => <>{count(c.employees)}<small>{count(c.members)} in Harbor</small></> },
+          { name: "Agreements", right: true, cell: (c) => (c.agreements ? count(c.agreements) : <span className="quiet">None now</span>) },
+          { name: "People on the list", right: true, cell: (c) => <>{count(c.employees)}<small>{count(c.members)} in Harbor</small></> },
           { name: "Pays for", right: true, phone: true, cell: (c) => many(c.shares, "membership") },
         ]} />
       )}
@@ -66,13 +66,13 @@ export function CompanyPage() {
       <Columns aside={<Aside title="Contact"><ul>{c.contact_name && <li>{c.contact_name}</li>}{c.contact_email && <li><a href={`mailto:${c.contact_email}`}>{c.contact_email}</a></li>}{!c.contact_name && !c.contact_email && <li className="quiet">Nobody yet</li>}</ul>{writes && <TextButton onClick={() => setDoing("details")}>Change</TextButton>}</Aside>}>
         <Section title="Agreements" aside={writes && <TextButton onClick={() => setDoing("agreement")}>Add</TextButton>}>
           {c.agreements_list.length ? (
-            <table className="log headed">
+            <table className="log headed few">
               <thead><tr><th scope="col">Agreement</th><th scope="col">Pays</th><th scope="col">Dates</th><th scope="col"><span className="hidden">Change</span></th></tr></thead>
               <tbody>{c.agreements_list.map((a) => (
                 <tr key={a.id}>
                   <th scope="row">{a.name}<small>{a.who_qualifies}</small></th>
                   <td>{a.basis_points / 100}% of {a.plan ?? "any plan"}<small>{a.family_allowed ? `And ${many(a.family_allowed, "membership")} of family` : "Not for family"}</small></td>
-                  <td>{a.ends_on && a.ends_on < today ? `Ended ${date(a.ends_on)}` : `From ${date(a.starts_on)}`}{a.ends_on && a.ends_on >= today && <small>Until {date(a.ends_on)}</small>}<small>{many(a.used_by, "membership")}</small></td>
+                  <td>{a.ends_on && a.ends_on < today ? <>Ended <span className="whole-name">{date(a.ends_on)}</span></> : <>From <span className="whole-name">{date(a.starts_on)}</span></>}{a.ends_on && a.ends_on >= today && <small>Until {date(a.ends_on)}</small>}<small>{many(a.used_by, "membership")}</small></td>
                   <td className="right">{writes && <TextButton aria-label={`Change ${a.name}`} onClick={() => setDoing(a)}>Change</TextButton>}</td>
                 </tr>
               ))}</tbody>
@@ -83,7 +83,7 @@ export function CompanyPage() {
           {c.people.length ? (
             <List label="People on the list" rows={c.people} id={(e) => e.id} name={(e) => (e.person_id ? <Link className="link" to={`/members/${e.person_id}`}>{e.name}</Link> : e.name)} sub={(e) => e.email ?? (e.number ? `Number ${e.number}` : undefined)} columns={[
               { name: "Company pays for", cell: pays },
-              { name: "Take off", right: true, quiet: true, phone: true, cell: (e) => <>{writes && <TextButton disabled={leave.isPending} aria-label={`Take off ${e.name}`} onClick={() => leave.mutate(e, { onSuccess: () => toast(`${e.name} is off the list.${e.plan ? " The company's part ends tomorrow." : ""}`) })}>Take off</TextButton>}<small className="only-small">{pays(e)}</small></> },
+              { name: "Remove", right: true, quiet: true, phone: true, cell: (e) => <>{writes && <TextButton disabled={leave.isPending} aria-label={`Remove ${e.name}`} onClick={() => leave.mutate(e, { onSuccess: () => toast(`${e.name} is off the list.${e.plan ? " The company's part ends tomorrow." : ""}`) })}>Remove</TextButton>}<small className="only-small">{pays(e)}</small></> },
             ]} />
           ) : <p className="quiet">Nobody yet.</p>}
           {leave.error && <Failed error={leave.error} />}

@@ -56,7 +56,7 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 | `Demo` | Leave it off. It is for [a public demo](demo.md) and never for a club |
 | `AutoUpdate` | `on` lets Harbor update itself in the hour you choose |
 
-More staff are invited in Harbor, under **Settings, Users**. [Signing in](sign-in.md) says how to connect Microsoft, Okta, Google or another directory.
+More staff are invited in Harbor, under **Settings, Staff**. [Signing in](sign-in.md) says how to connect Microsoft, Okta, Google or another directory.
 
 ## Set up payments
 

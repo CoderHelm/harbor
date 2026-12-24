@@ -607,9 +607,12 @@ async fn newcomer(app: &App, db: &mut PgConnection, way: &str, who: &Who) -> Res
 }
 
 async fn keep_identity(db: &mut PgConnection, staff: Uuid, provider: Option<Uuid>, who: &Who, sealed: Option<String>) -> Result<Uuid> {
+    // A password account always has a second step. A directory may say so, or insist on it for Harbor.
+    let two_step = provider.is_none() || who.amr.iter().any(|a| a == "mfa");
     let (id,): (Uuid,) = sqlx::query_as(
-        "INSERT INTO platform.staff_identity (id, staff_user_id, provider_id, issuer, subject, email, groups, sealed) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         ON CONFLICT (issuer, subject) DO UPDATE SET provider_id = excluded.provider_id, email = excluded.email, groups = excluded.groups,
+        "INSERT INTO platform.staff_identity (id, staff_user_id, provider_id, issuer, subject, email, groups, sealed, two_step)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9 OR EXISTS (SELECT 1 FROM platform.sign_in_provider WHERE id = $3 AND proof_claim IS NOT NULL) OR NULL)
+         ON CONFLICT (issuer, subject) DO UPDATE SET provider_id = excluded.provider_id, email = excluded.email, groups = excluded.groups, two_step = excluded.two_step,
            -- some providers give a pass only the first time
            sealed = COALESCE(excluded.sealed, platform.staff_identity.sealed), checked_at = now(), asked = NULL, last_sign_in_at = now()
          RETURNING id",
@@ -622,6 +625,7 @@ async fn keep_identity(db: &mut PgConnection, staff: Uuid, provider: Option<Uuid
     .bind(&who.email)
     .bind(&who.groups)
     .bind(sealed)
+    .bind(two_step)
     .fetch_one(db)
     .await?;
     Ok(id)

@@ -33,7 +33,7 @@ export function AppointmentForm({ person, onClose }: { person: { id: string; fir
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
         {loose(save.error, "person_id") && <Failed error={save.error} />}
         {clubs.length > 1 && <Choose label="Club" value={club} onChange={(e) => { setClub(e.target.value); setCoach(""); again(); }}>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
-        {lists.ready && !offered.length ? <p>Nothing is booked by appointment here. Add it under Set up.</p> : (
+        {lists.ready && !offered.length ? <p>Nothing is booked by appointment here. Add it in Settings, under Schedule and booking.</p> : (
           <div className="two">
             <Choose label="What for" value={what} onChange={(e) => { setPicked(e.target.value); setCoach(""); again(); }}>{offered.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</Choose>
             <Choose label="Coach" value={coach} onChange={(e) => { setCoach(e.target.value); again(); }}><option value="">Anyone</option>{coaches.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</Choose>

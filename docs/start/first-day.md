@@ -20,11 +20,11 @@ The screen locks when nobody uses it, usually after 30 minutes. Sign in again to
 
 Press **Search** at the top, or `Ctrl K` (`Cmd K` on a Mac), anywhere in Harbor. Type a part of the name, an email, a phone number or a card number, and press Enter.
 
-Read the top of the page first. If something needs you, such as money that is owed, it is there in red. [Find a member](../using/find-somebody.md) has more.
+Read the top of the page first. If something needs you, such as money that is owed, it is there in red. [Find somebody](../using/find-somebody.md) has more.
 
 ## Book a class
 
-1. Open **Schedule** and press **View** beside the class.
+1. Open **Calendar** and press **View** beside the class.
 2. Press **Book someone** and find the person.
 3. Read what Harbor says under the name. If they are covered, press **Book**.
 

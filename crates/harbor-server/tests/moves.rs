@@ -2843,3 +2843,40 @@ async fn a_bill_of_somebody_who_goes_back_is_named_although_another_pays_now(poo
     pays_instead(&pool, n, fay, Some(company(&pool, "Tidewater Foods").await)).await;
     assert_eq!(billed().await, [("Fay Lund".to_string(), 8_000)]);
 }
+
+/// A club that switches while somebody reads its move is before the switch or after it, and never half of both.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_move_is_read_as_it_was_at_one_moment(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &clubs(&[])).await;
+    pass(&boss, &north).await;
+    let asked = boss.send("POST", &format!("/v1/moves/{north}/turns"), Some(json!({ "what": "club" }))).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+
+    for path in [format!("/v1/moves/{north}"), "/v1/moves".into()] {
+        let mut switch = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE platform.move_turn IN ACCESS EXCLUSIVE MODE").execute(&mut *switch).await.unwrap();
+        let done = async {
+            // The reader has the move already, and waits for its turns.
+            while !sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'platform.move_turn'::regclass AND NOT granted)")
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            sqlx::query("UPDATE platform.move_turn SET state = 'switched', switched_at = now(), snapshot_key = 'none'").execute(&mut *switch).await.unwrap();
+            sqlx::query("UPDATE platform.move SET state = 'switched', switched_at = now()").execute(&mut *switch).await.unwrap();
+            switch.commit().await.unwrap();
+        };
+        let (seen, ()) = tokio::join!(boss.get(&path), done);
+        assert_eq!(seen.status, 200, "{}", seen.body);
+        let seen = if seen.body.is_array() { seen.body[0].clone() } else { seen.body };
+        assert_eq!(seen["state"] == "switched", seen["turns"][0]["state"] == "switched", "{path}: {} and {}", seen["state"], seen["turns"][0]["state"]);
+        assert_eq!(boss.get(&format!("/v1/moves/{north}")).await.body["state"], "switched");
+        sqlx::query("UPDATE platform.move_turn SET state = 'switching', switched_at = NULL").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE platform.move SET state = 'preparing', switched_at = NULL").execute(&pool).await.unwrap();
+    }
+}

@@ -53,6 +53,7 @@ pub const OPEN: &[&str] = &[
     "enrolments",
     "exports",
     "feeds",
+    "find",
     "games",
     "health",
     "help",
