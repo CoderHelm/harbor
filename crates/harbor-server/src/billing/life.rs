@@ -36,6 +36,7 @@ pub struct PaymentLife {
     /// Everything that happened to it, in the order of time.
     pub steps: Vec<LifeStep>,
     pub payouts: Vec<LifePayout>,
+    pub sums: LifeSums,
     /// The entries of this payment, its refunds and its disputes. Those of a payout stand for many payments and are left out.
     pub books: Vec<LedgerLine>,
     /// The steps that are missing, and why.
@@ -135,11 +136,25 @@ pub struct LifePayout {
     /// `payment`, `refund`, `dispute` or `other`: what the line in it is for. Empty for a deposit.
     pub kind: Option<String>,
     pub gross_minor: Option<i64>,
+    /// Empty when the payout names none for this line.
     pub fee_minor: Option<i64>,
     /// All of the payout or deposit, with every other payment in it.
     pub total_minor: i64,
     /// Why the line does not match, until somebody settles it.
     pub problem: Option<String>,
+}
+
+/// What became of the money. The entries in `books` come to the same.
+#[derive(Serialize, ToSchema)]
+pub struct LifeSums {
+    /// What was really taken. Zero while it is not paid.
+    pub taken_minor: i64,
+    pub given_back_minor: i64,
+    /// Taken back by the bank, for as long as a dispute is open or when it was lost.
+    pub taken_back_minor: i64,
+    pub left_minor: i64,
+    /// Empty when the provider has not told one.
+    pub fee_minor: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -188,7 +203,7 @@ const STEPS: &str = "SELECT s.said_at AS at, 'state' AS kind, s.state AS what, N
       AND g.action NOT IN ('payment.paid', 'payment.declined', 'payment.refunded', 'payment.questioned', 'refund.asked', 'refund.failed') AND g.action NOT LIKE 'dispute.%'
   ORDER BY at, place, nth";
 
-const PAYOUTS: &str = "SELECT o.id AS payout_id, NULL::uuid AS deposit_id, o.provider_ref AS reference, o.arrived_on AS on, l.kind, l.gross_minor, l.fee_minor, o.net_minor AS total_minor,
+const PAYOUTS: &str = "SELECT o.id AS payout_id, NULL::uuid AS deposit_id, o.provider_ref AS reference, o.arrived_on AS on, l.kind, l.gross_minor, nullif(l.fee_minor, 0) AS fee_minor, o.net_minor AS total_minor,
       CASE WHEN l.settled_by IS NULL THEN l.problem END AS problem
     FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id WHERE l.id IN (SELECT id FROM billing.payout_line WHERE payment_id = $1
       UNION SELECT x.id FROM billing.refund r JOIN billing.payout_line x ON x.refund_id = r.id WHERE r.payment_id = $1)
@@ -254,8 +269,11 @@ fn gaps(payment: &Payment, bills: &[LifeBill], payouts: &[LifePayout], states_si
             if payment.in_bank_on.is_none() {
                 say("deposit", "Not yet in a deposit.");
             }
-        } else if payouts.iter().any(|p| p.kind.as_deref() == Some("payment")) {
+        } else if let Some(line) = payouts.iter().find(|p| p.kind.as_deref() == Some("payment")) {
             say("bank_day", "The day comes from the provider. The bank itself does not tell Harbor when the money is there.");
+            if line.fee_minor.is_none() {
+                say("fee", "The payout names no fee for this payment. Some providers charge their fees apart.");
+            }
         } else {
             say("payout", "Not yet in a payout report.");
             say("fee", "The fee is known once a payout report names it.");
@@ -337,6 +355,16 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
+    let taken_minor = if payment.row.state == "paid" { payment.row.taken_minor.unwrap_or(payment.row.amount_minor) } else { 0 };
+    let given_back_minor = payment.refunds.iter().filter(|r| r.state == "done").map(|r| r.amount_minor).sum::<i64>();
+    let taken_back_minor = payment.disputes.iter().filter(|d| d.state != "won").map(|d| d.counted_minor).sum::<i64>();
+    let sums = LifeSums {
+        taken_minor,
+        given_back_minor,
+        taken_back_minor,
+        left_minor: taken_minor - given_back_minor - taken_back_minor,
+        fee_minor: payouts.iter().filter_map(|p| p.fee_minor).reduce(|a, b| a + b),
+    };
     let missing = gaps(&payment, &bills, &payouts, states_since);
-    Ok(Json(PaymentLife { payment, sentence, asked_by, run, bills, tries, steps, payouts, books, missing }))
+    Ok(Json(PaymentLife { payment, sentence, asked_by, run, bills, tries, steps, payouts, sums, books, missing }))
 }

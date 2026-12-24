@@ -1,5 +1,6 @@
 //! What does not add up: money at the provider that nobody here knows, payouts with another sum, money that is on its way
-//! for too long. This only lists it and says who takes care. It is settled where it was before.
+//! for too long. This lists it, says who takes care, and closes what has turned out to be fine. It moves no money: where money
+//! has to move, it is settled where it was before.
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -7,11 +8,12 @@ use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::FromRow;
 use sqlx::types::Json as Stored;
+use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::invoices::reason;
 use super::ledger::PAYER;
 use super::money::read_only;
 use crate::app::App;
@@ -59,6 +61,9 @@ pub struct OpenFind {
     pub kind: Option<String>,
     /// `nobody` for what no one takes care of, or the id of a staff member.
     pub who: Option<String>,
+    /// What a person has closed, in place of what is open.
+    #[serde(default)]
+    pub closed: bool,
     /// What `next` said.
     pub after: Option<String>,
     /// 50 when left out, 200 at most.
@@ -89,6 +94,10 @@ pub struct OpenMoney {
     /// Who takes care of it.
     pub staff: Option<String>,
     pub note: Option<String>,
+    /// Who closed it, when and why. Empty while it is open.
+    pub closed_by: Option<String>,
+    pub closed_at: Option<DateTime<Utc>>,
+    pub closed_why: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -119,9 +128,11 @@ pub struct OpenPage {
     pub total: i64,
 }
 
-const WITH_WHO: &str =
-    "SELECT x.*, k.staff_id, s.name AS staff, k.note FROM open x LEFT JOIN billing.looked_after k ON k.kind = x.kind AND k.subject_id = x.subject_id
-    LEFT JOIN platform.staff_user s ON s.id = k.staff_id";
+const WITH_WHO: &str = "SELECT x.*, k.staff_id, s.name AS staff, k.note, c.closed_by, c.closed_why, c.closed_at FROM open x
+    LEFT JOIN billing.looked_after k ON k.kind = x.kind AND k.subject_id = x.subject_id LEFT JOIN platform.staff_user s ON s.id = k.staff_id
+    LEFT JOIN LATERAL (SELECT k.closed_by ->> 'name' AS closed_by, k.closed_why, k.closed_at
+      WHERE k.closed_at IS NOT NULL AND k.closed_since = x.since AND k.closed_minor IS NOT DISTINCT FROM x.amount_minor) c ON true
+    WHERE (c.closed_at IS NOT NULL) = $2";
 
 /// What does not add up, with who takes care of it.
 #[utoipa::path(get, path = "/v1/money/open", operation_id = "listOpenMoney", tag = "Billing", params(OpenFind), responses((status = 200, body = OpenPage), (status = 422, body = Problem)))]
@@ -167,13 +178,15 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<OpenFi
              FROM (SELECT kind, currency, staff_id, CASE WHEN currency IS NOT NULL THEN amount_minor END AS amount FROM known) y GROUP BY kind, currency, amount IS NULL) x GROUP BY kind"
     )))
     .bind(&clubs)
+        .bind(q.closed)
     .fetch_all(&mut *tx)
     .await?;
     kinds.sort_by_key(|k| KINDS.iter().position(|n| *n == k.kind));
-    let filter = "($2::text IS NULL OR k.kind = $2) AND (NOT $3 OR k.staff_id IS NULL) AND ($4::uuid IS NULL OR k.staff_id = $4)";
+    let filter = "($3::text IS NULL OR k.kind = $3) AND (NOT $4 OR k.staff_id IS NULL) AND ($5::uuid IS NULL OR k.staff_id = $5)";
     let nobody = q.who.as_deref() == Some("nobody");
     let total = sqlx::query_scalar(fixed(format!("{all} SELECT count(*) FROM known k WHERE {filter}")))
         .bind(&clubs)
+        .bind(q.closed)
         .bind(&q.kind)
         .bind(nobody)
         .bind(staff)
@@ -182,9 +195,10 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<OpenFi
     let mut rows: Vec<OpenMoney> = sqlx::query_as(fixed(format!(
         "{all} SELECT k.*, c.name AS club, {PAYER} AS payer FROM known k JOIN platform.club c ON c.id = k.club_id LEFT JOIN billing.payment p ON p.id = k.payment_id
          LEFT JOIN billing.account a ON a.id = p.account_id
-         WHERE {filter} AND ($5::timestamptz IS NULL OR (k.since, k.subject_id) > ($5, $6)) ORDER BY k.since, k.subject_id LIMIT $7"
+         WHERE {filter} AND ($6::timestamptz IS NULL OR (k.since, k.subject_id) > ($6, $7)) ORDER BY k.since, k.subject_id LIMIT $8"
     )))
     .bind(&clubs)
+        .bind(q.closed)
     .bind(&q.kind)
     .bind(nobody)
     .bind(staff)
@@ -199,6 +213,25 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<OpenFi
     Ok(Json(OpenPage { kinds, rows, next, total }))
 }
 
+#[derive(FromRow)]
+struct Found {
+    club_id: Uuid,
+    since: DateTime<Utc>,
+    amount_minor: Option<i64>,
+    currency: Option<String>,
+}
+
+/// One of them, at a club where the caller may change something.
+async fn one(tx: &mut PgConnection, caller: &Caller, kind: &str, id: Uuid) -> Result<Found> {
+    let clubs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1)")
+        .bind(caller.clubs("billing.write")?)
+        .fetch_all(&mut *tx)
+        .await?;
+    let sql = format!("SELECT club_id, since, amount_minor, currency FROM ({OPEN}) x WHERE kind = $2 AND subject_id = $3");
+    let found: Option<Found> = sqlx::query_as(fixed(sql)).bind(&clubs).bind(kind).bind(id).fetch_optional(tx).await?;
+    found.ok_or_else(|| Error::not_found("open question"))
+}
+
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct TakeCare {
     /// Who takes care of it. Left out, nobody does.
@@ -207,7 +240,7 @@ pub struct TakeCare {
     pub note: Option<String>,
 }
 
-/// Says who takes care of something that does not add up. It changes nothing about the money.
+/// Says who takes care of something that does not add up. It moves no money.
 #[utoipa::path(post, path = "/v1/money/open/{kind}/{id}", operation_id = "takeCareOfOpenMoney", tag = "Billing", params(("kind" = String, Path), ("id" = Uuid, Path)), request_body = TakeCare,
     responses((status = 200, body = TakeCare), (status = 404, body = Problem), (status = 422, body = Problem)))]
 pub async fn take_care(
@@ -220,18 +253,7 @@ pub async fn take_care(
     caller.need_any(&["billing.write"])?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/money/open/{kind}/{id}"));
     let tx = &mut change.tx;
-    let clubs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1)")
-        .bind(caller.clubs("billing.write")?)
-        .fetch_all(&mut **tx)
-        .await?;
-    type Row = (Uuid, Option<i64>, Option<String>);
-    let row: Option<Row> = sqlx::query_as(fixed(format!("SELECT club_id, amount_minor, currency FROM ({OPEN}) x WHERE kind = $2 AND subject_id = $3")))
-        .bind(&clubs)
-        .bind(&kind)
-        .bind(id)
-        .fetch_optional(&mut **tx)
-        .await?;
-    let (club, amount, currency) = row.ok_or_else(|| Error::not_found("open question"))?;
+    let found = one(tx, &caller, &kind, id).await?;
     let note = body.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
     if note.is_some_and(|n| n.chars().count() > 500) {
         return Err(Error::invalid("note", "Use at most 500 characters."));
@@ -258,7 +280,7 @@ pub async fn take_care(
     )
     .bind(&kind)
     .bind(id)
-    .bind(club)
+    .bind(found.club_id)
     .bind(body.staff_id)
     .bind(note)
     .bind(&actor)
@@ -266,8 +288,58 @@ pub async fn take_care(
     .await?;
     let action = if body.staff_id.is_some() { "open_money.taken" } else { "open_money.left" };
     let before = was.map(|(staff, note)| json!({ "with_id": staff, "note": note }));
-    let after = json!({ "kind": kind, "club_id": club, "with_id": body.staff_id, "note": note, "amount_minor": amount, "currency": currency });
+    let after = json!({ "kind": kind, "club_id": found.club_id, "with_id": body.staff_id, "note": note, "amount_minor": found.amount_minor, "currency": found.currency });
     audit(tx, &actor, action, ("open_money", id), None, before, Some(after)).await?;
     let answer = Answer::new(StatusCode::OK, 1, &TakeCare { staff_id: body.staff_id, note: note.map(String::from) })?;
+    change.finish(&app, answer).await
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CloseOpen {
+    /// Why it is fine as it is.
+    pub reason: String,
+}
+
+/// Which ones a person can close. For the others money has to be put somewhere, and that closes them.
+const CLOSED_BY_HAND: &[&str] = &["notice", "on_its_way", "not_deposited", "no_report"];
+
+/// Closes something that has turned out to be fine. It needs a reason and a person, whose name stays with it. It moves no money
+/// and changes nothing that is owed. When the sum or the day changes afterwards, it is open again.
+#[utoipa::path(post, path = "/v1/money/open/{kind}/{id}/close", operation_id = "closeOpenMoney", tag = "Billing", params(("kind" = String, Path), ("id" = Uuid, Path)), request_body = CloseOpen,
+    responses((status = 200, body = CloseOpen), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn close(
+    State(app): State<App>,
+    caller: Caller,
+    Path((kind, id)): Path<(String, Uuid)>,
+    headers: HeaderMap,
+    Json(body): Json<CloseOpen>,
+) -> Result<Answer> {
+    caller.need_any(&["billing.write"])?;
+    caller.person()?;
+    let why = reason(&body.reason)?;
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/money/open/{kind}/{id}/close"));
+    let tx = &mut change.tx;
+    let found = one(tx, &caller, &kind, id).await?;
+    if !CLOSED_BY_HAND.contains(&kind.as_str()) {
+        return Err(Error::conflict("Say first where this money belongs, or what became of the payment. That closes it."));
+    }
+    let actor = caller.actor();
+    sqlx::query(
+        "INSERT INTO billing.looked_after (kind, subject_id, club_id, actor, closed_by, closed_why, closed_at, closed_minor, closed_since) VALUES ($1, $2, $3, $4, $4, $5, now(), $6, $7)
+         ON CONFLICT (kind, subject_id) DO UPDATE SET actor = excluded.actor, closed_by = excluded.closed_by, closed_why = excluded.closed_why, closed_at = excluded.closed_at,
+           closed_minor = excluded.closed_minor, closed_since = excluded.closed_since, version = billing.looked_after.version + 1, updated_at = now()",
+    )
+    .bind(&kind)
+    .bind(id)
+    .bind(found.club_id)
+    .bind(&actor)
+    .bind(why)
+    .bind(found.amount_minor)
+    .bind(found.since)
+    .execute(&mut **tx)
+    .await?;
+    let after = json!({ "kind": kind, "club_id": found.club_id, "reason": why, "amount_minor": found.amount_minor, "currency": found.currency });
+    audit(tx, &actor, "open_money.closed", ("open_money", id), None, None, Some(after)).await?;
+    let answer = Answer::new(StatusCode::OK, 1, &CloseOpen { reason: why.into() })?;
     change.finish(&app, answer).await
 }

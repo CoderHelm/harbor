@@ -200,9 +200,16 @@ CREATE TABLE billing.looked_after (
   staff_id   uuid,
   note       text,
   actor      jsonb NOT NULL,
+  -- closed by a person, for what it was then. It is open again when its sum or its day is another one
+  closed_by    jsonb,
+  closed_why   text CHECK (closed_why <> ''),
+  closed_at    timestamptz,
+  closed_minor bigint,
+  closed_since timestamptz,
   version    int NOT NULL DEFAULT 1,
   updated_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (kind, subject_id)
+  PRIMARY KEY (kind, subject_id),
+  CHECK (num_nonnulls(closed_by, closed_why, closed_at, closed_since) IN (0, 4))
 );
 
 -- When a payer was last spoken to or written to about what they owe.
