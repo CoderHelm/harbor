@@ -3,13 +3,16 @@
 //! A day is the club's own day. A number only counts clubs where the caller may read what it is made of.
 
 mod attendance;
+mod members;
 mod mend;
 mod numbers;
 mod overview;
 mod rows;
+mod span;
 mod sums;
 
 pub use attendance::*;
+pub use members::*;
 pub use mend::mend;
 pub use numbers::{Also, NUMBERS, Number};
 pub use overview::*;

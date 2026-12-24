@@ -37,6 +37,9 @@ CREATE TRIGGER count_booking AFTER INSERT OR UPDATE OF state, late ON bookings.b
 -- What began and what was asked on a day, over all clubs.
 CREATE INDEX membership_began ON memberships.membership (starts_on) WHERE void_from IS NULL;
 CREATE INDEX membership_began_at ON memberships.membership (club_id, starts_on) WHERE void_from IS NULL;
+-- Who left on a day, and who stood at another club or on another plan before one.
+CREATE INDEX membership_left ON memberships.membership (ends_on) WHERE void_from IS NULL AND ends_on IS NOT NULL;
+CREATE INDEX membership_change_placed ON memberships.membership_change (effective_on, membership_id) WHERE kind IN ('transfer_club', 'change_plan') AND state = 'done';
 CREATE INDEX membership_change_leaving ON memberships.membership_change (made_at) WHERE kind IN ('cancel', 'buy_out', 'cool_off');
 CREATE INDEX membership_change_moved ON memberships.membership_change (membership_id, number) WHERE kind = 'transfer_club' AND state = 'done';
 

@@ -10,14 +10,13 @@ use uuid::Uuid;
 
 use super::numbers::{ATTENDANCE, CLASSES, CLASSES_OF, CLASSES_ON, NOT_MARKED, Number, find};
 use super::overview::percent;
+use super::span::Span;
 use super::sums::{SPLIT, ready};
 use super::{Reach, moment, reaches, scope};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Result};
 
-/// The longest span, 52 weeks. It never reaches into the year before it.
-const LONGEST: i64 = 364;
 const MOST_ROWS: usize = 500;
 /// The most classes that are read one by one for an answer, and for each coach, which takes longer. Four weeks at 250 clubs, and one.
 const MOST_READ: i64 = 400_000;
@@ -319,29 +318,8 @@ pub async fn report_attendance(State(app): State<App>, caller: Caller, Query(q):
         .await?;
     let there = clubs.len();
     let clubs: Vec<(Uuid, NaiveDate)> = clubs.into_iter().filter(|(id, _)| sees(*id)).collect();
-    let over = clubs.iter().map(|(_, today)| *today).min().unwrap_or_else(|| Utc::now().date_naive()) - Days::new(1);
-    let to = q.to.unwrap_or(over);
-    if to > over {
-        return Err(Error::invalid("to", "This day is not over at all of these clubs. Choose an earlier one."));
-    }
-    let days = q.days.unwrap_or(28);
-    if !(1..=LONGEST).contains(&days) {
-        return Err(Error::invalid("days", "Choose 1 to 364 days."));
-    }
-    let from = q.from.unwrap_or(to - Days::new(days as u64 - 1));
+    let Span { from, to, back } = Span::new(clubs.iter().map(|c| c.1).min(), q.from, q.days, q.to, q.against.as_deref())?;
     let length = (to - from).num_days() + 1;
-    if !(1..=LONGEST).contains(&length) {
-        return Err(Error::invalid("from", "Choose a span of 1 day to 52 weeks."));
-    }
-    if from < NaiveDate::from_ymd_opt(1900, 1, 1).unwrap_or_default() {
-        return Err(Error::invalid("from", "Choose a later day."));
-    }
-    // Whole weeks, so that a Monday is held against a Monday.
-    let back = match q.against.as_deref() {
-        None | Some("before") => (length + 6) / 7 * 7,
-        Some("year") => LONGEST,
-        Some(_) => return Err(Error::invalid("against", "Choose before or year.")),
-    };
     let earlier = Days::new(back as u64);
     let span: Vec<NaiveDate> = from.iter_days().take(length as usize).collect();
     let days: Vec<NaiveDate> = span.iter().copied().chain(span.iter().map(|d| *d - earlier)).collect();
