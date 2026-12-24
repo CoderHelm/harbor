@@ -128,9 +128,50 @@ test("a change waits for a second person, and goes out once it is approved", asy
   await expect(page.locator(".top")).toContainText("live since");
 });
 
-test("nobody approves what they wrote", async () => {
+test("prices, discounts and codes each have one place", async () => {
+  const menu = page.getByRole("navigation", { name: "Menu" }), marked = menu.locator("[aria-current]");
+  await page.goto("/prices");
+  await expect(marked).toHaveText(["Prices"]);
+  await expect(page.locator(".views")).toHaveCount(0);
   await page.goto("/prices/offer");
-  await page.getByRole("button", { name: "New price rule or offer" }).click();
+  await expect(page).toHaveURL(/\/discounts$/);
+  await expect(marked).toHaveText(["Discounts"]);
+  await page.goto("/settings/clubs");
+  await page.getByLabel("Find a setting").fill("accounting");
+  await menu.getByRole("link", { name: "Tax and account codes" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tax and account codes");
+  const codes = await (await page.request.get("/v1/content?kind=account_map&limit=1")).json();
+  await page.goto(`/prices/account_map/${codes.items[0].id}`);
+  await expect(page).toHaveURL(/\/settings\/tax-codes\/account_map\//);
+});
+
+test("opening hours are found in the settings, also without a website", async () => {
+  const menu = page.getByRole("navigation", { name: "Menu" });
+  const session = await (await page.request.get("/v1/session")).json();
+  await page.route("**/v1/session", (r) => r.fulfill({ json: { ...session, website: false } }));
+  await page.goto("/settings/clubs");
+  await expect(menu.getByRole("link", { name: "Website and news" })).toHaveCount(0);
+  for (const words of ["opening hours", "holidays"]) {
+    await page.getByLabel("Find a setting").fill(words);
+    await expect(menu.locator(".settings a")).toHaveText(["Club hours"]);
+  }
+  await menu.getByRole("link", { name: "Club hours" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Club hours");
+  await expect(page.locator(".views")).toHaveCount(0);
+  await expect(page.getByRole("table", { name: "Club hours" }).getByRole("link").first()).toBeVisible();
+  // Whoever may only read content has no use for the entry.
+  await page.unroute("**/v1/session");
+  const reads = JSON.parse(JSON.stringify(session).replaceAll('"content.write"', '"content.read"').replaceAll('"content.publish"', '"content.read"'));
+  await page.route("**/v1/session", (r) => r.fulfill({ json: reads }));
+  await page.goto("/settings/clubs");
+  await expect(menu.getByRole("link", { name: "Clubs", exact: true })).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Club hours" })).toHaveCount(0);
+  await page.unroute("**/v1/session");
+});
+
+test("nobody approves what they wrote", async () => {
+  await page.goto("/discounts");
+  await page.getByRole("button", { name: "New discount" }).click();
   await page.getByLabel("Name").fill("Rowers");
   await page.getByLabel("Percentage off").fill("10");
   await page.getByRole("button", { name: "Start a draft" }).click();

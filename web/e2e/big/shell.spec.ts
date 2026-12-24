@@ -64,6 +64,55 @@ test("the menu starts folded on a tablet, and stays as somebody leaves it", asyn
   await expect(page.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: "Room bookings" })).toBeVisible();
 });
 
+test("on a tablet every setting is in the menu, and nothing moves when one is loaded", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto("/settings/clubs");
+  const menu = page.getByRole("navigation", { name: "Menu" });
+  await expect(menu.getByRole("link", { name: "Clubs" })).toHaveAttribute("aria-current", "page");
+  const all = await menu.locator(".settings a").evaluateAll((links) => links.map((a) => a.getAttribute("href")!));
+  expect(all.length).toBeGreaterThan(12);
+  for (const to of all) {
+    await page.goto(to);
+    expect(await page.evaluate(() => document.documentElement.dataset.in), to).toBe("open");
+    await expect(menu.locator(`.settings a[href="${to}"]`), to).toHaveAttribute("aria-current", "page");
+  }
+});
+
+test("every area opens one after the other", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/");
+  const menu = page.getByRole("navigation", { name: "Menu" }), closed = menu.getByRole("button", { expanded: false });
+  await expect(menu.getByRole("link").first()).toBeVisible();
+  for (let n = 0; n < 12 && (await closed.count()); n++) await closed.first().click();
+  await expect(closed).toHaveCount(0);
+  await expect(menu.getByRole("link", { name: "Payouts" })).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Companies" })).toBeVisible();
+});
+
+test("the area somebody is in stays open after the page is loaded again", async ({ page }) => {
+  await world(page, { at: "club-0-3" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/schedule");
+  const inside = page.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: "Room bookings" });
+  await expect(inside).toBeVisible();
+  await page.reload();
+  await expect(inside).toBeVisible();
+});
+
+test("forty clubs that nobody charges take a few lines, and none is left out", async ({ page }) => {
+  await world(page);
+  await page.route("**/v1/run-by", (r) => r.fulfill({ json: [] }));
+  await page.route("**/v1/billing/nobody-charges", (r) => r.fulfill({ json: Array.from({ length: 40 }, (_, n) => ({ club_id: `club-9-${n}`, club: `Tidewater ${n + 1}`, currency: "USD", memberships: 100 + n, monthly_minor: 1_000_000, since: "2026-12-01T00:00:00Z", why: "nobody_said" })) }));
+  await page.goto("/billing");
+  const lines = page.locator(".who-charges");
+  await expect(lines).toHaveCount(4);
+  await expect(lines.first()).toContainText("Tidewater 40");
+  await expect(lines.last()).toContainText("The same at 37 more clubs, with 4,366 memberships.");
+  await lines.last().getByRole("button", { name: "Show them" }).click();
+  await expect(lines).toHaveCount(40);
+});
+
 test("signing out leaves nothing about the person behind", async ({ page }) => {
   await world(page, { at: "club-0-3" });
   await page.goto("/schedule");

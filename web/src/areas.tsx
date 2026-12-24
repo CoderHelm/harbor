@@ -4,7 +4,7 @@ import { Activity } from "./pages/activity";
 import { PretendPage, PretendToPay, Stored } from "./pages/billing/account";
 import { Calendar, OneRelease, Releases, Reviews } from "./pages/content/going";
 import { Images } from "./pages/content/images";
-import { Paperwork, Prices, Rules, Sell, Website } from "./pages/content/lists";
+import { ClubHours, Discounts, Messages, Paperwork, Prices, Rules, Sell, TaxCodes, Website } from "./pages/content/lists";
 import { Entry } from "./pages/content/record";
 import { InvoicePage, Invoices } from "./pages/billing/invoices";
 import { Matching, PayoutPage } from "./pages/billing/matching";
@@ -46,7 +46,7 @@ import { may, type Session } from "./session";
 /** The areas of the menu, in this order. One without a page is not shown. */
 const order = ["Overview", "Front desk", "Calendar", "Members", "Billing", "Products", "Reports", "Settings"] as const;
 /** The parts of the settings, in this order. */
-export const parts = ["Organization", "People", "Rules", "Connections and data"] as const;
+export const parts = ["Organization", "People", "Rules", "Money", "Connections and data"] as const;
 
 export type Place = {
   area: (typeof order)[number]; /** Of a setting. */ part?: (typeof parts)[number]; name: string; to: string; page: ComponentType;
@@ -60,8 +60,6 @@ export type Place = {
   inner?: Record<string, ComponentType>;
   /** Fills the screen, without the frame. */
   alone?: boolean;
-  /** One view of the page that follows, which has its route. */
-  part_of?: boolean;
   /** Reached by a link, and in no menu. */
   linked?: boolean;
   /** Other words people look for it with. */
@@ -87,14 +85,15 @@ export const places: Place[] = [
   { area: "Billing", name: "Payments", to: "/payments", page: Payments, needs: ["billing.read"], also: "charges refunds money" },
   { area: "Billing", name: "Payouts", to: "/matching", page: Matching, needs: ["billing.read"], inner: { ":id": PayoutPage }, also: "bank matching unmatched checks cash" },
   { area: "Products", name: "Products", to: "/plans", page: Sell, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Sell, ":kind/:id/*": Entry }, also: "plans memberships packs services fees shop what you sell" },
-  { area: "Products", name: "Discounts", to: "/prices/offer", page: Prices, needs: ["content.read"], menu: ["content.write", "content.publish"], part_of: true, also: "offers codes promotions" },
-  { area: "Products", name: "Prices", to: "/prices", page: Prices, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Prices, ":kind/:id/*": Entry }, also: "offers discounts accounting tax" },
+  { area: "Products", name: "Discounts", to: "/discounts", page: Discounts, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Discounts, ":kind/:id/*": Entry }, also: "offers codes promotions price rules" },
+  { area: "Products", name: "Prices", to: "/prices", page: Prices, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Prices, ":kind/:id/*": Entry }, also: "price list cost" },
   { area: "Products", name: "Policies", to: "/rules", page: Rules, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Rules, ":kind/:id/*": Entry }, also: "freeze cancel unpaid booking policy signature rules agreements" },
-  { area: "Products", name: "Paperwork", to: "/paperwork", page: Paperwork, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Paperwork, ":kind/:id/*": Entry }, also: "documents waivers contracts forms messages signatures" },
+  { area: "Products", name: "Paperwork", to: "/paperwork", page: Paperwork, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Paperwork, ":kind/:id/*": Entry }, also: "documents waivers contracts forms signatures" },
   { area: "Products", name: "Price changes", to: "/price-increases", page: Increases, needs: ["memberships.read"], menu: ["content.write", "content.publish"], inner: { ":id": Increase } },
   { area: "Products", name: "Approvals", to: "/changes", page: Reviews, needs: ["content.read"], inner: { releases: Releases, "releases/:id": OneRelease, calendar: Calendar }, also: "review approve publish release calendar changes yes second person", linked: true },
   { area: "Settings", part: "Organization", name: "Clubs", to: "/settings/clubs", page: Clubs, needs: ["settings.manage"], inner: { new: NewClub }, also: "locations sites time zone currency" },
-  { area: "Settings", part: "Organization", name: "Website and news", to: "/website", page: Website, needs: ["content.read"], website: true, inner: { ":kind": Website, ":kind/:id/*": Entry }, also: "clubs hours content cms" },
+  { area: "Settings", part: "Organization", name: "Club hours", to: "/settings/club-hours", page: ClubHours, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": ClubHours, ":kind/:id/*": Entry }, also: "opening hours holidays closed address contact" },
+  { area: "Settings", part: "Organization", name: "Website and news", to: "/website", page: Website, needs: ["content.read"], website: true, inner: { ":kind": Website, ":kind/:id/*": Entry }, also: "pages content cms" },
   { area: "Settings", part: "Organization", name: "Images", to: "/images", page: Images, needs: ["content.read"], also: "photos pictures media library" },
   ...(HOSTED ? [{ area: "Settings" as const, part: "Organization" as const, name: "Your organization", to: "/settings/team", page: YourTeam, needs: ["settings.manage"], also: "address delete close leave" }] : []),
   // Whoever runs a server with many teams updates it, and may be let in to help.
@@ -105,7 +104,9 @@ export const places: Place[] = [
   { area: "Settings", part: "People", name: "Sign in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
   { area: "Settings", part: "People", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
   { area: "Settings", part: "Rules", name: "Schedule and booking", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications set up" },
-  { area: "Settings", part: "Rules", name: "Billing setup", to: "/billing-setup", page: Setup, needs: ["billing.read"], inner: { "*": Setup }, also: "provider tax accounts journal export settings income accounts" },
+  { area: "Settings", part: "Rules", name: "Automatic messages", to: "/settings/messages", page: Messages, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Messages, ":kind/:id/*": Entry }, also: "email text templates reminders" },
+  { area: "Settings", part: "Money", name: "Tax and account codes", to: "/settings/tax-codes", page: TaxCodes, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": TaxCodes, ":kind/:id/*": Entry }, also: "accounting revenue ledger category" },
+  { area: "Settings", part: "Money", name: "Billing setup", to: "/billing-setup", page: Setup, needs: ["billing.read"], inner: { "*": Setup }, also: "provider tax accounts journal export settings income accounts" },
   { area: "Settings", part: "Connections and data", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs developers" },
   { area: "Settings", part: "Connections and data", name: "Move data", to: "/move", page: MoveData, needs: ["imports.run", "export.read"], inner: { ":id": Import, "club/:id/*": MoveOf }, also: "import export files copy download" },
   { area: "Settings", part: "Connections and data", name: "Moving payments", to: "/moving-payments", page: MovingPayments, needs: ["billing.read"], inner: { ":view": MovingPayments }, also: "cards switch provider old system charge import" },
@@ -113,7 +114,7 @@ export const places: Place[] = [
 
 /** The areas and pages somebody may use. */
 export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && !p.linked && may(session, p.needs) && may(session, p.menu) && !(p.website && websiteOff(session))) })).filter((a) => a.pages.length > 0);
-/** Off until an organization turns it on. A server that does not say has it on. */
-const websiteOff = (session?: Session) => (session as { website?: boolean } | undefined)?.website === false;
+/** Off until an organization turns it on. Its pages can still be opened by their address. */
+const websiteOff = (session?: Session) => (session as { website?: boolean } | undefined)?.website !== true;
 /** The page an address belongs to. */
 export const placeOf = (path: string) => places.find((p) => p.to === path || (p.to !== "/" && path.startsWith(`${p.to}/`)));
