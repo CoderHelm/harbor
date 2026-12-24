@@ -8,7 +8,6 @@ use chrono::NaiveDate;
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
-use uuid::Uuid;
 
 use super::failures;
 use super::money::{About, MoneyFind, about, before, read_only};
