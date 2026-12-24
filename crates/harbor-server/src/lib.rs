@@ -46,8 +46,6 @@ pub mod reports;
 pub mod schedule;
 pub mod sealed;
 pub mod sign_in_rule;
-pub mod sign_in_rule;
-pub mod sign_in_rule;
 pub mod signin;
 pub mod staff;
 pub mod staff_find;
