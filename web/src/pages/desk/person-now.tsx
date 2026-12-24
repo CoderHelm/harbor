@@ -73,7 +73,7 @@ function MemberNow({ card, answer, club, point, stray, onAssigned, onRead, onOpe
   useEffect(() => { title.current?.focus(); }, [id]);
 
   const [word, why, look] = verdict(card, entry, answer.again, club.time_zone);
-  const debt = card.payers.find((p) => p.owes_minor > 0), sum = debt && money(debt.owes_minor, club.currency);
+  const debt = card.payers.find((p) => p.overdue_minor > 0) ?? card.payers.find((p) => p.owes_minor > 0), sum = debt && money(debt.overdue_minor || debt.owes_minor, club.currency);
   const papers = refused && reason === "unsigned", owing = refused && reason === "owes" && debt, first = card.classes.find((c) => c.state === "booked");
   const pays = debt && <Key k="P" kind={owing ? "main" : undefined} onClick={() => settle.pay(debt.person_id)}>{debt.method_id && !debt.declined_on ? `Charge ${debt.method}, ${sum}` : `Take ${sum}`}</Key>;
   const joins = <Key k="R" kind={refused && isOver(reason) ? "main" : undefined} onClick={() => onOpen("join")}>{reason === "ended" ? "Renew" : refused && isOver(reason) ? "Sell a membership" : "New membership"}</Key>;
@@ -110,7 +110,7 @@ function MemberNow({ card, answer, club, point, stray, onAssigned, onRead, onOpe
       <Facts rows={[
         ["Note", card.todos.some((t) => t.code === "note") && <>{card.todos.filter((t) => t.code === "note").map((t) => <span key={t.about_id} className="desk-note">{t.text} <TextButton disabled={done.busy} onClick={() => done.go(t.about_id!)}>Done</TextButton></span>)}</>],
         ["To sign", !papers && card.todos.some((t) => t.code === "sign") && <>{card.todos.filter((t) => t.code === "sign").map((t) => t.text).join(" ")} {settle.sign(false)}</>],
-        ["To pay", debt && !owing && sum],
+        ["To pay", debt && !owing && (debt.overdue_since ? `${sum}, due since ${date(debt.overdue_since)}` : sum)],
         ["Booked today", card.classes.length ? card.classes.map((c) => `${c.name}, ${clockOf(c.starts_local)}${c.state === "waiting" ? ", wait list" : ""}`).join("; ") : "Nothing"],
         ["Last visit", there ? (there === todayThere(club.time_zone) ? `Today, ${clockThere(card.last_in!, club.time_zone)}` : date(there)) : "First visit"],
         ["From the desk", <>{card.loans.map((l) => <span key={l.id} className="desk-note">{l.item} <TextButton disabled={back.busy} onClick={() => back.go(l)}>Give back</TextButton></span>)}<TextButton onClick={() => setAsking("lend")}>Lend</TextButton></>],

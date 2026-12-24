@@ -34,7 +34,7 @@ function Rules({ club }: { club: Club }) {
     <Section title={club.name} aside={r && <TextButton onClick={() => setEditing(true)}>Change</TextButton>}>
       {rules.error ? <Failed error={rules.error} again={() => rules.refetch()} /> : !r ? <Loading rows={4} /> : (
         <Facts rows={[
-          ["Unpaid balances", r.owes_limit_minor == null ? "The desk asks only when a bill stays unpaid" : r.owes_limit_minor === 0 ? "The desk asks about any unpaid balance" : `The desk asks when more than ${money(r.owes_limit_minor, club.currency)} is owed`],
+          ["Overdue bills", r.owes_limit_minor == null ? "The desk asks only when a bill stays unpaid" : r.owes_limit_minor === 0 ? "The desk asks once the days of grace are over" : `The desk asks when more than ${money(r.owes_limit_minor, club.currency)} is overdue`],
           ["Guests", r.guest_passes_month ? `${r.guest_passes_month} per member each month` : "None"],
           ["Code on a phone", `Changes every ${r.code_seconds} seconds`],
           ["Offline", `Doors keep working for ${r.allow_list_hours} hours`],
@@ -58,8 +58,8 @@ function RulesDialog({ rule, club, onClose }: { rule: Schemas["EntryRule"]; club
   return (
     <Dialog title={`Rules at ${club.name}`} onClose={onClose}>
       <form onSubmit={submit} noValidate>
-        <Tick label="Ask about any unpaid balance at the door" checked={stops} onChange={(e) => setStops(e.target.checked)} />
-        {stops && <MoneyField label="Only when they owe more than" currency={club.currency} value={limit} onChange={setLimit} />}
+        <Tick label="Ask about overdue bills at the door" checked={stops} onChange={(e) => setStops(e.target.checked)} />
+        {stops && <MoneyField label="Only when more than this is overdue" currency={club.currency} value={limit} onChange={setLimit} />}
         <Field label="Guests per member each month" name="guest_passes_month" inputMode="numeric" defaultValue={rule.guest_passes_month} error={save.wrong("guest_passes_month")} />
         <div className="two"><Field label="Seconds before the code changes" name="code_seconds" inputMode="numeric" defaultValue={rule.code_seconds} error={save.wrong("code_seconds")} hint="10 to 300" /><Field label="Hours doors keep working offline" name="allow_list_hours" inputMode="numeric" defaultValue={rule.allow_list_hours} error={save.wrong("allow_list_hours")} hint="1 to 168" /></div>
         {save.error && !fields.some(save.wrong) && <Failed error={save.error} />}

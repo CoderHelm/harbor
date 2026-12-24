@@ -1,14 +1,14 @@
 ---
-menu: Unpaid bills at the door
-description: Have the desk speak about money that is owed, after two weeks or from the first day.
+menu: Overdue bills at the door
+description: Have the desk speak about overdue bills, after two weeks or from the first day.
 order: 50
 who: Any role that can manage doors and entry, such as Club manager
 also: owe debt overdue balance door check first block entry unpaid suspend access
 ---
 
-# Speak about unpaid bills at the door
+# Speak about overdue bills at the door
 
-When a bill has stayed unpaid for two weeks, the desk says **Check first** in place of **Checked in**, with what is owed.
+When a bill has stayed unpaid for two weeks, the desk says **Check first** in place of **Checked in**, with the sum and the day, such as "Overdue: $45.00 since December 1".
 
 Staff can take the payment there, or press **Let in anyway** and write why. The reason stays with their name. A door without staff stays closed and sends the person to the desk. Paying ends it at once.
 
@@ -21,8 +21,18 @@ Staff can take the payment there, or press **Let in anyway** and write why. The 
 ## Ask from the first day
 
 1. Choose the club at the top and open **Settings**, **Access**.
-2. Press **Change** and tick **Ask about any unpaid balance at the door**.
-3. Write how much they may owe before that.
+2. Press **Change** and tick **Ask about overdue bills at the door**.
+3. Write how much may be overdue before that. With 0, the desk asks about anything overdue.
 4. Press **Save rules**.
+
+The desk begins to ask when your days of grace are over, which is also when the first letter can go out. With 3 days of grace, a bill that was due on December 1 is asked about from December 5. Until then the desk only shows it. You set the days in **Billing**, **Setup**.
+
+The desk never asks about:
+
+- a bill that is not due yet, or that is due today
+- a part of a payment plan that comes later
+- a payment that is on its way from the bank
+- a bill for which you agreed on a later day, until that day has passed
+- somebody whose payments another system still takes, while you move to Harbor
 
 Each club has its own rule, and asks only about what is owed at that club. Somebody who owes at Tidewater South still comes in at Tidewater North, and the desk there does not see the debt.

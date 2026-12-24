@@ -11,7 +11,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::access::{AtClub, Club, at_desk};
+use crate::access::{AtClub, Club, at_desk, facts};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
@@ -30,7 +30,7 @@ pub struct InLine {
     pub person_id: Uuid,
     pub name: String,
     pub photo: Option<i32>,
-    /// Why, as in `EntryDecision`.
+    /// Why, as in `EntryDecision`, as it stands now. It is `ok` once nothing is in the way any more.
     pub reason: String,
     pub words: String,
     /// When they were first refused on this visit.
@@ -116,7 +116,16 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtClu
     let mut db = app.pool.acquire().await?;
     let club = Club::read(&mut db, q.club_id).await?;
     let start = day_start(&club, club.today());
-    let waiting = waiting(&mut db, club.id, holder(&caller).0).await?;
+    let mut waiting = waiting(&mut db, club.id, holder(&caller).0).await?;
+    // Whoever has paid or signed since they were refused is not shown with the old reason.
+    let (now, ids) = (Utc::now(), waiting.iter().map(|w| w.person_id).collect::<Vec<_>>());
+    let facts = facts(&mut db, &club, &ids, now).await?;
+    for w in waiting.iter_mut().filter(|w| w.reason != "card_ended") {
+        if let Some(f) = facts.get(&w.person_id) {
+            let d = harbor_core::access::decide(f, club.clock(now));
+            (w.reason, w.words) = (d.reason, d.words);
+        }
+    }
     let came_in = sqlx::query_as(
         "WITH today AS (SELECT e.*, coalesce(e.person_id, e.guest_pass_id) AS who FROM access.entry e WHERE e.club_id = $1 AND e.let_in AND e.happened_at >= $2
            AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)),

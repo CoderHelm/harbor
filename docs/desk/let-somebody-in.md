@@ -27,7 +27,7 @@ To let somebody in although Harbor says no, press **Let in anyway** and choose t
 
 ## When there is a line
 
-Whoever is refused stands at the left under **At the desk**, the longest wait first. Press **Next in line**, or Enter, for the next one. When many wait, they stand together by reason.
+Whoever is refused stands at the left under **At the desk**, the longest wait first. Press **Next in line**, or Enter, for the next one. When many wait, they stand together by reason. Once somebody has paid or signed, the line says **May come in**.
 
 With two desks in one club, the other desk sees **With** and your first name beside the person you are seeing to, and gets somebody else. **Take over** is there for when a colleague is called away.
 

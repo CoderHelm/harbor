@@ -192,7 +192,7 @@ input[list]:not([type="checkbox"], [type="radio"]) { padding-right: 36px; backgr
   .pages > div { flex-wrap: wrap; gap: 0 22px; height: auto; min-height: 52px; } .pages b { margin: 0; line-height: 52px; } .pages nav { order: 1; width: 100%; gap: 22px; overflow-x: auto; scrollbar-width: none; } .pages nav a:focus-visible { outline-offset: -2px; } .pages .more { display: none; } .pages :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; }
   h1 { font-size: 1.5rem; line-height: 1.875rem; } .top { flex-wrap: wrap; gap: 16px; padding: 28px 0 24px; } .top > div:not(.actions) { flex: 1 0 100%; } .top p { font-size: 1rem; line-height: 1.5rem; } .top .actions { width: 100%; }
   .person { gap: 16px; } .person .initials { width: 64px; height: 64px; font-size: 1.25rem; } .person > div:not(.actions) { flex: 1 0 calc(100% - 80px); }
-  .views { margin-inline: -20px; padding-inline: 20px; } .views a { padding-top: 10px; padding-bottom: 8px; }
+  .views { margin-inline: -16px; padding-inline: 16px; } .views a { padding-top: 10px; padding-bottom: 8px; }
   .columns { grid-template-columns: minmax(0, 1fr); gap: 0; } .section, .now { margin-bottom: 32px; } .section > header { flex-wrap: wrap; gap: 4px 24px; }
   .facts > div { grid-template-columns: 120px minmax(0, 1fr); } .now { flex-wrap: wrap; padding: 18px; } .now .actions { width: 100%; } .now .actions > .button { flex: 1; }
   .button.small, .link { min-height: 40px; } .sum:not(.outcome *, .paper *) > div { align-items: center; min-height: 40px; padding-block: 0; } .sum:not(.outcome *, .paper *) > :last-child { min-height: 48px; } .links { align-items: center; } .search > input[type] { width: 100%; } .search select { flex: 1; }

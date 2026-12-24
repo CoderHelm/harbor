@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::access::{AtClub, Club, Found, at_desk, facts, may_enter, rule, who};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::debts;
 use crate::change::{self, Answer, audit, begin_change, event};
 use crate::documents;
 use crate::error::{Error, Problem, Result};
@@ -56,6 +57,14 @@ pub struct Payer {
     pub person_id: Uuid,
     pub name: String,
     pub owes_minor: i64,
+    /// The part of it that should have been paid by yesterday. What is on its way or has a later day is not in it.
+    #[sqlx(default)]
+    pub overdue_minor: i64,
+    /// The day the oldest of it was due.
+    #[sqlx(default)]
+    pub overdue_since: Option<NaiveDate>,
+    #[serde(skip)]
+    account_id: Option<Uuid>,
     /// The card or bank account on file that is charged first. Empty when there is none that still works.
     pub method_id: Option<Uuid>,
     pub method: Option<String>,
@@ -196,8 +205,8 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         .collect();
     let decision = decide(person);
 
-    let payers: Vec<Payer> = sqlx::query_as(
-        "SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, coalesce((SELECT sum(l.amount_minor) FROM billing.account a
+    let mut payers: Vec<Payer> = sqlx::query_as(
+        "SELECT p.id AS person_id, own.id AS account_id, p.first_name || ' ' || p.last_name AS name, coalesce((SELECT sum(l.amount_minor) FROM billing.account a
              JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE a.person_id = p.id AND a.club_id = $2 AND a.currency = $3), 0)::bigint AS owes_minor,
            w.id AS method_id, w.label AS method, t.on_day AS declined_on, t.why AS declined_why
          FROM people.person p LEFT JOIN billing.account own ON own.person_id = p.id AND own.club_id = $2 AND own.currency = $3
@@ -214,6 +223,13 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     .bind(&club.time_zone)
     .fetch_all(&mut *db)
     .await?;
+
+    let accounts: Vec<Uuid> = payers.iter().filter(|p| p.owes_minor > 0).filter_map(|p| p.account_id).collect();
+    for l in debts::overdue_of(&mut *db, club.id, &accounts, today).await? {
+        if let Some(p) = payers.iter_mut().find(|p| p.account_id == Some(l.account_id)) {
+            (p.overdue_minor, p.overdue_since) = (l.minor, l.since);
+        }
+    }
 
     let todos = todos(&mut *db, person, club, today, &who.first_name, who.birth_date, &payers, &decision).await?;
     let month = today.with_day(1).unwrap_or(today);

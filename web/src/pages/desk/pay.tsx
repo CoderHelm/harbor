@@ -48,7 +48,7 @@ const ended: Record<string, string> = { declined: "The payment was declined", pe
 
 /** What somebody owes, from the card on file or another way. Enter takes nothing here: money moves by its own button only. */
 export function DeskPayment({ club, point, payer, onClose, onPaid }: { club: Club; point?: string; payer: Schemas["Payer"]; onClose: () => void; onPaid: () => void }) {
-  const [amount, setAmount] = useState<number | null>(payer.owes_minor);
+  const [amount, setAmount] = useState<number | null>(payer.overdue_minor || payer.owes_minor);
   // A card that was just declined is not the first thing to try again.
   const [stored, setStored] = useState(Boolean(payer.method_id) && !payer.declined_on);
   const its = useWay(club.id, [], false);

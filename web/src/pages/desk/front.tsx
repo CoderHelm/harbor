@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type KeyboardEvent as Press, useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Link } from "react-router";
 import api, { ask, once, type Schemas } from "../../api";
 import { count, many } from "../../format";
@@ -261,7 +262,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
       {leaving && (
         <Dialog title="Leave this sale?" onClose={() => setLeaving(undefined)}>
           <p>{many(basket.reduce((n, l) => n + l.quantity, 0), "item")} not paid for.</p>
-          <footer><Button onClick={() => { const { then } = leaving; setLeaving(undefined); setBasket([]); sale.current = false; then(); }}>Leave the sale</Button><Button kind="main" data-first onClick={() => setLeaving(undefined)}>Keep selling</Button></footer>
+          <footer><Button onClick={() => { const { then } = leaving; flushSync(() => { setLeaving(undefined); setBasket([]); }); sale.current = false; then(); }}>Leave the sale</Button><Button kind="main" data-first onClick={() => setLeaving(undefined)}>Keep selling</Button></footer>
         </Dialog>
       )}
       {panel === "drawer" && <DrawerDialog club={club} point={point} onClose={close} />}

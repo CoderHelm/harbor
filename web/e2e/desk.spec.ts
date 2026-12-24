@@ -75,6 +75,14 @@ const line = () => page.getByRole("region", { name: "At the desk" });
 const cameIn = () => page.getByRole("region", { name: "Came in" });
 const personAt = (name: string, on = page) => on.getByRole("article", { name, exact: true });
 const codeOf = async (c: Card) => (await get<{ code: string }>(`/v1/people/${c.person_id}/entry-code`)).code;
+/** The number of somebody who came in today. */
+async function somePhone() {
+  for (const { person_id: id } of (await get<{ entries: { person_id: string | null }[] }>(`/v1/desk/entries?club_id=${club}&limit=100`)).entries) {
+    const { phone } = id ? await get<{ phone: string | null }>(`/v1/desk/people/${id}?club_id=${club}`) : { phone: null };
+    if (phone) return phone;
+  }
+  throw new Error("nobody in the demo has a phone number");
+}
 const large = [...looks, ["light", 1728, 1080], ["dark", 1728, 1080], ["light", 2560, 1300]] as const;
 /** Everything the page asks the server to change, for tests of what must not happen. */
 function changes() {
@@ -200,6 +208,9 @@ test("somebody without a card is found by name and let in with the keyboard alon
 
 test("somebody another desk has is not taken by accident, and can be taken over", async () => {
   await openDesk();
+  const [over] = await refused("ended", 1);
+  await scan((await get<{ code: string }>(`/v1/people/${over!.id}/entry-code`)).code);
+  await expect(line().getByRole("button", { name: new RegExp(over!.name) })).toBeVisible();
   const { waiting } = await get<{ waiting: { person_id: string; name: string }[] }>(`/v1/desk/floor?club_id=${club}`);
   expect(waiting.length, "somebody was refused before").toBeGreaterThan(0);
   const [first] = waiting;
@@ -221,7 +232,7 @@ test("forty in line are grouped by what is in the way", async () => {
   const waiting = Array.from({ length: 40 }, (_, n) => ({ person_id: crypto.randomUUID(), name: `Member ${n + 1}`, photo: null, reason: reasons[n % 4], words: "", since: new Date(Date.now() - (40 - n) * 20_000).toISOString(), taken_by: null, mine: false }));
   await page.route("**/v1/desk/floor?*", (route) => route.fulfill({ json: { waiting, came_in: [], in_today: 0 } }));
   await openDesk();
-  await expect(line().getByRole("heading", { name: "Payment due10" })).toBeVisible();
+  await expect(line().getByRole("heading", { name: /^Overdue ?10$/ })).toBeVisible();
   await expect(line().getByRole("button")).toHaveCount(40);
   // The list moves by itself, and the page stays where it is.
   expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
@@ -233,7 +244,7 @@ test("forty in line are grouped by what is in the way", async () => {
 test("the one main button is what puts it right, and there is none when nothing here does", async () => {
   const id = member.person_id, card = await get<Card & { todos: unknown[]; payers: object[] }>(`/v1/desk/people/${id}?club_id=${club}`);
   const cases = [
-    ["desk-owes", "owes", "A bill has not been paid. 129.00 USD is owed.", "Check first", [/^Charge Visa 4417, \$129\.00/]],
+    ["desk-owes", "owes", "Overdue: 129.00 USD since 2030-01-01.", "Check first", [/^Charge Visa 4417, \$129\.00/]],
     ["desk-hours", "outside_hours", "Off peak starts at 14:00 today.", "Check first", []],
     ["desk-paused", "frozen", "The membership is frozen.", "No entry", [/^End the freeze/]],
     ["desk-blocked", "blocked", "Blocked from coming in. Unpaid damage.", "No entry", []],
@@ -241,7 +252,7 @@ test("the one main button is what puts it right, and there is none when nothing 
     ["desk-ended", "ended", "The membership ended on 2030-01-31.", "No entry", [/^Renew/]],
   ] as const;
   for (const [name, reason, words, word, black] of cases) {
-    const payer = { person_id: id, name: nameOf(member), owes_minor: reason === "owes" ? 12_900 : 0, method_id: crypto.randomUUID(), method: "Visa 4417", declined_on: null, declined_why: null };
+    const payer = { person_id: id, name: nameOf(member), owes_minor: reason === "owes" ? 12_900 : 0, overdue_minor: reason === "owes" ? 12_900 : 0, overdue_since: null, method_id: crypto.randomUUID(), method: "Visa 4417", declined_on: null, declined_why: null };
     await page.route(`**/v1/desk/people/${id}*`, (route) => route.fulfill({ json: { ...card, todos: [], payers: [payer], decision: { ...card.decision, allowed: false, reason, words } } }));
     await openDesk();
     await field().fill(nameOf(member));
@@ -315,7 +326,7 @@ test("a new member is asked for once, on one page, and is not taken for somebody
   await form.getByLabel("Last name").fill("Ashdown");
   await expect(here).toHaveCount(0);
   // The same phone number is the same person until somebody says otherwise.
-  const { phone } = await get<{ phone: string }>(`/v1/desk/people/${member.person_id}?club_id=${club}`);
+  const phone = await somePhone();
   await form.getByLabel("Phone").fill(phone);
   await expect(form.getByRole("region").filter({ hasText: "has this phone number already" })).toBeVisible();
   const heard = changes();
@@ -467,16 +478,21 @@ test("a whole morning at the desk, from the first scan to a line of ten", async 
   await expect(debtor.getByText("Check first")).toHaveCount(0);
   const paid = await get<{ payers: { owes_minor: number }[] }>(`/v1/desk/people/${owes!.id}?club_id=${club}`);
   expect(Math.max(...paid.payers.map((p) => p.owes_minor))).toBe(0);
+  await expect(line().getByText("May come in")).toBeVisible();
+  await debtor.getByRole("button", { name: "Check in" }).click();
+  await expect(line().getByRole("button", { name: new RegExp(owes!.name) })).toHaveCount(0);
 
   // A waiver is missing. The parent is on the way.
-  await scan(await codeOf(child));
+  const young = (await refused("unsigned", 2)).find((p) => p.id !== child.person_id);
+  await scan(await code(young!.id));
+  await expect(personAt(young!.name).getByText("Check first")).toBeVisible();
   await page.keyboard.press("l");
   await next.getByRole("radio").first().check();
   await next.getByRole("button", { name: "Let in" }).click();
-  await expect(personAt(nameOf(child)).getByText("Let in", { exact: true })).toBeVisible();
+  await expect(personAt(young!.name).getByText("Let in", { exact: true })).toBeVisible();
 
   // Somebody new joins, and freezes before the first month is over.
-  await page.getByRole("button", { name: "New member" }).click();
+  await page.getByRole("button", { name: "New member", exact: true }).click();
   const form = page.getByRole("article", { name: "New member" });
   await form.getByLabel("First name").fill("Ottilie");
   await form.getByLabel("Last name").fill("Langmere");

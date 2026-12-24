@@ -67,6 +67,19 @@ pub async fn front_desk(app: &App) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// One club asks about overdue bills at the door from the first day.
+pub async fn asks_about_bills(db: &PgPool) -> anyhow::Result<()> {
+    sqlx::query("UPDATE billing.club_settings SET grace_days = 0 WHERE club_id IN (SELECT id FROM platform.club WHERE name = 'Tidewater Foundry')")
+        .execute(db)
+        .await?;
+    sqlx::query(
+        "INSERT INTO access.club_rule (club_id, owes_limit_minor) SELECT id, 0 FROM platform.club WHERE name = 'Tidewater Foundry' ON CONFLICT DO NOTHING",
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 async fn places(db: &PgPool, clubs: &[Club]) -> anyhow::Result<Vec<Uuid>> {
     let mut desks = Vec::new();
     for (n, club) in clubs.iter().enumerate() {

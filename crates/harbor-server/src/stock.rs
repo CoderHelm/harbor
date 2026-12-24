@@ -37,6 +37,7 @@ pub struct Shelf {
     /// How many were sold at this club in the last 30 days. Only in the list of what a club sells.
     #[sqlx(default)]
     #[serde(default)]
+    #[schema(required = true)]
     pub sold_lately: i64,
 }
 const SHELF: &str =

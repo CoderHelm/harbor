@@ -3,7 +3,8 @@ import { inWords } from "../schedule/data";
 
 /** Why somebody is not let in, in two or three words. */
 const short: Record<string, string> = {
-  owes: "Payment due", unsigned: "Not signed", frozen: "Membership frozen", ended: "Membership ended", no_membership: "No membership", other_club: "Not at this club",
+  ok: "May come in",
+  owes: "Overdue", unsigned: "Not signed", frozen: "Membership frozen", ended: "Membership ended", no_membership: "No membership", other_club: "Not at this club",
   not_started: "Not started yet", outside_hours: "Outside plan hours", blocked: "Blocked", closed: "Record closed", card_ended: "Card switched off", unknown: "Not known",
 };
 export const shortWhy = (reason: string) => short[reason] ?? "Check first";

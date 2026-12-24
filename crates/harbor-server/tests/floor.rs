@@ -48,7 +48,11 @@ async fn whoever_is_refused_waits_until_they_are_let_in_or_turned_away(pool: PgP
     assert_eq!((names(&now)[0], &now["waiting"][0]["since"]), ("Una Moss", &since));
 
     p.made("/v1/desk/entries", json!({ "club_id": p.club, "person_id": una, "let_in": false, "note": "Left" })).await;
+    assert_eq!(floor(&p, &p.staff).await["waiting"][0]["reason"], "no_membership");
     member(&p.app.pool, dov, &[dov], p.club, p.plan, "active").await;
+    // What was in the way is gone. They still wait until somebody checks them in.
+    let now = floor(&p, &p.staff).await;
+    assert_eq!((names(&now)[0], &now["waiting"][0]["reason"]), ("Dov Moss", &json!("ok")));
     let made = p.scan("LN11").await;
     assert_eq!(made["entry"]["let_in"], true);
     let now = floor(&p, &p.staff).await;
@@ -193,7 +197,7 @@ async fn the_search_counts_and_puts_who_is_here_first(pool: PgPool) {
     let away = person(db, p.other_club, "Hal", "1991-02-03").await;
     let find = async |who: &Client, text: &str| who.get(&format!("/v1/desk/find?club_id={}&text={text}", p.club)).await.body;
     let found = find(&p.staff, "ha").await;
-    assert_eq!((found["people"].as_array().unwrap().len(), &found["total"], &found["more"]), (8, &json!(12), &json!(false)));
+    assert_eq!((found["people"].as_array().unwrap().len(), &found["total"], &found["more"]), (10, &json!(12), &json!(false)));
     assert_eq!(found["people"][0]["name"], "Hana00 Moss");
     // Two letters count where a name begins, three anywhere in it.
     assert_eq!(find(&p.staff, "an").await["total"], 0);

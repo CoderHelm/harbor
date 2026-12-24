@@ -33,7 +33,7 @@ export function Line({ club, open, folds, onOpen }: { club: Schemas["Club"]; ope
     <li key={w.person_id}>
       <button type="button" className="line-row" aria-current={w.person_id === open || undefined} onClick={() => onOpen(w.person_id, w.name)}>
         <Face id={w.person_id} name={w.name} photo={w.photo} />
-        <span><strong>{w.name}</strong>{w.taken_by && !w.mine ? <small>With {w.taken_by.split(" ")[0]}</small> : says && <small className="problem">{shortWhy(w.reason)}</small>}</span>
+        <span><strong>{w.name}</strong>{w.taken_by && !w.mine ? <small>With {w.taken_by.split(" ")[0]}</small> : says && <small className={w.reason === "ok" ? undefined : "problem"}>{shortWhy(w.reason)}</small>}</span>
         <time>{clockThere(w.since, club.time_zone)}</time>
       </button>
     </li>
