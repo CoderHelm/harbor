@@ -136,7 +136,7 @@ pub async fn offered(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let all = sqlx::query_as(
         "SELECT a.id, a.name, c.id AS company_id, c.name AS company, a.plan_id, a.basis_points, a.starts_on, a.ends_on
          FROM people.company_agreement a JOIN people.company c ON c.id = a.company_id
-         WHERE (a.ends_on IS NULL OR a.ends_on >= current_date - 1) AND EXISTS (SELECT 1 FROM people.company_employee e WHERE e.company_id = c.id AND e.left_on IS NULL
+         WHERE (a.ends_on IS NULL OR a.ends_on >= (SELECT min(platform.today(id)) FROM platform.club)) AND EXISTS (SELECT 1 FROM people.company_employee e WHERE e.company_id = c.id AND e.left_on IS NULL
            AND (e.person_id = $1 OR e.person_id IN (SELECT them.person_id FROM people.household_member me JOIN people.household_member them ON them.household_id = me.household_id AND them.left_on IS NULL
              WHERE me.person_id = $1 AND me.left_on IS NULL)))
          ORDER BY lower(c.name), a.starts_on DESC, a.id",
