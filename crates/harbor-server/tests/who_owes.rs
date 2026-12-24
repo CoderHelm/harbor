@@ -117,10 +117,19 @@ async fn the_list_is_what_the_ledger_and_the_rules_say_for_every_payer(pool: PgP
     // Rows made by the step itself, as in a server that is updated, say the same.
     sqlx::query("TRUNCATE billing.owing").execute(&pool).await.unwrap();
     let step = include_str!("../migrations/0063_who_owes.sql");
-    let fill = &step[step.find("SELECT billing.keep_owing(array_agg").unwrap()..];
+    let fill = &step[step.find("INSERT INTO billing.owing (account_id, club_id, currency, person_id").unwrap()..];
     sqlx::raw_sql(AssertSqlSafe(fill.to_string())).execute(&pool).await.unwrap();
     assert_eq!(off(&pool).await, 0);
-    same(&pool, &client, &ORDERS[..1]).await;
+    let needs = same(&pool, &client, &ORDERS).await;
+    debts::refresh(&app).await.unwrap();
+    assert_eq!(off(&pool).await, 0);
+    assert_eq!(same(&pool, &client, &ORDERS[..1]).await, needs);
+
+    // A new name counts at once.
+    let renamed = "UPDATE people.person SET last_name = 'Zzyx' WHERE id = (SELECT person_id FROM billing.owing WHERE open_minor > 0 AND person_id IS NOT NULL ORDER BY account_id LIMIT 1)";
+    sqlx::query(renamed).execute(&pool).await.unwrap();
+    assert_eq!(off(&pool).await, 0);
+    assert_eq!(client.get("/v1/billing/debts?search=zzyx").await.body["people"], 1);
 
     // New rules of a club hold at once, before anything is worked out again.
     sqlx::query("UPDATE billing.provider_account SET state = 'off'").execute(&pool).await.unwrap();

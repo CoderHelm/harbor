@@ -1,5 +1,7 @@
 //! Who owes, and what is done about it. The steps are the club's own list.
 
+use std::time::{Duration, Instant};
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -410,7 +412,8 @@ fn rows() -> String {
 /// club. Asked again where time or the rules may have changed the answer.
 pub const NEEDS_PERSON: &str = "CASE WHEN a.sure_until > now() AND a.rules = coalesce(r.number, 0) THEN a.needs_person ELSE billing.needs_person(d) END";
 
-/// Works out again what time or new rules may have changed. Whoever reads before that asks for each one.
+/// Works out again what time or new rules may have changed, for a minute at most. What is left waits for the next time,
+/// and whoever reads before that asks for each one.
 pub async fn refresh(app: &App) -> Result<()> {
     let due: Vec<Uuid> = sqlx::query_scalar(
         "SELECT a.account_id FROM billing.debt_case d JOIN billing.owing a ON a.account_id = d.account_id LEFT JOIN billing.owing_rules r ON r.club_id = a.club_id
@@ -418,29 +421,30 @@ pub async fn refresh(app: &App) -> Result<()> {
     )
     .fetch_all(&app.pool)
     .await?;
-    keep(app, &due).await.map(drop)
-}
-
-/// Compares what is kept about the payers of a club with the ledger, and puts right what differs.
-async fn compare(app: &App, club: Uuid) -> Result<()> {
-    let off: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM billing.owing_off($1) AS id ORDER BY id").bind(club).fetch_all(&app.pool).await?;
-    let mended = keep(app, &off).await?;
-    if mended > 0 {
-        tracing::error!(%club, mended, "the list of who owes was not what the ledger says, and is put right");
+    let begun = Instant::now();
+    for some in due.chunks(TOGETHER) {
+        if begun.elapsed() > Duration::from_secs(60) {
+            break;
+        }
+        sqlx::query("SELECT billing.keep_owing($1)").bind(some).execute(&app.pool).await?;
     }
     Ok(())
 }
 
-/// One payer at a time, each held first as for any other change.
-async fn keep(app: &App, payers: &[Uuid]) -> Result<i64> {
-    let mut written = 0;
-    for payer in payers {
-        let mut tx = app.pool.begin().await?;
-        hold(&mut tx, *payer).await?;
-        written += sqlx::query_scalar::<_, i64>("SELECT billing.keep_owing(ARRAY[$1])").bind(payer).fetch_one(&mut *tx).await?;
-        tx.commit().await?;
+/// How many payers are held at once while their rows are written.
+const TOGETHER: usize = 50;
+
+/// Compares what is kept about the payers of a club with the ledger, and puts right what differs.
+async fn compare(app: &App, club: Uuid) -> Result<()> {
+    let off: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM billing.owing_off($1) AS id ORDER BY id").bind(club).fetch_all(&app.pool).await?;
+    let mut mended = 0;
+    for some in off.chunks(TOGETHER) {
+        mended += sqlx::query_scalar::<_, i64>("SELECT billing.keep_owing($1, true)").bind(some).fetch_one(&app.pool).await?;
     }
-    Ok(written)
+    if mended > 0 {
+        tracing::error!(%club, mended, "the list of who owes was not what the ledger says, and is put right");
+    }
+    Ok(())
 }
 
 /// Everyone with something that is not paid. The filters find only what is being collected.
@@ -454,7 +458,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<DebtFi
         }
         Some("amount") => "open_minor DESC, opened_on",
         Some("oldest") => "opened_on NULLS LAST, open_minor DESC",
-        Some("name") => "lower(payer)",
+        Some("name") => "payer",
         Some(_) => return Err(Error::invalid("sort", "That is not something debts can be sorted by.")),
     };
     const NO_METHOD: &str = "(a.method_until IS NULL OR a.method_until < c.today)";
@@ -471,20 +475,21 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<DebtFi
     };
     // Worked out for all of them only where the order asks for it.
     let needs = if order.contains("needs_person") { &format!("d.id IS NOT NULL AND {NEEDS_PERSON}") } else { "false" };
-    let payer = if order.contains("payer") { PAYER } else { "NULL::text" };
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
     let sql = format!(
         "WITH k AS MATERIALIZED (
-           SELECT a.account_id, a.person_id, a.company_id, a.currency::text AS currency, a.open_minor, d.id, d.opened_on, d.promised_on, {NO_METHOD} AS no_method, {WRITE_OFF} AS write_off, {needs} AS needs_person, {payer} AS payer
+           SELECT a.account_id, a.person_id, a.company_id, a.currency::text AS currency, a.open_minor, d.id, d.opened_on, d.promised_on, {NO_METHOD} AS no_method, {WRITE_OFF} AS write_off, {needs} AS needs_person, a.payer
            FROM billing.owing a JOIN (SELECT id, (now() AT TIME ZONE time_zone)::date AS today FROM platform.club OFFSET 0) c ON c.id = a.club_id
              LEFT JOIN billing.owing_rules r ON r.club_id = a.club_id LEFT JOIN billing.debt_case d ON d.account_id = a.account_id AND d.state = 'open'
-           WHERE a.open_minor > 0 AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND ($2::uuid IS NULL OR a.club_id = $2) AND ($3::text IS NULL OR lower({PAYER}) LIKE $3) AND {filter})
+           WHERE a.open_minor > 0 AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND ($2::uuid IS NULL OR a.club_id = $2) AND ($3::text IS NULL OR a.payer LIKE $3) AND {filter})
          SELECT ARRAY(SELECT account_id FROM k ORDER BY {order}, account_id LIMIT $4 OFFSET $5), (SELECT count(*) FROM k),
            (SELECT count(*) FROM (SELECT FROM k WHERE person_id IS NOT NULL GROUP BY person_id) x), (SELECT count(*) FROM (SELECT FROM k WHERE company_id IS NOT NULL GROUP BY company_id) x),
            ARRAY(SELECT currency FROM k GROUP BY currency ORDER BY currency), ARRAY(SELECT sum(open_minor)::bigint FROM k GROUP BY currency ORDER BY currency)"
     );
     type Found = (Vec<Uuid>, i64, i64, i64, Vec<String>, Vec<i64>);
+    // Read for the filters it has: a plan that is kept for all of them is a slow one for some.
     let (page, count, people, companies, currencies, sums): Found = sqlx::query_as(fixed(sql))
+        .persistent(false)
         .bind(&clubs)
         .bind(q.club_id)
         .bind(&search)
