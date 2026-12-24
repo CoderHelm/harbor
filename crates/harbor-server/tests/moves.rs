@@ -2975,7 +2975,13 @@ async fn a_move_can_be_read_in_every_state_and_reading_it_leaves_nothing_behind(
         now(&boss, &north, &turn).await
     };
     let switched = run("the first time").await;
-    let returned = back(&app, &boss, &north, &switched).await;
+    let path = format!("/v1/moves/{north}/turns/{}", switched["id"].as_str().unwrap());
+    let mark = boss.get(&format!("{path}/shares")).await.body["mark"].clone();
+    let asked = boss.send("POST", &format!("{path}/back"), Some(json!({ "reason": "The doors do not open", "shares": mark }))).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    read_all(&pool, &boss, &north, switched["id"].as_str(), "going back").await;
+    crate::common::program(&app).await.run(Job::Turn(switched["id"].as_str().unwrap().parse().unwrap()), None).await.unwrap();
+    let returned = now(&boss, &north, switched["id"].as_str().unwrap()).await;
     assert_eq!(returned["state"], "back", "{returned}");
     read_all(&pool, &boss, &north, returned["id"].as_str(), "went back").await;
 
