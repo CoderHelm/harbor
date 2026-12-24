@@ -18,9 +18,9 @@ const all: Col<Debt>[] = [
   { key: "late_days", name: "Days late", width: 100, right: true, sort: "late_days", cell: (r) => (r.late_days ? count(r.late_days) : null), phone: "below", small: (r) => (r.late_days ? `${many(r.late_days, "day")} late` : null) },
   { key: "why", name: "Why", width: 165, sort: "why", cell: (r) => (r.why ? whys[r.why] ?? r.why : r.late_days ? null : "Not due yet") },
   { key: "card", name: "Payment method", width: 170, off: true, cell: (r) => r.card },
-  { key: "tries", name: "Tries", width: 75, right: true, sort: "tries", cell: (r) => r.tries || null },
-  { key: "told_on", name: "Last reminder", width: 130, sort: "told_on", cell: (r) => r.told_on && date(r.told_on) },
-  { key: "phone", name: "Phone", width: 150, cell: (r) => r.phone && phone(r.phone) },
+  { key: "tries", name: "Tries", width: 75, spare: 2, right: true, sort: "tries", cell: (r) => r.tries || null },
+  { key: "told_on", name: "Last reminder", width: 130, spare: 3, sort: "told_on", cell: (r) => r.told_on && date(r.told_on) },
+  { key: "phone", name: "Phone", width: 150, spare: 1, cell: (r) => r.phone && phone(r.phone) },
   { key: "plan", name: "Membership", width: 150, off: true, cell: (r) => r.plan },
   { key: "invoices", name: "Invoices", width: 90, right: true, off: true, cell: (r) => r.invoices },
 ];

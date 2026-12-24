@@ -9,16 +9,49 @@ use std::collections::BTreeSet;
 use common::{Browser, app};
 use harbor::{app::App, demo, people_find};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, PgPool};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
+use tokio::sync::{Mutex, OnceCell};
 use uuid::Uuid;
 
-/// The invented clubs with 1,200 members, their bills and their debts.
+/// The invented clubs with 1,200 members, their bills and their debts. They are made once, and every test gets a copy.
 async fn filled(pool: &PgPool) -> (App, Browser) {
+    static MADE: OnceCell<String> = OnceCell::const_new();
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
+    let own = pool.connect_options().get_database().unwrap().to_string();
+    let mut beside = beside(pool).await;
+    let made = MADE
+        .get_or_init(|| async {
+            let mut beside = self::beside(pool).await;
+            let done = Box::pin(demo::clubs(&app(pool.clone()), 1_200, false, true)).await.unwrap();
+            assert_eq!(done.state, "done", "{:?}", done.failure);
+            // Nothing says which test is the last, so what a run left behind goes a day later.
+            let now = chrono::Utc::now().timestamp();
+            let left: Vec<String> =
+                sqlx::query_scalar("SELECT datname::text FROM pg_database WHERE datname LIKE 'filled\\_%'").fetch_all(&mut beside).await.unwrap();
+            for old in left.iter().filter(|d| d.split('_').nth(1).and_then(|at| at.parse().ok()).is_some_and(|at: i64| at < now - 86_400)) {
+                sqlx::query(AssertSqlSafe(format!("DROP DATABASE IF EXISTS \"{old}\" WITH (FORCE)"))).execute(&mut beside).await.unwrap();
+            }
+            let name = format!("filled_{now}_{}", std::process::id());
+            copy(&mut beside, &own, &name).await;
+            name
+        })
+        .await;
+    {
+        let _one = ONE_AT_A_TIME.lock().await;
+        sqlx::query(AssertSqlSafe(format!("DROP DATABASE \"{own}\" WITH (FORCE)"))).execute(&mut beside).await.unwrap();
+        copy(&mut beside, made, &own).await;
+    }
     let app = app(pool.clone());
-    let done = Box::pin(demo::clubs(&app, 1_200, false, true)).await.unwrap();
-    assert_eq!(done.state, "done", "{:?}", done.failure);
     let boss = Browser::staff(&app, "boss@example.com", &[]).await;
     (app, boss)
+}
+/// A connection to the same server, beside the database of the test.
+async fn beside(pool: &PgPool) -> PgConnection {
+    PgConnection::connect_with(&pool.connect_options().as_ref().clone().database("postgres")).await.unwrap()
+}
+async fn copy(beside: &mut PgConnection, from: &str, to: &str) {
+    sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1").bind(from).execute(&mut *beside).await.unwrap();
+    sqlx::query(AssertSqlSafe(format!("CREATE DATABASE \"{to}\" TEMPLATE \"{from}\""))).execute(beside).await.unwrap();
 }
 
 /// Every other open bill has been due for a while.

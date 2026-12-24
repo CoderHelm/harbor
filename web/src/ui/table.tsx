@@ -13,6 +13,7 @@ export type Col<T> = {
   /** What stands in its head while it is sorted by, when the rows do not all follow one after the other. */ first?: { up: string; down: string };
   /** Not shown until somebody asks for it. */ off?: boolean;
   /** Whether a row has something here. The column goes while none of those that were read has. */ held?: (row: T) => unknown;
+  /** What goes first where the window is too narrow for all of them: 1 before 2. */ spare?: number;
   /** Where a phone shows it: at the right of the name, or in the line below. */ phone?: "right" | "below";
   /** What a phone shows, when a number alone would say too little. */ small?: (row: T) => ReactNode;
 };
@@ -24,7 +25,7 @@ export const howMany = (s: Selected, total: number) => ("all" in s ? Math.max(0,
 
 export type Density = "compact" | "usual" | "comfortable";
 export const heights: Record<Density, number> = { compact: 28, usual: 36, comfortable: 44 };
-export type Layout = { order: string[]; hidden: string[]; widths: Record<string, number>; density: Density };
+export type Layout = { order: string[]; hidden: string[]; widths: Record<string, number>; density: Density; /** Left out for want of room, as long as nobody chose the columns. */ away: string[]; /** Somebody chose them. */ mine: boolean };
 
 const small = window.matchMedia("(max-width: 820px)");
 export const usePhone = () => useSyncExternalStore((f) => { small.addEventListener("change", f); return () => small.removeEventListener("change", f); }, () => small.matches);
@@ -32,10 +33,14 @@ export const usePhone = () => useSyncExternalStore((f) => { small.addEventListen
 /** How somebody has set a table: its columns, their widths and the height of a row. Kept for each list. */
 export function useLayout<T>(name: string, columns: Col<T>[]) {
   const key = `harbor-table:${name}`;
-  const start = useMemo((): Layout => ({ order: columns.map((c) => c.key), hidden: columns.filter((c) => c.off).map((c) => c.key), widths: {}, density: "usual" }), [columns]);
+  const start = useMemo((): Layout => ({ order: columns.map((c) => c.key), hidden: columns.filter((c) => c.off).map((c) => c.key), widths: {}, density: "usual", away: [], mine: false }), [columns]);
   const [kept, setKept] = useState<Partial<Layout>>(() => JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<Layout>);
-  const set = (next: Partial<Layout>) => setKept((was) => { const now = { ...was, ...next }; localStorage.setItem(key, JSON.stringify(now)); return now; });
-  const layout = { ...start, ...kept };
+  const [away, setAway] = useState<string[]>([]);
+  const set = ({ away: gone, ...next }: Partial<Layout>) => {
+    if (gone) setAway(gone);
+    if (Object.keys(next).length) setKept((was) => { const now = { ...was, ...next }; localStorage.setItem(key, JSON.stringify(now)); return now; });
+  };
+  const layout = { ...start, ...kept, away: kept.hidden ? [] : away, mine: Boolean(kept.hidden) };
   // A column that came with a newer Harbor stands at the end.
   layout.order = [...layout.order.filter((k) => start.order.includes(k)), ...start.order.filter((k) => !layout.order.includes(k))];
   const shown = layout.order.filter((k) => !layout.hidden.includes(k)).map((k) => columns.find((c) => c.key === k)!);
@@ -43,7 +48,7 @@ export function useLayout<T>(name: string, columns: Col<T>[]) {
 }
 
 /**
- * As wide as what stands in it and a little more where there is room, so that nothing is cut off and no column holds a lot of nothing. What is left stays at the end.
+ * As wide as what stands in it, so that nothing is cut off. The room that is left goes to all columns by their width, so every table ends at its right edge.
  * It is measured when an answer comes and remembered, so the next one finds its columns in their places. A row further down may hold more: then its end is cut.
  */
 function useNatural(name: string, box: RefObject<HTMLDivElement | null>, about: string, seen: number, most: Record<string, number>) {
@@ -94,9 +99,10 @@ type Its<T> = {
  * The table of every list. It draws only the rows in sight, so a million are as quick as ten, and the scroll bar says where one is.
  * Up and down walk through the rows and the panel follows. Enter opens the page, x chooses, Shift with a press chooses all between.
  */
-export function Table<T extends { id: string }>({ label, list, first, columns, layout, onLayout, sort, onSort, selected, onSelected, acts, current, onOpen, to, foot = (n) => `Sum of ${n}` }: Its<T>) {
+export function Table<T extends { id: string }>({ label, list, first, columns: every, layout, onLayout, sort, onSort, selected, onSelected, acts, current, onOpen, to, foot = (n) => `Sum of ${n}` }: Its<T>) {
   const phone = usePhone(), id = useId();
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null), [room, setRoom] = useState(0);
+  const columns = phone ? every : every.filter((c) => !layout.away.includes(c.key));
   const row = phone ? 60 : heights[layout.density], head = phone ? 0 : 32;
   const total = list.total?.count ?? 0;
   const [view, setView] = useState({ first: 0, last: 40, shift: 0 });
@@ -121,8 +127,9 @@ export function Table<T extends { id: string }>({ label, list, first, columns, l
     setView((v) => (v.first === from && v.last === to && v.shift === shift ? v : { first: from, last: to, shift }));
   }, [full, head, row, tall, total]);
   useLayoutEffect(() => {
-    look();
-    const sized = new ResizeObserver(look);
+    const its = () => { look(); setRoom(box.current?.clientWidth ?? 0); };
+    its();
+    const sized = new ResizeObserver(its);
     if (box.current) sized.observe(box.current);
     return () => sized.disconnect();
   }, [look]);
@@ -184,8 +191,15 @@ export function Table<T extends { id: string }>({ label, list, first, columns, l
   const natural = useNatural(label, box, `${list.answers} ${columns.map((c) => c.key).join()}`, phone || !list.ready ? 0 : Math.min(30, Array.from({ length: Math.max(0, Math.min(view.last, total - 1) - view.first + 1) }, (_, i) => list.row(view.first + i)).filter(Boolean).length), { "*first": first.width, ...Object.fromEntries(columns.map((c) => [c.key, c.width])) });
   const wide = (c: Col<T>) => layout.widths[c.key] ?? natural[c.key] ?? c.width;
   const lead = layout.widths["*first"] ?? natural["*first"] ?? first.width, choose = Boolean(selected && onSelected && !phone);
-  const track = `${choose ? "44px " : ""}${lead}px ${columns.map((c) => (layout.widths[c.key] ? `${wide(c)}px` : `minmax(${wide(c)}px, ${Math.round(wide(c) * 1.5)}px)`)).join(" ")} minmax(16px, 1fr)`;
-  const width = (choose ? 44 : 0) + lead + columns.reduce((n, c) => n + wide(c), 0) + 16;
+  // A width somebody pulled stays as it is, and so does the place of the buttons.
+  const fixed = (c: Col<T>) => c.key === "do" || layout.widths[c.key] !== undefined;
+  const track = `${choose ? "44px " : ""}${lead}px ${columns.map((c) => (fixed(c) ? `${wide(c)}px` : `minmax(${wide(c)}px, ${wide(c)}fr)`)).join(" ")} ${columns.every(fixed) ? "minmax(16px, 1fr)" : "16px"}`;
+  const widthOf = (some: Col<T>[]) => (choose ? 44 : 0) + lead + some.reduce((n, c) => n + wide(c), 0) + 16, width = widthOf(columns);
+  const by = sort?.split(",")[0]?.replace("-", ""), spare = every.filter((c) => c.spare && c.sort !== by).sort((a, b) => a.spare! - b.spare!);
+  let left = every;
+  if (room && !phone && !layout.mine) for (const c of spare) if (widthOf(left) > room) left = left.filter((x) => x !== c);
+  const away = every.filter((c) => !left.includes(c)).map((c) => c.key).join();
+  useLayoutEffect(() => { if (away !== layout.away.join()) onLayout({ away: away ? away.split(",") : [] }); });
   const n = selected ? howMany(selected, total) : 0;
   const rows = Array.from({ length: Math.max(0, Math.min(view.last, total - 1) - view.first + 1) }, (_, i) => view.first + i);
   const sums = Object.values(list.sums ?? {}).flat();
@@ -299,10 +313,10 @@ export function ColumnsButton<T>({ columns, layout, onLayout, onReset, changed }
         <Pop at={button} end className="columns-of" role="dialog" aria-label="Columns" onClose={() => setOpen(false)} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); button.current?.focus(); } }}>
           <ul>
             {layout.order.map((k, n) => {
-              const c = columns.find((x) => x.key === k)!, on = !layout.hidden.includes(k);
+              const c = columns.find((x) => x.key === k)!, gone = [...layout.hidden, ...layout.away], on = !gone.includes(k);
               return (
                 <li key={k}>
-                  <label><input type="checkbox" checked={on} autoFocus={n === 0} onChange={() => onLayout({ hidden: on ? [...layout.hidden, k] : layout.hidden.filter((x) => x !== k) })} />{c.name}</label>
+                  <label><input type="checkbox" checked={on} autoFocus={n === 0} onChange={() => onLayout({ hidden: on ? [...gone, k] : gone.filter((x) => x !== k) })} />{c.name}</label>
                   <button type="button" className="icon-button" aria-label={`Move ${c.name} forward`} disabled={n === 0} onClick={() => move(k, -1)}><Icon name="up" size={14} /></button>
                   <button type="button" className="icon-button" aria-label={`Move ${c.name} back`} disabled={n === layout.order.length - 1} onClick={() => move(k, 1)}><Icon name="down" size={14} /></button>
                 </li>

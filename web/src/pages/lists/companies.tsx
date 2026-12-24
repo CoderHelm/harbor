@@ -17,8 +17,8 @@ function Agreement({ row: c }: { row: Company }) {
 }
 const all: Col<Company>[] = [
   { key: "until", name: "Agreement", width: 190, sort: "until", cell: (c) => <Agreement row={c} />, phone: "below" },
-  { key: "contact", name: "Contact", width: 200, cell: (c) => c.contact_name },
-  { key: "email", name: "Email", width: 260, cell: (c) => c.contact_email },
+  { key: "contact", name: "Contact", width: 200, spare: 2, cell: (c) => c.contact_name },
+  { key: "email", name: "Email", width: 260, spare: 1, cell: (c) => c.contact_email },
   { key: "people", name: "People", width: 110, right: true, sort: "people", cell: (c) => count(c.people) },
   { key: "memberships", name: "Memberships paid for", width: 180, right: true, sort: "memberships", cell: (c) => count(c.memberships), phone: "right" },
 ];

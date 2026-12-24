@@ -10,15 +10,16 @@ export const runWord: Record<string, string> = { previewing: "Being worked out",
 export const alive = (state: string) => ["previewing", "ready", "running", "paused"].includes(state);
 
 /** With all clubs chosen: what waits for somebody at each, and how its last run went. */
-const first = (c: ClubLine) => { const [one, ...rest] = waiting(c).filter((w) => w.n > 0); return one && <>{one.say}{rest.length > 0 && <span className="quiet">, and {many(rest.length, "more thing")}</span>}</>; };
+const first = (c: ClubLine) => waiting(c).find((w) => w.n > 0)?.say;
 const newest = {
   sort: "-waits,name",
   views: [{ id: "all", name: "All" }, { id: "waiting", name: "Waiting for somebody", where: ["waits:empty:no"] }],
   columns: [
-    { key: "waits", name: "Waits for somebody", width: 330, sort: "waits", cell: (c) => first(c) ?? <span className="quiet">Nothing</span>, phone: "below" },
-    { key: "month", name: "Last run", width: 160, held: (c) => c.run, cell: ({ run }) => (run ? month(run.period_start, true) : <span className="quiet">None yet</span>) },
+    { key: "waits", name: "Waiting", width: 90, right: true, sort: "waits", cell: (c) => (c.waits ? count(c.waits) : null) },
+    { key: "first", name: "What to look at first", width: 330, cell: (c) => first(c) ?? <span className="quiet">Nothing</span>, phone: "below" },
+    { key: "month", name: "Last run", width: 160, spare: 2, held: (c) => c.run, cell: ({ run }) => (run ? month(run.period_start, true) : <span className="quiet">None yet</span>) },
     { key: "state", name: "Status", width: 180, held: (c) => c.run, cell: ({ run }) => run && <span className={run.state === "done" ? "quiet" : run.state === "failed" ? "late" : "stands"}>{runWord[run.state] ?? run.state}</span> },
-    { key: "payers", name: "Payers", width: 100, right: true, held: (c) => c.run, cell: ({ run }) => run && count(run.payers) },
+    { key: "payers", name: "Payers", width: 100, spare: 1, right: true, held: (c) => c.run, cell: ({ run }) => run && count(run.payers) },
     { key: "total", name: "Total", width: 150, right: true, held: (c) => c.run, cell: ({ run }) => run && money(run.total_minor, run.currency), phone: "right" },
   ] satisfies Col<ClubLine>[],
 };

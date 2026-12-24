@@ -17,8 +17,8 @@ const waits: Col<Club>[] = [
   { key: "no_way_to_pay", name: "No payment method", width: 150, right: true, sort: "no_way_to_pay", cell: (c) => number(c.no_way_to_pay) },
 ];
 const members: Col<Club>[] = [
-  { key: "active", name: "Active", width: 110, right: true, sort: "active", cell: (c) => people(c, c.active, "active", "active members"), phone: "below", small: (c) => `${count(c.active ?? 0)} active` },
-  { key: "frozen", name: "Frozen", width: 110, right: true, sort: "frozen", cell: (c) => people(c, c.frozen, "frozen", "frozen members") },
+  { key: "active", name: "Active", width: 110, spare: 2, right: true, sort: "active", cell: (c) => people(c, c.active, "active", "active members"), phone: "below", small: (c) => `${count(c.active ?? 0)} active` },
+  { key: "frozen", name: "Frozen", width: 110, spare: 1, right: true, sort: "frozen", cell: (c) => people(c, c.frozen, "frozen", "frozen members") },
 ];
 const billed: Col<Club>[] = [{ key: "monthly", name: "Billed a month", width: 190, right: true, cell: (c) => whole(c.monthly_minor, c.currency) }];
 

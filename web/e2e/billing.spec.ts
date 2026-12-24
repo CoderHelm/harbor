@@ -231,7 +231,7 @@ test("a paid bill gives the money back or keeps it as credit, and never both", a
 });
 
 test("with all clubs chosen the pages of one club open with a line about each", async ({ page }) => {
-  for (const [at, says] of [["/billing", "Waits for somebody"], ["/matching", "To look at"], ["/billing-setup", "Status"]] as const) {
+  for (const [at, says] of [["/billing", "What to look at first"], ["/matching", "To look at"], ["/billing-setup", "Status"]] as const) {
     await page.goto(at);
     await page.evaluate(() => localStorage.removeItem("harbor-club"));
     await page.reload();
