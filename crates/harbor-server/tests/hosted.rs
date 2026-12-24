@@ -841,7 +841,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     let before = doors(&of_a).await;
     assert_eq!(doors(&of_b).await, before);
     let first = |at: usize| before[at][0]["id"].as_str().unwrap().to_string();
-    let (role, key, staff, site) = (first(0), first(8), first(9), first(10));
+    let (role, key, staff) = (first(0), first(8), first(9));
 
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut routes = Vec::new();
@@ -857,9 +857,9 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         let asks = if let PersonOnly(inside) = asks { &**inside } else { asks };
         let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
         // What a club decides about its billing and its move asks for the same, and can be tried in a copy. So can a
-        // new club, card readers and the test of a connection.
+        // new club, card readers and the test of a connection. Websites are closed on every server.
         if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _))
-            || ["/v1/clubs/", "/v1/moves/", "/v1/terminals/", "/v1/billing/"].iter().any(|of| path.starts_with(of))
+            || ["/v1/clubs/", "/v1/moves/", "/v1/terminals/", "/v1/billing/", "/v1/apps"].iter().any(|of| path.starts_with(of))
             || *name == "addClub"
         {
             continue;
@@ -869,8 +869,6 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
             &role
         } else if path.starts_with("/v1/keys") {
             &key
-        } else if path.starts_with("/v1/apps") {
-            &site
         } else {
             &staff
         };
@@ -937,29 +935,18 @@ async fn no_website_and_no_member_comes_into_a_copy(pool: PgPool) {
     let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club LIMIT 1").fetch_one(&of_a.pool).await.unwrap();
     let site = "http://127.0.0.1:4620";
 
-    // The key every copy shows works in an install that is no demo.
+    // Behind the door the key every copy shows works, so it is the door that refuses.
     demo::fill(&main, 12, false).await.unwrap();
     let own = Client::new(&main).with("x-harbor-key", harbor::developer::demo::KEY).with("origin", site);
     assert_eq!(own.get("/v1/public/clubs").await.status, 200);
 
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut asked: Vec<(String, String)> = ["email", "code", "person"].map(|p| ("POST".into(), format!("/v1/oauth/{p}"))).into();
-    for (path, methods) in spec["paths"].as_object().unwrap() {
-        if path == "/v1/me" || ["/v1/me/", "/v1/public/", "/v1/oauth/"].iter().any(|p| path.starts_with(p)) {
-            let path = path.replace("{id}", NOBODY);
-            asked.push(("OPTIONS".into(), path.clone()));
-            asked.extend(methods.as_object().unwrap().keys().map(|m| (m.to_uppercase(), path.clone())));
-        }
-    }
-    assert!(asked.len() > 25, "{asked:?}");
-    asked.push(("GET".into(), "/elements/harbor.js".into()));
     // From a club's own website there is no cookie. A visitor who tries it by hand has one.
     let elsewhere = Visitor::new(&demo, "192.0.2.2");
     for mut who in [a, elsewhere] {
         who.extra = vec![("x-harbor-key".into(), harbor::developer::demo::KEY.into()), ("origin".into(), site.into())];
-        for (method, path) in &asked {
-            let reply = who.send(method, &format!("{path}?club_id={club}"), json!({ "email": "ada@example.com" })).await;
-            assert_eq!(reply.status, 403, "{method} {path}: {}", reply.body);
+        for (method, path) in &common::closed(club) {
+            let reply = who.send(method, path, json!({ "email": "ada@example.com" })).await;
+            assert_eq!(reply.status, 404, "{method} {path}: {}", reply.body);
             assert!(!reply.headers.contains_key("access-control-allow-origin"), "{method} {path}");
         }
         assert_eq!(who.get("/v1/reference").await.status, 200);
@@ -967,7 +954,7 @@ async fn no_website_and_no_member_comes_into_a_copy(pool: PgPool) {
     let left: i64 =
         sqlx::query_scalar("SELECT (SELECT count(*) FROM members.attempt) + (SELECT count(*) FROM members.session)").fetch_one(&of_a.pool).await.unwrap();
     assert_eq!(left, 0);
-    // Past that refusal, the database says no and a code has no way out.
+    // Past the door, the database says no and a code has no way out.
     let one = sqlx::query(
         "INSERT INTO members.app (id, name, key, origins, redirects, scopes, made_by) SELECT gen_random_uuid(), 'x', 'hbp_x', origins, redirects, scopes, made_by FROM members.app",
     );

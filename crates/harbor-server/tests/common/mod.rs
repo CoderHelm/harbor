@@ -11,7 +11,8 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use harbor::address::Address;
-use harbor::app::{App, Work, router};
+use harbor::app::{App, Work, behind, router};
+use harbor::developer::{open, parts};
 use harbor::directory::{Accounts, Directory, Keep};
 use harbor::files::Files;
 use harbor::signin::Install;
@@ -112,6 +113,22 @@ pub fn folder(files: &[(&str, &str)]) -> Folder {
     f
 }
 
+/// Every address of members and of other websites, with each method it has and the question a browser asks first.
+pub fn closed(club: uuid::Uuid) -> Vec<(String, String)> {
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut all: Vec<(String, String)> = ["email", "code", "person"].map(|p| ("POST".into(), format!("/v1/oauth/{p}"))).into();
+    for (path, methods) in spec["paths"].as_object().unwrap().iter().filter(|(path, _)| open::is_closed(path)) {
+        let path = path.replace("{id}", &uuid::Uuid::nil().to_string());
+        all.push(("OPTIONS".into(), path.clone()));
+        all.extend(methods.as_object().unwrap().keys().map(|m| (m.to_uppercase(), path.clone())));
+    }
+    for area in ["/v1/me", "/v1/oauth/", "/v1/public/", "/v1/apps"] {
+        assert!(all.iter().any(|(_, path)| path.starts_with(area)), "{area}");
+    }
+    all.extend(["/elements/harbor.js", "/.well-known/oauth-authorization-server", "/v1/me/", "/v1/public"].map(|p| ("GET".into(), p.into())));
+    all.into_iter().map(|(method, path)| (method, format!("{path}?club_id={club}"))).collect()
+}
+
 /// As the value of `idempotency-key`: another key for each request.
 pub const A_NEW_KEY: &str = "a new key";
 
@@ -149,7 +166,10 @@ impl Client {
             let from = Address::behind_the_edge(r.headers(), Some("198.51.100.7"));
             r.extensions_mut().insert(from);
         }
-        let reply = router(program(&self.app).await).oneshot(r).await.unwrap();
+        let app = program(&self.app).await;
+        // What is closed on every server is still tested, by the tests of its own.
+        let routes = if open::is_closed(r.uri().path()) { behind(app, Arc::new(parts::NotYet)) } else { router(app) };
+        let reply = routes.oneshot(r).await.unwrap();
         let (parts, body) = reply.into_parts();
         let bytes = body.collect().await.unwrap().to_bytes().to_vec();
         Reply { status: parts.status, headers: parts.headers, body: serde_json::from_slice(&bytes).unwrap_or(Value::Null), bytes }

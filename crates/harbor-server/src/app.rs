@@ -865,19 +865,21 @@ pub fn router(app: App) -> Router {
 /// The same, with what answers for classes, prices and bills on a club's own site.
 pub fn router_with(app: App, parts: parts::Shared) -> Router {
     let calls = app.may_call.clone();
-    let routes = on(routes(), app.clone());
-    dress(
-        routes
-            .layer(axum::middleware::from_fn_with_state(app, developer::door::stand))
-            .layer(axum::Extension(parts))
-            .layer(axum::Extension(ready::Last::default())),
-        &calls,
-    )
+    dress(behind(app, parts), &calls)
+}
+
+/// The routes without what stands before them on every server. For tests of what is closed there.
+pub fn behind(app: App, parts: parts::Shared) -> Router {
+    on(routes(), app.clone())
+        .layer(axum::middleware::from_fn_with_state(app, developer::door::stand))
+        .layer(axum::Extension(parts))
+        .layer(axum::Extension(ready::Last::default()))
 }
 
 /// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
 pub(crate) fn routes() -> Router<App> {
     let (routes, spec) = described();
+    let spec = developer::open::shown(spec);
     developer::pages(routes)
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
@@ -897,7 +899,7 @@ pub(crate) fn on(routes: Router<App>, app: App) -> Router {
         .with_state(app)
 }
 
-/// What every answer carries, whoever gives it.
+/// What stands before every server, and what every answer carries, whoever gives it.
 pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_call: &[String]) -> Router<S> {
     let calls = may_call.iter().map(|a| format!(" {a}")).collect::<String>();
     let policy = format!(
@@ -907,6 +909,7 @@ pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_cal
     let policy = HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static("default-src 'self'"));
     let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
     routes
+        .layer(axum::middleware::from_fn(developer::open::stand))
         .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
         // The sign-in pages of members set their own, stricter one.
         .layer(SetResponseHeaderLayer::if_not_present(header::CONTENT_SECURITY_POLICY, policy))

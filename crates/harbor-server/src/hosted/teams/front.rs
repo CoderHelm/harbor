@@ -218,7 +218,6 @@ async fn pass_on(front: &Front, host: &str, mut request: Request) -> Result<Resp
     if !OPEN.contains(&area) {
         return Err(match area {
             "updates" => Error::forbidden("Harbor is kept up to date for you here, for everybody at once."),
-            area if CLOSED.contains(&area) => Error::forbidden("Members and websites cannot use this Harbor yet."),
             _ => Error::not_found("page"),
         });
     }

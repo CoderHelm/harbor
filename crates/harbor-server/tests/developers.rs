@@ -13,7 +13,8 @@ use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use common::{Browser, actor, app, folder, with_key};
 use harbor::address::{Address, COUNTED_AS};
-use harbor::app::{App, Job, router_with};
+use harbor::app::{App, Job, behind, router, router_with};
+use harbor::developer::open;
 use harbor::developer::parts::{NotYet, Shared};
 use harbor::developer::sample::Sample;
 use harbor::{auth, imports};
@@ -114,7 +115,7 @@ impl World {
             Some((kind, text)) => r.header("content-type", kind).body(Body::from(text)),
             None => r.body(Body::empty()),
         };
-        let reply = router_with(self.app.clone(), self.parts.clone()).oneshot(r.unwrap()).await.unwrap();
+        let reply = behind(self.app.clone(), self.parts.clone()).oneshot(r.unwrap()).await.unwrap();
         let (parts, body) = reply.into_parts();
         let text = String::from_utf8_lossy(&body.collect().await.unwrap().to_bytes()).into_owned();
         Reply { status: parts.status.as_u16(), headers: parts.headers, body: serde_json::from_str(&text).unwrap_or(Value::Null), text }
@@ -247,6 +248,45 @@ fn closed_routes() -> Vec<(String, String)> {
 }
 
 // ------------------------------------------------------------- who reaches what
+
+/// The whole program as a club runs it, with things there to find: a member who is signed in, a website and staff.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn members_and_websites_have_no_address_in_an_install(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ada = w.sign_in("ada@example.com", &[]).await;
+    let bearer = format!("Bearer {}", ada["access_token"].as_str().unwrap());
+    let key = auth::create_key(&w.app.pool, "all", &auth::PERMISSIONS.iter().map(|p| p.to_string()).collect::<Vec<_>>()).await.unwrap();
+    let staff = format!("harbor={}", w.admin().await.token());
+    let rows = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT (SELECT count(*) FROM members.attempt) + (SELECT count(*) FROM members.session) + (SELECT count(*) FROM members.app)",
+        )
+        .fetch_one(&w.app.pool)
+        .await
+        .unwrap()
+    };
+    let before = rows().await;
+    for (method, path) in common::closed(w.club) {
+        for (name, value) in [("authorization", bearer.as_str()), ("x-harbor-key", &w.key), ("x-api-key", &key), ("cookie", &staff), ("accept", "*/*")] {
+            for server in [router(w.app.clone()), router_with(w.app.clone(), w.parts.clone())] {
+                let r = Request::builder().method(method.as_str()).uri(&path).header("origin", SITE).header("x-harbor-request", "1");
+                let r = r.header(name, value).header("content-type", "application/json").body(Body::from(r#"{"email":"ada@example.com"}"#)).unwrap();
+                let reply = server.oneshot(r).await.unwrap();
+                assert_eq!(reply.status(), 404, "{method} {path} with {name}");
+                assert!(!reply.headers().contains_key("access-control-allow-origin"), "{method} {path}");
+            }
+        }
+    }
+    assert_eq!(rows().await, before);
+    // What it says about itself names none of them either.
+    let said = w.call("GET", "/v1/openapi.json", &[], None).await;
+    let paths = said.body["paths"].as_object().unwrap();
+    assert!(paths.contains_key("/v1/people") && !paths.keys().any(|p| open::is_closed(p)));
+    // The way past the door is for these tests. No program that is started takes it.
+    for program in [include_str!("../src/main.rs"), include_str!("../src/aws.rs")] {
+        assert!(!program.replace("behind_the_edge", "").contains("behind"));
+    }
+}
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
@@ -435,7 +475,7 @@ async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
         let edge = forwarded.last().and_then(|l| l.rsplit(", ").next());
         let from = Address::behind_the_edge(r.headers(), edge);
         r.extensions_mut().insert(from);
-        router_with(w.app.clone(), w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
+        behind(w.app.clone(), w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
     };
     assert_eq!(ask(&["203.0.113.9, 198.51.100.7"]).await, 200);
     sqlx::query("UPDATE members.rate SET n = 120, starts_at = to_timestamp(floor(extract(epoch FROM now()) / 60) * 60) WHERE bucket LIKE 'site:%'")

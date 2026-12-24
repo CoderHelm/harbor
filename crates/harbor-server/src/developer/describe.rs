@@ -15,8 +15,7 @@ use super::apps::SCOPES;
 use super::page::safe;
 
 const ABOUT: &str = "The API of one Harbor install. Every install is its own: send requests to your club's Harbor address.\n\n\
-There are three ways in. A server uses a secret key in `X-Api-Key`. A club's own website or app uses its publishable key in `X-Harbor-Key`, which opens only what the club shows everybody. \
-A member signs in on Harbor's page and the app sends their access token as `Authorization: Bearer`, which opens only `/v1/me`.\n\n\
+A program sends a secret key in `X-Api-Key`, which opens what its permissions name. Keep it on a server and never in a page or an app.\n\n\
 Every change takes an `Idempotency-Key` header, so a repeat never does it twice. What moves money or changes what is owed is refused without one. A problem is always `application/problem+json` with a `type` to branch on and a `detail` to show. \
 Within `/v1` fields and routes are added, never taken away or given another meaning.";
 
@@ -165,7 +164,7 @@ fn words(code: &str) -> &'static str {
 
 // ------------------------------------------------------------ the reference
 
-static PAGE: LazyLock<String> = LazyLock::new(|| render(&serde_json::to_value(crate::app::openapi()).unwrap_or_default()));
+static PAGE: LazyLock<String> = LazyLock::new(|| render(&serde_json::to_value(super::open::shown(crate::app::openapi())).unwrap_or_default()));
 
 /// The reference as a page: no script, nothing from anywhere else.
 pub async fn reference() -> Answer {

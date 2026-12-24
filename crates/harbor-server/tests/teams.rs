@@ -449,7 +449,7 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
         for v in [&mut session, &mut by_key] {
             let r = v.at("saltmarsh").send(method, &path, body.clone()).await;
             if closed {
-                assert_eq!(r.status, 403, "{name}: {}", r.body);
+                assert_eq!(r.status, 404, "{name}: {}", r.body);
             } else if asks == ItsOwnKey {
                 assert_eq!(r.status, 401, "{name}: {}", r.body);
             } else {
@@ -469,6 +469,14 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
     session.jars.insert(format!("tidewater.{BASE}"), a.cookies_of("tidewater"));
     assert_eq!(session.at("tidewater").get("/v1/people").await.status, 200);
     assert_eq!(by_key.at("tidewater").get("/v1/people").await.status, 200);
+    // Members and other websites have no address in it, whoever asks.
+    let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club LIMIT 1").fetch_one(&s.app("tidewater").await.pool).await.unwrap();
+    for (method, path) in common::closed(club) {
+        for v in [&mut session, &mut by_key] {
+            let r = v.at("tidewater").send(&method, &path, (method != "GET").then(|| json!({ "email": "ada@example.com" }))).await;
+            assert_eq!(r.status, 404, "{method} {path}: {}", r.body);
+        }
+    }
     drop(b);
     s.end().await;
 }

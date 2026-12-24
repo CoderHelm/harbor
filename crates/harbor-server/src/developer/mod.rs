@@ -11,6 +11,7 @@ pub mod mail;
 pub mod me;
 pub mod memberships;
 pub mod oauth;
+pub mod open;
 mod page;
 pub mod parts;
 pub mod public;
