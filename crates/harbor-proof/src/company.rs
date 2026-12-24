@@ -94,9 +94,12 @@ impl World {
     pub async fn lists_with(&self, n: usize) -> Result<Vec<String>> {
         let books = self.books().await?;
         let payer = books.payers.into_iter().find(|p| p.name == self.told[n].name).context("this payer is in no book")?;
-        let mut on = payer.listed;
+        Ok(payer.listed)
+    }
+
+    /// What the payments of a payer say that a person has to look at.
+    pub async fn to_look_at(&self, n: usize) -> Result<Vec<String>> {
         let page = self.get(&format!("/v1/payments?club_id={}&account_id={}&state=look&limit=200", self.club, self.account(n))).await?;
-        on.extend(list(&page["payments"]).iter().map(|p| format!("a payment to look at: {}", string(p, "/look"))));
-        Ok(on)
+        Ok(list(&page["payments"]).iter().map(|p| string(p, "/look")).collect())
     }
 }

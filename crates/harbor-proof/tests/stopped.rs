@@ -241,7 +241,7 @@ async fn what_was_taken_and_not_saved_is_seen_the_same_day() -> Result<()> {
     x.w.paid_late(0, LOCKER);
     x.w.deliver().await?;
     ensure!(x.state().await? == "paid" && x.look().await?.is_some(), "nobody is asked to look at what was paid twice");
-    ensure!(!x.w.lists_with(0).await?.is_empty(), "the payer is on no list");
+    ensure!(!x.w.to_look_at(0).await?.is_empty(), "the payer is on no list");
     x.w.proven().await
 }
 
@@ -311,7 +311,7 @@ async fn what_was_taken_beside_cash_waits_for_a_person() -> Result<()> {
     x.w.quiet().await?;
     x.w.deliver().await?;
     ensure!(x.state().await? == "paid" && x.look().await?.is_some(), "nobody is asked to look at what was paid beside the cash");
-    ensure!(!x.w.lists_with(0).await?.is_empty(), "the payer is on no list");
+    ensure!(!x.w.to_look_at(0).await?.is_empty(), "the payer is on no list");
     x.w.rents_a_locker(0, LOCKER).await?;
     ensure!(x.w.owes(0).await? == LOCKER, "a new bill was paid with what nobody has looked at yet");
     x.w.at_the_desk(&format!("/v1/payments/{}/looked", x.payment), Value::Null).await?.done()?;
