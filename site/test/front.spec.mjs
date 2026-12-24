@@ -9,6 +9,14 @@ const seeAll = async (page) => {
   await page.evaluate(() => scrollTo(0, 0));
 };
 
+/** What a reader sees: which pictures are shown, and the page around them. Two shots of one photograph are not always equal, so its address stands for it. */
+const look = async (page) => {
+  await page.evaluate(() => document.fonts.ready);
+  const pictures = await page.locator("img").evaluateAll((all) => all.filter((i) => i.checkVisibility()).map((i) => [i.currentSrc, getComputedStyle(i).filter, getComputedStyle(i).opacity].join(" ")));
+  await page.locator("img").evaluateAll((all) => { for (const i of all) i.style.visibility = "hidden"; });
+  return { pictures, page: await page.screenshot({ fullPage: true }) };
+};
+
 test("the front page fits, is accessible and stands still at every width", async ({ page }) => {
   test.setTimeout(180_000);
   for (const width of WIDTHS) {
@@ -30,6 +38,7 @@ test("the first screen says what Harbor is, has two buttons and shows the produc
     await page.goto("/");
     const buttons = page.locator(".opening .button"), product = await page.locator(".stage .screen").boundingBox(), heading = await page.getByRole("heading", { level: 1 }).boundingBox();
     await expect(buttons).toHaveText(["Open the demo", "Read the docs"]);
+    for (const words of [page.getByRole("heading", { level: 1 }), page.locator(".opening .lead")]) await expect(words, `${width}: white on the photograph`).toHaveCSS("color", "rgb(255, 255, 255)");
     if (DEMO.live) await expect(buttons.first()).toHaveAttribute("href", DEMO.url);
     for (const b of await buttons.all()) await expect(b, `${width}`).toBeInViewport({ ratio: 1 });
     expect(product.y, `${width}`).toBeLessThan(high(width) - 200);
@@ -45,10 +54,11 @@ test("the front page has one look, whatever the system says", async ({ page }) =
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       await page.goto("/");
       await seeAll(page);
-      await page.evaluate(() => document.fonts.ready);
-      looks.push(await page.screenshot({ fullPage: true }));
+      looks.push(await look(page));
     }
-    expect(looks[0].equals(looks[1]), `${width}`).toBe(true);
+    expect(looks[0].pictures.length, `${width}`).toBeGreaterThan(5);
+    expect(looks[1].pictures, `${width}`).toEqual(looks[0].pictures);
+    expect(looks[0].page.equals(looks[1].page), `${width}`).toBe(true);
     await expect(page.getByRole("button", { name: /light|dark|theme|system|appearance/i })).toHaveCount(0);
   }
 });

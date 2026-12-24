@@ -33,6 +33,7 @@ The step is done when no refused row is left without a reason. Refused rows are 
 | **Hundreds of rows are refused for one reason** | It is nearly always one wrong match. Go back to [Match](02-match.md) |
 | **Memberships of people who are not on the list** | The export of people was filtered. Ask for everyone |
 | **The same person is there twice** | Decide in your current system which one stays. Harbor does not join people by itself, because a mistake there is hard to undo |
+| **New memberships stay out** | Harbor charges this club already, so somebody has to say yes to each. The import lists them with their price. When one may be a membership you have under another number, it shows both |
 | **An email address is not valid** | The person comes over without it, with a warning. Ask them at the desk |
 
 Next: [Trial load](04-trial.md)

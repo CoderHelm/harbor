@@ -1,12 +1,12 @@
 # Photographs
 
-The photograph here is published under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): anybody may use, change and publish it, and nobody has to be named. We name the photographer anyway. The rest of the repository is under Apache 2.0.
+The photograph here is published under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): anybody may use, change and publish it, and nobody has to be named. We name the source anyway, and the photographer when the source does. The rest of the repository is under Apache 2.0.
 
 | File | What it shows | Photographer | Source |
 | --- | --- | --- | --- |
-| `lanes` | The water and the lane ropes of an indoor pool | Gary Todd | [Wikimedia Commons](https://commons.wikimedia.org/?curid=97076260), "Sias Swimming Pool" |
+| `gym` | Weight plates and kettlebells in a gym | Not named at the source | [ISO Republic](https://isorepublic.com/photo/sports-gym), "Sports Gym" |
 
-It was taken in a real pool. It was cropped to the water, and the swimmers were painted over with water from the same photograph. A new photograph needs the same: CC0 or public domain, a line in this table, no brand, logo or name that can be read in it, and no face that can be recognized. It is taken in a real club or pool and never made by a program.
+It was taken in a real gym. The lower edge was cut off, and nothing else was changed. A new photograph needs the same: CC0 or public domain, a line in this table, no brand, logo or name that can be read in it, and no face that can be recognized. It is taken in a real club or gym and never made by a program.
 
 ## Pictures of the product
 

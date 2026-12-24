@@ -40,9 +40,13 @@ impl Teams {
         let mut lock = self.main().acquire().await?.detach();
         // Held by this connection, so a stop frees it. Whoever is at it already does this too.
         let (mine,): (bool,) = sqlx::query_as("SELECT pg_try_advisory_lock($1)").bind(db::lock_key("team keeper")).fetch_one(&mut lock).await?;
-        let kept = if mine { Box::pin(self.keep_held()).await } else { Ok(()) };
-        lock.close().await?;
-        kept
+        if !mine {
+            return Ok(lock.close().await?);
+        }
+        let kept = Box::pin(self.keep_held()).await;
+        let free = db::let_go(lock, db::lock_key("team keeper")).await;
+        kept?;
+        Ok(free?)
     }
 
     async fn keep_held(self: &Arc<Self>) -> anyhow::Result<()> {
@@ -99,6 +103,7 @@ impl Teams {
 
     /// Written down before the database is made, so one is never left behind unknown.
     pub(super) async fn begin_database(&self, state: &str) -> anyhow::Result<String> {
+        // billing.is_of_a_team() in the database knows a team by this name, and refuses payment providers by it.
         let name = format!("harbor_team_{:016x}", rand::random::<u64>());
         sqlx::query("INSERT INTO platform.team_database (name, state) VALUES ($1, $2)").bind(&name).bind(state).execute(self.main()).await?;
         Ok(name)

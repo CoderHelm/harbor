@@ -304,6 +304,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/clubs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The billing of every club, each with its newest run and what waits there. */
+        get: operations["listBillingClubs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/companies": {
         parameters: {
             query?: never;
@@ -349,7 +366,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Everyone who owes something that is due. */
+        /** Everyone with something that is not paid. The filters find only what is being collected. */
         get: operations["findDebts"];
         put?: never;
         post?: never;
@@ -2317,6 +2334,23 @@ export interface paths {
         get: operations["readImport"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/imports/{id}/arrivals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again. */
+        post: operations["settleArrivals"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5592,6 +5626,50 @@ export interface components {
             id: string;
             name: string;
         };
+        /** @description A new membership at a club that Harbor charges. */
+        Arrival: {
+            /**
+             * Format: int64
+             * @description What Harbor would charge.
+             */
+            amount_minor: number;
+            /**
+             * Format: date
+             * @description The last billed day in the files. Without one Harbor charges from the day it begins.
+             */
+            billed_through?: string | null;
+            /** @description `monthly`, `yearly` or `once`. */
+            cadence: string;
+            currency: string;
+            /**
+             * Format: uuid
+             * @description The other one, when it is in Harbor already.
+             */
+            membership_id?: string | null;
+            /** @description Its number in the files. */
+            number: string;
+            /**
+             * @description The number of one that covers the same person on the same plan and the same days, which may be this one.
+             *     Its id in Harbor when it has no number there.
+             */
+            other?: string | null;
+            /** Format: date */
+            other_starts_on?: string | null;
+            person: string;
+            plan: string;
+            /** Format: date */
+            starts_on: string;
+        };
+        ArrivalChoice: {
+            number: string;
+            /** @description The other number, when one was named. */
+            other?: string | null;
+            /** @description False when Harbor may charge for it. True when both are one membership. The old number then takes the new one, and the later last billed day stays. */
+            same: boolean;
+        };
+        ArrivalChoices: {
+            choices: components["schemas"]["ArrivalChoice"][];
+        };
         Arrived: {
             /** @description False while the directory has not answered. Send the same request again. */
             done: boolean;
@@ -5653,8 +5731,12 @@ export interface components {
             role?: string | null;
         };
         Attention: {
+            /** @description The `standing` that finds these people. */
             code: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description How many people it finds, counted up to 1,000.
+             */
             count: number;
         };
         AuditEntry: {
@@ -6173,6 +6255,32 @@ export interface components {
             name: string;
             state: string;
             time_zone: string;
+        };
+        /** @description The billing of one club in a line. */
+        ClubBilling: components["schemas"]["Waits"] & {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            currency: string;
+            /** Format: date */
+            last_payout_on?: string | null;
+            /**
+             * Format: int64
+             * @description Card and bank payments that no payout has named, though the provider usually needs less time.
+             */
+            late: number;
+            /** @description Whoever a run left out because something went wrong, until they are billed or owe nothing for these days. */
+            left_out: components["schemas"]["LeftOutOfRun"][];
+            /** @description What the club has not set up yet: `provider` or `address`. */
+            missing: string[];
+            run?: components["schemas"]["RunRow"] | null;
+            /**
+             * Format: int64
+             * @description Cash, checks and wires that are in no deposit, and what they come to.
+             */
+            to_deposit: number;
+            /** Format: int64 */
+            to_deposit_minor: number;
         };
         /** @description What one club does differently. An empty value is the same as everywhere. */
         ClubDifference: {
@@ -6898,7 +7006,7 @@ export interface components {
             kept: number;
             /**
              * Format: int64
-             * @description Not about anyone who was chosen.
+             * @description Not about anyone who was chosen, or the same membership under a second number.
              */
             left?: number;
             /**
@@ -6917,6 +7025,8 @@ export interface components {
             same: number;
             /** Format: int64 */
             updated: number;
+            /** @description New memberships that Harbor would charge for. They stay out until a person says so. */
+            waiting?: components["schemas"]["Arrival"][];
         };
         Cover: {
             asked_by: string;
@@ -7008,8 +7118,12 @@ export interface components {
         Debt: {
             /** Format: uuid */
             account_id: string;
+            /** @description Whether another way to pay has to be asked for: there is none, or this one cannot be charged. Not for who pays by invoice, or while a promise or a payment is open. */
+            ask_for_card: boolean;
             /** Format: date */
             blocked_since?: string | null;
+            /** @description The club sends invoices, and does not charge a card or a bank account. */
+            by_invoice: boolean;
             /** @description Why Harbor does not try again by itself, although nothing is on its way. A person has to do something about it. */
             cannot_charge?: string | null;
             /** @description Why the last payment did not work, such as `no_money`, `closed` or `disputed`. */
@@ -7019,18 +7133,22 @@ export interface components {
             club_id: string;
             currency: string;
             /** Format: int32 */
-            days: number;
+            days?: number | null;
             /**
              * Format: int64
              * @description What should have been paid by now.
              */
             due_minor: number;
-            /** Format: uuid */
-            id: string;
+            /**
+             * Format: uuid
+             * @description The debt, once Harbor collects it. Empty while it does not, and `waits` says why.
+             */
+            id?: string | null;
             /** @description A payment has no answer yet, so another one cannot be asked for. */
             in_flight: boolean;
             /** Format: date-time */
             last_at?: string | null;
+            /** @description What became of the last card or bank payment. `returned` when it was paid and the money was taken back. */
             last_state?: string | null;
             last_text?: string | null;
             /** @description The usual way to pay, when there is one. */
@@ -7038,11 +7156,20 @@ export interface components {
             method_expired: boolean;
             /** @description Whether the steps have come to one that needs a person, or a payment waits for one. */
             needs_person: boolean;
+            /** @description The next step that will be taken. Trying again is left out when it could not take any money. */
             next_action?: string | null;
-            /** Format: date */
+            /**
+             * Format: date
+             * @description The day of the next step. While it `waits`, the day it is due or the day the steps begin. Empty when that is not known.
+             */
             next_on?: string | null;
+            /**
+             * Format: int64
+             * @description All that is not paid, with what is not due yet.
+             */
+            open_minor: number;
             /** Format: date */
-            opened_on: string;
+            opened_on?: string | null;
             payer?: string | null;
             /** Format: uuid */
             person_id?: string | null;
@@ -7059,6 +7186,11 @@ export interface components {
             tries: number;
             /** Format: int32 */
             version: number;
+            /**
+             * @description Why nothing is done about it yet: `payment` is on its way, `run` for a billing run that is not finished, `not_ours` when Harbor
+             *     may not charge them, `not_due`, or `grace` for the days a club waits after the day it was due. Empty once it is collected.
+             */
+            waits?: string | null;
             write_off?: Record<string, never> | null;
         };
         DebtDecision: {
@@ -7070,9 +7202,19 @@ export interface components {
         };
         DebtPage: {
             /** Format: int64 */
+            companies: number;
+            /**
+             * Format: int64
+             * @description How many accounts. Somebody can have one at each club.
+             */
             count: number;
             debts: components["schemas"]["Debt"][];
-            /** @description All of them together, by currency. */
+            /**
+             * Format: int64
+             * @description How many people and how many companies those accounts belong to.
+             */
+            people: number;
+            /** @description All that is not paid, by currency. */
             total: components["schemas"]["Sum"][];
         };
         DebtStep: {
@@ -7145,7 +7287,7 @@ export interface components {
         DeskPayment: {
             /** Format: uuid */
             account_id: string;
-            /** @description Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice. */
+            /** @description Take the same amount although it was taken from them in the last ten minutes. With an invoice, one for another invoice does not count. */
             again?: boolean;
             /** Format: int64 */
             amount_minor: number;
@@ -7158,7 +7300,7 @@ export interface components {
             more_than_owed?: boolean;
             /**
              * Format: int64
-             * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice.
+             * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken.
              */
             owed_minor?: number | null;
         };
@@ -7980,6 +8122,8 @@ export interface components {
             role: string;
         };
         Import: {
+            /** @description Clubs of this source where Harbor charges nobody, because the system before still does until somebody switches. */
+            charged_there: string[];
             chosen?: components["schemas"]["Chosen"] | null;
             counts: components["schemas"]["Counts"][];
             /** Format: date-time */
@@ -8631,10 +8775,12 @@ export interface components {
             /** @description Cash, checks and wires that are in no deposit. */
             by_hand: components["schemas"]["Waiting"][];
             deposits: components["schemas"]["DepositRow"][];
-            /** @description Card and bank payments that no payout has held after a week. */
+            /** @description Card and bank payments that no payout has named, though the provider usually needs less time. */
             late: components["schemas"]["Waiting"][];
             payouts: components["schemas"]["PayoutRow"][];
             problems: components["schemas"]["PayoutLine"][];
+            /** @description Whether the provider has reported a payout with a payment in it. Until then nobody can say what is `late`. */
+            reports: boolean;
         };
         /** @description When an offering meets each week. */
         Meets: {
@@ -9391,7 +9537,7 @@ export interface components {
         NewPayment: {
             /** Format: uuid */
             account_id: string;
-            /** @description Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice. */
+            /** @description Take the same amount although it was taken from them in the last ten minutes. With an invoice, one for another invoice does not count. */
             again?: boolean;
             /** Format: int64 */
             amount_minor: number;
@@ -9413,7 +9559,7 @@ export interface components {
             more_than_owed?: boolean;
             /**
              * Format: int64
-             * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice.
+             * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken.
              */
             owed_minor?: number | null;
             /** Format: date */
@@ -10243,6 +10389,8 @@ export interface components {
             id: string;
             label?: string | null;
             name: string;
+            /** @description Their plans that came without a last billed day. Harbor charges nobody here until somebody has said who billed them. */
+            no_last_day: string[];
             /**
              * Format: uuid
              * @description Nothing for a company.
@@ -11456,7 +11604,7 @@ export interface components {
             kind: string;
             /**
              * Format: int32
-             * @description How many memberships were neither billed nor excused when it ended. `checkBillingRun` lists them.
+             * @description How many things somebody has to look at when it ended: who was not billed or did not pay, credit nobody uses, days that changed and booking fees. `checkBillingRun` lists them.
              */
             left_over?: number | null;
             /** @description Somebody else has to approve it before it can start. */
@@ -12616,6 +12764,11 @@ export interface components {
             reference?: string | null;
             /** Format: date */
             taken_on: string;
+            /**
+             * Format: int32
+             * @description How long the provider usually takes to pay out at this club. Empty for money that does not go through one.
+             */
+            usual_days?: number | null;
         };
         Waits: {
             /**
@@ -12625,7 +12778,7 @@ export interface components {
             collected_minor: number;
             /**
              * Format: int64
-             * @description Debts that are open, and what is due on them.
+             * @description Accounts with something that is not paid, and all of it, with what is not due yet.
              */
             debts: number;
             /** Format: int64 */
@@ -13493,6 +13646,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBillingClubs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClubBilling"][];
                 };
             };
         };
@@ -17834,6 +18006,55 @@ export interface operations {
             };
         };
     };
+    settleArrivals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArrivalChoices"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     checkImport: {
         parameters: {
             query?: never;
@@ -20818,7 +21039,10 @@ export interface operations {
     };
     readOverview: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Counts what needs someone at this club only. The rest stays about every club. */
+                club_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

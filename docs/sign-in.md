@@ -22,7 +22,7 @@ Then connect your directory under **Settings, Sign-in**, and try it before you s
 
 Keep one administrator with a password. If your directory is ever down, or its secret runs out, that is how you get back in. Harbor refuses to switch off the last way an administrator has in.
 
-## Connecting a directory
+## Connect a directory
 
 The steps are the same for each one:
 
@@ -68,7 +68,7 @@ Harbor uses OpenID Connect, which Microsoft, Okta and Google all speak. It does 
 
 Any other provider has to publish `/.well-known/openid-configuration` under its issuer, take the authorization code flow with a client secret, sign with RS, PS or ES keys, and send `email` with `email_verified` as true. If it offers `offline_access`, Harbor uses it for the hourly check.
 
-## Passwords and the second step
+## Passwords and two step sign-in
 
 On AWS, people without a directory have a password account in the Cognito user pool of your install. Invite them under **Settings, Users**. They get a first password by email, and must set up an authenticator app before they come in. Once in, they can add a passkey under their own name. A passkey checks the person and the device together, so it counts as both steps.
 
@@ -76,7 +76,7 @@ Lost phone: an administrator opens the person under **Users** and chooses **Rese
 
 Cognito's Essentials plan is used because passkeys need it. Its first 10,000 people a month cost nothing. Company directories do not go through Cognito and add nothing to that count.
 
-## Who gets in
+## Who can sign in
 
 Harbor lets someone in when all of this holds:
 
@@ -99,7 +99,7 @@ A role is a list of things someone can do. It is given for every club or for the
 - Staff at some clubs see the people who belong to them: by home club, by where they pay, or by a membership there. They can book and sell to those people and no others. Someone with a membership at two clubs is seen at both.
 - Making two records one, and changing a company or what it agreed to pay, take a role for every club, because they reach every club.
 
-## Staying signed in
+## Session length
 
 | | |
 | --- | --- |
@@ -113,13 +113,13 @@ Everyone can see where they are signed in under their own name, and end it there
 
 **One limit to know.** When Harbor asks someone to show who they are again, it asks the provider for a real sign in and not a remembered one. Okta and Cognito say when that happened, and Harbor checks it. Microsoft says so only if you add the optional claim `auth_time`. Google cannot be made to ask for a password again, so there it is as strong as the Google session.
 
-## Keys for other programs
+## API keys
 
 Make them under **Settings, API keys**, with a name, a day it expires, its clubs and its permissions. You see the key once. A key can never invite staff, change roles, make keys or change how people sign in, whatever it was given. Reading about health is marked as sensitive, and only an administrator can give it to a key.
 
 A key stands for a program, so it cannot sell or change a membership, charge a card or give money back. Only a person who signed in can. A new key can only see the schedule, at one club, until you tick more. One that can change something expires within a year. It can send a bill only to an account that Harbor does not charge by itself. [What only a person can do](developers/keys-and-rules.md#what-only-a-person-can-do) has the whole list. **Activity** shows what a key did under its name, with who made it.
 
-## If something goes wrong
+## Troubleshooting
 
 | What you see | What to do |
 | --- | --- |

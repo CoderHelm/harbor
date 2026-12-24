@@ -59,7 +59,7 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 ## 428
 
-`version_needed`: the route needs `If-Match`. Read the record first and send its `version`. [How](keys-and-rules.md#change-only-what-you-have-read).
+`version_needed`: the route needs `If-Match`. Read the record first and send its `version`. [How](keys-and-rules.md#avoid-overwriting-changes).
 
 ## 500
 

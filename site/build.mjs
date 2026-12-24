@@ -2,6 +2,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { OLD_ANCHORS } from "./anchors.mjs";
 import { API, MOVED, SAME, SITE } from "./config.mjs";
 import { moved, plainList, plainResource, plainRoute, resourceList, resourcePage, routePage, SPEC_TEXT } from "./lib/api.mjs";
 import { rules } from "./lib/draw.mjs";
@@ -59,12 +60,13 @@ export function build(dist = join(HERE, "dist")) {
     });
   }
   const privacy = render(read("pages/privacy.md"), "site/pages/privacy.md", { picture });
-  add("/privacy/", { title: "Privacy", about: "This site has no tracking, no cookies and nothing from any other site.", kind: "plain-page", body: `<div class="wrap"><article class="prose">${privacy.html}</article></div>` });
+  add("/privacy/", { title: "Privacy", about: "What this site counts, and how to turn it off.", kind: "plain-page", body: `<div class="wrap"><article class="prose">${privacy.html}</article></div>` });
   add("/404.html", { title: "Page not found", about: "There is no page at this address.", kind: "plain-page lost", robots: "noindex", body: `<div class="wrap"><article class="prose"><h1>Page not found</h1><p>There is no page at this address. It may have moved.</p><p class="go"><a class="button main" href="/docs/">Go to the docs</a><a class="button" href="/">Go to the front page</a></p></article></div>` });
 
   names["moved.json"] = files.keep("moved.json", JSON.stringify(moved()));
   names["search.json"] = files.keep("search.json", JSON.stringify({ same: SAME, pages: index }));
   names["site.js"] = files.keep("site.js", read("client/site.js").replace("__SEARCH__", names["search.json"]).replace("__MOVED__", names["moved.json"]));
+  names["analytics.js"] = files.keep("analytics.js", read("client/analytics.js"));
   for (const { path, ...options } of pages) write(path.endsWith("/") ? `${path}index.html` : path, shell({ path, asset, ...options }));
 
   // An address that is gone sends people on. A page and not a rule of the front door, so that it works on any host.
@@ -74,7 +76,7 @@ export function build(dist = join(HERE, "dist")) {
   for (const [old, now] of gone) {
     if (!now) throw new Error(`docs/${old} is said to have moved, and the page it should lead to is not there`);
     // Where the parts of a file that was one page are now.
-    const parts = MOVED[old]?.file === API.file ? ` data-parts="${esc(JSON.stringify(Object.fromEntries(PAGES.flatMap((p) => (p.parts ?? []).map((id) => [id, `${p.path}#${id}`])))))}"` : "";
+    const parts = MOVED[old]?.file === API.file ? ` data-parts="${esc(JSON.stringify(Object.fromEntries(PAGES.flatMap((p) => (p.parts ?? []).flatMap((id) => [id, ...(OLD_ANCHORS[id] ?? [])].map((one) => [one, `${p.path}#${id}`]))))))}"` : "";
     write(`docs/${old}/index.html`, `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>This page has moved</title><noscript><meta http-equiv="refresh" content="0; url=${now.path}"></noscript><link rel="canonical" href="${SITE}${now.path}"><script src="${asset("moved.js")}" data-to="${now.path}"${parts}></script></head><body><p>This page has moved to <a href="${now.path}">${SITE}${now.path}</a>.</p></body></html>`);
     if (MOVED[old]?.page || !MOVED[old]) cpSync(join(dist, `${now.path.slice(0, -1)}.md`), join(dist, `docs/${old}.md`));
   }

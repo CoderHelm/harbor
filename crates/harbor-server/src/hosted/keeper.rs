@@ -4,7 +4,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::{Connection, PgPool};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{Limits, Staff};
@@ -70,8 +70,10 @@ pub async fn keep(main: &App, limits: &Limits, afresh: bool) -> Result<Next> {
     let mut lock = main.pool.acquire().await?.detach();
     sqlx::query("SELECT pg_advisory_lock($1)").bind(db::lock_key("demo keeper")).execute(&mut lock).await?;
     let kept = keep_held(main, limits, afresh).await;
-    lock.close().await?;
-    kept
+    let free = db::let_go(lock, db::lock_key("demo keeper")).await;
+    let kept = kept?;
+    free?;
+    Ok(kept)
 }
 
 async fn keep_held(main: &App, limits: &Limits, afresh: bool) -> Result<Next> {

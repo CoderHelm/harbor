@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import api, { ask, Failure, once, type Schemas } from "../../api";
+import api, { ask, Failure, once, spent, type Schemas } from "../../api";
 
 export type Move = Schemas["Move"];
 export type Turn = Schemas["Turn"];
@@ -20,7 +20,7 @@ export function useDo<V = void, T = unknown>(run: (value: V, key: Key) => Promis
       for (const k of touched) client.invalidateQueries({ queryKey: [k] });
       done?.(made, value);
     },
-    onError: (e) => { if (e instanceof Failure && e.status > 0) key.current = once(); },
+    onError: (e) => { if (spent(e)) key.current = once(); },
   });
 }
 

@@ -78,11 +78,11 @@ export const AREAS = [
 export const API = {
   file: "docs/developers/keys-and-rules.md",
   pages: [
-    { slug: "api", name: "Introduction", about: "Read and change Harbor's data over HTTP: a first call, how data is written, and every resource.", text: "pages/api.md", parts: ["Dates, times and money", "The description for programs"], rest: true, also: "reference endpoints routes rest openapi api overview" },
+    { slug: "api", name: "Introduction", about: "Read and change Harbor's data over HTTP: a first call, how data is written, and every resource.", text: "pages/api.md", parts: ["Dates, times and money", "OpenAPI description"], rest: true, also: "reference endpoints routes rest openapi api overview" },
     { slug: "api/authentication", name: "Authentication", about: "Send a key with every request, and give it only the permissions it needs.", lead: "A program signs in with a key. Every request carries it in one header.", parts: ["Keys", "Permissions", "What only a person can do"], also: "auth api key token header scope" },
     { slug: "api/errors", file: "docs/developers/errors.md", name: "Errors", about: "Every kind of refusal the API can answer with, why it comes, and what your program should do." },
-    { slug: "api/paging", name: "Paging", about: "Read a long list one page after another.", lead: "A route that lists many records answers with one page of them and says how to get the next.", parts: ["Read a long list"], also: "pagination cursor next limit after" },
-    { slug: "api/repeating-a-request", name: "Repeating a request safely", about: "Send a change again without doing it twice, and never overwrite the change of another person.", lead: "A connection can break before the answer arrives. Two headers make it safe to send a request again.", parts: ["Repeat a request safely", "Change only what you have read"], also: "idempotency retry etag version if-match" },
+    { slug: "api/paging", name: "Paging", about: "Read a long list one page after another.", lead: "A route that lists many records answers with one page of them and says how to get the next.", parts: ["Page through a list"], also: "pagination cursor next limit after" },
+    { slug: "api/repeating-a-request", name: "Repeating a request safely", about: "Send a change again without doing it twice, and never overwrite the change of another person.", lead: "A connection can break before the answer arrives. Two headers make it safe to send a request again.", parts: ["Repeat a request safely", "Avoid overwriting changes"], also: "idempotency retry etag version if-match" },
   ],
 };
 

@@ -301,12 +301,15 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     may_see(&mut db, &caller, id, "memberships.read").await?;
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
     let rows = sqlx::query_as(
-        "SELECT i.membership_id, p.id AS person_id, p.first_name || ' ' || p.last_name AS person, c.name AS club, i.effective_on, i.from_minor, i.to_minor, i.currency::text AS currency, i.state, i.why, i.by_hand
+        "WITH everyone AS (SELECT i.membership_id, p.id AS person_id, p.first_name || ' ' || p.last_name AS person, c.name AS club, i.effective_on, i.from_minor, i.to_minor, i.currency::text AS currency, i.state, i.why, i.by_hand,
+           ROW(coalesce(lower(p.last_name), ''), coalesce(lower(p.first_name), ''), i.membership_id) AS place
          FROM memberships.price_increase_item i JOIN memberships.membership m ON m.id = i.membership_id JOIN platform.club c ON c.id = m.club_id
          LEFT JOIN LATERAL (SELECT person_id FROM memberships.membership_person WHERE membership_id = m.id ORDER BY (role = 'holder') DESC, starts_on DESC, id LIMIT 1) h ON true
          LEFT JOIN people.person p ON p.id = h.person_id
-         WHERE i.increase_id = $1 AND ($2::text IS NULL OR i.state = $2) AND ($3::uuid IS NULL OR i.membership_id > $3)
-           AND ($4::text IS NULL OR strpos(lower(p.first_name || ' ' || p.last_name), $4) > 0) ORDER BY i.membership_id LIMIT $5",
+         WHERE i.increase_id = $1)
+         SELECT membership_id, person_id, person, club, effective_on, from_minor, to_minor, currency, state, why, by_hand FROM everyone
+         WHERE ($2::text IS NULL OR state = $2) AND ($3::uuid IS NULL OR place > (SELECT place FROM everyone WHERE membership_id = $3))
+           AND ($4::text IS NULL OR strpos(lower(person), $4) > 0) ORDER BY place LIMIT $5",
     )
     .bind(id)
     .bind(&q.state)

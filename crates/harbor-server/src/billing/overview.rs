@@ -2,25 +2,27 @@
 
 use axum::Json;
 use axum::extract::{Query, State};
-use chrono::Days;
+use chrono::NaiveDate;
 use serde::Serialize;
-use sqlx::FromRow;
+use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use super::failures::{self, COLLECTS_UNTIL, ReturnRate};
-use super::matching::MatchFind;
+use super::ledger::OWING;
+use super::matching::{LATE, MatchFind, USUAL};
 use super::runs::{RunFind, RunRow};
 use super::tries::{self, LeftOutOfRun};
 use super::{owed, runs, settings};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::db::fixed;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::moving_payments::nobody::{self, NobodyCharges};
 
 #[derive(FromRow, Serialize, ToSchema)]
 pub struct Waits {
-    /// Debts that are open, and what is due on them.
+    /// Accounts with something that is not paid, and all of it, with what is not due yet.
     pub debts: i64,
     pub debts_minor: i64,
     /// Debts whose steps have come to one that needs a person.
@@ -44,7 +46,7 @@ pub struct Waits {
 pub struct BillingOverview {
     pub currency: String,
     /// The first day of the month to bill next.
-    pub next_month: chrono::NaiveDate,
+    pub next_month: NaiveDate,
     pub has_provider: bool,
     /// Set when nobody charges the members of this club, as far as Harbor knows.
     pub nobody_charges: Option<NobodyCharges>,
@@ -57,6 +59,80 @@ pub struct BillingOverview {
     pub runs: Vec<RunRow>,
 }
 
+/// The billing of one club in a line.
+#[derive(FromRow, Serialize, ToSchema)]
+pub struct ClubBilling {
+    pub club_id: Uuid,
+    pub club: String,
+    pub currency: String,
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub waits: Waits,
+    /// Card and bank payments that no payout has named, though the provider usually needs less time.
+    pub late: i64,
+    /// Cash, checks and wires that are in no deposit, and what they come to.
+    pub to_deposit: i64,
+    pub to_deposit_minor: i64,
+    pub last_payout_on: Option<NaiveDate>,
+    /// What the club has not set up yet: `provider` or `address`.
+    pub missing: Vec<String>,
+    /// Whoever a run left out because something went wrong, until they are billed or owe nothing for these days.
+    #[sqlx(skip)]
+    pub left_out: Vec<LeftOutOfRun>,
+    /// The newest billing run.
+    #[sqlx(skip)]
+    pub run: Option<RunRow>,
+}
+
+/// All clubs in one go, or those that are named.
+async fn glances(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<ClubBilling>> {
+    let sql = format!(
+        "WITH {USUAL}, owing AS MATERIALIZED (SELECT a.club_id, count(*) AS debts, sum(o.open_minor)::bigint AS debts_minor FROM billing.account a JOIN ({OWING}) o ON o.account_id = a.id GROUP BY a.club_id)
+         SELECT c.id AS club_id, c.name AS club, c.currency::text AS currency, coalesce(o.debts, 0) AS debts, coalesce(o.debts_minor, 0) AS debts_minor, d.needs_person,
+           (SELECT count(*) FROM billing.write_off w JOIN billing.debt_case x ON x.id = w.case_id WHERE x.club_id = c.id AND w.state = 'asked') AS write_offs,
+           (SELECT count(*) FROM billing.payment WHERE club_id = c.id AND state IN ('sent', 'unknown') AND NOT (cause = 'link' AND state = 'sent'))
+             + (SELECT count(*) FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = c.id AND r.state IN ('sent', 'unknown')) AS unanswered,
+           (SELECT count(*) FROM billing.payment p WHERE p.club_id = c.id AND (p.look IS NOT NULL OR {COLLECTS_UNTIL} <= now())) AS look,
+           (SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = c.id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop')) AS decide,
+           (SELECT count(*) FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id
+              WHERE v.club_id = c.id AND l.problem IS NOT NULL AND l.settled_by IS NULL) + (SELECT count(*) FROM billing.deposit WHERE club_id = c.id AND state = 'waiting') AS unmatched,
+           (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line
+              WHERE club_id = c.id AND entry_date >= date_trunc('month', t.today)::date AND kind IN ('payment', 'refund') AND ledger_code IN ('clearing', 'undeposited', 'bank', 'unmatched')) AS collected_minor,
+           (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = c.id AND ledger_code IN ('clearing', 'undeposited')) AS on_the_way_minor,
+           m.late, m.to_deposit, m.to_deposit_minor,
+           (SELECT max(o.arrived_on) FROM billing.payout o JOIN billing.provider_account v ON v.id = o.provider_account_id WHERE v.club_id = c.id) AS last_payout_on,
+           array_remove(ARRAY[
+             CASE WHEN NOT EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = c.id AND state = 'on') THEN 'provider' END,
+             CASE WHEN s.address IS NULL THEN 'address' END], NULL) AS missing
+         FROM platform.club c LEFT JOIN billing.club_settings s ON s.club_id = c.id LEFT JOIN owing o ON o.club_id = c.id
+         CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) t
+         CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE billing.needs_person(debt_case)) AS needs_person
+           FROM billing.debt_case WHERE club_id = c.id AND state = 'open') d
+         CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE by_card) AS late, count(*) FILTER (WHERE NOT by_card) AS to_deposit, coalesce(sum(kept) FILTER (WHERE NOT by_card), 0)::bigint AS to_deposit_minor
+           FROM (SELECT p.how IN ('card', 'bank') AS by_card, p.taken_minor - (SELECT coalesce(sum(amount_minor), 0) FROM billing.refund WHERE payment_id = p.id AND state = 'done') AS kept
+             FROM billing.payment p LEFT JOIN usual u ON u.provider_account_id = p.provider_account_id
+             CROSS JOIN LATERAL (SELECT coalesce(p.received_on, (p.settled_at AT TIME ZONE c.time_zone)::date) AS on, (now() AT TIME ZONE c.time_zone)::date AS today) t
+             WHERE p.club_id = c.id AND p.state = 'paid' AND p.cause <> 'history' AND CASE WHEN p.how IN ('card', 'bank') THEN {LATE}
+               ELSE p.cause <> 'deposit' AND NOT EXISTS (SELECT 1 FROM billing.deposit_payment WHERE payment_id = p.id) END) w WHERE kept > 0) m
+         WHERE $1::uuid[] IS NULL OR c.id = ANY($1) ORDER BY c.name, c.id"
+    );
+    Ok(sqlx::query_as(fixed(sql)).bind(clubs).fetch_all(db).await?)
+}
+
+/// The billing of every club, each with its newest run and what waits there.
+#[utoipa::path(get, path = "/v1/billing/clubs", operation_id = "listBillingClubs", tag = "Billing", responses((status = 200, body = [ClubBilling])))]
+pub async fn clubs(State(app): State<App>, caller: Caller) -> Result<Json<Vec<ClubBilling>>> {
+    let own = caller.clubs("billing.read")?;
+    let mut db = app.pool.acquire().await?;
+    let mut clubs = glances(&mut db, own.clone()).await?;
+    let mut runs = runs::newest(&mut db, own).await?;
+    for club in &mut clubs {
+        club.left_out = tries::left_out(&mut db, club.club_id).await?;
+        club.run = runs.iter().position(|r| r.club_id == club.club_id).map(|n| runs.swap_remove(n));
+    }
+    Ok(Json(clubs))
+}
+
 /// A club's billing at a glance.
 #[utoipa::path(get, path = "/v1/billing", operation_id = "readBilling", tag = "Billing", params(MatchFind), responses((status = 200, body = BillingOverview)))]
 pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchFind>) -> Result<Json<BillingOverview>> {
@@ -64,28 +140,11 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
     let mut db = app.pool.acquire().await?;
     let club = settings::club(&mut db, q.club_id).await?;
     let first = owed::month_of(club.today).0;
-    let sql = format!(
-        "SELECT d.debts, d.debts_minor, d.needs_person,
-           (SELECT count(*) FROM billing.write_off w JOIN billing.debt_case c ON c.id = w.case_id WHERE c.club_id = $1 AND w.state = 'asked') AS write_offs,
-           (SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state IN ('sent', 'unknown') AND NOT (cause = 'link' AND state = 'sent'))
-             + (SELECT count(*) FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = $1 AND r.state IN ('sent', 'unknown')) AS unanswered,
-           (SELECT count(*) FROM billing.payment p WHERE club_id = $1 AND (look IS NOT NULL OR {COLLECTS_UNTIL} <= now())) AS look,
-           (SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = $1 AND f.lifted_at IS NULL AND f.next IN ('person', 'stop')) AS decide,
-           (SELECT count(*) FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id
-              WHERE v.club_id = $1 AND l.problem IS NOT NULL AND l.settled_by IS NULL) + (SELECT count(*) FROM billing.deposit WHERE club_id = $1 AND state = 'waiting') AS unmatched,
-           (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line
-              WHERE club_id = $1 AND entry_date >= $2 AND kind IN ('payment', 'refund') AND ledger_code IN ('clearing', 'undeposited', 'bank', 'unmatched')) AS collected_minor,
-           (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code IN ('clearing', 'undeposited')) AS on_the_way_minor
-         FROM (SELECT count(*) AS debts, coalesce(sum(billing.overdue(account_id, $3)), 0)::bigint AS debts_minor,
-             count(*) FILTER (WHERE billing.needs_person(debt_case)) AS needs_person
-           FROM billing.debt_case WHERE club_id = $1 AND state = 'open') d"
-    );
-    let waits = sqlx::query_as(fixed(sql)).bind(club.id).bind(first).bind(club.today + Days::new(1)).fetch_one(&mut *db).await?;
-    let last: Option<chrono::NaiveDate> =
-        sqlx::query_scalar("SELECT max(period_start) FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state = 'done'")
-            .bind(club.id)
-            .fetch_one(&mut *db)
-            .await?;
+    let waits = glances(&mut db, Some(vec![club.id])).await?.pop().ok_or_else(|| Error::not_found("club"))?.waits;
+    let last: Option<NaiveDate> = sqlx::query_scalar("SELECT max(period_start) FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state = 'done'")
+        .bind(club.id)
+        .fetch_one(&mut *db)
+        .await?;
     let has_provider: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = $1 AND state = 'on')")
         .bind(club.id)
         .fetch_one(&mut *db)

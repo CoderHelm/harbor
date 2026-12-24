@@ -310,6 +310,7 @@ dialog.search::backdrop { background: rgb(0 0 0 / .5); }
   .tasks li a { padding-block: 8px; }
   .tabs [role="tab"] { min-height: 44px; }
   .tabs[data-ready] .copy { top: 8px; }
+  .prose .code:not(:has(.named), .tabs .code, .panel .code):has(> .copy) pre { padding: 46px 16px 14px; }
   .turn { margin-top: 48px; }
   .end a { padding-block: 6px; }
   .prose .endpoints a { grid-template-columns: 52px minmax(0, 1fr); gap: 0 10px; padding-block: 9px; }

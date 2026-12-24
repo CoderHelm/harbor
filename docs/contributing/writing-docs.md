@@ -8,9 +8,9 @@ also: style guide documentation markdown screenshots pictures drawings diagrams 
 
 # Writing docs
 
-After this page you can write a page that fits, see it on your machine, and add its pictures and examples.
+How to write a page that fits the others, see it on your machine, and add its pictures and examples.
 
-## See it while you write
+## Preview your changes
 
 ```sh
 cd site
@@ -20,9 +20,9 @@ npm run dev
 
 Open `http://127.0.0.1:4720`. It builds again when you save. A link to a file that does not exist, a heading that is gone or a picture without words stops the build and says where.
 
-## One page, one question
+## Choose the kind of page
 
-Before you write, say the question in the words of whoever has it: "How do I freeze a membership?" That is the page. If you need "and" to say it, make two pages.
+Before you write, say the question in the words of whoever has it: "How do I freeze a membership?" That is the page: one page answers one question. If you need "and" to say it, make two pages.
 
 There are four kinds. Do not mix them on one page.
 
@@ -33,18 +33,20 @@ There are four kinds. Do not mix them on one page.
 | **Look up**, such as [the import format](../import-format-v1.md) | knows what they want to know | What is in the list |
 | **How it works**, such as [Moving your data](../spec/05-moving-your-data.md) | wants to understand | The answer in short |
 
-## How to: the pattern
+## Structure of a how-to page
 
-1. **The result**, in one or two sentences. Not "This page describes".
+1. **The result**, in one or two sentences. Say what happens or what the reader has, in a full sentence, and not "This page describes".
 2. **The steps**, numbered. One thing to do in each, with the words of the screen in **bold**. Say where first, then what: "Open **Members** and press **Add a member**."
 3. **The picture** of the screen, right after the steps it belongs to.
 4. **What the screen tells you**, if it needs saying.
-5. **What can go wrong**: a table with the exact words of the screen, and what to do.
-6. **Next**, only if there is a clear next thing.
+5. **Troubleshooting**: a table with the exact words of the screen, and what to do.
+6. **Next steps**, only if there is a clear next thing.
+
+A heading names the task or the thing: "Add a member", "No-shows", "Troubleshooting". It does not talk: not "If something goes wrong" and not "Write something down". If you rename one, add its old address to `site/anchors.mjs`, so that links to it still arrive.
 
 Copy [Freeze a membership](../memberships/freeze.md) and change it.
 
-## What stands at the top of the file
+## Front matter
 
 ```md
 ---
@@ -68,7 +70,7 @@ All of it is optional.
 | `also` | Words people type when they look for this page and do not know our word for it |
 | `print: true` | A button that prints the page |
 
-## Where a file goes
+## File location
 
 A file in one of these folders is in the menu by itself: `start`, `using`, `members`, `memberships`, `payments`, `schedule`, `staff`, `moving`, `running`, `sign-in`, `developers`, `contributing`. `README.md` is the first page of its section. Everything else about the order is in `site/config.mjs`.
 
@@ -76,9 +78,9 @@ If you move or split a page, add its old address to `MOVED` in that file. The ol
 
 **A page says what is there.** Write it in the same pull request as the feature. What is missing is not mentioned, and there is no list of what is ready. If something could cost somebody money or data, say what to do about it once, in the step it belongs to. A test looks for phrases that promise or excuse.
 
-## Words
+## Writing style
 
-- Talk to one person: "you". Say "somebody" or "they" about others, and never he or she.
+- Talk to one person: "you". Say who the others are, such as "a member", "a colleague" or "a person", then "they", and never he or she.
 - Short sentences and plain words. If a word needs explaining, add it to the [Glossary](../start/words.md).
 - Use the words of the screen. If the screen says **Freeze**, the page does not say "suspend". Put "suspend" in `also`.
 - Say what Harbor does today. If a part is missing that people will expect, say so in one sentence where they would look for it.
@@ -110,33 +112,35 @@ A drawing earns its place when it shows how things hang together faster than a s
 2. Run `npm run draw` in `site`. It writes the files for GitHub to `docs/images/drawings`.
 3. Copy a `<picture>` block from [Architecture](../spec/02-architecture.md), change the name, and say in `alt` what the drawing says. The site draws it in the page itself.
 
-## Examples of the API
+## API examples
 
 The reference is made from three things, so nothing in it is written by hand:
 
 - the words and the fields, from the description of the routes in the code
 - what a route asks of a key, from the table in `crates/harbor-server/tests/routes`
-- the request and the answer, from a run against a real Harbor
+- the request and the answer, from a run against a real Harbor, or made from the description where there was none
 
-To add an example, add the route to `site/record/api.mjs` and run it against an invented club:
+A new route needs a title and a place in `REFERENCE` in `site/reference.mjs`, and a test says so if it has none.
+
+To record an example, add the route to `site/record/api.mjs` and run it against an invented club:
 
 ```sh
 HARBOR=http://127.0.0.1:4600 HARBOR_KEY=... node record/api.mjs
 ```
 
-A route nobody has asked yet shows a request made from its description, and no answer.
+A route that has not been recorded shows a request and a response made from its description, with example values, and the page says so. If a value does not suit a field, give a better one in `SAMPLES` in `site/reference.mjs`. The values of one answer have to agree with each other: a check that passed does not list what is still missing.
 
-## More that a page can have
+## Notes, tabs and other elements
 
 | To get | Write |
 | --- | --- |
 | A note or a warning | `> [!NOTE]` or `> [!WARNING]`, and the text on the next lines, each starting with `>` |
 | Boxes to tick on a run sheet | `- [ ] Reconcile passes` |
-| Languages side by side | Blocks in a row that start with `` ```sh tab="curl" `` and `` ```js tab="Node.js" `` |
+| Languages side by side | Blocks in a row that start with `` ```sh tab="curl" `` and `` ```js tab="JavaScript" `` |
 | A file's name on its code | `` ```js title="classes.mjs" `` |
 | Another picture on a phone | `match-phone-light.webp` beside `match-wide-light.webp` |
 
-## Before you send it
+## Checklist
 
 - [ ] Somebody who has never seen Harbor can do it with this page alone
 - [ ] Every step was done on a real screen, in this order

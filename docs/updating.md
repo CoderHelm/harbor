@@ -5,7 +5,7 @@ also: upgrade release version new patch rollback automatic
 
 # Update Harbor
 
-One press puts the newest release in your account, and it is taken back by itself if requests start to fail.
+One press installs the newest release in your account. If requests start to fail, the update is taken back by itself.
 
 Before you press it for the first time, [make a snapshot of the database](backups.md).
 
@@ -18,11 +18,11 @@ Harbor looks for a release every hour and shows it under **Settings**, **Updates
 - A card that worked again since then goes on as before. Nothing is charged twice, also not on the day of the update.
 - A club whose members or cards were brought over from another system, and that Harbor has never billed, counts as charged by that system. Every billing page says so. Harbor charges nobody there until somebody [confirms the switch](moving/09-switch.md). A club that Harbor bills already changes nothing.
 
-## By itself
+## Automatic updates
 
 Set `AutoUpdate` to `on` and Harbor updates itself in the hour you choose with `UpdateDay`, `UpdateHour` and `UpdateTimezone`. A release that was taken back once is not tried again by itself.
 
-## From a terminal
+## Update from a terminal
 
 ```sh
 npx -y github:CoderHelm/harbor update
@@ -30,14 +30,14 @@ npx -y github:CoderHelm/harbor update
 
 It says how many things will change and waits for a yes. Harbor only moves forward: an older release is refused.
 
-## With your own pipeline
+## Update with your own pipeline
 
 If you deploy Harbor with a pipeline of your own, fill in `RolesBoundary` with a policy that limits every role in the stack. Harbor then has no role to update itself with, and leaves it to the pipeline. The one this project uses is in [Deploying from GitHub](running/from-github.md).
 
-## When a release needs more permission
+## Releases that need more permission
 
 The update role cannot give itself more permission. If a release needs more, its notes say so, and an administrator applies it once by updating the stack in the CloudFormation console with a role of their own.
 
-## If an update is taken back
+## Failed updates
 
 Harbor keeps running the release it had, and **Updates** says what happened. Alarms go to the email you installed with. Look at the stack's events in the CloudFormation console for the first thing that failed, and [open an issue](https://github.com/CoderHelm/harbor/issues) with it.

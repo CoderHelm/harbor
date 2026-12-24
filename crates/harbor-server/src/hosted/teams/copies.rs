@@ -123,9 +123,13 @@ impl Teams {
     pub async fn copy_all(self: &Arc<Self>, deadline: Option<Instant>) -> anyhow::Result<()> {
         let mut lock = self.main().acquire().await?.detach();
         let (mine,): (bool,) = sqlx::query_as("SELECT pg_try_advisory_lock($1)").bind(db::lock_key("team copies")).fetch_one(&mut lock).await?;
-        let done = if mine { Box::pin(self.copy_held(deadline)).await } else { Ok(()) };
-        sqlx::Connection::close(lock).await?;
-        done
+        if !mine {
+            return Ok(sqlx::Connection::close(lock).await?);
+        }
+        let done = Box::pin(self.copy_held(deadline)).await;
+        let free = db::let_go(lock, db::lock_key("team copies")).await;
+        done?;
+        Ok(free?)
     }
 
     async fn copy_held(self: &Arc<Self>, deadline: Option<Instant>) -> anyhow::Result<()> {
@@ -312,10 +316,10 @@ impl Teams {
             }
             Source::Invented => {
                 db::apply(&db::MIGRATIONS, into).await?;
-                // As far as this is concerned it is nobody's, so what it writes beside the database stays here.
+                // What it writes beside the database stays here.
                 let folder = std::env::temp_dir().join(format!("harbor-{}", asked.id));
-                let app =
-                    App { pool: into.clone(), files: Files::Folder(folder.clone()), work: Work::Caller, place: None, team: None, ..self.parts.main.clone() };
+                let team = Some(Arc::new(Team { invents: true, ..team.clone() }));
+                let app = App { pool: into.clone(), files: Files::Folder(folder.clone()), work: Work::Caller, place: None, team, ..self.parts.main.clone() };
                 let filled = Box::pin(demo::clubs(&app, INVENTED, false, false)).await;
                 tokio::fs::remove_dir_all(&folder).await.ok();
                 filled?;
@@ -355,6 +359,10 @@ impl Teams {
             }
         };
         db::apply(&db::MIGRATIONS, into).await?;
+        // Rows are put back without what their tables check, so a provider that was on would be on again.
+        sqlx::query("UPDATE billing.provider_account SET state = 'off', version = version + 1, updated_at = now() WHERE provider <> 'demo' AND state = 'on'")
+            .execute(into)
+            .await?;
         sqlx::query("ANALYZE").execute(into).await?;
         Ok(from)
     }

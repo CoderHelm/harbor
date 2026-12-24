@@ -35,17 +35,18 @@ export function home({ file, code }) {
     const one = at(`app/${name}-1x.webp`), two = at(`app/${name}-2x.webp`), path = join(PHOTOS, `app/${phone}-2x.webp`), small = existsSync(path) && file(path);
     return `<picture class="screen">${small ? `<source media="(max-width: 700px)" srcset="${small.url}" ${size(small, 2)}>` : ""}<img src="${one.url}" srcset="${one.url} ${one.size[0]}w, ${two.url} ${two.size[0]}w" sizes="${wide}" ${size(one)} alt="${esc(alt)}" ${first ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async"></picture>`;
   };
-  const lanes = [1200, 2400, 3888].map((w) => [at(`lanes-${w}.webp`), w]);
+  const gym = [1200, 2400, 3840].map((w) => [at(`gym-${w}.webp`), w]);
   const go = `<p class="go"><a class="button main" href="${DEMO.live ? DEMO.url : "/docs/try-it/"}">Open the demo</a><a class="button" href="/docs/">Read the docs</a></p>`;
   const facts = (rows) => `<dl class="facts-of">${rows.map(([name, text]) => `<div><dt>${name}</dt><dd>${text}</dd></div>`).join("")}</dl>`;
 
   return `
-<section class="opening"><div class="wrap">
+<section class="opening">
+<img class="photo" src="${gym[1][0].url}" srcset="${gym.map(([f, w]) => `${f.url} ${w}w`).join(", ")}" sizes="(max-width: 700px) 1200px, 100vw" ${size(gym[1][0])} alt="" fetchpriority="high" decoding="async">
+<div class="wrap">
   <h1>Club management software for members, billing and classes</h1>
   <div><p class="lead">One system for every club you run. Harbor is open source and runs in your own AWS account.</p>${go}</div>
 </div></section>
 <div class="stage">
-  <img class="water" src="${lanes[1][0].url}" srcset="${lanes.map(([f, w]) => `${f.url} ${w}w`).join(", ")}" sizes="(max-width: 700px) 1200px, max(100vw, 2400px)" ${size(lanes[1][0])} alt="" fetchpriority="high" decoding="async">
   <div class="wrap">${screen("week", "The schedule of one club for a week, with the time, the coach and the number of people booked for each class", { wide: "(max-width: 1408px) calc(100vw - 64px), 1344px", first: true })}</div>
 </div>
 

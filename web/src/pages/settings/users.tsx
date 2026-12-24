@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
-import api, { Failure, once, sure } from "../../api";
+import api, { Failure, once, spent, sure } from "../../api";
 import { useClub } from "../../club";
 import { many, moment } from "../../format";
 import { useSession } from "../../session";
@@ -64,7 +64,7 @@ export function Invite() {
   const send = useMutation({
     mutationFn: () => sure(() => api.POST("/v1/staff", { headers: key, body: { ...form, way, roles: grants } })),
     onSuccess: (made) => { client.invalidateQueries({ queryKey: ["staff"] }); toast(`${made.name} is invited.`); go(`/settings/staff/${made.id}`); },
-    onError: () => Object.assign(key, once()),
+    onError: (e) => { if (spent(e)) Object.assign(key, once()); },
   });
   const wrong = (field: string) => (send.error instanceof Failure && send.error.field === field ? send.error.message : undefined);
   const error = roles.error ?? clubs.error ?? options.error;

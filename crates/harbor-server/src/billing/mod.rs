@@ -55,6 +55,9 @@ pub async fn daily(app: &App) {
     if let Err(e) = failures::read_earlier(&app.pool).await {
         tracing::error!(error = %e, "the earlier payments that failed could not be read");
     }
+    if let Err(e) = payments::left_waiting(app).await {
+        tracing::error!(error = %e, "the payment notices that wait could not be read");
+    }
     for club in clubs {
         for (what, done) in [
             ("asking again about payments", payments::loose_ends(app, club, None).await),
