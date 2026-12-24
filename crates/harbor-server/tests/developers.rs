@@ -228,15 +228,20 @@ fn came_back(r: &Reply) -> (String, String) {
     (get("code"), get("state"))
 }
 
+fn filled(path: &str) -> String {
+    let mut whole = path.replace("{day}", "2030-01-07");
+    while let (Some(a), Some(b)) = (whole.find('{'), whole.find('}')) {
+        whole.replace_range(a..=b, "0190a000-0000-7000-8000-000000000000");
+    }
+    whole
+}
+
 /// Every route of the API, with ids filled in.
 fn routes() -> Vec<(String, String)> {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut all = Vec::new();
     for (path, item) in spec["paths"].as_object().unwrap() {
-        let mut whole = path.replace("{day}", "2030-01-07");
-        while let (Some(a), Some(b)) = (whole.find('{'), whole.find('}')) {
-            whole.replace_range(a..=b, "0190a000-0000-7000-8000-000000000000");
-        }
+        let whole = filled(path);
         for method in item.as_object().unwrap().keys().filter(|k| ["get", "post", "put", "patch", "delete"].contains(&k.as_str())) {
             all.push((method.to_uppercase(), whole.clone()));
         }
@@ -249,7 +254,7 @@ fn open_to_all() -> Vec<(String, String)> {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut open = Vec::new();
     for (path, item) in spec["paths"].as_object().unwrap() {
-        open.extend(item.as_object().unwrap().iter().filter(|o| o.1["security"] == json!([])).map(|o| (o.0.to_uppercase(), path.clone())));
+        open.extend(item.as_object().unwrap().iter().filter(|o| o.1["security"] == json!([])).map(|o| (o.0.to_uppercase(), filled(path))));
     }
     open
 }
