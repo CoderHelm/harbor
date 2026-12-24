@@ -8,14 +8,15 @@ import { age, count, money, phone } from "../format";
 import { useMay } from "../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Search, stateWord, Views } from "../ui";
 import { wrongIn } from "./memberships/saving";
-import { howMany, useCount, useOverview } from "./people";
+import { aboutMoney, howMany, useCount, useOverview } from "./people";
 
-const views = [["", "All"], ["owes", "Owing"], ["frozen", "Frozen"], ["ending_soon", "Leaving soon"]] as const;
+const every = [["", "All"], ["owes", "Owing"], ["frozen", "Frozen"], ["ending_soon", "Leaving soon"]] as const;
 const statuses = [["", "Any status"], ["active", "Active"], ["frozen", "Frozen"], ["endless_freeze", "Frozen with no last day"], ["pending", "Starts soon"], ["ended", "Ended"], ["none", "No membership"], ["owes", "Owing"], ["ending_soon", "Leaving soon"], ["no_payment_method", "No way to pay"], ["no_guardian", "Child without a guardian"], ["nobody_covered", "Membership without people"]];
 
 export function Members() {
   const [query, setQuery] = useSearchParams();
-  const writes = useMay("people.write"), sells = useMay("memberships.sell");
+  const writes = useMay("people.write"), sells = useMay("memberships.sell"), bills = useMay("billing.read");
+  const shown = <T extends readonly [string, string]>(all: readonly T[]) => all.filter(([standing]) => bills || !aboutMoney(standing));
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState(query.get("search") ?? "");
   const search = useDeferredValue(text.trim());
@@ -37,7 +38,8 @@ export function Members() {
   });
   const totals = useOverview().data?.totals;
   const everyone = useCount("", club);
-  const counts = [at || !totals ? everyone : count(totals.people), useCount("owes", club), useCount("frozen", club), useCount("ending_soon", club)];
+  const counts: Record<string, string | undefined> = { "": at || !totals ? everyone : count(totals.people), owes: useCount("owes", club, bills), frozen: useCount("frozen", club), ending_soon: useCount("ending_soon", club) };
+  const views = shown(every);
   const rows = people.data?.pages.flatMap((p) => p.people) ?? [];
   const total = people.data?.pages[0]?.count ?? 0;
   const address = (value: string) => { const q = new URLSearchParams(query); if (value) q.set("standing", value); else q.delete("standing"); return `/members${q.size ? `?${q}` : ""}`; };
@@ -45,9 +47,9 @@ export function Members() {
   const nobody = !rows.length && !search && !standing && !club;
   return (
     <Page title="Members" about={!nobody && about} actions={<>{!nobody && sells && <LinkButton to="/members/join">Sell a membership</LinkButton>}{writes && <Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}</>}>
-      <Views label="Views" items={views.map(([value, name], n) => ({ to: address(value), name, count: counts[n], on: standing === value }))} />
+      <Views label="Views" items={views.map(([value, name]) => ({ to: address(value), name, count: counts[value], on: standing === value }))} />
       <Search label="Search members" hint="Name, email, phone or card number" value={text} onChange={setText} results={total > 0 && (search || standing) && `${howMany(total)} ${total === 1 ? "person" : "people"}`}>
-        <select aria-label="Status" value={standing} onChange={(e) => set("standing", e.target.value)}>{statuses.map(([v, w]) => <option key={v} value={v}>{w}</option>)}</select>
+        <select aria-label="Status" value={standing} onChange={(e) => set("standing", e.target.value)}>{shown(statuses).map(([v, w]) => <option key={v} value={v}>{w}</option>)}</select>
       </Search>
       <p className="hidden" role="status">{people.data && `${howMany(total)} ${total === 1 ? "person" : "people"}`}</p>
       {people.error ? <Failed error={people.error} again={() => people.refetch()} /> : !people.data ? <Loading rows={8} /> : !rows.length ? (
@@ -59,9 +61,9 @@ export function Members() {
           label="Members" rows={rows} old={people.isPlaceholderData} id={(p) => p.id} to={(p) => `/members/${p.id}`} name={(p) => `${p.first_name} ${p.last_name}`}
           sub={(p) => p.email ?? (p.phone ? phone(p.phone) : p.birth_date && age(p.birth_date) < 18 ? `${age(p.birth_date)} years old` : "No email")}
           columns={[
-            { name: "Plan", cell: (p) => (p.plan ? <>{p.plan}{p.membership_state !== "active" && <small>{stateWord(p.membership_state ?? "")}</small>}</> : <span className="quiet">None</span>) },
+            { name: "Plan", cell: (p) => (p.plan ? <>{p.plan}{p.membership_state !== "active" && <small>{stateWord(p.membership_state ?? "")}</small>}</> : <span className="quiet">{!bills && p.status === "closed" ? "Closed record" : "None"}</span>) },
             ...(at ? [] : [{ name: "Club", cell: (p: (typeof rows)[number]) => p.home_club }]),
-            { name: "Account", right: true, phone: true, cell: (p) => (p.status === "closed" ? "Closed" : p.owes_minor && p.currency ? (p.owes_minor > 0 ? <strong>Owes {money(p.owes_minor, p.currency)}</strong> : `${money(-p.owes_minor, p.currency)} credit`) : p.owes_minor === 0 ? <span className="quiet">Nothing due</span> : null) },
+            ...(!bills ? [] : [{ name: "Account", right: true, phone: true, cell: (p: (typeof rows)[number]) => (p.status === "closed" ? "Closed" : p.owes_minor && p.currency ? (p.owes_minor > 0 ? <strong>Owes {money(p.owes_minor, p.currency)}</strong> : `${money(-p.owes_minor, p.currency)} credit`) : p.owes_minor === 0 ? <span className="quiet">Nothing due</span> : null) }]),
           ]}
           more={people.hasNextPage ? { busy: people.isFetchingNextPage, load: () => people.fetchNextPage() } : undefined}
         />

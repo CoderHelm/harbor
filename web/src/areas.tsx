@@ -52,11 +52,16 @@ export type Place = {
   needs: string[];
   /** Pages below it, such as ":id". A page with views of its own ends in "/*". */
   inner?: Record<string, ComponentType>;
+  /** What a page below it needs, where that is another right than the one for the list. */
+  below?: Record<string, string[]>;
   /** Fills the screen, without the bars. */
   alone?: boolean;
   /** Other words people look for it with. */
   also?: string;
 };
+
+/** The bills of one member open for whoever may see them, and the lists only for whoever sees the billing of the club. */
+const oneMember = ["accounts.read"];
 
 /** Every page of Harbor. A new one adds its line here: the two bars, the menu of a phone, the search and the address all read this list. */
 export const places: Place[] = [
@@ -71,10 +76,10 @@ export const places: Place[] = [
   { area: "Schedule", name: "Set up", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications" },
   { area: "Members", name: "Everyone", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find" },
   { area: "Members", name: "Coming changes", to: "/coming", page: Coming, needs: ["memberships.read"], also: "planned freezes leaving upcoming" },
-  { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["people.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
-  { area: "Billing", name: "Runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage, "pretend-pay/:id": PretendToPay }, also: "bill month charge" },
+  { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["memberships.write", "billing.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
+  { area: "Billing", name: "Runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage, "pretend-pay/:id": PretendToPay }, below: { "share/:id": oneMember, "stored/:id": oneMember, "pretend/:id": oneMember, "pretend-pay/:id": oneMember }, also: "bill month charge" },
   { area: "Billing", name: "Owed", to: "/owed", page: Owed, needs: ["billing.read"], also: "debt late failed payments declined" },
-  { area: "Billing", name: "Invoices", to: "/invoices", page: Invoices, needs: ["billing.read"], inner: { ":id": InvoicePage }, also: "bills credit notes" },
+  { area: "Billing", name: "Invoices", to: "/invoices", page: Invoices, needs: ["billing.read"], inner: { ":id": InvoicePage }, below: { ":id": oneMember }, also: "bills credit notes" },
   { area: "Billing", name: "Payments", to: "/payments", page: Payments, needs: ["billing.read"], also: "charges refunds money" },
   { area: "Billing", name: "Matching", to: "/matching", page: Matching, needs: ["billing.read"], inner: { ":id": PayoutPage }, also: "bank payouts deposits checks cash" },
   { area: "Billing", name: "Setup", to: "/billing-setup", page: Setup, needs: ["billing.read"], inner: { "*": Setup }, also: "provider tax accounts journal export settings" },
@@ -83,7 +88,7 @@ export const places: Place[] = [
   { area: "Plans", name: "Rules", to: "/rules", page: Rules, needs: ["content.read"], inner: { ":kind": Rules, ":kind/:id/*": Entry }, also: "freeze cancel unpaid booking policy" },
   { area: "Plans", name: "Paperwork", to: "/paperwork", page: Paperwork, needs: ["content.read"], inner: { ":kind": Paperwork, ":kind/:id/*": Entry }, also: "documents waivers contracts forms messages signatures" },
   { area: "Plans", name: "Changes", to: "/changes", page: Reviews, needs: ["content.read"], inner: { releases: Releases, "releases/:id": OneRelease, calendar: Calendar }, also: "review approve publish release calendar" },
-  { area: "Plans", name: "Price increases", to: "/price-increases", page: Increases, needs: ["memberships.read"], inner: { ":id": Increase } },
+  { area: "Plans", name: "Price increases", to: "/price-increases", page: Increases, needs: ["memberships.write", "billing.read"], inner: { ":id": Increase } },
   { area: "Website", name: "Pages and news", to: "/website", page: Website, needs: ["content.read"], inner: { ":kind": Website, ":kind/:id/*": Entry }, also: "clubs hours content cms" },
   { area: "Website", name: "Images", to: "/images", page: Images, needs: ["content.read"], also: "photos pictures media library" },
   { area: "Settings", name: "Clubs", to: "/settings/clubs", page: Clubs, needs: ["settings.manage"], inner: { new: NewClub }, also: "locations sites time zone currency" },

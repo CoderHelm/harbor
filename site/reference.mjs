@@ -65,6 +65,7 @@ export const REFERENCE = [
     { slug: "companies", name: "Companies", object: "Company", about: "Employers that pay a part of a membership for their people.", routes: [
       ["listCompanies", "List companies", "Lists companies, or finds them by name."],
       ["readCompany", "Get a company", "Returns one company with its agreements and its people."],
+      ["listCompanyAgreements", "List agreements for a person", "Returns the agreements that may pay a part of a membership for one person, through their own work or that of somebody in their household."],
       ["addCompany", "Create a company", "Creates a company."],
       ["changeCompany", "Update a company", "Changes the name of a company or its contact."],
       ["addAgreement", "Create an agreement", "Records what a company agreed to pay, and for whom. Takes a person who has just signed in."],

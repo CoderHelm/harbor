@@ -17,7 +17,7 @@ const can = (all: string[]) => (all.length ? list.format(all.map((r) => (rights[
 
 /** Who somebody lives with, and who may do what for whom. */
 export function Household({ person, name }: { person: string; name: string }) {
-  const q = useFamily(person), writes = useMay("people.write");
+  const q = useFamily(person), writes = useMay("people.write"), companies = useMay("memberships.write", "billing.read");
   const [doing, setDoing] = useState<"start" | "tie">();
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={6} />;
@@ -30,7 +30,7 @@ export function Household({ person, name }: { person: string; name: string }) {
         {f.ties.length ? <table className="log headed"><thead><tr><th scope="col">Person</th><th scope="col">May</th><th scope="col"><span className="hidden">Change</span></th></tr></thead><tbody>{f.ties.map((t) => <TieRow key={t.id} tie={t} name={name} />)}</tbody></table>
           : <p className="quiet">Nobody may book, pay or sign for {name}, and {name} may not for anyone.</p>}
       </Section>
-      {f.companies.length > 0 && <Section title="Works at"><ul className="plain-rows">{f.companies.map((c) => <li key={c.company_id}><Link className="link" to={`/companies/${c.company_id}`}>{c.company}</Link>{c.number && <small>Number {c.number}</small>}</li>)}</ul></Section>}
+      {f.companies.length > 0 && <Section title="Works at"><ul className="plain-rows">{f.companies.map((c) => <li key={c.company_id}>{companies ? <Link className="link" to={`/companies/${c.company_id}`}>{c.company}</Link> : c.company}{c.number && <small>Number {c.number}</small>}</li>)}</ul></Section>}
       {f.merged.length > 0 && <Section title="Other records of this person"><ul className="plain-rows">{f.merged.map((m) => <li key={m.id}>{m.name}<small>Made one on {date(m.at.slice(0, 10))} by {m.by}. {m.reason}</small></li>)}</ul></Section>}
       {doing === "start" && <Start person={person} name={name} onClose={() => setDoing(undefined)} />}
       {doing === "tie" && <NewTie person={person} name={name} family={f} onClose={() => setDoing(undefined)} />}

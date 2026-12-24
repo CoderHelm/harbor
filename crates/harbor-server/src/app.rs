@@ -311,6 +311,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(merge::merge))
         .routes(routes!(companies::list, companies::create))
         .routes(routes!(companies::read, companies::update))
+        .routes(routes!(companies::offered))
         .routes(routes!(companies::agree))
         .routes(routes!(companies::change_agreement))
         .routes(routes!(companies::add_people))

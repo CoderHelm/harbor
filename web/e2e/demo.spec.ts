@@ -252,6 +252,14 @@ test("a visitor can take every role, and each opens on its own first page", asyn
       // On any day of the week.
       await expect(page.getByRole("table", { name: "Your classes" }).getByRole("button", { name: /Boxing Basics/ }).first()).toBeVisible();
     }
+    if (job === "Front desk") {
+      const areas = page.getByRole("navigation", { name: "Areas" });
+      for (const area of ["Billing", "Plans", "Website", "Settings"]) await expect(areas.getByRole("link", { name: area, exact: true }), area).toHaveCount(0);
+      await expect(page.getByRole("columnheader", { name: "Billed monthly" })).toHaveCount(0);
+      await page.goto("/invoices");
+      await expect(page.getByRole("main").getByRole("table")).toHaveCount(0);
+      await page.goto(first);
+    }
     await works(job.toLowerCase().replace(" ", "-"));
     was = job;
   }

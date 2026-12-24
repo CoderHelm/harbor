@@ -544,6 +544,9 @@ pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<U
         _ => return Err(Error::invalid("about", "Say refused, billing, payer or gone.")),
     };
     caller.need(permission)?;
+    if permission == "billing.write" {
+        caller.bills_a_club().iter().try_for_each(|p| caller.need(p))?;
+    }
     if body.reason.trim().len() < 3 {
         return Err(Error::invalid("reason", "Say why, in a few words."));
     }

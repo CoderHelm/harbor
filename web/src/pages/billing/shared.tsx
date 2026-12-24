@@ -30,10 +30,10 @@ export function useCan(club: string | null) {
 }
 export type Can = ReturnType<typeof useCan>;
 
-/** Says who may do something, where somebody would look for the button. Nothing for whoever has the button. */
+/** Says who may do something, where somebody would look for the button. Nothing for whoever has the button, or whose work is not the billing. */
 export function WhoCan({ to, needs, club }: { to: string; needs: string[]; club: string | null }) {
   const known = useSession().data !== undefined, can = useCan(club);
-  if (!known || needs.every(can)) return null;
+  if (!known || needs.every(can) || (needs.some((n) => n.startsWith("billing.")) && !can("billing.read"))) return null;
   return <p className="quiet">To {to}, ask somebody whose role has {needs.map((n) => `"${right(n)}"`).join(" and ")}{club === null && " at every club"}.</p>;
 }
 

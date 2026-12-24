@@ -31,19 +31,25 @@ function Matrix({ label, head, every, cells, plain }: { label: string; head: Rea
   );
 }
 
-/** A permission that is new in Harbor and suggested for this role. Either answer saves the role, and it is not asked again. */
+const asks = (role: Role) => role.offered.length + role.offered_away.length > 0;
+
+/** What an update suggests for this role: a permission that is new, and ones it can do without. Either answer saves the role, and it is not asked again. */
 function Offer({ role }: { role: Role }) {
   const client = useQueryClient();
   const answer = useKept(
     (permissions: string[], key) => sure(() => api.PUT("/v1/roles/{id}", { params: { path: { id: role.id }, header: { "If-Match": `"${role.version}"` } }, headers: key, body: { name: role.name, about: role.about, permissions } })),
-    (_, permissions) => { for (const kind of ["roles", "session", "audit"]) client.invalidateQueries({ queryKey: [kind] }); toast(permissions.length > role.permissions.length ? "Role saved." : `${role.name} stays as it is.`); },
+    (_, permissions) => { for (const kind of ["roles", "session", "audit"]) client.invalidateQueries({ queryKey: [kind] }); toast(permissions === role.permissions ? `${role.name} stays as it is.` : "Role saved."); },
   );
-  const lacks = role.offered.map((p) => right(p)).map((w) => (w.charAt(0).toLowerCase() + w.slice(1)).replace(" and ", " or ")).join(", ");
+  const { offered: more, offered_away: less } = role;
+  const lacks = more.map((p) => right(p)).map((w) => (w.charAt(0).toLowerCase() + w.slice(1)).replace(" and ", " or ")).join(", ");
+  const next = [...role.permissions.filter((p) => !less.includes(p)), ...more];
+  const yes = !less.length ? "Allow" : !more.length ? "Take away" : "Change the role";
   return (
     <div className="section" role="group" aria-label={`New for ${role.name}`}>
-      <p>{role.name} cannot {lacks} yet. Allow it?</p>
+      {more.length > 0 && <p>{role.name} cannot {lacks} yet.{!less.length && " Allow it?"}</p>}
+      {less.length > 0 && <><p>{role.name} can do more than this work needs. Take these away?</p><ul>{less.map((p) => <li key={p}>{right(p)}</li>)}</ul>{less.includes("billing.read") && <p className="quiet">The balance, bills and payments of one member stay open to them.</p>}</>}
       {answer.error && <Failed error={answer.error} />}
-      <div className="actions"><Button busy={answer.isPending} onClick={() => answer.mutate([...role.permissions, ...role.offered])}>Allow</Button><Button kind="plain" disabled={answer.isPending} onClick={() => answer.mutate(role.permissions)}>Not now</Button></div>
+      <div className="actions"><Button busy={answer.isPending} onClick={() => answer.mutate(next)}>{yes}</Button><Button kind="plain" disabled={answer.isPending} onClick={() => answer.mutate(role.permissions)}>{less.length ? "Keep as it is" : "Not now"}</Button></div>
     </div>
   );
 }
@@ -56,7 +62,7 @@ export function Roles() {
       actions={<><LinkButton to="/settings/roles/check">Check a person</LinkButton>{everywhere(session.data) && <LinkButton kind="main" to="/settings/roles/new">Add a role</LinkButton>}</>}>
       {roles.error ? <Failed error={roles.error} again={() => roles.refetch()} /> : !roles.data ? <Loading rows={12} /> : (
         <>
-          {everywhere(session.data) && all.filter((r) => r.offered.length > 0 && canGive(session.data, r, roles.data.permissions)).map((r) => <Offer key={r.id} role={r} />)}
+          {everywhere(session.data) && all.filter((r) => asks(r) && canGive(session.data, r, roles.data.permissions)).map((r) => <Offer key={r.id} role={r} />)}
           <div className="all-roles">
             <Matrix label="What each role can do" every={roles.data.permissions} cells={(p) => all.map((r) => r.everything || r.permissions.includes(p))}
               head={all.map((r) => <th key={r.id} scope="col"><Link to={`/settings/roles/${r.id}`}>{r.name}</Link><small>{people(r)}</small></th>)} />
@@ -118,7 +124,7 @@ function Edit({ role, from, every, session }: { role?: Role; from?: Role; every:
   const submit = (e: FormEvent) => { e.preventDefault(); if (role && !changed) go("/settings/roles"); else if (!save.isPending) save.mutate(); };
   return (
     <Page title={role ? role.name : "Add a role"} about={role && (holders ? `${holders} ${role.people + role.groups === 1 ? "has" : "have"} this role.` : "Nobody has this role.")} actions={role && copy(role, session)}>
-      {role && role.offered.length > 0 && <Offer role={role} />}
+      {role && asks(role) && <Offer role={role} />}
       <form className="narrow" noValidate onSubmit={submit}>
         <Field label="Name" value={form.name} error={wrong("name")} maxLength={80} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <Field label="What it is for" optional value={form.about} error={wrong("about")} onChange={(e) => setForm({ ...form, about: e.target.value })} />

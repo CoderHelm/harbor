@@ -30,11 +30,12 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | Permission | What it allows |
 | --- | --- |
 | `people.read` | See members and contact details |
-| `people.write` | Edit members, families, blocks and companies |
+| `people.write` | Edit members, families and blocks. With `memberships.write` also companies |
 | `memberships.read` | See memberships |
 | `memberships.sell` | Sell and freeze memberships |
 | `memberships.write` | Change terms, prices and end memberships |
-| `billing.read` | See bills and balances |
+| `accounts.read` | See one member's balance, bills and payments |
+| `billing.read` | See billing for the whole club, with what `accounts.read` allows |
 | `billing.books` | See the books |
 | `billing.write` | Send bills and take payments, also from a card on file |
 | `billing.refund` | Give money back, up to the limit of the club |

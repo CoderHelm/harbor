@@ -18,11 +18,14 @@ const problems: Record<string, (n: number) => string> = {
 export const known = (code: string) => code in problems;
 export const problemOf = (standing: string, n: number) => `${howMany(n)} ${problems[standing]!(n)}`;
 
+/** Lists of who owes and who has no way to pay are about the money of a club. */
+export const aboutMoney = (standing: string) => ["owes", "no_payment_method"].includes(standing);
+
 /** How many people match a status, in one club or in all. */
 export const counting = (standing: string, club: string) => ({
   queryKey: ["people", "count", standing, club], staleTime: 60_000,
   queryFn: async () => (await ask(api.GET("/v1/people", { params: { query: { standing: standing || undefined, club_id: club || undefined, limit: 1 } } }))).count,
 });
-export const useCount = (standing: string, club: string) => { const n = useQuery(counting(standing, club)).data; return n === undefined ? undefined : howMany(n); };
+export const useCount = (standing: string, club: string, enabled = true) => { const n = useQuery({ ...counting(standing, club), enabled }).data; return n === undefined ? undefined : howMany(n); };
 /** How the clubs stand, and who needs someone at `club` or at all of them. */
 export const useOverview = (club = "") => useQuery({ queryKey: ["overview", club], queryFn: () => ask(api.GET("/v1/overview", { params: { query: { club_id: club || undefined } } })) });
