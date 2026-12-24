@@ -12,23 +12,6 @@ use uuid::Uuid;
 
 const NOBODY: &str = "0190a000-0000-7000-8000-000000000000";
 
-/// Somebody with these permissions, each at these clubs. None is every club.
-async fn works(p: &Place, name: &str, may: &[(&str, Option<Vec<Uuid>>)]) -> Browser {
-    let mut roles = Vec::new();
-    for (permission, clubs) in may {
-        let role = format!("{permission} only");
-        sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ($1, ARRAY[$2]) ON CONFLICT DO NOTHING")
-            .bind(&role)
-            .bind(permission)
-            .execute(&p.app.pool)
-            .await
-            .unwrap();
-        roles.push((role, clubs.clone()));
-    }
-    let roles: Vec<(&str, Option<Vec<Uuid>>)> = roles.iter().map(|(r, c)| (r.as_str(), c.clone())).collect();
-    Browser::staff(&p.app, &format!("{name}@example.com"), &roles).await
-}
-
 /// Ada is at the first club and Ben at the second. The first to sign in runs everything, so that is none of these.
 async fn two(pool: PgPool) -> (Place, Uuid) {
     let p = place(pool).await;
@@ -135,7 +118,7 @@ async fn a_visitor_is_served_at_the_door_and_nothing_else_of_them_opens(pool: Pg
     let paper = signs(&p, ben, "Ben Moss").await;
     // What was signed at one club counts at every other that asks for the same text, so this club asks for more.
     let pool_rules = p.template("form", "Pool rules", "I shower first.", json!([])).await;
-    p.made("/v1/document-requirements", json!({ "template_id": pool_rules, "club_id": north })).await;
+    p.asks_for(json!({ "template_id": pool_rules, "club_id": north })).await;
     let doctor = id(&put(&p, &format!("/v1/people/{ben}/attachments?name=doctor.pdf&private=true"), b"%PDF-1.7 x").await);
     let mia = person(&p.app.pool, south, "Mia", "2018-01-02").await;
     let home = Uuid::now_v7();
@@ -285,7 +268,7 @@ async fn asks_for_a_waiver(p: &Place) -> Uuid {
     let questions = json!([{ "key": "asthma", "label": "Anything about breathing?", "type": "text", "health": true }]);
     let waiver = p.template("waiver", "Waiver", "I know the risks.", questions).await;
     for club in [p.club, p.other_club] {
-        p.made("/v1/document-requirements", json!({ "template_id": waiver, "club_id": club })).await;
+        p.asks_for(json!({ "template_id": waiver, "club_id": club })).await;
     }
     waiver
 }
@@ -317,7 +300,7 @@ async fn papers_stay_with_the_club_they_were_signed_for(pool: PgPool) {
 
     let asked = here.get("/v1/document-requirements").await.body;
     assert!(asked.as_array().unwrap().iter().all(|r| r["club_id"] == json!(north)) && asked[0].is_object(), "{asked}");
-    let other: Uuid = sqlx::query_scalar("SELECT id FROM documents.requirement WHERE club_id = $1").bind(south).fetch_one(&p.app.pool).await.unwrap();
+    let other: Uuid = sqlx::query_scalar("SELECT id FROM documents.requirement WHERE club_ids = ARRAY[$1]").bind(south).fetch_one(&p.app.pool).await.unwrap();
     not_there(&here, "POST", "/v1/document-requirements/{}/end", other, json!({})).await;
     assert_eq!(here.post("/v1/document-requirements", json!({ "template_id": waiver })).await.status, 403, "that is for every club");
     assert_eq!(here.get("/v1/document-templates").await.body[0]["signed_count"], 1, "only what was signed here is counted");

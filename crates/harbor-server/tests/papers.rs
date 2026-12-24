@@ -16,7 +16,7 @@ const WAIVER: &str = "# What this is\n\nI, {{signer}}, say that {{full_name}} ma
 async fn asks(p: &Place, template: Uuid, more: Value) -> Value {
     let mut body = json!({ "template_id": template });
     body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-    p.made("/v1/document-requirements", body).await
+    p.asks_for(body).await
 }
 
 async fn link(p: &Place, person: Uuid, more: Value) -> Reply {

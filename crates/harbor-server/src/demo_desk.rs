@@ -205,7 +205,7 @@ async fn papers(db: &PgPool) -> anyhow::Result<Uuid> {
             .await?;
         made.push((id, version));
     }
-    sqlx::query("INSERT INTO documents.requirement (id, template_id, age_to, renew_months, stops_entry) VALUES ($1, $2, 17, 12, true)")
+    sqlx::query("INSERT INTO documents.requirement (id, template_id, age_to, renew_months, asked) VALUES ($1, $2, 17, 12, 'entry')")
         .bind(Uuid::now_v7())
         .bind(made[0].0)
         .execute(db)
