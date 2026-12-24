@@ -1763,7 +1763,10 @@ async fn staff_could_not_know(pool: PgPool, way: Way, about: fn(String) -> About
     let meant: Uuid = made["id"].as_str().unwrap().parse().unwrap();
     hears(&b, "NEWS2").await;
     if !way.server {
-        b.tell(&b.waiting().await).await;
+        // What was still asked about the first one comes as well.
+        for key in b.files().list("payments/asks").await.unwrap() {
+            b.tell(&key).await;
+        }
         b.record().await;
     }
     assert_eq!((taken(&b), b.state(meant).await.as_str()), (2, "paid"), "{way:?}");
