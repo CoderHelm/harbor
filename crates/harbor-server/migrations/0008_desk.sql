@@ -145,6 +145,8 @@ CREATE TABLE access.entry (
   UNIQUE (machine_id, sequence)
 );
 CREATE INDEX entry_club ON access.entry (club_id, happened_at DESC);
+-- A desk looks through the people of its own club first.
+CREATE INDEX person_home ON people.person (home_club_id);
 CREATE INDEX entry_person ON access.entry (person_id, happened_at DESC) WHERE person_id IS NOT NULL;
 CREATE INDEX entry_guest ON access.entry (guest_pass_id) WHERE guest_pass_id IS NOT NULL;
 

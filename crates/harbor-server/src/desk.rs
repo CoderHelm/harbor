@@ -229,10 +229,12 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     .fetch_one(&mut *db)
     .await?;
     let guests_left = (i64::from(rule(&mut *db, club.id).await?.guest_passes_month) - guests_this_month(&mut *db, person, today).await?).max(0);
-    let phone = sqlx::query_scalar("SELECT value FROM people.person_contact WHERE person_id = $1 AND kind = 'phone' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1")
-        .bind(person)
-        .fetch_optional(&mut *db)
-        .await?;
+    let phone = sqlx::query_scalar(
+        "SELECT value FROM people.person_contact WHERE person_id = $1 AND kind = 'phone' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1",
+    )
+    .bind(person)
+    .fetch_optional(&mut *db)
+    .await?;
     let loans = sqlx::query_as("SELECT id, item, lent_at FROM desk.loan WHERE person_id = $1 AND club_id = $2 AND returned_at IS NULL ORDER BY lent_at, id")
         .bind(person)
         .bind(club.id)
@@ -535,6 +537,9 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     change.finish(&app, answer).await
 }
 
+/// Of people with the same few letters no more are looked at than this.
+const COUNTED: i64 = 1_000;
+
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct FindAtDesk {
@@ -546,7 +551,14 @@ pub struct FindAtDesk {
 pub struct FoundPerson {
     pub person_id: Uuid,
     pub name: String,
+    /// Left out for whoever may not see the person outside the desk.
     pub birth_date: Option<NaiveDate>,
+    /// What the text was found in: `name`, `phone`, `email` or `number`.
+    pub matched: String,
+    /// The text is their whole phone number or email address, so they are most likely the same person.
+    pub same: bool,
+    /// They came in at this club today.
+    pub here_today: bool,
     pub plan: Option<String>,
     pub state: Option<String>,
     pub home_club: Option<String>,
@@ -558,11 +570,22 @@ pub struct FoundPerson {
     pub reason: String,
     #[sqlx(default)]
     pub words: String,
+    #[serde(skip)]
+    #[schema(ignore)]
+    total: i64,
+    #[serde(skip)]
+    #[schema(ignore)]
+    more: bool,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct DeskFound {
+    /// The first eight: those who came in today, then members of this club, then the others.
     pub people: Vec<FoundPerson>,
+    /// How many people match.
+    pub total: i64,
+    /// More match than that, and nobody counted on.
+    pub more: bool,
     pub guests: Vec<Guest>,
     pub items: Vec<Shelf>,
 }
@@ -575,40 +598,63 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<FindAt
     let mut db = app.pool.acquire().await?;
     let club = Club::read(&mut db, q.club_id).await?;
     if text.chars().count() < 2 {
-        return Ok(Json(DeskFound { people: vec![], guests: vec![], items: vec![] }));
+        return Ok(Json(DeskFound { people: vec![], total: 0, more: false, guests: vec![], items: vec![] }));
     }
     let digits: String = text.chars().filter(char::is_ascii_digit).collect();
     let phone = (digits.len() >= 4 && text.chars().all(|c| c.is_ascii_digit() || " +-().".contains(c))).then(|| like(&digits));
     let desks = caller.clubs("desk.use")?;
-    let known = caller.clubs("people.read").unwrap_or_else(|_| desks.clone());
-    // Those of this club first, then those whose name starts with what was typed.
+    let reads = caller.clubs("people.read").ok();
+    let known = reads.clone().unwrap_or_else(|| desks.clone());
+    // Two letters are in half of all names, so they count where a name begins.
+    let begins = like(&text).trim_start_matches('%').to_string();
+    let inside = if text.chars().count() < 3 { format!("% {begins}") } else { like(&text) };
     let mut people: Vec<FoundPerson> = sqlx::query_as(
-        "WITH hit AS (
-           SELECT id FROM people.person WHERE lower(first_name || ' ' || last_name || ' ' || coalesce(preferred_name, '')) LIKE $1
-           UNION SELECT person_id FROM people.person_contact WHERE ended_at IS NULL AND (value LIKE $1 OR (kind = 'phone' AND value LIKE $2))
+        "WITH named AS NOT MATERIALIZED (SELECT id, home_club_id, lower(first_name || ' ' || last_name || ' ' || coalesce(preferred_name, '')) AS name FROM people.person),
+         today AS (SELECT DISTINCT person_id AS id FROM access.entry e WHERE club_id = $4 AND happened_at >= $8 AND let_in AND person_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)),
+         hit AS (
+           SELECT n.id FROM today JOIN named n USING (id) WHERE n.name LIKE $1 OR n.name LIKE $5
+           UNION (SELECT id FROM named WHERE home_club_id = $4 AND (name LIKE $1 OR name LIKE $5) LIMIT $9)
+           UNION (SELECT person_id FROM people.person_contact WHERE ended_at IS NULL AND (value LIKE $10 OR (kind = 'phone' AND value LIKE $2)) LIMIT $9)
            UNION SELECT person_id FROM people.person_external_ref WHERE lower(value) = $3
-           LIMIT CASE WHEN $6::uuid[] IS NULL THEN 400 ELSE 4000 END),
+           UNION (SELECT id FROM named WHERE name LIKE $1 OR name LIKE $5 LIMIT $9)),
+         seen AS (SELECT p.*, p.id IN (SELECT id FROM today) AS here_today FROM people.person p JOIN hit ON hit.id = p.id
+           WHERE $6::uuid[] IS NULL OR (p.home_club_id = $4 AND $4 = ANY($6)) OR access.at_desk(p.id, $6, $7)),
          page AS (
-           SELECT p.* FROM people.person p JOIN hit ON hit.id = p.id WHERE access.at_desk(p.id, $6, $7)
-           ORDER BY (p.status = 'active') DESC, (p.home_club_id = $4) IS TRUE DESC, (lower(p.first_name) LIKE $5 OR lower(p.last_name) LIKE $5) DESC,
-             lower(p.last_name), lower(p.first_name), p.id LIMIT 8)
-         SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, p.birth_date, m.plan, m.state, c.name AS home_club, ph.version AS photo
-         FROM page p LEFT JOIN platform.club c ON c.id = p.home_club_id LEFT JOIN people.person_photo ph ON ph.person_id = p.id
+           SELECT s.*, count(*) OVER () AS total, row_number() OVER (ORDER BY here_today DESC, (status = 'active' AND home_club_id = $4) IS TRUE DESC, (status = 'active') DESC,
+             (lower(first_name) LIKE $5 OR lower(last_name) LIKE $5) DESC, lower(last_name), lower(first_name), id) AS place
+           FROM seen s ORDER BY place LIMIT 8)
+         SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, p.here_today, p.total, (SELECT count(*) FROM hit) >= $9 AS more,
+           CASE WHEN $11 AND people.at_clubs(p.id, $12) THEN p.birth_date END AS birth_date,
+           CASE WHEN n.name LIKE $1 OR n.name LIKE $5 THEN 'name'
+             ELSE coalesce((SELECT t.kind FROM people.person_contact t WHERE t.person_id = p.id AND t.ended_at IS NULL AND t.kind IN ('phone', 'email')
+               AND (t.value LIKE $10 OR (t.kind = 'phone' AND t.value LIKE $2)) LIMIT 1), 'number') END AS matched,
+           EXISTS (SELECT 1 FROM people.person_contact t WHERE t.person_id = p.id AND t.ended_at IS NULL
+             AND ((t.kind = 'email' AND lower(t.value) = $3) OR (t.kind = 'phone' AND t.value LIKE $13))) AS same,
+           m.plan, m.state, c.name AS home_club, ph.version AS photo
+         FROM page p JOIN named n ON n.id = p.id LEFT JOIN platform.club c ON c.id = p.home_club_id LEFT JOIN people.person_photo ph ON ph.person_id = p.id
          LEFT JOIN LATERAL (SELECT pl.name AS plan, ms.state FROM memberships.membership_person mp JOIN memberships.membership ms ON ms.id = mp.membership_id
            JOIN catalog.plan pl ON pl.id = ms.plan_id WHERE mp.person_id = p.id
            ORDER BY array_position(ARRAY['active', 'frozen', 'pending', 'ended'], ms.state), ms.starts_on DESC LIMIT 1) m ON true
-         ORDER BY (p.status = 'active') DESC, (p.home_club_id = $4) IS TRUE DESC, (lower(p.first_name) LIKE $5 OR lower(p.last_name) LIKE $5) DESC,
-           lower(p.last_name), lower(p.first_name), p.id",
+         ORDER BY p.place",
     )
-    .bind(like(&text))
-    .bind(phone)
+    .bind(&inside)
+    .bind(&phone)
     .bind(&text)
     .bind(club.id)
-    .bind(like(&text).trim_start_matches('%'))
+    .bind(&begins)
     .bind(known)
     .bind(desks)
+    .bind(day_start(&club, club.today()))
+    .bind(COUNTED)
+    .bind((text.chars().count() > 2).then(|| like(&text)))
+    .bind(reads.is_some())
+    .bind(reads.flatten())
+    // Typed with or without the country, and long enough to be a whole number.
+    .bind(phone.is_some().then_some(&digits).filter(|d| d.len() >= 9).map(|d| format!("%{d}")))
     .fetch_all(&mut *db)
     .await?;
+    let (total, more) = people.first().map_or((0, false), |p| (p.total, p.more));
     let (now, ids) = (Utc::now(), people.iter().map(|p| p.person_id).collect::<Vec<_>>());
     let facts = facts(&mut db, &club, &ids, now).await?;
     for p in &mut people {
@@ -626,7 +672,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<FindAt
     .fetch_all(&mut *db)
     .await?;
     let items = stock::matching(&mut db, club.id, &like(&text), 4).await?;
-    Ok(Json(DeskFound { people, guests, items }))
+    Ok(Json(DeskFound { people, total, more, guests, items }))
 }
 
 /// One person as the desk sees them: what this club needs to serve them, and nothing of another club. Nothing is written in the entry log.

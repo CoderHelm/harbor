@@ -19,6 +19,10 @@ function grouped(waiting: Waiting[]) {
   return [...by];
 }
 
+const said = (e: Schemas["CameIn"]) => [
+  e.times > 1 && "Again", e.how === "guest" && "Guest", e.note ? `Let in: ${e.note}` : e.class && `${e.class}, ${sayTime(e.class_starts_local!.slice(11))}`,
+].filter(Boolean).join(", ");
+
 /** Left on the desk: who was refused and waits, and who came in. */
 export function Line({ club, open, onOpen }: { club: Schemas["Club"]; open?: string; onOpen: (id: string, name: string, came?: Schemas["CameIn"]) => void }) {
   const floor = useFloor(club.id);
@@ -51,7 +55,7 @@ export function Line({ club, open, onOpen }: { club: Schemas["Club"]; open?: str
         <div className="desk-scroll">
           {came.length > 0 && (
             <ul>{came.map((e) => {
-              const inside = <><Icon name="check" size={16} /><span><span className="name">{e.name}</span>{(e.class || e.how === "guest" || e.note) && <small>{e.how === "guest" ? "Guest" : e.note ? `Let in: ${e.note}` : `${e.class}, ${sayTime(e.class_starts_local!.slice(11))}`}</small>}</span><time>{clockThere(e.happened_at, club.time_zone)}</time></>;
+              const inside = <><Icon name="check" size={16} /><span><span className="name">{e.name}</span>{said(e) && <small>{said(e)}</small>}</span><time>{clockThere(e.happened_at, club.time_zone)}</time></>;
               return <li key={e.entry_id}>{e.person_id ? <button type="button" className="line-row in" aria-current={e.person_id === open || undefined} onClick={() => onOpen(e.person_id!, e.name ?? "", e)}>{inside}</button> : <div className="line-row in">{inside}</div>}</li>;
             })}</ul>
           )}

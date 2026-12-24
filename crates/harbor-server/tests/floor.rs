@@ -38,7 +38,7 @@ async fn line(p: &Place) -> [Uuid; 3] {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn whoever_is_refused_waits_until_they_are_let_in_or_turned_away(pool: PgPool) {
     let p = place(pool).await;
-    let [una, dov, kai] = line(&p).await;
+    let [una, dov, _] = line(&p).await;
     let now = floor(&p, &p.staff).await;
     assert_eq!((names(&now), &now["in_today"]), (vec!["Una Moss", "Dov Moss", "Kai Moss"], &json!(0)));
     let since = now["waiting"][0]["since"].clone();
@@ -61,8 +61,8 @@ async fn whoever_is_refused_waits_until_they_are_let_in_or_turned_away(pool: PgP
     assert_eq!((names(&now), &now["in_today"]), (vec!["Dov Moss", "Kai Moss"], &json!(0)));
     // Another club has a line of its own, and nobody waits there for ever.
     assert_eq!(p.staff.get(&format!("/v1/desk/floor?club_id={}", p.other_club)).await.body["waiting"], json!([]));
-    sqlx::query("UPDATE access.entry SET happened_at = happened_at - interval '3 hours' WHERE person_id = $1").bind(kai).execute(&p.app.pool).await.unwrap();
-    assert_eq!(names(&floor(&p, &p.staff).await), ["Dov Moss"]);
+    refused(&p, "Lev", "5 hours").await;
+    assert_eq!(names(&floor(&p, &p.staff).await), ["Dov Moss", "Kai Moss"]);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -168,4 +168,104 @@ async fn a_card_that_was_declined_says_so_at_the_desk(pool: PgPool) {
     assert!(after["declined_on"].is_string() && after["declined_why"].is_string(), "{after}");
     assert_eq!((w.provider_took().await, w.owes(0).await), (0, 4_500));
     w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_comes_twice_is_in_the_list_once(pool: PgPool) {
+    let p = place(pool).await;
+    member(&p.app.pool, p.ada, &[p.ada], p.club, p.plan, "active").await;
+    let come = || p.made("/v1/desk/entries", json!({ "club_id": p.club, "person_id": p.ada, "let_in": true }));
+    let first = come().await;
+    let last = come().await;
+    assert_ne!(first["id"], last["id"]);
+    let now = floor(&p, &p.staff).await;
+    let came = now["came_in"].as_array().unwrap();
+    assert_eq!((came.len(), &came[0]["times"], &came[0]["entry_id"], &now["in_today"]), (1, &json!(2), &last["id"], &json!(1)));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_search_counts_and_puts_who_is_here_first(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    for n in 0..11 {
+        person(db, p.club, &format!("Hana{n:02}"), "1990-05-06").await;
+    }
+    let away = person(db, p.other_club, "Hal", "1991-02-03").await;
+    let find = async |who: &Client, text: &str| who.get(&format!("/v1/desk/find?club_id={}&text={text}", p.club)).await.body;
+    let found = find(&p.staff, "ha").await;
+    assert_eq!((found["people"].as_array().unwrap().len(), &found["total"], &found["more"]), (8, &json!(12), &json!(false)));
+    assert_eq!(found["people"][0]["name"], "Hana00 Moss");
+    // Two letters count where a name begins, three anywhere in it.
+    assert_eq!(find(&p.staff, "an").await["total"], 0);
+    assert_eq!(find(&p.staff, "ana").await["total"], 11);
+
+    // Whoever came in today stands before everybody else, also from another club.
+    member(db, away, &[away], p.other_club, p.plan, "active").await;
+    p.made("/v1/desk/entries", json!({ "club_id": p.club, "person_id": away, "let_in": true, "note": "Trial" })).await;
+    let first = find(&p.staff, "ha").await["people"][0].clone();
+    assert_eq!(
+        (&first["name"], &first["here_today"], &first["matched"], &first["birth_date"]),
+        (&json!("Hal Moss"), &json!(true), &json!("name"), &json!("1991-02-03"))
+    );
+
+    // A birth date is for whoever may look at people, and a desk without that right finds them all the same.
+    let desk = with_person(&p.app, &["desk.use"]).await;
+    assert_eq!(find(&desk, "hal").await["people"][0]["birth_date"], Value::Null);
+
+    // A whole number or address is most likely the same person. A part of one is only a hint.
+    phone(db, away, "+15555550142").await;
+    for (text, matched, same) in [("5555550142", "phone", true), ("0142", "phone", false), ("ada@example.com", "email", true), ("example.com", "email", false)]
+    {
+        let first = find(&p.staff, text).await["people"][0].clone();
+        assert_eq!((&first["matched"], &first["same"]), (&json!(matched), &json!(same)), "{text}");
+    }
+}
+
+/// Somebody new who was refused that long ago. An entry can not be changed, so it is written as an old one.
+async fn refused(p: &Place, name: &str, ago: &str) -> Uuid {
+    let who = person(&p.app.pool, p.club, name, "1990-01-01").await;
+    sqlx::query(
+        "INSERT INTO access.entry (id, club_id, person_id, let_in, reason, words, how, actor, happened_at)
+         VALUES ($1, $2, $3, false, 'no_membership', 'Has no membership.', 'no_card', '{}', now() - $4::interval)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(p.club)
+    .bind(who)
+    .bind(ago)
+    .execute(&p.app.pool)
+    .await
+    .unwrap();
+    who
+}
+
+async fn phone(db: &PgPool, person: Uuid, value: &str) {
+    sqlx::query("INSERT INTO people.person_contact (id, person_id, kind, value, is_primary) VALUES ($1, $2, 'phone', $3, true)")
+        .bind(Uuid::now_v7())
+        .bind(person)
+        .bind(value)
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_desk_sees_what_sells_most_first_at_its_own_price(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    for n in 0..9 {
+        sqlx::query("INSERT INTO catalog.plan (id, name, billing_cadence, people_covered) VALUES ($1, $2, 'monthly', 1)")
+            .bind(Uuid::now_v7())
+            .bind(format!("Swim {n}"))
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    let held = member(db, p.ada, &[p.ada], p.club, p.plan, "active").await;
+    sqlx::query("UPDATE memberships.membership SET starts_on = current_date - 5 WHERE id = $1").bind(held).execute(db).await.unwrap();
+    let list = async |text: &str| p.staff.get(&format!("/v1/desk/plans?club_id={}{text}", p.club)).await.body;
+    let all = list("").await;
+    assert_eq!((all["plans"].as_array().unwrap().len(), &all["total"]), (8, &json!(10)));
+    assert_eq!((&all["plans"][0]["name"], &all["plans"][0]["sold_lately"], &all["plans"][0]["currency"]), (&json!("Family"), &json!(1), &json!("USD")));
+    let swim = list("&text=swim%208").await;
+    assert_eq!((&swim["total"], &swim["plans"][0]["name"], &swim["plans"][0]["price_minor"]), (&json!(1), &json!("Swim 8"), &Value::Null));
 }

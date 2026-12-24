@@ -391,7 +391,9 @@ impl Teams {
         self.may_enter(&team.database, false).await?;
         let from_us = matches!(source(&asked.source), Source::Invented | Source::Empty);
         let invented = is_invented(into).await?;
-        let tables: Vec<&str> = NOW.iter().chain(if from_us { SESSIONS } else { &[] }).copied().collect();
+        // Whom invented people were reminded of goes with them.
+        let now = NOW.iter().filter(|t| !from_us || **t != "messages.reminded");
+        let tables: Vec<&str> = now.chain(if from_us { SESSIONS } else { &[] }).copied().collect();
         let old = db::connect(self.owner(&team.database), 2).await?;
         let mut tx = into.begin().await?;
         let kept = async {

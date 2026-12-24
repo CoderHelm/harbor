@@ -26,6 +26,7 @@ fn desk() -> Vec<Route> {
         ("cancelGuest", May("desk.use", Its), none()),
         ("finishDeskNote", May("desk.use", Its), none()),
         ("readFloor", May("desk.use", Named), at(NOBODY)),
+        ("listDeskPlans", May("desk.use", Named), at(NOBODY)),
         ("takeWaiting", May("desk.use", Named), json!({ "club_id": NOBODY })),
         ("leaveWaiting", May("desk.use", Named), json!({ "club_id": NOBODY, "person_id": NOBODY })),
         ("lendItem", May("desk.use", Named), json!({ "club_id": NOBODY, "person_id": NOBODY, "item": "x" })),

@@ -11,7 +11,7 @@ You see at once whether somebody may come in, and the visit is written down.
 
 1. Open **Front desk**. The first time, type the name of the club this desk is in. This computer keeps it.
 2. Scan the card, or the code on the phone. You do not have to click anywhere first, and a scan works at any moment.
-3. Without a card, type a few letters of the name and press Enter. The photo, the birth date and the plan tell two people with one name apart.
+3. Without a card, type a few letters of the name, a phone number or an email, and press Enter. Whoever came in today stands first, then the members of this club. The photo, the birth date and the plan tell two people with one name apart.
 4. Read the band below the name.
 
 ![Somebody was found by name: the name, the plan, the green band May come in and the button Check in, with who waits and who came in at the left](../images/desk-light.webp)
@@ -20,7 +20,7 @@ You see at once whether somebody may come in, and the visit is written down.
 | --- | --- |
 | **Checked in** | Nothing. The visit is written down. |
 | **May come in** | You found them by name. Press **Check in**, or Enter. |
-| **Check first** | Something has to be settled: a paper to sign, a bill that is not paid or a plan for other hours. The black button settles it, such as **Sign here** or **Charge** with the name of the card. |
+| **Check first** | Something has to be settled: a paper to sign, a bill that is not paid or a plan for other hours. The blue button settles it, such as **Sign here** or **Charge** with the name of the card. |
 | **No entry** | No plan opens this club now, or somebody at the club blocked the person. The reason is there, and the button that solves it, such as **Renew** or **End the freeze**. |
 
 To let somebody in although Harbor says no, press **Let in anyway** and choose the reason. Your name stays with it. It takes the right to make exceptions. Without it the desk says to ask a manager.
@@ -37,7 +37,7 @@ Every button on the card of a person names its key. `Esc` always goes back to th
 
 | Key | What it does |
 | --- | --- |
-| Enter | Checks in, or goes to the next in line |
+| Enter | Checks in, or goes to the next in line. While something is in the basket it does nothing |
 | P | Take a payment |
 | L | Let in anyway |
 | S, M | Sign here, or send the link by email |
@@ -61,6 +61,8 @@ Press **Take a photo** under the letters of the name. The browser asks once whet
 
 | What you see | What to do |
 | --- | --- |
+| 8 of 1,204. Keep typing. | Many people match. Add letters, or use the phone number. |
+| There is no birth date | Your role may not look at members. The photo and the plan still tell them apart. |
 | This card is not assigned to anyone. | Type the name, open the person and press **Give it to** and their name. |
 | The wrong person was let in | Open them under **Came in** and press **Undo**. It works for ten minutes. |
 | **No entry**, because of a block | The desk cannot get past a block. Somebody who may edit members [lifts it](../members/block.md). |

@@ -40380,6 +40380,45 @@
           }
         }
       }
+    },
+    "/v1/desk/plans": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "operationId": "listDeskPlans",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "text",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskPlans"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -46926,7 +46965,9 @@
         "required": [
           "people",
           "guests",
-          "items"
+          "items",
+          "total",
+          "more"
         ],
         "properties": {
           "guests": {
@@ -46946,6 +46987,12 @@
             "items": {
               "$ref": "#/components/schemas/FoundPerson"
             }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "more": {
+            "type": "boolean"
           }
         }
       },
@@ -49042,7 +49089,10 @@
           "name",
           "allowed",
           "reason",
-          "words"
+          "words",
+          "matched",
+          "same",
+          "here_today"
         ],
         "properties": {
           "birth_date": {
@@ -49092,6 +49142,15 @@
           },
           "words": {
             "type": "string"
+          },
+          "matched": {
+            "type": "string"
+          },
+          "same": {
+            "type": "boolean"
+          },
+          "here_today": {
+            "type": "boolean"
           }
         }
       },
@@ -70540,7 +70599,8 @@
           "entry_id",
           "happened_at",
           "how",
-          "fresh"
+          "fresh",
+          "times"
         ],
         "properties": {
           "entry_id": {
@@ -70592,6 +70652,9 @@
           },
           "fresh": {
             "type": "boolean"
+          },
+          "times": {
+            "type": "integer"
           }
         }
       },
@@ -70788,6 +70851,68 @@
           },
           "again": {
             "type": "boolean"
+          }
+        }
+      },
+      "DeskPlan": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "cadence",
+          "people_covered",
+          "currency",
+          "sold_lately"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "cadence": {
+            "type": "string"
+          },
+          "commitment_months": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "people_covered": {
+            "type": "integer"
+          },
+          "price_minor": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": "string"
+          },
+          "sold_lately": {
+            "type": "integer"
+          }
+        }
+      },
+      "DeskPlans": {
+        "type": "object",
+        "required": [
+          "plans",
+          "total"
+        ],
+        "properties": {
+          "plans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeskPlan"
+            }
+          },
+          "total": {
+            "type": "integer"
           }
         }
       }

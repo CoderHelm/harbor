@@ -7800,6 +7800,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/desk/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listDeskPlans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -9992,6 +10008,8 @@ export interface components {
             guests: components["schemas"]["Guest"][];
             items: components["schemas"]["Shelf"][];
             people: components["schemas"]["FoundPerson"][];
+            total: number;
+            more: boolean;
         };
         /** @description Money taken at the desk and not in the bank yet. */
         DeskMoney: {
@@ -10770,6 +10788,9 @@ export interface components {
             allowed: boolean;
             reason: string;
             words: string;
+            matched: string;
+            same: boolean;
+            here_today: boolean;
         };
         FoundThere: {
             /** @description The provider's own number for the payment. None when it turned out to be another one. */
@@ -17883,6 +17904,7 @@ export interface components {
             class?: string | null;
             class_starts_local?: string | null;
             fresh: boolean;
+            times: number;
         };
         Floor: {
             waiting: components["schemas"]["InLine"][];
@@ -17940,6 +17962,21 @@ export interface components {
             amount_minor: number;
             owed_minor: number;
             again?: boolean;
+        };
+        DeskPlan: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            cadence: string;
+            commitment_months?: number | null;
+            people_covered: number;
+            price_minor?: number | null;
+            currency: string;
+            sold_lately: number;
+        };
+        DeskPlans: {
+            plans: components["schemas"]["DeskPlan"][];
+            total: number;
         };
     };
     responses: never;
@@ -45282,6 +45319,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Payment"];
+                };
+            };
+        };
+    };
+    listDeskPlans: {
+        parameters: {
+            query: {
+                club_id: string;
+                text?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskPlans"];
                 };
             };
         };

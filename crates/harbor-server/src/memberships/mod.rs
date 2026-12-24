@@ -13,6 +13,7 @@ pub mod changes;
 pub mod effect;
 pub mod increases;
 pub mod join;
+pub mod on_offer;
 pub mod reading;
 pub mod settle;
 mod store;

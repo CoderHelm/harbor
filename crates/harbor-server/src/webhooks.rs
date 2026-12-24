@@ -243,6 +243,7 @@ pub struct DeliveryPage {
 pub async fn deliveries(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<DeliveryFilter>) -> Result<Json<DeliveryPage>> {
     caller.need("webhooks.manage")?;
     const PAGE: usize = 50;
+    endpoint(&mut *app.pool.acquire().await?, id).await?;
     let mut deliveries: Vec<WebhookDelivery> = sqlx::query_as(crate::db::fixed(format!(
         "{DELIVERY} WHERE d.endpoint_id = $1 AND ($2::text IS NULL OR d.state = $2) AND ($3::uuid IS NULL OR d.id < $3) ORDER BY d.id DESC LIMIT {}",
         PAGE + 1

@@ -19,7 +19,7 @@ type Card = Schemas["DeskCard"];
 type Club = Schemas["Club"];
 /** What opens over the desk for whoever stands there. */
 export type Panel = "freeze" | "unfreeze" | "join" | "photo" | "guest";
-type Its = { answer: Answer; club: Club; point?: string; /** A card that was scanned and is nobody's yet. */ stray?: string; onAssigned: () => void; onRead: (id: string) => void; onOpen: (panel: Panel) => void; onNext: () => void; onDone: (answer: Answer) => void; onClear: () => void; /** Another desk that has them. */ elsewhere?: string; onTakeOver: () => void };
+type Its = { answer: Answer; club: Club; point?: string; /** A card that was scanned and is nobody's yet. */ stray?: string; onAssigned: () => void; onRead: (id: string) => void; onOpen: (panel: Panel) => void; /** Something is in the basket, so Enter goes nowhere. */ selling?: boolean; onNext: () => void; onDone: (answer: Answer) => void; onClear: () => void; /** Another desk that has them. */ elsewhere?: string; onTakeOver: () => void };
 
 const letIn: Record<string, string[]> = {
   owes: ["Will pay today", "Their bank is looking into it", "Agreed with a manager"], unsigned: ["A parent is on the way", "Signs after the class"],
@@ -47,7 +47,7 @@ function verdict(card: Card, entry: Visit | null | undefined, again: boolean, zo
   return [isQuestion(reason) ? "Check first" : "No entry", longWhy(card), "no"];
 }
 
-function MemberNow({ card, answer, club, point, stray, onAssigned, onRead, onOpen, onNext, onDone, elsewhere, onTakeOver }: Its & { card: Card }) {
+function MemberNow({ card, answer, club, point, stray, onAssigned, onRead, onOpen, selling, onNext, onDone, elsewhere, onTakeOver }: Its & { card: Card }) {
   const name = `${card.first_name} ${card.last_name}`, id = card.person_id, { allowed, reason, plan } = card.decision;
   const entry = answer.entry, inside = Boolean(entry?.let_in), refused = !allowed && !inside;
   const title = useRef<HTMLHeadingElement>(null);
@@ -95,7 +95,7 @@ function MemberNow({ card, answer, club, point, stray, onAssigned, onRead, onOpe
       </div>
       {(refused || (allowed && !entry) || (inside && first)) && (
         <div className="desk-acts">
-          {allowed && !entry && <Key k="Enter" kind="main" busy={write.busy} onClick={() => write.go({ let_in: true })}>Check in</Key>}
+          {allowed && !entry && <Key k={selling ? undefined : "Enter"} kind="main" busy={write.busy} onClick={() => write.go({ let_in: true })}>Check in</Key>}
           {papers && settle.sign(true)}
           {owing && pays}
           {refused && isOver(reason) && sells && joins}
@@ -121,7 +121,7 @@ function MemberNow({ card, answer, club, point, stray, onAssigned, onRead, onOpe
       ]} />
       <NextClasses club={club} card={card} most={4} onFresh={reread} />
       <footer className="desk-more">
-        <Key k={allowed && !entry ? undefined : "Enter"} kind={inside && !(first && books) ? "main" : undefined} onClick={onNext}>Next in line</Key>
+        <Key k={selling || (allowed && !entry) ? undefined : "Enter"} kind={inside && !(first && books) ? "main" : undefined} onClick={onNext}>Next in line</Key>
         {debt && !owing && pays}
         {sells && !(refused && reason === "frozen") && !isOver(reason) && <Key k="F" onClick={() => onOpen("freeze")}>Freeze</Key>}
         {sells && !(refused && isOver(reason)) && joins}
@@ -170,7 +170,7 @@ function useSettle(card: Card, club: Club, point: string | undefined, onRead: (i
   };
 }
 
-function GuestNow({ guest: g, answer, club, point, onNext, onDone, onClear }: Its & { guest: Schemas["Guest"] }) {
+function GuestNow({ guest: g, answer, club, point, selling, onNext, onDone, onClear }: Its & { guest: Schemas["Guest"] }) {
   const title = useRef<HTMLHeadingElement>(null);
   const inside = answer.entry?.let_in, over = g.cancelled_at ?? (g.used_at && !answer.entry);
   const enter = useChange((_: null, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: point, guest_pass_id: g.id, let_in: true } })), { done: (entry) => { onDone({ ...answer, entry }); toast(`${g.name} is checked in.`); } });
@@ -183,9 +183,9 @@ function GuestNow({ guest: g, answer, club, point, onNext, onDone, onClear }: It
         <Icon name={over ? "stop" : "check"} size={32} />
         <div><strong>{over ? "No entry" : inside ? `Checked in, ${clockThere(answer.entry!.happened_at, club.time_zone)}` : "May come in"}</strong><span>{g.cancelled_at ? "This pass was cancelled." : over ? `This pass was used at ${clockThere(g.used_at!, club.time_zone)}.` : answer.words}</span></div>
       </div>
-      {!inside && !over && <div className="desk-acts"><Key k="Enter" kind="main" busy={enter.busy} onClick={() => enter.go(null)}>Check in</Key><Button onClick={() => cancel.go(null)}>Cancel the pass</Button></div>}
+      {!inside && !over && <div className="desk-acts"><Key k={selling ? undefined : "Enter"} kind="main" busy={enter.busy} onClick={() => enter.go(null)}>Check in</Key><Button onClick={() => cancel.go(null)}>Cancel the pass</Button></div>}
       {(enter.error ?? cancel.error) && <Failed error={enter.error ?? cancel.error} />}
-      <footer className="desk-more"><Key k={inside || over ? "Enter" : undefined} kind={inside ? "main" : undefined} onClick={onNext}>Next in line</Key></footer>
+      <footer className="desk-more"><Key k={!selling && (inside || over) ? "Enter" : undefined} kind={inside ? "main" : undefined} onClick={onNext}>Next in line</Key></footer>
     </article>
   );
 }

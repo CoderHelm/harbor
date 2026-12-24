@@ -685,6 +685,7 @@ fn desk_routes() -> OpenApiRouter<App> {
         .routes(routes!(desk::cancel_guest))
         .routes(routes!(desk::note_done))
         .routes(routes!(floor::floor))
+        .routes(routes!(memberships::on_offer::list))
         .routes(routes!(floor::take))
         .routes(routes!(floor::leave))
         .routes(routes!(floor::lend))

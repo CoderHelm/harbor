@@ -274,7 +274,6 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         d.live(word, "pack", 140, values).await?;
     }
     for (word, name, about, charged) in [
-        ("joining", "Joining fee", "Your card, a tour and a first hour with a coach.", "joining"),
         ("guest", "Guest for a day", "Bring a friend. They get the whole club.", "guest"),
         ("noshow", "Missed class", "When a place stays empty and somebody was waiting for it.", "no_show"),
     ] {
@@ -294,7 +293,6 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         ("p_court", "court", 4_000),
         ("p_pack10", "pack10", 85_000),
         ("p_pack5", "pack5", 20_000),
-        ("p_joining", "joining", 4_900),
         ("p_guest", "guest", 2_500),
         ("p_noshow", "noshow", 1_000),
         ("p_goggles", "goggles", 1_850),
@@ -321,7 +319,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         "newyear",
         "offer",
         12,
-        json!({ "name": "New year, no joining fee", "change": "percent", "percent": 100, "products": [d.id("joining")], "member_months_max": 0, "code": "LANTERN",
+        json!({ "name": "New year, bring a friend for free", "change": "percent", "percent": 100, "products": [d.id("guest")], "code": "LANTERN",
             "starts_on": d.today - Days::new(12), "ends_on": d.today + Days::new(40) }),
     )
     .await?;

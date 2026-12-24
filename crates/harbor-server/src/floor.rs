@@ -45,11 +45,14 @@ pub struct InLine {
     entry_id: Uuid,
 }
 
-/// Somebody who came in today.
+/// Somebody who came in today, once however often they came.
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct CameIn {
+    /// The last time they came in.
     pub entry_id: Uuid,
     pub happened_at: DateTime<Utc>,
+    /// How often they came in today.
+    pub times: i64,
     pub person_id: Option<Uuid>,
     pub name: Option<String>,
     pub photo: Option<i32>,
@@ -68,7 +71,7 @@ pub struct CameIn {
 pub struct Floor {
     /// The one who waits longest first.
     pub waiting: Vec<InLine>,
-    /// The last forty, newest first.
+    /// The last forty people, newest first.
     pub came_in: Vec<CameIn>,
     /// Different people let in today.
     pub in_today: i64,
@@ -115,9 +118,11 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtClu
     let start = day_start(&club, club.today());
     let waiting = waiting(&mut db, club.id, holder(&caller).0).await?;
     let came_in = sqlx::query_as(
-        "WITH page AS (SELECT e.* FROM access.entry e WHERE e.club_id = $1 AND e.let_in AND e.happened_at >= $2
-           AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id) ORDER BY e.happened_at DESC, e.id DESC LIMIT 40)
-         SELECT e.id AS entry_id, e.happened_at, e.person_id, coalesce(p.first_name || ' ' || p.last_name, g.name) AS name, ph.version AS photo, e.how, e.note,
+        "WITH today AS (SELECT e.*, coalesce(e.person_id, e.guest_pass_id) AS who FROM access.entry e WHERE e.club_id = $1 AND e.let_in AND e.happened_at >= $2
+           AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)),
+         last AS (SELECT DISTINCT ON (who) *, count(*) OVER (PARTITION BY who) AS times FROM today ORDER BY who, happened_at DESC, id DESC),
+         page AS (SELECT * FROM last ORDER BY happened_at DESC, id DESC LIMIT 40)
+         SELECT e.id AS entry_id, e.happened_at, e.times, e.person_id, coalesce(p.first_name || ' ' || p.last_name, g.name) AS name, ph.version AS photo, e.how, e.note,
            b.class, b.class_starts_local, e.machine_id IS NULL AND e.happened_at > now() - interval '9 minutes' AS fresh
          FROM page e LEFT JOIN people.person p ON p.id = e.person_id LEFT JOIN access.guest_pass g ON g.id = e.guest_pass_id
          LEFT JOIN people.person_photo ph ON ph.person_id = e.person_id

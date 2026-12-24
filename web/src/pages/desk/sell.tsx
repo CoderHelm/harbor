@@ -68,8 +68,13 @@ export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, on
               </li>
             ))}
           </ul>
-          <dl>{tax > 0 && <div><dt>Tax</dt><dd>{money(tax, club.currency)}</dd></div>}<div className="total"><dt>Total</dt><dd>{money(total, club.currency)}</dd></div></dl>
-          {total > 0 ? <Button kind="blue" onClick={() => { sell.clear(); setAsking(true); }}>Take {money(total, club.currency)}</Button> : <Button kind="blue" busy={sell.busy} onClick={() => sell.go([])}>Hand out</Button>}
+          <dl>{tax > 0 && (
+            <div className="taxed" tabIndex={0} aria-describedby="taxed">
+              <dt>Tax</dt><dd>{money(tax, club.currency)}</dd>
+              <dd id="taxed" role="tooltip">{lines.map((l) => <span key={l.item.id}><span>{l.item.name}, {l.item.tax_rate ? `${l.item.tax_rate / 100}%` : "no tax"}</span><span>{l.item.tax_rate > 0 && money(taxOf(l), club.currency)}</span></span>)}</dd>
+            </div>
+          )}<div className="total"><dt>Total</dt><dd>{money(total, club.currency)}</dd></div></dl>
+          {total > 0 ? <Button kind="main" onClick={() => { sell.clear(); setAsking(true); }}>Take {money(total, club.currency)}</Button> : <Button kind="main" busy={sell.busy} onClick={() => sell.go([])}>Hand out</Button>}
           {account && payer && total > 0 && <Button busy={sell.busy && !asking} onClick={() => sell.go([{ method: "on_account", amount_minor: total, payer_id: payer.person_id }])}>Put on {payer.person_id === card?.person_id ? "the membership" : `${payer.name}'s`} bill</Button>}
           {problem}
         </section>
@@ -81,7 +86,7 @@ export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, on
             <WayFields its={its} club={club} due={total} wrong={sell.wrong} />
             {sell.error && !sell.wrong("reference") && <Failed error={sell.error} />}
             {noDrawer && <TextButton onClick={onDrawer}>Open the drawer</TextButton>}
-            <footer><Button onClick={() => { setAsking(false); sell.clear(); }}>Cancel</Button><Button kind="blue" disabled={!its.method} busy={sell.busy} onClick={() => sell.go(its.payment(total) ?? [])}>Take {money(total, club.currency)}</Button></footer>
+            <footer><Button onClick={() => { setAsking(false); sell.clear(); }}>Cancel</Button><Button kind="main" disabled={!its.method} busy={sell.busy} onClick={() => sell.go(its.payment(total) ?? [])}>Take {money(total, club.currency)}</Button></footer>
           </form>
         </Dialog>
       )}
