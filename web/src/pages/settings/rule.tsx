@@ -120,7 +120,7 @@ export function NeedsDirectory({ role, may, after }: { role: Role; may: boolean;
   if (!may) return role.needs_directory ? <p className="quiet">This role counts only after a sign in with the company directory.</p> : null;
   return (
     <Section title="Signing in">
-      <Tick label={<span>Needs the company directory<small>The role counts only for someone who signed in with it. Their other roles stay.</small></span>} checked={on} disabled={after} onChange={(e) => { save.reset(); setOn(e.target.checked); }} />
+      <div className="ticks"><Tick label={<span>Needs the company directory<small>The role counts only for someone who signed in with it. Their other roles stay.</small></span>} checked={on} disabled={after} onChange={(e) => { save.reset(); setOn(e.target.checked); }} /></div>
       {after && <p className="quiet">Save or cancel the changes above first.</p>}
       {on && role.without_directory > 0 && <p>{role.without_directory === 1 ? "One person who has this role signs in another way" : `${many(role.without_directory, "person", "people")} who have this role sign in another way`}. For them it waits until they use the directory.</p>}
       {save.error && <Failed error={save.error} />}
