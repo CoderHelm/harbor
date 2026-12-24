@@ -1,12 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { Failure, sure } from "../../api";
 import { useKept } from "../../kept";
 import { useClub } from "../../club";
 import { many } from "../../format";
 import { type Session, useSession } from "../../session";
-import { Button, Choose, Dialog, Failed, Field, LinkButton, List, Loading, Page, Section, Empty, toast } from "../../ui";
+import { Button, Choose, Dialog, Failed, Field, LinkButton, List, Loading, Page, Section, Empty, toast, useFirstWrong, useLine } from "../../ui";
 import { canGive, Changes, RightsPicker, type Role, useClubs, useRoles, useStaff } from "./parts";
 import { clubNames, grouped, right, why } from "./rights";
 import { NeedsDirectory } from "./rule";
@@ -19,8 +19,10 @@ const Yes = () => <svg className="yes" width="18" height="18" viewBox="0 0 18 18
 
 /** Every right in its group, with columns that say who has it. */
 function Matrix({ label, head, every, cells, plain }: { label: string; head: ReactNode; every: string[]; cells: (permission: string) => ReactNode[]; plain?: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLine(box);
   return (
-    <div className="scroll" role="region" aria-label={label} tabIndex={0}>
+    <div className="scroll" ref={box} role="region" aria-label={label} tabIndex={0}>
       <table className={plain ? "matrix two-wide" : "matrix"} aria-label={label}>
         <thead><tr><td />{head}</tr></thead>
         {grouped(every).map((g) => (
@@ -55,7 +57,7 @@ export function Roles() {
   const [roles, session] = [useRoles(), useSession()];
   const all = roles.data?.roles ?? [];
   return (
-    <Page title="Roles" about="What each role can do. Change a person's role under Users."
+    <Page title="Roles" about="What each role can do. Change a person's role under Staff."
       actions={<><LinkButton to="/settings/roles/check">Check a person</LinkButton>{everywhere(session.data) && <LinkButton kind="main" to="/settings/roles/new">Add a role</LinkButton>}</>}>
       {roles.error ? <Failed error={roles.error} again={() => roles.refetch()} /> : !roles.data ? <Loading rows={12} /> : (
         <>
@@ -115,6 +117,7 @@ function Edit({ role, from, every, session }: { role?: Role; from?: Role; every:
     (_: void, key) => sure(() => api.DELETE("/v1/roles/{id}", { params: { path: { id: role!.id } }, headers: key })),
     () => settle(`${role!.name} is deleted.`),
   );
+  const top = useFirstWrong(save.error);
   const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
   const diff = (a: string[], b: string[]) => every.filter((p) => a.includes(p) && !b.includes(p)).map((permission) => ({ permission, at: null }));
   const changed = JSON.stringify(form) !== JSON.stringify(start);
@@ -123,12 +126,12 @@ function Edit({ role, from, every, session }: { role?: Role; from?: Role; every:
   return (
     <Page title={role ? role.name : "Add a role"} about={role && (holders ? `${holders} ${role.people + role.groups === 1 ? "has" : "have"} this role.` : "Nobody has this role.")} actions={role && copy(role, session)}>
       {role && role.offered.length > 0 && <Offer role={role} />}
-      <form className="narrow" noValidate onSubmit={submit}>
+      <form className="narrow" noValidate ref={top} onSubmit={submit}>
         <Field label="Name" value={form.name} error={wrong("name")} maxLength={80} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <Field label="What it is for" optional value={form.about} error={wrong("about")} onChange={(e) => setForm({ ...form, about: e.target.value })} />
-        <Section title="Can do"><RightsPicker every={every} chosen={form.permissions} session={session} onChange={(permissions) => setForm({ ...form, permissions })} /></Section>
+        <Section title="Can do">{wrong("permissions") && <p className="wrong" role="alert">{wrong("permissions")}</p>}<RightsPicker every={every} chosen={form.permissions} session={session} onChange={(permissions) => setForm({ ...form, permissions })} /></Section>
         {holders && <Changes name={`Everyone with ${role!.name}`} gains={diff(form.permissions, start.permissions)} loses={diff(start.permissions, form.permissions)} clubs={clubs.data ?? []} />}
-        {save.error && !wrong("name") && !wrong("about") && <Failed error={save.error} />}
+        {save.error && !wrong("name") && !wrong("about") && !wrong("permissions") && <Failed error={save.error} />}
         <div className="actions end"><LinkButton to="/settings/roles">Cancel</LinkButton><Button type="submit" kind="main" busy={save.isPending}>{role ? "Save role" : "Add role"}</Button></div>
       </form>
       {role && <div className="narrow last"><NeedsDirectory key={role.version} role={role} after={changed} may={setsDirectory(session, role, every)} /></div>}
@@ -156,7 +159,7 @@ export function Check() {
   const set = (name: string, value: string) => setQuery((q) => { q.set(name, value); return q; }, { replace: true });
   const who = staff.data?.find((s) => s.id === person);
   const body = () => {
-    if (error) return <Failed error={error} />;
+    if (error) return <Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} />;
     if (!staff.data || !roles.data || !clubs.data) return <Loading />;
     const all = clubs.data;
     return (

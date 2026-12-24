@@ -118,7 +118,7 @@ test("the company directory is asked of everyone, and the emergency administrato
   await expect(iris).toHaveURL(/\/sign-in/);
   await works(iris, "sign-in");
   await withDirectory(iris, "Iris Vale");
-  await expect(iris.getByRole("navigation", { name: "Areas" })).toBeVisible();
+  await expect(iris.getByRole("navigation", { name: "Menu" })).toBeVisible();
 
   // The way back in opens the repair and nothing else, and is told to the administrators.
   await withLink(other, "grace@tidewater.example.com", "Grace Lin");

@@ -69,7 +69,7 @@ test("an account with nothing to pay says so", async () => {
 
 test("anyone is found from the keyboard", async () => {
   await page.goto("/plans");
-  await expect(page.getByRole("heading", { name: "What you sell" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Products" })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
   await page.keyboard.type("Almeida");
   await expect(page.getByRole("dialog").getByRole("option").first()).toContainText("Almeida");

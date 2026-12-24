@@ -37,7 +37,7 @@ An update of Harbor never gives a role more than it had. When a new permission w
 
 1. Open **Settings**, **Roles** and press **Add a role**.
 2. Give it a name, and tick what it can do.
-3. Press **Add role**, and give it to people under **Users**.
+3. Press **Add role**, and give it to people under **Staff**.
 
 A change to a role works from the next click of everybody who has it.
 

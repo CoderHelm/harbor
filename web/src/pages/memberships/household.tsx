@@ -12,7 +12,7 @@ type Home = Schemas["Home"];
 type HomePerson = Schemas["HomePerson"];
 type Tie = Schemas["PersonTie"];
 const roles: Record<string, string> = { primary: "Main contact", partner: "Partner", child: "Child", other: "Other" };
-export const rights: Record<string, string> = { book_for: "Book", pay_for: "Pay", view: "See everything", sign_for: "Sign", pick_up: "Pick up" };
+export const rights: Record<string, string> = { book_for: "Book", pay_for: "Pay", view: "See the details", sign_for: "Sign", pick_up: "Pick up" };
 const can = (all: string[]) => (all.length ? list.format(all.map((r) => (rights[r] ?? r).toLowerCase())) : "nothing");
 
 /** Who somebody lives with, and who may do what for whom. */
@@ -27,7 +27,7 @@ export function Household({ person, name }: { person: string; name: string }) {
       {f.homes.map((h) => <HomeOf key={h.id} home={h} person={person} />)}
       {!f.homes.length && <Section title="Household"><Empty title={`${name} is in no household`} action={writes && <Button onClick={() => setDoing("start")}>Start a household</Button>} /></Section>}
       <Section title="Who may do what" aside={writes && <TextButton onClick={() => setDoing("tie")}>Add</TextButton>}>
-        {f.ties.length ? <table className="log headed"><thead><tr><th scope="col">Person</th><th scope="col">May</th><th scope="col"><span className="hidden">Change</span></th></tr></thead><tbody>{f.ties.map((t) => <TieRow key={t.id} tie={t} name={name} />)}</tbody></table>
+        {f.ties.length ? <table className="log headed few"><thead><tr><th scope="col">Person</th><th scope="col">May</th><th scope="col"><span className="hidden">Change</span></th></tr></thead><tbody>{f.ties.map((t) => <TieRow key={t.id} tie={t} name={name} />)}</tbody></table>
           : <p className="quiet">Nobody may book, pay or sign for {name}, and {name} may not for anyone.</p>}
       </Section>
       {f.companies.length > 0 && <Section title="Works at"><ul className="plain-rows">{f.companies.map((c) => <li key={c.company_id}><Link className="link" to={`/companies/${c.company_id}`}>{c.company}</Link>{c.number && <small>Number {c.number}</small>}</li>)}</ul></Section>}
@@ -43,7 +43,7 @@ function HomeOf({ home: h, person }: { home: Home; person: string }) {
   const writes = useMay("people.write");
   return (
     <Section title={h.name} aside={writes && <><TextButton onClick={() => setDoing("add")}>Add a person</TextButton><TextButton onClick={() => setDoing("name")}>Rename</TextButton></>}>
-      <table className="log headed">
+      <table className="log headed few">
         <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Membership</th><th scope="col"><span className="hidden">Change</span></th></tr></thead>
         <tbody>{h.people.map((p) => <Living key={p.id} home={h} place={p} own={p.person_id === person} />)}</tbody>
       </table>
@@ -76,7 +76,7 @@ function Living({ home, place: p, own }: { home: Home; place: HomePerson; own: b
     <tr aria-busy={busy}>
       <th scope="row">{own ? p.name : <Link className="link" to={`/members/${p.person_id}`}>{p.name}</Link>}{p.birth_date && age(p.birth_date) < 18 && <small>{age(p.birth_date)} years old</small>}</th>
       <td>{roles[p.role] ?? p.role}</td>
-      <td>{p.plan ? <>{p.plan}{p.membership_state !== "active" && <small>{stateWord(p.membership_state ?? "")}</small>}</> : <span className="quiet">None</span>}</td>
+      <td>{p.plan ? <>{p.plan}{p.membership_state !== "active" && <small>{stateWord(p.membership_state ?? "")}</small>}</> : <span className="quiet">No membership</span>}</td>
       <td className="right">{writes && <Menu words="Change" label={`Change ${p.name}`} look="link" items={[...Object.entries(roles).map(([code, word]) => ({ name: word, on: code === p.role, do: () => { if (code !== p.role) void change(code); } })), { name: "Take out of the household", line: true, do: out }]} />}</td>
     </tr>
   );
@@ -116,7 +116,7 @@ function TieRow({ tie: t, name }: { tie: Tie; name: string }) {
   return (
     <tr>
       <th scope="row"><Link className="link" to={`/members/${t.person_id}`}>{t.name}</Link><small>{name} is {t.reads.toLowerCase()} {t.name}</small></th>
-      <td>{t.rights.length ? <>{who} may {can(t.rights)} for {whom}.</> : <span className="quiet">Nothing</span>}{t.ends_on && <small>Until {date(t.ends_on)}</small>}</td>
+      <td className="wraps">{t.rights.length ? <>{who} may {can(t.rights)} for {whom}.</> : <span className="quiet">Nothing</span>}{t.ends_on && <small>Until {date(t.ends_on)}</small>}</td>
       <td className="right">{writes && <TextButton aria-label={`Change what ${who} may do for ${whom}`} onClick={() => setChanging(true)}>Change</TextButton>}{changing && <ChangeTie tie={t} who={who} whom={whom} onClose={() => setChanging(false)} />}</td>
     </tr>
   );

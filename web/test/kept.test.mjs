@@ -42,7 +42,7 @@ function wrongIn(name, text, used = new Set()) {
     else say(m.index, `${route} is sent without a key. Send it with useKept from kept.ts.`);
   }
   if (!["api.ts", "kept.ts"].includes(name)) for (const m of text.matchAll(/\bonce\(\)|\bconst key = useState|useState\(once\)|useRef\(once/g)) say(m.index, "makes a key of its own. Use useKept from kept.ts.");
-  if (!FETCHES.includes(name)) for (const m of text.matchAll(/(?<![\w.])fetch\(/g)) say(m.index, "sends a request past api.ts.");
+  if (name !== "api.ts" && !FETCHES.includes(name)) for (const m of text.matchAll(/(?<![\w.])fetch\(/g)) say(m.index, "sends a request past api.ts.");
   return found;
 }
 

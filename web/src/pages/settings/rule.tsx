@@ -137,14 +137,15 @@ const happened = (n: Schemas["EmergencyNotice"]) =>
 /** Above every page of every administrator, until they have read it. */
 export function EmergencyNotices({ session }: { session: Session }) {
   const client = useQueryClient();
-  const [latest] = session.notices;
+  // What this browser kept of an older session may lack them.
+  const [latest] = session.notices ?? [];
   const read = useMutation({ mutationFn: (id: string) => ask(api.POST("/v1/sign-in/emergency/read", { body: { id } })), onSuccess: () => client.invalidateQueries({ queryKey: ["session"] }) });
   if (!latest) return null;
   const more = session.notices.length - 1;
   return (
     <div className="told-bar" role="region" aria-label="About the emergency administrator">
       <div className="wide">
-        <p role="alert"><b>{happened(latest)}</b>, {moment(latest.at)}.{more > 0 && ` There is ${many(more, "earlier line", "earlier lines")} under Activity.`} If you do not know why, sign them out under Users.</p>
+        <p role="alert"><b>{happened(latest)}</b>, {moment(latest.at)}.{more > 0 && ` There is ${many(more, "earlier line", "earlier lines")} under Activity.`} If you do not know why, sign them out under Settings, Staff.</p>
         <span className="actions"><LinkButton to="/activity">See Activity</LinkButton><Button busy={read.isPending} onClick={() => read.mutate(latest.id)}>I have read this</Button></span>
       </div>
     </div>

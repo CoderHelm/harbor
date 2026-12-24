@@ -65,31 +65,37 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
       {waits && <Now title="Somebody else has to approve this run"><p>Whoever worked it out cannot approve it.</p></Now>}
       {r.state === "done" && <Check run={r} />}
       {r.kind === "compare" && <Comparisons run={r} />}
-      <Section title="Why it changed">
-        <div className="half"><Sum
-          lines={[["Last month before tax", money(r.previous_minor, c)], ...r.by_change.map((x): [ReactNode, ReactNode] => [opens("change", x.key, change[x.key]?.(x.count) ?? x.key), signed(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]}
-          total={["This month", money(r.total_minor, c)]}
-        /></div>
-      </Section>
-      {r.corrections.count > 0 && (
-        <Section title="Corrections of days billed before">
-          <Facts rows={[
-            ["Memberships", opens("line", "Corrections", count(r.corrections.count))],
-            ["Bills go up by", r.corrections.more_minor !== 0 && money(r.corrections.more_minor, c)],
-            ["Bills go down by", r.corrections.less_minor !== 0 && money(-r.corrections.less_minor, c)],
-            ["Goes back as credit", r.corrections.to_credit_minor !== 0 && money(r.corrections.to_credit_minor, c)],
-          ]} />
-        </Section>
-      )}
-      {r.odd.length > 0 && (
-        <Section title="People to look at">
-          <List headed first="Why" label="People to look at" rows={r.odd} id={(o) => o.key} name={(o) => odd[o.key] ?? o.key} open={(o) => { pick("odd", o.key); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }} columns={[
-            { name: "Payers", right: true, phone: true, cell: (o) => count(o.count) }, { name: "Amount", right: true, cell: (o) => money(o.amount_minor, c) },
-          ]} />
-        </Section>
-      )}
-      <Section title="How it is paid"><div className="half"><Sum lines={r.by_how.map((x) => [opens("how", x.key, <>{how[x.key] ?? x.key}, {many(x.count, "payer")}</>), money(x.amount_minor, c)])} total={["Total", money(r.total_minor, c)]} /></div></Section>
-      <Section title="What it is for"><div className="half"><Sum lines={[...r.by_line.map((x): [ReactNode, ReactNode] => [opens("line", x.key, x.key), money(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]} total={["Total", money(r.total_minor, c)]} /></div></Section>
+      <div className="halves">
+        <div>
+          <Section title="Why it changed">
+            <Sum
+              lines={[["Last month before tax", money(r.previous_minor, c)], ...r.by_change.map((x): [ReactNode, ReactNode] => [opens("change", x.key, change[x.key]?.(x.count) ?? x.key), signed(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]}
+              total={["This month", money(r.total_minor, c)]}
+            />
+          </Section>
+          {r.corrections.count > 0 && (
+            <Section title="Corrections of days billed before">
+              <Facts rows={[
+                ["Memberships", opens("line", "Corrections", count(r.corrections.count))],
+                ["Bills go up by", r.corrections.more_minor !== 0 && money(r.corrections.more_minor, c)],
+                ["Bills go down by", r.corrections.less_minor !== 0 && money(-r.corrections.less_minor, c)],
+                ["Goes back as credit", r.corrections.to_credit_minor !== 0 && money(r.corrections.to_credit_minor, c)],
+              ]} />
+            </Section>
+          )}
+          {r.odd.length > 0 && (
+            <Section title="People to look at">
+              <List headed first="Why" label="People to look at" rows={r.odd} id={(o) => o.key} name={(o) => odd[o.key] ?? o.key} open={(o) => { pick("odd", o.key); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }} columns={[
+                { name: "Payers", right: true, phone: true, cell: (o) => count(o.count) }, { name: "Amount", right: true, cell: (o) => money(o.amount_minor, c) },
+              ]} />
+            </Section>
+          )}
+        </div>
+        <div>
+          <Section title="How it is paid"><Sum lines={r.by_how.map((x) => [opens("how", x.key, <>{how[x.key] ?? x.key}, {many(x.count, "payer")}</>), money(x.amount_minor, c)])} total={["Total", money(r.total_minor, c)]} /></Section>
+          <Section title="What it is for"><Sum lines={[...r.by_line.map((x): [ReactNode, ReactNode] => [opens("line", x.key, x.key), money(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]} total={["Total", money(r.total_minor, c)]} /></Section>
+        </div>
+      </div>
       <Payers run={r} />
     </Page>
   );

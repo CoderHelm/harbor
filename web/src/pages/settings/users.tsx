@@ -30,13 +30,13 @@ export function Users() {
   const error = staff.error ?? roles.error ?? clubs.error;
   const at = (s: Staff) => (held(s).some((g) => !g.clubs) ? null : [...new Set(held(s).flatMap((g) => g.clubs ?? []))]);
   return (
-    <Page title="Users" about={here && `${many(here.length - count("off"), "person", "people")} can sign in to Harbor${club ? ` at ${club.name}` : ""}.`} actions={!session.data?.emergency && <LinkButton to="/settings/staff/invite" kind="main">Invite someone</LinkButton>}>
+    <Page title="Staff" about={here && `${many(here.length - count("off"), "person", "people")} can sign in to Harbor${club ? ` at ${club.name}` : ""}.`} actions={!session.data?.emergency && <LinkButton to="/settings/staff/invite" kind="main">Invite someone</LinkButton>}>
       {error ? <Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} /> : !here || !roles.data || !clubs.data ? <Loading rows={8} /> : (
         <>
-          <Views label="Users by state" items={views.filter(([state]) => state === "active" || state === show || count(state)).map(([state, name]) => ({ to: state === "active" ? "?" : `?show=${state}`, name, count: count(state), on: state === show }))} />
+          <Views label="Staff by state" items={views.filter(([state]) => state === "active" || state === show || count(state)).map(([state, name]) => ({ to: state === "active" ? "?" : `?show=${state}`, name, on: state === show }))} />
           {!rows.length ? <Empty title="Nobody here" /> : (
             <div className="tidy people"><List
-              label="Users" rows={rows} id={(s) => s.id} to={(s) => `/settings/staff/${s.id}`} name={(s) => s.name} sub={(s) => <><Email at={s.email} />{s.problem && <span className="problem own-line">{s.problem}</span>}</>}
+              label="Staff" rows={rows} id={(s) => s.id} to={(s) => `/settings/staff/${s.id}`} name={(s) => s.name} sub={(s) => <><Email at={s.email} />{s.problem && <span className="problem own-line">{s.problem}</span>}</>}
               columns={[
                 { name: "Role", phone: true, cell: (s) => { const names = waits(s, roles.data.roles); return <>{roleNames(s, roles.data.roles)}{names.length > 0 && <small>{names.join(" and ")} {names.length > 1 ? "wait" : "waits"} for the company directory</small>}</>; } },
                 { name: "Clubs", cell: (s) => held(s).length > 0 && shortClubs(at(s), clubs.data) },
@@ -69,7 +69,7 @@ export function Invite() {
   );
   const wrong = (field: string) => (send.error instanceof Failure && send.error.field === field ? send.error.message : undefined);
   const error = roles.error ?? clubs.error ?? options.error;
-  if (error) return <Page title="Invite someone"><Failed error={error} /></Page>;
+  if (error) return <Page title="Invite someone"><Failed error={error} again={() => { roles.refetch(); clubs.refetch(); options.refetch(); }} /></Page>;
   if (!roles.data || !clubs.data || !options.data) return <Page title="Invite someone"><Loading /></Page>;
   const effect = changes(blank, { ...blank, roles: grants }, roles.data.roles, roles.data.permissions, clubs.data);
   const submit = (e: FormEvent) => { e.preventDefault(); setChecked(true); if (complete(grants) && !send.isPending) send.mutate(); };
@@ -98,9 +98,9 @@ export function User() {
   const [staff, roles, clubs] = [useStaff(), useRoles(), useClubs()];
   const who = staff.data?.find((s) => s.id === id);
   const error = staff.error ?? roles.error ?? clubs.error;
-  if (error) return <Page title="User"><Failed error={error} /></Page>;
-  if (!staff.data || !roles.data || !clubs.data) return <Page title="User"><Loading /></Page>;
-  if (!who) return <Page title="User"><Empty title="Nobody here has this address" action={<LinkButton to="/settings/staff">See all users</LinkButton>} /></Page>;
+  if (error) return <Page title="Staff"><Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} /></Page>;
+  if (!staff.data || !roles.data || !clubs.data) return <Page title="Staff"><Loading /></Page>;
+  if (!who) return <Page title="Staff"><Empty title="Nobody here has this address" action={<LinkButton to="/settings/staff">See all staff</LinkButton>} /></Page>;
   return <One key={`${who.id}-${who.version}`} who={who} roles={roles.data.roles} every={roles.data.permissions} clubs={clubs.data} />;
 }
 
