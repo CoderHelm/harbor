@@ -227,7 +227,7 @@ async fn who_joined_counts_where_it_began(pool: PgPool) {
     }
     membership(&t, t.club, 8).await;
     let moved = membership(&t, t.other, 1).await;
-    change(&t, moved, 1, "transfer_club", "done", (ago(1), "12:00", "America/Denver"), json!({ "what": "transfer_club", "from_club": t.club })).await;
+    change(&t, moved, 1, "transfer_club", "done", (ago(0), "00:00", "America/Denver"), json!({ "what": "transfer_club", "from_club": t.club })).await;
     let back = membership(&t, t.club, 1).await;
     t.sql(&format!("UPDATE memberships.membership SET state = 'ended', ends_on = starts_on, void_from = starts_on WHERE id = '{back}'")).await.unwrap();
 
@@ -746,7 +746,7 @@ async fn members_at_the_end_are_those_before_and_who_came_less_who_left(pool: Pg
     // Every day follows from the one before, at one club and at both.
     for (scope, moved) in [(String::new(), 0), (format!("&scope=club:{}", t.club), -1), (format!("&scope=club:{}", t.other), 1)] {
         for span in ["", "&days=6", "&days=300", "&against=year"] {
-            let one = me.get(&format!("/v1/reports/members?by=club{scope}{span}")).await.body;
+            let one = me.get(&format!("/v1/reports/members?by=club&to={}{scope}{span}", ago(1))).await.body;
             let mut on = one["total"]["began"].as_i64().unwrap();
             for d in one["days"].as_array().unwrap() {
                 on += d["joined"].as_i64().unwrap() - d["left"].as_i64().unwrap() + d["moved"].as_i64().unwrap();
