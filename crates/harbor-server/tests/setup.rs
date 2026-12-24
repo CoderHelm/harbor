@@ -131,7 +131,7 @@ async fn the_address_the_alarms_and_the_backups_are_what_was_found(pool: PgPool)
         is(&ada, "alarms", state, words).await;
     }
     for (backups, state, words) in [
-        (json!({ "newest": null, "days": 14, "problem": null }), "waiting", "not there yet"),
+        (json!({ "newest": null, "days": 14, "problem": null }), "waiting", "not reported a backup yet"),
         (json!({ "newest": Utc::now() - TimeDelta::days(3), "days": 14, "problem": null }), "wrong", "The newest backup is from"),
         (json!({ "problem": "AccessDenied" }), "unknown", "could not ask"),
     ] {
@@ -182,7 +182,7 @@ async fn a_second_administrator_counts_once_they_were_in(pool: PgPool) {
     Browser::staff(&app, "cleo@example.com", &[("Club manager", None)]).await;
     is(&ada, "administrator", "todo", "You are the only").await;
     administrator(&app, "Ben").await;
-    is(&ada, "administrator", "done", "2 administrators").await;
+    is(&ada, "administrator", "done", "ada and ben have signed in").await;
 
     sqlx::query("UPDATE platform.staff_user SET last_sign_in_at = NULL WHERE email = 'ben@example.com'").execute(&pool).await.unwrap();
     is(&ada, "administrator", "waiting", "ben has not signed in").await;
