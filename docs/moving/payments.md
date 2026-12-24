@@ -1,3 +1,12 @@
+---
+menu: Moving payments
+order: 42
+description: Bring cards, bank accounts and open balances along, so that nobody is charged twice and nobody is forgotten.
+who: Whoever looks after the payments of the club
+needs: A payment provider that is set up, and the members and memberships loaded
+also: cards bank debit references tokens provider adyen payment methods link prove lookup first run
+---
+
 # Moving payments
 
 How the cards, bank accounts, payment history and open balances of a club come into Harbor, so that nobody is charged twice and nobody is forgotten.
