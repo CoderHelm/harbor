@@ -247,6 +247,11 @@ fn closed_routes() -> Vec<(String, String)> {
     all
 }
 
+/// All that a key can be allowed.
+fn for_a_key() -> Vec<String> {
+    auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect()
+}
+
 // ------------------------------------------------------------- who reaches what
 
 /// The whole program as a club runs it, with things there to find: a member who is signed in, a website and staff.
@@ -255,8 +260,7 @@ async fn members_and_websites_have_no_address_in_an_install(pool: PgPool) {
     let w = World::new(pool).await;
     let ada = w.sign_in("ada@example.com", &[]).await;
     let bearer = format!("Bearer {}", ada["access_token"].as_str().unwrap());
-    let for_a_key: Vec<String> = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect();
-    let key = auth::create_key(&w.app.pool, "all", &for_a_key).await.unwrap();
+    let key = auth::create_key(&w.app.pool, "all", &for_a_key()).await.unwrap();
     let staff = format!("harbor={}", w.admin().await.token());
     let rows = || async {
         sqlx::query_scalar::<_, i64>(
@@ -317,7 +321,7 @@ async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_but_a_members_own_token_opens_their_things(pool: PgPool) {
     let w = World::new(pool).await;
-    let staff = auth::create_key(&w.app.pool, "all", &auth::PERMISSIONS.iter().map(|p| p.to_string()).collect::<Vec<_>>()).await.unwrap();
+    let staff = auth::create_key(&w.app.pool, "all", &for_a_key()).await.unwrap();
     let ada = w.sign_in("ada@example.com", &[]).await;
     let (key, refresh) = (format!("Bearer {}", w.key), format!("Bearer {}", ada["refresh_token"].as_str().unwrap()));
     let staff_bearer = format!("Bearer {staff}");
@@ -1442,7 +1446,8 @@ async fn a_member_changes_only_their_contact_details(pool: PgPool) {
 async fn booking_twice_is_done_once_and_lists_come_in_pages(pool: PgPool) {
     let w = World::new(pool).await;
     let (ada, eve) = (w.sign_in("ada@example.com", &[]).await, w.sign_in("eve@example.com", &[]).await);
-    let class = w.class("open").await;
+    // Chosen before anything is booked, since two bookings can fill the first.
+    let (class, full) = (w.class("open").await, w.class("waitlist").await);
     let body = json!({ "class_id": class }).to_string();
     let book = async |who: &Value| {
         let bearer = format!("Bearer {}", who["access_token"].as_str().unwrap());
@@ -1453,7 +1458,6 @@ async fn booking_twice_is_done_once_and_lists_come_in_pages(pool: PgPool) {
     // The same key from somebody else is another request.
     assert_ne!(book(&eve).await.body["id"], a.body["id"]);
     assert_eq!(w.me(&ada, "POST", "/v1/me/bookings", Some(json!({ "class_id": class }))).await.status, 409);
-    let full = w.class("waitlist").await;
     assert_eq!(w.me(&ada, "POST", "/v1/me/bookings", Some(json!({ "class_id": full }))).await.status, 409);
     let waiting = w.me(&ada, "POST", "/v1/me/bookings", Some(json!({ "class_id": full, "or_wait": true }))).await.body;
     assert_eq!((waiting["state"].as_str(), waiting["in_line"].as_i64()), (Some("waiting"), Some(1)));

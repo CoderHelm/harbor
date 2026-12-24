@@ -388,8 +388,9 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     }
     let Some(id) = e.subject("payment", "payment_id") else { return Ok(None) };
     let row: Option<Row> = sqlx::query_as(
-        "WITH d AS (SELECT p.*, (now() AT TIME ZONE c.time_zone)::date AS today, c.time_zone FROM billing.payment p JOIN platform.club c ON c.id = p.club_id WHERE p.id = $1),
-           bills AS (SELECT i.* FROM billing.invoice i, d WHERE i.kind = 'invoice' AND (i.id = d.invoice_id OR i.id IN (SELECT invoice_id FROM billing.settlement WHERE source_id = d.id)
+        "WITH d AS (SELECT p.id, p.club_id, p.account_id, p.method_id, p.invoice_id, p.run_item_id, p.terminal_id, p.how, p.currency, p.amount_minor, p.taken_minor, p.received_on, p.settled_at,
+             (now() AT TIME ZONE c.time_zone)::date AS today, c.time_zone FROM billing.payment p JOIN platform.club c ON c.id = p.club_id WHERE p.id = $1),
+           bills AS (SELECT i.id, i.number, i.prefix FROM billing.invoice i, d WHERE i.kind = 'invoice' AND (i.id = d.invoice_id OR i.id IN (SELECT invoice_id FROM billing.settlement WHERE source_id = d.id)
              OR i.id = (SELECT invoice_id FROM billing.run_item WHERE id = d.run_item_id)))
          SELECT d.club_id, a.person_id AS payer, d.how, (SELECT last_four FROM billing.payment_method WHERE id = d.method_id) AS last_four, d.currency::text AS currency, coalesce(r.amount_minor, (SELECT amount_minor FROM billing.dispute WHERE $3 AND payment_id = d.id ORDER BY updated_at DESC, id DESC LIMIT 1), d.taken_minor, d.amount_minor) AS amount,
            coalesce(d.received_on, (d.settled_at AT TIME ZONE d.time_zone)::date) AS paid_on,
@@ -465,7 +466,7 @@ async fn before(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
 async fn debt(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     let Some(account) = e.subject("account", "account_id") else { return Ok(None) };
     let row: Option<(Uuid, Option<Uuid>, String, i64, Vec<String>, Option<String>)> = sqlx::query_as(
-        "WITH d AS (SELECT a.*, (now() AT TIME ZONE c.time_zone)::date + 1 AS before FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1)
+        "WITH d AS (SELECT a.id, a.club_id, a.person_id, a.currency, (now() AT TIME ZONE c.time_zone)::date + 1 AS before FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1)
          SELECT d.club_id, d.person_id, d.currency::text, billing.overdue(d.id, d.before),
            ARRAY(SELECT l.description FROM billing.invoice i JOIN billing.invoice_line l ON l.invoice_id = i.id WHERE i.account_id = d.id AND i.kind = 'invoice' AND billing.late(i.id, d.before) > 0
              ORDER BY i.due_on, i.number, l.position LIMIT 4),

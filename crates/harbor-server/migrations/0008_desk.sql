@@ -231,7 +231,7 @@ CREATE TABLE desk.pay_method (
   asks      text
 );
 INSERT INTO desk.pay_method VALUES
-  ('card_terminal', 'Card', 1, NULL), ('cash', 'Cash', 2, NULL), ('on_account', 'On account', 3, NULL),
+  ('card_terminal', 'Card', 1, NULL), ('cash', 'Cash', 2, NULL), ('on_account', 'On the member''s bill', 3, NULL),
   ('credit', 'Account credit', 4, NULL), ('gift_card', 'Gift card', 5, 'Gift card number'),
   ('check', 'Check', 6, 'Check number'), ('wire', 'Wire', 7, 'Reference from the bank');
 
@@ -1159,7 +1159,10 @@ LANGUAGE sql STABLE SET timezone = 'UTC' SET datestyle = 'ISO' AS $$
 $$;
 
 -- An export of everything about one person.
-ALTER TABLE platform.export ADD COLUMN person_id uuid REFERENCES people.person (id);
+CREATE TABLE platform.export_person (
+  export_id  uuid PRIMARY KEY REFERENCES platform.export (id),
+  person_id  uuid NOT NULL REFERENCES people.person (id)
+);
 
 -- A stop on booking is a block like any other. The view keeps the old name for the release before this one.
 INSERT INTO people.block (id, person_id, scope, reason, starts_on, ends_on, made_by, created_at)

@@ -1,11 +1,10 @@
 //! What members and other websites come to. No server of Harbor answers there: each says that it has no such address.
 
 use axum::extract::Request;
+use axum::http::Uri;
 use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use utoipa::openapi::OpenApi;
-
-use crate::error::Error;
 
 const CLOSED: &[&str] = &["/v1/me", "/v1/oauth", "/v1/public", "/v1/apps", "/elements", "/.well-known/oauth-authorization-server"];
 
@@ -14,8 +13,12 @@ pub fn is_closed(path: &str) -> bool {
 }
 
 /// Stands before everything else, so that nothing about another website, a token or a method tells that there is more.
-pub async fn stand(request: Request, next: Next) -> Response {
-    if is_closed(request.uri().path()) { Error::not_found("page").into_response() } else { next.run(request).await }
+/// Such a request goes on to an address that nobody has, and gets the very answer that one gives.
+pub async fn stand(mut request: Request, next: Next) -> Response {
+    if is_closed(request.uri().path()) {
+        *request.uri_mut() = Uri::from_static("/v1/nothing-here");
+    }
+    next.run(request).await
 }
 
 /// The description a server gives out names only what it answers.

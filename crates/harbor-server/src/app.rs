@@ -875,11 +875,19 @@ pub fn router(app: App) -> Router {
 /// The same, with what answers for classes, prices and bills on a club's own site.
 pub fn router_with(app: App, parts: parts::Shared) -> Router {
     let calls = app.may_call.clone();
-    dress(behind(app, parts), &calls)
+    dress(all(app, parts), &calls)
 }
 
 /// The routes without what stands before them on every server. For tests of what is closed there.
 pub fn behind(app: App, parts: parts::Shared) -> Router {
+    all(app, parts).layer(kept_nowhere())
+}
+
+fn kept_nowhere() -> SetResponseHeaderLayer<HeaderValue> {
+    SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
+}
+
+fn all(app: App, parts: parts::Shared) -> Router {
     on(routes(), app.clone())
         .layer(axum::middleware::from_fn_with_state(app, developer::door::stand))
         .layer(axum::Extension(parts))
@@ -922,7 +930,7 @@ pub(crate) fn dress(routes: Router, may_call: &[String]) -> Router {
     Router::new()
         .fallback_service(routes)
         .layer(axum::middleware::from_fn(developer::open::stand))
-        .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
+        .layer(kept_nowhere())
         // The sign-in pages of members set their own, stricter one.
         .layer(SetResponseHeaderLayer::if_not_present(header::CONTENT_SECURITY_POLICY, policy))
         .layer(fixed(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))

@@ -102,7 +102,7 @@ async fn a_desk_knows_the_people_of_its_club(pool: PgPool) {
     }
 
     // Somebody who comes in with a card in their hand is known to the desk from then on, for the day.
-    p.made("/v1/desk/entries", enters(ben, north)).await;
+    p.signed_in().await.made("/v1/desk/entries", enters(ben, north)).await;
     assert_eq!((found("Ben").await, here.get(&card.replace("{}", &ben.to_string())).await.status.as_u16()), (1, 200));
     assert_eq!(here.get(&format!("/v1/people/{ben}")).await.status, 404, "their page stays closed");
 }
