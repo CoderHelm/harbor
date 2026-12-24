@@ -34,7 +34,7 @@ const CHECKING: &str = "We are checking whether this went through. Please do not
 const ASKED: &str = "my_request";
 
 /// Something a member asked for that has no result yet, or how it ended.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Serialize, ToSchema)]
 pub struct MyRequest {
     pub id: Uuid,
     /// Where to ask for the result.

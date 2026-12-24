@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use harbor_core::acting::{self, About, Act, Ask, Call, Came, Connector, Ended, KeyIn, Kind, Lost, Place, Reply, Settings, Sight, Step, Word, talk};
+use harbor_core::acting::{self, About, Act, Ask, Call, Came, Ended, KeyIn, Kind, Lost, Place, Reply, Settings, Sight, Step, Word, talk};
 use reqwest::header::{HeaderName, HeaderValue};
 use reqwest::{Client, Method, Url};
 use serde::{Deserialize, Serialize};
