@@ -35,6 +35,7 @@ use crate::moves::owner::{Reach, Stand, keep_incoming, reach};
 use crate::moves::{self, feeds};
 use crate::schedule::outside::Ref;
 
+mod changed;
 pub(crate) mod program;
 pub mod twice;
 
@@ -325,7 +326,8 @@ pub struct Counts {
     /// Not about anyone who was chosen, or the same membership under a second number.
     #[serde(default)]
     pub left: i64,
-    /// New memberships that Harbor would charge for. They stay out until a person says so.
+    /// New memberships that Harbor would charge for, and changes of those it charges already. They wait until a person says yes.
+    /// One can stand in more than one file, and one answer counts for all of them.
     #[serde(default)]
     pub waiting: Vec<twice::Arrival>,
     /// Clubs Harbor charges where these rows change what somebody pays. A program cannot load them.
@@ -373,10 +375,20 @@ struct Around {
     listed: Listed,
 }
 
+/// Files whose rows can change what Harbor charges for a membership.
+const ASKED: [&str; 3] = ["plans", "memberships", "price_changes"];
+
+/// About prices for a time that the files no longer have, so there is no line to name.
+fn gone_prices(severity: &str, all: impl IntoIterator<Item = (String, String)>) -> Vec<Value> {
+    let mut all: Vec<_> = all.into_iter().collect();
+    all.sort();
+    all.into_iter().map(|(id, message)| json!({ "severity": severity, "file": "price_changes", "old_id": id, "message": message })).collect()
+}
+
 /// What a load would do. Writes nothing.
 async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, around: &Around, links: &Links) -> Result<(Vec<Counts>, Vec<Value>)> {
     let mut out = Vec::new();
-    let mut refused = Vec::new();
+    let (mut refused, mut told) = (Vec::new(), Vec::new());
     for file in &checked.files {
         let mut counts = Counts { file: file.spec.name.into(), rows: file.total as i64, refused: (file.total - file.rows.len()) as i64, ..Default::default() };
         for chunk in file.rows.chunks(5_000) {
@@ -394,16 +406,19 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
                 match stand {
                     Stand::NotChosen => counts.left += 1,
                     Stand::Here | Stand::Frozen if what != Fate::Same => counts.held += 1,
-                    _ if file.spec.name == "memberships" && matches!(what, Fate::New | Fate::Changed) => written.push((row, what)),
+                    _ if ASKED.contains(&file.spec.name) && matches!(what, Fate::New | Fate::Changed) => written.push((row, what)),
                     _ => counts.add(what),
                 }
             }
             counts.needs_person.append(&mut program::clubs(db, &around.listed, links, file.spec.name, &touched).await?);
             if !written.is_empty() {
-                let rows: Vec<_> = written.iter().map(|(r, _)| (r.id.as_str(), here.get(&r.id).map(|h| h.target))).collect();
-                let mut found = around.listed.look(db, &checked.source, None, links, &rows).await?;
+                let rows: Vec<_> = written.iter().map(|(r, _)| (*r, here.get(&r.id).map(|h| h.target))).collect();
+                let mut found = around.listed.look_at(db, &checked.source, None, links, file.spec.name, &rows).await?;
                 counts.waiting.append(&mut found.waiting);
                 for (row, what) in written {
+                    if let Some(message) = found.told.remove(&row.id) {
+                        told.push(json!({ "severity": "warning", "file": file.spec.name, "line": row.line, "old_id": row.id, "message": message }));
+                    }
                     match found.refused.remove(&row.id) {
                         Some((column, message)) => {
                             counts.refused += 1;
@@ -417,9 +432,17 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
         if around.whole {
             counts.missing = missing(db, checked, file.spec.name, &file.rows).await?;
             counts.needs_person.append(&mut program::gone(db, checked, file.spec.name).await?);
+            if file.spec.name == "price_changes" {
+                let (_, mut found) = around.listed.look_at_gone(db, checked, None, links).await?;
+                counts.waiting.append(&mut found.waiting);
+                refused.extend(gone_prices("refused", found.refused.into_iter().map(|(id, (_, message))| (id, message))));
+                told.extend(gone_prices("warning", found.told));
+            }
         }
         out.push(counts);
     }
+    // Refusals first, so the limit never hides one behind the rest.
+    refused.append(&mut told);
     Ok((out, refused))
 }
 
@@ -441,9 +464,13 @@ async fn missing(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[R
 }
 
 /// Marks what a complete export no longer has, and what is in it again. The records stay as they are.
-async fn mark_gone(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row]) -> Result<()> {
-    let keys: Vec<&str> =
-        rows.iter().map(|r| r.id.as_str()).chain(checked.problems.iter().filter(|p| p.file == file).filter_map(|p| p.old_id.as_deref())).collect();
+async fn mark_gone(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row], stay: &BTreeSet<String>) -> Result<()> {
+    let keys: Vec<&str> = rows
+        .iter()
+        .map(|r| r.id.as_str())
+        .chain(stay.iter().map(String::as_str))
+        .chain(checked.problems.iter().filter(|p| p.file == file).filter_map(|p| p.old_id.as_deref()))
+        .collect();
     sqlx::query(
         "UPDATE platform.import_record r SET gone_at = CASE WHEN k.key IS NULL THEN now() END
          FROM platform.import_record x LEFT JOIN (SELECT DISTINCT unnest($3::text[]) AS key) k ON k.key = x.source_key
@@ -868,14 +895,17 @@ async fn load_chunk(
             }
         }
     }
-    if w.spec.name == "memberships" && !ready.is_empty() {
-        let rows: Vec<_> = ready.iter().map(|(what, r)| (r.row.id.as_str(), (!matches!(what, Fate::New)).then_some(r.target))).collect();
-        let mut found = around.listed.look(db, w.source, Some(w.batch), links, &rows).await?;
+    if ASKED.contains(&w.spec.name) && !ready.is_empty() {
+        let rows: Vec<_> = ready.iter().map(|(what, r)| (r.row, (!matches!(what, Fate::New)).then_some(r.target))).collect();
+        let mut found = around.listed.look_at(db, w.source, Some(w.batch), links, w.spec.name, &rows).await?;
         counts.waiting.append(&mut found.waiting);
         ready.retain_mut(|(_, r)| {
             if let Some((column, message)) = found.refused.remove(&r.row.id) {
                 refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some(column), message });
                 return false;
+            }
+            if let Some(message) = found.told.remove(&r.row.id) {
+                told.push(Told { line: r.row.line, id: r.row.id.clone(), message });
             }
             if let Some(day) = found.billed.remove(&r.row.id) {
                 r.values["billed_through"] = json!(day);
@@ -1180,7 +1210,8 @@ async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked, links: &m
     // Leaving people out is not the same as their being gone.
     let whole = whole && chosen.as_ref().is_none_or(Chosen::is_empty);
     let mut reach = reach(db, checked, last_for, chosen.as_ref()).await?;
-    let listed = Listed::read(db, checked).await?;
+    let mut listed = Listed::read(db, checked).await?;
+    listed.whole = whole;
     listed.leave_out(checked, &mut reach, links);
     Ok(Around { reach, open: Open::read(db, &checked.source).await?, whole, listed })
 }
@@ -1346,7 +1377,18 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
                 return Err(program::needs_person(&clubs));
             }
             let n = missing(&mut tx, &checked, file.spec.name, &file.rows).await?;
-            mark_gone(&mut tx, &checked, file.spec.name, &file.rows).await?;
+            let mut stay = BTreeSet::new();
+            if file.spec.name == "price_changes" {
+                let (keys, mut found) = around.listed.look_at_gone(&mut tx, &checked, Some(batch), &links).await?;
+                stay = keys;
+                let mut told = gone_prices("refused", found.refused.into_iter().map(|(id, (_, message))| (id, message)));
+                told.extend(gone_prices("warning", found.told));
+                save_problems(&mut tx, batch, &told).await?;
+                if let Some(c) = all.iter_mut().find(|c| c.file == file.spec.name) {
+                    c.waiting.append(&mut found.waiting);
+                }
+            }
+            mark_gone(&mut tx, &checked, file.spec.name, &file.rows, &stay).await?;
             // An empty file says nothing about what is still on.
             if !file.rows.is_empty() {
                 follow(&mut tx).await?;
@@ -1359,6 +1401,12 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         }
         around.open.seen_gone(&mut tx, &checked).await?;
     }
+    // An answer was for this load. The next change is asked about again.
+    sqlx::query("DELETE FROM platform.incoming_change WHERE source = $1 AND file = 'memberships' AND fingerprint = $2")
+        .bind(source)
+        .bind(twice::AGREED)
+        .execute(&mut *tx)
+        .await?;
     let proof = reconcile(&mut tx, &checked, &around.reach).await?;
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'done', counts = $2, reconcile = $3, failure = NULL, finished_at = now(), updated_at = now() WHERE id = $1",
@@ -1544,7 +1592,8 @@ pub async fn preview_folder(app: &App, folder: &Folder, overwrite: bool) -> Resu
     let (checked, mut links) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
     let mut reach = reach(&mut db, &checked, None, None).await?;
-    let listed = Listed::read(&mut db, &checked).await?;
+    let mut listed = Listed::read(&mut db, &checked).await?;
+    listed.whole = true;
     listed.leave_out(&checked, &mut reach, &mut links);
     let around = Around { reach, open: Open::read(&mut db, &checked.source).await?, whole: true, listed };
     let (counts, _) = Box::pin(preview(&mut db, &checked, overwrite, &around, &links)).await?;
