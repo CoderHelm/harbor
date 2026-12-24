@@ -1169,4 +1169,9 @@ INSERT INTO people.block (id, person_id, scope, reason, starts_on, ends_on, made
   SELECT id, person_id, '{book}', reason, starts_on, ends_on, '{"kind": "harbor", "name": "Harbor"}', created_at FROM bookings.booking_block;
 DROP TABLE bookings.booking_block;
 CREATE VIEW bookings.booking_block AS
-  SELECT id, person_id, reason, starts_on, ends_on, created_at FROM people.block WHERE 'book' = ANY(scope) AND lifted_at IS NULL;
+  SELECT id, person_id, reason, starts_on, ends_on, created_at, scope, made_by FROM people.block WHERE 'book' = ANY(scope) AND lifted_at IS NULL;
+-- That release writes here too, and does not know these two.
+ALTER VIEW bookings.booking_block ALTER COLUMN scope SET DEFAULT '{book}', ALTER COLUMN made_by SET DEFAULT '{"kind": "harbor", "name": "Harbor"}';
+
+-- Whoever has no birth date is looked at one by one, to see whether something says child.
+CREATE INDEX person_undated ON people.person (id) WHERE birth_date IS NULL;
