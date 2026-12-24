@@ -11,7 +11,8 @@ use crate::error::Result;
 pub async fn mend(app: &App, now: DateTime<Utc>) -> Result<usize> {
     let today = now.date_naive();
     let older = today - chrono::Duration::days(3 + now.timestamp() / 3600 % 400);
-    let days: Vec<NaiveDate> = vec![today, today - chrono::Duration::days(1), older];
+    // The day of a club can be the one before or after this one.
+    let days: Vec<NaiveDate> = (-1..=2).map(|n| today - chrono::Duration::days(n)).chain([older]).collect();
     let off: Vec<(Uuid,)> = sqlx::query_as(
         "SELECT s.id FROM bookings.session s LEFT JOIN LATERAL (SELECT count(*) FILTER (WHERE state = 'attended') AS came, count(*) FILTER (WHERE state = 'no_show') AS missed,
            count(*) FILTER (WHERE state = 'cancelled' AND late) AS late FROM bookings.booking WHERE session_id = s.id) b ON true

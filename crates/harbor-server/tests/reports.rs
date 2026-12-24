@@ -365,6 +365,8 @@ async fn everyone_sees_the_numbers_of_their_own_clubs(pool: PgPool) {
     let day = ago(1);
     let codes = |r: &Value| r["numbers"].as_array().unwrap().iter().map(|n| n["code"].as_str().unwrap().to_string()).collect::<Vec<_>>();
 
+    // Whoever comes first is the administrator, and may see everything.
+    Browser::staff(&t.app, "grace@example.com", &[]).await;
     let one = Browser::staff(&t.app, "ada@example.com", &[("Classes", here.clone())]).await;
     let report = one.get(&format!("/v1/reports/overview?day={day}")).await.body;
     assert_eq!(
