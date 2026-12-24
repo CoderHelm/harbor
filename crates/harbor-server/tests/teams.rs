@@ -18,11 +18,11 @@ use axum::http::{Request, header};
 use common::provider::{self, CLIENT, Provider};
 use common::{Client, Reply, actor, folder, shape};
 use futures_util::future::join_all;
+use harbor::address::Address;
 use harbor::app::{App, Job, Work};
 use harbor::connectors::{PRETEND_KEY, add_the_pretend_one};
 use harbor::directory::{self, Accounts, Answer, Directory, Keep, Question, Trouble, TroubleKind};
 use harbor::files::Files;
-use harbor::hosted::front::Address;
 use harbor::hosted::teams::address::Base;
 use harbor::hosted::teams::front::{self, Hostname};
 use harbor::hosted::teams::operator::{Ask, Told};
@@ -2574,7 +2574,7 @@ impl Same {
 }
 
 /// What a stand-in for a provider was asked, by what it was.
-fn asked(fake: &adyen_help::Fake) -> BTreeMap<&'static str, usize> {
+fn times_asked(fake: &adyen_help::Fake) -> BTreeMap<&'static str, usize> {
     let b = fake.books.lock().unwrap();
     [
         ("charges", b.taken.len()),
@@ -2623,7 +2623,7 @@ async fn a_team_asks_no_payment_provider_for_anything(pool: PgPool) {
         for job in [Job::Tidy, Job::Follow] {
             app.run(job, None).await.unwrap();
         }
-        assert!(asked(&fake).values().all(|n| *n == 0), "a provider was asked: {:?}", asked(&fake));
+        assert!(times_asked(&fake).values().all(|n| *n == 0), "a provider was asked: {:?}", times_asked(&fake));
         let paid = adyen_help::item("AUTHORISATION", "PSPNEW", "", &same.sent.to_string(), 900, true, json!({}));
         let r = v
             .post(&format!("/v1/payments/notices/{}", same.provider), json!({ "live": "false", "notificationItems": [{ "NotificationRequestItem": paid }] }))

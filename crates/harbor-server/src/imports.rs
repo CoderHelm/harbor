@@ -41,8 +41,6 @@ use crate::schedule::outside::Ref;
 pub mod twice;
 mod whose;
 
-use twice::Listed;
-
 /// The most a folder may hold, unpacked.
 pub const MAX_BYTES: usize = 150 * 1024 * 1024;
 const CHUNK: usize = 500;
@@ -449,7 +447,7 @@ struct Around {
     whole: bool,
     /// When these files were taken from the other system.
     taken: DateTime<Utc>,
-    listed: Listed,
+    listed: twice::Listed,
 }
 
 /// What a load has to leave alone. The parts of a bill go with their membership, and what belongs to a
@@ -1654,7 +1652,7 @@ async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked, links: &m
     // Leaving people out is not the same as their being gone.
     let whole = whole && chosen.as_ref().is_none_or(|c| c.is_empty() || c.is_by_club());
     let mut stands = Stands::read(db, checked, Some(batch), last_for, chosen.as_ref()).await?;
-    let listed = Listed::read(db, checked).await?;
+    let listed = twice::Listed::read(db, checked).await?;
     listed.leave_out(checked, &mut stands.reach, links);
     Ok(Around { stands, open: Open::read(db, &checked.source).await?, whole, taken, listed })
 }
@@ -2516,7 +2514,7 @@ pub async fn reconcile_folder(app: &App, folder: &Folder) -> Result<Reconcile> {
     let (checked, mut links) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
     let mut stands = Stands::read(&mut db, &checked, None, None, None).await?;
-    Listed::read(&mut db, &checked).await?.leave_out(&checked, &mut stands.reach, &mut links);
+    twice::Listed::read(&mut db, &checked).await?.leave_out(&checked, &mut stands.reach, &mut links);
     reconcile(&mut db, &checked, &stands).await
 }
 
@@ -2534,7 +2532,7 @@ pub async fn preview_folder(app: &App, folder: &Folder, overwrite: bool) -> Resu
     let (checked, mut links) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
     let mut stands = Stands::read(&mut db, &checked, Some(Uuid::nil()), None, None).await?;
-    let listed = Listed::read(&mut db, &checked).await?;
+    let listed = twice::Listed::read(&mut db, &checked).await?;
     listed.leave_out(&checked, &mut stands.reach, &mut links);
     let around = Around { stands, open: Open::read(&mut db, &checked.source).await?, whole: true, taken: Utc::now(), listed };
     let (counts, _) = Box::pin(preview(&mut db, &checked, overwrite, &around, &links)).await?;
