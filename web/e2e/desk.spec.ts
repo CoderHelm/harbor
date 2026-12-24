@@ -1,5 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { type Browser, type BrowserContext, expect, type Page, type Request, type Response, test } from "@playwright/test";
+import { createServer, request as forward } from "node:http";
+import type { AddressInfo } from "node:net";
 import { link, signIn } from "./sign-in";
 
 type Card = { person_id: string; first_name: string; last_name: string; age: number; decision: { allowed: boolean; reason: string } };
@@ -185,6 +187,49 @@ test("a code is one code, whatever happens while it arrives, and a name typed by
   await scan(code);
   await expect.poll(() => sent, "what was typed before a scan is no part of it").toEqual([code]);
   page.off("request", heard);
+});
+
+/** Harbor at another address, where a scan needs a while to get there. Whoever gives up before that has not scanned. */
+async function slowly(ms: number) {
+  const to = new URL(page.url()).origin;
+  const server = createServer(async (asked, answer) => {
+    const parts: Buffer[] = [];
+    for await (const part of asked) parts.push(part);
+    if (asked.url === "/v1/desk/scan") await new Promise((go) => setTimeout(go, ms));
+    if (answer.destroyed) return;
+    const { host } = new URL(to), headers = { ...asked.headers, host, ...(asked.headers.origin && { origin: to }) };
+    forward(to + asked.url, { method: asked.method, headers }, (got) => { answer.writeHead(got.statusCode!, got.headers); got.pipe(answer); }).on("error", () => answer.destroy()).end(Buffer.concat(parts));
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  return { at: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, stop: () => { server.closeAllConnections(); server.close(); } };
+}
+
+test("who was scanned is in the line, also when the page is loaded again before the answer", async () => {
+  const two = (await refused("ended", 14)).slice(-2), far = await slowly(1_500), desk = await context.newPage();
+  expect(new Set(two.map((p) => p.name)).size).toBe(2);
+  const times = async (id: string) => (await get<{ entries: { person_id: string | null }[] }>(`/v1/desk/entries?club_id=${club}&limit=100`)).entries.filter((e) => e.person_id === id).length;
+  const codes: string[] = [], before: number[] = [];
+  for (const { id } of two) { codes.push((await get<{ code: string }>(`/v1/people/${id}/entry-code`)).code); before.push(await times(id)); }
+  await desk.addInitScript((id) => localStorage.setItem("harbor-club", id), club);
+  await desk.goto(`${far.at}/desk`);
+  await expect(desk.getByRole("combobox", { name: "Scan a card or type a name" })).toBeFocused();
+  // The first is on its way and the second waits for it when the page goes.
+  const first = desk.waitForRequest("**/v1/desk/scan");
+  for (const c of codes) { await desk.keyboard.type(c); await desk.keyboard.press("Enter"); }
+  await first;
+  await desk.reload();
+  for (const [n, { id, name }] of two.entries()) {
+    await expect(desk.getByRole("region", { name: "At the desk" }).getByRole("button", { name: new RegExp(name) }).first()).toBeVisible({ timeout: 20_000 });
+    expect(await times(id), `${name} is written down once`).toBe(before[n]! + 1);
+  }
+  // Whoever stands at a desk that goes away is free for another one.
+  const held = async () => (await get<{ waiting: { person_id: string; mine: boolean }[] }>(`/v1/desk/floor?club_id=${club}`)).waiting.filter((w) => w.mine).map((w) => w.person_id);
+  await desk.getByRole("region", { name: "At the desk" }).getByRole("button", { name: new RegExp(two[0]!.name) }).first().click();
+  await expect.poll(held).toEqual([two[0]!.id]);
+  await desk.reload();
+  await expect.poll(held).toEqual([]);
+  await desk.close();
+  far.stop();
 });
 
 test("ten scanned one behind the other all arrive whole, also with slow answers and while something is filled in", async () => {

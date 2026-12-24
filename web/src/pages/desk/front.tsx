@@ -132,7 +132,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   /** Everybody this desk has taken. Whoever does not stand here any more is left, also when the answer to taking them came late. */
   const holds = useRef(new Set<string>()), here = useRef<string>(undefined), coming = useRef<string>(undefined);
   here.current = person;
-  const leave = useCallback((id: string) => { holds.current.delete(id); ask(api.POST("/v1/desk/waiting/leave", { body: { club_id: club.id, person_id: id } })).then(refresh, () => undefined); }, [club.id, refresh]);
+  const leave = useCallback((id: string) => { holds.current.delete(id); ask(api.POST("/v1/desk/waiting/leave", { keepalive: true, body: { club_id: club.id, person_id: id } })).then(refresh, () => undefined); }, [club.id, refresh]);
   const take = useCallback((id: string, over: boolean) => ask(api.POST("/v1/desk/waiting/take", { body: { club_id: club.id, person_id: id, over } }))
     .then(() => { holds.current.add(id); if (here.current !== id && coming.current !== id) leave(id); else refresh(); }, refresh), [club.id, leave, refresh]);
   useEffect(() => { if (person && free) take(person, false); }, [person, free, take]);
@@ -142,7 +142,18 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     if (person === coming.current) coming.current = undefined;
     for (const id of [...holds.current]) if (id !== person && id !== coming.current) leave(id);
   }, [person, mine, leave]);
-  useEffect(() => () => { for (const id of [...holds.current]) leave(id); }, [leave]);
+  // Nobody stays with a desk that was closed, or that was loaded again while it took them.
+  useEffect(() => {
+    const all = () => { for (const id of [...holds.current]) leave(id); };
+    window.addEventListener("pagehide", all);
+    return () => { window.removeEventListener("pagehide", all); all(); };
+  }, [leave]);
+  const looked = useRef(false);
+  useEffect(() => {
+    if (looked.current || !floor.data) return;
+    looked.current = true;
+    for (const w of floor.data.waiting) if (w.mine && w.person_id !== here.current) leave(w.person_id);
+  }, [floor.data, leave]);
   const next = useKept(
     (leaving: string | undefined, key) => ask(api.POST("/v1/desk/waiting/take", { headers: key, body: { club_id: club.id, leaving, over: false } })),
     ({ person: w }, leaving) => { if (leaving) holds.current.delete(leaving); if (w) { coming.current = w.person_id; holds.current.add(w.person_id); } if (w) read(w.person_id, w.name); else { clear(); refresh(); } },
@@ -160,8 +171,8 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   };
 
   const add = (item: Schemas["Shelf"]) => { setBasket((b) => oneMore(b, item)); setSelling(true); };
-  // Things are scanned faster than they are answered. Each waits for the one before, and none is lost.
-  const scan = useKeptInTurn(({ value, hand }: { value: string; hand?: boolean }, key) => ask(api.POST("/v1/desk/scan", { headers: key, body: { club_id: club.id, point_id: point?.id, text: value, again: unread.current === value, by_hand: hand } })), (answer, { value }) => {
+  // Things are scanned faster than they are answered. Each waits for the one before, and none is lost, also when the page is closed or loaded again.
+  const scan = useKeptInTurn(({ value, hand }: { value: string; hand?: boolean }, key) => ask(api.POST("/v1/desk/scan", { headers: key, keepalive: true, body: { club_id: club.id, point_id: point?.id, text: value, again: unread.current === value, by_hand: hand } })), (answer, { value }) => {
     refresh();
     const cut = answer.entry?.reason === "not_read";
     unread.current = answer.kind === "unknown" ? value : undefined;

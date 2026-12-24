@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { type Key, once, spent } from "./api";
 
 /**
@@ -16,12 +16,23 @@ export function useKept<A = void, R = unknown>(send: (what: A, key: Key) => Prom
   });
 }
 
-/** For changes that come faster than they are answered, such as scans. Each has a key of its own and waits for the one before, so none is lost and all are done in their order. */
+/** For changes that come faster than they are answered, such as scans. Each has a key of its own and waits for the one before, so none is lost and all are done in their order. When the page goes away, those that still wait are sent at once: `send` has to use `keepalive`. */
 export function useKeptInTurn<A, R>(send: (what: A, key: Key) => Promise<R>, done: (made: R, what: A) => unknown, failed: (e: Error, what: A) => unknown) {
   const line = useRef<Promise<unknown>>(Promise.resolve()), now = useRef({ send, done, failed });
   now.current = { send, done, failed };
+  const waiting = useRef(new Map<Key, A>()), early = useRef(new Map<Key, Promise<R>>());
+  useEffect(() => {
+    const leave = () => {
+      for (const [key, what] of waiting.current) { const sent = now.current.send(what, key); sent.catch(() => undefined); early.current.set(key, sent); }
+      waiting.current.clear();
+    };
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, []);
   return useCallback((what: A) => {
     const key = once();
-    line.current = line.current.then(() => now.current.send(what, key)).then((made) => now.current.done(made, what), (e: Error) => now.current.failed(e, what));
+    waiting.current.set(key, what);
+    const turn = () => { const sent = early.current.get(key); waiting.current.delete(key); early.current.delete(key); return sent ?? now.current.send(what, key); };
+    line.current = line.current.then(turn).then((made) => now.current.done(made, what), (e: Error) => now.current.failed(e, what));
   }, []);
 }
