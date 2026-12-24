@@ -179,7 +179,8 @@ pub struct PaidOutPart {
     pub kind: String,
     pub lines: i64,
     pub gross_minor: i64,
-    pub fee_minor: i64,
+    /// None when the report names no fee for any of them.
+    pub fee_minor: Option<i64>,
     pub net_minor: i64,
 }
 
@@ -221,7 +222,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     rows.truncate(limit as usize);
     let next = rows.last().filter(|_| more).map(|r| r.id);
     let made_of: Vec<PaidOutPart> = sqlx::query_as(
-        "SELECT x.kind, count(*) AS lines, sum(gross_minor)::bigint AS gross_minor, sum(fee_minor)::bigint AS fee_minor, sum(gross_minor - fee_minor)::bigint AS net_minor
+        "SELECT x.kind, count(*) AS lines, sum(gross_minor)::bigint AS gross_minor, sum(nullif(fee_minor, 0))::bigint AS fee_minor, sum(gross_minor - fee_minor)::bigint AS net_minor
          FROM (SELECT CASE WHEN problem IS NOT NULL AND settled_by IS NULL THEN 'not_matched' ELSE kind END AS kind, gross_minor, fee_minor FROM billing.payout_line WHERE payout_id = $1) x
          GROUP BY x.kind ORDER BY array_position(ARRAY['payment', 'refund', 'dispute', 'fee', 'other', 'not_matched'], x.kind)",
     )

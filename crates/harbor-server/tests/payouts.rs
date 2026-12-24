@@ -58,6 +58,8 @@ async fn a_payout_is_the_sum_of_its_lines(pool: PgPool) {
     let parts = w.get(&path).await["made_of"].clone();
     let kinds: Vec<(&str, i64)> = parts.as_array().unwrap().iter().map(|p| (p["kind"].as_str().unwrap(), p["net_minor"].as_i64().unwrap())).collect();
     assert_eq!(kinds, [("payment", 3 * (12_900 - 345)), ("fee", -100), ("not_matched", 700)]);
+    let fees: Vec<Option<i64>> = parts.as_array().unwrap().iter().map(|p| p["fee_minor"].as_i64()).collect();
+    assert_eq!(fees, [Some(3 * 345), None, None], "a fee nobody named is not a fee of nothing");
     assert_eq!((sum(&parts, "net_minor"), sum(&parts, "lines")), (number("net_minor"), number("lines")));
     let (mut net, mut seen, mut unnamed, mut after) = (0, 0, false, String::new());
     loop {
