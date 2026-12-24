@@ -10,4 +10,4 @@ echo "host all all all scram-sha-256" >> "$data/pg_hba.conf"
 cp /clock/server.key /clock/server.crt "$data/"
 chmod 600 "$data/server.key"
 exec env LD_PRELOAD=/shift.so PROOF_CLOCK=/clock/shift \
-  postgres -D "$data" -c "listen_addresses=*" -c ssl=on -c fsync=off -c max_connections=300
+  postgres -D "$data" -c "listen_addresses=*" -c ssl=on -c fsync=off -c max_connections=300 -c log_lock_waits=on
