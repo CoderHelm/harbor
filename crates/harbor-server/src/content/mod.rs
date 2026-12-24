@@ -67,8 +67,8 @@ fn kind_of<'a>(kinds: &'a Kinds, code: &str) -> Result<&'a Kind> {
 fn still_written(kind: &str, ended: bool) -> Result<()> {
     match (ended, kind) {
         (false, _) => Ok(()),
-        (true, "message") => Err(Error::conflict("This is kept to read. Messages are written under Settings, Messages.")),
-        (true, _) => Err(Error::conflict("This is kept to read. Papers are written under Members, Documents.")),
+        (true, "message") => Err(Error::conflict("This is kept to read. Messages are written under Members, Messages.")),
+        (true, _) => Err(Error::conflict("This is kept to read. Papers are written under Members, Signatures.")),
     }
 }
 

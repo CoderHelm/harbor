@@ -939,7 +939,7 @@ async fn what_was_written_about_papers_and_messages_stays_readable(pool: PgPool)
     let shown = Client::new(&c.app).get(&format!("/v1/published?club_id={}", c.club)).await.body.to_string();
     assert!(list.contains("New pool") && !list.contains("Old ") && !shown.contains("Old "), "{shown}");
     // Nobody adds to it, and the answer says where to write now.
-    refused(&c.ada.send("POST", "/v1/content", Some(json!({ "kind": "message", "values": {} }))).await, 409, "Settings, Messages");
+    refused(&c.ada.send("POST", "/v1/content", Some(json!({ "kind": "message", "values": {} }))).await, 409, "Members, Messages");
     for (method, id, end, body) in [
         ("POST", paper, "/draft", None),
         ("PATCH", message, "/draft", Some(json!({ "values": { "name": "X" } }))),
@@ -948,11 +948,11 @@ async fn what_was_written_about_papers_and_messages_stays_readable(pool: PgPool)
         ("POST", message, "/answer", Some(json!({ "approved": true }))),
         ("POST", message, "/publish", Some(json!({}))),
     ] {
-        let words = if id == paper { "Members, Documents" } else { "Settings, Messages" };
+        let words = if id == paper { "Members, Signatures" } else { "Members, Messages" };
         refused(&at(&c.ben, 1).send(method, &format!("/v1/content/{id}{end}"), body).await, 409, words);
     }
     let r = c.ada.send("POST", &format!("/v1/content/{paper}/restore"), Some(json!({ "version_id": paper }))).await;
-    refused(&r, 409, "Members, Documents");
+    refused(&r, 409, "Members, Signatures");
 }
 
 /// What somebody wrote before pages and news were taken out can still be read in the database, and so in every copy.
