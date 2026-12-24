@@ -24,7 +24,7 @@ pub struct Grant {
     pub clubs: Option<Vec<Uuid>>,
 }
 
-#[derive(Serialize, FromRow, ToSchema)]
+#[derive(Serialize, Deserialize, FromRow, ToSchema)]
 pub struct StaffWay {
     /// Null for a password account.
     pub provider_id: Option<Uuid>,

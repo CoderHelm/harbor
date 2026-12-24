@@ -105,6 +105,8 @@ A price is the one of the club in `scope`. Without `scope` it is the one that co
 | `can` | `any`, `none`, with a [permission](keys-and-rules.md) such as `can:any:billing.refund`. With `scope` it asks about that club |
 | `status` | `any`, `none`: `active`, `invited`, `waiting` for a role, `off` |
 | `two_step` | `is`: signs in with a second step |
+| `signs_in` | `any`, `none`, `empty`: the id of a directory, or `password` |
+| `waits_for_directory` | `is`: has a role that needs the company directory, and has not signed in with it |
 | `only_password` | `is`: no company directory that is on knows them, and they are not invited to one. The emergency administrator is left out |
 | `invitable_to` | `any`, `none`, with the id of a directory: the same people, if it takes their email address |
 | **`last_seen`** | `from`, `to`, `empty` |
