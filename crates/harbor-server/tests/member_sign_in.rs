@@ -536,3 +536,30 @@ async fn a_code_is_not_offered_where_harbor_cannot_send_one(pool: PgPool) {
         assert!(shown.contains("name=\"password\"") && !shown.contains("code"), "{shown}");
     }
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_invented_clubs_come_with_sign_in_switched_on_once(pool: PgPool) {
+    let app = common::app(pool);
+    harbor::demo::fill(&app, 12, false).await.unwrap();
+    assert!(harbor::developer::open::is_on(&app.pool).await.unwrap());
+    sqlx::query("UPDATE members.setting SET open = false").execute(&app.pool).await.unwrap();
+    harbor::developer::demo::add(&app.pool).await.unwrap();
+    assert!(!harbor::developer::open::is_on(&app.pool).await.unwrap(), "somebody turned it off");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_demo_refuses_a_database_with_anything_else_and_leaves_sign_in_off(pool: PgPool) {
+    let app = common::app(pool);
+    let staff = common::Browser::staff(&app, "ivy@example.com", &[]).await;
+    assert_eq!(staff.post("/v1/people", json!({ "first_name": "Ada", "last_name": "Moss" })).await.status, 201);
+    assert!(harbor::demo::fill(&app, 12, false).await.is_err());
+    assert!(harbor::developer::demo::add(&app.pool).await.is_err());
+    assert!(!harbor::developer::open::is_on(&app.pool).await.unwrap());
+    let left: (i64, i64, i64) =
+        sqlx::query_as("SELECT (SELECT count(*) FROM people.person), (SELECT count(*) FROM platform.club), (SELECT count(*) FROM members.app)")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(left, (1, 0, 0));
+    there_is_no_sign_in(&app, &[]).await;
+}

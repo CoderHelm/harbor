@@ -87,14 +87,12 @@ const NOTES: &[&str] = &[
     "Needs step free access to the pool.",
 ];
 
-/// Puts all of Tidewater into this database.
+/// Puts all of Tidewater into this database, unless it holds anything else.
 pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
+    only_invented(&app.pool).await?;
     let import = clubs(app, people, mistakes, true).await?;
     if import.state == "done" {
         developer::demo::add(&app.pool).await?;
-        if only_invented(&app.pool).await.is_ok() {
-            sqlx::query("UPDATE members.setting SET open = true").execute(&app.pool).await?;
-        }
         demo_staff::coach(&app.pool).await?;
     }
     Ok(import)
@@ -129,7 +127,7 @@ pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Res
 
 /// Refuses a database that holds a club or a person who is not Tidewater's, so an install
 /// with real members can never be run as a demo.
-pub async fn only_invented(pool: &PgPool) -> Result<()> {
+pub async fn only_invented(db: impl sqlx::PgExecutor<'_>) -> Result<()> {
     let (real,): (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM platform.club t WHERE t.name <> ALL($2) OR NOT EXISTS
              (SELECT 1 FROM platform.import_record r WHERE r.source = $1 AND r.file = 'clubs' AND r.target_id = t.id))
@@ -139,7 +137,7 @@ pub async fn only_invented(pool: &PgPool) -> Result<()> {
     .bind(SOURCE)
     .bind(CLUBS.iter().map(|c| c.0).collect::<Vec<_>>())
     .bind(DESK)
-    .fetch_one(pool)
+    .fetch_one(db)
     .await?;
     if real {
         return Err(Error::conflict("This database holds a club or people that are not the invented ones, so Harbor will not run it as a demo."));
