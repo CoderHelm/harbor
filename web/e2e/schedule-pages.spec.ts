@@ -27,11 +27,15 @@ const teaching = async (get: Get, _: string, page: Page) => {
 type Where = string | ((get: Get, club: string, page: Page) => Promise<string>);
 /** Where it is, and what is opened there. */
 const places: Record<string, [Where, ((page: Page) => Promise<void>)?]> = {
-  "schedule day": [`/schedule?day=${day(1)}`],
+  "schedule day": [`/schedule?view=day&by=room&day=${day(1)}`],
+  "schedule day of the coaches": [`/schedule?view=day&by=coach&day=${day(1)}`],
+  "schedule day of every club": [`/schedule?view=day&by=club&day=${day(1)}`],
+  "schedule month": [`/schedule?view=month&day=${day(1)}`],
+  "schedule list": [`/schedule?view=list&day=${day(1)}`],
   "schedule week": [`/schedule?view=week&day=${day(7)}`],
   "schedule week of a room": [async (get, club) => `/schedule?view=week&day=${day(7)}&room=${await room(get, club)}`],
   "schedule class": [async (get, club) => { const s = await ride(get, club); return `/schedule?day=${s.starts_local.slice(0, 10)}&class=${s.id}`; }],
-  "schedule adding a class": ["/schedule", press("Add a class")],
+  "schedule adding a class": ["/schedule", press("New class")],
   "schedule publishing": ["/schedule?view=week", press(/^Publish$/)],
   "schedule weekly plan": ["/weekly"],
   "schedule programs": ["/programs"],
@@ -85,10 +89,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.addInitScript((id) => localStorage.setItem("harbor-club", id), club);
       await page.goto(typeof where === "string" ? where : await where(get, club, page));
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-      await expect(page.locator(".loading")).toHaveCount(0);
+      await expect(page.locator(".loading, .cal-shape")).toHaveCount(0);
       await open?.(page);
       if (open) await expect(page.locator("dialog[open]")).toBeVisible();
-      await expect(page.locator(".loading")).toHaveCount(0);
+      await expect(page.locator(".loading, .cal-shape")).toHaveCount(0);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
         // A phone opens the page at its own width, and that is when the current page is brought into sight.
@@ -96,13 +100,13 @@ for (const colorScheme of ["light", "dark"] as const) {
         if (anew) {
           await page.reload();
           await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-          await expect(page.locator(".loading")).toHaveCount(0);
+          await expect(page.locator(".loading, .cal-shape")).toHaveCount(0);
         }
         await page.screenshot({ path: `shots/${name.replaceAll(" ", "-")}-${width}-${colorScheme}.png`, fullPage: !open && name !== "schedule class" });
         // Soft, so every width is looked at. The test still fails.
         expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
         expect.soft(await page.evaluate(broken), `broken text at ${width}`).toEqual([]);
-        if (name === "schedule week of a room" && width > 390) expect.soft(await page.locator(".tt").evaluate((e) => e.scrollWidth - e.clientWidth), `days out of sight at ${width}`).toBeLessThanOrEqual(0);
+        if (name === "schedule week of a room" && width > 390) expect.soft(await page.locator(".cal-week").evaluate((e) => e.scrollWidth - e.clientWidth), `days out of sight at ${width}`).toBeLessThanOrEqual(0);
         const outside = () => page.evaluate(() => [...document.querySelectorAll(".pages nav, .views")].filter((row) => {
           const link = row.querySelector('[aria-current="page"]')?.getBoundingClientRect(), box = row.getBoundingClientRect();
           return link && (link.left < box.left - 1 || link.right > box.right + 1);

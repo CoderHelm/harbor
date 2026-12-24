@@ -1,3 +1,4 @@
+import { many } from "../../../format";
 import { type TouchEvent, useLayoutEffect, useMemo, useRef } from "react";
 import { clock, clockOf, dayOf, minutesOf, type Session, shift, week } from "../plan";
 import { dayName, longDay } from "../data";
@@ -24,7 +25,7 @@ export function Agenda({ day, sessions, now, kinds, open, counts, onDay, onOpen 
   return (
     <div className="cal-agenda">
       <ol className="cal-days">{week(day).map((d) => (
-        <li key={d}><button type="button" aria-current={d === day ? "date" : undefined} aria-label={`${longDay(d)}, ${counts.get(d) ?? 0} classes`} className={d === today ? "now-day" : undefined} onClick={() => onDay(d)}><span>{dayName(d, true).slice(0, 3)}</span><b>{Number(d.slice(8))}</b></button></li>
+        <li key={d}><button type="button" aria-current={d === day ? "date" : undefined} aria-description={`${longDay(d)}, ${many(counts.get(d) ?? 0, "class", "classes")}`} className={d === today ? "now-day" : undefined} onClick={() => onDay(d)}><span>{dayName(d, true).slice(0, 3)}</span> <b>{Number(d.slice(8))}</b></button></li>
       ))}</ol>
       <div className="cal-list" ref={list} onTouchStart={(e) => { const t = e.touches[0]; from.current = e.touches.length === 1 && t ? { x: t.clientX, y: t.clientY } : undefined; }} onTouchEnd={end}>
         {!hours.length && <p className="cal-none">No classes</p>}

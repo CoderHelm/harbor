@@ -41,13 +41,14 @@ export function Month({ label, day, weeks, sessions, now, kinds, onDay }: { labe
   const cell = (d: string, ready: boolean) => {
     const on = (by.get(d) ?? []).filter((s) => s.state !== "cancelled"), ahead = on.filter((s) => s.starts_local > now), planned = ahead.filter((s) => s.state === "planned").length, taken = on.reduce((k, s) => k + s.taken, 0), places = on.reduce((k, s) => k + s.capacity, 0);
     const wrong = (["cover", "coach", "closed"] as Trouble[]).flatMap((t) => { const k = ahead.filter((s) => has(s, t)).length; return k ? [`${count(k)} ${counted(t, k)}`] : []; });
+    const rest = planned > 0 ? `${count(planned)} not published` : `${Math.round((taken / Math.max(1, places)) * 100)}% booked`;
     return (
       <div role="cell" key={d} className={[monthOf(d) === monthOf(day) ? "" : "other", d === dayOf(now) ? "now-day" : ""].join(" ").trim() || undefined}>
-        <button type="button" onClick={() => onDay(d)} aria-label={[longDay(d), ready ? on.length ? many(on.length, "class", "classes") : "No classes" : "Loading", ...wrong].join(", ")}>
+        <button type="button" onClick={() => onDay(d)} aria-description={[longDay(d), ready ? on.length ? many(on.length, "class", "classes") : "No classes" : "Loading", ...wrong, on.length ? rest : ""].filter(Boolean).join(", ")}>
           <span className="cal-month-top"><b>{Number(d.slice(8))}</b>{!ready ? <Bone width="7ch" /> : on.length > 0 && <span>{many(on.length, "class", "classes")}</span>}</span>
           {small ? on.map((s) => { const w = s.starts_local > now ? wrongWith(s) : null; return <span key={s.id} className="cal-month-line"><i className={`cal-mark kind-${kinds.get(s.group_id)?.color ?? 0}`} /><span>{brief(s.starts_local)} {s.name}</span>{w ? <em>{w}</em> : <span>{s.taken}/{s.capacity}</span>}</span>; })
             : [...grouped(on, (s) => s.group_id)].toSorted((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([g, its]) => <span key={g} className="cal-month-line"><i className={`cal-mark kind-${kinds.get(g)?.color ?? 0}`} /><span>{kinds.get(g)?.name ?? "Other"}</span><span>{count(its.length)}</span></span>)}
-          {on.length > 0 && <span className="cal-month-foot">{wrong.length > 0 && <em>{wrong.join(", ")}</em>}<span>{planned > 0 ? `${count(planned)} not published` : `${Math.round((taken / Math.max(1, places)) * 100)}% booked`}</span></span>}
+          {on.length > 0 && <span className="cal-month-foot">{wrong.length > 0 && <em>{wrong.join(", ")}</em>}<span>{rest}</span></span>}
         </button>
       </div>
     );

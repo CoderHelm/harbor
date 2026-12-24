@@ -97,7 +97,7 @@ const OneCoach = memo(function OneCoach({ r, n, day, club, from, to, px, at, kin
         {r.sessions.map((s) => {
           const over = isPast(s, at), wrong = over || s.state === "cancelled" ? null : wrongWith(s), start = startOf(s) % 1440, width = s.minutes * px - 2;
           return (
-            <button key={s.id} type="button" data-id={s.id} data-of={r.key} tabIndex={stop === s.id ? 0 : -1} aria-label={said(s, kinds)} aria-current={open === s.id || undefined} aria-pressed={chosen?.has(s.id) || undefined} style={{ left: left(start) + 1, width }}
+            <button key={s.id} type="button" data-id={s.id} data-of={r.key} tabIndex={stop === s.id ? 0 : -1} aria-description={said(s, kinds)} aria-current={open === s.id || undefined} aria-pressed={chosen?.has(s.id) || undefined} style={{ left: left(start) + 1, width }}
               className={`cal-bar kind-${kinds.get(s.group_id)?.color ?? 0} ${s.state}${over ? " past" : ""}${wrong ? " needs" : ""}`}>
               <b>{s.name}</b><span>{wrong ? <em>{wrong}</em> : width > 130 ? [s.space ?? "No room", people(s)].filter(Boolean).join(", ") : s.space ?? "No room"}</span>
             </button>

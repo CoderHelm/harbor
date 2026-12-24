@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { openClub } from "./full-club";
 
@@ -24,7 +25,7 @@ const pull = async (page: Page, l: Locator, x: number, y: number) => {
   await page.mouse.move(at.x + x, at.y + y, { steps: 4 });
   await expect(page.locator(".cal-ghost")).toBeVisible();
 };
-const block = (page: Page, name: RegExp | string) => page.locator(".cal-block").and(page.getByRole("button", { name }));
+const block = (page: Page, description: RegExp) => page.locator(".cal-block").and(page.getByRole("button", { description }));
 
 test("a week of nine hundred classes has only what is on the screen in the page", async ({ page }) => {
   await start(page, "/schedule");
@@ -344,8 +345,8 @@ test("a month says of each day how much is on and what needs somebody", async ({
   await page.setViewportSize(wide);
   await openClub(page);
   await page.goto("/schedule?view=month");
-  const day = page.getByRole("button", { name: /^Wednesday, January 13, 138 classes, 4 need cover, 1 no coach, 2 in a closed room$/ });
-  await expect(day).toBeVisible();
+  const day = page.locator(".cal-month [role=cell] > button[aria-description^='Wednesday, January 13,']");
+  await expect(day).toHaveAccessibleDescription("Wednesday, January 13, 138 classes, 4 need cover, 1 no coach, 2 in a closed room, 3 not published");
   // Each day names the kinds in the same order.
   const kinds = await page.locator(".cal-month [role=cell]").evaluateAll((all) => all.map((c) => [...c.querySelectorAll(".cal-month-line")].map((l) => l.children[1]!.textContent).join()));
   expect(new Set(kinds).size).toBe(1);
@@ -376,6 +377,25 @@ test("the list sorts, and what is chosen in it can be published and nothing else
   expect(left.sessions.filter((s) => s.state === "planned").length).toBe(49 - 3);
   expect(sent.filter((s) => !s.body.dry_run).every((s) => s.body.seen)).toBe(true);
 });
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`every view works for everyone on any screen, ${colorScheme}`, async ({ page }) => {
+    test.setTimeout(150_000);
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await openClub(page, 30);
+    for (const where of ["view=day&by=room", "view=day&by=coach", "view=day&by=time", "view=day&by=club", "view=week&by=room", "view=week&by=coach", "view=month", "view=list"]) {
+      for (const width of [1440, 1024, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`/schedule?${where}`);
+        await expect(page.locator(".cal-shape")).toHaveCount(0);
+        await expect(page.locator("main .bone")).toHaveCount(0);
+        expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${where}, sideways at ${width}`).toBeLessThanOrEqual(0);
+        const { violations } = await new AxeBuilder({ page }).analyze();
+        expect.soft(violations.map((v) => `${where} ${width}: ${v.id}, ${v.nodes.length} times, ${v.nodes[0]?.failureSummary?.slice(0, 220)} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+      }
+    }
+  });
+}
 
 test("a day of 250 clubs asks only for the clubs in sight", async ({ page }) => {
   await page.setViewportSize(wide);

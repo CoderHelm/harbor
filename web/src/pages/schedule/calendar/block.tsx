@@ -20,7 +20,7 @@ export const brief = (local: string) => clockOf(local).replace(/\s([AP])M$/i, (_
 /** The long word where there is room for it, or else the short one. */
 export const Word = ({ long, short }: { long: string; short: string }) => <><span className="cal-long">{long}</span><span className="cal-short">{short}</span></>;
 
-/** Everything about a class, for somebody who hears the page. */
+/** Everything about a class, for somebody who hears the page. The name of its button is what can be seen, so that it can be said to press it. */
 export function said(s: Session, kinds: Kinds) {
   return [
     s.name, `${clockOf(s.starts_local)} to ${clock(endOf(s) % 1440)}`, s.space ?? "No room", coachOf(s) || null, wrongWith(s), s.state === "planned" ? "Not published" : null,
@@ -45,7 +45,7 @@ export const Block = memo(function Block({ s, kinds, style, lines, width, tells,
   ].filter(Boolean).slice(0, lines - 1);
   return (
     <button
-      type="button" data-id={s.id} data-of={of} aria-pressed={chosen || undefined} tabIndex={stop ? 0 : -1} aria-label={said(s, kinds)} aria-current={open || undefined} style={style}
+      type="button" data-id={s.id} data-of={of} aria-pressed={chosen || undefined} tabIndex={stop ? 0 : -1} aria-description={said(s, kinds)} aria-current={open || undefined} style={style}
       className={`cal-block kind-${kinds.get(s.group_id)?.color ?? 0} ${s.state}${past ? " past" : ""}${wrong ? " needs" : ""}`}
     >
       <span className="cal-line"><b>{s.name}</b>{lines === 1 && beside && (wrong ? <em>{wrong}</em> : number)}</span>

@@ -39,7 +39,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 /** One class in the calendar, wherever it is drawn. */
-const its = (page: Page, id: string) => page.locator(`[data-id="${id}"]`).first();
+const its = (page: Page, id: string) => page.locator(`[data-id="${id}"], [data-row="${id}"]`).first();
 /** Opens a day by room with nothing but one room in it, tall enough for all its hours. */
 const roomOn = async (page: Page, s: Session) => {
   await page.setViewportSize({ width: 1728, height: 2200 });
@@ -56,10 +56,9 @@ const pull = async (page: Page, from: Locator, x: number, y: number) => {
 };
 const startOf = async (page: Page, from: string, id: string) => (await weekOf(page, from)).sessions.find((s) => s.id === id)!.starts_local;
 
-test("the list of a day leads to a class, and its panel closes with Escape", async ({ page }) => {
-  await page.goto(`/schedule?view=list&day=${mondayIn(1)}`);
-  await expect(page.locator(".cal-days [aria-current=date]")).toContainText(String(Number(mondayIn(1).slice(8))));
-  await page.locator(".cal-item").filter({ hasText: "Ride 45" }).first().click();
+test("the list leads to a class, and its panel closes with Escape", async ({ page }) => {
+  await page.goto(`/schedule?view=list&day=${mondayIn(1)}&q=Ride`);
+  await page.locator("[data-row]").filter({ hasText: "Ride 45" }).first().click();
   const panel = page.getByRole("complementary", { name: "Ride 45" });
   await expect(panel).toContainText("booked");
   await page.keyboard.press("Escape");
@@ -117,7 +116,7 @@ test("the keys do what the pointer does, and say it", async ({ page }) => {
 
 test("a class is added, stays planned, is published, takes a booking, and is cancelled with a reason", async ({ page }) => {
   const day = shift(mondayIn(3), 6);
-  await page.goto(`/schedule?view=list&day=${day}`);
+  await page.goto(`/schedule?view=list&day=${day}&q=Mat Pilates`);
   await page.getByRole("button", { name: "New class" }).click();
   const form = page.getByRole("dialog", { name: "Add a class" });
   await form.getByLabel("Class", { exact: true }).click();
@@ -126,14 +125,13 @@ test("a class is added, stays planned, is published, takes a booking, and is can
   await form.getByLabel("Starts at").fill("14:00");
   await form.getByRole("button", { name: /^Add/ }).last().click();
   await expect(form).toHaveCount(0);
-  const row = page.locator(".cal-item").filter({ hasText: "Mat Pilates" }).filter({ hasText: "2:00 PM" });
-  await expect(row).toContainText("Not published");
-  await expect(row).toContainText("No coach");
+  const row = page.locator("[data-row]").filter({ hasText: "Mat Pilates" }).filter({ hasText: "2:00 PM" });
+  await expect(row).toContainText("No coach, not published");
 
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   await expect(page.getByRole("region", { name: /What becomes/ })).toContainText("Mat Pilates");
   await page.getByRole("dialog").getByRole("button", { name: /^Publish/ }).click();
-  await expect(row).not.toContainText("Not published");
+  await expect(row).not.toContainText("not published");
 
   await row.click();
   const panel = page.getByRole("complementary", { name: "Mat Pilates" });

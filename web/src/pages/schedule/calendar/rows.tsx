@@ -6,7 +6,7 @@ import { coachOf, type Kinds, wrongWith } from "./block";
 import { nearDay } from "./plans";
 import { byStart, has } from "./view";
 
-const status = (s: Session, now: string) => (s.state === "cancelled" ? "Cancelled" : endOf(s) <= minutesOf(now) ? "Over" : s.starts_local <= now ? "On now" : wrongWith(s) ?? (s.state === "planned" ? "Not published" : has(s, "full") ? "Full" : "Open"));
+const status = (s: Session, now: string) => (s.state === "cancelled" ? "Cancelled" : endOf(s) <= minutesOf(now) ? "Over" : s.starts_local <= now ? "On now" : [wrongWith(s), s.state === "planned" && (wrongWith(s) ? "not published" : "Not published")].filter(Boolean).join(", ") || (has(s, "full") ? "Full" : "Open"));
 /** What each column is sorted by. */
 const by: Record<string, (s: Session, kinds: Kinds, now: string) => string | number> = { when: startOf, name: (s) => s.name, kind: (s, kinds) => kinds.get(s.group_id)?.name ?? "", room: (s) => s.space ?? "", coach: coachOf, booked: (s) => s.taken / Math.max(1, s.capacity), waiting: (s) => s.waiting, status: (s, _, now) => status(s, now) };
 
@@ -15,7 +15,7 @@ export function useClassColumns(kinds: Kinds, now: string) {
     { key: "when", name: "When", width: 170, sort: "when", cell: (s) => `${nearDay(dayOf(s.starts_local), dayOf(now))}, ${clockOf(s.starts_local)}` }, { key: "minutes", name: "Minutes", width: 90, right: true, off: true, cell: (s) => s.minutes },
     { key: "kind", name: "Class type", width: 130, sort: "kind", cell: (s) => kinds.get(s.group_id)?.name }, { key: "room", name: "Room", width: 170, sort: "room", cell: (s) => s.space ?? "No room" }, { key: "coach", name: "Coach", width: 170, sort: "coach", cell: (s) => coachOf(s) },
     { key: "booked", name: "Booked", width: 100, right: true, sort: "booked", cell: (s) => (s.state === "cancelled" ? null : `${s.taken}/${s.capacity}`) }, { key: "waiting", name: "Waiting", width: 100, right: true, sort: "waiting", cell: (s) => s.waiting || null },
-    { key: "status", name: "Status", width: 140, sort: "status", cell: (s) => { const w = status(s, now); return <span className={w === wrongWith(s) && w !== "Cancelled" ? "cal-bad" : w === "Open" ? undefined : "quiet"}>{w}</span>; } },
+    { key: "status", name: "Status", width: 180, sort: "status", cell: (s) => { const w = status(s, now), wrong = s.state === "cancelled" ? null : wrongWith(s); return <span className={wrong && w.startsWith(wrong) ? "cal-bad" : w === "Open" ? undefined : "quiet"}>{w}</span>; } },
   ], [kinds, now]);
   return { columns, ...useLayout("calendar", columns) };
 }

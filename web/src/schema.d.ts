@@ -12265,7 +12265,7 @@ export interface components {
             version: number;
         };
         SettleMany: {
-            /** @description 1 to 200, each of them once. */
+            /** @description 1 to 50, each of them once. Send more in parts, so that what is done can be shown. */
             classes: components["schemas"]["SettleClass"][];
         };
         SettleUnseen: {
