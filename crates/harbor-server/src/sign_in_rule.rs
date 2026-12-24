@@ -20,7 +20,7 @@ use crate::error::{Error, Problem, Result};
 
 /// How long the emergency administrator stays.
 pub const EMERGENCY_HOURS: i32 = 1;
-/// How many names a page lists, and how many people are invited at once.
+/// How many people are invited at once.
 const AT_ONCE: i64 = 500;
 
 /// All that the emergency administrator can do. What is not here is refused before its handler runs.
