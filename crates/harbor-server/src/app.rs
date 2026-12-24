@@ -24,7 +24,7 @@ use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps,
 use crate::signin::{self, Install};
 use crate::{
     billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people, plans,
-    providers, reports, schedule, staff, updates, web,
+    providers, ready, reports, schedule, staff, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -177,6 +177,7 @@ impl App {
                 Box::pin(billing::daily(self)).await;
                 Box::pin(moving_payments::proving::carry_on(self)).await?;
                 Box::pin(self.keep_schedule(deadline)).await?;
+                Box::pin(watch::look(self)).await;
             }
             Job::Schedule => Box::pin(self.keep_schedule(deadline)).await?,
             Job::Preview(id) => Box::pin(billing::runs::preview(self, id)).await?,
@@ -267,6 +268,7 @@ struct Api;
 fn api() -> OpenApiRouter<App> {
     OpenApiRouter::with_openapi(Api::openapi())
         .routes(routes!(health))
+        .routes(routes!(ready::read))
         .routes(routes!(signin::options))
         .routes(routes!(signin::current, signin::sign_in, signin::sign_out))
         .routes(routes!(signin::begin))
@@ -343,6 +345,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(imports::read))
         .routes(routes!(imports::start_check))
         .routes(routes!(imports::start_load))
+        .routes(routes!(imports::twice::settle))
         .routes(routes!(mapping::read, mapping::save))
         .routes(routes!(mapping::attempt))
         .routes(routes!(mapping::file))
@@ -551,7 +554,7 @@ struct Health {
 
 pub fn router(app: App) -> Router {
     let calls = app.may_call.clone();
-    dress(on(routes(), app), &calls)
+    dress(on(routes(), app).layer(axum::Extension(ready::Last::default())), &calls)
 }
 
 /// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
@@ -564,7 +567,7 @@ pub(crate) fn routes() -> Router<App> {
         // Called by payment providers, who sign what they send.
         .route("/v1/payments/notices/{id}", axum::routing::post(billing::payments::notice).layer(DefaultBodyLimit::max(256 * 1024)))
         .route("/v1/openapi.json", get(move || async move { axum::Json(spec) }))
-        .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
+        .route("/v1/{*rest}", axum::routing::any(|| async { crate::error::Error::not_found("page") }))
         .fallback(web::page)
 }
 

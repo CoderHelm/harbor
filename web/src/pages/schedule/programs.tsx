@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { type Schemas } from "../../api";
-import { useClub, useToday } from "../../club";
+import { useToday } from "../../club";
 import { date, many } from "../../format";
 import { useMay } from "../../session";
 import { Button, Choose, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, Page, Problem, Section } from "../../ui";
@@ -28,12 +28,12 @@ export function Programs() {
   const open = useChange((s: Season, key) => ask(api.PUT("/v1/seasons/{id}", { params: { path: { id: s.id }, header: match(s.version) }, headers: key, body: { ...season(s), state: "published" } })), (s) => `${s.name} is open to people.`);
   const people = now.flatMap((s) => s.offerings).reduce((n, o) => n + o.taken, 0);
   return (
-    <Page title="Programs" about={q.data && now.length > 0 && `${many(people, "person", "people")} enrolled in ${many(now.flatMap((s) => s.offerings).length, "program")} at ${club?.name}.`} actions={writes && <Button kind="main" onClick={() => setDoing({ what: "season" })}>Add a season</Button>}>
+    <Page title="Programs" about={q.data && now.length > 0 && `${many(people, "person", "people")} enrolled in ${many(now.flatMap((s) => s.offerings).length, "program")} at ${club?.name}.`} actions={writes && club && <Button kind="main" onClick={() => setDoing({ what: "season" })}>Add a season</Button>}>
       {open.error && <Failed error={open.error} />}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !q.data.length ? <Empty title="No programs yet" action={writes && <Button onClick={() => setDoing({ what: "season" })}>Add a season</Button>}>Lessons, camps and leagues run in a season, with one sign up for all of its dates.</Empty> : (
         <div className="even">{[...now, ...over].map((s) => (
           <Section key={s.id} title={s.name} aside={writes && <Menu label={`Change ${s.name}`} words="Change" look="link" items={[{ name: "Add a program", do: () => setDoing({ what: "program", season: s }) }, { name: "Edit season", do: () => setDoing({ what: "season", season: s }) }, { name: "Copy to a new season", do: () => setDoing({ what: "roll", season: s }) }]} />}>
-            <p className="season-line">{s.kind_name}, {date(s.starts_on)} to {date(s.ends_on)}. {opening(s, club?.time_zone)}{writes && s.state === "planned" && <> <Button small busy={open.isPending} onClick={() => open.mutate(s)}>Open it to people</Button></>}</p>
+            <p className="season-line">{s.kind_name}, {date(s.starts_on)} to {date(s.ends_on)}. {club && opening(s, club.time_zone)}{writes && s.state === "planned" && <> <Button small busy={open.isPending} onClick={() => open.mutate(s)}>Open it to people</Button></>}</p>
             {s.offerings.length ? <List label={s.name} first="Program" rows={s.offerings} id={(o) => o.id} to={(o) => `/programs/${o.id}`} name={(o) => o.name} sub={(o) => <>{ages(o)}<span className="on-phone">{when(o)}</span></>} columns={[
               { name: "When", cell: (o) => when(o) },
               { name: "Coach", cell: (o) => [...new Set(o.meets.map((m) => m.instructor).filter(Boolean))].join(", ") },
@@ -42,7 +42,7 @@ export function Programs() {
           </Section>
         ))}</div>
       )}
-      {doing?.what === "season" && <SeasonForm club={id} s={doing.season} onClose={() => setDoing(undefined)} />}
+      {doing?.what === "season" && club && <SeasonForm club={club} s={doing.season} onClose={() => setDoing(undefined)} />}
       {doing?.what === "roll" && <RollForm s={doing.season!} onClose={() => setDoing(undefined)} />}
       {doing?.what === "program" && <ProgramForm season={doing.season!} onClose={() => setDoing(undefined)} />}
     </Page>
@@ -53,7 +53,7 @@ const season = (s: Schemas["Season"]): Schemas["SeasonForm"] => ({ club_id: s.cl
 export const ages = (o: Offering) => [o.min_age != null && o.max_age != null ? `Ages ${o.min_age} to ${o.max_age}` : o.min_age != null ? `From ${o.min_age}` : o.max_age != null && `Up to ${o.max_age}`, o.level_taught, o.level_needed && `after ${o.level_needed}`].filter(Boolean).join(", ");
 
 /** Who can sign up now, and who is next. */
-function opening(s: Season, zone?: string) {
+function opening(s: Season, zone: string) {
   if (s.state === "planned") return "Only staff can see it.";
   if (s.state === "closed") return "Sign up is closed.";
   const steps = [[s.returning_opens_at, `people from ${s.follows ?? "the season before"}`], [s.members_open_at, "members"], [s.everyone_opens_at, "everyone"]] as const;
@@ -63,15 +63,15 @@ function opening(s: Season, zone?: string) {
 }
 
 /** A date and time field pair as one moment. Openings are thought of in days, so nine in the morning is filled in. */
-function Opens({ label, zone, value, onChange }: { label: string; zone?: string; value: string | null; onChange: (at: string | null) => void }) {
+function Opens({ label, zone, value, onChange }: { label: string; zone: string; value: string | null; onChange: (at: string | null) => void }) {
   const at = value ? clubLocal(value, zone) : null;
   const set = (d: string | null, t: string) => onChange(d ? momentOf(`${d}T${t}`, zone) : null);
   return <div className="two"><DateField label={label} optional value={at?.slice(0, 10) ?? null} onChange={(d) => set(d, at?.slice(11, 16) ?? "09:00")} /><Field label="At" type="time" step={900} disabled={!at} value={at?.slice(11, 16) ?? "09:00"} onChange={(e) => e.target.value && set(at!.slice(0, 10), e.target.value)} /></div>;
 }
 
-function SeasonForm({ club, s, onClose }: { club: string; s?: Season; onClose: () => void }) {
-  const kinds = useSetup().data?.season_kinds ?? [], zone = useClub().clubs.find((c) => c.id === club)?.time_zone;
-  const [form, setForm] = useState<Schemas["SeasonForm"]>(s ? season(s) : { club_id: club, kind: "term", name: "", starts_on: "", ends_on: "" });
+function SeasonForm({ club, s, onClose }: { club: Schemas["Club"]; s?: Season; onClose: () => void }) {
+  const kinds = useSetup().data?.season_kinds ?? [], zone = club.time_zone;
+  const [form, setForm] = useState<Schemas["SeasonForm"]>(s ? season(s) : { club_id: club.id, kind: "term", name: "", starts_on: "", ends_on: "" });
   const set = (change: Partial<typeof form>) => setForm({ ...form, ...change });
   const save = useChange((_: void, key) => (s ? ask(api.PUT("/v1/seasons/{id}", { params: { path: { id: s.id }, header: match(s.version) }, headers: key, body: form })) : ask(api.POST("/v1/seasons", { headers: key, body: form }))), () => { onClose(); return s ? "Season saved." : `${form.name} is added. Only staff can see it.`; });
   return (

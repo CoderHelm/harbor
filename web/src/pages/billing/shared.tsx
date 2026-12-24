@@ -1,15 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
-import api, { ask, Failure, once, spent, type Schemas } from "../../api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import api, { ask, Failure, type Key, type Schemas } from "../../api";
 import { choose, useClub } from "../../club";
 import { local, money } from "../../format";
+import { useKept } from "../../kept";
 import { useSession } from "../../session";
 import { Button, type Column, Dialog, Empty, Failed, List, Loading, Page } from "../../ui";
 import { right } from "../settings/rights";
 import "../billing.css";
 
 export type Sum = Schemas["Sum"];
-type Key = ReturnType<typeof once>;
 
 /**
  * Does something that moves money. The key stays the same until Harbor has answered, so pressing
@@ -17,15 +17,9 @@ type Key = ReturnType<typeof once>;
  */
 export function useDo<A, R>(act: (what: A, key: Key) => Promise<R>, done?: (result: R) => void) {
   const client = useQueryClient();
-  const [key, setKey] = useState(once);
-  return useMutation({
-    mutationFn: (what: A) => act(what, key),
-    onSuccess: async (result) => {
-      setKey(once());
-      await Promise.all(["billing", "person", "people", "audit"].map((k) => client.invalidateQueries({ queryKey: [k] })));
-      done?.(result);
-    },
-    onError: (e) => { if (spent(e)) setKey(once()); },
+  return useKept(act, async (result: R) => {
+    await Promise.all(["billing", "person", "people", "audit"].map((k) => client.invalidateQueries({ queryKey: [k] })));
+    done?.(result);
   });
 }
 

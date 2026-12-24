@@ -1,6 +1,7 @@
-import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState, useSyncExternalStore } from "react";
-import api, { ask as plainAsk, Failure, once, spent, type Schemas } from "../../api";
+import { type QueryClient, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useSyncExternalStore } from "react";
+import api, { ask as plainAsk, Failure, type Schemas } from "../../api";
+import { useKept } from "../../kept";
 import { useClub, useOnly } from "../../club";
 import { local } from "../../format";
 import { toast } from "../../ui";
@@ -13,7 +14,7 @@ export const ask: typeof plainAsk = (request) => plainAsk(request).catch((e: unk
   throw e;
 });
 
-export type Key = ReturnType<typeof once>;
+export type Key = { "idempotency-key": string };
 export type Setup = Schemas["ScheduleSetup"];
 export type Place = Schemas["Place"];
 export type Instructor = Schemas["Instructor"];
@@ -71,18 +72,11 @@ export const fresh = (client: QueryClient) => { for (const key of ["schedule", "
 /** One change: sent once however often it is pressed, then said, and everything it touched is asked for again. */
 export function useChange<A, T>(send: (its: A, key: Key) => Promise<T>, done?: (made: T, its: A) => string | { says: string; undo?: () => unknown } | void) {
   const client = useQueryClient();
-  const [key] = useState(once);
-  return useMutation({
-    mutationFn: (its: A) => send(its, key),
-    onSuccess: (made, its) => {
-      Object.assign(key, once());
-      fresh(client);
-      const said = done?.(made, its);
-      if (typeof said === "string") toast(said);
-      else if (said) toast(said.says, said.undo && (async () => { await said.undo!(); fresh(client); }));
-    },
-    // With no answer the same one goes again, as it may have arrived.
-    onError: (e) => { if (spent(e)) Object.assign(key, once()); },
+  return useKept(send, (made: T, its: A) => {
+    fresh(client);
+    const said = done?.(made, its);
+    if (typeof said === "string") toast(said);
+    else if (said) toast(said.says, said.undo && (async () => { await said.undo!(); fresh(client); }));
   });
 }
 
@@ -91,7 +85,7 @@ export const wrong = (error: unknown, field: string) => (error instanceof Failur
 /** An error that belongs to none of these fields, so it stands above the form. */
 export const loose = (error: unknown, ...fields: string[]) => (error && !(error instanceof Failure && error.field && fields.includes(error.field)) ? error : undefined);
 
-export const changeSession = (s: { id: string; version: number }, body: Schemas["SessionChange"], key: Key = once()) =>
+export const changeSession = (s: { id: string; version: number }, body: Schemas["SessionChange"], key?: Key) =>
   ask(api.PATCH("/v1/schedule/sessions/{id}", { params: { path: { id: s.id }, header: match(s.version) }, headers: key, body }));
 
 /** Shows a moved session where it was put, before the server has answered. */
@@ -109,14 +103,14 @@ export const dayName = (day: string, short = false) => (short ? weekdayShort : w
 export const shortDay = (day: string) => dayMonth.format(at(day));
 export const daySpan = (from: string, to: string) => `${shortDay(from)} to ${shortDay(to)}`;
 /** A moment on the clock of the club, which is not always the clock of this device. */
-export function clubMoment(text: string, zone?: string) {
+export function clubMoment(text: string, zone: string) {
   const [day = "", time] = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "short", timeZone: zone }).format(new Date(text)).split(" ");
   return `${shortDay(day)}, ${sayTime(time!)}`;
 }
-const wall = (at: number, zone?: string) => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "short", timeZone: zone }).format(at).replace(" ", "T");
+const wall = (at: number, zone: string) => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "short", timeZone: zone }).format(at).replace(" ", "T");
 /** A moment as 2030-01-31T09:00 on the clock of the club, and back. */
-export const clubLocal = (text: string, zone?: string) => wall(Date.parse(text), zone);
-export function momentOf(local: string, zone?: string) {
+export const clubLocal = (text: string, zone: string) => wall(Date.parse(text), zone);
+export function momentOf(local: string, zone: string) {
   const meant = Date.parse(`${local}Z`), off = (at: number) => Date.parse(`${wall(at, zone)}Z`) - at;
   // Twice, since the clock may have changed between the two.
   return new Date(meant - off(meant - off(meant))).toISOString();

@@ -808,6 +808,28 @@ async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result
         });
     }
     out.retain(|u| u.amount_minor > 0);
+    // One that is paid by the year, or costs nothing just now, has no bill that fell due. What was billed for it has to be said all the same.
+    for u in joins::unsaid(db, club, Some(&payers.keys().copied().collect::<Vec<_>>())).await? {
+        if out.iter().any(|o| o.membership_id == u.membership_id) {
+            continue;
+        }
+        let Some((person_id, payer)) = payers.get(&u.membership_id).cloned() else { continue };
+        let reason = said.get(&due_key(u.membership_id, u.from)).cloned();
+        out.push(Unbilled {
+            membership_id: u.membership_id,
+            person_id,
+            payer,
+            plan: u.plan,
+            from: u.from,
+            to: u.to,
+            amount_minor: u.amount_minor,
+            parts: Vec::new(),
+            currency: u.currency,
+            gap: false,
+            reason_by: reason.as_ref().and_then(|r| r.1.clone()),
+            reason: reason.map(|r| r.0),
+        });
+    }
     out.sort_by_key(|u| (u.reason.is_some(), u.payer.to_lowercase(), u.membership_id));
     Ok(out)
 }

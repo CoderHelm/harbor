@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
-import { date, moment, money } from "../../format";
+import { useZone } from "../../club";
+import { date, dayIn, moment, money } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
 import { howMuch } from "./share";
@@ -176,7 +177,7 @@ function Remove({ method: m, others, busy, error, onYes, onClose }: { method: Sc
 
 /** A link with which the payer pays what is due by themselves. */
 function PayLink({ account: a, onClose }: { account: Account; onClose: () => void }) {
-  const [kind, setKind] = useState("card");
+  const [kind, setKind] = useState("card"), zone = useZone(a.club_id);
   const make = useDo((_: void, key) => ask(api.POST("/v1/billing/accounts/{id}/pay-link", { params: { path: { id: a.id } }, headers: key, body: { kind } })));
   const l = make.data;
   const copy = () => navigator.clipboard.writeText(l!.url).then(() => toast("Copied."), () => toast("Copy it by hand."));
@@ -184,14 +185,14 @@ function PayLink({ account: a, onClose }: { account: Account; onClose: () => voi
     <Dialog title="Make a link to pay" onClose={onClose}>
       {!l ? (
         <form noValidate onSubmit={(e) => { e.preventDefault(); if (!make.isPending) make.mutate(); }}>
-          <p>They pay what is due on the day they open it, on the page of the payment provider. While that page is open, nothing else is charged.</p>
+          <p>They pay what is due on the day they open it, on the page of the payment provider. While that page is open, nothing else is charged. A link made before stops working.</p>
           <Choose label="Pay with" value={kind} onChange={(e) => setKind(e.target.value)}><option value="card">A card</option><option value="bank">A bank account</option></Choose>
           <Wrong error={make.error} />
           <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={make.isPending}>Make the link</Button></footer>
         </form>
       ) : (
         <>
-          <p>{money(l.amount_minor, l.currency)} is due now. The link is shown this once and works until {date(l.expires_at.slice(0, 10))}. A link made before stops working.</p>
+          <p>{money(l.amount_minor, l.currency)} is due now. The link is shown this once and works {zone ? `until ${date(dayIn(l.expires_at, zone))}` : "for 30 days"}.</p>
           <p className="links-made"><code>{l.url}</code></p>
           <footer><Button onClick={onClose}>Close</Button><Button kind="main" onClick={copy}>Copy the link</Button></footer>
         </>

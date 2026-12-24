@@ -2340,6 +2340,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/imports/{id}/arrivals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again. */
+        post: operations["settleArrivals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/imports/{id}/check": {
         parameters: {
             query?: never;
@@ -4490,6 +4507,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether Harbor can read its database. The answer is up to five seconds old, and is `503` when it cannot. */
+        get: operations["ready"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/relationships": {
         parameters: {
             query?: never;
@@ -5727,6 +5761,50 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        /** @description A new membership at a club that Harbor charges. */
+        Arrival: {
+            /**
+             * Format: int64
+             * @description What Harbor would charge.
+             */
+            amount_minor: number;
+            /**
+             * Format: date
+             * @description The last billed day in the files. Without one Harbor charges from the day it begins.
+             */
+            billed_through?: string | null;
+            /** @description `monthly`, `yearly` or `once`. */
+            cadence: string;
+            currency: string;
+            /**
+             * Format: uuid
+             * @description The other one, when it is in Harbor already.
+             */
+            membership_id?: string | null;
+            /** @description Its number in the files. */
+            number: string;
+            /**
+             * @description The number of one that covers the same person on the same plan and the same days, which may be this one.
+             *     Its id in Harbor when it has no number there.
+             */
+            other?: string | null;
+            /** Format: date */
+            other_starts_on?: string | null;
+            person: string;
+            plan: string;
+            /** Format: date */
+            starts_on: string;
+        };
+        ArrivalChoice: {
+            number: string;
+            /** @description The other number, when one was named. */
+            other?: string | null;
+            /** @description False when Harbor may charge for it. True when both are one membership. The old number then takes the new one, and the later last billed day stays. */
+            same: boolean;
+        };
+        ArrivalChoices: {
+            choices: components["schemas"]["ArrivalChoice"][];
         };
         Arrived: {
             /** @description False while the directory has not answered. Send the same request again. */
@@ -7064,7 +7142,7 @@ export interface components {
             kept: number;
             /**
              * Format: int64
-             * @description Not about anyone who was chosen.
+             * @description Not about anyone who was chosen, or the same membership under a second number.
              */
             left?: number;
             /**
@@ -7083,6 +7161,8 @@ export interface components {
             same: number;
             /** Format: int64 */
             updated: number;
+            /** @description New memberships that Harbor would charge for. They stay out until a person says so. */
+            waiting?: components["schemas"]["Arrival"][];
         };
         Cover: {
             asked_by: string;
@@ -8178,6 +8258,8 @@ export interface components {
             role: string;
         };
         Import: {
+            /** @description Clubs of this source where Harbor charges nobody, because the system before still does until somebody switches. */
+            charged_there: string[];
             chosen?: components["schemas"]["Chosen"] | null;
             counts: components["schemas"]["Counts"][];
             /** Format: date-time */
@@ -10442,6 +10524,8 @@ export interface components {
             id: string;
             label?: string | null;
             name: string;
+            /** @description Their plans that came without a last billed day. Harbor charges nobody here until somebody has said who billed them. */
+            no_last_day: string[];
             /**
              * Format: uuid
              * @description Nothing for a company.
@@ -11157,6 +11241,9 @@ export interface components {
             id: string;
             /** Format: date */
             starts_on: string;
+        };
+        Ready: {
+            ok: boolean;
         };
         /** @description Something known about a membership that rightly makes the two differ. */
         Reason: "method_changed" | {
@@ -18473,6 +18560,55 @@ export interface operations {
             };
         };
     };
+    settleArrivals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArrivalChoices"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     checkImport: {
         parameters: {
             query?: never;
@@ -22977,6 +23113,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ready: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ready"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ready"];
                 };
             };
         };

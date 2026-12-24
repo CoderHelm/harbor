@@ -7,7 +7,7 @@ const o = { host: "app.example.com", name: "hosted", dist: "dist", role: "arn:ro
 const stackOn = (version, more = {}) => ({ StackStatus: "UPDATE_COMPLETE", Parameters: [{ ParameterKey: "Stage", ParameterValue: "hosted" }, { ParameterKey: "Gone", ParameterValue: "x" }], Outputs: [{ OutputKey: "Version", OutputValue: version }, { OutputKey: "FailingAlarm", OutputValue: "arn:alarm" }], ...more });
 
 /** An account whose stack takes each version in turn. `works` are the versions that answer at the address. */
-function account({ stack = stackOn("v1.0.0"), version = "v1.1.0", works = ["v1.0.0", "v1.1.0"], fails = [], template = { Parameters: { Hosting: {} } } } = {}) {
+function account({ stack = stackOn("v1.0.0"), version = "v1.1.0", works = ["v1.0.0", "v1.1.0"], fails = [], template = { Parameters: { Hosting: {} } }, free } = {}) {
   const calls = [], said = [];
   let now = stack, waiting;
   const io = {
@@ -18,6 +18,7 @@ function account({ stack = stackOn("v1.0.0"), version = "v1.1.0", works = ["v1.0
       calls.push(args);
       const of = (name) => args[args.indexOf(name) + 1];
       switch (args[1]) {
+        case "get-account-settings": if (free === undefined) throw new Error("not allowed"); return { AccountLimit: { UnreservedConcurrentExecutions: free } };
         case "get-caller-identity": return { Account: "111122223333" };
         case "describe-stacks": if (!now) throw new Error("Stack with id harbor-hosted does not exist"); return { Stacks: [now] };
         case "get-template": return { TemplateBody: { kept: "from before" } };
@@ -99,4 +100,12 @@ test("on GitHub nothing of the account is said, whatever AWS answers", () => {
   sayer(secrets, { GITHUB_ACTIONS: "true" })((t) => said.push(t))("Account 111122223333");
   sayer(secrets, {})((t) => said.push(t))("Account 111122223333");
   assert.deepEqual(said, ["Account (account)", "Account 111122223333"]);
+});
+
+test("nothing is made in an account without room for the requests of many teams", async () => {
+  const all = { ...o, email: "ada@example.com", zone: "Z0EXAMPLE", yes: true };
+  const small = account({ stack: undefined, free: 100 });
+  small.io.aws = ((aws) => async (args) => { if (args[1] === "describe-stacks") throw new Error("Stack with id harbor-hosted does not exist"); return aws(args); })(small.io.aws);
+  await assert.rejects(deploy(all, small.io), /many teams need 160.*Nothing was made/);
+  assert.equal(small.did("create-stack").length + small.did("create-bucket").length, 0);
 });
