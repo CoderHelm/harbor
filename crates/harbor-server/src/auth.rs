@@ -56,6 +56,7 @@ pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.sell", "memberships.write", 
 pub const SENSITIVE: &[&str] = &[
     "people.write",
     "content.publish",
+    "billing.read",
     "billing.write",
     "access.manage",
     "imports.run",
