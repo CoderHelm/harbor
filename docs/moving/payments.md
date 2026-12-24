@@ -1,8 +1,17 @@
+---
+menu: Moving payments
+order: 42
+description: Bring cards, bank accounts and open balances along, so that nobody is charged twice and nobody is forgotten.
+who: Whoever looks after the payments of the club
+needs: A payment provider that is set up, and the members and memberships loaded
+also: cards bank debit references tokens provider adyen payment methods link prove lookup first run
+---
+
 # Moving payments
 
 How the cards, bank accounts, payment history and open balances of a club come into Harbor, so that nobody is charged twice and nobody is forgotten.
 
-> **This has been tested with invented clubs and a stand-in for the payment provider**, and not with a real one. Do the whole move with a test account first.
+Go through the whole move with a test account of your payment provider first.
 
 ## The rule everything hangs on
 
@@ -183,8 +192,8 @@ Looking takes `billing.read`, and proving, links and saying what a payment was f
 
 Bringing in the tokens of stored cards, pointing a card at another token, taking on a risk, letting a payment page go and settling what the old system took also ask for a new sign in when the last one is older than ten minutes. An API key can do none of these, whatever it was given: Harbor answers with `403`. A key can still look, start proving, and read a file of the provider without saving it.
 
-## Not covered yet
+## What to enter by hand
 
-- A pack of visits that is bought again when it is used up cannot be moved as something Harbor renews. One that renews by date comes over as a membership.
-- Bills sent to a company rather than a person are not part of the import format.
-- What Harbor owes a member as a gift card has to be entered by hand.
+- A pack of visits that is bought again when it is used up comes over with the visits that are left. Sell the next one in Harbor. One that renews by date comes over as a membership.
+- Open bills sent to a company rather than a person.
+- What is left on gift cards.

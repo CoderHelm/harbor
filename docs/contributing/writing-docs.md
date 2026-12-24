@@ -72,7 +72,7 @@ All of it is optional.
 
 ## File location
 
-A file in one of these folders is in the menu by itself: `start`, `using`, `members`, `memberships`, `payments`, `schedule`, `staff`, `moving`, `running`, `sign-in`, `developers`, `contributing`. `README.md` is the first page of its section. Everything else about the order is in `site/config.mjs`.
+A file in one of these folders is in the menu by itself: `start`, `using`, `members`, `memberships`, `payments`, `schedule`, `staff`, `moving`, `running`, `sign-in`, `developers`, `contributing`. `README.md` is the first page of its section. The pages of `moving` are grouped, so a new one there also needs a line under `takes` in `site/config.mjs`. Everything else about the order is in that file too.
 
 If you move or split a page, add its old address to `MOVED` in that file. The old address then sends people on.
 
@@ -83,7 +83,7 @@ If you move or split a page, add its old address to `MOVED` in that file. The ol
 - Talk to one person: "you". Say who the others are, such as "a member", "a colleague" or "a person", then "they", and never he or she.
 - Short sentences and plain words. If a word needs explaining, add it to the [Glossary](../start/words.md).
 - Use the words of the screen. If the screen says **Freeze**, the page does not say "suspend". Put "suspend" in `also`.
-- Say what Harbor does today. If a part is missing that people will expect, say so in one sentence where they would look for it.
+- Say what Harbor does. Leave out what is unfinished, untested or planned: add a part to the docs when it is there. A step the reader has to take, such as trying a test account first, is written as a step.
 - No praise, no "simply" and no "just".
 - Only the invented clubs Tidewater and Saltmarsh. Never the name of a real club, company or vendor. For the system somebody moves away from, say "your current system".
 - A note is for what somebody must not miss. More than one on a page is too many.

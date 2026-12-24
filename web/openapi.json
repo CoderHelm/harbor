@@ -9185,7 +9185,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": "Sell a membership. A key can name somebody else as the payer only when they pay for a membership of the holder already.",
+        "summary": "Sell a membership. A price other than the plan's own needs `memberships.write` as well. A key can name somebody else as the payer only when they pay for a membership of the holder already.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "joinMembership",
         "requestBody": {
@@ -9322,7 +9322,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": "Make or schedule a change. Needs `If-Match` with the version its preview gave. Only a person can change who pays.",
+        "summary": "Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`, which no key has. Needs `If-Match` with the version its preview gave. Only a person can change who pays.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeMembership",
         "parameters": [
@@ -10890,7 +10890,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "What was refused in the last complete import, grouped by reason.",
+        "summary": "What was refused in the last complete import and holds up this club, grouped by reason. A row whose club cannot be told holds up every club.",
         "operationId": "listRefused",
         "parameters": [
           {
@@ -14533,6 +14533,35 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ready": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Whether Harbor can read its database. The answer is up to five seconds old, and is `503` when it cannot.",
+        "operationId": "ready",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ready"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ready"
                 }
               }
             }
@@ -30008,6 +30037,14 @@
           },
           "reason": {
             "type": "string"
+          },
+          "rows": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For `refused`, how many rows were shown. The reason is not taken when there are more or fewer by now."
           }
         }
       },
@@ -32469,7 +32506,7 @@
               "string",
               "null"
             ],
-            "description": "Why a person should look at it."
+            "description": "What happened that a person should look at."
           },
           "missing_since": {
             "type": [
@@ -32531,6 +32568,13 @@
               "null"
             ],
             "format": "int64"
+          },
+          "to_do": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What a person has to do about a payment nobody knows the end of."
           },
           "version": {
             "type": "integer",
@@ -34535,6 +34579,17 @@
           }
         }
       },
+      "Ready": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      },
       "Reason": {
         "oneOf": [
           {
@@ -34879,13 +34934,15 @@
       },
       "Refused": {
         "type": "object",
-        "description": "Rows refused for the same reason.",
+        "description": "Rows refused for the same reason that hold up a club.",
         "required": [
           "key",
           "file",
           "message",
           "rows",
-          "lines"
+          "everywhere",
+          "lines",
+          "values"
         ],
         "properties": {
           "column": {
@@ -34894,12 +34951,17 @@
               "null"
             ]
           },
+          "everywhere": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rows whose club cannot be told. They hold up every club that moves from the same system."
+          },
           "file": {
             "type": "string"
           },
           "key": {
             "type": "string",
-            "description": "Stays the same from one import to the next."
+            "description": "Send it back with a reason."
           },
           "lines": {
             "type": "array",
@@ -34910,7 +34972,8 @@
             "description": "Some of the lines, to find them in the file."
           },
           "message": {
-            "type": "string"
+            "type": "string",
+            "description": "Without the values of single rows, which are in `values`."
           },
           "reason": {
             "type": [
@@ -34927,6 +34990,13 @@
           "rows": {
             "type": "integer",
             "format": "int64"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Some of the values that are wrong, when the rows differ."
           }
         }
       },
@@ -35217,6 +35287,7 @@
           "about",
           "everything",
           "permissions",
+          "offered",
           "people",
           "groups",
           "version"
@@ -35240,6 +35311,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "offered": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "New permissions Harbor suggests for it. Saving the role answers them, whether they are taken or not."
           },
           "people": {
             "type": "integer",

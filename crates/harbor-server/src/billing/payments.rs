@@ -125,14 +125,14 @@ pub async fn paid_there(db: &mut PgConnection, account: Uuid) -> Result<bool> {
 }
 
 /// Why a charge that was saved must not leave any more. Much can have happened since then.
-async fn no_longer(db: &mut PgConnection, id: Uuid, first: bool, provider: &str) -> Result<Option<String>> {
+async fn no_longer(db: &mut PgConnection, id: Uuid, first: bool) -> Result<Option<String>> {
     let (account, amount): (Uuid, i64) =
         sqlx::query_as("SELECT account_id, amount_minor FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
     if !may_charge(db, account).await? {
         return Ok(Some(NOT_OURS.into()));
     }
     let (removed, held): (bool, bool) = sqlx::query_as(
-        "SELECT m.ended_at IS NOT NULL, m.finished IS NOT NULL OR (p.cause IN ('run', 'retry', 'installment') AND billing.waits_for_person(p.account_id, m.id))
+        "SELECT m.ended_at IS NOT NULL, m.finished IS NOT NULL OR billing.overtaken(p.account_id, p.method_id, p.cause, p.actor, p.created_at)
          FROM billing.payment p LEFT JOIN billing.payment_method m ON m.id = p.method_id WHERE p.id = $1",
     )
     .bind(id)
@@ -148,30 +148,9 @@ async fn no_longer(db: &mut PgConnection, id: Uuid, first: bool, provider: &str)
         return Ok(None);
     }
     if !first {
-        let (merchant_account, key_name): (Option<String>, String) = sqlx::query_as(
-            "SELECT body -> 'settings' ->> 'merchant_account', coalesce(body ->> 'key_name', '') FROM billing.provider_ask WHERE subject_id = $1 ORDER BY id LIMIT 1",
-        )
-        .bind(id)
-        .fetch_one(&mut *db)
-        .await?;
-        let look = if provider == "adyen" {
-            LOOK_AT_ADYEN.replace("{account}", merchant_account.as_deref().unwrap_or("of the club"))
-        } else {
-            let by_itself =
-                if provider::looks(provider) { "Harbor looks for it there by itself. If this still stands here after two days, look yourself. " } else { "" };
-            let account = if key_name.is_empty() { "the account".into() } else { format!("the account of the key {key_name}") };
-            format!(
-                "{by_itself}In {}, open {account} and look for {{id}}. If it is there, note its number here. If it is not, let go of it. Until then, nothing else is charged.",
-                provider::name(provider)
-            )
-        };
-        let look = format!(
-            "This has no answer, and less is owed by now. Sending it again could take the money, so Harbor does not. {}",
-            look.replace("{id}", &id.to_string())
-        );
         sqlx::query("UPDATE billing.payment SET look = $2, version = version + 1 WHERE id = $1 AND state IN ('sent', 'unknown', 'pending') AND look IS DISTINCT FROM $2 AND found_ref IS NULL")
             .bind(id)
-            .bind(look)
+            .bind(LESS_OWED)
             .execute(db)
             .await?;
     }
@@ -216,7 +195,7 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
     crate::change::something_left();
     let first = ask.what.moves_money();
     let stopped = match ask.what.moves() {
-        Moves::Charge(c) => no_longer(&mut *app.pool.acquire().await?, c.reference, first, &ask.provider).await?,
+        Moves::Charge(c) => no_longer(&mut *app.pool.acquire().await?, c.reference, first).await?,
         Moves::Refund(r) => not_given_back(&mut *app.pool.acquire().await?, r.reference).await?,
         Moves::Nothing => None,
     };
@@ -331,15 +310,15 @@ pub(crate) async fn stop_what_is_wrong(app: &App, tx: &mut PgConnection, payer: 
     let theirs = "EXISTS (SELECT 1 FROM platform.run_by o WHERE o.club_id = p.club_id AND o.area = 'payments' AND o.since = now())";
     let back = "EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.updated_at = now())";
     let sql = format!(
-        "SELECT p.id, NULL::uuid, p.provider FROM billing.payment p WHERE p.state IN ('sent', 'unknown') AND p.cause <> 'link' AND p.created_at < now() AND ($1::uuid IS NULL OR p.account_id = $1) AND ({owed} OR {method} OR {theirs})
-         UNION ALL SELECT p.id, r.id, p.provider FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE r.state IN ('sent', 'unknown') AND r.created_at < now() AND ($1::uuid IS NULL OR p.account_id = $1) AND ({owed} OR {back})"
+        "SELECT p.id, NULL::uuid FROM billing.payment p WHERE p.state IN ('sent', 'unknown') AND p.cause <> 'link' AND p.created_at < now() AND ($1::uuid IS NULL OR p.account_id = $1) AND ({owed} OR {method} OR {theirs})
+         UNION ALL SELECT p.id, r.id FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE r.state IN ('sent', 'unknown') AND r.created_at < now() AND ($1::uuid IS NULL OR p.account_id = $1) AND ({owed} OR {back})"
     );
-    let open: Vec<(Uuid, Option<Uuid>, Option<String>)> = sqlx::query_as(fixed(sql)).bind(payer).fetch_all(&mut *tx).await?;
+    let open: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(fixed(sql)).bind(payer).fetch_all(&mut *tx).await?;
     let mut asking = false;
-    for (payment, refund, provider) in open {
+    for (payment, refund) in open {
         let wrong = match refund {
             Some(refund) => not_given_back(tx, refund).await?,
-            None => no_longer(tx, payment, false, provider.as_deref().unwrap_or_default()).await?,
+            None => no_longer(tx, payment, false).await?,
         };
         if wrong.is_some() {
             let now = stop(app, refund.unwrap_or(payment)).await?;
@@ -617,7 +596,13 @@ pub(super) const NO_ANSWER: chrono::TimeDelta = chrono::TimeDelta::days(2);
 /// How long a payment is usually on its way at most.
 pub(super) const ON_ITS_WAY_AT_MOST: chrono::TimeDelta = chrono::TimeDelta::days(10);
 
-pub(super) const READER_LOST_IT: &str = "The card reader does not know this payment. It may never have begun, or the reader was reset or exchanged since. Look for it at the provider, and let go of it if it is not there. Until then, nothing else is charged.";
+pub(super) const READER_LOST_IT: &str = "The card reader does not know this payment. It may never have begun, or the reader was reset or exchanged since.";
+
+/// Said when Harbor would take money that is not owed any more by asking once more.
+const LESS_OWED: &str = "This has no answer, and less is owed by now. Sending it again could take the money, so Harbor does not.";
+
+/// Said when the number somebody noted for a payment belongs to another one.
+pub(super) const NOT_THIS_ONE: &str = "What somebody had found at the provider was another payment.";
 
 /// Where a person finds a payment at Adyen, which cannot be asked for one by its reference.
 pub(super) const LOOK_AT_ADYEN: &str = "In Adyen, open the merchant account {account} and look under Transactions, Payments for the merchant reference {id}. If it is there, note its PSP reference here. If it is not, let go of it. A notice can still come after that, and then the payment counts. Until then, nothing else is charged.";
@@ -628,6 +613,18 @@ pub(super) const NOBODY_KNOWS: &str =
 /// The merchant account a payment or refund was asked for at, as SQL, with the id of the thing in place of `{id}`.
 pub(super) const ASKED_AT: &str =
     "coalesce((SELECT k.body -> 'settings' ->> 'merchant_account' FROM billing.provider_ask k WHERE k.subject_id = {id} ORDER BY k.id LIMIT 1), 'of the club')";
+
+/// Whether a payment `p` has waited for so long that a person has to find out what became of it, as SQL. A page to pay
+/// on says for itself when that is.
+pub(super) fn late() -> String {
+    format!(
+        "(p.cause <> 'link' AND p.found_ref IS NULL AND p.state IN ('sent', 'unknown', 'pending') AND NOT (p.state = 'unknown' AND p.provider_ref IS NOT NULL)
+          AND p.created_at < now() - CASE WHEN p.state = 'pending' THEN interval '{} hours' WHEN p.provider = 'adyen' AND p.terminal_id IS NULL THEN interval '{} hours' ELSE interval '{} hours' END)",
+        ON_ITS_WAY_AT_MOST.num_hours(),
+        asks_for(Some("adyen"), false).num_hours(),
+        NO_ANSWER.num_hours()
+    )
+}
 
 /// How long Harbor asks a provider what became of a charge before a person looks for it.
 pub(super) fn asks_for(provider: Option<&str>, at_reader: bool) -> chrono::TimeDelta {
@@ -893,8 +890,16 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
     saving.commit().await?;
     let Some(asked_at) = asked_at else {
         // Something changed since the questions above, or the database has a reason of its own.
+        let overtaken: bool = sqlx::query_scalar("SELECT billing.overtaken($1, $2, $3, $4, now())")
+            .bind(payer.id)
+            .bind(method.id)
+            .bind(want.cause)
+            .bind(want.actor)
+            .fetch_one(&mut *tx)
+            .await?;
         let why = match failures::cannot_charge(tx, payer.id, want.method, want.cause).await? {
             Some(why) => why,
+            None if overtaken => failures::says("person"),
             None if tried_today(tx, payer, method.id, &want).await? => TRIED_TODAY,
             None => not_saved(tx, payer.id).await?,
         };
@@ -2403,8 +2408,11 @@ pub struct PaymentRow {
     pub cause: String,
     pub decline_text: Option<String>,
     pub reference: Option<String>,
-    /// Why a person should look at it.
+    /// What happened that a person should look at.
     pub look: Option<String>,
+    /// What a person has to do about a payment nobody knows the end of.
+    #[sqlx(skip)]
+    pub to_do: Option<String>,
     /// The provider's number for it, from somebody who found it there while Harbor waits for the notice.
     pub found_ref: Option<String>,
     /// Until when the provider can still collect it, after it could not at first. From then on somebody has to
@@ -2419,9 +2427,56 @@ pub struct PaymentRow {
     pub version: i32,
     #[serde(skip)]
     pub time_zone: String,
+    #[serde(skip)]
+    pub late: bool,
+    #[serde(skip)]
+    pub terminal_id: Option<Uuid>,
+    /// The merchant account and the key it was asked for with.
+    #[serde(skip)]
+    pub asked_at: Option<String>,
+    #[serde(skip)]
+    pub asked_with: Option<String>,
 }
 
 impl PaymentRow {
+    /// Worked out whenever it is shown, so that nothing else that is said about a payment can stand in its way.
+    fn what_to_do(&self) -> Option<String> {
+        if self.cause == "link" || self.found_ref.is_some() {
+            return None;
+        }
+        if self.state == "unknown" && self.provider_ref.is_some() {
+            return Some("Give it back at the provider, and then say so here. Until then, nothing else is charged.".into());
+        }
+        let open = matches!(self.state.as_str(), "sent" | "unknown" | "pending");
+        let never_asked_again = self.look.as_deref().is_some_and(|l| [LESS_OWED, READER_LOST_IT, NOT_THIS_ONE].iter().any(|why| l.contains(why)));
+        if !(self.late || (open && never_asked_again)) {
+            return None;
+        }
+        if self.state == "pending" {
+            return Some(
+                "Look at the provider what became of it, and let go of it if it was not collected. Until it is known, nothing else is charged.".into(),
+            );
+        }
+        let provider = self.provider.as_deref().unwrap_or_default();
+        if self.terminal_id.is_some() {
+            return Some("Look for it at the provider, and let go of it if it is not there. Until then, nothing else is charged.".into());
+        }
+        if provider == "adyen" {
+            return Some(LOOK_AT_ADYEN.replace("{account}", self.asked_at.as_deref().unwrap_or("of the club")).replace("{id}", &self.id.to_string()));
+        }
+        let by_itself = if provider::looks(provider) && !self.late {
+            "Harbor looks for it there by itself. If this still stands here after two days, look yourself. "
+        } else {
+            ""
+        };
+        let account = self.asked_with.as_deref().filter(|k| !k.is_empty()).map_or("the account".into(), |k| format!("the account of the key {k}"));
+        Some(format!(
+            "{by_itself}In {}, open {account} and look for {}. If it is there, note its number here. If it is not, let go of it. Until then, nothing else is charged.",
+            provider::name(provider),
+            self.id
+        ))
+    }
+
     /// Says what goes for a payment that was not collected on the day it is read.
     fn told_at(mut self, now: DateTime<Utc>) -> Self {
         if let Some(since) = self.missing_since {
@@ -2430,6 +2485,15 @@ impl PaymentRow {
                 "The provider paid this out and took it back, because the money never reached it. It has been missing since {day} and can still arrive. If this is charged again now, the payer can pay twice. Until somebody decides, Harbor charges nothing by itself."
             ));
             return self;
+        }
+        self.to_do = self.what_to_do();
+        if self.late && self.look.is_none() {
+            let what = match (self.state.as_str(), self.provider.as_deref()) {
+                ("pending", _) => "This has been on its way for much longer than usual.",
+                (_, Some("adyen")) if self.terminal_id.is_none() => "Adyen gave no answer and cannot be asked any more.",
+                _ => "Nobody knows whether this was taken.",
+            };
+            self.look = Some(what.into());
         }
         let Some(until) = self.collects_until else { return self };
         if until <= now {
@@ -2447,11 +2511,16 @@ impl PaymentRow {
 }
 
 fn rows() -> String {
+    let late = late();
+    let asked = |what: &str| {
+        format!("CASE WHEN p.state IN ('sent', 'unknown') THEN (SELECT {what} FROM billing.provider_ask k WHERE k.subject_id = p.id ORDER BY k.id LIMIT 1) END")
+    };
+    let (asked_at, asked_with) = (asked("k.body -> 'settings' ->> 'merchant_account'"), asked("k.body ->> 'key_name'"));
     format!(
         "SELECT p.id, p.club_id, p.account_id, a.person_id, {PAYER} AS payer, p.how, m.label, p.amount_minor, p.taken_minor,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state <> 'failed') AS refunded_minor,
            p.currency::text AS currency, p.state, p.cause, p.decline_text, p.reference, p.look, p.found_ref, {COLLECTS_UNTIL} AS collects_until, {MISSING_SINCE} AS missing_since, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
-           (SELECT time_zone FROM platform.club WHERE id = p.club_id) AS time_zone
+           (SELECT time_zone FROM platform.club WHERE id = p.club_id) AS time_zone, {late} AS late, p.terminal_id, {asked_at} AS asked_at, {asked_with} AS asked_with
          FROM billing.payment p JOIN billing.account a ON a.id = p.account_id LEFT JOIN billing.payment_method m ON m.id = p.method_id"
     )
 }
@@ -2477,7 +2546,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Paymen
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
     let sql = format!(
         "SELECT * FROM ({}) x WHERE ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR club_id = $2) AND ($3::uuid IS NULL OR account_id = $3) AND ($4::text[] IS NULL OR state = ANY($4))
-         AND (NOT $5 OR look IS NOT NULL OR collects_until <= now()) AND ($6::text IS NULL OR lower(payer) LIKE $6 OR lower(reference) LIKE $6) AND ($7::uuid IS NULL OR id < $7) ORDER BY id DESC LIMIT $8",
+         AND (NOT $5 OR look IS NOT NULL OR late OR collects_until <= now()) AND ($6::text IS NULL OR lower(payer) LIKE $6 OR lower(reference) LIKE $6) AND ($7::uuid IS NULL OR id < $7) ORDER BY id DESC LIMIT $8",
         rows()
     );
     let mut payments: Vec<PaymentRow> = sqlx::query_as(fixed(sql))

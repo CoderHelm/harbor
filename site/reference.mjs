@@ -510,6 +510,7 @@ export const REFERENCE = [
     ] },
     { slug: "install", name: "Health and updates", object: "Updates", about: "Whether an install answers, which version it runs, and support access.", routes: [
       ["health", "Check health", "Returns whether Harbor and its database answer."],
+      ["ready", "Check that Harbor is ready", "Returns whether Harbor can read its database, for a program that asks every minute. The answer is up to five seconds old, and is `503` when it cannot. It says nothing else."],
       ["readUpdates", "Get updates", "Returns where the install stands with updates."],
       ["startUpdate", "Start an update"],
       ["readHelp", "Get support access", "Returns whether support is let in."],
@@ -608,7 +609,7 @@ export const SAMPLES = {
   "AskNow.key": "people", "AskNow.label": "Everyone you have a record of", "AskNow.called": "Member list", "AskNow.holds": "Member number, name and birth date.", "Asks.letter": "Hello, we are moving to another system and need these exports.",
   "Need.field": "birth_date", "Need.message": "Say how dates are written.", "Need.table": "members.csv", "Unknown.field": "state", "Unknown.value": "On hold",
   "TableKind.label": "People", "TableKind.about": "One row for each person.", "TableRecipe.name": "members.csv", "NewImportFile.name": "members.csv", "NewImportFile.size": 482000, "Sketch.name": "Move from the old system", "Example.name": "members.csv",
-  "Refused.key": "people-birth_date-1", "Refused.message": "This is not a date.", "Refused.lines": 212, "ImportProblem.message": "This is not a date.", "ImportProblem.severity": "refused", "ImportProblem.id": 1, "NewReason.key": "people-birth_date-1",
+  "Refused.key": "people-birth_date-1", "Refused.message": "This is not a date.", "Refused.lines": 212, "Refused.values": "11/31/1986", "Refused.everywhere": 0, "ImportProblem.message": "This is not a date.", "ImportProblem.severity": "refused", "ImportProblem.id": 1, "NewReason.key": "people-birth_date-1",
   held_why: "There are 1210 people. The delivery before had 1840, and you asked to be told when more than 20% are gone.", every_minutes: 1440, full_every_days: 1, shrink_percent: 20,
   file_name: "bills-january.csv", "NewComparison.csv": "member,amount\nM-10482,129.00", "NewProof.csv": "member,amount\nM-10482,129.00", payer_column: "member", amount_column: "amount", differ: 2, different: 2, not_found: 1, only_here: 1, only_there: 1,
   "Cause.key": "plan:One Club:-1000", "Cause.title": "Everyone on One Club differs by the same amount", "Cause.advice": "Usually a price that changed in one of the two systems. Compare the price of the plan.",
@@ -635,7 +636,7 @@ export const SAMPLES = {
   "Import.held_why": [], "NewImportFile.name": "members.csv", "SendTo.name": "members.csv", "Feed.full_late": false, "Feed.waiting": 0, "RunBy.waits_to_charge": false, "Refused.rows": 1,
   "AskNow.why": "Everything else points at a person by member number.", "AskNow.holds": "Member number, name and birth date.", "AskNow.state": "here", "AskNow.later": false, "AskNow.from_payments": false, "Asks.cannot_move": [["Passwords", "No system can read them back. Members choose a new one."]],
   "SampleMember.changed_since": false, "SampleMember.why": ["Pays for somebody else"], "PassOver.reason": "One company pays by bank transfer and is checked by hand.", "NewReason.reason": "Test account", "ChangeBack.kind": "changed", "Turn.rehearsal": false, "Turn.state": "switched", "MoveRow.state": "switched", "Move.state": "switched",
-  "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.people": 6,
+  "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.offered": [], "Role.people": 6,
   "DeskStaff.email": "lena.marsh@tidewater.example.com", "DeskStaffChoice.email": "lena.marsh@tidewater.example.com", "StaffProfile.email": "lena.marsh@tidewater.example.com", "OpenSession.locked": false, "Provider.people": 14, "Provider.state": "checked", "Arrived.purpose": "sign_in",
 
   // Payments that failed, card readers and moving payments. A link's secret and a stored card's reference are made up on purpose.

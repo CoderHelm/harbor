@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useParams } from "react-router";
-import api, { ask, Failure, once, spent, type Schemas } from "../api";
+import api, { ask, Failure, type Schemas } from "../api";
+import { useKept } from "../kept";
 import { age, date, local, money, month, phone } from "../format";
 import { everywhere, may, useSession } from "../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, TextButton, toast, Views } from "../ui";
@@ -34,7 +35,7 @@ export function Member() {
   const about = p.status === "closed" ? "This record is closed." : [live ? `${live.plan} member` : "No membership", since && (live ? since : `known ${since}`)].filter(Boolean).join(live ? " " : ", ");
   const writes = may(session, ["people.write"]), sees = may(session, ["memberships.read"]);
   const more = [
-    ...(may(session, ["memberships.write"]) ? [{ name: "Sell a membership", to: `/members/join?person=${id}` }] : []),
+    ...(may(session, ["memberships.sell"]) ? [{ name: "Sell a membership", to: `/members/join?person=${id}` }] : []),
     ...(everywhere(session, "people.write") ? [{ name: "Make two records one", line: true, to: `/members/${id}/merge` }] : []),
     ...(writes ? [{ name: "Block", do: () => setDoing("block") }] : []),
   ];
@@ -138,12 +139,10 @@ function Beside({ person: p }: { person: Person }) {
 
 function Note({ person: p, onClose }: { person: Person; onClose: () => void }) {
   const client = useQueryClient();
-  const [key] = useState(once);
-  const add = useMutation({
-    mutationFn: (body: string) => ask(api.POST("/v1/people/{id}/notes", { params: { path: { id: p.id } }, headers: key, body: { body } })),
-    onSuccess: () => { for (const k of ["person", "audit", "timeline"]) client.invalidateQueries({ queryKey: [k] }); toast("Note saved."); onClose(); },
-    onError: (e) => { if (spent(e)) Object.assign(key, once()); },
-  });
+  const add = useKept(
+    (body: string, key) => ask(api.POST("/v1/people/{id}/notes", { params: { path: { id: p.id } }, headers: key, body: { body } })),
+    () => { for (const k of ["person", "audit", "timeline"]) client.invalidateQueries({ queryKey: [k] }); toast("Note saved."); onClose(); },
+  );
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); if (!add.isPending) add.mutate(String(new FormData(e.currentTarget).get("body") ?? "")); };
   return (
     <Dialog title={`Note about ${p.first_name}`} onClose={onClose}>
@@ -158,7 +157,7 @@ function Note({ person: p, onClose }: { person: Person; onClose: () => void }) {
 function Edit({ person: p, onClose }: { person: Person; onClose: () => void }) {
   const client = useQueryClient();
   const clubs = useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000 });
-  const send = (version: number, body: Schemas["PersonChange"]) => ask(api.PATCH("/v1/people/{id}", { params: { path: { id: p.id }, header: { "If-Match": `"${version}"` } }, headers: once(), body }));
+  const send = (version: number, body: Schemas["PersonChange"]) => ask(api.PATCH("/v1/people/{id}", { params: { path: { id: p.id }, header: { "If-Match": `"${version}"` } }, body }));
   const fresh = () => { for (const key of ["person", "people", "audit", "timeline", "family"]) client.invalidateQueries({ queryKey: [key] }); };
   const save = useMutation({
     mutationFn: (form: FormData) => {

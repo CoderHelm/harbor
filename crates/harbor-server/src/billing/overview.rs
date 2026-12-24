@@ -13,7 +13,7 @@ use super::ledger::OWING;
 use super::matching::{LATE, MatchFind, USUAL};
 use super::runs::{RunFind, RunRow};
 use super::tries::{self, LeftOutOfRun};
-use super::{owed, runs, settings};
+use super::{owed, payments, runs, settings};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::db::fixed;
@@ -88,13 +88,14 @@ pub struct ClubBilling {
 
 /// All clubs in one go, or those that are named.
 async fn glances(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<ClubBilling>> {
+    let late = payments::late();
     let sql = format!(
         "WITH {USUAL}, owing AS MATERIALIZED (SELECT a.club_id, count(*) AS debts, sum(o.open_minor)::bigint AS debts_minor FROM billing.account a JOIN ({OWING}) o ON o.account_id = a.id GROUP BY a.club_id)
          SELECT c.id AS club_id, c.name AS club, c.currency::text AS currency, coalesce(o.debts, 0) AS debts, coalesce(o.debts_minor, 0) AS debts_minor, d.needs_person,
            (SELECT count(*) FROM billing.write_off w JOIN billing.debt_case x ON x.id = w.case_id WHERE x.club_id = c.id AND w.state = 'asked') AS write_offs,
            (SELECT count(*) FROM billing.payment WHERE club_id = c.id AND state IN ('sent', 'unknown') AND NOT (cause = 'link' AND state = 'sent'))
              + (SELECT count(*) FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = c.id AND r.state IN ('sent', 'unknown')) AS unanswered,
-           (SELECT count(*) FROM billing.payment p WHERE p.club_id = c.id AND (p.look IS NOT NULL OR {COLLECTS_UNTIL} <= now())) AS look,
+           (SELECT count(*) FROM billing.payment p WHERE p.club_id = c.id AND (p.look IS NOT NULL OR {late} OR {COLLECTS_UNTIL} <= now())) AS look,
            (SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = c.id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop')) AS decide,
            (SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = c.id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop')
               AND f.answer_by > now() AND f.answer_by < now() + interval '3 days' AND {TO_ANSWER}) AS answer_soon,

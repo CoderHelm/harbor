@@ -2842,7 +2842,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sell a membership. A key can name somebody else as the payer only when they pay for a membership of the holder already.
+         * Sell a membership. A price other than the plan's own needs `memberships.write` as well. A key can name somebody else as the payer only when they pay for a membership of the holder already.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["joinMembership"];
@@ -2896,7 +2896,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make or schedule a change. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
+         * Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`, which no key has. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["changeMembership"];
@@ -3394,7 +3394,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What was refused in the last complete import, grouped by reason. */
+        /** What was refused in the last complete import and holds up this club, grouped by reason. A row whose club cannot be told holds up every club. */
         get: operations["listRefused"];
         put?: never;
         post?: never;
@@ -4501,6 +4501,23 @@ export interface paths {
         put?: never;
         /** Add a qualification instructors can hold. */
         post: operations["addQualificationKind"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether Harbor can read its database. The answer is up to five seconds old, and is `503` when it cannot. */
+        get: operations["ready"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9645,6 +9662,11 @@ export interface components {
             about: string;
             key: string;
             reason: string;
+            /**
+             * Format: int64
+             * @description For `refused`, how many rows were shown. The reason is not taken when there are more or fewer by now.
+             */
+            rows?: number | null;
         };
         NewRefund: {
             /**
@@ -10486,7 +10508,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             label?: string | null;
-            /** @description Why a person should look at it. */
+            /** @description What happened that a person should look at. */
             look?: string | null;
             /**
              * Format: date-time
@@ -10507,6 +10529,8 @@ export interface components {
             state: string;
             /** Format: int64 */
             taken_minor?: number | null;
+            /** @description What a person has to do about a payment nobody knows the end of. */
+            to_do?: string | null;
             /** Format: int32 */
             version: number;
         };
@@ -11122,6 +11146,9 @@ export interface components {
             /** Format: date */
             starts_on: string;
         };
+        Ready: {
+            ok: boolean;
+        };
         /** @description Something known about a membership that rightly makes the two differ. */
         Reason: "method_changed" | {
             free_period: {
@@ -11214,19 +11241,27 @@ export interface components {
             staff_may: boolean;
             text: string;
         };
-        /** @description Rows refused for the same reason. */
+        /** @description Rows refused for the same reason that hold up a club. */
         Refused: {
             column?: string | null;
+            /**
+             * Format: int64
+             * @description Rows whose club cannot be told. They hold up every club that moves from the same system.
+             */
+            everywhere: number;
             file: string;
-            /** @description Stays the same from one import to the next. */
+            /** @description Send it back with a reason. */
             key: string;
             /** @description Some of the lines, to find them in the file. */
             lines: number[];
+            /** @description Without the values of single rows, which are in `values`. */
             message: string;
             reason?: string | null;
             reason_by?: string | null;
             /** Format: int64 */
             rows: number;
+            /** @description Some of the values that are wrong, when the rows differ. */
+            values: string[];
         };
         Relation: {
             /** Format: date */
@@ -11338,6 +11373,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description New permissions Harbor suggests for it. Saving the role answers them, whether they are taken or not. */
+            offered: string[];
             /**
              * Format: int64
              * @description Staff who hold it by name.
@@ -22580,6 +22617,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ready: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ready"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ready"];
                 };
             };
         };

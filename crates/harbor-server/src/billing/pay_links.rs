@@ -649,7 +649,7 @@ pub async fn found(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     }
     if pay.found_ref.as_deref() != number {
         let look = number.map_or_else(
-            || payments::NOBODY_KNOWS.to_string(),
+            || if pay.cause == "link" { payments::NOBODY_KNOWS } else { payments::NOT_THIS_ONE }.to_string(),
             |n| format!("Somebody found this at the provider as {n}. Harbor waits for the provider's notice, and charges nothing else until then. Have the provider send the notice again."),
         );
         sqlx::query("UPDATE billing.payment SET found_ref = $2, look = $3, version = version + 1 WHERE id = $1")

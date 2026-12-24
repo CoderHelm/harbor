@@ -32,8 +32,10 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `people.read` | See members and contact details |
 | `people.write` | Edit members, families, blocks and companies |
 | `memberships.read` | See memberships |
-| `memberships.write` | Start, freeze, change and end memberships |
+| `memberships.sell` | Sell and freeze memberships |
+| `memberships.write` | Change terms, prices and end memberships |
 | `billing.read` | See bills and balances |
+| `billing.books` | See the books |
 | `billing.write` | Send bills and take payments, also from a card on file |
 | `billing.refund` | Give money back, up to the limit of the club |
 | `schedule.read` | See the schedule |
@@ -46,7 +48,7 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `settings.manage` | See keys and sign-in |
 | `health.read` | See answers about health. Only an administrator can give it to a key |
 
-**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in, start an update, approve or start a billing run, approve a write off, change the payment provider, or change who pays for a membership. The reference says so at each of these routes.
+**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in, start an update, approve or start a billing run, approve a write off, change the payment provider, change who pays for a membership, or go against the terms of one. The reference says so at each of these routes.
 
 ## Repeat a request safely
 
