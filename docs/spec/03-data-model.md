@@ -93,7 +93,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `payment_method` | A stored way to pay: the provider's reference and never a card number | built |
 | `ledger_account`, `ledger_entry` | The chart of accounts, and one line of a balanced transaction | built |
 | `ledger_txn` | What a transaction is for. One thing is posted once | built |
-| `club_settings`, `club_ledger`, `tax_category`, `tax_rate`, `product_account` | What a club decides about its billing | built |
+| `club_settings`, `club_ledger`, `tax_category`, `tax_rate`, `accounting_map`, `product_account` | What a club decides about its billing | built |
 | `tax_kind` | The tax categories of the organization. A club gives each its own name and rates | built |
 | `booked_as`, `run_booking` | The account and tax a club's last run used for each product, and what the next run changes | built |
 | `split` | A part of a membership another person pays, or a fixed amount from anybody | built |

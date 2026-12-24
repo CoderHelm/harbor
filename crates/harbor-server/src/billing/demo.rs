@@ -132,7 +132,7 @@ async fn decide(tx: &mut PgConnection, club: &Club, n: usize) -> Result<()> {
         .bind(club.id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("INSERT INTO billing.product_account (club_id, product_id, ledger_code, tax_category) SELECT $1, id, 'lessons', 'none' FROM catalog.plan WHERE name = 'Junior Swim Team' ON CONFLICT DO NOTHING")
+    sqlx::query("INSERT INTO billing.accounting_map (club_id, plan_id, ledger_code, tax_category) SELECT $1, id, 'lessons', 'none' FROM catalog.plan WHERE name = 'Junior Swim Team' ON CONFLICT DO NOTHING")
         .bind(club.id)
         .execute(tx)
         .await?;

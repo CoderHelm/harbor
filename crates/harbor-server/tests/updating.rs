@@ -14,6 +14,68 @@ use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
+/// Steps in main that do what `steps_only_add` refuses, with the reason. Nothing is added here without one.
+const ALLOWED: &[(&str, &str)] = &[
+    ("0008_desk.sql", "stops on booking became blocks, and a view under the old name shows them to the program before"),
+    ("0013_moving_payments.sql", "a trigger says for the program before how much of a dispute counts"),
+    ("0030_steps_once.sql", "a trigger says for the program before which step was done"),
+];
+
+/// What in a step takes something away from the release before, which goes on running beside the new one for a moment.
+fn takes_away(step: &str) -> Vec<String> {
+    let plain: String = step.lines().map(|l| l.split("--").next().unwrap_or_default()).collect::<Vec<_>>().join("\n");
+    // What stands between dollars or quotes is the body of a function or a word.
+    let outside: String = plain.split("$$").step_by(2).collect::<Vec<_>>().join(" ");
+    let outside: String = outside.split('\'').step_by(2).collect::<Vec<_>>().join(" '' ");
+    let mut found = Vec::new();
+    for one in outside.to_uppercase().split(';') {
+        let one = format!(" {} ", one.split_whitespace().collect::<Vec<_>>().join(" "));
+        let gone = [" RENAME ", " DROP TABLE ", " DROP COLUMN ", " DROP VIEW ", " DROP FUNCTION ", " SET NOT NULL"];
+        found.extend(gone.iter().filter(|g| one.contains(**g)).map(|g| format!("{}:{one}", g.trim())));
+        if !one.starts_with(" ALTER TABLE ") {
+            continue;
+        }
+        for added in one.split(" ADD ").skip(1) {
+            let kind = added.split_whitespace().next().unwrap_or_default();
+            let column = !["CHECK", "CONSTRAINT", "FOREIGN", "PRIMARY", "UNIQUE", "EXCLUDE"].iter().any(|k| kind.starts_with(k));
+            if column && added.replace("IS NOT NULL", "").contains("NOT NULL") && !added.contains("DEFAULT") && !added.contains("GENERATED") {
+                found.push(format!("NOT NULL without a default:{added}"));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn steps_only_add() {
+    for bad in [
+        "ALTER TABLE a RENAME TO b;",
+        "ALTER TABLE a\n  RENAME COLUMN b TO c;",
+        "DROP TABLE a;",
+        "ALTER TABLE a DROP COLUMN b;",
+        "ALTER TABLE a ALTER COLUMN b SET NOT NULL;",
+        "ALTER TABLE a ADD COLUMN b text, ADD COLUMN c text NOT NULL;",
+        "ALTER TABLE a ADD b int NOT NULL;",
+    ] {
+        assert_eq!(takes_away(bad).len(), 1, "{bad}");
+    }
+    let fine = "-- DROP TABLE a;\nCREATE TABLE a (b text NOT NULL); ALTER TABLE a ADD COLUMN c text NOT NULL DEFAULT '', ADD CHECK (b IS NOT NULL); SELECT 'RENAME me';";
+    assert!(takes_away(fine).is_empty());
+    let mut seen = Vec::new();
+    for step in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations")).unwrap() {
+        let step = step.unwrap();
+        let name = step.file_name().into_string().unwrap();
+        let found = takes_away(&std::fs::read_to_string(step.path()).unwrap());
+        if ALLOWED.iter().any(|a| a.0 == name) {
+            assert!(!found.is_empty(), "{name} does not need to be on the list");
+            seen.push(name);
+        } else {
+            assert!(found.is_empty(), "{name} takes something away from the release before. Add beside it instead.\n{}", found.join("\n"));
+        }
+    }
+    assert_eq!(seen.len(), ALLOWED.len());
+}
+
 /// Empty databases beside the one of the test, and a user who may be let into them.
 struct Beside {
     main: PgPool,

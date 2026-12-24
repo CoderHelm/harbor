@@ -92,13 +92,28 @@ BEGIN
 END $$;
 CREATE TRIGGER pack_begins AFTER INSERT ON bookings.pack FOR EACH ROW EXECUTE FUNCTION bookings.pack_begins();
 
+-- The release before counts what is used and writes no lines. It says on the booking whether that holds a session,
+-- so the lines follow from there.
+CREATE FUNCTION bookings.pack_lines_of_bookings(which uuid) RETURNS void LANGUAGE sql AS $$
+  INSERT INTO bookings.pack_line (pack_id, kind, used, booking_id, actor)
+    SELECT which, CASE WHEN b.pack_used THEN 'taken' ELSE 'given_back' END, b.pack_used::int - l.used, b.id, '{"kind": "harbor", "name": "Harbor"}'
+    FROM bookings.booking b CROSS JOIN LATERAL (SELECT coalesce(sum(used), 0)::int AS used FROM bookings.pack_line WHERE booking_id = b.id AND pack_id = which) l
+    WHERE b.pack_id = which AND abs(b.pack_used::int - l.used) = 1 ORDER BY b.id
+$$;
+
 -- The numbers of a pack are what its lines come to, whoever wrote either.
+CREATE FUNCTION bookings.pack_differs(which uuid) RETURNS boolean LANGUAGE sql VOLATILE AS $$
+  SELECT EXISTS (SELECT 1 FROM bookings.pack p CROSS JOIN LATERAL (SELECT coalesce(sum(l.sessions), 0) AS sessions, coalesce(sum(l.used), 0) AS used
+    FROM bookings.pack_line l WHERE l.pack_id = p.id) l WHERE p.id = which AND (p.sessions, p.used) IS DISTINCT FROM (l.sessions, l.used))
+$$;
 CREATE FUNCTION bookings.pack_adds_up() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE r jsonb := to_jsonb(CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END); which uuid;
 BEGIN
   which := coalesce(r ->> 'pack_id', r ->> 'id')::uuid;
-  IF EXISTS (SELECT 1 FROM bookings.pack p CROSS JOIN LATERAL (SELECT coalesce(sum(l.sessions), 0) AS sessions, coalesce(sum(l.used), 0) AS used
-      FROM bookings.pack_line l WHERE l.pack_id = p.id) l WHERE p.id = which AND (p.sessions, p.used) IS DISTINCT FROM (l.sessions, l.used)) THEN
+  IF bookings.pack_differs(which) THEN
+    PERFORM bookings.pack_lines_of_bookings(which);
+  END IF;
+  IF bookings.pack_differs(which) THEN
     RAISE EXCEPTION 'pack % is not what its lines come to', which USING ERRCODE = 'check_violation', CONSTRAINT = 'pack_adds_up';
   END IF;
   RETURN NULL;
@@ -132,7 +147,7 @@ ALTER TABLE desk.sale_line
   ADD COLUMN product_id uuid REFERENCES catalog.item (id),
   ADD COLUMN income text REFERENCES billing.ledger_account (code),
   ADD CHECK (num_nonnulls(item_id, product_id) = 1),
-  ADD CHECK ((product_id IS NULL) = (income IS NULL)),
+  ADD CONSTRAINT sale_line_income CHECK ((product_id IS NULL) = (income IS NULL)),
   ADD CHECK (product_id IS NULL OR quantity = 1);
 
 -- What was sold is there, and what was given back has ended.

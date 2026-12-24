@@ -91,11 +91,13 @@ impl Choices {
                 (c.usual, c.chosen) = ((code, tax), chosen);
             }
         }
-        let set: Vec<(Uuid, Uuid, String, String)> =
-            sqlx::query_as("SELECT club_id, product_id, ledger_code, tax_category FROM billing.product_account WHERE club_id = ANY($1)")
-                .bind(clubs)
-                .fetch_all(&mut *db)
-                .await?;
+        let set: Vec<(Uuid, Uuid, String, String)> = sqlx::query_as(
+            "SELECT club_id, product_id, ledger_code, tax_category FROM billing.product_account WHERE club_id = ANY($1)
+             UNION ALL SELECT club_id, plan_id, ledger_code, tax_category FROM billing.accounting_map WHERE club_id = ANY($1)",
+        )
+        .bind(clubs)
+        .fetch_all(&mut *db)
+        .await?;
         for (club, product, code, tax) in set {
             if let Some(c) = out.get_mut(&club) {
                 c.set.insert(product, (code, tax));

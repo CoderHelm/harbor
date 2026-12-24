@@ -617,23 +617,31 @@ pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
             }
         }
         SettingsPart::Product { product_id, ledger_code: None, tax_category: None } => {
-            sqlx::query("DELETE FROM billing.product_account WHERE club_id = $1 AND product_id = $2").bind(id).bind(product_id).execute(&mut **tx).await?;
+            for sql in [
+                "DELETE FROM billing.accounting_map WHERE club_id = $1 AND plan_id = $2",
+                "DELETE FROM billing.product_account WHERE club_id = $1 AND product_id = $2",
+            ] {
+                sqlx::query(sql).bind(id).bind(product_id).execute(&mut **tx).await?;
+            }
         }
         SettingsPart::Product { product_id, ledger_code, tax_category: tax } => {
             let ledger_code = ledger_code.as_ref().ok_or_else(|| Error::invalid("ledger_code", "Choose an account."))?;
             let tax = tax.as_ref().ok_or_else(|| Error::invalid("tax_category", "Choose how it is taxed."))?;
             income_account(tx, ledger_code).await?;
             tax_category(tx, id, tax, "tax_category").await?;
-            let product: Option<Uuid> = sqlx::query_scalar("SELECT id FROM catalog.item WHERE id = $1 AND kind = ANY($2)")
+            let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM catalog.item WHERE id = $1 AND kind = ANY($2)")
                 .bind(product_id)
                 .bind(SOLD)
                 .fetch_optional(&mut **tx)
                 .await?;
-            product.ok_or_else(|| Error::invalid("product_id", "There is no such product."))?;
-            sqlx::query(
+            let kind = kind.ok_or_else(|| Error::invalid("product_id", "There is no such product."))?;
+            sqlx::query(if kind == "plan" {
+                "INSERT INTO billing.accounting_map AS m (club_id, plan_id, ledger_code, tax_category) VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (club_id, plan_id) DO UPDATE SET ledger_code = excluded.ledger_code, tax_category = excluded.tax_category, version = m.version + 1"
+            } else {
                 "INSERT INTO billing.product_account AS m (club_id, product_id, ledger_code, tax_category) VALUES ($1, $2, $3, $4)
-                 ON CONFLICT (club_id, product_id) DO UPDATE SET ledger_code = excluded.ledger_code, tax_category = excluded.tax_category, version = m.version + 1",
-            )
+                 ON CONFLICT (club_id, product_id) DO UPDATE SET ledger_code = excluded.ledger_code, tax_category = excluded.tax_category, version = m.version + 1"
+            })
             .bind(id)
             .bind(product_id)
             .bind(ledger_code)

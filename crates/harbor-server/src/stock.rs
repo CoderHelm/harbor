@@ -307,6 +307,8 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
 
 /// `was` is what it is sold as already, which nobody has to choose again to change a price.
 async fn put_on_shelf(tx: &mut PgConnection, item: Uuid, club: &Club, terms: &ItemTerms, was: Option<Uuid>) -> Result<()> {
+    // The release before knows only one rate, which it adds to the price.
+    let mut rate: Option<i64> = None;
     if let Some(product) = terms.product_id.filter(|p| Some(*p) != was) {
         let club = settings::as_it_is(&mut *tx, club.id).await?;
         let books = Books::read(&mut *tx, &club, club.today).await?;
@@ -316,11 +318,14 @@ async fn put_on_shelf(tx: &mut PgConnection, item: Uuid, club: &Club, terms: &It
         if let Some(why) = books.of(product).not_yet {
             return Err(Error::invalid("product_id", why.say(&club.name)));
         }
+        let rates = settings::rates(&mut *tx, club.id, club.today).await?;
+        let all: i64 = rates.get(&books.of(product).tax_category).into_iter().flatten().map(|r| i64::from(r.1)).sum();
+        rate = Some(if club.settings.prices_include_tax { 0 } else { ((all + 50) / 100).min(10_000) });
     }
     sqlx::query(
-        "INSERT INTO desk.item_club (item_id, club_id, price_minor, currency, product_id, low_at) VALUES ($1, $2, $3, $4, $5, $6)
+        "INSERT INTO desk.item_club (item_id, club_id, price_minor, currency, product_id, low_at, tax_rate) VALUES ($1, $2, $3, $4, $5, $6, coalesce($7::bigint, 0)::int)
          ON CONFLICT (item_id, club_id) DO UPDATE SET price_minor = excluded.price_minor, product_id = coalesce(excluded.product_id, desk.item_club.product_id), low_at = excluded.low_at,
-           version = desk.item_club.version + 1, updated_at = now()",
+           tax_rate = coalesce($7::bigint::int, desk.item_club.tax_rate), version = desk.item_club.version + 1, updated_at = now()",
     )
     .bind(item)
     .bind(club.id)
@@ -328,6 +333,7 @@ async fn put_on_shelf(tx: &mut PgConnection, item: Uuid, club: &Club, terms: &It
     .bind(&club.currency)
     .bind(terms.product_id)
     .bind(terms.low_at)
+    .bind(rate)
     .execute(tx)
     .await?;
     Ok(())

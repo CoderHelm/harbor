@@ -19,11 +19,16 @@ END $$;
 CREATE TRIGGER tax_kind_is_listed BEFORE INSERT ON billing.tax_category FOR EACH ROW EXECUTE FUNCTION billing.tax_kind_is_listed();
 ALTER TABLE billing.tax_category ADD FOREIGN KEY (code) REFERENCES billing.tax_kind (code);
 
--- What a club set for one product. A plan has the same id in catalog.item.
-ALTER TABLE billing.accounting_map RENAME TO product_account;
-ALTER TABLE billing.product_account RENAME COLUMN plan_id TO product_id;
-ALTER TABLE billing.product_account DROP CONSTRAINT accounting_map_plan_id_fkey;
-ALTER TABLE billing.product_account ADD FOREIGN KEY (product_id) REFERENCES catalog.item (id);
+-- What a club set for a product that is no plan. For a plan it stands in billing.accounting_map.
+CREATE TABLE billing.product_account (
+  club_id       uuid NOT NULL REFERENCES platform.club (id),
+  product_id    uuid NOT NULL REFERENCES catalog.item (id),
+  ledger_code   text NOT NULL REFERENCES billing.ledger_account (code),
+  tax_category  text NOT NULL,
+  version       int NOT NULL DEFAULT 1,
+  PRIMARY KEY (club_id, product_id),
+  FOREIGN KEY (club_id, tax_category) REFERENCES billing.tax_category (club_id, code)
+);
 
 -- Harbor gives each club a usual account and a usual tax. They count as chosen when somebody saved them.
 ALTER TABLE billing.club_settings
@@ -42,7 +47,7 @@ CREATE TABLE billing.booked_as (
 );
 INSERT INTO billing.booked_as (club_id, product_id, ledger_code, tax_category)
   SELECT s.club_id, p.id, coalesce(m.ledger_code, s.default_ledger_code), coalesce(m.tax_category, s.default_tax)
-  FROM billing.club_settings s CROSS JOIN catalog.plan p LEFT JOIN billing.product_account m ON m.club_id = s.club_id AND m.product_id = p.id
+  FROM billing.club_settings s CROSS JOIN catalog.plan p LEFT JOIN billing.accounting_map m ON m.club_id = s.club_id AND m.plan_id = p.id
   WHERE EXISTS (SELECT 1 FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE i.club_id = s.club_id AND l.plan_id = p.id);
 
 -- How a run books each product in it: settled when it is worked out, and the same when it bills.
@@ -61,16 +66,31 @@ CREATE TABLE billing.run_booking (
   PRIMARY KEY (run_id, product_id),
   CHECK ((was_ledger_code IS NULL) = (was_tax_category IS NULL))
 );
--- A run that somebody has looked at already bills the way it was shown.
-INSERT INTO billing.run_booking (run_id, product_id, ledger_code, tax_category)
-  SELECT r.id, p.id, coalesce(m.ledger_code, s.default_ledger_code), coalesce(m.tax_category, s.default_tax)
-  FROM billing.run r JOIN billing.club_settings s ON s.club_id = r.club_id CROSS JOIN catalog.plan p
-    LEFT JOIN billing.product_account m ON m.club_id = r.club_id AND m.product_id = p.id
-  WHERE r.state IN ('ready', 'running', 'paused');
 ALTER TABLE billing.run
+  -- set when the rows above say how it books. The release before leaves it empty
+  ADD COLUMN booked_at timestamptz,
   ADD COLUMN bookings_confirmed_by jsonb,
   ADD COLUMN bookings_confirmed_at timestamptz,
   ADD CHECK ((bookings_confirmed_by IS NULL) = (bookings_confirmed_at IS NULL));
+
+-- A run that the release before worked out books its plans the way that release did, whoever bills it.
+CREATE FUNCTION billing.book_as_before(run uuid, club uuid) RETURNS void LANGUAGE sql AS $$
+  INSERT INTO billing.run_booking (run_id, product_id, ledger_code, tax_category)
+    SELECT run, p.id, coalesce(m.ledger_code, s.default_ledger_code, 'income'), coalesce(m.tax_category, s.default_tax, 'none')
+    FROM (SELECT DISTINCT m.plan_id AS id FROM billing.run_item i CROSS JOIN unnest(i.memberships) x(id) JOIN memberships.membership m ON m.id = x.id WHERE i.run_id = run) p
+      LEFT JOIN billing.club_settings s ON s.club_id = club LEFT JOIN billing.accounting_map m ON m.club_id = club AND m.plan_id = p.id
+    ON CONFLICT DO NOTHING
+$$;
+CREATE FUNCTION billing.run_is_booked() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM billing.book_as_before(NEW.id, NEW.club_id);
+  NEW.booked_at := now();
+  RETURN NEW;
+END $$;
+CREATE TRIGGER run_is_booked BEFORE UPDATE OF state ON billing.run FOR EACH ROW
+  WHEN (NEW.state = 'ready' AND NEW.booked_at IS NULL) EXECUTE FUNCTION billing.run_is_booked();
+SELECT billing.book_as_before(id, club_id) FROM billing.run WHERE state IN ('ready', 'running', 'paused');
+UPDATE billing.run SET booked_at = now() WHERE state IN ('ready', 'running', 'paused');
 
 -- What a run was started with, or somebody confirmed, is what the next one is held against.
 CREATE FUNCTION billing.keep_bookings(run uuid) RETURNS void LANGUAGE sql AS $$
@@ -104,9 +124,18 @@ UPDATE catalog.kind SET definition = jsonb_set(definition, '{fields}', (
 -- What an item of the shop is sold as at a club, which says its account and tax. One without keeps the rate it had.
 ALTER TABLE desk.item_club ADD COLUMN product_id uuid REFERENCES catalog.item (id);
 -- A line from the shelf keeps the account it was sold with too. Without one it is desk_sales.
-ALTER TABLE desk.sale_line DROP CONSTRAINT sale_line_check3, ADD CHECK (product_id IS NULL OR income IS NOT NULL),
+ALTER TABLE desk.sale_line DROP CONSTRAINT sale_line_income, ADD CONSTRAINT sale_line_income CHECK (product_id IS NULL OR income IS NOT NULL),
   -- the price was one with tax in it, at a club that writes prices so
   ADD COLUMN tax_included boolean NOT NULL DEFAULT false;
+-- A return is worked out like its sale. A program that does not know how is refused.
+CREATE FUNCTION desk.return_is_alike() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM desk.sale_line WHERE id = NEW.returns_line_id AND (tax_included, income) IS DISTINCT FROM (NEW.tax_included, NEW.income)) THEN
+    RAISE EXCEPTION 'line % is returned in another way than it was sold', NEW.returns_line_id USING ERRCODE = 'check_violation', CONSTRAINT = 'return_is_alike';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER return_is_alike BEFORE INSERT ON desk.sale_line FOR EACH ROW WHEN (NEW.returns_line_id IS NOT NULL) EXECUTE FUNCTION desk.return_is_alike();
 
 -- What fees for late cancels and no shows are sold as at a club. Without one the account and tax for fees count.
 ALTER TABLE billing.club_settings ADD COLUMN fee_product_id uuid REFERENCES catalog.item (id);

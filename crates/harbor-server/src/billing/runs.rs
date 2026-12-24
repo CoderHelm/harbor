@@ -769,7 +769,7 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
     .bind(serde_json::to_value(&bookings)?)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE billing.run SET state = 'ready', previewed_at = now(), updated_at = now(), version = version + 1 WHERE id = $1")
+    sqlx::query("UPDATE billing.run SET state = 'ready', booked_at = now(), previewed_at = now(), updated_at = now(), version = version + 1 WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;

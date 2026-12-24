@@ -488,3 +488,27 @@ async fn an_account_that_only_looks_alike_is_not_used(pool: PgPool) {
     let says = r.body["detail"].as_str().unwrap();
     assert!(r.status == 409 && says.contains("Choose an account"), "{} {}", r.status, r.body);
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_release_before_still_takes_and_gives_back(pool: PgPool) {
+    let s = Shop::open(pool).await;
+    s.covers().await;
+    let pack = s.sold().await["lines"][0]["pack_id"].clone();
+    let class = s.town.add(&at(3, "18:00"), json!({})).await;
+    assert_eq!(s.book(&class, s.p.ada).await.status, 201);
+    // What that program writes: the number and the booking, and no line.
+    let old = async |used: i32, holds: bool| {
+        let mut tx = s.p.app.pool.begin().await.unwrap();
+        sqlx::query("UPDATE bookings.pack SET used = used + $1").bind(used).execute(&mut *tx).await.unwrap();
+        sqlx::query("UPDATE bookings.booking SET pack_used = $1 WHERE pack_id IS NOT NULL").bind(holds).execute(&mut *tx).await.unwrap();
+        tx.commit().await
+    };
+    old(-1, false).await.unwrap();
+    s.adds_up().await;
+    old(1, true).await.unwrap();
+    s.adds_up().await;
+    let kinds: Vec<String> = sqlx::query_scalar("SELECT kind FROM bookings.pack_line ORDER BY number").fetch_all(&s.p.app.pool).await.unwrap();
+    assert_eq!(kinds, ["bought", "taken", "given_back", "taken"]);
+    assert_eq!(s.pack(&pack).await["pack"]["used"], 1);
+    assert!(old(1, true).await.is_err(), "a number without a booking behind it is refused");
+}

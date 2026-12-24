@@ -133,6 +133,31 @@ async fn a_run_bills_the_way_it_was_shown(pool: PgPool) {
     assert_eq!(w.provider_took().await, PRICE);
 }
 
+/// While an update runs, and when it is taken back, the release before writes to the same database.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_the_release_before_writes_is_read_rightly(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    sales_tax(&w).await;
+    let plan: Uuid = settings(&w).await["products"][0]["product_id"].as_str().unwrap().parse().unwrap();
+    // A run it worked out says nothing of how its plans are booked.
+    let run = w.looked(false).await;
+    sqlx::query("DELETE FROM billing.run_booking").execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.run SET state = 'previewing', booked_at = NULL WHERE id = $1").bind(run).execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.run SET state = 'ready' WHERE id = $1").bind(run).execute(&w.pool).await.unwrap();
+    published(&w.pool, "account_map", "Plans", json!({ "name": "Plans", "account": "other_income", "tax": "sales", "kinds": ["plan"] })).await;
+    w.say_start(run).await;
+    assert!(harbor::billing::runs::bill(&common::program(&w.app).await, run, None).await.unwrap());
+    w.sound().await;
+    assert_eq!(w.provider_took().await, PRICE, "billed the way that release showed it");
+    // What it set for a plan counts, and is seen there when it is set here.
+    let old = "INSERT INTO billing.accounting_map (club_id, plan_id, ledger_code, tax_category) VALUES ($1, $2, 'income', 'sales')";
+    sqlx::query(old).bind(w.club).bind(plan).execute(&w.pool).await.unwrap();
+    assert_eq!(says(&w).await, ["income", "sales", "club"]);
+    w.set(json!({ "product": { "product_id": plan, "ledger_code": "other_income", "tax_category": "none" } })).await;
+    let seen: (String, String) = sqlx::query_as("SELECT ledger_code, tax_category FROM billing.accounting_map").fetch_one(&w.pool).await.unwrap();
+    assert_eq!(seen, ("other_income".into(), "none".into()));
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn two_clubs_have_their_own_rate_for_one_code(pool: PgPool) {
     let app = app(pool);
