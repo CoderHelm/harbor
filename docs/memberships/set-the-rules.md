@@ -34,17 +34,17 @@ What you leave empty is not asked for.
 
 | Field | What it does |
 | --- | --- |
-| Shortest, Longest at a time | How many days one freeze has. |
-| Most days in a year, Most freezes in a year | All kinds that count are added up. A medical freeze often does not count. |
-| A year is | Any twelve months, or years counted from the day the membership began. |
-| Asked for ahead | The first possible day is that many days from today. |
-| May begin in the past | How far back it can begin. |
-| Begins on | Any day, or only the first day of a month. |
-| Not in the first | Days from the day the membership began. |
-| Not while a payment is late | It waits until the payer has paid. |
-| Not once they said they leave | No freeze after a cancellation. |
-| Paper that is needed | Staff say they have seen it. Harbor keeps no copy of it. |
-| Cost | For each month, or once for the whole freeze on its first day. |
+| Freeze length, Shortest freeze | The most and the fewest days one freeze can have. |
+| Limit in a year, Freezes in a year | All kinds that count are added up. A medical freeze often does not count. |
+| Year | Any twelve months, or years counted from the day the membership began. |
+| Notice | The first possible day is that many days from today. |
+| Start in the past | How far back it can begin. |
+| Start day | Any day, or only the first day of a month. |
+| Not allowed in the first | Days from the day the membership began. |
+| Not allowed while a payment is late | It waits until the payer has paid. |
+| Not allowed after a cancellation | No freeze after a cancellation. |
+| Document needed | Staff say they have seen it. Harbor keeps no copy of it. |
+| Fee | For each month, or once for the whole freeze on its first day. |
 
 A cost that is paid once stays when the freeze is ended early.
 

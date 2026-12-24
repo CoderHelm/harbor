@@ -119,7 +119,7 @@ test("a plan says what it will cost, from when and who has to approve it", async
 test("a change waits for a second person, and goes out once it is approved", async () => {
   await page.goto("/changes");
   await page.locator("tbody tr", { hasText: "days" }).or(page.locator("tbody tr", { hasText: "injury" })).first().getByRole("link", { name: /^Review / }).click();
-  await expect(page.locator(".changes")).toContainText("Most days in a year");
+  await expect(page.locator(".changes")).toContainText("Limit in a year");
   await page.getByRole("button", { name: "Approve" }).click();
   await page.getByRole("button", { name: "Publish" }).click();
   const dialog = page.getByRole("dialog");
