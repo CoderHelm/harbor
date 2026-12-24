@@ -629,7 +629,7 @@ export const SAMPLES = {
   // Moving from another system
   source_key: "M-10482", billing_day: 1, sample: 25, "Move.size": "small", "Move.notes": "The office is closed on Friday.",
   "StepNow.key": "collect", "StepNow.who": "Whoever has the contract with your current provider", "SheetLine.starts_at": "06:30:00", "LineChoice.starts_at": "06:30", "ChangeBack.file": "people", "Incoming.file": "people", "ImportProblem.file": "people", "Refused.file": "people",
-  "ChangeBack.before": { phone: "+12125550111" }, "ChangeBack.after": { phone: "+12125550134" }, "Incoming.values": { phone: "+12125550134" }, "StepNow.title": "Collect", "Planned.key": "collect", "StepNow.todo": "Ask your current provider for the files on the list.", "StepNow.proof": "Harbor has received every kind of data you need.", "StepNow.evidence": "9 of 9 kinds of data are here.",
+  "ChangeBack.before": { phone: "+12125550111" }, "ChangeBack.after": { phone: "+12125550134" }, "Incoming.values": { phone: "+12125550134" }, "StepNow.title": "Collect", "Planned.key": "collect", "StepNow.todo": "Ask your current provider for the files on the list.", "StepNow.proof": "Harbor has received every kind of data you need.", "StepNow.evidence": "Everything needed is here.",
   "Gate.title": "Data comparison", "Gate.evidence": "The last import is in, and it agrees with Harbor.",
   "AskNow.key": "people", "AskNow.label": "Everyone you have a record of", "AskNow.called": "Member list", "AskNow.holds": "Member number, name and birth date.", "Asks.letter": "Hello, we are moving to another system and need these exports.",
   "Need.field": "birth_date", "Need.message": "Say how dates are written.", "Need.table": "members.csv", "Unknown.field": "state", "Unknown.value": "On hold",
