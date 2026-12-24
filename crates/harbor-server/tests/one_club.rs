@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::desk::{Place, agrees, email, id, person, place};
+use common::desk::{Place, agrees, email, id, person, place, works};
 use common::{Browser, Client, Reply};
 use harbor::app::Job;
 use serde_json::{Value, json};

@@ -130,6 +130,8 @@ CREATE TABLE documents.signing (
   again_on   date
 );
 CREATE INDEX signing_name ON documents.signing (last_name, first_name, id);
+CREATE INDEX signing_last ON documents.signing (last_name text_pattern_ops);
+CREATE INDEX signing_first ON documents.signing (first_name text_pattern_ops);
 CREATE INDEX signing_must ON documents.signing USING gin (must);
 CREATE INDEX signing_missing ON documents.signing USING gin (missing);
 CREATE INDEX signing_unsure ON documents.signing USING gin (unsure);
