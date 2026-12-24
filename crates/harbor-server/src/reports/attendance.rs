@@ -347,7 +347,7 @@ pub async fn report_attendance(State(app): State<App>, caller: Caller, Query(q):
     let days: Vec<NaiveDate> = span.iter().copied().chain(span.iter().map(|d| *d - earlier)).collect();
 
     let ids: Vec<Uuid> = clubs.iter().map(|(id, _)| *id).collect();
-    let number = find(ATTENDANCE).ok_or(Error::NotFound)?;
+    let number = find(ATTENDANCE).ok_or_else(|| Error::not_found("number"))?;
     let kept = ready(&mut tx, number, &ids, &days).await?;
     let counted: Vec<NaiveDate> = days.iter().copied().filter(|d| !kept.contains(d)).collect();
     if counted.len() * ids.len() > MOST_COUNTED {
