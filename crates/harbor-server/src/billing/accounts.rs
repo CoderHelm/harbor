@@ -1,6 +1,8 @@
 //! Who pays: a person's or a company's account at a club, how it pays, who shares a bill,
 //! and the credit and gift cards it can use.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -249,13 +251,41 @@ pub(super) async fn seen(tx: &mut PgConnection, caller: &Caller, person: Option<
     people::seen(tx, caller, "billing.write", person).await.map(Some).map_err(people::no_such("person_id"))
 }
 
-pub(super) async fn account_for(tx: &mut PgConnection, (club, currency): (Uuid, &str), person: Option<Uuid>, company: Option<Uuid>) -> Result<Uuid> {
+/// The id a company's account at a club has, or gets with its first bill. So one can be named before there is any.
+pub(crate) fn company_account(company: Uuid, club: Uuid, currency: &str) -> Uuid {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(format!("{company} {club} {currency}"));
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&hash[..16]);
+    Uuid::new_v8(bytes)
+}
+
+/// A company that has no account at a club in this currency.
+pub(crate) struct ToCome {
+    pub company: Uuid,
+    pub name: String,
+    pub currency: String,
+}
+
+/// The accounts that companies would get at a club, by their ids.
+pub(crate) async fn to_come(db: &mut PgConnection, club: Uuid) -> Result<HashMap<Uuid, ToCome>> {
+    let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT co.id, co.name, k.currency FROM people.company co CROSS JOIN (SELECT DISTINCT currency::text AS currency FROM platform.club) k
+         WHERE NOT EXISTS (SELECT 1 FROM billing.account a WHERE a.company_id = co.id AND a.club_id = $1 AND a.currency = k.currency)",
+    )
+    .bind(club)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(company, name, currency)| (company_account(company, club, &currency), ToCome { company, name, currency })).collect())
+}
+
+pub(crate) async fn account_for(tx: &mut PgConnection, (club, currency): (Uuid, &str), person: Option<Uuid>, company: Option<Uuid>) -> Result<Uuid> {
     let (table, field, who) =
         if let Some(p) = person { ("people.person", "person_id", p) } else { ("people.company", "company_id", company.unwrap_or_default()) };
     let known: Option<i32> = sqlx::query_scalar(fixed(format!("SELECT 1 FROM {table} WHERE id = $1"))).bind(who).fetch_optional(&mut *tx).await?;
     known.ok_or_else(|| Error::invalid(field, "There is nobody with that id."))?;
     sqlx::query("INSERT INTO billing.account (id, person_id, company_id, club_id, currency, collect) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING")
-        .bind(Uuid::now_v7())
+        .bind(company.filter(|_| person.is_none()).map_or_else(Uuid::now_v7, |c| company_account(c, club, currency)))
         .bind(person)
         .bind(company)
         .bind(club)

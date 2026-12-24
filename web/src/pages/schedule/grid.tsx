@@ -10,6 +10,8 @@ type Grip = ReturnType<typeof useMove>["grip"];
 
 type Props = {
   columns: Column[];
+  /** The heads are links. */
+  linked?: boolean;
   timetable: Timetable;
   rooms: Map<string, string>;
   may: (s: Session) => boolean;
@@ -27,7 +29,7 @@ const TALL = 1.6;
 const px = (minutes: number) => minutes * TALL;
 
 /** Sessions in columns, drawn to scale. They are moved and made longer with the pointer or with the keys. */
-export function Grid({ columns, timetable: t, rooms, may, open, onOpen, onMove, onEmpty, onHold, say }: Props) {
+export function Grid({ columns, linked, timetable: t, rooms, may, open, onOpen, onMove, onEmpty, onHold, say }: Props) {
   const body = useRef<HTMLDivElement>(null);
   const inside = useMemo(() => columns.map((c) => ({
     sessions: t.sessions.filter((s) => dayOf(s.starts_local) === c.day && (c.space === undefined || (s.space_id ?? null) === c.space) && (!c.coach || s.staff.some((x) => x.instructor_id === c.coach))),
@@ -71,7 +73,7 @@ export function Grid({ columns, timetable: t, rooms, may, open, onOpen, onMove, 
 
   return (
     <div className="tt" style={{ "--columns": columns.length, "--tall": `${px((to - from) * 60)}px`, "--hour": `${px(60)}px` } as CSSProperties}>
-      <div className="tt-heads" aria-hidden="true"><span />{columns.map((c) => <div key={c.key} className={c.day === today && columns.some((x) => x.day !== c.day) ? "today" : ""}>{c.head}</div>)}</div>
+      <div className="tt-heads" aria-hidden={!linked || undefined}><span />{columns.map((c) => <div key={c.key} className={c.day === today && columns.some((x) => x.day !== c.day) ? "today" : ""}>{c.head}</div>)}</div>
       <div className="tt-body" ref={body}>
         <div className="tt-hours" aria-hidden="true">{Array.from({ length: to - from }, (_, n) => <span key={n} style={{ top: px(n * 60) }}>{hourOf(from + n)}</span>)}</div>
         {columns.map((c, n) => (
@@ -120,7 +122,7 @@ const Blocks = memo(function Blocks({ sessions, holds, from, grip, may, lifted, 
   return (
     <>
       {holds.map((h) => (
-        <button type="button" key={h.id} className="tt-hold" style={box(h)} onClick={() => onHold(h)}><b>{h.title}</b><span>{h.kind_name}</span></button>
+        <button type="button" key={h.id} className="tt-hold" title={h.title} style={box(h)} onClick={() => onHold(h)}><b>{h.title}</b><span>{h.kind_name}</span></button>
       ))}
       {sessions.map((s) => {
         const wrong = trouble(s);
@@ -128,12 +130,13 @@ const Blocks = memo(function Blocks({ sessions, holds, from, grip, may, lifted, 
         const last = wrong ? <span className="problem">{wrong}</span> : rooms ? <span>{s.space ?? "No room"}</span> : s.staff[0] && <span>{s.staff[0].name}</span>;
         const at = clockOf(s.starts_local);
         return (
-          <div key={s.id} data-session={s.id} style={box(s)} className={`tt-block ${s.state} ${past ? "past" : ""} ${s.minutes < 30 ? "tiny" : s.minutes < 35 ? "short" : ""} ${lifted === s.id ? "lifted" : ""} ${clashing === s.id ? "clashing" : ""} ${open === s.id ? "open" : ""}`}>
-            <button type="button" aria-keyshortcuts={may(s) ? "M" : undefined} onPointerDown={(e) => grip.down(e, s)} onKeyDown={(e) => grip.key(e, s)} onClick={() => { if (!grip.wasDrag()) onOpen(s); }}>
+          <div key={s.id} data-session={s.id} style={box(s)} className={`tt-block ${s.state} ${past ? "past" : ""} ${s.minutes < 30 ? "tiny" : s.minutes < 35 ? "short" : s.minutes < 45 ? "" : "long"} ${lifted === s.id ? "lifted" : ""} ${clashing === s.id ? "clashing" : ""} ${open === s.id ? "open" : ""}`}>
+            <button type="button" title={[s.name, at, last && (wrong ?? (rooms ? s.space ?? "No room" : s.staff[0]!.name))].filter(Boolean).join(", ")} aria-keyshortcuts={may(s) ? "M" : undefined} onPointerDown={(e) => grip.down(e, s)} onKeyDown={(e) => grip.key(e, s)} onClick={() => { if (!grip.wasDrag()) onOpen(s); }}>
               <b>{s.name}</b>
-              {/* Only whole lines: as many as the length of the class has room for. */}
-              {wrong && s.minutes < 45 ? last : <span>{at}{s.state === "planned" ? <i className="if-wide">, planned</i> : `, ${s.taken}/${s.capacity}`}</span>}
-              {s.minutes >= 45 && last}
+              {/* Only whole lines: as many as the length of the class has room for, what is wrong first. */}
+              {wrong && last}
+              {!(wrong && s.minutes < 45) && <span>{at}{s.state === "planned" ? <i className="if-wide">, planned</i> : `, ${s.taken}/${s.capacity}`}</span>}
+              {!wrong && s.minutes >= 45 && last}
               {s.minutes >= 60 && s.waiting > 0 && <span>{s.waiting} waiting</span>}
             </button>
             {may(s) && <i className="tt-edge" onPointerDown={(e) => grip.down(e, s, true)} aria-hidden="true" />}

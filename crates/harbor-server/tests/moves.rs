@@ -2851,6 +2851,173 @@ async fn a_bill_of_somebody_who_goes_back_is_named_although_another_pays_now(poo
     assert_eq!(billed().await, [("Fay Lund".to_string(), 8_000)]);
 }
 
+/// A club that switches while somebody reads its move is before the switch or after it, and never half of both.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_move_is_read_as_it_was_at_one_moment(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &clubs(&[])).await;
+    pass(&boss, &north).await;
+    let asked = boss.send("POST", &format!("/v1/moves/{north}/turns"), Some(json!({ "what": "club" }))).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+
+    for path in [format!("/v1/moves/{north}"), "/v1/moves".into()] {
+        let mut switch = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE platform.move_turn IN ACCESS EXCLUSIVE MODE").execute(&mut *switch).await.unwrap();
+        let done = async {
+            // The reader has the move already, and waits for its turns.
+            while !sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'platform.move_turn'::regclass AND NOT granted)")
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            sqlx::query("UPDATE platform.move_turn SET state = 'switched', switched_at = now(), snapshot_key = 'none'").execute(&mut *switch).await.unwrap();
+            sqlx::query("UPDATE platform.move SET state = 'switched', switched_at = now()").execute(&mut *switch).await.unwrap();
+            switch.commit().await.unwrap();
+        };
+        let (seen, ()) = tokio::join!(boss.get(&path), done);
+        assert_eq!(seen.status, 200, "{}", seen.body);
+        let seen = if seen.body.is_array() { seen.body[0].clone() } else { seen.body };
+        assert_eq!(seen["state"] == "switched", seen["turns"][0]["state"] == "switched", "{path}: {} and {}", seen["state"], seen["turns"][0]["state"]);
+        assert_eq!(boss.get(&format!("/v1/moves/{north}")).await.body["state"], "switched");
+        sqlx::query("UPDATE platform.move_turn SET state = 'switching', switched_at = NULL").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE platform.move SET state = 'preparing', switched_at = NULL").execute(&pool).await.unwrap();
+    }
+}
+
+/// Reads everything about a move that is made from one moment. No read may fail, and none may leave anything behind.
+async fn read_all(pool: &PgPool, boss: &Client, north: &str, turn: Option<&str>, state: &str) {
+    let kept = async || {
+        sqlx::query_scalar::<_, String>(
+            "SELECT concat_ws(' ', (SELECT count(*) FROM billing.club_settings), (SELECT count(*) FROM billing.tax_category), (SELECT count(*) FROM billing.debt_step), (SELECT count(*) FROM billing.account))",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    };
+    let club = id(pool, "clubs", "N").await;
+    let mut paths = vec![
+        "/v1/moves".to_string(),
+        format!("/v1/moves/{north}"),
+        format!("/v1/moves/{north}/plan.csv"),
+        format!("/v1/clubs/{club}/moving/last-run"),
+        format!("/v1/clubs/{club}/moving/ready"),
+        format!("/v1/clubs/{club}/moving/open"),
+    ];
+    if let Some(turn) = turn {
+        paths.push(format!("/v1/moves/{north}/turns/{turn}/unbilled"));
+        paths.push(format!("/v1/clubs/{club}/moving/ready?turn={turn}"));
+        paths.push(format!("/v1/clubs/{club}/moving/open?turn={turn}"));
+    }
+    let (before, mut wrong) = (kept().await, Vec::new());
+    for path in paths {
+        let said = boss.get(&path).await;
+        if said.status != 200 {
+            wrong.push(format!("{} {path}: {}", said.status, said.body));
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new(), "{state}");
+    assert_eq!(kept().await, before, "{state}: a read left something behind");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_move_can_be_read_in_every_state_and_reading_it_leaves_nothing_behind(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    let mut files = export("fay", month(0), "80.00");
+    // The other system ran last month. This month is due, and nobody has billed it.
+    let (first, last) = (month(0) - chrono::Months::new(1), month(0) - chrono::Days::new(1));
+    files.insert(
+        "payments.csv".into(),
+        format!("id,payer_person_id,club_id,membership_id,paid_on,period_from,period_to,kind,cause,result,amount,currency,payment_method_id\ny1,fay,N,m4,{first},{first},{last},card,recurring,paid,80.00,USD,t3\n").into_bytes(),
+    );
+    load(&app, &files).await;
+    // A company pays half for Fay. It had no bill from Harbor, so it has no account, and the club decided nothing about its bills.
+    let (n, m4, foods) = (id(&pool, "clubs", "N").await, id(&pool, "memberships", "m4").await, company(&pool, "Tidewater Foods").await);
+    let half = half_for_fay(&pool, foods).await;
+    let what = json!({ "what": "start_share", "agreement_id": half, "company_id": foods, "company": "Tidewater Foods", "basis_points": 5_000, "until": null });
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL harbor.follows = 'on'").execute(&mut *tx).await.unwrap();
+    sqlx::query(
+        "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by) VALUES (gen_random_uuid(), $1, 1, 'start_share', $2, $3, 'Works there', 'done', '{}')",
+    )
+    .bind(m4)
+    .bind(first)
+    .bind(what)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO memberships.membership_share (membership_id, agreement_id, company_id, basis_points, starts_on) VALUES ($1, $2, $3, 5000, $4)")
+        .bind(m4)
+        .bind(half)
+        .bind(foods)
+        .bind(first)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let accounts = async || {
+        sqlx::query_scalar::<_, Uuid>("SELECT id FROM billing.account WHERE company_id = $1 AND club_id = $2")
+            .bind(foods)
+            .bind(n)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+    };
+    let nobody_decided = async || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.club_settings").fetch_one(&pool).await.unwrap() == 0;
+    assert!(nobody_decided().await && accounts().await.is_empty());
+
+    read_all(&pool, &boss, &north, None, "preparing").await;
+    pass(&boss, &north).await;
+    let run = async |state: &str| {
+        let asked = boss.send("POST", &format!("/v1/moves/{north}/turns"), Some(json!({ "what": "club" }))).await;
+        assert_eq!(asked.status, 202, "{}", asked.body);
+        let turn = asked.body["id"].as_str().unwrap().to_string();
+        read_all(&pool, &boss, &north, Some(&turn), &format!("switching {state}")).await;
+        crate::common::program(&app).await.run(Job::Turn(turn.parse().unwrap()), None).await.unwrap();
+        read_all(&pool, &boss, &north, Some(&turn), &format!("switched {state}, not confirmed")).await;
+        now(&boss, &north, &turn).await
+    };
+    let switched = run("the first time").await;
+    let path = format!("/v1/moves/{north}/turns/{}", switched["id"].as_str().unwrap());
+    let mark = boss.get(&format!("{path}/shares")).await.body["mark"].clone();
+    let asked = boss.send("POST", &format!("{path}/back"), Some(json!({ "reason": "The doors do not open", "shares": mark }))).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    read_all(&pool, &boss, &north, switched["id"].as_str(), "going back").await;
+    crate::common::program(&app).await.run(Job::Turn(switched["id"].as_str().unwrap().parse().unwrap()), None).await.unwrap();
+    let returned = now(&boss, &north, switched["id"].as_str().unwrap()).await;
+    assert_eq!(returned["state"], "back", "{returned}");
+    read_all(&pool, &boss, &north, returned["id"].as_str(), "went back").await;
+
+    pass(&boss, &north).await;
+    let switched = run("again").await;
+    let turn = switched["id"].as_str().unwrap();
+    assert!(nobody_decided().await && accounts().await.is_empty(), "the club is as it came, whatever was read");
+
+    // The company is named by the account it will have, so what is taken on about it today counts once it has one.
+    let last_run = boss.get(&format!("/v1/clubs/{n}/moving/last-run")).await.body;
+    let of_foods = |list: &Value| list.as_array().unwrap().iter().find(|d| d["payer"] == "Tidewater Foods").cloned();
+    let differs = of_foods(&last_run["differences"]).unwrap_or_else(|| panic!("{last_run}"));
+    assert_eq!((&differs["kind"], &differs["here_minor"]), (&json!("only_here"), &json!(4_000)), "{differs}");
+    let open = boss.get(&format!("/v1/clubs/{n}/moving/open")).await.body;
+    let listed = of_foods(&open).unwrap_or_else(|| panic!("{open}"));
+    assert_eq!((&listed["problem"], &listed["account_id"]), (&json!("one_too_many"), &differs["account_id"]), "{listed}");
+    let due = boss.get(&format!("/v1/moves/{north}/turns/{turn}/unbilled")).await.body;
+    let fays = due.as_array().unwrap().iter().find(|u| u["membership_id"] == m4.to_string()).unwrap_or_else(|| panic!("{due}"));
+    assert!(fays["parts"].as_array().unwrap().iter().any(|p| p["id"] == foods.to_string() && p["amount_minor"] == 4_000), "{fays}");
+
+    here_from_now_on(&boss, &north, &switched).await;
+    assert_eq!(accounts().await.iter().map(|a| json!(a)).collect::<Vec<_>>(), [listed["account_id"].clone()]);
+    read_all(&pool, &boss, &north, Some(turn), "confirmed").await;
+    let closed = boss.send("POST", &format!("/v1/moves/{north}/close"), Some(json!({ "reason": "This is only a test club." }))).await;
+    assert_eq!((closed.status.as_u16(), &closed.body["state"]), (200, &json!("closed")), "{}", closed.body);
+    read_all(&pool, &boss, &north, Some(turn), "closed").await;
+}
+
 /// How files reach a club that Harbor runs already.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum By {
