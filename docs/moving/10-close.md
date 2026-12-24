@@ -1,54 +1,48 @@
+---
+description: Look at the club every day for a week, watch the first bills, and close the move.
+who: Whoever runs the move, with finance
+needs: A sign in to the old system, where nobody changes anything
+also: finish end old system contract first week first bills
+---
+
 # 10. Close
 
-**Goal:** the first month in Harbor has closed, and you can let the old system go.
+Check the club for a week, watch the first bills, and close the move when the first month has closed. After that you can end the contract for the old system.
 
-**Who:** whoever runs the move, with finance.
+## Check the club every day for a week
 
-**How long:** a few minutes a day for a week, a morning on the first billing day, and an hour when the month closes.
+1. Open your move and choose **After**. You see how many staff signed in, how many changes they made, and what still changed in the old system.
+2. Ask the desk what was hard.
+3. Press **Look at it** beside the day, write one line, and press **I have looked**.
 
-## Before you start
+![The days since the switch, and what is left before the move can close](../images/move-after-light.webp)
 
-- The club is [switched](09-switch.md).
-- The payers are off your old system's billing, and somebody confirmed it in Harbor.
-- You can still sign in to the old system, and nobody changes anything there.
+## Check the first billing run
 
-## Do this
+1. Before the run, see that nothing is left under **Days nobody has billed**.
+2. Have a second person look at the run before it is approved.
+3. After it, open ten bills, among them a family, a frozen member and a member with a balance.
+4. Look at your old system. If a payer was billed there too, give it back the same day and find out why.
 
-**Every day for a week**
+## Close the move
 
-1. Open the move, then **After**. You see how many staff signed in, how many changes were made, and whether the old system still sends some.
-2. Ask the desk what was hard, and write one line.
+Do this when the first month has closed.
 
-**Before the first billing day**
+1. Press **Close the move**. If something is left, Harbor names it and asks for a reason.
+2. Press **Close it**.
 
-3. Look at **Days nobody has billed**. These are days between the last bill of the old system and the first of Harbor. For each, say who billed it, or that Harbor should. No day is billed twice, and none is forgotten.
-4. Have a second person look at the run before it is approved.
+There is no way back to the old system after that. You can still [take everything out of Harbor](../taking-data-out.md).
 
-**On the billing day**
+## Keep the old records
 
-5. Look at ten bills, among them a family, somebody frozen and somebody with a balance.
-6. Watch your old system. If anybody is billed there too, give it back the same day and find out why.
+Keep read access to the old system for as long as your accountant needs the old bills. Ask what it costs before the contract ends.
 
-**When that month has closed**
+If you chose to keep the files of the last import, decide on a day when they will be deleted. They hold personal data.
 
-7. Press **Close the move**. If something is left, Harbor says what, and asks for a reason.
+## Troubleshooting
 
-![The first days after the switch](images/after.png)
-
-## How to check
-
-The step is done when somebody closes the move. After that there is no way back to the old system. You can still [take everything out of Harbor](questions.md#can-we-leave-harbor-again) whenever you want.
-
-## Keep the old files
-
-Harbor can keep the files of the last import. Choose it when you start the move. They hold personal data, so decide on a day when they will be deleted.
-
-Keep read access to the old system for as long as your accountant needs the old bills. Ask what that costs before the contract ends.
-
-## What goes wrong
-
-| | |
+| What happens | What to do |
 | --- | --- |
-| **A member says they were charged twice** | Believe them first. Look at both systems, and give one back today. Then look whether others on the same plan were too |
-| **The old system still sends changes** | Somebody still works there. Take away the right to change things |
-| **Staff go on using the old system** | Ask what they miss. It is usually one report |
+| A member says they were charged twice. | Look at both systems today. If they were, give one payment back the same day, and look at others on the same plan. |
+| The old system still sends changes. | A colleague still works there. Take away the right to change things. |
+| Staff go on using the old system. | Ask which report or page they need. It is usually one report. |
