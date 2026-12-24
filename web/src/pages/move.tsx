@@ -123,7 +123,7 @@ export function Import() {
   const matching = i.state === "mapping" || (again && i.state === "ready");
   const at = i.state === "done" ? steps.length : steps.indexOf(matching ? "Match" : i.state === "failed" && i.rows_done > 0 ? "Load" : reached[i.state] ?? "Send");
   const counts = i.state === "done" || i.rows_done > 0 ? i.counts : i.preview ?? [];
-  const refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept");
+  const refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept"), asks = waits(i).length;
   return (
     <Page title={i.name} about={<>{i.source && `From ${i.source}. `}{i.started_by}, {ago(i.created_at)}{i.allowed_by && `. Loaded by ${i.allowed_by}`}</>}>
       <ol className="steps" aria-label="Progress">{steps.map((s, n) => <li key={s} className={n < at ? "done" : undefined} aria-current={n === at ? "step" : undefined}>{n + 1}. {s}{n < at && <span className="hidden">, done</span>}</li>)}</ol>
@@ -135,13 +135,13 @@ export function Import() {
       {load.error && <Failed error={load.error} />}
       {i.state === "ready" && !matching && (
         <Now
-          title={fresh + changed === 0 ? "There is nothing new to load" : refused ? `${many(fresh + changed, "row is", "rows are")} ready, ${count(refused)} ${refused === 1 ? "is" : "are"} refused` : `All ${count(fresh + changed + same + kept)} rows are good`}
+          title={fresh + changed === 0 ? (asks ? `${many(asks, "membership waits", "memberships wait")} for your answer` : "There is nothing new to load") : refused ? `${many(fresh + changed, "row is", "rows are")} ready, ${count(refused)} ${refused === 1 ? "is" : "are"} refused` : `All ${count(fresh + changed + same + kept)} rows are good`}
           action={<>
             {i.mapped && <Button onClick={() => setAgain(true)}>Change the matching</Button>}
             {(fresh + changed + (overwrite ? kept : 0) > 0 || last) && <Button kind="blue" busy={load.isPending} onClick={() => load.mutate(i)}>Load {many(fresh + changed + (overwrite ? kept : 0), "row")}</Button>}
           </>}
         >
-          <p>{[fresh && `${count(fresh)} new`, changed && `${count(changed)} changed`, same && `${count(same)} the same as before`, kept && `${count(kept)} changed in Harbor since`].filter(Boolean).join(", ")}.{refused > 0 && " Refused rows are listed below with the reason. Fix them in your old system's export and send it again, or load the rest now."}</p>
+          <p>{[fresh && `${count(fresh)} new`, changed && `${count(changed)} changed`, same && `${count(same)} the same as before`, kept && `${count(kept)} changed in Harbor since`].filter(Boolean).join(", ")}.{asks > 0 && " What waits for your answer is below, and nothing of it is loaded before."}{refused > asks && (asks ? " Every refused row is listed with its reason." : " Refused rows are listed below with the reason. Fix them in your old system's export and send it again, or load the rest now.")}</p>
           {i.held_why.map((w) => <p key={w}><Problem>{local(w)}</Problem></p>)}
           {!i.held_why.length && i.sent_by_program && i.needs_person.length > 0 && <p>A program sent these files, and they change what members pay at {i.needs_person.join(", ")}. Look at them before you load them.</p>}
           {ending && <label className="tick"><input type="checkbox" checked={last} onChange={(e) => setLast(e.target.checked)} />This is the last import for {ending.name} before the switch</label>}
@@ -160,7 +160,7 @@ export function Import() {
 const cadences: Record<string, string> = { monthly: "a month", yearly: "a year", once: "once" };
 
 const parts: Record<string, string> = { price: "price", cadence: "how often it is paid", later_prices: "later prices", plan: "plan", payer: "payer", people: "people", club: "club", starts_on: "first day", ends_on: "last day", billed_through: "last billed day" };
-const said = (v: string) => (/^\d{4}-\d\d-\d\d$/.test(v) ? date(v) : cadences[v] ?? v);
+const said = (v: string) => cadences[v] ?? v.replace(/\b(\d+)\.(\d\d) ([A-Z]{3})\b/g, (_, whole, cents, currency) => money(Number(whole + cents), currency)).replace(/\b\d{4}-\d\d-\d\d\b/g, (d) => date(d));
 /** What was different when somebody answered. */
 const since = (c: Schemas["ArrivalChange"]) => `${parts[c.what] ?? c.what} was ${said(c.before)}`;
 
@@ -183,7 +183,8 @@ function Changes({ import: i }: { import: Import }) {
   const rows = waits(i).filter((d) => d.differs?.length);
   if (!rows.length) return null;
   // Only a price in the same currency can be answered with one press. Everything else is looked at one by one.
-  const plain = rows.filter((d) => d.was && d.was.currency === d.currency && d.cadence !== "once" && d.was.cadence !== "once" && d.differs?.every((c) => ["price", "cadence"].includes(c.what)));
+  const alike = rows.filter((d) => d.was && d.was.currency === d.currency && d.cadence !== "once" && d.was.cadence !== "once" && d.differs?.some((c) => ["price", "cadence"].includes(c.what)));
+  const plain = alike.filter((d) => d.differs?.every((c) => c.what === "price"));
   const month = (minor: number, cadence: string) => (cadence === "yearly" ? Math.round(minor / 12) : minor);
   const more = (d: (typeof rows)[number]) => month(d.amount_minor, d.cadence) - month(d.was?.amount_minor ?? 0, d.was?.cadence ?? d.cadence);
   const signed = (minor: number, currency: string) => (minor === 0 ? "the same" : `${money(Math.abs(minor), currency)} ${minor > 0 ? "more" : "less"}`);
@@ -205,11 +206,11 @@ function Changes({ import: i }: { import: Import }) {
         columns={[
           { name: "In Harbor", cell: (d) => side(d, false) },
           { name: "In the files", cell: (d) => side(d, true) },
-          { name: "A month", right: true, cell: (d) => (plain.includes(d) ? signed(more(d), d.currency) : "") },
+          { name: "A month", right: true, cell: (d) => (alike.includes(d) ? signed(more(d), d.currency) : "") },
           { name: "Your answer", phone: true, right: true, cell: (d) => (
             <select aria-label={`Change of ${d.number} of ${d.person}`} value={yes[d.number] ? "yes" : ""} onChange={(e) => setYes({ ...yes, [d.number]: e.target.value === "yes" })}>
-              <option value="">Leave as in Harbor</option>
-              <option value="yes">Take it from the files</option>
+              <option value="">Leave it</option>
+              <option value="yes">Change it</option>
             </select>
           ) },
         ]}
