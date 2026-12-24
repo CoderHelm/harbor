@@ -112,11 +112,13 @@ pub(super) async fn arrived(tx: &mut PgConnection) -> Result<usize> {
         if v.kind == "plan" && !v.retires {
             // Memberships, imports and exports read this copy.
             sqlx::query(
-                "INSERT INTO catalog.plan AS t (id, name, description, billing_cadence, commitment_months, notice_days, at_clubs, people_covered, content_version_id)
-                 SELECT item_id, title, body ->> 'description', body ->> 'billing_cadence', (body ->> 'commitment_months')::int, (body ->> 'notice_days')::int, coalesce(body -> 'at_clubs', '[]'), coalesce((body ->> 'people_covered')::int, 1), id
+                "INSERT INTO catalog.plan AS t (id, name, description, billing_cadence, commitment_months, notice_days, at_clubs, people_covered, joining_fee, joining_fee_tax, coaching, content_version_id)
+                 SELECT item_id, title, body ->> 'description', body ->> 'billing_cadence', (body ->> 'commitment_months')::int, (body ->> 'notice_days')::int, coalesce(body -> 'at_clubs', '[]'), coalesce((body ->> 'people_covered')::int, 1),
+                   body -> 'joining_fee', body ->> 'joining_fee_tax', coalesce((body ->> 'coaching')::boolean, false), id
                  FROM catalog.version WHERE id = $1
                  ON CONFLICT (id) DO UPDATE SET name = excluded.name, description = excluded.description, billing_cadence = excluded.billing_cadence, commitment_months = excluded.commitment_months,
-                   notice_days = excluded.notice_days, at_clubs = excluded.at_clubs, people_covered = excluded.people_covered, content_version_id = excluded.content_version_id, version = t.version + 1, updated_at = now()
+                   notice_days = excluded.notice_days, at_clubs = excluded.at_clubs, people_covered = excluded.people_covered, joining_fee = excluded.joining_fee, joining_fee_tax = excluded.joining_fee_tax,
+                   coaching = excluded.coaching, content_version_id = excluded.content_version_id, version = t.version + 1, updated_at = now()
                  WHERE t.content_version_id IS DISTINCT FROM excluded.content_version_id",
             )
             .bind(v.id)

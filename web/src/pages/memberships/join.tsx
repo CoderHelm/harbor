@@ -38,6 +38,8 @@ export function Join() {
   const [own, setOwn] = useState(noPrice);
   const [agreement, setAgreement] = useState("");
   const [reason, setReason] = useState("");
+  const [free, setFree] = useState(false);
+  const [why, setWhy] = useState("");
   const [adding, setAdding] = useState<{ typed: string; as: "holder" | "covered" }>();
   const agreements = useAgreements(holder?.id ?? "", planId, from ?? now);
 
@@ -49,17 +51,18 @@ export function Join() {
   const pays = payer ?? (young ? guardian && { id: guardian.person_id, name: guardian.name } : holder) ?? null;
   const choose = (p: Someone | null) => { setHolder(p); setCovers([]); setPayer(null); setAgreement(""); };
   const room = (plan?.people_covered ?? 1) - 1;
-  const prices = useCan(club?.id ?? "")("memberships.write");
+  const can = useCan(club?.id ?? "");
+  const prices = can("memberships.write"), excepts = can("memberships.except");
   const set = by && prices ? priced(own) : {};
   const wish = holder && club && plan && pays && from && set
-    ? { plan_id: plan.id, club_id: club.id, holder_id: holder.id, covers: covers.slice(0, room).map((p) => p.id), payer_id: pays.id, starts_on: from, agreement_id: agreements.some((a) => a.id === agreement) ? agreement : null, ...set } : null;
+    ? { plan_id: plan.id, club_id: club.id, holder_id: holder.id, covers: covers.slice(0, room).map((p) => p.id), payer_id: pays.id, starts_on: from, agreement_id: agreements.some((a) => a.id === agreement) ? agreement : null, ...set, ...(free && excepts && { leave_out_joining_fee: "Not said yet" }) } : null;
   const text = wish && JSON.stringify(wish), settled = useSettled(text);
   const quote = useQuery({ queryKey: ["preview", "join", settled], queryFn: () => ask(api.POST("/v1/memberships/preview", { body: JSON.parse(settled!) })), enabled: settled !== null, placeholderData: keepPreviousData, retry: false, staleTime: 0 });
   const q = wish && !quote.error ? quote.data : undefined;
-  const save = useSave((key) => ask(api.POST("/v1/memberships", { headers: key, body: { ...JSON.parse(text!), reason } })), () => go(`/members/${holder!.id}`), () => `${holder!.name} joined ${plan!.name}.`);
+  const save = useSave((key) => ask(api.POST("/v1/memberships", { headers: key, body: { ...JSON.parse(text!), reason, ...(free && excepts && { leave_out_joining_fee: why }) } })), () => go(`/members/${holder!.id}`), () => `${holder!.name} joined ${plan!.name}.`);
   const failed = save.error ?? (wish ? quote.error : null);
   const wrong = wrongIn({ error: failed });
-  const placed = failed instanceof Failure && ["reason", "price_minor", "price_reason", "approved_by", "covers", "payer_id", "starts_on", "holder_id"].includes(failed.field ?? "");
+  const placed = failed instanceof Failure && ["reason", "price_minor", "price_reason", "approved_by", "covers", "payer_id", "starts_on", "holder_id", "leave_out_joining_fee"].includes(failed.field ?? "");
   const submit = (e: FormEvent) => { e.preventDefault(); if (q && settled === text && !save.isPending) save.mutate(); };
   const tick = (p: Someone, on: boolean) => setCovers((c) => (on ? [...c, p] : c.filter((x) => x.id !== p.id)));
   const missing = !holder ? "Choose a member to begin." : !club ? "Choose a club." : !plan ? "Choose a plan to see what it costs." : !pays ? "Choose who pays." : !set ? "Enter the price." : undefined;
@@ -73,6 +76,7 @@ export function Join() {
             {q ? (
               <Facts rows={[
                 ["First payment", <>{money(q.first_minor, q.currency)}{q.first_until && <small>{date(q.starts_on)} to {date(q.first_until)}</small>}{q.company && <small>{q.company} pays {money(q.company_minor, q.currency)}</small>}</>],
+                ["Joining fee", q.joining_fee && (q.joining_fee.left_out ? "Left out" : <>{money(q.joining_fee.amount_minor, q.joining_fee.currency)}<small>Once, with the first bill</small></>)],
                 ["After that", q.cadence !== "once" && <>{price(q.price_minor, q.currency, q.cadence)}{q.list_minor != null && q.list_minor !== q.price_minor && <small>The plan is {price(q.list_minor, q.currency, q.cadence)}</small>}</>],
                 ["Next payment", q.outlook.next_payment && q.outlook.next_payment.on > q.starts_on && <NextPayment of={q.outlook.next_payment} currency={q.currency} />],
                 ["Commitment", q.commitment_ends_on ? `Until ${date(q.commitment_ends_on)}` : "None"],
@@ -111,6 +115,8 @@ export function Join() {
             {agreements.length > 0 && <Choose label="A company pays a part" value={agreement} onChange={(e) => setAgreement(e.target.value)}><option value="">No</option>{agreements.map((a) => <option key={a.id} value={a.id}>{a.name}, {a.percent}%</option>)}</Choose>}
             {plan && club && prices && <Tick label="Another price than the plan has" checked={by} onChange={(e) => setBy(e.target.checked)} />}
             {by && prices && club && <OwnPrice value={own} onChange={setOwn} currency={club.currency} wrong={wrong} />}
+            {excepts && q?.joining_fee && <Tick label="Without the joining fee" checked={free} onChange={(e) => setFree(e.target.checked)} />}
+            {free && excepts && q?.joining_fee && <Field label="Why without the fee" value={why} onChange={(e) => setWhy(e.target.value)} hint="Kept in Activity." error={wrong("leave_out_joining_fee")} autoComplete="off" maxLength={500} />}
             <Field label="Why they join" value={reason} onChange={(e) => setReason(e.target.value)} hint="Such as a visit, a friend, or coming back." error={wrong("reason")} autoComplete="off" maxLength={500} />
           </div>
         </Columns>
