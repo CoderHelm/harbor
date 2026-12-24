@@ -153,7 +153,7 @@ impl Database {
             "api" => "5min",
             _ => "0",
         };
-        Ok(PgConnectOptions::new()
+        let options = PgConnectOptions::new()
             .options([("idle_session_timeout", quiet)])
             .host(host)
             .username(user)
@@ -161,7 +161,8 @@ impl Database {
             .database("harbor")
             .ssl_mode(PgSslMode::VerifyFull)
             .ssl_root_cert(var("HARBOR_DB_CA")?)
-            .application_name("harbor"))
+            .application_name("harbor");
+        Ok(db::within(&var("HARBOR_ROLE")?, options))
     }
 
     async fn open(config: aws_config::SdkConfig, connections: u32) -> anyhow::Result<Self> {
@@ -210,13 +211,15 @@ async fn api() -> Result<(), lambda_http::Error> {
     let base = base()?;
     // The same condition as in the template, which gives the edge this function only then.
     let edge_says = is_demo() || base.is_some();
+    // The name stands in one of the two, by whether many teams use this server.
+    let install: Arc<str> = [var("HARBOR_ALARMS"), var("HARBOR_INSTALL")].into_iter().flatten().find(|name| !name.is_empty()).unwrap_or_default().into();
     let routes = match base {
         Some(base) => teams::front::router(teams(&database, app, base, 2, 8, false)?),
         None if is_demo() => front::router(Demo::new(app, Limits::default(), 2, 2)),
         None => router(app),
     };
     let service = routes.layer(axum::middleware::from_fn(move |mut request: Request, next: Next| {
-        let database = database.clone();
+        let (database, install) = (database.clone(), install.clone());
         let through_the_edge = request.headers().get("x-harbor-edge").is_some_and(|key| key.as_bytes() == edge.as_bytes());
         async move {
             if !through_the_edge {
@@ -236,6 +239,9 @@ async fn api() -> Result<(), lambda_http::Error> {
             let host = request.headers().get("x-harbor-host").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
             request.extensions_mut().insert(Hostname(host));
             let mut response = next.run(request).await;
+            if let Some(line) = crate::watch::failed(&install, response.status()) {
+                println!("{line}");
+            }
             if let Some(answer) = answer {
                 response.headers_mut().insert(COUNTED_AS, answer);
             }

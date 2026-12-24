@@ -38,7 +38,7 @@ export function Member() {
   const about = p.status === "closed" ? "This record is closed." : [live ? `${live.plan} member` : "No membership", since && (live ? since : `known ${since}`)].filter(Boolean).join(live ? " " : ", ");
   const writes = may(session, ["people.write"]), sees = may(session, ["memberships.read"]);
   const more = [
-    ...(may(session, ["memberships.write"]) ? [{ name: "Sell a membership", to: `/members/join?person=${id}` }] : []),
+    ...(may(session, ["memberships.sell"]) ? [{ name: "Sell a membership", to: `/members/join?person=${id}` }] : []),
     ...(everywhere(session, "people.write") ? [{ name: "Make two records one", line: true, to: `/members/${id}/merge` }] : []),
     ...(writes ? [{ name: "Block", do: () => setDoing("block") }] : []),
   ];

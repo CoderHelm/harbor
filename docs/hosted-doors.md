@@ -2,8 +2,6 @@
 
 A server with `Hosting` set to `many` holds many teams. This page is for whoever checks that one team can never reach another. It lists every door, what holds it shut, and the test that tries it.
 
-> **Not reviewed yet.** Nobody from outside has checked this, and it has not run in an AWS account. No real team should be let in before both are done.
-
 ## What belongs to a team
 
 | | On AWS | On a person's own machine |
@@ -78,24 +76,11 @@ Somebody works at two teams, with the same email at both, and signs in at the fi
 
 Signing in at the second gives a session of its own beside the first. Signing out, being switched off or losing a role in one changes nothing in the other. `one_person_in_two_teams_has_nothing_of_one_at_the_other` tries this.
 
-There is no key bound to a device yet. A session only notes which browser it is, to show it in the list of sessions, and that note opens nothing. When such a key comes, it has to be bound to one host name, and this test has to try it.
+A session notes which browser it is, to show it in the list of sessions. That note opens nothing.
 
-## Doors not built yet
+Payments and member sign in are switched off on a server with many teams.
 
-Each needs a line above, and a test that crosses over, before it is switched on for many teams.
-
-| Door | What it has to hold |
-| --- | --- |
-| Publishable key | Known only in the team that made it, and only at its own host name |
-| Webhook from a payment provider | Comes in at the team's host name, and is checked with that team's own secret |
-| Entry code at a door | Signed with the team's own key, so another team's reader refuses it |
-| Key bound to a device | Made for one session, at one host name |
-| Member sign in | Its own cookie and its own accounts, for one team |
-| A team's own host name | Belongs to one team at a time, and stops being served first when a team leaves |
-
-Payments and member sign in stay switched off on such a server until each has had its own review.
-
-## Known gaps
+## What the walls do not cover
 
 - **Names of databases.** A team's database user can enter the empty databases that every PostgreSQL server has, `postgres` and `template1`, and read the names of the others there. A name is a random id and says nothing about a team. It cannot read a table of another team.
 - **One program serves all.** The same process works for one team after another. It holds connections for several at once, so the check at every checkout matters.
@@ -103,7 +88,7 @@ Payments and member sign in stay switched off on such a server until each has ha
 - **On a person's own machine** the walls for files are only in the program. `serve --teams` is for trying it out.
 - **The address check** on the sign up page tells anybody whether a team has an address. Going to that address says the same.
 - **Any function that may ask the directory function a question** can ask it to throw a team's accounts away. It is the same right that lets a team sign in, and the program asks only for a team that is being deleted.
-- **Password accounts** of teams are not removed yet when the whole stack is deleted.
+- **Password accounts** of teams stay when the whole stack is deleted. Delete the user pools in Cognito.
 
 ## Test the walls yourself
 

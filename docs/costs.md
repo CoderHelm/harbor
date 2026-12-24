@@ -31,10 +31,10 @@ It grows with use, up to `DatabaseMax`, and you pay for the hours it does. `Stan
 | --- | --- | --- |
 | Firewall, AWS WAF | [$5 for the list and $1 for each of its 3 rules](https://aws.amazon.com/waf/pricing/), so $8, and $0.60 for each million requests. AWS changes how it charges for this in February 2027 | It limits how fast one address can ask, and stops known bad ones. Set `Firewall` to `off` to leave it out |
 | Two secrets, AWS Secrets Manager | [$0.40 each](https://aws.amazon.com/secrets-manager/pricing/), so $0.80 | The database password, which AWS makes and no person has, and a place for the keys of your payment provider |
-| 28 alarms, Amazon CloudWatch | [$0.10 for each number an alarm looks at](https://aws.amazon.com/cloudwatch/pricing/). They look at 32, so $3.20. The first ten in an account are free | They send you an email when [something needs a person](alarms.md) |
+| 28 alarms, Amazon CloudWatch | [$0.10 for each number an alarm looks at](https://aws.amazon.com/cloudwatch/pricing/). They look at 35, so $3.50. The first ten in an account are free | They send you an email when [something needs a person](alarms.md) |
 | A dashboard, Amazon CloudWatch | [Nothing for the first three in an account](https://aws.amazon.com/cloudwatch/pricing/) of up to 50 numbers each, and this one shows fewer. $3 for each one after that | It shows [how Harbor is doing](speed.md) on one page |
 
-The $56 a month is $43.80 for the database at half a unit, $8.00 for the firewall, $0.80 for the secrets and $3.20 for the alarms.
+The $56 a month is $43.80 for the database at half a unit, $8.00 for the firewall, $0.80 for the secrets and $3.50 for the alarms.
 
 What the database stores, and the hours it runs at more than half a unit, come on top.
 

@@ -254,3 +254,27 @@ async fn when_every_connection_is_taken_a_request_is_told_soon_when_to_come_back
     drop(taken);
     assert_eq!(staff.send("POST", "/v1/people", Some(person)).await.status, 201);
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_question_for_a_page_stops_when_nobody_waits_any_more(pool: PgPool) {
+    let ours = pool.connect_options().as_ref().clone();
+    let limit = async |role: &str| -> String {
+        let one = sqlx::PgPool::connect_with(harbor::db::within(role, ours.clone())).await.unwrap();
+        sqlx::query_scalar("SHOW statement_timeout").fetch_one(&one).await.unwrap()
+    };
+    assert_eq!(limit("api").await, "25s");
+    for long in ["worker", "migrate", "keeper", "operator"] {
+        assert_eq!(limit(long).await, "0", "{long}");
+    }
+    // The same with less patience, and somebody else holding what the page asks for.
+    let hurried = sqlx::PgPool::connect_with(harbor::db::within("api", ours).options([("statement_timeout", "300ms")])).await.unwrap();
+    let staff = with_key(&app(hurried), ALL).await;
+    let mut held = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE people.person IN ACCESS EXCLUSIVE MODE").execute(&mut *held).await.unwrap();
+    let reply = staff.get("/v1/people").await;
+    assert_eq!((reply.status.as_u16(), reply.body["type"].as_str()), (503, Some("too_long")), "{}", reply.body);
+    // A page cannot know how far a change had come.
+    assert!(!reply.body["detail"].as_str().unwrap().contains("changed"), "{}", reply.body);
+    held.rollback().await.unwrap();
+    assert_eq!(staff.get("/v1/people").await.status, 200);
+}
