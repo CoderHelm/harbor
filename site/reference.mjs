@@ -302,6 +302,15 @@ export const REFERENCE = [
       ["addClub", "Create a club", "Creates a club. The first one is how a new Harbor begins when nothing is brought from another system."],
       ["readOverview", "Get today's overview", "Returns how the clubs stand today."],
     ] },
+    { slug: "reports", name: "Reports", object: "ReportOverview", about: "What happened on a day, at every club, against a week and a year before.", routes: [
+      ["listReportNumbers", "List the numbers", "Lists the numbers you may see, and what each of them means."],
+      ["readReportOverview", "Get a day", "Returns each number for a day, for all clubs together and for each club, beside the same weekday a week and a year before."],
+      ["listReportUnusual", "List what is unusual", "Lists the numbers of a day that lie outside of what the twelve months before had."],
+      ["readReportAttendance", "Get the attendance of a span", "Returns who came to the classes of up to 52 weeks, by class, coach, room, hour, weekday or club, beside an earlier span."],
+      ["readReportMembers", "Get the members of a span", "Returns how many members there were, who joined and who left in up to 52 weeks, by plan or club, beside an earlier span."],
+      ["readReportStaying", "Get how long members stay", "Returns, for each of the last 26 months, how many memberships began in it and how many of them still went on 1, 3, 6, 12 and 24 months later."],
+      ["listReportRows", "List the rows behind a number", "Lists the memberships or classes that a number counts on a day or over several."],
+    ] },
     { slug: "activity-log", name: "Activity log", object: "AuditPage", about: "Who did what, and when.", routes: [
       ["readAuditLog", "List activity", "Lists who did what, newest first."],
     ] },
@@ -631,6 +640,17 @@ export const SAMPLES = {
   // One answer must not contradict itself: what is counted, what is left and what is said fit the state beside them.
   starts_local: "2030-01-15T09:00", "ClassSession.starts_local": "2030-01-15T09:00", "Cover.starts_local": "2030-01-15T09:00", "Rental.starts_local": "2030-01-15T20:00", ends_at: "2030-01-15T14:45:00Z", expires_at: "2030-01-16T02:00:00Z", period_end: "2030-01-31", ends_on: "2030-03-31", "Unbilled.to": "2030-01-31", "OpenPart.to": "2030-01-31", "BilledHere.to": "2030-01-31", "Planned.to": "2030-01-18",
   "Gap.why": "The room is closed that day.", "Season.name": "Winter 2030", "Rolled.sessions": 84, "ClassKind.sessions": 126,
+  // Reports: one day of one club, so its row says the same as the number of all.
+  "ReportNumber.code": "attendance", "ReportNumber.name": "Class attendance", "ReportNumber.about": "People marked as there, in the classes of this day.", "ReportNumber.needs": "schedule.read", "ReportNumberPart.code": "no_shows", "ReportNumberPart.name": "No-shows",
+  "ReportOverview.day": "2030-01-14", "ReportOverview.week_before": "2030-01-07", "ReportOverview.year_before": "2029-01-15", "ReportClub.name": "Tidewater Harbour", "ReportClub.day_over": true,
+  "ReportFigure.code": "attendance", "ReportFigure.value": 188, "ReportFigure.clubs": 1, "ReportFigure.also": { classes: 14, places: 240, booked: 201, no_shows: 13, late_cancellations: 6, not_marked: 0 },
+  "ReportUnusual.code": "attendance", "ReportUnusual.unusual": "high", "ReportUnusual.club_id": null,
+  "ReportCompared.on": "2030-01-07", "ReportCompared.now": 188, "ReportCompared.before": 164, "ReportCompared.percent": 14.6, "ReportCompared.clubs": 1, "ReportCompared.why": null,
+  "ReportRow.name": "Mat Pilates", "ReportRow.club_name": "Tidewater Harbour", "ReportRow.value": 11, "ReportRow.places": 12, "ReportRow.booked": 12, "ReportRow.no_shows": 1, "ReportRow.late_cancellations": 0, "ReportRow.not_marked": false, "ReportRow.taken_back": null, "ReportRow.last_day": null, "ReportRow.plan": null, "ReportRow.person_id": null, "ReportRow.starts_on": null, "ReportRow.price_minor": null, "ReportRow.currency": null, "ReportRow.every": null, "ReportRow.sold_by": null, "ReportRow.came_by": null, "ReportRow.starts_local": "2030-01-14T09:00",
+  "ReportAttendance.from": "2030-01-08", "ReportAttendance.to": "2030-01-14", "ReportAttendance.before_from": "2030-01-01", "ReportAttendance.before_to": "2030-01-07", "ReportAttendance.clubs": 1, "ReportAttendance.clubs_compared": 1, "ReportAttendance.found": 1, "ReportAttendance.median_fill": 0.84,
+  "ReportAttended.classes": 14, "ReportAttended.places": 240, "ReportAttended.booked": 201, "ReportAttended.came": 188, "ReportAttended.no_shows": 13, "ReportAttended.late_cancellations": 6, "ReportAttended.not_marked": 0, "ReportAttended.now": 188, "ReportAttended.before": 164, "ReportAttended.percent": 14.6,
+  "ReportAttendedDay.day": "2030-01-14", "ReportAttendedDay.came": 188, "ReportAttendedDay.now": 188, "ReportAttendedDay.before": 164, "ReportAttendedRow.name": "Mat Pilates", "ReportAttendedRow.club_name": null,
+  "ReportRowsTotal.count": 14, "ReportRowsTotal.exact": true, "ReportRowsTotal.value": 188,
   "ClassSession.minutes": 45, "ClassSession.needs_coach": false, "Cover.minutes": 45, "Offering.name": "Junior Sailing", "Offering.activity": "Learn to Sail", "Offering.capacity": 24, "Offering.taken": 21, "Offering.planned_sessions": 10, "Offering.sessions": 10, "Meets.weekdays": [1],
   "Enrolment.state": "enrolled", "Rental.purpose": "Choir practice",
   "Company.agreements": 1, "Company.employees": 1, "Company.members": 1, "Agreement.used_by": 1,
