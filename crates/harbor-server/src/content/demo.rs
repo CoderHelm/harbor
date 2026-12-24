@@ -253,8 +253,9 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         ),
     ] {
         let (cadence, covers, stay, notice) = terms;
-        let values = json!({ "name": name, "description": about, "image": d.id(picture), "story": text(&[more]), "billing_cadence": cadence,
-            "people_covered": covers, "commitment_months": stay, "notice_days": notice, "join_online": word != "swim" });
+        let joining = (word == "family").then(|| usd(7_500));
+        let values = json!({ "name": name, "description": about, "image": d.id(picture), "joining_fee": joining, "story": text(&[more]), "billing_cadence": cadence,
+            "people_covered": covers, "commitment_months": stay, "notice_days": notice, "join_online": word != "swim", "coaching": word == "all" });
         d.live(word, "plan", 140, values).await?;
     }
     let courts = d.all(&["lakeside", "foundry"]);

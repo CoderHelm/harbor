@@ -221,6 +221,12 @@ pub async fn of(db: &mut PgConnection, club: &Club, all: &[Known]) -> Result<Cor
             costs.entry(d).or_default().entry((account, category, code)).or_insert((0, plan)).0 += l.amount_minor;
         }
     }
+    // The fee on joining stays what it was, and only somebody who took the purchase back does not owe it.
+    for d in days.iter().filter(|d| lives.get(&d.membership_id).is_some_and(|k| k.life.void_from.is_none())) {
+        for (key, plan, sum) in billed.joining.get(&d.id).into_iter().flatten() {
+            costs.entry(d.id).or_default().entry(key.clone()).or_insert((0, *plan)).0 += sum.net + if d.prices_include_tax { sum.tax } else { 0 };
+        }
+    }
     let mut found: Vec<(Fix, DateTime<Utc>)> = Vec::new();
     for (d, o) in days.iter().zip(&now) {
         let empty = BTreeMap::new();
@@ -328,6 +334,8 @@ struct Billed {
     sums: HashMap<Uuid, BTreeMap<Key, Sum>>,
     /// How each plan on the bill was taxed and booked.
     books: HashMap<(Uuid, Uuid), (String, String)>,
+    /// Fees on joining that were billed with the days, which are in the sums too, with their plan.
+    joining: HashMap<Uuid, Vec<(Key, Uuid, Sum)>>,
     invoices: HashSet<(Uuid, Uuid)>,
 }
 
@@ -343,13 +351,14 @@ impl Billed {
             invoice_id: Option<Uuid>,
             net_minor: i64,
             tax_minor: i64,
+            joining: bool,
         }
         let ids: Vec<Uuid> = days.iter().map(|d| d.id).collect();
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT l.billed_days_id AS days, i.account_id, l.tax_category, l.ledger_code, l.plan_id, l.invoice_id, l.net_minor, l.tax_minor
+            "SELECT l.billed_days_id AS days, i.account_id, l.tax_category, l.ledger_code, l.plan_id, l.invoice_id, l.net_minor, l.tax_minor, coalesce(l.once_key LIKE 'once:%', false) AS joining
              FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.billed_days_id = ANY($1)
              UNION ALL
-             SELECT c.billed_days_id, c.account_id, c.tax_category, c.ledger_code, l.plan_id, l.invoice_id, c.net_minor, c.tax_minor
+             SELECT c.billed_days_id, c.account_id, c.tax_category, c.ledger_code, l.plan_id, l.invoice_id, c.net_minor, c.tax_minor, false
              FROM billing.correction c LEFT JOIN billing.invoice_line l ON l.correction_id = c.id WHERE c.billed_days_id = ANY($1)",
         )
         .bind(&ids)
@@ -357,11 +366,14 @@ impl Billed {
         .await?;
         let mut out = Billed::default();
         for r in rows {
-            if let Some(plan) = r.plan_id {
-                out.books.entry((r.days, plan)).or_insert((r.tax_category.clone(), r.ledger_code.clone()));
+            let key = (r.account_id, r.tax_category.clone(), r.ledger_code.clone());
+            if let Some(plan) = r.plan_id.filter(|_| r.joining) {
+                out.joining.entry(r.days).or_default().push((key.clone(), plan, Sum { net: r.net_minor, tax: r.tax_minor }));
+            } else if let Some(plan) = r.plan_id {
+                out.books.entry((r.days, plan)).or_insert((r.tax_category, r.ledger_code));
             }
             out.invoices.extend(r.invoice_id.map(|i| (r.days, i)));
-            let sum = out.sums.entry(r.days).or_default().entry((r.account_id, r.tax_category, r.ledger_code)).or_default();
+            let sum = out.sums.entry(r.days).or_default().entry(key).or_default();
             sum.net += r.net_minor;
             sum.tax += r.tax_minor;
         }
