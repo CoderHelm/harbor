@@ -436,6 +436,8 @@ async fn signing_in_always_makes_a_new_session_and_ends_the_old_one(pool: PgPool
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn another_site_cannot_do_anything_with_a_session(pool: PgPool) {
     let (app, admin, _, id) = ready(pool).await;
+    // Switched on, so that the routes for members are there to refuse.
+    sqlx::query("UPDATE members.setting SET open = true").execute(&app.pool).await.unwrap();
     let cookie = format!("harbor={}", admin.token());
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut asked = 0;

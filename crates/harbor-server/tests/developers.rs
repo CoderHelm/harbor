@@ -289,7 +289,13 @@ async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_but_a_members_own_token_opens_their_things(pool: PgPool) {
     let w = World::new(pool).await;
-    let staff = auth::create_key(&w.app.pool, "all", &auth::PERMISSIONS.iter().map(|p| p.to_string()).collect::<Vec<_>>()).await.unwrap();
+    let staff = auth::create_key(
+        &w.app.pool,
+        "all",
+        &auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect::<Vec<_>>(),
+    )
+    .await
+    .unwrap();
     let ada = w.sign_in("ada@example.com", &[]).await;
     let (key, refresh) = (format!("Bearer {}", w.key), format!("Bearer {}", ada["refresh_token"].as_str().unwrap()));
     let staff_bearer = format!("Bearer {staff}");

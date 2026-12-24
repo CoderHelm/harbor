@@ -568,11 +568,14 @@ pub fn router(app: App) -> Router {
 pub fn router_with(app: App, parts: parts::Shared) -> Router {
     let calls = app.may_call.clone();
     let routes = on(routes(), app.clone());
-    let routes = routes
-        .layer(axum::middleware::from_fn_with_state(app.clone(), developer::door::stand))
+    let routes = routes.layer(axum::middleware::from_fn_with_state(app.clone(), developer::door::stand));
+    // Around the whole router, which adds the methods of a route to an answer after everything layered on the route itself.
+    let routes = Router::new()
+        .fallback_service(routes)
         .layer(axum::middleware::from_fn_with_state(app, developer::open::stand))
-        .layer(axum::Extension(parts));
-    dress(routes.layer(axum::Extension(ready::Last::default())), &calls)
+        .layer(axum::Extension(parts))
+        .layer(axum::Extension(ready::Last::default()));
+    dress(routes, &calls)
 }
 
 /// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.

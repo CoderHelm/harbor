@@ -72,7 +72,11 @@ pub async fn rows(pool: &PgPool) -> Shape {
     .await
     .unwrap();
     let mut out = Shape::new();
-    for (table, own) in tables {
+    for (table, mut own) in tables {
+        // Made by chance for each database, like the ids and the times.
+        if table == "members.setting" {
+            own.push("proof_key".into());
+        }
         let sql = format!("SELECT coalesce(string_agg((to_jsonb(t) - $1)::text, E'\\n' ORDER BY (to_jsonb(t) - $1)::text), '') FROM {table} t");
         out.insert(format!("rows of {table}"), sqlx::query_scalar(AssertSqlSafe(sql)).bind(own).fetch_one(pool).await.unwrap());
     }
