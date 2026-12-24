@@ -9235,7 +9235,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": "Sell a membership. Only a person can.",
+        "summary": "Sell a membership. A price other than the plan's own needs `memberships.write` as well. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "joinMembership",
         "requestBody": {
@@ -9372,7 +9372,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": "Make or schedule a change. Needs `If-Match` with the version its preview gave. Only a person can.",
+        "summary": "Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`. Needs `If-Match` with the version its preview gave. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeMembership",
         "parameters": [
@@ -30218,7 +30218,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Not `memberships.write`, `billing.refund` or `schedule.own`, which are for people."
+            "description": "Not `memberships.sell`, `memberships.write`, `memberships.except`, `billing.refund` or `schedule.own`, which are for people."
           }
         }
       },
@@ -36963,6 +36963,7 @@
           "about",
           "everything",
           "permissions",
+          "offered",
           "people",
           "groups",
           "version"
@@ -36986,6 +36987,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "offered": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "New permissions Harbor suggests for it. Saving the role answers them, whether they are taken or not."
           },
           "people": {
             "type": "integer",

@@ -2859,7 +2859,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sell a membership. Only a person can.
+         * Sell a membership. A price other than the plan's own needs `memberships.write` as well. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["joinMembership"];
@@ -2913,7 +2913,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make or schedule a change. Needs `If-Match` with the version its preview gave. Only a person can.
+         * Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`. Needs `If-Match` with the version its preview gave. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["changeMembership"];
@@ -9659,7 +9659,7 @@ export interface components {
             expires_at?: string | null;
             /** @description What it is for. */
             name: string;
-            /** @description Not `memberships.write`, `billing.refund` or `schedule.own`, which are for people. */
+            /** @description Not `memberships.sell`, `memberships.write`, `memberships.except`, `billing.refund` or `schedule.own`, which are for people. */
             permissions: string[];
         };
         NewLine: {
@@ -11976,6 +11976,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description New permissions Harbor suggests for it. Saving the role answers them, whether they are taken or not. */
+            offered: string[];
             /**
              * Format: int64
              * @description Staff who hold it by name.
