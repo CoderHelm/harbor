@@ -8,6 +8,7 @@ pub mod clubs;
 pub mod command;
 pub mod debits;
 pub mod door;
+pub mod entry;
 pub mod members;
 pub mod mine;
 pub mod pass;

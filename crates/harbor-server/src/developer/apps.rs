@@ -20,6 +20,7 @@ use crate::error::{Error, Problem, Result};
 pub const SCOPES: &[(&str, &str)] = &[
     ("profile", "Your name, contact details and children"),
     ("bookings", "Your bookings, and booking for you"),
+    ("entry", "Your entry code, and your children's"),
     ("membership", "Your membership, and changes to it"),
     ("documents", "Documents you still have to sign"),
     ("billing", "Your balance and receipts"),

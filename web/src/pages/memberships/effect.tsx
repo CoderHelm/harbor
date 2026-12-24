@@ -46,5 +46,5 @@ export function WhatChanges({ effect: e }: { effect: Schemas["Effect"] }) {
   if (e.lost.length) rows.push(["Lost", <Lines key="lost">{e.lost.map(local)}</Lines>]);
   if (e.set_aside.length) rows.push(["Will not happen", <Lines key="aside">{e.set_aside.map((s) => `${s.title} on ${date(s.on)}. ${local(s.why)}`)}</Lines>]);
   if (e.terms.length) rows.push(["Terms", <Lines key="terms">{e.terms.map((t) => (t.ok ? local(t.text) : <Problem key={t.text}>{local(t.text)}</Problem>))}</Lines>]);
-  return <Effect><Facts rows={rows} /></Effect>;
+  return <>{e.current_system && <p>{local(e.current_system)}</p>}<Effect><Facts rows={rows} /></Effect></>;
 }

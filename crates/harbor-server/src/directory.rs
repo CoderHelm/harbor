@@ -313,7 +313,7 @@ impl Resolve for PublicOnly {
 pub(crate) fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
+            let [a, b, c, _] = v4.octets();
             let shared = a == 100 && (64..128).contains(&b);
             !(v4.is_private()
                 || v4.is_loopback()
@@ -323,12 +323,18 @@ pub(crate) fn public(ip: IpAddr) -> bool {
                 || v4.is_broadcast()
                 || a == 0
                 || shared
+                || (a, b) == (192, 0) && c == 0
+                || a == 198 && (18..20).contains(&b)
                 || a >= 240)
         }
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
             Some(v4) => public(IpAddr::V4(v4)),
             // Only the part of the address space that is handed out to the public.
-            None => v6.segments()[0] & 0xe000 == 0x2000 && v6.segments()[0] != 0x2002,
+            // Not the parts of it that carry an IPv4 address inside.
+            None => {
+                let [a, b, ..] = v6.segments();
+                a & 0xe000 == 0x2000 && a != 0x2002 && !(a == 0x2001 && b < 0x200)
+            }
         },
     }
 }
@@ -860,6 +866,16 @@ mod tests {
             "fe80::1",
             "::ffff:10.0.0.1",
             "64:ff9b::a00:1",
+            "64:ff9b:1::a00:1",
+            "::10.0.0.1",
+            "::ffff:0:10.0.0.1",
+            "2002:a00:1::1",
+            "2001:0:a00:1::1",
+            "fd00:ec2::254",
+            "::",
+            "ff02::1",
+            "192.0.0.170",
+            "198.18.0.1",
         ] {
             assert!(!public(ip.parse().unwrap()), "{ip}");
         }

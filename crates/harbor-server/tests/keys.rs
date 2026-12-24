@@ -154,6 +154,7 @@ const FREE: &[&str] = &[
     "POST /v1/me/identity",
     "PATCH /v1/me",
     "DELETE /v1/me/sessions/{id}",
+    "POST /v1/me/entry-cards",
     "POST /v1/me/sign-links",
     "POST /v1/oauth/revoke",
     "PUT /v1/people/{id}/adult",

@@ -32,8 +32,18 @@ fn about(link: &Link, payer: Uuid) -> About {
     About { club: link.club, area: "memberships", person: Some(payer), activity: None }
 }
 
+/// What the desk says to the member before this is asked for. Harbor does not know what it costs there.
+pub fn may_charge(link: &Link, c: &NewChange) -> String {
+    let what = match &c.change {
+        Wanted::Freeze { .. } => "this freeze",
+        Wanted::Unfreeze => "ending this freeze",
+        _ => "ending this membership",
+    };
+    format!("{} decides about this and may charge a fee for {what}. Check the cost there before you go on.", link.connector.about().name)
+}
+
 /// Asks for a freeze, its end, or a last day.
-pub async fn change(tx: &mut PgConnection, link: &Link, m: &Row, payer: Option<Uuid>, c: &NewChange, actor: &Value) -> Result<Command> {
+pub async fn change(tx: &mut PgConnection, link: &Link, m: &Row, payer: Option<Uuid>, c: &NewChange, actor: &Value, member: Option<Uuid>) -> Result<Command> {
     let payer = payer.ok_or_else(|| not_there("A company pays for this membership. Change it in your current system."))?;
     if c.waive {
         return Err(not_there("Your current system keeps the terms of this membership. Set them aside there."));
@@ -75,7 +85,7 @@ pub async fn change(tx: &mut PgConnection, link: &Link, m: &Row, payer: Option<U
         asked: serde_json::to_value(c)?,
         actor,
         payer: Some(payer),
-        member: None,
+        member,
     };
     open(tx, link, new).await
 }

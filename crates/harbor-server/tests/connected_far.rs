@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::{SubsecRound, TimeDelta, Utc};
-use common::far::{self, KEY, SLY, Stand, Trouble};
+use common::far::{self, BLIND, KEY, LOOK, SLY, Stand, Trouble};
 use common::front::{Front, followed_with};
 use common::{Client, Reply, with_key};
 use harbor::app::{App, Job, Work};
@@ -78,6 +78,21 @@ impl Club {
     async fn last_answer(&self) -> Value {
         let front = self.f.boss.get(&format!("/v1/clubs/{}/front", self.f.club)).await.body;
         front["areas"].as_array().unwrap().iter().find(|a| a["area"] == "classes").unwrap()["heard_at"].clone()
+    }
+    /// Connects the club to the same system through another connector.
+    async fn through(&self, code: &str) {
+        sqlx::query("UPDATE platform.app_connection SET connector = $1").bind(code).execute(&self.f.pool).await.unwrap();
+        far::keep_key(&self.keys, self.connection, code);
+    }
+    /// A round of the worker, while the second function carries what it asks.
+    async fn round(&self, files: &Files) {
+        let mut looking = Box::pin(due(&self.f.app));
+        loop {
+            tokio::select! {
+                done = &mut looking => return done.unwrap(),
+                () = tokio::time::sleep(Duration::from_millis(20)) => carry_all(files, &self.far, &self.keys).await,
+            }
+        }
     }
     /// The same Harbor where another function calls out, as on AWS.
     fn behind_files(&mut self) -> Files {
@@ -240,6 +255,76 @@ async fn an_errand_that_waited_too_long_is_not_sent_and_that_is_certain(pool: Pg
     c.f.app.run(Job::Carried(id), None).await.unwrap();
     assert_eq!(state().await, "refused");
     assert_eq!(files.list("reading/replies").await.unwrap(), Vec::<String>::new());
+}
+
+/// The function stops after its mark, before or after it has sent the request. Then the queue hands it over again.
+async fn stops_halfway(pool: PgPool, sent: bool) {
+    let mut c = club(pool).await;
+    let files = c.behind_files();
+    if sent {
+        c.far.next.lock().unwrap().push_back(Trouble::Silent);
+    }
+    let (asked, stopped) = tokio::join!(c.book(), async {
+        let key = loop {
+            match files.list("reading/errands").await.unwrap().into_iter().find(|k| !k.contains("/.")) {
+                Some(key) => break key,
+                None => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        };
+        if sent {
+            // It is ended while it waits for the answer.
+            let working = tokio::spawn({
+                let (files, carrier, key) = (files.clone(), c.far.carrier(&c.keys), key.clone());
+                async move { carrier.carry_file(&files, &key).await }
+            });
+            while c.far.bookings().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            working.abort();
+            assert!(working.await.unwrap_err().is_cancelled());
+        } else {
+            // It wrote its mark, and got no further.
+            let id = key.trim_start_matches("reading/errands/").trim_end_matches(".json");
+            assert!(files.put_new(&format!("reading/begun/{id}"), Vec::new()).await.unwrap());
+        }
+        key
+    });
+    assert_eq!((asked.status.as_u16(), &asked.body["state"]), (202, &json!("checking")), "{}", asked.body);
+    // The queue hands it over again.
+    assert!(files.get(&stopped).await.unwrap().is_some());
+    carry_all(&files, &c.far, &c.keys).await;
+    assert_eq!((c.far.calls("/bookings/new"), files.get(&stopped).await.unwrap()), (usize::from(sent), None));
+    c.f.pass(120).await;
+    c.round(&files).await;
+    let ended = c.request(&asked).await;
+    assert_eq!(ended["state"], if sent { "done" } else { "refused" }, "{ended}");
+    assert_eq!((c.far.calls("/bookings/new"), c.far.bookings().len()), (usize::from(sent), usize::from(sent)));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_stop_between_the_mark_and_the_sending_is_looked_up(pool: PgPool) {
+    stops_halfway(pool, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_stop_between_the_sending_and_the_answer_is_looked_up(pool: PgPool) {
+    stops_halfway(pool, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn staff_are_told_what_to_look_at_when_harbor_cannot_look(pool: PgPool) {
+    let c = club(pool).await;
+    c.through(BLIND).await;
+    c.far.next.lock().unwrap().push_back(Trouble::AnswerLost);
+    let asked = c.book().await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    for _ in 0..3 {
+        c.f.pass(86_400).await;
+        due(&c.f.app).await.unwrap();
+    }
+    let waits = c.request(&asked).await;
+    assert_eq!((&waits["state"], &waits["by_hand"]), (&json!("checking"), &json!(LOOK)), "{waits}");
+    assert_eq!(c.far.heard().len(), 1, "it was sent once, and no look-up was made up");
 }
 
 fn errand(connection: Uuid, connector: &str, what: What) -> Errand {

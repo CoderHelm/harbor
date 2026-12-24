@@ -7,12 +7,13 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::Request;
-use chrono::{DateTime, Duration, SubsecRound, Utc};
+use chrono::{DateTime, Days, Duration, SubsecRound, Utc};
 use common::front::{Front, followed_with};
-use common::members::{HOME, Reply, World};
+use common::members::{Device, HOME, Reply, World};
 use harbor::app::router_with;
 use harbor::connected::command::due;
-use harbor::developer::parts::{Later, MemberBooking, Parts};
+use harbor::developer::parts::{CancelOption, ChangeAsk, ChangeEffect, ChangeOptions, FreezeOption, Later, MemberBooking, Money, Parts};
+use harbor::error::Error;
 use harbor_core::acting::faults::Fault;
 use harbor_core::acting::pretend::{Membership, Person, Session, System};
 use http_body_util::BodyExt;
@@ -36,6 +37,25 @@ struct Row {
 }
 
 impl Parts for OnlyReads {
+    fn options<'a>(&'a self, _: &'a mut PgConnection, _: Uuid) -> Later<'a, ChangeOptions> {
+        let fee = Some(Money { amount_minor: 1500, currency: "USD".into() });
+        let freeze = Some(FreezeOption { first_day: common::day(), least_days: 7, most_days: 60, fee });
+        let cancel = Some(CancelOption { first_last_day: common::day() + Days::new(30), notice_days: 30 });
+        Box::pin(async move { Ok(ChangeOptions { freeze, cancel, note: None }) })
+    }
+    fn preview_change<'a>(&'a self, _: &'a mut PgConnection, _: Uuid, ask: &'a ChangeAsk) -> Later<'a, ChangeEffect> {
+        let from = match ask {
+            ChangeAsk::Freeze { from, .. } => *from,
+            ChangeAsk::Cancel { last_day } => last_day.unwrap_or(common::day() + Days::new(30)),
+        };
+        let soon = matches!(ask, ChangeAsk::Cancel { .. }) && from < common::day() + Days::new(30);
+        Box::pin(async move {
+            if soon {
+                return Err(Error::invalid("last_day", "The plan asks for 30 days of notice."));
+            }
+            Ok(ChangeEffect { says: vec!["Harbor's own words.".into()], from, fee: Some(Money { amount_minor: 1500, currency: "USD".into() }) })
+        })
+    }
     fn class_club<'a>(&'a self, db: &'a mut PgConnection, class: Uuid) -> Later<'a, Option<Uuid>> {
         Box::pin(async move { Ok(sqlx::query_scalar("SELECT club_id FROM bookings.session WHERE id = $1").bind(class).fetch_optional(db).await?) })
     }
@@ -72,6 +92,8 @@ struct Phone {
     class: Uuid,
     /// Ada's sign-in.
     bearer: String,
+    /// The club's app, for more sign-ins.
+    w: World,
     /// Cleo's, who has nothing to do with Ada.
     other: String,
 }
@@ -84,6 +106,9 @@ async fn phone(pool: PgPool) -> Phone {
         &[
             ("people", "id,first_name,last_name,birth_date\nP1,Ada,Moss,1980-02-03\nP2,Ben,Moss,2016-05-06\nP3,Cleo,Hart,1985-02-03\n"),
             ("contacts", "id,person_id,kind,value,is_primary\nE1,P1,email,ada@example.com,true\nE3,P3,email,cleo@example.com,true\n"),
+            ("plans", "id,name,billing_cadence\nmonthly,One Club,monthly\n"),
+            ("memberships", "id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency\nMP1,P1,C1,monthly,active,2024-01-01,80.00,USD\n"),
+            ("membership_people", "id,membership_id,person_id,role\nX1,MP1,P1,holder\n"),
             ("class_types", "id,name,minutes,capacity\nT1,Row,45,1\n"),
             ("class_sessions", &sessions),
         ],
@@ -115,7 +140,7 @@ async fn phone(pool: PgPool) -> Phone {
     }
     let class = sqlx::query_scalar("SELECT id FROM bookings.session").fetch_one(&f.pool).await.unwrap();
     let other = signed.pop().unwrap();
-    Phone { f, class, bearer: signed.pop().unwrap(), other }
+    Phone { f, class, bearer: signed.pop().unwrap(), other, w }
 }
 
 impl Phone {
@@ -126,6 +151,22 @@ impl Phone {
             None => r.body(Body::empty()),
         };
         let (parts, body) = router_with(self.f.app.clone(), Arc::new(OnlyReads)).oneshot(r.unwrap()).await.unwrap().into_parts();
+        let text = String::from_utf8_lossy(&body.collect().await.unwrap().to_bytes()).into_owned();
+        Reply { status: parts.status.as_u16(), headers: parts.headers, body: serde_json::from_str(&text).unwrap_or(Value::Null), text }
+    }
+    /// Ada's phone, whose sign-in is tied to a key of its own.
+    async fn tied(&self) -> (Device, String) {
+        let device = Device::new();
+        let tokens = self.w.sign_in("ada@example.com", Some(&device)).await;
+        (device, common::members::text(&tokens, "access_token").into())
+    }
+    async fn cards(&self, (device, token): &(Device, String), move_here: bool) -> Reply {
+        let path = "/v1/me/entry-cards";
+        let proof = device.for_token("POST", path, token);
+        let body = json!({ "club_id": self.f.club, "move_here": move_here }).to_string();
+        let r = Request::builder().method("POST").uri(path).header("authorization", format!("DPoP {token}")).header("dpop", proof);
+        let r = r.header("content-type", "application/json").body(Body::from(body)).unwrap();
+        let (parts, body) = router_with(self.f.app.clone(), Arc::new(OnlyReads)).oneshot(r).await.unwrap().into_parts();
         let text = String::from_utf8_lossy(&body.collect().await.unwrap().to_bytes()).into_owned();
         Reply { status: parts.status.as_u16(), headers: parts.headers, body: serde_json::from_str(&text).unwrap_or(Value::Null), text }
     }
@@ -214,4 +255,136 @@ async fn what_staff_asked_for_is_not_the_members_to_read(pool: PgPool) {
     assert_eq!((same.status, same.error()), (409, "still_checking"), "{}", same.text);
     let theirs = p.ada("GET", &format!("/v1/me/requests/{}", asked.body["id"].as_str().unwrap()), None).await;
     assert_eq!(theirs.status, 404, "{}", theirs.text);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_entry_card_shows_the_code_of_whoever_decides_at_the_door(pool: PgPool) {
+    let p = phone(pool).await;
+    // Harbor follows, and has no say at the doors.
+    let ask = json!({ "club_id": p.f.club });
+    let none = p.ada("POST", "/v1/me/entry-cards", Some(ask.clone())).await;
+    assert_eq!((none.status, none.body["detail"].as_str().unwrap()), (409, "This cannot be done online. Please ask the club."), "{}", none.text);
+
+    assert_eq!(p.f.save(0, &["classes", "access"]).await.status, 200);
+    let shown = p.ada("POST", "/v1/me/entry-cards", Some(ask.clone())).await;
+    let card = &shown.body["cards"][0];
+    assert_eq!((shown.status, &card["pass"], &card["code"]["drawn"]), (200, &Value::Null, &json!("qr")), "{}", shown.text);
+    let code = card["code"]["text"].as_str().unwrap();
+    assert!(code.ends_with(".P1") && card["code"]["good_until"].is_string(), "{code}");
+    assert_eq!(shown.headers["cache-control"], "no-store");
+    let kept: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM platform.audit_log a WHERE a::text LIKE '%' || $1 || '%') + (SELECT count(*) FROM platform.outbox_event e WHERE e::text LIKE '%' || $1 || '%')")
+        .bind(code)
+        .fetch_one(&p.f.pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 0, "the code is written down nowhere");
+
+    // A browser without a key has nothing else to show. A phone makes its own code.
+    p.f.next(&[Fault::Down]).await;
+    let down = p.ada("POST", "/v1/me/entry-cards", Some(ask)).await;
+    assert_eq!((down.status, down.error()), (503, "not_reachable"), "{}", down.text);
+    let mine = p.tied().await;
+    p.f.next(&[Fault::Down]).await;
+    let own = p.cards(&mine, false).await;
+    let card = &own.body["cards"][0];
+    assert_eq!((own.status, &card["code"], card["pass"]["id"].is_string()), (200, &Value::Null, true), "{}", own.text);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_entry_code_is_on_one_phone_and_moves_only_when_asked(pool: PgPool) {
+    let p = phone(pool).await;
+    assert_eq!(p.f.save(0, &["access"]).await.status, 200);
+    let (first, second) = (p.tied().await, p.tied().await);
+    let one = p.cards(&first, false).await;
+    assert_eq!(one.status, 200, "{}", one.text);
+    let again = p.cards(&first, false).await;
+    assert_eq!(again.body["cards"][0]["pass"]["id"], one.body["cards"][0]["pass"]["id"], "the same phone keeps its pass");
+    let no = p.cards(&second, false).await;
+    assert_eq!((no.status, no.error()), (409, "pass_elsewhere"), "{}", no.text);
+    let moved = p.cards(&second, true).await;
+    assert_eq!(moved.status, 200, "{}", moved.text);
+    assert_eq!(p.cards(&first, false).await.error(), "pass_elsewhere");
+    let live: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM access.live_pass").fetch_all(&p.f.pool).await.unwrap();
+    assert_eq!(json!(live), json!([moved.body["cards"][0]["pass"]["id"]]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_freezes_and_leaves_there_after_hearing_that_it_may_cost_something(pool: PgPool) {
+    let p = phone(pool).await;
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM memberships.membership").fetch_one(&p.f.pool).await.unwrap();
+    let (options, changes) = (format!("/v1/me/memberships/{id}/options"), format!("/v1/me/memberships/{id}/changes"));
+    let freeze = json!({ "kind": "freeze", "from": common::day(), "until": common::day() + Days::new(20) });
+    // Harbor only follows.
+    let none = p.ada("GET", &options, None).await;
+    assert_eq!((&none.body["freeze"], &none.body["note"]), (&Value::Null, &json!("This cannot be done online. Please ask the club.")), "{}", none.text);
+    assert_eq!(p.ada("POST", &changes, Some(freeze.clone())).await.status, 409);
+
+    assert_eq!(p.f.save(0, &["classes", "memberships"]).await.status, 200);
+    let may = p.ada("GET", &options, None).await;
+    assert_eq!(
+        (may.body["freeze"]["least_days"].as_i64(), &may.body["freeze"]["fee"]),
+        (Some(7), &Value::Null),
+        "the price there is not Harbor's: {}",
+        may.text
+    );
+    let shown = p.ada("POST", &format!("{changes}/preview"), Some(freeze.clone())).await;
+    assert_eq!(
+        (&shown.body["says"][1], &shown.body["fee"]),
+        (&json!("The club may charge a fee for this. Ask the club what it costs before you go on."), &Value::Null),
+        "{}",
+        shown.text
+    );
+    assert_eq!(p.f.system().await.other.memberships["MP1"].frozen, None, "looking asks for nothing");
+
+    p.f.next(&[Fault::AnswerLost]).await;
+    let asked = p.ada("POST", &changes, Some(freeze)).await;
+    assert_eq!((asked.status, &asked.body["state"], &asked.body["what"]), (202, &json!("checking"), &json!("freeze")), "{}", asked.text);
+    let url = asked.body["url"].as_str().unwrap();
+    assert_eq!(p.send(&p.other, "x", "GET", url, None).await.status, 404);
+    p.f.pass(120).await;
+    due(&p.f.app).await.unwrap();
+    assert_eq!(p.ada("GET", url, None).await.body["state"], "done");
+    assert!(p.f.system().await.other.memberships["MP1"].frozen.is_some());
+
+    let soon = p.ada("POST", &changes, Some(json!({ "kind": "cancel", "last_day": common::day() + Days::new(3) }))).await;
+    assert_eq!(soon.status, 422, "the plan's notice holds here too: {}", soon.text);
+    let left = p.ada("POST", &changes, Some(json!({ "kind": "cancel", "last_day": null }))).await;
+    assert_eq!((left.status, &left.body["state"]), (202, &json!("done")), "{}", left.text);
+    assert_eq!(p.f.system().await.other.memberships["MP1"].ends_on, Some(common::day() + Days::new(30)));
+    let theirs = p.send(&p.other, "y", "POST", &changes, Some(json!({ "kind": "cancel", "last_day": null }))).await;
+    assert_eq!(theirs.status, 404, "{}", theirs.text);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_app_shows_no_balance_and_opens_no_payment_where_another_system_bills(pool: PgPool) {
+    let p = phone(pool).await;
+    let shown = p.ada("GET", "/v1/me/balance", None).await;
+    let one = &shown.body[0];
+    assert_eq!((&one["kept_elsewhere"], &one["owes_minor"], &one["pays_with"]), (&json!(true), &Value::Null, &Value::Null), "{}", shown.text);
+    let pay = json!({ "club_id": p.f.club, "purpose": "pay", "return_url": common::members::BACK });
+    let no = p.ada("POST", "/v1/me/payment-pages", Some(pay)).await;
+    assert_eq!((no.status, no.body["detail"].as_str().unwrap()), (409, "This cannot be done online. Please ask the club."), "{}", no.text);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_reads_only_their_own_visits(pool: PgPool) {
+    let p = phone(pool).await;
+    for (who, let_in, hours) in [("Ada", true, 2), ("Ada", false, 3), ("Cleo", true, 4), ("Ada", true, 5)] {
+        sqlx::query(
+            "INSERT INTO access.entry (id, club_id, person_id, let_in, how, reason, words, actor, happened_at)
+             SELECT gen_random_uuid(), $1, id, $3, 'no_card', 'ok', 'ok', '{}', now() - make_interval(hours => $4) FROM people.person WHERE first_name = $2",
+        )
+        .bind(p.f.club)
+        .bind(who)
+        .bind(let_in)
+        .bind(hours)
+        .execute(&p.f.pool)
+        .await
+        .unwrap();
+    }
+    let first = p.ada("GET", "/v1/me/visits?limit=1", None).await;
+    assert_eq!((first.body["visits"].as_array().unwrap().len(), first.body["next"].is_string()), (1, true), "{}", first.text);
+    let rest = p.ada("GET", &format!("/v1/me/visits?after={}", first.body["next"].as_str().unwrap()), None).await;
+    let rest = &rest.body;
+    assert_eq!((rest["visits"].as_array().unwrap().len(), &rest["next"], &rest["visits"][0]["person_id"]), (1, &Value::Null, &json!(p.f.ada)), "{rest}");
 }

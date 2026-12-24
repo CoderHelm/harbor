@@ -15,6 +15,7 @@ use super::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, JoinAsk, JoinQ
 use super::public::club_today;
 use crate::app::App;
 use crate::change::{self, Answer, Begin};
+use crate::connected::mine::{self as asked, MyRequest};
 use crate::error::{Error, Problem, Result};
 
 /// A membership the member pays for, or that covers them or a child of theirs.
@@ -149,6 +150,7 @@ pub struct NewJoin {
 }
 
 async fn may_join(db: &mut PgConnection, me: &Member, ask: &JoinAsk) -> Result<()> {
+    asked::sold_here(db, ask.club_id, me.id).await?;
     if !me.site.may_join {
         return Err(refuse(403, "join_closed", "People cannot join through this app."));
     }
@@ -196,9 +198,10 @@ pub async fn join(State(app): State<App>, Extension(parts): Extension<Shared>, m
     responses((status = 200, body = ChangeOptions), (status = 404, body = Problem)))]
 pub async fn options(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, Path(id): Path<Uuid>) -> Result<Json<ChangeOptions>> {
     me.asks("membership")?;
-    let mut db = app.pool.acquire().await?;
-    mine(&mut db, &me, id).await?;
-    Ok(Json(parts.options(&mut db, id).await?))
+    let mut tx = app.pool.begin().await?;
+    mine(&mut tx, &me, id).await?;
+    let plan = parts.options(&mut tx, id).await?;
+    Ok(Json(asked::options(&mut tx, me.id, id, plan).await?))
 }
 
 /// See what a freeze or a cancellation does. Nothing is saved.
@@ -214,12 +217,13 @@ pub async fn preview(
     me.asks("membership")?;
     let mut tx = app.pool.begin().await?;
     mine(&mut tx, &me, id).await?;
-    Ok(Json(parts.preview_change(&mut tx, id, &body).await?))
+    let here = parts.preview_change(&mut tx, id, &body).await?;
+    Ok(Json(asked::effect(&mut tx, me.id, id, &body, here).await?))
 }
 
 /// Freeze or cancel, where the plan allows it.
 #[utoipa::path(post, path = "/v1/me/memberships/{id}/changes", operation_id = "changeMyMembership", tag = "Me", params(("id" = Uuid, Path)), request_body = ChangeAsk,
-    responses((status = 201, body = ChangeEffect), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = ChangeEffect), (status = 202, description = "The club was asked. `state` says whether it is done", body = MyRequest), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn change(
     State(app): State<App>,
     Extension(parts): Extension<Shared>,
@@ -230,10 +234,19 @@ pub async fn change(
 ) -> Result<Answer> {
     me.asks("membership")?;
     me.sure(&app).await?;
-    let mut change = begun!(app, me, headers, &body, &format!("POST /v1/me/memberships/{id}/changes"));
+    let mut change = match change::begin_for(&app, me.key(), &headers, &body, &format!("POST /v1/me/memberships/{id}/changes")).await? {
+        Begin::New(change) => change,
+        Begin::Repeat(answer) => return asked::again(&app, &parts, answer).await,
+    };
     let tx = &mut change.tx;
     mine(tx, &me, id).await?;
     let actor = me.actor();
+    // The plan's own rules hold here too, so a member cannot ask the club's system for more than Harbor offers.
+    let here = parts.preview_change(tx, id, &body).await?;
+    let by = Asker { person: me.id, actor: &actor };
+    if let Some(sent) = asked::change(tx, &by, id, &body, here.from).await? {
+        return asked::finish(&app, &parts, change, sent).await;
+    }
     let effect = parts.change(tx, Asker { person: me.id, actor: &actor }, id, &body).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &effect)?).await
 }

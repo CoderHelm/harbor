@@ -130,7 +130,7 @@ impl World {
     }
 
     pub async fn site(&self, name: &str) -> (Uuid, String) {
-        let all = ["profile", "bookings", "membership", "documents", "billing"];
+        let all = ["profile", "bookings", "entry", "membership", "documents", "billing"];
         let made = self.staff().await.post("/v1/apps", json!({ "name": name, "origins": [SITE], "redirects": [BACK], "scopes": all })).await;
         assert_eq!(made.status, 201, "{}", made.body);
         (made.body["id"].as_str().unwrap().parse().unwrap(), made.body["key"].as_str().unwrap().into())

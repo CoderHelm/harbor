@@ -71,7 +71,7 @@ On an own server Harbor calls the other system itself. On AWS the API and the wo
 | Only to the address of the connection | HTTPS with a checked certificate. The name is looked up once and only that public address is called, never a private one. A redirect is not followed |
 | Only the calls the connector lists | Each is listed with its path and what it is for. A call that changes something is made only for its own kind of request |
 | Nothing that takes money | Payments and sales are refused before anything is opened, whatever a connector lists |
-| Sent once | The carrier writes a mark that only one can write before it sends a request. A message that a queue delivers twice finds the mark |
+| Sent once | The carrier writes a mark that only one can write before it sends a request. A message that a queue delivers twice finds the mark. If the carrier stops after the mark, nobody knows whether the request left, so it is looked up. Where the other system cannot be asked, staff read what to check there |
 | A limit on time | 8 seconds for a call and 20 for a request with all its calls. After that nothing is sent |
 | A few calls at once | 12 for each connection, and 8 of them for changes. A slow system holds up only its own clubs |
 | The key | Kept sealed, and opened only where the call is made. It is taken out of every reply before anything else reads it |
@@ -104,6 +104,17 @@ On an own server Harbor calls the other system itself. On AWS the API and the wo
 - **The waitlist is decided there,** and shows here with the next update.
 - **An update older than a booking leaves it alone.** This goes by the time the files were taken. A system that sends old data under a new time can still undo a booking here until its next update.
 
+### In the club's own app
+
+| Route | While the current system decides |
+| --- | --- |
+| `POST /v1/me/bookings`, `DELETE /v1/me/bookings/{id}` | Done there |
+| `POST /v1/me/entry-cards` | The code that system gives, or [the phone's own](#phone-entry-codes) |
+| `POST /v1/me/memberships/{id}/changes` | A freeze or a cancellation is asked for there, as far as the plan lets a member do it. The preview says that the club may charge for it |
+| `POST /v1/me/memberships`, `POST /v1/me/payment-pages` | Refused. Harbor sells nothing and collects nothing for another system |
+| `GET /v1/me/balance` | `kept_elsewhere`, and no number |
+| `GET /v1/me/visits` | Visits through Harbor's doors and desks |
+
 **Members** book and cancel with `POST /v1/me/bookings` and `DELETE /v1/me/bookings/{id}`, in the club's own site and app as well.
 
 - **The app keeps its sign-in with Harbor.** When the current system does not answer, a member hears 503 `not_reachable` or 202, never 401 or 403, so no app signs them out.
@@ -123,6 +134,7 @@ The same routes as before again. A 202 whose request is `done` means done there,
 | Another price, plan, payer, club or person, add ons, a fee or terms set aside | Refused with the reason. Do it there |
 
 - **The other system's terms count.** The preview is worked out from the copy and says so. It also refuses what could not be asked for.
+- **A freeze or a cancellation can cost a fee there.** The preview says that the other system may charge, before anything is asked for. Harbor does not know the amount.
 - **Harbor sends all of a change or none of it.** What the other system cannot accept is never left out without a refusal.
 - **These requests are about money,** except those about a person. A payer has one at a time, none is held for a switch, and only a person can record that one was not done.
 - **A request keeps the name and contacts it was asked with.**
@@ -166,7 +178,7 @@ The usual answer is a [time-based code](https://www.rfc-editor.org/rfc/rfc6238) 
 - **A pass ends** with the sign-in it belongs to, with a new phone, with the right to act for a child, on the child's 18th birthday, or after 30 days in which the phone did not reach Harbor. It can move to another phone three times a day.
 - **A door without network cannot hear of a sign-out.** A person who signed out or left can still come in until its list ends. That is 24 hours at most, a club can make it shorter, and the page of doors shows how old each list is.
 - **What stays possible:** a live video of the screen. The member's photo at the desk is the answer to that.
-- **While the other system decides,** the same card shows the code it gives. Harbor keeps only a fingerprint of it, so that one shown before the switch is still known after it. How long such a code lives is up to that system.
+- **While the other system decides,** the same card shows the code it gives, for its own readers and for Harbor's. Harbor asks for it when the member opens the card and does not keep it. How long such a code lives is up to that system. If it does not answer, the card shows Harbor's code.
 
 ## Payments
 
@@ -267,6 +279,10 @@ The last column is the test that proves it.
 | A queue delivers a request twice, or late? | One mark for each request, and nothing is sent after its time | `the_second_function_carries_a_booking_once_however_often_it_is_told`, `an_errand_that_waited_too_long_is_not_sent_and_that_is_certain` |
 | The line is cut after the other system did it? | It is looked for there, and never sent again | `an_answer_lost_on_a_real_line_is_one_booking`, `no_answer_in_its_time_is_being_checked_and_found_later` |
 | A request that goes somewhere else? | Only the public address of the connection, and no redirect | `only_the_public_address_of_a_name_is_called`, `a_system_that_sends_harbor_elsewhere_is_not_followed` |
+| A name that leads somewhere else after the check? | The address that was checked is the one that is called, with a certificate for the name | `a_name_that_changes_after_the_check_is_called_where_it_was_checked` |
+| The carrier stops halfway? | The mark is there, so nobody sends it again, and what came of it is looked up | `a_stop_between_the_mark_and_the_sending_is_looked_up`, `a_stop_between_the_sending_and_the_answer_is_looked_up` |
+| A lost answer that cannot be looked up? | Staff read what to check in the other system, and record it | `staff_are_told_what_to_look_at_when_harbor_cannot_look` |
+| A fee for a freeze or a cancellation there? | The desk reads that the other system may charge before anything is asked for | `what_the_other_system_cannot_be_told_is_refused_before_it_is_saved` |
 | A connector that asks for more than it may? | The carrier holds every call against the list, and refuses what takes money | `a_call_that_is_not_on_the_list_or_takes_money_never_leaves` |
 | The key in a log, an error or the activity? | It is taken out of every reply, and no table holds it | `the_key_of_a_connection_is_never_written_down` |
 | A member's token or address sent along? | Each call is made anew, with Harbor's own key only | `a_class_is_booked_and_cancelled_over_a_real_line` |

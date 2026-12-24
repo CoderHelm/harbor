@@ -685,15 +685,16 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     // Dropped at the end, with anything it had to make on the way.
     let mut tx = app.pool.begin().await?;
     let mut p = prepare(&mut tx, &caller, id, &body).await?;
+    let mut current_system = None;
     if let Some((link, row, payer)) = passed_on(&mut tx, &caller, id).await? {
         // What cannot be asked for there is said now. Its terms count, and nobody here knows them for certain.
-        connected::members::change(&mut tx, &link, &row, payer, &body, &caller.actor()).await?;
-        let text = "Your current system decides about this and what it costs. What you see here is worked out from Harbor's copy.";
-        p.worked.says = vec![Says { ok: true, text: text.into() }];
+        connected::members::change(&mut tx, &link, &row, payer, &body, &caller.actor(), None).await?;
+        current_system = Some(connected::members::may_charge(&link, &body));
+        p.worked.says = vec![Says { ok: true, text: "What you see here is worked out from Harbor's copy.".into() }];
     }
     let ahead = (ahead::of(&mut tx, &p.record.known_as(&p.before.life)).await?, ahead::of(&mut tx, &p.record.known_as(&p.after.life)).await?);
     let effect = effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says, ahead);
-    Ok(Json(Effect { plan_price: p.worked.price, ..effect }))
+    Ok(Json(Effect { plan_price: p.worked.price, current_system, ..effect }))
 }
 
 /// Make or schedule a change. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
@@ -710,7 +711,7 @@ pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         if row.version != expected {
             return Err(Error::stale());
         }
-        let asked = connected::members::change(tx, &link, &row, payer, &body, &caller.actor()).await?;
+        let asked = connected::members::change(tx, &link, &row, payer, &body, &caller.actor(), None).await?;
         return reply::finish(&app, change, &[asked]).await;
     }
     let p = prepare(tx, &caller, id, &body).await?;

@@ -53,6 +53,7 @@ They are random text. Do not take them apart, and do not count on their length.
 | --- | --- |
 | `profile` | Name, contact details, children |
 | `bookings` | Bookings, and booking |
+| `entry` | The code for the door and past visits, also for children |
 | `membership` | Memberships, joining, freezing, cancelling |
 | `documents` | Documents that still have to be signed |
 | `billing` | What is owed, receipts, the payment page |

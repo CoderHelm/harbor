@@ -163,6 +163,13 @@ async fn what_the_other_system_cannot_be_told_is_refused_before_it_is_saved(pool
     }
     let shown = c.staff.send("POST", &path, Some(json!({ "kind": "cancel", "last_day": common::day() + chrono::Days::new(40) }))).await;
     assert_eq!(shown.status, 200, "{}", shown.body);
+    assert_eq!(
+        shown.body["current_system"],
+        "Harbour Cloud decides about this and may charge a fee for ending this membership. Check the cost there before you go on."
+    );
+    let freeze = json!({ "kind": "freeze", "freeze_kind": "medical", "until": common::day() + chrono::Days::new(20), "reason": "They asked" });
+    let shown = c.staff.send("POST", &path, Some(freeze)).await;
+    assert!(shown.body["current_system"].as_str().unwrap().contains("may charge a fee for this freeze"), "{}", shown.body);
     assert_eq!((c.count("platform.command").await, Other::changes(&c.f.system().await.other)), (0, 0), "looking asks for nothing");
 }
 

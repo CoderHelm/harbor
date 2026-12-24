@@ -5,7 +5,8 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
+use harbor_core::acting::Kind;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -13,18 +14,21 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::command::{self, Command};
-use super::{About, Way, classes, way};
+use super::{About, Way, classes, members, way};
 use crate::app::App;
 use crate::change::{Answer, Change};
 use crate::developer::door::Member;
 use crate::developer::me::may;
-use crate::developer::parts::{Asker, MemberBooking, Shared};
+use crate::developer::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, FreezeOption, MemberBooking, Shared};
 use crate::error::{Error, Problem, Result};
+use crate::memberships::changes::{NewChange, Wanted};
+use crate::memberships::store::{self, Row};
 use crate::schedule::bookings::{self, CancelBooking, NewBooking};
 use crate::schedule::full;
 use crate::schedule::sessions;
 
 const ASK_THE_CLUB: &str = "This cannot be done online. Please ask the club.";
+const MAY_COST: &str = "The club may charge a fee for this. Ask the club what it costs before you go on.";
 const CHECKING: &str = "We are checking whether this went through. Please do not do it again yet.";
 /// Where the request is in an answer that is kept for a repeat.
 const ASKED: &str = "my_request";
@@ -36,7 +40,7 @@ pub struct MyRequest {
     /// Where to ask for the result.
     #[schema(example = "/v1/me/requests/0190a000-0000-7000-8000-000000000000")]
     pub url: String,
-    /// `book` or `cancel_booking`.
+    /// `book`, `cancel_booking`, `freeze` or `cancel_membership`.
     pub what: String,
     /// `checking`, then `done` or `refused`.
     pub state: String,
@@ -67,7 +71,7 @@ fn in_our_words(reason: &str) -> &'static str {
     }
 }
 
-fn refused(reason: &str) -> Error {
+pub(super) fn refused(reason: &str) -> Error {
     match reason {
         "class_full" => full(in_our_words(reason)),
         // Never 401 or 403, which would end the member's sign-in in their app.
@@ -125,12 +129,74 @@ pub async fn cancel(tx: &mut PgConnection, by: &Asker<'_>, booking: Uuid) -> Res
     own(classes::cancel(tx, &link, &s, &b, &CancelBooking { waive: None }, by.actor, Some(by.person)).await.map_err(told)?, by.person).map(Some)
 }
 
+/// Whether Harbor sells memberships at this club, and takes money from this member. It never sells or collects for
+/// another system.
+pub async fn sold_here(db: &mut PgConnection, club: Uuid, member: Uuid) -> Result<()> {
+    let there: bool = sqlx::query_scalar("SELECT coalesce(platform.runner($1, 'memberships', $2) = 'there', false) OR NOT platform.billed_by_harbor($1, $2)")
+        .bind(club)
+        .bind(member)
+        .fetch_one(db)
+        .await?;
+    if there { Err(refused("")) } else { Ok(()) }
+}
+
 fn found<T>(read: Result<T>) -> Result<Option<T>> {
     match read {
         Ok(row) => Ok(Some(row)),
         Err(Error::Told(no)) if no.status == 404 => Ok(None),
         Err(e) => Err(e),
     }
+}
+
+/// How a membership of this member is passed on. Nothing when Harbor decides.
+async fn membership(tx: &mut PgConnection, me: Uuid, id: Uuid) -> Result<Option<(Box<super::Link>, Row)>> {
+    let row = store::open(tx, id).await?.row;
+    match way(tx, About { club: row.club_id, area: "memberships", person: Some(me), activity: None }).await {
+        Ok(Way::There(link)) => Ok(Some((link, row))),
+        Ok(Way::Here) => Ok(None),
+        Err(Error::Told(_)) => Err(refused("")),
+        Err(broken) => Err(broken),
+    }
+}
+
+/// What a member can change there by themselves: no more than the plan lets them do in Harbor.
+pub async fn options(tx: &mut PgConnection, me: Uuid, id: Uuid, plan: ChangeOptions) -> Result<ChangeOptions> {
+    let about = match membership(tx, me, id).await {
+        Ok(None) => return Ok(plan),
+        Ok(Some((link, _))) => link.connector.about(),
+        Err(Error::Told(_)) => return Ok(ChangeOptions { note: Some(ASK_THE_CLUB.into()), ..ChangeOptions::default() }),
+        Err(broken) => return Err(broken),
+    };
+    let freeze = plan.freeze.filter(|_| about.passes(Kind::Freeze)).map(|f| FreezeOption { fee: None, ..f });
+    let cancel = plan.cancel.filter(|_| about.passes(Kind::CancelMembership));
+    let note = if freeze.is_some() || cancel.is_some() { MAY_COST } else { ASK_THE_CLUB };
+    Ok(ChangeOptions { freeze, cancel, note: Some(note.into()) })
+}
+
+/// What the member reads before asking for it. Harbor does not know the other system's price.
+pub async fn effect(tx: &mut PgConnection, me: Uuid, id: Uuid, ask: &ChangeAsk, here: ChangeEffect) -> Result<ChangeEffect> {
+    Ok(match membership(tx, me, id).await? {
+        Some(_) => ChangeEffect { says: vec![asks_for(ask, here.from), MAY_COST.into()], from: here.from, fee: None },
+        None => here,
+    })
+}
+
+fn asks_for(ask: &ChangeAsk, day: NaiveDate) -> String {
+    match ask {
+        ChangeAsk::Freeze { from, until } => format!("This asks for a freeze from {} to {}.", from.format("%B %-d"), until.format("%B %-d")),
+        ChangeAsk::Cancel { .. } => format!("This asks to end the membership. Its last day would be {}.", day.format("%B %-d, %Y")),
+    }
+}
+
+/// Asks for a freeze or a last day there, when the current system decides about this membership.
+pub async fn change(tx: &mut PgConnection, by: &Asker<'_>, id: Uuid, ask: &ChangeAsk, last_day: NaiveDate) -> Result<Option<Command>> {
+    let Some((link, row)) = membership(tx, by.person, id).await? else { return Ok(None) };
+    let (on, change) = match ask {
+        ChangeAsk::Freeze { from, until } => (Some(*from), Wanted::Freeze { freeze_kind: "ordinary".into(), until: Some(*until), fee_minor: None }),
+        ChangeAsk::Cancel { .. } => (None, Wanted::Cancel { last_day: Some(last_day) }),
+    };
+    let new = NewChange { on, reason: "The member asked for it online.".into(), waive: false, change };
+    own(members::change(tx, &link, &row, Some(by.person), &new, by.actor, Some(by.person)).await.map_err(told)?, by.person).map(Some)
 }
 
 /// Saves the change with its request, sends it, and answers with what came of it.
@@ -170,7 +236,8 @@ async fn stands(app: &App, parts: &Shared, id: Uuid) -> Result<Result<Answer>> {
 
 async fn seen(db: &mut PgConnection, parts: &Shared, c: &Command) -> Result<MyRequest> {
     let state = if c.is_open() { "checking" } else { c.state.as_str() };
-    let booking = match (state == "done" && !c.behind, super::reply::booking(&mut *db, c).await?) {
+    let books = ["book", "cancel_booking"].contains(&c.kind.as_str());
+    let booking = match (books && state == "done" && !c.behind, super::reply::booking(&mut *db, c).await?) {
         (true, Some(id)) => Some(parts.booking(db, id).await?),
         _ => None,
     };
@@ -197,16 +264,23 @@ async fn seen(db: &mut PgConnection, parts: &Shared, c: &Command) -> Result<MyRe
 #[utoipa::path(get, path = "/v1/me/requests/{id}", operation_id = "readMyRequest", tag = "Me", params(("id" = Uuid, Path)),
     responses((status = 200, body = MyRequest), (status = 401, body = Problem), (status = 404, body = Problem)))]
 pub async fn one(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, Path(id): Path<Uuid>) -> Result<Response> {
-    me.asks("bookings")?;
     let none = || Error::not_found("request");
     let mut db = app.pool.acquire().await?;
     let command = command::read(&mut db, id).await?;
-    if command.member_id != Some(me.id) || !["book", "cancel_booking"].contains(&command.kind.as_str()) {
+    if command.member_id != Some(me.id) {
         return Err(none());
     }
+    let books = match command.kind.as_str() {
+        "book" | "cancel_booking" => true,
+        "freeze" | "cancel_membership" => false,
+        _ => return Err(none()),
+    };
+    me.asks(if books { "bookings" } else { "membership" })?;
     me.site.shows(command.club_id).map_err(|_| none())?;
     // A right to act for a child may have ended since.
-    may(&mut db, &me, command.person_id.ok_or_else(none)?, "book_for").await.map_err(|_| none())?;
+    if books {
+        may(&mut db, &me, command.person_id.ok_or_else(none)?, "book_for").await.map_err(|_| none())?;
+    }
     let request = seen(&mut db, &parts, &command).await?;
     if !command.is_open() {
         command::seen(&mut db, id).await?;

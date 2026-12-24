@@ -39,7 +39,7 @@ export function world(options: { signedIn?: boolean; clubs?: number; children?: 
       case "GET /v1/me/household": return [state.household];
       case "GET /v1/me/bookings": return [{ bookings: state.bookings, next: null }];
       case "GET /v1/me/documents": return [[{ id: "d1", title: "Liability waiver", person_id: "ada" }]];
-      case "GET /v1/me/balance": return [[{ club_id: "club-1", club: CLUB.name, owes_minor: state.owes, currency: "USD", pays_with: "Visa ending 4242", pays_with_expires_on: "2031-08-31" }]];
+      case "GET /v1/me/balance": return [[{ club_id: "club-1", club: CLUB.name, kept_elsewhere: false, owes_minor: state.owes, currency: "USD", pays_with: "Visa ending 4242", pays_with_expires_on: "2031-08-31" }]];
       case "GET /v1/me/receipts": return [{ receipts: [{ id: "r1", number: "S3001", date: "2030-01-01", club_id: "club-1", what: "Family, January", total: usd(28900), state: "paid" }], next: null }];
       case "GET /v1/me/memberships":
         return [[{ id: "m1", plan: "Family", club_id: "club-1", club: CLUB.name, state: "active", starts_on: "2024-01-01", ends_on: null, freeze: null, covers: ["Ada", "Ben"], pays: true, price: usd(28900), billing_cadence: "monthly", commitment_ends_on: null, notice_days: 30 }]];

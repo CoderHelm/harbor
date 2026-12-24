@@ -122,7 +122,7 @@ function usePay(returnUrl?: string) {
 
 function Due({ returnUrl }: { returnUrl?: string }) {
   const { p, words, write, parts } = useInside();
-  const owed = (useBalance().data ?? []).filter((b) => b.owes_minor !== 0);
+  const owed = (useBalance().data ?? []).flatMap((b) => (b.owes_minor ? [{ ...b, owes_minor: b.owes_minor }] : []));
   const pay = usePay(returnUrl);
   return (
     <>
@@ -421,7 +421,8 @@ function Children() {
 
 function PaysWith({ returnUrl }: { returnUrl?: string }) {
   const { p, words, write, parts } = useInside();
-  const all = useBalance().data;
+  // Where another system still takes the payments, a card is changed there.
+  const all = useBalance().data?.filter((b) => !b.kept_elsewhere);
   const pay = usePay(returnUrl);
   if (!all?.length) return null;
   return (

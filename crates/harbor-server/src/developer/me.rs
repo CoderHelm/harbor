@@ -5,7 +5,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -441,6 +441,70 @@ pub async fn sign_link(State(app): State<App>, Extension(parts): Extension<Share
     Ok((StatusCode::CREATED, Json(page)))
 }
 
+// ------------------------------------------------------------------- visits
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct VisitFind {
+    /// The member, or a child they may see. Leave out for all of them.
+    pub person_id: Option<Uuid>,
+    /// 1 to 100. Leave out for 25.
+    pub limit: Option<i64>,
+    /// The `next` of the page before.
+    pub after: Option<Uuid>,
+}
+
+/// Somebody was let in.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct MyVisit {
+    pub id: Uuid,
+    pub person_id: Uuid,
+    pub club_id: Uuid,
+    pub club: String,
+    pub time_zone: String,
+    pub at: DateTime<Utc>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct VisitPage {
+    pub visits: Vec<MyVisit>,
+    /// Send it as `after` for more. Null at the end.
+    pub next: Option<Uuid>,
+}
+
+/// When the member and their children came in through a door or a desk of Harbor, newest first.
+#[utoipa::path(get, path = "/v1/me/visits", operation_id = "listMyVisits", tag = "Me", params(VisitFind),
+    responses((status = 200, body = VisitPage), (status = 401, body = Problem), (status = 404, body = Problem)))]
+pub async fn visits(State(app): State<App>, me: Member, Query(q): Query<VisitFind>) -> Result<Json<VisitPage>> {
+    me.asks("entry")?;
+    let mut db = app.pool.acquire().await?;
+    let people = match q.person_id {
+        Some(person) => {
+            may(&mut db, &me, person, "view").await?;
+            vec![person]
+        }
+        None => acts_for(&mut db, &me, "view").await?,
+    };
+    let size = size(q.limit);
+    let mut visits: Vec<MyVisit> = sqlx::query_as(
+        "SELECT e.id, e.person_id, e.club_id, c.name AS club, c.time_zone, e.happened_at AS at
+         FROM access.entry e JOIN platform.club c ON c.id = e.club_id
+         WHERE e.person_id = ANY ($1) AND e.let_in AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)
+           AND ($2::uuid[] IS NULL OR e.club_id = ANY ($2))
+           AND ($3::uuid IS NULL OR (e.happened_at, e.id) < (SELECT a.happened_at, a.id FROM access.entry a WHERE a.id = $3 AND a.person_id = ANY ($1)))
+         ORDER BY e.happened_at DESC, e.id DESC LIMIT $4",
+    )
+    .bind(&people)
+    .bind(&me.site.clubs)
+    .bind(q.after)
+    .bind(size as i64 + 1)
+    .fetch_all(&mut *db)
+    .await?;
+    let next = (visits.len() > size).then(|| visits[size - 1].id);
+    visits.truncate(size);
+    Ok(Json(VisitPage { visits, next }))
+}
+
 // -------------------------------------------------------------------- money
 
 /// What the member owes at one club.
@@ -448,8 +512,10 @@ pub async fn sign_link(State(app): State<App>, Extension(parts): Extension<Share
 pub struct Balance {
     pub club_id: Uuid,
     pub club: String,
+    /// The club's current system keeps the balance, so there is no number and no card here. Ask the club.
+    pub kept_elsewhere: bool,
     /// Below zero when the club owes the member.
-    pub owes_minor: i64,
+    pub owes_minor: Option<i64>,
     pub currency: String,
     /// The card or bank account on file, as the provider names it.
     #[schema(example = "Visa ending 4242")]
@@ -463,11 +529,12 @@ pub async fn balance(State(app): State<App>, me: Member) -> Result<Json<Vec<Bala
     me.asks("billing")?;
     Ok(Json(
         sqlx::query_as(
-            "SELECT a.club_id, c.name AS club, a.currency::text AS currency,
-               coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::bigint AS owes_minor,
+            "SELECT a.club_id, c.name AS club, a.currency::text AS currency, NOT h.bills AS kept_elsewhere,
+               CASE WHEN h.bills THEN coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::bigint END AS owes_minor,
                pm.label AS pays_with, pm.expires_on AS pays_with_expires_on
              FROM billing.account a JOIN platform.club c ON c.id = a.club_id
-             LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id AND is_default LIMIT 1) pm ON true
+             CROSS JOIN LATERAL (SELECT platform.billed_by_harbor(a.club_id, a.person_id) AS bills) h
+             LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id AND is_default AND h.bills LIMIT 1) pm ON true
              WHERE a.person_id = $1 ORDER BY c.name, a.id",
         )
         .bind(me.id)
@@ -528,6 +595,7 @@ pub async fn payment_page(
     let mut change = begun!(app, me, headers, &body, "POST /v1/me/payment-pages");
     let tx = &mut change.tx;
     club_today(tx, &me.site, body.club_id).await?;
+    mine::sold_here(tx, body.club_id, me.id).await?;
     let actor = me.actor();
     let page = parts.payment_page(tx, Asker { person: me.id, actor: &actor }, body.club_id, body.purpose, &body.return_url).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &page)?).await

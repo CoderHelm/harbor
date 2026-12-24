@@ -124,6 +124,7 @@ fn scope(path: &str) -> Vec<&'static str> {
     match path.trim_start_matches("/v1/me").split('/').nth(1).unwrap_or_default() {
         "" | "household" => vec!["profile"],
         "bookings" => vec!["bookings"],
+        "entry-cards" | "visits" => vec!["entry"],
         "memberships" => vec!["membership"],
         "documents" | "sign-links" => vec!["documents"],
         "balance" | "receipts" | "payment-pages" => vec!["billing"],

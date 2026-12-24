@@ -12,7 +12,7 @@ use harbor::reader::carry::Near;
 use harbor::reader::outside::Outside;
 use harbor_core::acting::faults::Other;
 use harbor_core::acting::pretend::{Pretend, System};
-use harbor_core::acting::{self, About, Act, Ask, Call, Came, Connector, Kind, Place, Reply, Sight, Step, Word};
+use harbor_core::acting::{self, About, Act, Ask, Call, Came, Can, Connector, Find, Kind, Place, Reply, Sight, Step, Word};
 use harbor_core::connectors::{self, Described, Settings};
 use rcgen::{CertifiedKey, generate_simple_self_signed};
 use serde_json::json;
@@ -29,12 +29,19 @@ pub const CODE: &str = "saltmarsh-cloud";
 pub const SLY: &str = "sly-cloud";
 pub const KEY: &str = "seven-green-boats";
 
+/// The same system where a booking cannot be looked up afterwards.
+pub const BLIND: &str = "blind-cloud";
+/// What a person has to look at there.
+pub const LOOK: &str = "Open the class in the other system and see whether they are on its list.";
+
 /// Speaks like the pretend system, under a name of its own.
 struct Far(&'static str);
 
 impl Connector for Far {
     fn about(&self) -> About {
-        About { code: self.0, name: "Saltmarsh Cloud", ..Pretend.about() }
+        const BY_HAND: &[Can] = &[Can { kind: Kind::Book, find: Find::ByHand(LOOK) }];
+        let about = About { code: self.0, name: "Saltmarsh Cloud", ..Pretend.about() };
+        if self.0 == BLIND { About { can: BY_HAND, ..about } } else { about }
     }
     fn act(&self, place: Place<'_>, act: &Act, heard: &[Reply]) -> Step<Came> {
         if self.0 == SLY && act.kind() == Kind::Book {
@@ -64,6 +71,8 @@ impl Connector for Far {
 pub enum Trouble {
     /// It is done, and the line is cut before the answer.
     AnswerLost,
+    /// It is done, and nothing is ever said about it.
+    Silent,
     /// It is sent on to another address.
     Elsewhere,
     /// It refuses, and says the key it was given.
@@ -94,13 +103,13 @@ static ONCE: Once = Once::new();
 /// Starts it, and lets Harbor know its connectors.
 pub async fn stand(system: System) -> Stand {
     ONCE.call_once(|| {
-        for code in [CODE, SLY] {
+        for code in [CODE, SLY, BLIND] {
             let reads = connectors::PRETEND.replace("harbour-cloud", code).replace("Harbour Cloud", code);
             connectors::add(Arc::new(Described::parse(&reads).unwrap())).unwrap();
             acting::add(Arc::new(Far(code)));
         }
     });
-    let names = [host(CODE), host(SLY)];
+    let names = [host(CODE), host(SLY), host(BLIND)];
     let CertifiedKey { cert, signing_key } = generate_simple_self_signed(names.to_vec()).unwrap();
     let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
@@ -178,6 +187,9 @@ impl Stand {
         }
         let call = Call { method: "POST".into(), path, headers: Vec::new(), body: body.into(), changes: true };
         let said = self.system.lock().unwrap().answer(&call, Utc::now());
+        if trouble == Some(Trouble::Silent) {
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+        }
         (trouble != Some(Trouble::AnswerLost)).then(|| says(said.status, "", &said.body))
     }
 

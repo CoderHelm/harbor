@@ -101,6 +101,8 @@ pub struct Effect {
     pub set_aside: Vec<Set>,
     /// The published price it takes, when it takes one. Send it back as `shown` to save.
     pub plan_price: Option<PlanPrice>,
+    /// Tell the member this first. The club's current system decides, and may charge for it.
+    pub current_system: Option<String>,
 }
 
 fn moment(life: &Life, on: NaiveDate) -> Moment {
@@ -216,5 +218,6 @@ pub(super) fn of(
         fee_minor: fees(&after.life) - before.map_or(0, |b| fees(&b.life)),
         set_aside,
         plan_price: None,
+        current_system: None,
     }
 }

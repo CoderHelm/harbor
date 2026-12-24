@@ -1,0 +1,146 @@
+//! What a member's app shows at the door: a pass for the codes the phone makes itself, and the code of the club's
+//! current system while that decides who comes in.
+
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::{HeaderValue, header};
+use axum::response::{IntoResponse, Response};
+use chrono::{DateTime, Utc};
+use harbor_core::acting::{Ask, Drawn, Ended, Word};
+use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
+use tokio::task::JoinSet;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::mine::refused;
+use super::pass::{self, Holder};
+use super::{About, Link, Way, their_id, way_now, wire};
+use crate::app::App;
+use crate::developer::door::Member;
+use crate::developer::me::acts_for;
+use crate::error::{Error, Problem, Result};
+
+/// Somebody stands at the door and looks at their phone.
+const WAIT: Duration = Duration::from_secs(3);
+/// More than a family has. It keeps one request from taking every place of a connection.
+const MOST: usize = 8;
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct EntryAsk {
+    pub club_id: Uuid,
+    /// Take the entry code from the phone that has it now. Ask the member first.
+    #[serde(default)]
+    pub move_here: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EntryCards {
+    pub club_id: Uuid,
+    /// The member first, then each child they may book for.
+    pub cards: Vec<EntryCard>,
+}
+
+/// Show `code` while it is good. Without one, show the codes the phone makes with `pass`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EntryCard {
+    pub person_id: Uuid,
+    /// Empty when this sign-in is tied to no key, since such an app can sign no codes.
+    pub pass: Option<EntryPass>,
+    /// What the club's current system gave for this moment.
+    pub code: Option<EntryCode>,
+}
+
+/// It names nobody and opens nothing without the key of this phone.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EntryPass {
+    pub id: Uuid,
+    /// Ask again before then. Each request makes it longer.
+    pub good_until: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EntryCode {
+    pub text: String,
+    /// `qr` or `code_128`.
+    pub drawn: String,
+    /// Ask again then. Empty when the current system does not say.
+    pub good_until: Option<DateTime<Utc>>,
+}
+
+/// The way to the system that gives this person's code, when that is not Harbor.
+async fn giver(db: &mut PgConnection, club: Uuid, person: Uuid) -> Result<Option<Box<Link>>> {
+    match way_now(db, About { club, area: "access", person: Some(person), activity: None }).await {
+        Ok(Way::There(link)) => Ok(link.connector.about().gives_codes.then_some(link)),
+        Ok(Way::Here) => Ok(None),
+        // Harbor has no say at the doors of this club.
+        Err(Error::Told(_)) => Err(refused("")),
+        Err(broken) => Err(broken),
+    }
+}
+
+/// The codes for the door, for the member and their children. Ask again when the member opens the card.
+#[utoipa::path(post, path = "/v1/me/entry-cards", operation_id = "readMyEntryCards", tag = "Me", request_body = EntryAsk,
+    responses((status = 200, body = EntryCards), (status = 401, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 503, body = Problem)))]
+pub async fn cards(State(app): State<App>, me: Member, Json(body): Json<EntryAsk>) -> Result<Response> {
+    me.asks("entry")?;
+    let club = body.club_id;
+    me.site.shows(club)?;
+    // The answer opens doors, so it is not kept for a repeat. The same request again gives the same passes.
+    let mut tx = app.pool.begin().await?;
+    let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.club WHERE id = $1)").bind(club).fetch_one(&mut *tx).await?;
+    if !known {
+        return Err(Error::not_found("club"));
+    }
+    let people = acts_for(&mut tx, &me, "book_for").await?;
+    let mut givers = Vec::new();
+    for person in people.iter().take(MOST) {
+        if let Some(link) = giver(&mut tx, club, *person).await?
+            && let Some(theirs) = their_id(&mut tx, &link.source, "people", *person).await?
+        {
+            givers.push((*person, link, theirs));
+        }
+    }
+    let by = Holder { person: me.id, session: me.session };
+    let passes = pass::keep(&mut tx, &me.actor(), by, &people, body.move_here).await?;
+    let ids: Vec<Uuid> = passes.iter().map(|(_, pass)| *pass).collect();
+    let good: Vec<(Uuid, Uuid, DateTime<Utc>)> =
+        sqlx::query_as("SELECT person_id, id, until FROM access.live_pass WHERE id = ANY ($1)").bind(&ids).fetch_all(&mut *tx).await?;
+    tx.commit().await?;
+    app.publish().await;
+
+    let mut asking = JoinSet::new();
+    for (person, link, theirs) in givers {
+        let app = app.clone();
+        asking.spawn(async move { (person, wire::ask(&app, &link, &Ask::CodeFor { person: theirs }, WAIT).await) });
+    }
+    let mut codes = Vec::new();
+    while let Some(asked) = asking.join_next().await {
+        match asked.map_err(anyhow::Error::from)? {
+            (person, Ended::Said(Word::Code { text, drawn, good_until })) => codes.push((person, text, drawn, good_until)),
+            // What it said is for the log of the club. The code itself is in no log.
+            (_, Ended::NotReached(why) | Ended::NotKnown(why) | Ended::Said(Word::Unclear(why))) => tracing::warn!(club = %club, why, "no entry code came"),
+            _ => {}
+        }
+    }
+    let cards: Vec<EntryCard> = people
+        .into_iter()
+        .map(|person| EntryCard {
+            person_id: person,
+            pass: good.iter().find(|g| g.0 == person).map(|(_, id, until)| EntryPass { id: *id, good_until: *until }),
+            code: codes.iter().find(|c| c.0 == person).map(|(_, text, drawn, good_until)| EntryCode {
+                text: text.clone(),
+                drawn: if *drawn == Drawn::Qr { "qr" } else { "code_128" }.into(),
+                good_until: *good_until,
+            }),
+        })
+        .collect();
+    // Nothing to show for the member themselves.
+    if cards.first().is_none_or(|c| c.pass.is_none() && c.code.is_none()) {
+        let there = giver(&mut *app.pool.acquire().await?, club, me.id).await?.is_some();
+        return Err(if there { refused("not_reachable") } else { Error::because(409, "key_needed", "Entry codes need a sign-in that is tied to a key.") });
+    }
+    Ok(([(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))], Json(EntryCards { club_id: club, cards })).into_response())
+}

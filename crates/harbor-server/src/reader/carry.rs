@@ -138,16 +138,22 @@ async fn addresses(host: &str) -> Result<Vec<SocketAddr>, Lost> {
     if !matches!(Url::parse(&format!("https://{host}")).ok().and_then(|u| u.domain().map(|d| d == host)), Some(true)) {
         return Err(not_sent("That is not the name of a system."));
     }
-    let found = match timeout(CONNECT, tokio::net::lookup_host((host, 443))).await {
-        Ok(Ok(found)) => found.filter(|a| public(a.ip())).collect::<Vec<_>>(),
-        _ => return Err(not_sent("The address of the system was not found.")),
-    };
+    match timeout(CONNECT, tokio::net::lookup_host((host, 443))).await {
+        Ok(Ok(found)) => chosen(found),
+        _ => Err(not_sent("The address of the system was not found.")),
+    }
+}
+
+fn chosen(found: impl Iterator<Item = SocketAddr>) -> Result<Vec<SocketAddr>, Lost> {
+    let found: Vec<_> = found.filter(|a| public(a.ip())).collect();
     if found.is_empty() { Err(not_sent("The address is inside a private network, and Harbor does not call it.")) } else { Ok(found) }
 }
 
-/// Never another address, never without encryption, and never a second time by itself.
-fn client() -> reqwest::ClientBuilder {
+/// Calls these addresses under this name, and never looks the name up again. The certificate has to be for the name.
+/// Never without encryption, and never a second time by itself.
+fn client(host: &str, at: &[SocketAddr]) -> reqwest::ClientBuilder {
     Client::builder()
+        .resolve_to_addrs(host, at)
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
@@ -230,10 +236,10 @@ impl Outside {
         #[cfg(debug_assertions)]
         if let Some(near) = self.near.iter().find(|n| n.host == host) {
             let trust = reqwest::Certificate::from_pem(&near.certificate).map_err(|_| not_sent("The certificate of the test cannot be read."))?;
-            let http = client().tls_certs_merge([trust]).resolve(&host, near.at).build().map_err(|_| not_sent("Harbor could not get ready to call."))?;
+            let http = client(&host, &[near.at]).tls_certs_merge([trust]).build().map_err(|_| not_sent("Harbor could not get ready to call."))?;
             return Ok(Line { http, base: format!("https://{host}:{}", near.at.port()), host, about, settings, key, until });
         }
-        let http = client().resolve_to_addrs(&host, &addresses(&host).await?).build().map_err(|_| not_sent("Harbor could not get ready to call."))?;
+        let http = client(&host, &addresses(&host).await?).build().map_err(|_| not_sent("Harbor could not get ready to call."))?;
         Ok(Line { http, base: format!("https://{host}"), host, about, settings, key, until })
     }
 
@@ -314,5 +320,62 @@ mod tests {
         }
         let lost = addresses("localhost").await.unwrap_err();
         assert!(!lost.left && lost.words.contains("private network"), "{}", lost.words);
+
+        let at = |all: &[&str]| all.iter().map(|a| SocketAddr::new(a.parse().unwrap(), 443)).collect::<Vec<_>>();
+        let mixed = at(&["10.0.0.1", "1.1.1.1", "::ffff:169.254.169.254", "2606:4700::1111", "fd00:ec2::254", "2002:a00:1::1"]);
+        assert_eq!(chosen(mixed.into_iter()).unwrap(), at(&["1.1.1.1", "2606:4700::1111"]));
+        assert!(chosen(at(&["::1", "64:ff9b::a00:1"]).into_iter()).is_err());
+    }
+
+    /// Answers one encrypted call with these words, and counts who came.
+    async fn answers(listener: tokio::net::TcpListener, names: &str, words: &'static str) -> (Vec<u8>, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio_rustls::rustls::{ServerConfig, crypto::aws_lc_rs, pki_types::PrivateKeyDer};
+        let made = rcgen::generate_simple_self_signed([names.to_string()]).unwrap();
+        let config = ServerConfig::builder_with_provider(std::sync::Arc::new(aws_lc_rs::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![made.cert.der().clone()], PrivateKeyDer::Pkcs8(made.signing_key.serialize_der().into()))
+            .unwrap();
+        let (tls, came) = (tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(config)), std::sync::Arc::<std::sync::atomic::AtomicUsize>::default());
+        let count = came.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let Ok(mut stream) = tls.accept(stream).await else { continue };
+                let _ = stream.read(&mut [0; 4096]).await;
+                let reply = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{words}", words.len());
+                let _ = stream.write_all(reply.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        (made.cert.pem().into_bytes(), came)
+    }
+
+    /// `localhost` stands for a name that now leads somewhere else than when it was checked. Linux has every 127.0.0.x.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_name_that_changes_after_the_check_is_called_where_it_was_checked() {
+        use std::sync::atomic::Ordering::SeqCst;
+        use tokio::net::TcpListener;
+        let checked = TcpListener::bind("127.0.0.2:0").await.unwrap();
+        let at = checked.local_addr().unwrap();
+        let inside = TcpListener::bind(("127.0.0.1", at.port())).await.unwrap();
+        assert!(tokio::net::lookup_host(("localhost", at.port())).await.unwrap().all(|a| a != at), "the name leads elsewhere by now");
+        let (certificate, came) = answers(checked, "localhost", "the checked one").await;
+        let (theirs, inside) = answers(inside, "localhost", "the one inside").await;
+        let trust = [certificate, theirs].map(|c| reqwest::Certificate::from_pem(&c).unwrap());
+        let http = client("localhost", &[at]).tls_certs_merge(trust).build().unwrap();
+        let url = format!("https://localhost:{}/", at.port());
+        assert_eq!(http.get(&url).send().await.unwrap().text().await.unwrap(), "the checked one");
+        assert_eq!((came.load(SeqCst), inside.load(SeqCst)), (1, 0));
+
+        // The right address with a certificate for another name is not the right system.
+        let other = TcpListener::bind("127.0.0.2:0").await.unwrap();
+        let at = other.local_addr().unwrap();
+        let (certificate, _) = answers(other, "somebody-else.example", "somebody else").await;
+        let http = client("localhost", &[at]).tls_certs_merge([reqwest::Certificate::from_pem(&certificate).unwrap()]).build().unwrap();
+        assert!(http.get(format!("https://localhost:{}/", at.port())).send().await.unwrap_err().is_connect());
     }
 }
