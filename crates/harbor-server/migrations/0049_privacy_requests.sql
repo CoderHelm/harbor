@@ -326,7 +326,7 @@ DECLARE p privacy.period; day date; this uuid := gen_random_uuid(); n bigint; se
 BEGIN
   SELECT * INTO p FROM privacy.period WHERE kind = of_kind FOR UPDATE;
   IF p.kind IS NULL OR NOT p.by_itself OR of_kind IN ('former', 'leads', 'books', 'moves') THEN
-    RAISE EXCEPTION 'nobody has chosen that this goes by itself' USING ERRCODE = 'HB020';
+    RAISE EXCEPTION 'nobody has chosen that this goes by itself' USING ERRCODE = 'HB040';
   END IF;
   day := least(up_to, (platform.today(NULL) - make_interval(months => p.months))::date);
   n := privacy.waiting(of_kind, day);

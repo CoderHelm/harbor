@@ -219,7 +219,7 @@ async fn what_is_not_settled_stands_against_it(pool: PgPool) {
     // The database looks again by itself, whatever the program says.
     let erasure: Uuid = sqlx::query_scalar("UPDATE privacy.erasure SET agreed_by = '{}', agreed_at = now() RETURNING id").fetch_one(db).await.unwrap();
     let e = sqlx::query("SELECT privacy.erase($1)").bind(erasure).execute(db).await.unwrap_err();
-    assert_eq!(e.as_database_error().unwrap().code().unwrap(), "HB020");
+    assert_eq!(e.as_database_error().unwrap().code().unwrap(), "HB040");
     app_run(&p, erasure).await;
     let there: String = sqlx::query_scalar("SELECT first_name FROM people.person WHERE id = $1").bind(p.ada).fetch_one(db).await.unwrap();
     assert_eq!(there, "Ada");
