@@ -830,3 +830,13 @@ instead = '    if let Some((name,)) = busy.filter(|_| false) {'
 file = "crates/harbor-server/src/imports.rs"
 line = '    while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)").bind(key).fetch_one(&mut lock).await? {'
 instead = '    while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1) OR true").bind(key).fetch_one(&mut lock).await? {'
+
+[[break]]
+name = "a debit the bank took back is only argued about, and nobody owes it"
+on = "server"
+stories = ["a_first_month_paid_from_a_bank_comes_back_after_days"]
+says = "NOBODY IS TOLD that the bank took the first month back"
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/adyen.rs"
+line = '"CHARGEBACK" => dispute(item, false, if debit || matches!('
+instead = '"CHARGEBACK" => dispute(item, false, if (debit && item.is_null()) || matches!('
