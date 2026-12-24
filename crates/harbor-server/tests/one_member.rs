@@ -91,6 +91,9 @@ async fn the_front_desk_sees_the_money_of_one_member_and_not_of_the_club(pool: P
         ] {
             assert_eq!(status(&desk, &path).await, 403, "{role} {path}");
         }
+        // Nobody named is not everybody.
+        let all = desk.get("/v1/billing/accounts").await;
+        assert_eq!((all.status.as_u16(), &all.body["field"]), (422, &json!("person_id")), "{role} {}", all.body);
         // Another club, and a company, are as good as not there.
         let missing = desk.get(&format!("/v1/billing/accounts/{NOBODY}")).await;
         for other in [there.accounts[0].to_string(), theirs.clone()] {
@@ -130,6 +133,22 @@ async fn who_plans_the_schedule_sees_no_money(pool: PgPool) {
     let today = finance.get("/v1/overview").await.body;
     assert_eq!(today["clubs"][0]["monthly_minor"], json!(25_800), "{today}");
     assert!(today["attention"].as_array().unwrap().contains(&json!({ "code": "owes", "count": 1 })), "{today}");
+}
+
+/// The page with a day of their own is for coaches only.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_session_says_who_teaches(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let (desk, coach) = (as_role(&w, "Front desk").await, as_role(&w, "Coach").await);
+    sqlx::query("INSERT INTO bookings.instructor (id, name, staff_user_id) SELECT gen_random_uuid(), 'Priya Santoro', id FROM platform.staff_user WHERE email = 'coach@example.com'")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    for (who, teaches) in [(&desk, false), (&coach, true)] {
+        assert_eq!(who.get("/v1/session").await.body["coach"], json!(teaches));
+    }
+    let key = with_key(&w.app, &["schedule.read"]).await;
+    assert_eq!(key.get("/v1/session").await.body["coach"], json!(false));
 }
 
 /// The rights at one club say nothing about another one.

@@ -14,7 +14,7 @@ export const rights: { group: string; items: [string, string][] }[] = [
   { group: "Settings", items: [["staff.manage", "Invite people and change roles"], ["settings.manage", "Change sign-in, API keys and updates"], ["webhooks.manage", "Send events to other systems"]] },
 ];
 /** Off unless somebody chooses them for a key, and marked wherever they show. */
-export const sensitive = ["health.read", "billing.write", "billing.refund"];
+export const sensitive = ["health.read", "accounts.read", "billing.read", "billing.write", "billing.refund"];
 /** Only someone who may do everything can give these to a key. */
 export const guarded = ["health.read"];
 /** What some mean for a key, which can do less with them than a person. */

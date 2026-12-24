@@ -118,7 +118,7 @@ test("a role that can do more than its work needs gives it back when somebody sa
     await page.screenshot({ path: `shots/roles-take-away-${width}.png` });
   }
   await offer.getByRole("button", { name: "Take away" }).click();
-  await expect(page.getByText("Role saved.")).toBeVisible();
+  await expect(page.getByText("Front desk can no longer: See billing for the whole club, See drafts of plans and pages.")).toBeVisible();
   expect(answered).toContain("accounts.read");
   expect(answered).not.toContain("billing.read");
   expect(answered).not.toContain("content.read");

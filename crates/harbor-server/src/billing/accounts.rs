@@ -206,6 +206,11 @@ pub async fn shown_by(db: &mut PgConnection, account: Uuid) -> Result<&'static s
 /// The accounts of a person or a company, at each club. Those of a person take `accounts.read`, those of a company `billing.read`.
 #[utoipa::path(get, path = "/v1/billing/accounts", operation_id = "findAccounts", tag = "Billing", params(AccountFind), responses((status = 200, body = [BillingAccount])))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<AccountFind>) -> Result<Json<Vec<BillingAccount>>> {
+    if q.person_id.is_none() && q.company_id.is_none() {
+        // Nobody named is no way to ask for everybody.
+        caller.need_any(&["accounts.read"])?;
+        return Err(Error::invalid("person_id", "Say whose accounts: a person or a company."));
+    }
     let clubs = caller.clubs(if q.company_id.is_some() { "billing.read" } else { "accounts.read" })?;
     let mut db = app.pool.acquire().await?;
     let ids: Vec<Uuid> = sqlx::query_scalar(

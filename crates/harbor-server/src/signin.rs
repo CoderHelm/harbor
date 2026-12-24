@@ -887,6 +887,8 @@ pub struct Session {
     pub way: Option<Way>,
     /// The name of the team, on a server that holds many.
     pub team: Option<String>,
+    /// Whether this person teaches, so that they have a day of their own.
+    pub coach: bool,
 }
 
 /// Who is signed in, and what they may do.
@@ -906,11 +908,13 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
             expires_at: None,
             way: None,
             team,
+            coach: false,
         })),
         Caller::Staff { id, name, email, session, proved_at, .. } => {
-            type More = (i32, DateTime<Utc>, bool, Option<Uuid>, Option<String>, Option<String>);
-            let (idle, expires_at, by_link, way, way_name, kind): More = sqlx::query_as(
-                "SELECT c.idle_minutes, s.expires_at, s.identity_id IS NULL, p.id, p.name, p.kind FROM platform.staff_session s CROSS JOIN platform.sign_in_setting c
+            type More = (i32, DateTime<Utc>, bool, Option<Uuid>, Option<String>, Option<String>, bool);
+            let (idle, expires_at, by_link, way, way_name, kind, coach): More = sqlx::query_as(
+                "SELECT c.idle_minutes, s.expires_at, s.identity_id IS NULL, p.id, p.name, p.kind, EXISTS (SELECT 1 FROM bookings.instructor WHERE staff_user_id = s.staff_user_id AND state = 'active')
+                 FROM platform.staff_session s CROSS JOIN platform.sign_in_setting c
                  LEFT JOIN platform.staff_identity i ON i.id = s.identity_id LEFT JOIN platform.sign_in_provider p ON p.id = i.provider_id WHERE s.id = $1",
             )
             .bind(session)
@@ -932,6 +936,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 expires_at: Some(expires_at),
                 way,
                 team,
+                coach,
             }))
         }
     }

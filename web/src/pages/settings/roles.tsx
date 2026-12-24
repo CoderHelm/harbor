@@ -36,11 +36,11 @@ const asks = (role: Role) => role.offered.length + role.offered_away.length > 0;
 /** What an update suggests for this role: a permission that is new, and ones it can do without. Either answer saves the role, and it is not asked again. */
 function Offer({ role }: { role: Role }) {
   const client = useQueryClient();
+  const { offered: more, offered_away: less } = role;
   const answer = useKept(
     (permissions: string[], key) => sure(() => api.PUT("/v1/roles/{id}", { params: { path: { id: role.id }, header: { "If-Match": `"${role.version}"` } }, headers: key, body: { name: role.name, about: role.about, permissions } })),
-    (_, permissions) => { for (const kind of ["roles", "session", "audit"]) client.invalidateQueries({ queryKey: [kind] }); toast(permissions === role.permissions ? `${role.name} stays as it is.` : "Role saved."); },
+    (_, permissions) => { for (const kind of ["roles", "session", "audit"]) client.invalidateQueries({ queryKey: [kind] }); toast(permissions === role.permissions ? `${role.name} stays as it is.` : less.length ? `${role.name} can no longer: ${less.map((p) => right(p)).join(", ")}.` : "Role saved."); },
   );
-  const { offered: more, offered_away: less } = role;
   const lacks = more.map((p) => right(p)).map((w) => (w.charAt(0).toLowerCase() + w.slice(1)).replace(" and ", " or ")).join(", ");
   const next = [...role.permissions.filter((p) => !less.includes(p)), ...more];
   const yes = !less.length ? "Allow" : !more.length ? "Take away" : "Change the role";
