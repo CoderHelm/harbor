@@ -2922,7 +2922,8 @@ async fn a_move_can_be_read_in_every_state_and_reading_it_leaves_nothing_behind(
     let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     let mut files = export("fay", month(0), "80.00");
-    let (first, last) = (month(0), month(1) - chrono::Days::new(1));
+    // The other system ran last month. This month is due, and nobody has billed it.
+    let (first, last) = (month(0) - chrono::Months::new(1), month(0) - chrono::Days::new(1));
     files.insert(
         "payments.csv".into(),
         format!("id,payer_person_id,club_id,membership_id,paid_on,period_from,period_to,kind,cause,result,amount,currency,payment_method_id\ny1,fay,N,m4,{first},{first},{last},card,recurring,paid,80.00,USD,t3\n").into_bytes(),
