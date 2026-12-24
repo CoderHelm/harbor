@@ -244,6 +244,16 @@ fn routes() -> Vec<(String, String)> {
     all
 }
 
+/// What needs nobody signed in. The table in tests/routes says which those are, and tests/roles.rs holds them to it.
+fn open_to_all() -> Vec<(String, String)> {
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut open = Vec::new();
+    for (path, item) in spec["paths"].as_object().unwrap() {
+        open.extend(item.as_object().unwrap().iter().filter(|o| o.1["security"] == json!([])).map(|o| (o.0.to_uppercase(), path.clone())));
+    }
+    open
+}
+
 // ------------------------------------------------------------- who reaches what
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -253,12 +263,7 @@ async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
     let token = ada["access_token"].as_str().unwrap();
     let (bearer, mut tried, mut moving) = (format!("Bearer {token}"), 0, 0);
     let session = format!("harbor={token}; __Host-harbor={token}");
-    // What needs nobody signed in. The table in tests/routes says which those are.
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut open = Vec::new();
-    for (path, item) in spec["paths"].as_object().unwrap() {
-        open.extend(item.as_object().unwrap().iter().filter(|o| o.1["security"] == json!([])).map(|o| (o.0.to_uppercase(), path.clone())));
-    }
+    let open = open_to_all();
     for (method, path) in routes() {
         let theirs = path.starts_with("/v1/oauth/") || path == "/v1/me" || path.starts_with("/v1/me/");
         if theirs || open.contains(&(method.clone(), path.clone())) {
@@ -304,13 +309,9 @@ async fn nothing_but_a_members_own_token_opens_their_things(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_publishable_key_opens_only_what_is_public(pool: PgPool) {
     let w = World::new(pool).await;
+    let open = open_to_all();
     for (method, path) in routes() {
-        if path.starts_with("/v1/public/")
-            || path.starts_with("/v1/oauth/")
-            || path.starts_with("/v1/session")
-            || path.starts_with("/.well-known/")
-            || path == "/v1/health"
-        {
+        if path.starts_with("/v1/public/") || open.contains(&(method.clone(), path.clone())) {
             continue;
         }
         for headers in [&[("x-harbor-key", w.key.as_str())][..], &[("x-api-key", w.key.as_str())]] {
@@ -1554,7 +1555,8 @@ async fn a_member_changes_only_their_contact_details(pool: PgPool) {
 async fn booking_twice_is_done_once_and_lists_come_in_pages(pool: PgPool) {
     let w = World::new(pool).await;
     let (ada, eve) = (w.sign_in("ada@example.com", &[]).await, w.sign_in("eve@example.com", &[]).await);
-    let class = w.class("open").await;
+    // Looked for before anything is booked, since two bookings can fill a class.
+    let (class, full) = (w.class("open").await, w.class("waitlist").await);
     let body = json!({ "class_id": class }).to_string();
     let book = async |who: &Value| {
         let bearer = format!("Bearer {}", who["access_token"].as_str().unwrap());
@@ -1565,7 +1567,6 @@ async fn booking_twice_is_done_once_and_lists_come_in_pages(pool: PgPool) {
     // The same key from somebody else is another request.
     assert_ne!(book(&eve).await.body["id"], a.body["id"]);
     assert_eq!(w.me(&ada, "POST", "/v1/me/bookings", Some(json!({ "class_id": class }))).await.status, 409);
-    let full = w.class("waitlist").await;
     assert_eq!(w.me(&ada, "POST", "/v1/me/bookings", Some(json!({ "class_id": full }))).await.status, 409);
     let waiting = w.me(&ada, "POST", "/v1/me/bookings", Some(json!({ "class_id": full, "or_wait": true }))).await.body;
     assert_eq!((waiting["state"].as_str(), waiting["in_line"].as_i64()), (Some("waiting"), Some(1)));

@@ -1117,7 +1117,10 @@ async fn no_route_takes_a_token_that_is_not_for_it(pool: PgPool) {
             &on_staff
         };
         let filled = path.split('/').map(|p| if p.starts_with('{') { Uuid::nil().to_string() } else { p.into() }).collect::<Vec<_>>().join("/");
-        for method in methods.as_object().unwrap().keys().filter(|m| ["get", "post", "put", "patch", "delete"].contains(&m.as_str())) {
+        for (method, about) in methods.as_object().unwrap() {
+            if about["security"] == json!([]) {
+                continue;
+            }
             for (name, value) in sent {
                 let client = common::Client::new(&w.app).with(name, value).with("x-harbor-request", "1").with("if-match", "\"1\"");
                 let r = client.send(&method.to_uppercase(), &filled, if method == "get" { None } else { Some(json!({})) }).await;

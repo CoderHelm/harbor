@@ -72,6 +72,8 @@ fn operations(item: &mut PathItem) -> impl Iterator<Item = &mut Operation> {
 }
 
 fn describe(path: &str, o: &mut Operation) {
+    // Written beside the route as `security(())`.
+    let for_anyone = o.security.as_ref().is_some_and(|s| s.iter().all(|one| *one == SecurityRequirement::default()));
     let none: [&str; 0] = [];
     let (needs, limited) = match path {
         p if p.starts_with("/v1/oauth/") => (vec![], true),
@@ -81,6 +83,7 @@ fn describe(path: &str, o: &mut Operation) {
         _ if matches!(o.operation_id.as_deref(), Some("health" | "signInOptions" | "signInWithLink" | "beginSignIn" | "finishSignIn" | "signOut")) => {
             (vec![], false)
         }
+        _ if for_anyone => (vec![], false),
         _ => (vec![SecurityRequirement::new("staff", none), SecurityRequirement::new("secret_key", none)], false),
     };
     let open = needs.is_empty();
