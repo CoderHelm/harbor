@@ -131,7 +131,7 @@ function Edit({ role, from, every, session }: { role?: Role; from?: Role; every:
         {save.error && !wrong("name") && !wrong("about") && <Failed error={save.error} />}
         <div className="actions end"><LinkButton to="/settings/roles">Cancel</LinkButton><Button type="submit" kind="main" busy={save.isPending}>{role ? "Save role" : "Add role"}</Button></div>
       </form>
-      {role && <div className="narrow last"><NeedsDirectory key={role.version} role={role} may={setsDirectory(session, role, every)} /></div>}
+      {role && <div className="narrow last"><NeedsDirectory key={role.version} role={role} after={changed} may={setsDirectory(session, role, every)} /></div>}
       {role && <div className="narrow last"><Section title="Delete this role">{holders ? <p>First give {role.people + role.groups === 1 ? "whoever has it" : "everyone who has it"} another role.</p> : <p><Button onClick={() => { remove.reset(); setRemoving(true); }}>Delete role</Button></p>}</Section></div>}
       {removing && (
         <Dialog title={`Delete ${role!.name}?`} onClose={() => setRemoving(false)}>
