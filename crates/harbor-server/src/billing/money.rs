@@ -569,6 +569,10 @@ pub async fn check_sums(app: &App, club: Uuid, now: DateTime<Utc>) -> Result<i64
             sqlx::query_scalar::<_, i64>("SELECT billing.mend_money($1, $2, $3)").bind(club).bind(since).bind(until - Days::new(1)).fetch_one(&mut *tx).await?;
         tx.commit().await?;
     }
+    let listed: i64 = sqlx::query_scalar("SELECT billing.mend_not_banked($1)").bind(club).fetch_one(&app.pool).await?;
+    if listed != 0 {
+        tracing::error!(alarm = "money_sums", %club, listed, "the list of payments that are not in the bank did not match them and has been put right");
+    }
     if wrong != 0 {
         tracing::error!(alarm = "money_sums", %club, wrong, "sums of the payments page did not match their lines and have been put right");
     }
