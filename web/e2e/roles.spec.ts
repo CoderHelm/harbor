@@ -8,6 +8,7 @@ const open: Record<string, string> = {
   "/programs": "Whoever plans classes looks after them, and everybody else books from the calendar. Nothing is left out: it has no money in it.",
   "/coaches": "Whoever plans classes looks after them. For everybody else the server leaves out what a coach is paid.",
   "/rooms": "Whoever plans classes looks after them, and everybody else sees the room of a class in the calendar. Nothing is left out: it has no money in it.",
+  "/images": "Whoever writes plans adds pictures there. Everybody else who reads plans sees the pictures with them. Nothing is left out: it has no money in it.",
   "/settings/clubs": "It lists the names of the clubs, which everybody who works at one reads for the choice at the top. The page is for adding clubs, and that is refused. Nothing is left out: a club has a name, a time zone and a currency there, and nothing about its billing.",
   "/weekly": "Everything on it is for changing the usual week. What comes of it is in the calendar. Nothing is left out: it has no money in it.",
   "/schedule-setup": "Everything on it is for changing how classes are booked. Nothing is left out: the only amounts are the fees for cancelling late and not coming, which members are told too.",
@@ -129,7 +130,7 @@ test("the menu shows a role what the server lets it read, and nothing else", asy
     }
     if (role.startsWith("Content")) for (const to of ["/plans", "/prices"]) {
       await theirs.goto(to);
-      await expect.soft(theirs.getByRole("table").getByText(/\$[\d,.]+ a month/).first(), `${role}: ${to}`).toBeVisible();
+      await expect.soft(theirs.getByRole("grid").getByText(/\$[\d,.]+ a month/).first(), `${role}: ${to}`).toBeVisible();
     }
     for (const to of ["/settings/clubs", "/settings/clubs/new"]) {
       await reads(theirs, to);

@@ -122,8 +122,8 @@ function File({ table, mapping, needs, onChange }: { table: Table; mapping: Mapp
             </div>
           )}
           {advice.map((n) => <p key={n.field}>{n.message}</p>)}
-          <ul className="columns-of" aria-label={`Columns of ${table.name}`}>{sketch.columns.filter((c) => first.has(c.heading)).map(row)}</ul>
-          {rest.length > 0 && <details open={first.size === 0}><summary>{many(rest.length, "column")} Harbor did not match</summary><ul className="columns-of">{rest.map(row)}</ul></details>}
+          <ul className="matches" aria-label={`Columns of ${table.name}`}>{sketch.columns.filter((c) => first.has(c.heading)).map(row)}</ul>
+          {rest.length > 0 && <details open={first.size === 0}><summary>{many(rest.length, "column")} Harbor did not match</summary><ul className="matches">{rest.map(row)}</ul></details>}
           {unsure && (
             <div className="dates">
               <Pick label="Dates like 03/04/2030 mean" value={table.dates ?? "month_first"} onChange={(v) => onChange({ ...table, dates: v as Table["dates"] })} hint={needs.find((n) => n.field === "dates")?.message}>

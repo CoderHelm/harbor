@@ -13,7 +13,9 @@ A list with `/page` in its address takes the same questions, whatever is in it.
 | --- | --- |
 | Members | `/v1/people/page` |
 | Who owes | `/v1/unpaid/page` |
-| Plans | `/v1/plans/page` |
+| Products, prices and rules | `/v1/content/page` |
+| What everything costs | `/v1/prices/page` |
+| Club hours | `/v1/club-hours/page` |
 | Staff | `/v1/staff/page` |
 | Coaches | `/v1/instructors/page` |
 
@@ -79,20 +81,55 @@ One row for each person who owes. What a company owes is at `/v1/billing/debts`.
 | **`told_on`** | `from`, `to`, `empty`: the last reminder |
 | **`club`** | Only to sort by: where the money is owed |
 
-### Plans
+### Products, prices and rules
+
+Everything a club sells, asks for and says is in one list. Name the kinds you want, such as `where=kind:any:plan,pack`.
+
+| Field | Operators |
+| --- | --- |
+| **`name`** | Only to sort by. A price has the name of what it is for |
+| **`kind`** | `any`, `none`: the codes of `/v1/content/kinds`, such as `plan`, `price` or `freeze_policy` |
+| **`state`** | `any`, `none`: `live`, `later` when its day has not come, `draft` when it was never published, `gone` when it is not offered any more |
+| `draft` | `any`, `none`, `empty`: how far its draft is, `writing`, `asked`, `sent_back` or `approved` |
+| `club_id` | `any`, `none`: for this club or for every club |
+| **`club`** | Only to sort by. What is for every club comes first |
+| **`price`** | `over`, `under`, `empty` |
+| **`members`** | `over`, `under`: memberships on a plan, frozen ones included. It needs the permission `people.read` |
+| **`billed`** | `over`, `under`: what the members of a plan are billed a month. It needs the permission `billing.read` |
+| **`starts_on`**, **`ends_on`** | `from`, `to`, `empty`: the first and the last day of a price or a discount |
+| **`changes_on`** | `from`, `to`, `empty`: the day the price changes |
+| **`changed_at`** | `from`, `to` |
+
+The price of a product is the one of the club in `scope`. Without `scope` it is the one that counts at most clubs.
+
+### What everything costs
+
+One row for each product that is sold today, with its lowest and its highest price.
+
+| Field | Operators |
+| --- | --- |
+| **`name`**, **`club`** | Only to sort by |
+| **`kind`** | `any`, `none`: `plan`, `pack`, `service`, `fee`, `retail` |
+| `club_id` | `any`, `none`: sold there |
+| **`lowest`**, **`highest`** | `over`, `under` |
+| **`prices`** | `over`, `under`: how many prices it has, those that begin later included |
+| **`clubs`** | `over`, `under`: clubs that have a price for it today |
+| **`missing`** | `over`, `under`: clubs that sell it and have no price. `where=missing:over:0` finds them |
+| **`next_on`** | `from`, `to`, `empty`: the next day one of its prices changes, begins or ends |
+
+A price in another currency than the club's does not count there. `/v1/content/{id}/prices` has what one product costs at each club.
+
+### Club hours
+
+One row for each club that is not closed.
 
 | Field | Operators |
 | --- | --- |
 | **`name`** | Only to sort by |
-| `state` | `any`, `none`: `live`, `later` when its day has not come, `draft` |
-| `every` | `any`, `none`: `monthly`, `yearly`, `once` |
-| `club_id` | `any`, `none`: sold there |
-| **`price`** | `over`, `under`, `empty` |
-| **`members`** | `over`, `under`: memberships on it, frozen ones included |
-| **`billed`** | `over`, `under`: what its members are billed a month. It needs the permission `billing.read` |
-| **`changes_on`** | `from`, `to`, `empty`: the day the price changes |
-
-A price is the one of the club in `scope`. Without `scope` it is the one that counts at most clubs.
+| `club_id` | `any`, `none` |
+| `set` | `is`: somebody wrote its hours |
+| **`next_on`** | `from`, `to`, `empty`: the next day with other hours, such as a holiday |
+| **`changed_at`** | `from`, `to` |
 
 ### Staff
 
@@ -129,7 +166,7 @@ The answer has `next` for the rows below and `prev` for those above. Send `next`
 
 The first page also has `total`. Up to 10,000 rows it is always counted. For more it can be about right, and then `exact` is `false`.
 
-The first page of who owes and of the plans has `sums` as well: an amount for each currency, over every row the question finds. To add up a few rows, ask for them by id: `where=id:any:` with the ids.
+The first page of who owes has `sums` as well: an amount for each currency, over every row the question finds. To add up a few rows, ask for them by id: `where=id:any:` with the ids.
 
 To draw a scroll bar, ask the same question at the address that ends in `/marks`. It gives about a hundred places, spread evenly over the list. Each has an `after` that opens the list there. For a closer look at one part, send the `after` of one place as `after` and that of the next as `until`.
 

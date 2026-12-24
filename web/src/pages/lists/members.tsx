@@ -34,11 +34,12 @@ const all: Col<Person>[] = [
   { key: "company", name: "Company", width: 170, off: true, cell: (r) => r.company },
 ];
 const owes = (r: Person) => (r.owes_minor && r.owes_minor > 0 && r.currency ? <span className="late">{money(r.owes_minor, r.currency)}</span> : null);
-const withoutMoney = all.filter((c) => c.key !== "owes");
 const views: View[] = [
   { id: "all", name: "All" }, { id: "owing", name: "Owing", where: ["owes:empty:no"], sort: "-owes" }, { id: "frozen", name: "Frozen", where: ["status:any:frozen"] },
   { id: "leaving", name: "Leaving soon", where: ["status:any:leaving"] }, { id: "missing", name: "Something missing", where: ["needs:empty:no"], later: true },
 ];
+/** Who owes is for whoever sees the billing of the club. The others see it on the page of the one in front of them. */
+const withoutMoney = all.filter((c) => c.key !== "owes").map((c): Col<Person> => (c.key === "status" ? { ...c, cell: (r) => <Standing row={{ ...r, owes_minor: 0 }} />, small: undefined } : c));
 /** What the lines of the Overview, and links from before, ask for. */
 const standings: Record<string, string> = {
   owes: "view=owing", frozen: "view=frozen", ending_soon: "view=leaving", no_guardian: "own=1&where=needs:any:guardian", no_payment_method: "own=1&where=needs:any:way_to_pay", nobody_covered: "own=1&where=needs:any:nobody_covered",
@@ -71,7 +72,7 @@ function Everyone() {
   return (
     <>
       <ListPage<Person>
-        list="people" title="Members" noun={["person", "people"]} hint="Name, number, phone or email" sort="name" first={{ ...first, width: 270 }} columns={columns} views={bills ? views : views.filter((v) => v.id !== "owing")} fields={fields} to={(r) => `/members/${r.id}`}
+        jump list="people" title="Members" noun={["person", "people"]} hint="Name, number, phone or email" sort="name" first={{ ...first, width: 270 }} columns={columns} views={bills ? views : views.filter((v) => v.id !== "owing")} fields={fields} to={(r) => `/members/${r.id}`}
         actions={<>{sells && <LinkButton to="/members/join">Sell a membership</LinkButton>}{adds && <Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}</>} bulk={bulk}
         empty={{ title: "No members yet", children: "Bring them from your old system, or add one by hand.", action: <LinkButton to="/move">Move your data in</LinkButton> }}
         panel={(r, close) => <Beside key={r.id} row={r} onClose={close} />}

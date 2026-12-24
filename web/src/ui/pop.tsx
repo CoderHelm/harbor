@@ -34,7 +34,7 @@ export function Pop({ at, end, onClose, children, className = "", ...rest }: HTM
   return <div {...rest} ref={box} popover="manual" className={`pop ${className}`}>{children}</div>;
 }
 
-export type Action = { name: string; do?: () => void; to?: string; /** Starts a new group. */ line?: boolean; /** For a menu that chooses one of several. */ on?: boolean; /** A second line. */ note?: string };
+export type Action = { name: string; do?: () => void; to?: string; /** Starts a new group. */ line?: boolean; /** The same, with a name over it. */ group?: string; /** For a menu that chooses one of several. */ on?: boolean; /** A second line. */ note?: string };
 
 /** A button with a menu. Arrows move, typing jumps, Escape goes back to the button. `look` is the class of the button, and `label` its name when `words` are not enough. */
 export function Menu({ label, words, look = "button plain", items, end = true }: { label?: string; words: ReactNode; look?: string; items: Action[]; end?: boolean }) {
@@ -74,7 +74,7 @@ export function Menu({ label, words, look = "button plain", items, end = true }:
             const inside = <>{i.note ? <span>{i.name}<small>{i.note}</small></span> : i.name}{i.on && <Icon name="check" size={16} />}</>;
             return (
               <Fragment key={i.name}>
-                {i.line && <hr />}
+                {i.group ? <p role="presentation">{i.group}</p> : i.line && <hr />}
                 {i.to ? <Link {...said} to={i.to} onClick={() => setOpen(false)}>{inside}</Link> : <button type="button" {...said} onClick={() => { close(); i.do?.(); }}>{inside}</button>}
               </Fragment>
             );
