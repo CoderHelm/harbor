@@ -134,7 +134,7 @@ async fn every_field_under_rules_changes_what_happens(pool: PgPool) {
         ("freeze_policy", "counts") => json!(false),
         ("freeze_policy", "days_a_year") => json!(60),
         ("freeze_policy", "back_days") => json!(20),
-        ("freeze_policy", "min_days") => json!(60),
+        ("freeze_policy", "min_days") => json!(20),
         ("freeze_policy", "max_days") => json!(20),
         ("freeze_policy", "times_a_year") => json!(1),
         ("freeze_policy", "year") => json!("own"),
