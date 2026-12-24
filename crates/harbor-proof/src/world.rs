@@ -330,6 +330,8 @@ pub fn shopper(n: usize) -> String {
 pub(crate) fn program(path: &Path, clock: &Path) -> Result<Command> {
     let mut c = Command::new(path);
     let load = if cfg!(target_os = "macos") { "DYLD_INSERT_LIBRARIES" } else { "LD_PRELOAD" };
+    // With PROOF_FILES the disk has the same time. Without it five minutes never pass between two files, and nobody can let
+    // go of a payment: run 51506242525 of the workflows had eight red stories of it.
     c.env(load, setting("PROOF_SHIFT")?).env("PROOF_CLOCK", clock).env("PROOF_FILES", "yes").stdin(Stdio::null()).kill_on_drop(true);
     Ok(c)
 }
@@ -1185,6 +1187,28 @@ impl World {
 
     pub fn minutes(&self, minutes: i64) -> Result<()> {
         self.clock.set(self.clock.shift()? + minutes * 60)
+    }
+
+    /// The clock ran ahead when the provider was asked, and was set right since. Gives how many marks of a question have
+    /// a later time than it is.
+    pub fn questions_were_asked_ahead(&self, by: TimeDelta) -> Result<usize> {
+        if let Some(cloud) = self.cloud() {
+            return Ok(cloud.date_later("payments/asking/", by));
+        }
+        let (mut dated, mut folders) = (0, vec![self.files.path().join("files/payments/asking")]);
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).with_context(|| format!("listing {}", folder.display()))? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    let at = std::fs::metadata(&path)?.modified()? + by.to_std()?;
+                    std::fs::File::options().write(true).open(&path)?.set_modified(at)?;
+                    dated += 1;
+                }
+            }
+        }
+        Ok(dated)
     }
 
     /// Makes two records of one person one. The second goes into the first.
