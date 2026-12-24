@@ -497,7 +497,11 @@ async fn a_website_reads_what_is_published_and_nothing_else(pool: PgPool) {
     let all = site.get("/v1/published").await;
     let text = all.body.to_string();
     assert!(!text.contains("HUSH") && !text.contains("Never say this") && !text.contains("Swim") && !text.contains("4000"), "{text}");
-    assert_eq!(all.body["records"].as_array().unwrap().len(), 1);
+    // The plan, and the rules for freezing and leaving that every club begins with.
+    let rules =
+        all.body["records"].as_array().unwrap().iter().filter(|r| ["freeze_kind", "freeze_policy", "cancel_policy"].contains(&r["kind"].as_str().unwrap()));
+    let rules = rules.count();
+    assert_eq!((rules, all.body["records"].as_array().unwrap().len()), (5, 6), "{text}");
 
     let tag = all.headers["etag"].to_str().unwrap().to_string();
     assert!(all.headers["cache-control"].to_str().unwrap().starts_with("public, max-age="));
@@ -506,7 +510,7 @@ async fn a_website_reads_what_is_published_and_nothing_else(pool: PgPool) {
     assert_eq!((same.status.as_u16(), same.bytes.len()), (304, 0));
     ok(c.publish(&page, None).await);
     let fresh = again.get("/v1/published").await;
-    assert_eq!((fresh.status.as_u16(), fresh.body["records"].as_array().unwrap().len()), (200, 2));
+    assert_eq!((fresh.status.as_u16(), fresh.body["records"].as_array().unwrap().len()), (200, 7));
     let one = ok(site.get("/v1/published?kind=page&path=swim").await);
     assert_eq!(one["records"][0]["html"]["body"], "<p>Dive &amp; &lt;b&gt;swim&lt;/b&gt;</p>");
     // Asked for one club, a plan comes with what it costs there.
