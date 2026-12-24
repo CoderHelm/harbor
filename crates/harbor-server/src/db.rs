@@ -44,6 +44,7 @@ pub(crate) fn young_enough(about: &PoolConnectionMetadata) -> bool {
 /// How long one question of a function on AWS may take, by its `HARBOR_ROLE`. A request for a page ends after 29 seconds, and
 /// without this the database would go on with its question long after nobody waits for the answer.
 pub fn within(role: &str, options: PgConnectOptions) -> PgConnectOptions {
+    let options = options.options(FOR_LISTS);
     match role {
         // Imports, exports, billing runs and the regular work, changes of the database, and what looks after copies and teams.
         "worker" | "migrate" | "keeper" | "operator" => options,
@@ -135,6 +136,16 @@ mod tests {
     fn a_wait_for_a_connection_ends_before_the_request_does() {
         for (said, seconds) in [(None, 25), (Some("4"), 4), (Some(""), 25), (Some("0"), 25), (Some("90"), 25), (Some("soon"), 25)] {
             assert_eq!(patience(said).as_secs(), seconds, "{said:?}");
+        }
+    }
+
+    #[test]
+    fn no_function_has_its_questions_compiled() {
+        for role in ["api", "worker", "migrate", "keeper", "operator"] {
+            let asked = within(role, PgConnectOptions::new().options([("idle_session_timeout", "60s")]));
+            let said = asked.get_options().unwrap_or_default();
+            assert!(said.contains("jit=off") && said.contains("idle_session_timeout=60s"), "{role}: {said}");
+            assert_eq!(said.contains("statement_timeout=25s"), role == "api", "{role}: {said}");
         }
     }
 

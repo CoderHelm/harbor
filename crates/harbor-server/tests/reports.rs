@@ -5,7 +5,7 @@ mod common;
 mod town;
 
 use chrono::{Duration, NaiveDate, Utc};
-use common::{Browser, with_key};
+use common::{Browser, program, with_key};
 use harbor::schedule::time;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -195,22 +195,22 @@ async fn a_count_that_is_off_is_put_right_and_said(pool: PgPool) {
     let t = Town::new(pool).await;
     let (right, wrong) = (class(&t, t.club, 1, 10, [3, 1, 0, 0]).await, class(&t, t.club, 1, 10, [4, 0, 1, 0]).await);
     let now = Utc::now();
-    assert_eq!(harbor::reports::mend(&t.app, now).await.unwrap(), 0);
+    assert_eq!(harbor::reports::mend(&program(&t.app).await, now).await.unwrap(), 0);
     t.sql(&format!("UPDATE bookings.session SET came = 9, cancelled_late = 0 WHERE id = '{wrong}'")).await.unwrap();
-    assert_eq!(harbor::reports::mend(&t.app, now).await.unwrap(), 1);
+    assert_eq!(harbor::reports::mend(&program(&t.app).await, now).await.unwrap(), 1);
     let sums: Vec<(Uuid, i32, i32, i32)> =
         sqlx::query_as("SELECT id, came, missed, cancelled_late FROM bookings.session ORDER BY id").fetch_all(&t.app.pool).await.unwrap();
     assert_eq!(sums, [(right, 3, 1, 0), (wrong, 4, 0, 1)]);
     let log = t.get("/v1/audit-log").await;
     let said = log["entries"].as_array().unwrap().iter().find(|e| e["action"] == "session.counted_again").unwrap();
     assert_eq!((said["before"]["came"].as_i64(), said["after"]["came"].as_i64()), (Some(9), Some(4)));
-    assert_eq!(harbor::reports::mend(&t.app, now).await.unwrap(), 0);
+    assert_eq!(harbor::reports::mend(&program(&t.app).await, now).await.unwrap(), 0);
     // An older day has its turn within 400 hours, and the days that pass meanwhile.
     let old = class(&t, t.club, 200, 10, [2, 0, 0, 0]).await;
     t.sql(&format!("UPDATE bookings.session SET came = 1 WHERE id = '{old}'")).await.unwrap();
     let mut mended = 0;
     for hour in 0..420 {
-        mended += harbor::reports::mend(&t.app, now + Duration::hours(hour)).await.unwrap();
+        mended += harbor::reports::mend(&program(&t.app).await, now + Duration::hours(hour)).await.unwrap();
     }
     assert_eq!(mended, 1);
 }
@@ -452,10 +452,10 @@ async fn sums(t: &Town) -> Sums {
 
 /// Counts what is due, and then everything from nothing. Answers both.
 async fn kept_and_counted(t: &Town) -> (Sums, Sums) {
-    assert_eq!(harbor::reports::keep(&t.app, Utc::now()).await.unwrap(), 0);
+    assert_eq!(harbor::reports::keep(&program(&t.app).await, Utc::now()).await.unwrap(), 0);
     let kept = sums(t).await;
     t.sql("DELETE FROM platform.report_day; DELETE FROM platform.report_day_split").await.unwrap();
-    harbor::reports::keep(&t.app, Utc::now()).await.unwrap();
+    harbor::reports::keep(&program(&t.app).await, Utc::now()).await.unwrap();
     (kept, sums(t).await)
 }
 
@@ -523,14 +523,14 @@ async fn unusual_says_the_same_with_and_without_kept_sums(pool: PgPool) {
     let ask = async || me.get(&format!("/v1/reports/unusual?day={}&scope=club:{}", ago(8), t.club)).await.body;
     let counted = ask().await;
     assert_eq!(counted, json!([{ "code": "attendance", "club_id": null, "unusual": "high" }, { "code": "attendance", "club_id": t.club, "unusual": "high" }]));
-    harbor::reports::keep(&t.app, Utc::now()).await.unwrap();
+    harbor::reports::keep(&program(&t.app).await, Utc::now()).await.unwrap();
     assert_eq!(ask().await, counted);
     // It reads what is kept: a sum put wrong by hand is believed until its turn comes, and then it is put right.
     t.sql(&format!("UPDATE platform.report_day SET value = 5 WHERE number = 'attendance' AND on_date = '{}'", ago(8))).await.unwrap();
     assert_eq!(ask().await, json!([]));
     let mut wrong = 0;
     for hour in 0..800 {
-        wrong += harbor::reports::keep(&t.app, Utc::now() + Duration::hours(hour)).await.unwrap();
+        wrong += harbor::reports::keep(&program(&t.app).await, Utc::now() + Duration::hours(hour)).await.unwrap();
     }
     assert!(wrong > 0);
     assert_eq!(ask().await, counted);
@@ -624,7 +624,7 @@ async fn attendance_adds_up_however_it_is_split(pool: PgPool) {
         counted.push((by, without(ask(&format!("&by={by}")).await)));
     }
     let of_one = without(ask(&format!("&scope=club:{}", t.club)).await);
-    harbor::reports::keep(&t.app, Utc::now()).await.unwrap();
+    harbor::reports::keep(&program(&t.app).await, Utc::now()).await.unwrap();
     for (by, counted) in &counted {
         assert_eq!(without(ask(&format!("&by={by}")).await), *counted, "{by} from kept sums");
     }
@@ -696,6 +696,36 @@ async fn a_few_who_can_be_compared_do_not_stand_for_all(pool: PgPool) {
     // The club that can be compared still is, and so is its day.
     let row = less["rows"].as_array().unwrap().iter().find(|r| r["id"] == json!(t.club)).unwrap();
     assert_eq!((&row["sums"]["before"], &less["days"][6]["before"]), (&json!(4), &json!(4)));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_year_of_many_clubs_waits_for_its_sums_and_says_so(pool: PgPool) {
+    let t = Town::new(pool).await;
+    // With the year before, 22 clubs are 16,016 days, which nobody waits for while they are counted.
+    t.sql(
+        "INSERT INTO platform.club (id, name, time_zone, currency, country)
+         SELECT gen_random_uuid(), 'Tidewater Pier ' || n, 'America/New_York', 'USD', 'US' FROM generate_series(1, 20) n",
+    )
+    .await
+    .unwrap();
+    long_open(&t).await;
+    class(&t, t.club, 10, 10, [5, 0, 0, 0]).await;
+    let me = with_key(&t.app, &["schedule.read"]).await;
+    let ask = async |more: &str| {
+        let r = me.get(&format!("/v1/reports/attendance?{more}")).await;
+        (r.status.as_u16(), r.body)
+    };
+    let (status, said) = ask("days=364").await;
+    assert_eq!((status, &said["field"]), (422, &json!("sums")), "{said}");
+    assert!(said["detail"].as_str().unwrap().contains("Look again in an hour"), "{said}");
+    // What it offers instead is there at once.
+    for less in ["days=28".to_string(), format!("days=364&scope=club:{}", t.club)] {
+        let (status, said) = ask(&less).await;
+        assert_eq!((status, &said["total"]["came"]), (200, &json!(5)), "{less}: {said}");
+    }
+    harbor::reports::keep(&program(&t.app).await, Utc::now()).await.unwrap();
+    let (status, said) = ask("days=364").await;
+    assert_eq!((status, &said["total"]["came"]), (200, &json!(5)), "{said}");
 }
 
 /// A membership that began on a day and, with `ended`, had its last day on another.
@@ -854,4 +884,84 @@ async fn who_stays_is_counted_from_their_own_first_day(pool: PgPool) {
     assert_eq!((of(t.club).await, of(t.other).await), (5, 0));
     let none = with_key(&t.app, &["schedule.read"]).await;
     assert_eq!(none.get("/v1/reports/staying").await.status, 403);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_coaches_taught_is_what_payroll_says(pool: PgPool) {
+    let t = Town::new(pool).await;
+    long_open(&t).await;
+    // One hour each. Two in the span at the first club, one at the second, and one in each of two spans before.
+    let first = class(&t, t.club, 1, 10, [6, 0, 0, 0]).await;
+    let second = class(&t, t.club, 3, 10, [5, 0, 0, 0]).await;
+    let there = class(&t, t.other, 2, 10, [3, 0, 0, 0]).await;
+    let before = class(&t, t.club, 14, 10, [4, 0, 0, 0]).await;
+    let off = class(&t, t.club, 2, 10, [0, 0, 0, 0]).await;
+    t.sql(&format!("UPDATE bookings.session SET state = 'cancelled', cancel_reason = 'No coach' WHERE id = '{off}'")).await.unwrap();
+    let [one, two] = [&t.coaches[0], &t.coaches[1]];
+    // By the hour, by the class, and without a rate. In the second class the other one stood in.
+    for (session, coach, role, pay, removed) in [
+        (first, one, "lead", "'hour', 4000, 'USD'", "NULL"),
+        (first, two, "assistant", "'session', 1500, 'USD'", "NULL"),
+        (second, one, "lead", "'hour', 4000, 'USD'", "now()"),
+        (second, two, "cover", "'session', 3000, 'USD'", "NULL"),
+        (there, one, "lead", "NULL, NULL, NULL", "NULL"),
+        (before, one, "lead", "'hour', 4000, 'USD'", "NULL"),
+        (off, one, "lead", "'hour', 4000, 'USD'", "NULL"),
+    ] {
+        t.sql(&format!(
+            "INSERT INTO bookings.session_staff (id, session_id, instructor_id, role, pay_basis, pay_minor, pay_currency, removed_at) VALUES (gen_random_uuid(), '{session}', '{coach}', '{role}', {pay}, {removed})"
+        ))
+        .await
+        .unwrap();
+    }
+    t.sql(&format!(
+        "INSERT INTO bookings.cover_request (id, session_id, staff_id, state, taken_by_id, taken_at)
+           SELECT gen_random_uuid(), session_id, id, 'taken', '{two}'::uuid, now() FROM bookings.session_staff WHERE session_id = '{second}' AND removed_at IS NOT NULL;
+         INSERT INTO bookings.cover_request (id, session_id, staff_id, state) SELECT gen_random_uuid(), session_id, id, x.state FROM bookings.session_staff, (VALUES ('open'), ('withdrawn')) x (state)
+           WHERE session_id = '{there}'"
+    ))
+    .await
+    .unwrap();
+    let me = with_key(&t.app, &["schedule.read", "schedule.write"]).await;
+    let ask = async |more: &str| me.get(&format!("/v1/reports/coaches?from={}&to={}{more}", ago(7), ago(1))).await.body;
+    let all = ask("").await;
+    assert_eq!((&all["before_from"], &all["clubs"], &all["clubs_compared"], &all["most_days"]), (&json!(ago(14)), &json!(2), &json!(1), &Value::Null));
+    let row = |r: &Value, of: &str| r["rows"].as_array().unwrap().iter().find(|r| r["id"] == of).unwrap()["sums"].clone();
+    assert_eq!(
+        row(&all, one),
+        json!({ "led": 2, "assisted": 0, "covered": 0, "minutes": 120, "now": 60, "before": 60, "percent": 0.0, "cover_asked": 2, "cover_found": 1, "no_rate": 1, "pay": [{ "currency": "USD", "amount_minor": 4000 }] })
+    );
+    assert_eq!(
+        row(&all, two),
+        json!({ "led": 0, "assisted": 1, "covered": 1, "minutes": 120, "now": 120, "before": 0, "percent": null, "cover_asked": 0, "cover_found": 0, "no_rate": 0, "pay": [{ "currency": "USD", "amount_minor": 4500 }] })
+    );
+    let clubs = ask("&by=club").await;
+    assert_eq!(clubs["total"], all["total"]);
+    assert_eq!((&all["total"]["minutes"], &all["total"]["pay"][0]["amount_minor"]), (&json!(240), &json!(8500)));
+    // The hours and the money of a club are those of its payroll.
+    for club in [t.club, t.other] {
+        let paid = me.get(&format!("/v1/payroll?club_id={club}&from={}&to={}", ago(7), ago(1))).await.body;
+        let sum = |what: &str| paid.as_array().unwrap().iter().map(|p| p[what].as_i64().unwrap_or(0)).sum::<i64>();
+        let its = row(&clubs, &club.to_string());
+        assert_eq!((its["minutes"].as_i64(), its["pay"][0]["amount_minor"].as_i64().unwrap_or(0)), (Some(sum("minutes")), sum("amount_minor")));
+    }
+    // Behind the hours of a coach stand the classes.
+    for coach in [one, two] {
+        let behind = me.get(&format!("/v1/reports/rows/page?number=taught&from={}&day={}&by=coach&key={coach}", ago(7), ago(1))).await.body;
+        assert_eq!((&behind["total"]["value"], behind["rows"].as_array().unwrap().len()), (&json!(120), 2), "{behind}");
+        assert!(behind["rows"].as_array().unwrap().iter().all(|r| r["role"].is_string()));
+    }
+    for asked in ["number=taught&day=2026-03-01", "number=taught&day=2026-03-01&by=club&key=x"] {
+        assert_eq!(me.get(&format!("/v1/reports/rows/page?{asked}")).await.status, 422, "{asked}");
+    }
+    // Who may only read the schedule sees neither, and who plans one club sees that one.
+    let reads = with_key(&t.app, &["schedule.read"]).await;
+    assert_eq!(reads.get("/v1/reports/coaches").await.status, 403);
+    assert_eq!(reads.get(&format!("/v1/reports/rows/page?number=taught&day=2026-03-01&by=coach&key={one}")).await.status, 403);
+    Browser::staff(&t.app, "grace@example.com", &[]).await;
+    t.sql("INSERT INTO platform.role (id, name, permissions) VALUES (gen_random_uuid(), 'Planner', '{schedule.write}')").await.unwrap();
+    let plans = Browser::staff(&t.app, "ada@example.com", &[("Planner", Some(vec![t.other]))]).await;
+    let seen = plans.get(&format!("/v1/reports/coaches?from={}&to={}", ago(7), ago(1))).await.body;
+    assert_eq!((&seen["clubs"], &seen["total"]["minutes"], &seen["total"]["pay"]), (&json!(1), &json!(60), &json!([])));
+    assert_eq!(plans.get(&format!("/v1/reports/coaches?scope=club:{}", t.club)).await.status, 422);
 }

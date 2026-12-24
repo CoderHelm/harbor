@@ -40,6 +40,8 @@ A request that finds no free connection waits up to four seconds. Then it gets t
 
 A single question to the database may take 25 seconds. Then the database stops it and the answer is `503` with `too_long`. This holds for the pages and the API. Imports, billing runs and other long work have as long as they need. A change that was stopped may be sent again with the same `Idempotency-Key`, which never makes it twice.
 
+When many people want the same class in one moment, they are booked one after another. Whoever comes for a class that is already full is told so at once and waits for nobody. Whoever could still get a place waits up to ten seconds for the others. Then the answer is `409` with `in_use`, nothing was booked, and the same request may be sent again.
+
 Requests beyond `RequestsAtOnce` do not reach Harbor at all. AWS turns them away, and an [alarm](alarms.md#refused-requests) tells you.
 
 ## See how fast it is
