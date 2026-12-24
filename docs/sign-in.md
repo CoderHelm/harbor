@@ -100,14 +100,14 @@ You can ask it of everyone, or only of the roles that can do the most.
 2. Open **Settings, Sign-in** and find **Who can sign in**.
 3. Choose **With the company directory only**.
 4. Choose the **emergency administrator**: an administrator who has signed in with a password before. It can be you.
-5. If the page says that people have only a password, press **See who** and invite them to the directory. They keep their account and their roles.
+5. If the page says that people have only a password, press **See who**. Search for somebody and invite them to the directory, or invite all of them at once. They keep their account and their roles. Harbor sends them no email, so tell them to sign in with the directory.
 6. Press **Save changes**. Everyone who came in another way is signed out.
 
 API keys go on working.
 
 ### For one role
 
-Open the role under **Settings, Roles**, tick **Needs the company directory** and press **Save**. The role then counts only for someone who signed in with the directory, also when it comes from a directory group. Until then **Settings, Staff** shows that it waits, and the person sees what to do. Their other roles stay as they are.
+Open the role under **Settings, Roles**, tick **Needs the company directory** and press **Save role**. The role then counts only for someone who signed in with the directory, also when it comes from a directory group. Until then **Settings, Staff** shows that it waits, and the person sees what to do. Their other roles stay as they are.
 
 For the role Administrator, choose an emergency administrator first.
 

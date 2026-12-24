@@ -61,8 +61,8 @@ export function Frame({ session, above, alone, children }: { session: Session; a
         <div className={folded ? "frame folded" : "frame"} data-open={open || undefined}>
           <header className="topbar">
             <button type="button" ref={button} className="icon-button only-small" aria-expanded={open} aria-controls="menu" aria-label={open ? "Close the menu" : "Menu"} onClick={() => setOpen(!open)}><Icon name={open ? "close" : "menu"} /></button>
-            <ScopeSwitch />
-            <button type="button" className="find" onClick={() => setFinding(true)}><Icon name="search" size={16} /><span>Search members, invoices, products</span><kbd aria-hidden="true">{command} K</kbd></button>
+            {!session.emergency && <ScopeSwitch />}
+            {!session.emergency && <button type="button" className="find" onClick={() => setFinding(true)}><Icon name="search" size={16} /><span>Search members, invoices, products</span><kbd aria-hidden="true">{command} K</kbd></button>}
             <div className="tools">
               <Approvals session={session} />
               <Account session={session} />
@@ -81,7 +81,7 @@ export function Frame({ session, above, alone, children }: { session: Session; a
       )}
       <Toasts />
       <Keys />
-      {finding && <Palette onClose={() => setFinding(false)} />}
+      {finding && !session.emergency && <Palette onClose={() => setFinding(false)} />}
     </>
   );
 }

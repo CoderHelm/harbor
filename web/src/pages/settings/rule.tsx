@@ -1,22 +1,22 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import api, { ask, Failure, type Schemas, sure } from "../../api";
-import { many, moment } from "../../format";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useDeferredValue, useState } from "react";
+import api, { ask, Failure, type Key, once, type Schemas, sure } from "../../api";
+import { count, many, moment } from "../../format";
 import { useKept } from "../../kept";
 import type { Session } from "../../session";
-import { Button, Choose, Dialog, Failed, LinkButton, List, Logo, Problem, Section, TextButton, Tick, toast } from "../../ui";
+import { Button, Choose, Dialog, Failed, LinkButton, List, Loading, Logo, Problem, Search, Section, TextButton, Tick, toast } from "../../ui";
 import { signOut } from "../sign-in";
 import { openTrip, useArrival } from "./door";
 import { Email } from "./email";
 import { type Role, useOptions } from "./parts";
 
 type Rule = Schemas["SignInRule"];
-type Directory = { id: string; name: string };
+type Directory = { id: string; name: string; domains: string[] };
 const useRule = () => useQuery({
   queryKey: ["sign-in-rule"], refetchOnMount: "always",
   queryFn: async (): Promise<Rule & { etag: string }> => { const r = await api.GET("/v1/sign-in/rule"); return { ...(await ask(Promise.resolve(r))), etag: r.response.headers.get("etag") ?? "" }; },
 });
-const touched = ["sign-in-rule", "sign-in", "staff", "roles", "audit", "session"];
+export const touched = ["sign-in-rule", "sign-in", "staff", "roles", "audit", "session"];
 
 /** Whether staff need the company directory, and who can still come in when it does not work. */
 export function WhoCanSignIn({ session, directories }: { session: Session; directories: Directory[] }) {
@@ -65,7 +65,7 @@ export function WhoCanSignIn({ session, directories }: { session: Session; direc
           </Choose>
         ) : <Problem>The emergency administrator needs a password. Have an administrator sign in with one first.</Problem>)}
         {now.only && r.left_out > 0 && (
-          <p>{r.left_out === 1 ? "One person has only a password and cannot sign in" : `${many(r.left_out, "person", "people")} have only a password and cannot sign in`}{r.directory_only ? "." : " after this."} <TextButton onClick={() => setSeeing(true)}>See who</TextButton></p>
+          <p>{r.left_out === 1 ? "One person has only a password and cannot sign in" : `${many(r.left_out, "person", "people")} have only a password and cannot sign in`}{r.directory_only ? "." : " after this."}{session.permissions["staff.manage"] === null && <> <TextButton onClick={() => setSeeing(true)}>See who</TextButton></>}</p>
         )}
         {now.only && !r.directory_only && <p className="quiet">Everyone who signed in another way is signed out when you save.</p>}
         {save.error && !wrong && <Failed error={save.error} />}
@@ -76,18 +76,54 @@ export function WhoCanSignIn({ session, directories }: { session: Session; direc
   );
 }
 
+const ROWS = 25;
+/** Those who have only a password, or only those of them whose address this directory takes. */
+const staffWhere = (where: string, limit: number, search?: string, after?: string) => ask(api.GET("/v1/staff/page", { params: { query: { where: [where], limit, search: search || undefined, after } } }));
+
 function LeftOut({ rule: r, directories, onClose }: { rule: Rule; directories: Directory[]; onClose: () => void }) {
   const client = useQueryClient();
   const [way, setWay] = useState(directories[0]?.id ?? "");
-  const name = directories.find((d) => d.id === way)?.name ?? "the directory";
+  const [typed, setTyped] = useState("");
+  const [asking, setAsking] = useState(false);
+  const search = useDeferredValue(typed.trim());
+  const directory = directories.find((d) => d.id === way);
+  const name = directory?.name ?? "the directory";
+  const list = useInfiniteQuery({
+    queryKey: ["staff", "only-password", search], queryFn: ({ pageParam }) => staffWhere("only_password:is:yes", ROWS, search, pageParam),
+    initialPageParam: undefined as string | undefined, getNextPageParam: (last) => last.next ?? undefined, placeholderData: keepPreviousData,
+  });
+  const can = useQuery({ queryKey: ["staff", "invitable", way], queryFn: () => staffWhere(`invitable_to:any:${way}`, 1), enabled: Boolean(way) }).data?.total?.count ?? 0;
+  const takes = (email: string) => Boolean(directory?.domains.includes(email.split("@").at(-1)!.toLowerCase()));
   const invite = useKept(
-    (staff: string[] | null, key) => sure(() => api.POST("/v1/sign-in/providers/{id}/invitations", { params: { path: { id: way } }, headers: key, body: { staff } })),
-    async (said, staff) => {
-      for (const kind of ["sign-in-rule", "staff", "audit"]) await client.invalidateQueries({ queryKey: [kind] });
-      toast(staff || !said.invited ? (said.invited ? "Invited." : `Nobody has an address for ${name}.`) : `${many(said.invited, "person is", "people are")} invited.${said.more ? " Press again for the rest." : ""}`);
+    async (staff: string[] | null, key) => {
+      let [invited, more, its] = [0, true, key];
+      // The server takes so many at once. What was done stays done, so stopping in between loses nothing.
+      while (more) {
+        const said = await sure(() => api.POST("/v1/sign-in/providers/{id}/invitations", { params: { path: { id: way } }, headers: its, body: { staff } }));
+        [invited, more, its] = [invited + said.invited, said.more, once()];
+      }
+      return invited;
     },
+    async (invited, staff) => {
+      for (const kind of ["sign-in-rule", "staff", "audit"]) await client.invalidateQueries({ queryKey: [kind] });
+      setAsking(false);
+      toast(staff ? "Invited." : `${many(invited, "person is", "people are")} invited.`);
+    },
+    () => { for (const kind of ["sign-in-rule", "staff"]) client.invalidateQueries({ queryKey: [kind] }); },
   );
-  const more = r.left_out - r.left_out_people.length;
+  const rows = list.data?.pages.flatMap((p) => p.rows) ?? [];
+  const found = list.data?.pages[0]?.total?.count;
+  if (asking) {
+    return (
+      <Dialog title={`Invite ${count(can)} people to ${name}?`} onClose={() => setAsking(false)}>
+        <div className="stack">
+          <p>They can then sign in with {name}. Harbor sends them no email, so tell them yourself.</p>
+          {invite.error && <Failed error={invite.error} />}
+          <footer><Button onClick={() => setAsking(false)}>Cancel</Button><Button kind="main" busy={invite.isPending} onClick={() => invite.mutate(null)}>Invite all {count(can)}</Button></footer>
+        </div>
+      </Dialog>
+    );
+  }
   return (
     <Dialog wide title="People with only a password" onClose={onClose}>
       <div className="stack">
@@ -95,36 +131,53 @@ function LeftOut({ rule: r, directories, onClose }: { rule: Rule; directories: D
           <>
             <p>Invite them to the directory, and they keep their account and role. Harbor finds them by their work email the first time they sign in with it.</p>
             {directories.length > 1 && <Choose label="Directory" value={way} onChange={(e) => setWay(e.target.value)}>{directories.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</Choose>}
-            <div className="left-out">
-              <List label="People with only a password" rows={r.left_out_people} id={(p) => p.id} name={(p) => p.name} sub={(p) => <Email at={p.email} />}
-                columns={[{ name: "Invite", quiet: true, right: true, phone: true, cell: (p) => <TextButton disabled={invite.isPending || !way} aria-label={`Invite ${p.name} to ${name}`} onClick={() => invite.mutate([p.id])}>Invite</TextButton> }]} />
-            </div>
-            {more > 0 && <p className="quiet">And {many(more, "more person", "more people")}.</p>}
+            <Search label="Search people with only a password" hint="Name, email or number" value={typed} onChange={setTyped} results={found !== undefined && many(found, "person", "people")} />
+            {list.error ? <Failed error={list.error} again={() => list.refetch()} /> : !list.data ? <Loading rows={6} /> : !rows.length ? <p>Nobody matches.</p> : (
+              <div className="left-out">
+                <List label="People with only a password" rows={rows} id={(p) => p.id} name={(p) => p.name} sub={(p) => <Email at={p.email} />} old={list.isPlaceholderData}
+                  more={list.hasNextPage ? { busy: list.isFetchingNextPage, load: () => { list.fetchNextPage(); } } : undefined}
+                  columns={[{ name: "Invite", quiet: true, right: true, phone: true, cell: (p) => (takes(p.email) ? <TextButton disabled={invite.isPending} aria-label={`Invite ${p.name} to ${name}`} onClick={() => invite.mutate([p.id])}>Invite</TextButton> : <span className="quiet">Not an address at {name}</span>) }]} />
+              </div>
+            )}
           </>
         ) : <p>Everyone can sign in with the directory.</p>}
         {invite.error && <Failed error={invite.error} />}
-        <footer><Button onClick={onClose}>Close</Button>{r.left_out > 1 && <Button kind="main" busy={invite.isPending} disabled={!way} onClick={() => invite.mutate(null)}>Invite everyone to {name}</Button>}</footer>
+        <footer><Button onClick={onClose}>Close</Button>{can > 1 && <Button kind="main" busy={invite.isPending} onClick={() => (can > ROWS ? setAsking(true) : invite.mutate(null))}>Invite all {count(can)} to {name}</Button>}</footer>
       </div>
     </Dialog>
   );
 }
 
-/** Whether a role counts only with the directory. It is saved by itself, because the role nobody can change has it too. */
-export function NeedsDirectory({ role, may, after }: { role: Role; may: boolean; after?: boolean }) {
+export const saveDirectory = (id: string, version: number, needs_directory: boolean, key: Key) =>
+  sure(() => api.PUT("/v1/roles/{id}/directory", { params: { path: { id }, header: { "If-Match": `"${version}"` } }, headers: key, body: { needs_directory } }));
+
+/** Whether a role counts only with the directory. */
+export function DirectoryTick({ role, on, onChange }: { role?: Role; on: boolean; onChange: (on: boolean) => void }) {
+  const without = role?.without_directory ?? 0;
+  return (
+    <div className="ticks">
+      <Tick checked={on} onChange={(e) => onChange(e.target.checked)} label={(
+        <span>Needs the company directory<small>The role counts only for someone who signed in with it. Their other roles stay.</small>
+          {on && without > 0 && <small>{without === 1 ? "One person who has this role signs in another way" : `${many(without, "person", "people")} who have this role sign in another way`}. For them it waits until they use the directory.</small>}</span>
+      )} />
+    </div>
+  );
+}
+
+/** The same with a button of its own, for a role of which nothing else can be changed. */
+export function NeedsDirectory({ role, may }: { role: Role; may: boolean }) {
   const client = useQueryClient();
   const [on, setOn] = useState(role.needs_directory);
   const save = useKept(
-    (needs_directory: boolean, key) => sure(() => api.PUT("/v1/roles/{id}/directory", { params: { path: { id: role.id }, header: { "If-Match": `"${role.version}"` } }, headers: key, body: { needs_directory } })),
+    (needs: boolean, key) => saveDirectory(role.id, role.version, needs, key),
     () => { for (const kind of touched) client.invalidateQueries({ queryKey: [kind] }); toast("Role saved."); },
   );
   if (!may) return role.needs_directory ? <p className="quiet">This role counts only after a sign in with the company directory.</p> : null;
   return (
     <Section title="Signing in">
-      <div className="ticks"><Tick label={<span>Needs the company directory<small>The role counts only for someone who signed in with it. Their other roles stay.</small></span>} checked={on} disabled={after} onChange={(e) => { save.reset(); setOn(e.target.checked); }} /></div>
-      {after && <p className="quiet">Save or cancel the changes above first.</p>}
-      {on && role.without_directory > 0 && <p>{role.without_directory === 1 ? "One person who has this role signs in another way" : `${many(role.without_directory, "person", "people")} who have this role sign in another way`}. For them it waits until they use the directory.</p>}
+      <DirectoryTick role={role} on={on} onChange={(now) => { save.reset(); setOn(now); }} />
       {save.error && <Failed error={save.error} />}
-      {on !== role.needs_directory && !after && <div className="actions end"><Button onClick={() => { save.reset(); setOn(role.needs_directory); }}>Undo changes</Button><Button kind="main" busy={save.isPending} onClick={() => save.mutate(on)}>Save</Button></div>}
+      {on !== role.needs_directory && <div className="actions end"><Button onClick={() => { save.reset(); setOn(role.needs_directory); }}>Undo changes</Button><Button kind="main" busy={save.isPending} onClick={() => save.mutate(on)}>Save</Button></div>}
     </Section>
   );
 }
@@ -141,11 +194,13 @@ export function EmergencyNotices({ session }: { session: Session }) {
   const [latest] = session.notices ?? [];
   const read = useMutation({ mutationFn: (id: string) => ask(api.POST("/v1/sign-in/emergency/read", { body: { id } })), onSuccess: () => client.invalidateQueries({ queryKey: ["session"] }) });
   if (!latest) return null;
-  const more = session.notices.length - 1;
+  // Something of another kind that nobody has read must not hide behind the newest.
+  const others = session.notices.filter((n, at, all) => n.what !== latest.what && !n.own && all.findIndex((o) => o.what === n.what) === at);
+  const before = latest.what === "signed_in" && latest.used_before > 0 && ` Used ${latest.used_before === 1 ? "once" : `${latest.used_before} times`} before.`;
   return (
     <div className="told-bar" role="region" aria-label="About the emergency administrator">
       <div className="wide">
-        <p role="alert"><b>{happened(latest)}</b>, {moment(latest.at)}.{more > 0 && ` There is ${many(more, "earlier line", "earlier lines")} under Activity.`} If you do not know why, sign them out under Settings, Staff.</p>
+        <p role="alert"><b>{happened(latest)}</b>, {moment(latest.at)}.{before}{others.map((n) => ` ${happened(n)}, ${moment(n.at)}.`)}{!latest.own && ` If you did not expect this, sign ${others.length ? latest.name : "them"} out under Settings, Staff.`}</p>
         <span className="actions"><LinkButton to="/activity">See Activity</LinkButton><Button busy={read.isPending} onClick={() => read.mutate(latest.id)}>I have read this</Button></span>
       </div>
     </div>

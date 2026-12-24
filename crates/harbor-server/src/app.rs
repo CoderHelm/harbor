@@ -306,6 +306,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(reports::report_attendance))
         .routes(routes!(reports::report_members))
         .routes(routes!(reports::report_staying))
+        .routes(routes!(reports::report_coaches))
         .routes(routes!(reports::report_rows))
         .routes(routes!(plans::clubs, plans::add_club))
         .routes(routes!(help::read, help::let_in, help::end))
@@ -567,6 +568,12 @@ pub fn router(app: App) -> Router {
 
 /// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
 pub(crate) fn routes() -> Router<App> {
+    // Describing them all is slow, and each test asks for a router with every request.
+    static ONCE: std::sync::LazyLock<Router<App>> = std::sync::LazyLock::new(all_routes);
+    ONCE.clone()
+}
+
+fn all_routes() -> Router<App> {
     let (routes, spec) = described();
     routes
         // Only a local server takes files itself. With a bucket the browser sends them there.

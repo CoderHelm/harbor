@@ -20,6 +20,7 @@ CREATE TABLE platform.emergency_use (
   -- whose emergency account it was
   staff_user_id  uuid NOT NULL REFERENCES platform.staff_user (id),
   -- who did it
+  by_id          uuid NOT NULL REFERENCES platform.staff_user (id),
   by_name        text NOT NULL,
   at             timestamptz NOT NULL DEFAULT now()
 );

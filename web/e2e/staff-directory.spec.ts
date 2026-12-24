@@ -91,7 +91,8 @@ test("the company directory is asked of everyone, and the emergency administrato
   await grace.getByRole("checkbox", { name: /Needs the company directory/ }).check();
   await expect(grace.getByText("One person who has this role signs in another way")).toBeVisible();
   await works(grace, "role");
-  await grace.locator("section").filter({ has: grace.getByRole("heading", { name: "Signing in" }) }).getByRole("button", { name: "Save" }).click();
+  await grace.getByLabel("What it is for").fill("Follows the money.");
+  await grace.getByRole("button", { name: "Save role" }).click();
   await expect(grace.getByText("Role saved.")).toBeVisible();
   await grace.goto("/settings/staff");
   await expect(grace.getByText("Finance waits for the company directory")).toBeVisible();
@@ -107,6 +108,10 @@ test("the company directory is asked of everyone, and the emergency administrato
   await section(grace).getByRole("combobox", { name: "Emergency administrator" }).selectOption({ label: "Grace Lin, grace@tidewater.example.com" });
   await works(grace, "rule");
   await grace.getByRole("button", { name: "See who" }).click();
+  await expect(grace.getByRole("dialog")).toContainText("Iris Vale");
+  await grace.getByRole("searchbox", { name: "Search people with only a password" }).fill("nobody of this name");
+  await expect(grace.getByRole("dialog")).toContainText("Nobody matches.");
+  await grace.getByRole("searchbox", { name: "Search people with only a password" }).fill("iris");
   await expect(grace.getByRole("dialog")).toContainText("Iris Vale");
   await works(grace, "see-who");
   await grace.getByRole("dialog").getByRole("button", { name: "Invite Iris Vale to Tidewater" }).click();
@@ -127,6 +132,7 @@ test("the company directory is asked of everyone, and the emergency administrato
   await works(other, "emergency");
   await expect(other.getByRole("link", { name: "Members" })).toHaveCount(0);
   await expect(other.getByRole("link", { name: "API keys" })).toHaveCount(0);
+  await expect(other.getByRole("button", { name: /Search members/ })).toHaveCount(0);
   await grace.goto("/settings/sign-in");
   const told = grace.getByRole("region", { name: "About the emergency administrator" });
   await expect(told).toContainText("Grace Lin signed in as the emergency administrator");

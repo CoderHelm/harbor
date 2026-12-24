@@ -48,6 +48,8 @@ A field in bold can also be used in `sort`.
 | `can` | `any`, `none`, with a [permission](keys-and-rules.md) such as `can:any:billing.refund`. With `scope` it asks about that club |
 | `status` | `any`, `none`: `active`, `invited`, `waiting` for a role, `off` |
 | `two_step` | `is`: signs in with a second step |
+| `only_password` | `is`: no company directory that is on knows them, and they are not invited to one. The emergency administrator is left out |
+| `invitable_to` | `any`, `none`, with the id of a directory: the same people, if it takes their email address |
 | **`last_seen`** | `from`, `to`, `empty` |
 
 ### Coaches

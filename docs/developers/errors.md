@@ -47,6 +47,10 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 `conflict`: it cannot be done as things are now, such as booking somebody twice. `detail` says why. Show it. Do not repeat the request without a change.
 
+`full`: no place is left in the class, or on its waitlist. Offer the waitlist or another class.
+
+`in_use`: another request held the same record for ten seconds, as in a rush for one class. Nothing was changed. Wait for as many seconds as the header `Retry-After` says and send the same request again, with the same `Idempotency-Key`.
+
 `terms`: the terms of the plan say no. A person can decide to do it anyway.
 
 ## 412
@@ -70,5 +74,7 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 ## 503
 
 `busy`: every connection to the database is taken. Nothing was done. Wait for as many seconds as the header `Retry-After` says and send the same request again, with the same `Idempotency-Key`.
+
+`too_long`: the database stopped a question after 25 seconds. Ask for less at once, such as fewer days. A change may be sent again as it is, with the same `Idempotency-Key`.
 
 `/v1/ready` answers with `503` and `{"ok": false}` while Harbor cannot read its database.

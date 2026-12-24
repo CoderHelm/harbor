@@ -13,6 +13,7 @@ use crate::app::App;
 use crate::auth::{Caller, PERMISSIONS};
 use crate::error::{Problem, Result};
 use crate::lists::{self, Ask, Choice, ChoiceList, Field, Holds, List, ListMarks, ListPlace, Seek};
+use crate::sign_in_rule::left_out;
 use crate::staff;
 
 const STAFF: List = List {
@@ -39,6 +40,12 @@ const STAFF: List = List {
             WHERE h.staff_user_id = r.id AND (o.everything OR o.permissions && {}) AND ({at}::uuid[] IS NULL OR h.clubs IS NULL OR h.clubs && {at}))"),
         Field::new("status", Holds::OneOf(&["active", "invited", "waiting", "off"])).is("s.state = ANY({})"),
         Field::new("two_step", Holds::Yes).is("s.two_step"),
+        Field::new("only_password", Holds::Yes).is(left_out!("r")),
+        Field::new("invitable_to", Holds::Id).is(concat!(
+            left_out!("r"),
+            " AND EXISTS (SELECT 1 FROM platform.sign_in_provider p WHERE p.id = ANY({}) AND p.on_at IS NOT NULL
+                AND split_part(lower(r.email), '@', 2) = ANY(p.domains))"
+        )),
         Field::new("last_seen", Holds::Moment).is("s.last_seen_at").empty("s.last_seen_at IS NULL").sort(&["coalesce(s.last_seen_at, '-infinity')"]),
     ],
     usual: "name",

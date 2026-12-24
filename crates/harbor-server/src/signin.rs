@@ -884,7 +884,7 @@ fn locked() -> Error {
 
 /// The open session behind a token. Asks the directory again when its last answer is getting old.
 pub async fn live(app: &App, token: &str) -> Result<Live> {
-    let mut r = row(&mut *app.pool.acquire().await?, token).await?;
+    let mut r = row(&mut *app.pool.acquire().await.map_err(Error::no_connection)?, token).await?;
     let lock = async || {
         sqlx::query("UPDATE platform.staff_session SET locked_at = COALESCE(locked_at, now()) WHERE id = $1")
             .bind(r.id)

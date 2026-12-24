@@ -315,6 +315,7 @@ async fn every_administrator_is_told_until_they_have_read_it(pool: PgPool) {
     c.password(&b, "grace").await;
     let notices = c.ada.get("/v1/session").await.body["notices"].clone();
     assert_eq!((notices.as_array().unwrap().len(), &notices[0]["what"], &notices[0]["name"]), (1, &json!("signed_in"), &json!("Grace Lin")));
+    assert_eq!((&notices[0]["own"], &notices[0]["used_before"]), (&json!(false), &json!(0)));
     // Whoever used it cannot make it disappear, and staff without all rights do not see it.
     assert_eq!(why(&b.post("/v1/sign-in/emergency/read", json!({ "id": notices[0]["id"] })).await), (403, "emergency"));
     c.directory.person(Club::who("d", "ola"));
@@ -331,7 +332,8 @@ async fn every_administrator_is_told_until_they_have_read_it(pool: PgPool) {
     assert_eq!(c.ada.get("/v1/session").await.body["notices"], json!([]));
     let other = Browser::new(&c.app);
     c.with_directory(&other, "grace").await;
-    assert_eq!(other.get("/v1/session").await.body["notices"].as_array().unwrap().len(), 1);
+    let own = other.get("/v1/session").await.body["notices"].clone();
+    assert_eq!((own.as_array().unwrap().len(), &own[0]["own"]), (1, &json!(true)));
 
     // Resetting their second step is told in the same way, and takes the directory.
     let reset = c.ada.post(&format!("/v1/staff/{grace}/second-step"), json!({})).await;
@@ -339,6 +341,7 @@ async fn every_administrator_is_told_until_they_have_read_it(pool: PgPool) {
     assert_eq!(b.get("/v1/session").await.status, 401);
     let notices = c.ada.get("/v1/session").await.body["notices"].clone();
     assert_eq!((&notices[0]["what"], &notices[0]["by"], &notices[0]["name"]), (&json!("second_step_reset"), &json!("ada"), &json!("Grace Lin")));
+    assert_eq!((&notices[0]["own"], &notices[0]["used_before"]), (&json!(true), &json!(1)));
     // Naming somebody else ends what is open.
     c.password(&b, "grace").await;
     exec(&c.app, "INSERT INTO platform.staff_identity (id, staff_user_id, issuer, subject, email) SELECT gen_random_uuid(), id, 'x', 'p-ada', email FROM platform.staff_user WHERE name = 'ada'").await;
@@ -470,13 +473,29 @@ async fn people_with_a_password_are_invited_to_the_directory(pool: PgPool) {
     let (ben, far) = (id_of(&c.app, "ben@tidewater.example.com").await, id_of(&c.app, "far@saltmarsh.example.com").await);
     assert_eq!(why(&c.ben.post(&path, json!({})).await), (403, "forbidden"));
     assert_eq!(c.ada.post(&path, json!({ "staff": [far] })).await.status, 409);
+    // The list names who is left, and who of them this directory can take.
+    let left = async |question: &str| {
+        let r = c.ada.get(&format!("/v1/staff/page?limit=25&where={question}")).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let names: Vec<String> = r.body["rows"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().into()).collect();
+        assert_eq!(r.body["total"]["count"], names.len());
+        names
+    };
+    let can = format!("invitable_to:any:{}", c.id);
+    let both = left("only_password:is:yes").await;
+    assert_eq!(c.ada.get("/v1/sign-in/rule").await.body["left_out"], both.len());
+    assert!(both.contains(&"Far Away".to_string()) && !both.contains(&"ada".to_string()), "{both:?}");
+    assert_eq!(left(&can).await.len(), both.len() - 1);
+    assert_eq!(left(&format!("invitable_to:any:{}", Uuid::nil())).await.len(), 0);
     // The email alone still opens nothing.
     let b = Browser::new(&c.app);
     assert_eq!(why(&c.with_directory(&b, "ben").await), (403, "refused"));
     let r = c.ada.post(&path, json!({})).await;
     assert_eq!((r.status.as_u16(), &r.body), (200, &json!({ "invited": 1, "more": false })));
     let rule = c.ada.get("/v1/sign-in/rule").await.body;
-    assert_eq!((&rule["left_out"], &rule["left_out_people"][0]["name"]), (&json!(1), &json!("Far Away")));
+    assert_eq!(rule["left_out"], 1);
+    assert_eq!(left("only_password:is:yes").await, ["Far Away"]);
+    assert!(left(&can).await.is_empty(), "an address elsewhere cannot be invited to it");
     c.directory_only().await;
     assert_eq!(c.with_directory(&b, "ben").await.status, 200);
     let me = b.get("/v1/session").await.body;

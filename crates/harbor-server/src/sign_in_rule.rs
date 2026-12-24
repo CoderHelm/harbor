@@ -21,7 +21,6 @@ use crate::error::{Error, Problem, Result};
 /// How long the emergency administrator stays.
 pub const EMERGENCY_HOURS: i32 = 1;
 /// How many names a page lists, and how many people are invited at once.
-const NAMES: i64 = 200;
 const AT_ONCE: i64 = 500;
 
 /// All that the emergency administrator can do. What is not here is refused before its handler runs.
@@ -95,10 +94,11 @@ pub async fn entry(db: &mut PgConnection, staff: Uuid, identity: Option<Uuid>) -
 
 /// Writes down that the emergency account was used, tells every administrator, and rings the alarm of the install.
 pub async fn used(app: &App, db: &mut PgConnection, what: &str, account: Uuid, by: &Value) -> Result<()> {
-    sqlx::query("INSERT INTO platform.emergency_use (id, what, staff_user_id, by_name) VALUES ($1, $2, $3, $4)")
+    sqlx::query("INSERT INTO platform.emergency_use (id, what, staff_user_id, by_id, by_name) VALUES ($1, $2, $3, $4, $5)")
         .bind(Uuid::now_v7())
         .bind(what)
         .bind(account)
+        .bind(by["id"].as_str().and_then(|id| id.parse::<Uuid>().ok()))
         .bind(by["name"].as_str().unwrap_or_default())
         .execute(&mut *db)
         .await?;
@@ -118,13 +118,19 @@ pub struct EmergencyNotice {
     pub name: String,
     /// Who did it.
     pub by: String,
+    /// Whether it was you.
+    pub own: bool,
+    /// How often this account signed in for an emergency before.
+    pub used_before: i64,
     pub at: DateTime<Utc>,
 }
 
 /// What this administrator has not read yet, the newest first.
 pub async fn unread(db: &mut PgConnection, reader: Uuid) -> Result<Vec<EmergencyNotice>> {
     Ok(sqlx::query_as(
-        "SELECT e.id, e.what, u.name, e.by_name AS by, e.at FROM platform.emergency_use e JOIN platform.staff_user u ON u.id = e.staff_user_id
+        "SELECT e.id, e.what, u.name, e.by_name AS by, e.by_id = me.id AS own, e.at,
+           (SELECT count(*) FROM platform.emergency_use b WHERE b.staff_user_id = e.staff_user_id AND b.what = 'signed_in' AND b.at < e.at) AS used_before
+         FROM platform.emergency_use e JOIN platform.staff_user u ON u.id = e.staff_user_id
            JOIN platform.staff_user me ON me.id = $1
          WHERE e.at > GREATEST(COALESCE(me.emergency_read_at, me.created_at), now() - interval '90 days') ORDER BY e.at DESC, e.id DESC LIMIT 20",
     )
@@ -185,15 +191,33 @@ pub struct SignInRule {
     pub needs_emergency: bool,
     /// Whether a directory is on.
     pub has_directory: bool,
-    /// How many people could not sign in under the rule, the emergency administrator left out.
+    /// How many people could not sign in under the rule, the emergency administrator left out. The staff list names them with
+    /// `where=only_password:is:yes`.
     pub left_out: i64,
-    /// The first 200 of them by name.
-    pub left_out_people: Vec<StaffName>,
 }
 
-/// Whoever has no way in with a directory that is on, and was not invited to one.
-const LEFT_OUT: &str = "NOT u.support AND u.disabled_at IS NULL AND NOT EXISTS (SELECT 1 FROM platform.sign_in_provider p WHERE p.on_at IS NOT NULL
-    AND (u.invited_to = p.id::text OR EXISTS (SELECT 1 FROM platform.staff_identity i WHERE i.staff_user_id = u.id AND i.provider_id = p.id)))";
+/// Holds for whoever has no way in with a directory that is on and was not invited to one, the emergency administrator left out.
+macro_rules! left_out {
+    ($who:literal) => {
+        concat!(
+            "NOT ",
+            $who,
+            ".support AND ",
+            $who,
+            ".disabled_at IS NULL
+             AND ",
+            $who,
+            ".id IS DISTINCT FROM (SELECT emergency_id FROM platform.sign_in_setting)
+             AND NOT EXISTS (SELECT 1 FROM platform.sign_in_provider p WHERE p.on_at IS NOT NULL
+               AND (",
+            $who,
+            ".invited_to = p.id::text OR EXISTS (SELECT 1 FROM platform.staff_identity i WHERE i.staff_user_id = ",
+            $who,
+            ".id AND i.provider_id = p.id)))"
+        )
+    };
+}
+pub(crate) use left_out;
 
 /// Administrators who have come in with a password. Where links are used, any of them can get one.
 async fn candidates(app: &App, db: &mut PgConnection) -> Result<Vec<StaffName>> {
@@ -216,17 +240,9 @@ async fn whole(app: &App, db: &mut PgConnection) -> Result<(SignInRule, i32)> {
     .fetch_one(&mut *db)
     .await?;
     let emergency = sqlx::query_as("SELECT id, name, email FROM platform.staff_user WHERE id = $1").bind(emergency_id).fetch_optional(&mut *db).await?;
-    let (left_out,): (i64,) =
-        sqlx::query_as(crate::db::fixed(format!("SELECT count(*) FROM platform.staff_user u WHERE u.id IS DISTINCT FROM $1 AND {LEFT_OUT}")))
-            .bind(emergency_id)
-            .fetch_one(&mut *db)
-            .await?;
-    let names = format!(
-        "SELECT u.id, u.name, u.email FROM platform.staff_user u WHERE u.id IS DISTINCT FROM $1 AND {LEFT_OUT} ORDER BY lower(u.name), u.id LIMIT {NAMES}"
-    );
-    let left_out_people = sqlx::query_as(crate::db::fixed(names)).bind(emergency_id).fetch_all(&mut *db).await?;
+    let left_out: i64 = sqlx::query_scalar(concat!("SELECT count(*) FROM platform.staff_user u WHERE ", left_out!("u"))).fetch_one(&mut *db).await?;
     let can_be_emergency = candidates(app, db).await?;
-    Ok((SignInRule { directory_only, emergency, can_be_emergency, needs_emergency, has_directory, left_out, left_out_people }, version))
+    Ok((SignInRule { directory_only, emergency, can_be_emergency, needs_emergency, has_directory, left_out }, version))
 }
 
 /// Who has to sign in with the company directory, and who can still come in when it does not work.
@@ -360,8 +376,9 @@ pub async fn invite(
     // It opens accounts that may do anything, so it takes someone who may do everything.
     administrator(&caller)?;
     let sql = format!(
-        "SELECT u.id FROM platform.staff_user u WHERE ($1::uuid[] IS NULL OR u.id = ANY($1)) AND split_part(lower(u.email), '@', 2) = ANY($2) AND {LEFT_OUT}
+        "SELECT u.id FROM platform.staff_user u WHERE ($1::uuid[] IS NULL OR u.id = ANY($1)) AND split_part(lower(u.email), '@', 2) = ANY($2) AND {}
          ORDER BY lower(u.name), u.id LIMIT {} FOR UPDATE OF u",
+        left_out!("u"),
         AT_ONCE + 1
     );
     let mut found: Vec<Uuid> = sqlx::query_scalar(crate::db::fixed(sql)).bind(&body.staff).bind(&domains).fetch_all(&mut *c.tx).await?;

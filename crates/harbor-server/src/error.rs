@@ -26,6 +26,9 @@ pub struct Problem {
 /// Said when somebody else held a row for too long.
 pub const BUSY: &str = "Somebody is working on this right now. Nothing was changed. Try again in a moment.";
 
+/// Its type. Unlike any other `409` it is worth another try.
+const IN_USE: &str = "in_use";
+
 #[derive(Debug)]
 pub enum Error {
     Told(Box<Problem>),
@@ -50,6 +53,14 @@ impl Error {
     /// Every connection is taken, or the database takes no more.
     fn busy() -> Self {
         Error::because(503, "busy", "Harbor is doing a lot at once. Try again in a moment.")
+    }
+    /// Harbor got no connection to the database, so nothing was done yet. A database that starts again or moves turns some away.
+    pub(crate) fn no_connection(e: sqlx::Error) -> Self {
+        if matches!(e, sqlx::Error::PoolTimedOut) {
+            return e.into();
+        }
+        tracing::error!(error = %e, "could not connect to the database");
+        Error::busy()
     }
     pub fn not_found(what: &str) -> Self {
         told(StatusCode::NOT_FOUND, "not_found", format!("There is no {what} with that id."), None)
@@ -124,7 +135,7 @@ impl From<sqlx::Error> for Error {
                     "Staff or one of the roles need the company directory, and no other one is on. Change that under Sign-in and Roles first.",
                 );
             }
-            Some("55P03") => return Error::conflict(BUSY),
+            Some("55P03") => return Error::because(409, IN_USE, BUSY),
             _ => {}
         }
         if matches!(e, sqlx::Error::PoolTimedOut) {
@@ -185,8 +196,9 @@ impl IntoResponse for Error {
             }
         };
         let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let come_back = status == StatusCode::SERVICE_UNAVAILABLE || problem.kind == IN_USE;
         let mut answer = (status, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response();
-        if status == StatusCode::SERVICE_UNAVAILABLE {
+        if come_back {
             answer.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static(RETRY_AFTER));
         }
         if old {
