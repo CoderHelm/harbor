@@ -6,6 +6,7 @@ import { useScope } from "../../scope";
 import { useMay } from "../../session";
 import { type Bulk, Button, type Chosen, type Col, type FilterField, LinkButton, ListPage, Panel, type View } from "../../ui";
 import { Balances } from "../billing/balance";
+import { useCan } from "../billing/shared";
 import { AddPerson } from "../members";
 import { aboutMoney } from "../people";
 import { club, Contact, first, options, type Person, plan, useColumns, useCurrency, Write } from "./shared";
@@ -44,17 +45,23 @@ const standings: Record<string, string> = {
   endless_freeze: "own=1&where=needs:any:no_end", active: "own=1&where=status:any:active,leaving", pending: "own=1&where=status:any:starts", ended: "own=1&where=status:any:ended", none: "own=1&where=status:any:none",
 };
 
+/** Whether they may see what is owed at the club that is shown, or at one of theirs when all are. */
+function useBills() {
+  const scope = useScope(), here = useCan(scope.kind === "club" ? scope.id : null)("billing.read"), somewhere = useMay("billing.read");
+  return scope.kind === "club" ? here : somewhere;
+}
+
 /** Every member. People come to find one of them, or all of a kind. */
 export function Members() {
   const [params] = useSearchParams(), { choose } = useScope(), at = params.get("club");
   useEffect(() => { if (at) choose("club", at); }, [at, choose]);
-  const bills = useMay("billing.read"), asked = params.get("standing"), standing = asked && (bills || !aboutMoney(asked)) ? asked : undefined, search = !params.has("own") && params.get("search");
+  const bills = useBills(), asked = params.get("standing"), standing = asked && (bills || !aboutMoney(asked)) ? asked : undefined, search = !params.has("own") && params.get("search");
   if (at || asked || search) return <Navigate to={`/members?${standing ? standings[standing] ?? "" : search ? new URLSearchParams({ own: "1", search }) : ""}`.replace(/\?$/, "")} replace />;
   return <Everyone />;
 }
 
 function Everyone() {
-  const adds = useMay("people.write"), sells = useMay("memberships.sell"), sends = useMay("messages.send"), bills = useMay("billing.read"), keeps = useMay("memberships.write"), currency = useCurrency();
+  const adds = useMay("people.write"), sells = useMay("memberships.sell"), sends = useMay("messages.send"), keeps = useMay("memberships.write"), currency = useCurrency(), bills = useBills();
   const columns = useColumns(bills ? all : withoutMoney), [doing, setDoing] = useState<Chosen<Person>>(), [adding, setAdding] = useState(false), scope = useScope();
   const bulk: Bulk<Person>[] = sends ? [{ name: "Send a message", action: "people.message", key: "m", run: setDoing }] : [];
   const fields: FilterField[] = [

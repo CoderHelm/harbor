@@ -107,6 +107,20 @@ test("the menu shows a role what the server lets it read, and nothing else", asy
       const answer = await theirs.request.get(path);
       if (answer.ok()) expect.soft(amounts(await answer.json()), `${role}: ${path}`).toEqual([]);
     }
+    if (without.includes(role) && shown.includes("/members")) {
+      const rows = await theirs.request.get("/v1/people/page?limit=200");
+      expect.soft(amounts(await rows.json()), `${role}: the list of members`).toEqual([]);
+      expect.soft((await theirs.request.get("/v1/people/page?sort=-owes")).status(), `${role}: members by what they owe`).toBe(403);
+      const refused: string[] = [], hear = (r: Response) => { if (r.status() === 403) refused.push(r.url()); };
+      theirs.on("response", hear);
+      await theirs.goto("/members");
+      await theirs.getByRole("grid", { name: "Members" }).locator(".row .lead a").first().click();
+      await expect.soft(theirs.getByRole("link", { name: "Open the full page" }), `${role}: a member beside the list`).toBeVisible();
+      await theirs.waitForLoadState("networkidle");
+      await expect.soft(theirs.getByRole("link", { name: "Owing", exact: true }), role).toHaveCount(0);
+      expect.soft(refused, `${role}: a member beside the list`).toEqual([]);
+      theirs.off("response", hear);
+    }
     if (role.startsWith("Content")) for (const to of ["/plans", "/prices"]) {
       await theirs.goto(to);
       await expect.soft(theirs.getByRole("table").getByText(/\$[\d,.]+ a month/).first(), `${role}: ${to}`).toBeVisible();
