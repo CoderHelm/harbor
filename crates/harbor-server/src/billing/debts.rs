@@ -442,7 +442,7 @@ async fn compare(app: &App, club: Uuid) -> Result<()> {
         mended += sqlx::query_scalar::<_, i64>("SELECT billing.keep_owing($1, true)").bind(some).fetch_one(&app.pool).await?;
     }
     if mended > 0 {
-        tracing::error!(%club, mended, "the list of who owes was not what the ledger says, and is put right");
+        tracing::error!(alarm = "who_owes", %club, mended, "the list of who owes was not what the ledger says, and is put right");
     }
     Ok(())
 }

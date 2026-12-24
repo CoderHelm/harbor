@@ -4,12 +4,16 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::fmt::Debug;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{Client, app, with_person};
 use harbor::billing::debts;
 use harbor::{app::App, demo};
 use sqlx::{AssertSqlSafe, PgPool, Row};
+use tracing::field::Field;
+use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 use uuid::Uuid;
 
 /// Everyone who owes, asked of the ledger, and of the rules for every single one.
@@ -104,6 +108,20 @@ async fn same(pool: &PgPool, client: &Client, orders: &[(&str, &str)]) -> BTreeS
     needs
 }
 
+/// The names of the alarms in the log.
+#[derive(Clone, Default)]
+struct Alarms(Arc<Mutex<Vec<String>>>);
+
+impl<S: tracing::Subscriber> Layer<S> for Alarms {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        event.record(&mut |field: &Field, value: &dyn Debug| {
+            if field.name() == "alarm" {
+                self.0.lock().unwrap().push(format!("{value:?}").trim_matches('"').to_string());
+            }
+        });
+    }
+}
+
 async fn off(pool: &PgPool) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM platform.club c, billing.owing_off(c.id)").fetch_one(pool).await.unwrap()
 }
@@ -145,8 +163,14 @@ async fn the_list_is_what_the_ledger_and_the_rules_say_for_every_payer(pool: PgP
         .await
         .unwrap();
     assert_eq!(off(&pool).await, 1);
+    // A line of the log with `alarm` is what alarms listen for. There is one for the wrong row, and none when all is right.
+    let heard = Alarms::default();
+    let listening = tracing::subscriber::set_default(tracing_subscriber::registry().with(heard.clone()));
     debts::daily(&app, club).await.unwrap();
     assert_eq!(off(&pool).await, 0);
+    debts::daily(&app, club).await.unwrap();
+    drop(listening);
+    assert_eq!(*heard.0.lock().unwrap(), ["who_owes"]);
 }
 
 /// Everything that has a time is put one day back and nothing else happens, as when a day passes without a change.
