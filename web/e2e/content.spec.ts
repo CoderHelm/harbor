@@ -211,7 +211,7 @@ test("an image is described before it is added", async () => {
 });
 
 test("a release whose answer was lost is started once", async () => {
-  const name = `${title}, all clubs`, keys: (string | undefined)[] = [];
+  const name = `Winter hours ${Date.now()}, all clubs`, keys: (string | undefined)[] = [];
   await page.route("**/v1/content/releases", async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     keys.push(route.request().headers()["idempotency-key"]);
