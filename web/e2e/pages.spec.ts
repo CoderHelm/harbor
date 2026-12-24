@@ -26,6 +26,14 @@ const places: Record<string, string | ((get: Get) => Promise<string>)> = {
   "an import": async (get) => `/move/${((await get("/v1/imports")) as Row[]).at(-1)!.id}`,
 };
 
+test("the page fits when the clubs come late", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.route("**/v1/clubs", async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+  await page.goto("/activity");
+  await expect(page.getByRole("button", { name: /^Shown: / })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+});
+
 /** What opens on top of a page. */
 const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> = {
   "a new price rule": ["/prices/offer", (page) => page.getByRole("button", { name: "New price rule or offer" }).click()],
@@ -35,11 +43,11 @@ const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> 
   }],
   "adding a member": ["/members", (page) => page.getByRole("button", { name: "Add a member" }).click()],
   "choosing a club": ["/members", async (page) => {
-    await page.getByRole("button", { name: /^Club: / }).click();
-    await expect(page.getByRole("listbox", { name: "Club" })).toBeVisible();
+    await page.getByRole("button", { name: /^Shown: / }).click();
+    await expect(page.getByRole("option", { name: /^All \d+ clubs$/ })).toBeVisible();
   }],
   searching: ["/members", async (page) => {
-    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.getByRole("button", { name: "Search members, invoices, products" }).click();
     await page.keyboard.type("Almeida");
     await expect(page.getByRole("listbox", { name: "Results" }).getByRole("option").first()).toContainText("Almeida");
   }],
@@ -94,7 +102,9 @@ for (const colorScheme of ["light", "dark"] as const) {
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
         // The open page and the open view are in sight, also where their line scrolls.
-        for (const open of await page.locator(":is(.pages nav, .views) [aria-current]").all()) await expect.soft(open).toBeInViewport({ ratio: 1 });
+        await expect.soft(async () => {
+          for (const open of await page.locator(":is(.side, .views) [aria-current]").filter({ visible: true }).all()) await expect(open).toBeInViewport({ ratio: 1, timeout: 500 });
+        }).toPass({ timeout: 5000 });
         await page.screenshot({ path: `shots/${name.replaceAll(" ", "-")}-${width}-${colorScheme}.png`, fullPage: true });
         // Soft, so every width is looked at. The test still fails.
         expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
@@ -107,48 +117,3 @@ for (const colorScheme of ["light", "dark"] as const) {
   }
 }
 
-test("the pages of settings keep to one line when the clubs come late", async ({ page }) => {
-  await page.route("**/v1/clubs", async (route) => { await page.evaluate(() => document.fonts.ready); await new Promise((done) => setTimeout(done, 500)); await route.continue(); });
-  for (const width of [821, 840, 860, 880, 900, 920]) {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto("/settings/roles");
-    await expect(page.locator(".pages").getByRole("button", { name: /^Club: / })).toBeVisible();
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), { message: `sideways scroll at ${width}` }).toBeLessThanOrEqual(0);
-  }
-});
-
-test("the club stays in the row when another one is chosen and the window changes", async ({ page }) => {
-  const long = "Tidewater Harbour Swimming and Racquets";
-  await page.route("**/v1/clubs", async (route) => {
-    const answer = await route.fetch(), clubs = await answer.json() as { name: string }[];
-    await route.fulfill({ response: answer, json: clubs.map((c, n) => (n === 0 ? { ...c, name: long } : c)) });
-  });
-  const row = page.locator(".pages > .wide"), club = row.getByRole("button", { name: /^Club: / });
-  const seen = () => row.locator("nav > a").evaluateAll((all) => all.filter((a) => getComputedStyle(a).visibility !== "hidden").map((a) => a.textContent).join(", "));
-  const fits = async (when: string) => {
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), { message: `sideways scroll ${when}` }).toBeLessThanOrEqual(0);
-    await expect(club, when).toBeInViewport({ ratio: 1 });
-    await expect(row.locator("nav > [aria-current]"), when).toBeInViewport({ ratio: 1 });
-  };
-  await page.setViewportSize({ width: 1024, height: 900 });
-  await page.goto("/settings/roles");
-  await expect(club).toHaveText("All clubs");
-  await fits("with all clubs");
-  const all = await seen();
-  await club.click();
-  await page.getByRole("option", { name: long }).click();
-  await expect(club).toHaveText(long);
-  await fits("with a long name");
-  const few = await seen();
-  for (const width of [1440, 1024, 1440, 821, 1024]) {
-    await page.setViewportSize({ width, height: 900 });
-    await fits(`at ${width}`);
-    // The narrowest has no room for every page beside a long name, however few the area has.
-    if (width === 821) expect((await seen()).length).toBeLessThan(all.length);
-  }
-  await expect.poll(seen).toBe(few);
-  await club.click();
-  await page.getByRole("option", { name: "All clubs" }).click();
-  await expect.poll(seen).toBe(all);
-  await fits("with all clubs again");
-});
