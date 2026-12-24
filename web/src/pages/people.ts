@@ -14,5 +14,8 @@ const problems: Record<string, (n: number) => string> = {
 export const known = (code: string) => code in problems;
 export const problemOf = (standing: string, n: number) => ({ count: count(n), what: problems[standing]!(n) });
 
+/** Lists of who owes and who has no way to pay are about the money of a club. */
+export const aboutMoney = (standing: string) => ["owes", "no_payment_method"].includes(standing);
+
 /** How the clubs stand, and who needs someone at `club` or at all of them. */
 export const useOverview = (club = "") => useQuery({ queryKey: ["overview", club], queryFn: () => ask(api.GET("/v1/overview", { params: { query: { club_id: club || undefined } } })) });

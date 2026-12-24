@@ -18,8 +18,9 @@ use super::store::{self, Record};
 use super::terms;
 use super::words::{Names, describe};
 use crate::app::App;
-use crate::auth::Caller;
+use crate::auth::{Caller, overlap};
 use crate::billing::ahead;
+use crate::companies::SEEN_BY;
 use crate::error::{Error, Problem, Result};
 use crate::people;
 
@@ -590,7 +591,7 @@ pub struct Ahead {
 /// Every planned change, soonest first.
 #[utoipa::path(get, path = "/v1/membership-changes", operation_id = "listUpcomingChanges", tag = "Memberships", params(Ahead), responses((status = 200, body = UpcomingPage)))]
 pub async fn upcoming(State(app): State<App>, caller: Caller, Query(q): Query<Ahead>) -> Result<Json<UpcomingPage>> {
-    let clubs = caller.clubs("memberships.read")?;
+    let clubs = overlap(caller.clubs("memberships.read")?, caller.clubs_of(SEEN_BY)?);
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let after = match q.after.as_deref().map(|a| a.split_once('_').and_then(|(d, i)| Some((d.parse::<NaiveDate>().ok()?, i.parse::<Uuid>().ok()?)))) {
         None => None,

@@ -89,7 +89,7 @@ export const places: Place[] = [
   { area: "Calendar", name: "Closures", to: "/closures", page: Closures, needs: ["schedule.read"], inner: { "*": Closures }, also: "holds rent rental requests", linked: true },
   { area: "Members", name: "Members", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find everyone" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["memberships.write", "billing.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
-  { area: "Members", name: "Scheduled changes", to: "/coming", page: Coming, needs: ["memberships.read"], menu: ["memberships.write", "billing.read"], also: "planned freezes leaving upcoming" },
+  { area: "Members", name: "Scheduled changes", to: "/coming", page: Coming, needs: ["memberships.write", "billing.read"], also: "planned freezes leaving upcoming" },
   { area: "Billing", name: "Billing runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage, "pretend-pay/:id": PretendToPay }, below: { "share/:id": oneMember, "stored/:id": oneMember, "pretend/:id": oneMember, "pretend-pay/:id": oneMember }, also: "bill month charge" },
   { area: "Billing", name: "Unpaid", to: "/owed", page: Unpaid, needs: ["billing.read"], also: "debt late failed payments declined" },
   { area: "Billing", name: "Invoices", to: "/invoices", page: Invoices, needs: ["billing.read"], inner: { ":id": InvoicePage }, below: { ":id": oneMember }, also: "bills credit notes" },
@@ -100,11 +100,11 @@ export const places: Place[] = [
   { area: "Products", name: "Prices", to: "/prices", page: Prices, needs: ["content.read"], inner: { ":kind": Prices, ":kind/:id/*": Entry }, also: "price list cost" },
   { area: "Products", name: "Policies", to: "/rules", page: Rules, needs: ["content.read"], inner: { ":kind": Rules, ":kind/:id/*": Entry }, also: "freeze cancel unpaid booking policy signature rules agreements" },
   { area: "Products", name: "Paperwork", to: "/paperwork", page: Paperwork, needs: ["content.read"], inner: { ":kind": Paperwork, ":kind/:id/*": Entry }, also: "documents waivers contracts forms signatures" },
+  { area: "Products", name: "Images", to: "/images", page: Images, needs: ["content.read"], menu: ["content.write"], also: "photos pictures media library" },
   { area: "Products", name: "Price changes", to: "/price-increases", page: Increases, needs: ["memberships.write", "billing.read"], inner: { ":id": Increase } },
   { area: "Products", name: "Approvals", to: "/changes", page: Reviews, needs: ["content.read"], inner: { releases: Releases, "releases/:id": OneRelease, calendar: Calendar }, also: "review approve publish release calendar changes yes second person", linked: true },
   { area: "Settings", part: "Organization", name: "Clubs", to: "/settings/clubs", page: Clubs, needs: ["settings.manage"], inner: { new: NewClub }, also: "locations sites time zone currency" },
   { area: "Settings", part: "Organization", name: "Club hours", to: "/settings/club-hours", page: ClubHours, needs: ["content.read"], inner: { ":kind": ClubHours, ":kind/:id/*": Entry }, also: "opening hours holidays closed address contact" },
-  { area: "Settings", part: "Organization", name: "Images", to: "/images", page: Images, needs: ["content.read"], also: "photos pictures media library" },
   ...(HOSTED ? [{ area: "Settings" as const, part: "Organization" as const, name: "Your organization", to: "/settings/team", page: YourTeam, needs: ["settings.manage"], also: "address delete close leave" }] : []),
   // Whoever runs a server with many teams updates it, and may be let in to help.
   HOSTED ? { area: "Settings", part: "Organization", name: "Support", to: "/settings/support", page: Help, needs: ["settings.manage"], also: "help let in" }

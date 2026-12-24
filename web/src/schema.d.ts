@@ -4440,7 +4440,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A page of the members. */
+        /** A page of the members. What they owe and whether they have a way to pay, and finding them by it, takes `billing.read`. */
         get: operations["pagePeople"];
         put?: never;
         post?: never;
@@ -5236,7 +5236,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor. */
+        /**
+         * Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor.
+         *     Who runs the payments of a club is listed for `billing.read`, and with `person_id` for `accounts.read`.
+         */
         get: operations["listRunBy"];
         put?: never;
         post?: never;
@@ -7761,6 +7764,8 @@ export interface components {
             note?: string | null;
         };
         ContentRow: {
+            /** @description How often it is paid, for a plan and for the price of one: `monthly`, `yearly` or `once`. */
+            cadence?: string | null;
             /** @description None is every club. */
             clubs: string[];
             draft?: components["schemas"]["ContentStatus"] | null;
@@ -9826,16 +9831,18 @@ export interface components {
             name: string;
             /**
              * @description What is missing: `guardian` for a child nobody signs for, `way_to_pay`, `nobody_covered` for somebody who pays for a membership
-             *     nobody is on, or `no_end` for a freeze without a last day. Only the first of these that holds.
+             *     nobody is on, or `no_end` for a freeze without a last day. Only the first of these that holds. A way to pay is only named
+             *     to whoever may read the bills of all the clubs you asked for.
              */
             needs?: string | null;
             /** @description Their number in the system they were brought over from. */
             number?: string | null;
             /**
              * Format: int64
-             * @description What they owe in `currency`, at the clubs you asked for whose billing you see. For somebody who owes in several currencies this is the largest.
+             * @description What they owe in `currency`, at those of the clubs you asked for whose bills you may read, and null when there are none.
+             *     For somebody who owes in several currencies this is the one in the currency most clubs use.
              */
-            owes_minor: number;
+            owes_minor?: number | null;
             phone?: string | null;
             /** @description The plan of the membership that says most about them. */
             plan?: string | null;
@@ -25861,7 +25868,7 @@ export interface operations {
     readReportCoaches: {
         parameters: {
             query?: {
-                /** @description `club:<id>` for one club. Left out is every club where you may change the schedule. */
+                /** @description `club:<id>` for one club. Left out is every club where you may see reports or change the schedule. */
                 scope?: string;
                 /** @description The first day. Left out it is as many days as `days` says. */
                 from?: string;

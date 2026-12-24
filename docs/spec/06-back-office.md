@@ -45,7 +45,7 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Products, Paperwork | Documents, forms, signature rules | built |
 | Approvals | What waits for a second person, releases, and a calendar of what goes out when | built |
 | Settings, Club hours | Where each club is, when it is open and how to reach it | built |
-| Settings, Images | The image library, each image with words for people who cannot see it | built |
+| Products, Images | The image library, each image with words for people who cannot see it | built |
 | One record | One form for every kind, beside what somebody would see and pay at a club, on a day. What changed, every version, publish now or from a day | built |
 | Settings, Move data | Bring files, check, preview, load, reconcile, take data out | built |
 | Settings, Activity | The audit log in words | built |

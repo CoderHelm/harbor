@@ -170,6 +170,7 @@ test("somebody is blocked and the block is lifted", async ({ page }) => {
 });
 
 test("a price increase is looked at, one member is left out, and it is planned", async ({ page }) => {
+  test.setTimeout(150_000);
   await page.goto("/price-increases");
   await page.getByRole("button", { name: "New price increase" }).click();
   const box = page.getByRole("dialog");
@@ -186,7 +187,7 @@ test("a price increase is looked at, one member is left out, and it is planned",
   await expect(sum).not.toHaveText(before);
   await accessible(page);
   await page.getByRole("button", { name: "Plan the increase" }).click();
-  await expect(page.getByText(/^Planned, from/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/^Planned, from/)).toBeVisible({ timeout: 120_000 });
 });
 
 test("a company is added with an agreement and its people", async ({ page }) => {

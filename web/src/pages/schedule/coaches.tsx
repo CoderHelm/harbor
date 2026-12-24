@@ -150,7 +150,7 @@ export function MyDay() {
   if (!d.instructor) return <Page title="My day"><Empty title="This page is for coaches" action={looks && <LinkButton to="/coaches">Go to coaches</LinkButton>}>Your sign in is not linked to a coach. Someone who runs the schedule can add your email to your coach page.</Empty></Page>;
   const live = d.sessions.filter((s) => s.state !== "cancelled");
   return (
-    <Page title={at === today ? "Your day" : longDay(at)} about={live.length ? `${many(live.length, "class", "classes")}, ${many(live.reduce((n, s) => n + s.taken, 0), "person", "people")}.` : "Nothing to teach."}>
+    <Page title={at === today ? "My day" : longDay(at)} about={live.length ? `${many(live.length, "class", "classes")}, ${many(live.reduce((n, s) => n + s.taken, 0), "person", "people")}.` : "Nothing to teach."}>
       <nav className="days" aria-label="Days"><ol>{Array.from({ length: 7 }, (_, n) => shift(monday(at), n)).map((x) => (
         <li key={x}><button type="button" aria-current={x === at ? "date" : undefined} onClick={() => setDay(x)}><span><span className="long">{dayName(x)}</span><span className="short" aria-hidden="true">{dayName(x, true)}</span></span><b>{Number(x.slice(8))}</b>{d.busy_days.includes(x) && <span className="hidden">, you teach</span>}</button></li>
       ))}</ol></nav>

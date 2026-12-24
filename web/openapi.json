@@ -15257,7 +15257,7 @@
         "tags": [
           "People"
         ],
-        "summary": "A page of the members.",
+        "summary": "A page of the members. What they owe and whether they have a way to pay, and finding them by it, takes `billing.read`.",
         "operationId": "pagePeople",
         "parameters": [
           {
@@ -17624,7 +17624,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>` for one club. Left out is every club where you may change the schedule.",
+            "description": "`club:<id>` for one club. Left out is every club where you may see reports or change the schedule.",
             "required": false,
             "schema": {
               "type": "string"
@@ -18246,7 +18246,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor.",
+        "summary": "Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor.\nWho runs the payments of a club is listed for `billing.read`, and with `person_id` for `accounts.read`.",
         "operationId": "listRunBy",
         "parameters": [
           {
@@ -26223,6 +26223,13 @@
           "updated_at"
         ],
         "properties": {
+          "cadence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How often it is paid, for a plan and for the price of one: `monthly`, `yearly` or `once`."
+          },
           "clubs": {
             "type": "array",
             "items": {
@@ -32241,8 +32248,7 @@
         "required": [
           "id",
           "name",
-          "status",
-          "owes_minor"
+          "status"
         ],
         "properties": {
           "age": {
@@ -32295,7 +32301,7 @@
               "string",
               "null"
             ],
-            "description": "What is missing: `guardian` for a child nobody signs for, `way_to_pay`, `nobody_covered` for somebody who pays for a membership\nnobody is on, or `no_end` for a freeze without a last day. Only the first of these that holds."
+            "description": "What is missing: `guardian` for a child nobody signs for, `way_to_pay`, `nobody_covered` for somebody who pays for a membership\nnobody is on, or `no_end` for a freeze without a last day. Only the first of these that holds. A way to pay is only named\nto whoever may read the bills of all the clubs you asked for."
           },
           "number": {
             "type": [
@@ -32305,9 +32311,12 @@
             "description": "Their number in the system they were brought over from."
           },
           "owes_minor": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "What they owe in `currency`, at the clubs you asked for whose billing you see. For somebody who owes in several currencies this is the largest."
+            "description": "What they owe in `currency`, at those of the clubs you asked for whose bills you may read, and null when there are none.\nFor somebody who owes in several currencies this is the one in the currency most clubs use."
           },
           "phone": {
             "type": [
