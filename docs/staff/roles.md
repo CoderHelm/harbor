@@ -31,7 +31,7 @@ Three permissions share the work on memberships:
 | Change terms, prices and end memberships | Every other change, and a price set by hand | Member services, Club manager |
 | Allow exceptions to the rules | Go ahead when the terms say no | Club manager |
 
-An update of Harbor never gives a role more than it had. When a new permission would suit a role, **Roles** asks you once whether to add it.
+An update of Harbor never gives a role more than it had. When a new permission would suit a role, **Roles** asks you once whether to allow it.
 
 ## Create a role
 

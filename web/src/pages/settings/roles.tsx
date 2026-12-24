@@ -37,12 +37,12 @@ function Offer({ role }: { role: Role }) {
     mutationFn: (permissions: string[]) => { const key = once(); return sure(() => api.PUT("/v1/roles/{id}", { params: { path: { id: role.id }, header: { "If-Match": `"${role.version}"` } }, headers: key, body: { name: role.name, about: role.about, permissions } })); },
     onSuccess: (_, permissions) => { for (const key of ["roles", "session", "audit"]) client.invalidateQueries({ queryKey: [key] }); toast(permissions.length > role.permissions.length ? "Role saved." : `${role.name} stays as it is.`); },
   });
-  const can = role.offered.map((p) => right(p)).map((w) => w.charAt(0).toLowerCase() + w.slice(1)).join(", ");
+  const lacks = role.offered.map((p) => right(p)).map((w) => (w.charAt(0).toLowerCase() + w.slice(1)).replace(" and ", " or ")).join(", ");
   return (
     <div className="section" role="group" aria-label={`New for ${role.name}`}>
-      <p>New: {role.name} can {can}. Add it?</p>
+      <p>{role.name} cannot {lacks} yet. Allow it?</p>
       {answer.error && <Failed error={answer.error} />}
-      <div className="actions"><Button busy={answer.isPending} onClick={() => answer.mutate([...role.permissions, ...role.offered])}>Add it</Button><Button kind="plain" disabled={answer.isPending} onClick={() => answer.mutate(role.permissions)}>No</Button></div>
+      <div className="actions"><Button busy={answer.isPending} onClick={() => answer.mutate([...role.permissions, ...role.offered])}>Allow</Button><Button kind="plain" disabled={answer.isPending} onClick={() => answer.mutate(role.permissions)}>Not now</Button></div>
     </div>
   );
 }

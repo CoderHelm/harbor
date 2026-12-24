@@ -359,6 +359,7 @@ export const REFERENCE = [
       ["saveMapping", "Save the mapping", "Saves what the files are and checks every row. Read the import again until it is `ready`."],
       ["mappingFile", "Download the mapping", "Returns the mapping as a file. Kept beside the next export, it lets a move run by itself."],
       ["checkImport", "Check an import", "Checks the files that were sent and writes no data. Read the import again until it is `ready`."],
+      ["settleArrivals", "Let new memberships in", "Says that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again."],
       ["loadImport", "Load an import", "Loads what was checked. Read the import again until it is `done`."],
       ["importProblems", "List import problems", "Lists what was refused or is worth knowing, 100 at a time."],
       ["importProblemsFile", "Download import problems as CSV", "Returns the same list as a spreadsheet file."],
@@ -562,7 +563,7 @@ const BANK_WORDS = { version: "2026-12-22", text: "I authorize Tidewater Harbour
 export const SAMPLES = {
   // People
   first_name: "June", last_name: "Harrow", preferred_name: "June", email: "june.harrow@example.com", "NewStaff.email": "lena.marsh@tidewater.example.com", "OwnWay.email": "lena.marsh@tidewater.example.com", "StaffWay.email": "lena.marsh@tidewater.example.com", phone: "+12125550134", birth_date: "1991-04-12",
-  person: "June Harrow", payer: "June Harrow", member: "June Harrow", instructor: "Rafael Moss",
+  charged_there: "Tidewater North", no_last_day: "One Club", person: "June Harrow", payer: "June Harrow", member: "June Harrow", instructor: "Rafael Moss",
   by: "Lena Marsh", approved_by: "Lena Marsh", started_by: "Lena Marsh", lead: "Lena Marsh", owner: "Lena Marsh",
   "PayerReady.name": "June Harrow", "SampleMember.name": "June Harrow", "Player.name": "June Harrow", "Coming.name": "June Harrow", "OffPayer.name": "June Harrow", "PaidFor.name": "June Harrow",
   ".name": "Lena Marsh", "InstructorForm.name": "Rafael Moss", "DeskStaff.name": "Lena Marsh", "DeskStaffChoice.name": "Lena Marsh", "NewStaff.name": "Lena Marsh", "StaffProfile.name": "Lena Marsh", "Turn.name": "Tidewater Harbour",
@@ -704,6 +705,7 @@ export const AFTER = {
   settlePayoutLine: { unmatched_minor: 0 },
   publishRelease: { found: [], ready: true, published_at: "2030-01-15T14:00:00Z", items: [{ id: "01a2a01b-365b-7524-9e54-4ee67f35a849", kind: "plan", title: "One Club", summary: ["Monthly, 129.00 USD"], changes: [], retires: false, to_fix: 0 }] },
   checkImport: { state: "checking", rows_done: 2410 },
+  settleArrivals: { state: "checking", rows_done: 0 },
   loadImport: { state: "loading", rows_done: 2410 },
   startMove: {
     state: "preparing", turns: [],
