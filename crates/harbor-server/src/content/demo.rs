@@ -341,6 +341,8 @@ async fn rules(d: &mut Demo<'_>) -> Result<()> {
         json!({ "name": "Ordinary freeze for Annual", "freeze_kind": ordinary, "products": [d.id("annual")], "counts": true, "days_a_year": 60, "monthly_fee": usd(1_500), "extends_commitment": true }),
     )
     .await?;
+    let second = json!({ "name": "Second person", "second_amount": usd(10_000), "second_days": 30 });
+    d.live("second", "exception_rule", 139, second).await?;
     for (word, name, when, days, by, marketing, subject, body) in [
         (
             "m_failed",
@@ -394,7 +396,7 @@ async fn paperwork(d: &mut Demo<'_>) -> Result<()> {
         "# Paying",
         "You pay ahead for each month. If a payment fails we write to you and try again after three days. We never charge a fee for a failed payment.",
         "# Pausing and leaving",
-        "You can freeze twice a year, for up to ninety days each time. To leave, tell us thirty days ahead, at the desk or online.",
+        "You can freeze for up to ninety days in twelve months. To leave, tell us thirty days ahead, at the desk or online.",
         "# Looking after each other",
         "- Shoes that are clean and dry - Weights back where they were - Under twelve only with a grown up",
         "Signed by {signer_name} on {today}.",
