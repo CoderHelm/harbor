@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::cover::{Candidate, ask_for};
 use super::sessions::{self, Assign, SESSION, Session, SessionChange};
-use super::{By, begin, event, instructors, lock_instructors, lock_schedule, optional, site, time};
+use super::{By, Site, begin, event, instructors, lock_instructors, lock_schedule, optional, site, time};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit};
@@ -25,7 +25,7 @@ use crate::error::{Error, Problem, Result};
 
 /// How many coaches are named for a class.
 const BEST: usize = 3;
-const AT_ONCE: usize = 200;
+const AT_ONCE: usize = 50;
 const LISTED: i64 = 500;
 
 #[derive(Serialize, ToSchema, Clone, Debug, PartialEq)]
@@ -461,7 +461,7 @@ pub struct Settle {
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct SettleMany {
-    /// 1 to 200, each of them once.
+    /// 1 to 50, each of them once. Send more in parts, so that what is done can be shown.
     pub classes: Vec<Settle>,
 }
 
@@ -513,13 +513,14 @@ pub async fn settle(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let me = own(tx, &caller).await?;
     let ids: Vec<Uuid> = ids.into_iter().collect();
     lock(tx, &ids, body.classes.iter().filter_map(|c| c.instructor_id)).await?;
+    let mut held = Together::read(tx, &caller, &ids, &body.classes).await?;
     let part = Uuid::now_v7();
     let mut classes = Vec::with_capacity(body.classes.len());
     let mut clubs: BTreeMap<Uuid, [i64; 3]> = BTreeMap::new();
     for c in &body.classes {
         let mut out = SettledClass { session_id: c.session_id, action: c.action.clone(), ..Default::default() };
         let mut one = tx.begin().await?;
-        match settle_one(&mut one, &caller, me, c, part, &mut out).await {
+        match settle_one(&mut one, &caller, me, &mut held, c, part, &mut out).await {
             Ok(club) => {
                 one.commit().await?;
                 out.done = true;
@@ -561,6 +562,51 @@ async fn lock(tx: &mut PgConnection, ids: &[Uuid], coaches: impl Iterator<Item =
     Ok(())
 }
 
+/// What is the same for all classes of one request, read once while they are held.
+struct Together {
+    sessions: HashMap<Uuid, Session>,
+    /// Classes for which others are asked already.
+    asked: HashSet<Uuid>,
+    /// Coaches of the request whom the caller can know of.
+    known: HashSet<Uuid>,
+    sites: HashMap<Uuid, Site>,
+}
+
+impl Together {
+    async fn read(db: &mut PgConnection, caller: &Caller, ids: &[Uuid], classes: &[Settle]) -> Result<Self> {
+        let all: Vec<Session> = sqlx::query_as(fixed(format!("{SESSION} WHERE s.id = ANY($1)"))).bind(ids).fetch_all(&mut *db).await?;
+        let mut sites = HashMap::new();
+        for s in &all {
+            if !sites.contains_key(&s.club_id) {
+                sites.insert(s.club_id, site(&mut *db, s.club_id).await?);
+            }
+        }
+        let asked: Vec<Uuid> = sqlx::query_scalar("SELECT session_id FROM bookings.cover_request WHERE session_id = ANY($1) AND state = 'open'")
+            .bind(ids)
+            .fetch_all(&mut *db)
+            .await?;
+        let coaches: Vec<Uuid> = classes.iter().flat_map(|c| c.ask.iter().copied().chain(c.instructor_id)).collect();
+        let known: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT i.id FROM bookings.instructor i WHERE i.id = ANY($1) AND i.state = 'active'
+               AND ($2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM bookings.instructor_club c WHERE c.instructor_id = i.id AND c.live AND c.club_id = ANY($2)))",
+        )
+        .bind(coaches)
+        .bind(sees(caller)?)
+        .fetch_all(db)
+        .await?;
+        Ok(Self { sessions: all.into_iter().map(|s| (s.id, s)).collect(), asked: asked.into_iter().collect(), known: known.into_iter().collect(), sites })
+    }
+
+    /// Refuses a coach the caller cannot know of.
+    fn knows(&self, ids: &[Uuid], field: &str) -> Result<()> {
+        if ids.iter().all(|id| self.known.contains(id)) { Ok(()) } else { Err(Error::invalid(field, "There is no such coach, or they no longer teach.")) }
+    }
+
+    fn site(&self, club: Uuid) -> Result<&Site> {
+        self.sites.get(&club).ok_or_else(|| Error::not_found("club"))
+    }
+}
+
 /// What somebody else did to the class in the meantime.
 fn overtaken(s: &Session, asked: bool, present: &[Teaches]) -> Error {
     Error::conflict(if s.state == "cancelled" {
@@ -575,10 +621,18 @@ fn overtaken(s: &Session, asked: bool, present: &[Teaches]) -> Error {
 }
 
 /// Does what was asked for one class and answers its club. The caller holds everything it touches.
-async fn settle_one(tx: &mut PgConnection, caller: &Caller, me: Option<Uuid>, c: &Settle, part: Uuid, out: &mut SettledClass) -> Result<Uuid> {
+async fn settle_one(
+    tx: &mut PgConnection,
+    caller: &Caller,
+    me: Option<Uuid>,
+    held: &mut Together,
+    c: &Settle,
+    part: Uuid,
+    out: &mut SettledClass,
+) -> Result<Uuid> {
     let members = By::telling(caller.actor(), c.tell_members);
     let coaches = By::telling(caller.actor(), c.tell_coaches);
-    let s = sessions::one(tx, c.session_id).await?;
+    let s = held.sessions.remove(&c.session_id).ok_or_else(|| Error::not_found("session"))?;
     let mine = me.filter(|me| s.staff.iter().any(|t| t.instructor_id == *me));
     let writes = caller.need_of("schedule.write", s.club_id, "session");
     if mine.is_none() && writes.is_err() {
@@ -587,17 +641,14 @@ async fn settle_one(tx: &mut PgConnection, caller: &Caller, me: Option<Uuid>, c:
     }
     (out.name, out.starts_local) = (Some(s.name.clone()), Some(s.starts_local.clone()));
     let (absent, present) = parted(&s, mine.filter(|_| writes.is_err()), &HashSet::new());
-    let asked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bookings.cover_request WHERE session_id = $1 AND state = 'open')")
-        .bind(s.id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let asked = held.asked.contains(&s.id);
     if s.version != c.version || s.state == "cancelled" {
         return Err(overtaken(&s, asked, &present));
     }
     if s.starts_at <= Utc::now() {
         return Err(Error::conflict("This class has already started."));
     }
-    let s = sessions::held(tx, &coaches, s.id).await?;
+    sessions::may_change(tx, &coaches, &s).await?;
     let people = if s.state == "published" { s.taken + s.waiting } else { 0 };
     match c.action.as_str() {
         "ask" => {
@@ -608,10 +659,10 @@ async fn settle_one(tx: &mut PgConnection, caller: &Caller, me: Option<Uuid>, c:
             if missing.is_none() && present.iter().any(|t| t.role != "assistant") {
                 return Err(overtaken(&s, false, &present));
             }
-            known(tx, caller, &c.ask, "ask").await?;
+            held.knows(&c.ask, "ask")?;
             let cover = ask_for(tx, &coaches, &s, missing, &c.ask, optional(&c.note), Some(part)).await?;
             if let Some(id) = c.ask.iter().find(|id| !cover.candidates.iter().any(|x| x.id == **id)) {
-                return Err(Error::invalid("ask", cannot(tx, &s, *id).await?));
+                return Err(Error::invalid("ask", cannot(tx, held.site(s.club_id)?, &s, *id).await?));
             }
             if cover.candidates.is_empty() {
                 return Err(Error::invalid("ask", "Nobody at this club who is qualified is free then."));
@@ -634,7 +685,7 @@ async fn settle_one(tx: &mut PgConnection, caller: &Caller, me: Option<Uuid>, c:
             if absent.is_empty() && leads(&present) {
                 return Err(overtaken(&s, false, &present));
             }
-            known(tx, caller, &[id], "instructor_id").await?;
+            held.knows(&[id], "instructor_id")?;
             let role = match (leads(&present), absent.is_empty()) {
                 (true, _) => "assistant",
                 (_, true) => "lead",
@@ -646,9 +697,8 @@ async fn settle_one(tx: &mut PgConnection, caller: &Caller, me: Option<Uuid>, c:
                 role: Some(t.role.clone()),
                 reason: t.reason.clone(),
             }));
-            let club = site(tx, s.club_id).await?;
             let with = SessionChange { staff: Some(staff), tell_members: Some(c.tell_members), ..Default::default() };
-            let after = sessions::alter(tx, &members, &club, &s, &with, true).await?;
+            let after = sessions::alter(tx, &members, held.site(s.club_id)?, &s, &with, true).await?;
             let coach = after.staff.iter().find(|t| t.instructor_id == id).map(|t| t.name.clone());
             let instead: Vec<Uuid> = absent.iter().map(|t| t.id).collect();
             let names: Vec<&str> = absent.iter().map(|t| t.name.as_str()).collect();
@@ -680,24 +730,9 @@ async fn settle_one(tx: &mut PgConnection, caller: &Caller, me: Option<Uuid>, c:
     Ok(s.club_id)
 }
 
-/// Refuses a coach the caller cannot know of.
-async fn known(tx: &mut PgConnection, caller: &Caller, ids: &[Uuid], field: &str) -> Result<()> {
-    let clubs = sees(caller)?;
-    let all: bool = sqlx::query_scalar(
-        "SELECT NOT EXISTS (SELECT 1 FROM unnest($1::uuid[]) w WHERE NOT EXISTS (SELECT 1 FROM bookings.instructor i WHERE i.id = w AND i.state = 'active'
-           AND ($2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM bookings.instructor_club c WHERE c.instructor_id = i.id AND c.live AND c.club_id = ANY($2)))))",
-    )
-    .bind(ids)
-    .bind(clubs)
-    .fetch_one(tx)
-    .await?;
-    if all { Ok(()) } else { Err(Error::invalid(field, "There is no such coach, or they no longer teach.")) }
-}
-
 /// Why this coach cannot take the class, in words.
-async fn cannot(tx: &mut PgConnection, s: &Session, who: Uuid) -> Result<String> {
-    let club = site(tx, s.club_id).await?;
-    if let Some(why) = sessions::instructor_busy(tx, &club, who, (s.starts_at, s.ends_at), Uuid::nil(), false).await? {
+async fn cannot(tx: &mut PgConnection, club: &Site, s: &Session, who: Uuid) -> Result<String> {
+    if let Some(why) = sessions::instructor_busy(tx, club, who, (s.starts_at, s.ends_at), Uuid::nil(), false).await? {
         return Ok(why);
     }
     let unfit = instructors::not_qualified(tx, who, s.activity_id, s.club_id, s.on_date).await?;
