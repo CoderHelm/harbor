@@ -388,41 +388,24 @@ pub(super) async fn hangs(tx: &mut PgConnection, payment: Uuid) -> Result<()> {
 /// not paid, not owed again, and not charged a second time. Each is taken on its own, its payer first, as an answer or a notice
 /// takes them.
 pub async fn daily(app: &App, club: Uuid) -> Result<()> {
-    let late = "cause <> 'link' AND look IS NULL AND ((state = 'pending' AND created_at < $2)
-      OR (state IN ('sent', 'unknown') AND created_at < CASE WHEN provider = 'adyen' AND terminal_id IS NULL THEN $3 ELSE $4 END))";
-    let now = Utc::now();
-    let (on_its_way, at_adyen, no_answer) = (now - payments::ON_ITS_WAY_AT_MOST, now - payments::asks_for(Some("adyen"), false), now - payments::NO_ANSWER);
-    let open: Vec<Uuid> = sqlx::query_scalar(fixed(format!("SELECT id FROM billing.payment WHERE club_id = $1 AND {late} ORDER BY id")))
-        .bind(club)
-        .bind(on_its_way)
-        .bind(at_adyen)
-        .bind(no_answer)
-        .fetch_all(&app.pool)
-        .await?;
-    let paid_at = payments::ASKED_AT.replace("{id}", "payment.id");
-    let list = format!(
-        "UPDATE billing.payment SET look = CASE WHEN state = 'pending' THEN $5 WHEN provider = 'adyen' AND terminal_id IS NULL THEN replace(replace($7, '{{id}}', id::text), '{{account}}', {paid_at}) ELSE $6 END, version = version + 1
-         WHERE id = $1 AND {late}"
-    );
+    // What to do about them is worked out whenever they are shown.
+    let late = payments::late();
+    let open: Vec<Uuid> =
+        sqlx::query_scalar(fixed(format!("SELECT p.id FROM billing.payment p WHERE p.club_id = $1 AND p.hangs_since IS NULL AND {late} ORDER BY p.id")))
+            .bind(club)
+            .fetch_all(&app.pool)
+            .await?;
+    let still = format!("SELECT EXISTS (SELECT 1 FROM billing.payment p WHERE p.id = $1 AND {late})");
     for id in open {
         let mut tx = app.pool.begin().await?;
         payments::held(&mut tx, id).await?;
-        let listed = sqlx::query(fixed(list.clone()))
-            .bind(id)
-            .bind(on_its_way)
-            .bind(at_adyen)
-            .bind(no_answer)
-            .bind("This has been on its way for much longer than usual. Look at the provider what became of it, and let go of it if it was not collected. Until it is known, nothing else is charged.")
-            .bind(payments::NOBODY_KNOWS)
-            .bind(format!("Adyen gave no answer and cannot be asked any more. {}", payments::LOOK_AT_ADYEN))
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-        if listed > 0 {
+        if sqlx::query_scalar(fixed(still.clone())).bind(id).fetch_one(&mut *tx).await? {
             hangs(&mut tx, id).await?;
         }
         tx.commit().await?;
     }
+    let now = Utc::now();
+    let (at_adyen, no_answer) = (now - payments::asks_for(Some("adyen"), false), now - payments::NO_ANSWER);
     let late =
         "r.state IN ('sent', 'unknown') AND r.provider_ref IS NULL AND r.failure IS NULL AND r.created_at < CASE WHEN p.provider = 'adyen' THEN $2 ELSE $3 END";
     let refunded: Vec<Uuid> = sqlx::query_scalar(fixed(format!(

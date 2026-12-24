@@ -133,8 +133,11 @@ impl Bucket {
         harbor::billing::daily(&self.w.app).await;
     }
 
+    /// What staff read about it: what happened, and what they have to do.
     async fn look(&self, payment: Uuid) -> Option<String> {
-        sqlx::query_scalar("SELECT look FROM billing.payment WHERE id = $1").bind(payment).fetch_one(&self.w.pool).await.unwrap()
+        let page = self.w.get(&format!("/v1/payments/{payment}")).await;
+        let said: Vec<&str> = ["look", "to_do"].iter().filter_map(|name| page[name].as_str()).collect();
+        (!said.is_empty()).then(|| said.join(" "))
     }
 
     /// Nothing else is taken, whoever asks.
@@ -712,6 +715,8 @@ struct Shared {
     /// Keys that may not read which account they belong to.
     blind: HashSet<String>,
     silent: bool,
+    /// Nothing that would move money arrives.
+    lost: bool,
 }
 
 type Books = Arc<Mutex<Shared>>;
@@ -733,6 +738,9 @@ async fn account(State(books): State<Books>, headers: HeaderMap) -> (StatusCode,
 async fn take(State(books): State<Books>, Path(of): Path<String>, headers: HeaderMap, Form(form): Form<HashMap<String, String>>) -> (StatusCode, Json<Value>) {
     let (account, _) = whose(&headers);
     let mut b = books.lock().unwrap();
+    if b.lost {
+        return (StatusCode::BAD_GATEWAY, Json(Value::Null));
+    }
     let n = b.paid.len();
     let made = json!({ "id": format!("{of}_{n}"), "of": of, "status": "succeeded", "amount_received": OWED, "currency": "usd",
         "metadata": { "harbor_payment": form.get("metadata[harbor_payment]"), "harbor_refund": form.get("metadata[harbor_refund]") } });
@@ -1462,8 +1470,21 @@ async fn nobody_lets_go_of_a_payment_while_a_notice_about_it_waits(pool: PgPool)
 enum News {
     TakenBack,
     Disputed,
+    /// The bank disputes an earlier payment, and staff had asked for this one.
     Questioned,
+    /// The same with a report of fraud.
+    Reported,
+    /// The same, and the regular work had asked for this one.
+    ReportedRetry,
     Gone,
+}
+
+fn disputed(payment_ref: String) -> About {
+    About::Dispute { payment_ref, provider_ref: "DIS1".into(), amount_minor: OWED, state: "open".into(), reason: None, code: None, answer_by: None }
+}
+
+fn reported(payment_ref: String) -> About {
+    About::Warned { payment_ref, kind: "fraud_report".into(), code: None, answer_by: None }
 }
 
 /// Something that waits in the bucket, and the news that it should not move any money.
@@ -1497,7 +1518,7 @@ impl Crossing {
                 };
                 (payment, key, about)
             }
-            News::Questioned => {
+            News::Questioned | News::Reported | News::ReportedRetry => {
                 let (_, key) = b.charge().await;
                 b.tell(&key).await;
                 b.record().await;
@@ -1505,9 +1526,10 @@ impl Crossing {
                 let towels = json!({ "account_id": b.w.accounts[0], "lines": [{ "description": "Towels", "amount_minor": 2_000 }] });
                 b.w.done("POST", "/v1/invoices", towels).await;
                 let made = b.w.done("POST", "/v1/payments", json!({ "account_id": b.w.accounts[0], "amount_minor": 2_000, "how": "stored" })).await;
-                // As the regular work asks for it, with nobody there who could decide.
-                run(&b, "UPDATE billing.payment SET cause = 'retry' WHERE state = 'sent'").await;
-                let about = About::Warned { payment_ref, kind: "fraud_report".into(), code: None, answer_by: None };
+                if matches!(news, News::ReportedRetry) {
+                    run(&b, "UPDATE billing.payment SET cause = 'retry', actor = '{\"kind\": \"harbor\"}' WHERE state = 'sent'").await;
+                }
+                let about = if matches!(news, News::Questioned) { disputed(payment_ref) } else { reported(payment_ref) };
                 (made["id"].as_str().unwrap().parse().unwrap(), b.waiting().await, about)
             }
             News::Gone => {
@@ -1611,10 +1633,14 @@ crossing! {
     a_refund_that_waits_stops_when_the_payment_is_taken_back: news_stops_what_waits, TakenBack;
     a_refund_that_waits_stops_when_the_payment_is_disputed: news_stops_what_waits, Disputed;
     a_charge_that_waits_stops_when_the_bank_questions_the_card: news_stops_what_waits, Questioned;
+    a_charge_that_waits_stops_when_an_earlier_one_is_reported: news_stops_what_waits, Reported;
+    a_try_that_waits_stops_when_an_earlier_one_is_reported: news_stops_what_waits, ReportedRetry;
     a_charge_that_waits_stops_when_the_card_is_gone: news_stops_what_waits, Gone;
     a_refund_is_not_repeated_when_the_payment_is_taken_back: news_stops_the_next_try, TakenBack;
     a_refund_is_not_repeated_when_the_payment_is_disputed: news_stops_the_next_try, Disputed;
     a_charge_is_not_repeated_when_the_bank_questions_the_card: news_stops_the_next_try, Questioned;
+    a_charge_is_not_repeated_when_an_earlier_one_is_reported: news_stops_the_next_try, Reported;
+    a_try_is_not_repeated_when_an_earlier_one_is_reported: news_stops_the_next_try, ReportedRetry;
     a_charge_is_not_repeated_when_the_card_is_gone: news_stops_the_next_try, Gone;
     a_refund_that_crossed_the_bank_counts_once: what_went_through_counts_once, TakenBack;
     a_charge_that_crossed_a_question_of_the_bank_counts_once: what_went_through_counts_once, Questioned;
@@ -1622,6 +1648,199 @@ crossing! {
     that_a_payment_was_taken_back_waits_for_its_mark: news_waits_for_its_mark, TakenBack;
     that_the_bank_questions_a_card_waits_for_its_mark: news_waits_for_its_mark, Questioned;
     that_a_card_is_gone_waits_for_its_mark: news_waits_for_its_mark, Gone;
+}
+
+/// The news comes while the provider is asked, and no answer ever comes. What happened stays, and once Harbor cannot ask any
+/// more staff also read where to look and what to do.
+async fn a_person_is_told_how_to_end_it(pool: PgPool, news: News) {
+    let c = Crossing::new(pool, news).await;
+    let (wait, asking) = c.b.while_it_asks(&c.key).await;
+    assert!(c.is_heard().await);
+    c.b.fake.books.lock().unwrap().mute = true;
+    wait.1.notify_one();
+    asking.await.unwrap();
+    c.b.record().await;
+    let page = async || c.b.w.get(&format!("/v1/payments/{}", c.payment)).await;
+    let before = page().await;
+    assert!(before["look"].as_str().unwrap().contains("may still go through") && before["to_do"].is_null(), "{before}");
+    for look in [before["look"].as_str().unwrap().to_string(), "The provider says it took this once more.".into()] {
+        sqlx::query("UPDATE billing.payment SET look = $2 WHERE id = $1").bind(c.payment).bind(&look).execute(&c.b.w.pool).await.unwrap();
+        c.b.after(21).await;
+        let late = page().await;
+        let to_do = late["to_do"].as_str().unwrap();
+        assert!(to_do.contains(ACCOUNT) && to_do.contains(&c.payment.to_string()) && to_do.contains("let go of it"), "{to_do}");
+        assert_eq!(late["look"], json!(look), "what happened stays");
+    }
+    let told = "SELECT count(*) FROM platform.outbox_event WHERE type = 'payment.pending_long' AND $1::uuid IS NOT NULL";
+    assert_eq!(c.b.w.number(told).await, 1);
+    assert_eq!(c.b.let_go(c.payment).await.status, StatusCode::OK);
+    let done = page().await;
+    assert_eq!((done["state"].as_str(), done["to_do"].is_null(), c.moved_now()), (Some("missed"), true, c.moved));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn how_to_end_a_charge_is_said_after_a_dispute_too(pool: PgPool) {
+    a_person_is_told_how_to_end_it(pool, News::Questioned).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn how_to_end_a_charge_is_said_after_the_card_is_gone_too(pool: PgPool) {
+    a_person_is_told_how_to_end_it(pool, News::Gone).await;
+}
+
+/// Without anybody at work in between, a payment without an answer is on the list and in its number by its age alone.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payment_without_an_answer_is_listed_by_its_age(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, _) = b.charge().await;
+    let listed = async || {
+        let list = b.w.get(&format!("/v1/payments?club_id={}&state=look", b.w.club)).await["payments"].as_array().unwrap().len();
+        (list, b.w.get(&format!("/v1/billing?club_id={}", b.w.club)).await["look"].as_i64().unwrap())
+    };
+    assert_eq!(listed().await, (0, 0));
+    run(&b, "UPDATE billing.payment SET created_at = created_at - interval '21 hours'").await;
+    assert_eq!(listed().await, (1, 1));
+    assert!(b.look(payment).await.unwrap().contains("let go of it"));
+}
+
+/// Where the cards are, and who asks the provider.
+#[derive(Clone, Copy, Debug)]
+struct Way {
+    stripe: bool,
+    /// The server asks the provider itself, without the function outside the network.
+    server: bool,
+}
+
+/// Staff charge a card, and before the provider has it an earlier payment is questioned. They did not know of that, so the
+/// money may not be taken. Once they know, they may charge the card.
+async fn staff_could_not_know(pool: PgPool, way: Way, about: fn(String) -> About) {
+    let (mut b, books) = if way.stripe { at_stripe(pool, 1).await } else { (bucket(pool).await, Books::default()) };
+    let (month, key) = b.charge().await;
+    b.tell(&key).await;
+    b.record().await;
+    let payment_ref: String = sqlx::query_scalar("SELECT provider_ref FROM billing.payment WHERE id = $1").bind(month).fetch_one(&b.w.pool).await.unwrap();
+    let taken = |b: &Bucket| if way.stripe { books.lock().unwrap().paid.len() } else { b.fake.taken().len() };
+    assert_eq!(taken(&b), 1);
+    let towels = json!({ "account_id": b.w.accounts[0], "lines": [{ "description": "Towels", "amount_minor": OWED }] });
+    b.w.done("POST", "/v1/invoices", towels).await;
+    let lost = |b: &Bucket, yes: bool| {
+        books.lock().unwrap().lost = yes;
+        b.fake.books.lock().unwrap().mute = yes;
+    };
+    let pay = json!({ "account_id": b.w.accounts[0], "amount_minor": OWED, "how": "stored", "again": true, "more_than_owed": true });
+    if way.server {
+        let app = App { work: Work::Here, ..b.w.app.clone() };
+        b.w.desk = with_person(&app, EVERYTHING).await;
+        b.w.app = app;
+        lost(&b, true);
+    }
+    let made = b.w.done("POST", "/v1/payments", pay.clone()).await;
+    let payment: Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(made["state"], if way.server { "unknown" } else { "sent" });
+    let hears = async |b: &Bucket, name: &str| {
+        let notice = Notice { id: name.into(), kind: "news".into(), about: about(payment_ref.clone()), seen: Default::default() };
+        let ask = Ask { what: What::Notice { headers: HashMap::new(), body: String::new() }, ..question(b, "charge").await };
+        heard(&b.w.app, &Heard { ask, said: Answer::Notices(vec![notice]) }).await.unwrap();
+    };
+    hears(&b, "NEWS1").await;
+    lost(&b, false);
+    if !way.server {
+        b.tell(&b.waiting().await).await;
+        b.record().await;
+    }
+    for _ in 0..2 {
+        b.regular_work(&HashMap::new()).await;
+        assert_eq!((taken(&b), b.state(payment).await.as_str()), (1, "unknown"), "{way:?}");
+    }
+
+    // A person ends it. After that they know, and the same news told once more is no other news.
+    b.after(50).await;
+    if b.state(payment).await == "unknown" {
+        assert!(b.look(payment).await.unwrap().contains(&payment.to_string()));
+        assert_eq!(b.let_go(payment).await.status, StatusCode::OK);
+    }
+    let made = b.w.done("POST", "/v1/payments", pay).await;
+    let meant: Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    hears(&b, "NEWS2").await;
+    if !way.server {
+        b.tell(&b.waiting().await).await;
+        b.record().await;
+    }
+    assert_eq!((taken(&b), b.state(meant).await.as_str()), (2, "paid"), "{way:?}");
+}
+
+macro_rules! could_not_know {
+    ($($name:ident: $stripe:literal, $server:literal, $about:ident;)*) => {
+        $(#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+        async fn $name(pool: PgPool) {
+            staff_could_not_know(pool, Way { stripe: $stripe, server: $server }, $about).await;
+        })*
+    };
+}
+
+could_not_know! {
+    staff_did_not_know_of_a_dispute_at_adyen: false, true, disputed;
+    staff_did_not_know_of_a_dispute_at_adyen_on_aws: false, false, disputed;
+    staff_did_not_know_of_a_dispute_at_stripe: true, true, disputed;
+    staff_did_not_know_of_a_dispute_at_stripe_on_aws: true, false, disputed;
+    staff_did_not_know_of_a_report_at_adyen: false, true, reported;
+    staff_did_not_know_of_a_report_at_adyen_on_aws: false, false, reported;
+    staff_did_not_know_of_a_report_at_stripe: true, true, reported;
+    staff_did_not_know_of_a_report_at_stripe_on_aws: true, false, reported;
+}
+
+/// They press the button while the news is being written down, and wait for it without knowing.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn staff_who_press_while_the_news_is_written_did_not_know(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (_, key) = b.charge().await;
+    b.tell(&key).await;
+    b.record().await;
+    let desk = json!({ "kind": "staff", "id": Uuid::now_v7(), "name": "Rosa" });
+    let begins = async |actor: &Value, news: bool| {
+        let mut tx = b.w.pool.begin().await.unwrap();
+        sqlx::query("SELECT now()").execute(&mut *tx).await.unwrap();
+        if news {
+            let notice = Notice { id: "NEWS1".into(), kind: "news".into(), about: reported(b.fake.taken().remove(0).psp), seen: Default::default() };
+            let ask = Ask { what: What::Notice { headers: HashMap::new(), body: String::new() }, ..question(&b, "charge").await };
+            heard(&b.w.app, &Heard { ask, said: Answer::Notices(vec![notice]) }).await.unwrap();
+        }
+        let payer = harbor::billing::invoices::hold(&mut tx, b.w.accounts[0]).await.unwrap();
+        let want = payments::Want { amount: OWED, invoice: None, run_item: None, cause: "staff", method: None, actor };
+        match payments::begin_charge(&mut tx, &payer, want).await.unwrap() {
+            payments::Began::Asked(..) => None,
+            payments::Began::No(why) => Some(why),
+        }
+    };
+    assert!(begins(&desk, true).await.unwrap().contains("Somebody has to look"));
+    assert_eq!(begins(&desk, false).await, None, "now they know");
+    let key = json!({ "kind": "key", "id": Uuid::now_v7(), "name": "Till" });
+    assert!(begins(&key, false).await.unwrap().contains("Somebody has to look"), "a key does not know");
+}
+
+/// Whatever is not named as something a person does waits for one.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_cause_nobody_has_named_is_held_like_the_regular_work(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (_, key) = b.charge().await;
+    b.tell(&key).await;
+    b.record().await;
+    let why = async |cause: &str| -> Option<String> {
+        sqlx::query_scalar("SELECT billing.why_not(account_id, id, $1) FROM billing.payment_method").bind(cause).fetch_one(&b.w.pool).await.unwrap()
+    };
+    assert_eq!(why("something_new").await, None);
+    sqlx::query("INSERT INTO billing.payment_failure (id, payment_id, account_id, method_id, kind, code, cause, next) SELECT $1, id, account_id, method_id, 'inquiry', 'x', 'disputed', 'person' FROM billing.payment")
+        .bind(Uuid::now_v7())
+        .execute(&b.w.pool)
+        .await
+        .unwrap();
+    for (cause, held) in [("something_new", true), ("run", true), ("retry", true), ("installment", true), ("staff", false), ("desk", false), ("link", false)] {
+        assert_eq!(why(cause).await.is_some(), held, "{cause}");
+    }
+    let sql = "SELECT billing.overtaken(account_id, method_id, cause, actor, clock_timestamp()), billing.overtaken(account_id, method_id, 'something_new', actor, clock_timestamp()),
+       billing.overtaken(account_id, method_id, cause, actor, created_at), billing.overtaken(account_id, NULL, cause, actor, created_at) FROM billing.payment";
+    let overtaken: (bool, bool, bool, bool) = sqlx::query_as(sql).fetch_one(&b.w.pool).await.unwrap();
+    assert_eq!(overtaken, (false, true, true, false));
 }
 
 /// From the day a move begins the current system charges the club, so what Harbor had asked for before is stopped.

@@ -805,10 +805,11 @@ async fn the_daily_work_takes_the_payer_before_a_payment_that_hangs(pool: PgPool
     assert_eq!(w.number("SELECT count(*) FROM platform.outbox_event WHERE type = 'payment.pending_long' AND $1::uuid IS NOT NULL").await, 1);
 
     // The answer came while the work waited, so nothing hangs any more.
-    sqlx::query("UPDATE billing.payment SET look = NULL").execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payment SET hangs_since = NULL").execute(&w.pool).await.unwrap();
     let now_paid = "UPDATE billing.payment SET state = 'paid', taken_minor = amount_minor, settled_at = now() WHERE id = $1";
     payer_first(&w.pool, w.accounts[0], now_paid, payment, failures::daily(&w.app, w.club)).await.unwrap();
     assert_eq!(w.get(&format!("/v1/payments/{payment}")).await["look"], json!(null));
+    assert_eq!(w.number("SELECT count(*) FROM platform.outbox_event WHERE type = 'payment.pending_long' AND $1::uuid IS NOT NULL").await, 1);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

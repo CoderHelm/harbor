@@ -1198,7 +1198,9 @@ impl AtReader {
     }
 
     async fn at_reader(&self) -> (Uuid, String, Option<String>) {
-        sqlx::query_as("SELECT id, state, look FROM billing.payment WHERE terminal_id IS NOT NULL").fetch_one(&self.m.pool).await.unwrap()
+        let id: Uuid = sqlx::query_scalar("SELECT id FROM billing.payment WHERE terminal_id IS NOT NULL").fetch_one(&self.m.pool).await.unwrap();
+        let page = self.m.get(&format!("/v1/payments/{id}")).await;
+        (id, page["state"].as_str().unwrap().into(), page["look"].as_str().map(Into::into))
     }
 
     fn charged(&self) -> i64 {
@@ -1357,7 +1359,7 @@ async fn after_days_without_harbor_a_person_is_told_what_to_do(pool: PgPool) {
     let (payment, ..) = r.at_reader().await;
     let listed = r.m.get("/v1/payments?state=look").await;
     assert_eq!((listed["payments"].as_array().unwrap().len(), &listed["payments"][0]["id"]), (1, &json!(payment)), "{listed}");
-    let says = listed["payments"][0]["look"].as_str().unwrap();
+    let says = listed["payments"][0]["to_do"].as_str().unwrap();
     assert!(says.contains("Look for it at the provider") && says.contains("let go of it if it is not there"), "{says}");
 
     // It stays listed, and is told once.

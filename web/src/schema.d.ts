@@ -10486,7 +10486,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             label?: string | null;
-            /** @description Why a person should look at it. */
+            /** @description What happened that a person should look at. */
             look?: string | null;
             /**
              * Format: date-time
@@ -10507,6 +10507,8 @@ export interface components {
             state: string;
             /** Format: int64 */
             taken_minor?: number | null;
+            /** @description What a person has to do about a payment nobody knows the end of. */
+            to_do?: string | null;
             /** Format: int32 */
             version: number;
         };
