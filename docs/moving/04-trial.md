@@ -25,6 +25,7 @@ The step is done when all rows are accounted for and the money of this club is t
 | --- | --- |
 | The money is off by a round factor. | A price a year was read as a price a month. Look at how often it is billed under [Match](02-match.md). |
 | The balances have the wrong sign. | Owed and in credit were swapped. Change the answer under Match, and load again. |
+| Something is left on a closed account. | Two records of one person were made one, and what they owe is wrong by that amount. Compare it with your files. **Move it** puts it on the account that was kept, and only a person can. Then load again. |
 | The load stopped halfway. | Press **Carry on**. It goes on where it was and saves nothing twice. |
 | You loaded the wrong files. | Send the right ones. They correct what is there. |
 

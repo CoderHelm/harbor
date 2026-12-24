@@ -34,6 +34,8 @@ A delivery never deletes a person. A member who is missing from a complete expor
 
 Harbor holds a delivery that looks unusual, loads nothing of it and says why under **Files**. Open it, and load it or leave it.
 
+Rights, and who is an adult, always wait. When a delivery gives somebody rights over another person, gives an email to somebody who has such rights, or changes who counts as an adult, Harbor loads the rest. These wait on the page of that import, where somebody [allows them or leaves them out](../moving-in.md#4-load).
+
 | What it says | What to do |
 | --- | --- |
 | A newer or equal one is in Harbor already. | Leave it. |

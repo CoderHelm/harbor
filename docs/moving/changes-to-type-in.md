@@ -40,4 +40,5 @@ What was taken out does not come back by itself. If it was right after all, add 
 | --- | --- |
 | A new membership stays among the refused rows. | Harbor is not sure whether it is the one sold here. Write its number on the change. |
 | Harbor cannot take this out again. | Type it in there, or say that it is only in Harbor. |
+| **Keep theirs** on a right over somebody is refused. | Two records of one person were made one, so nobody can tell which part of the right was added here. If Harbor gave it, end it under **Household** and choose **Keep theirs** again. If your old system has it, choose **Keep theirs** on its own line, or change it there, load the next export, and choose **Only in Harbor** here. |
 | One change from the last time Harbor ran this is still open. | Deal with it here. Then you can switch. |
