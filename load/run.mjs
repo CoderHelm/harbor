@@ -2,6 +2,7 @@
 //   node load/run.mjs --mix day|opening|first --rate 200 --seconds 60 --link <one time link> [--link <another>]
 // Each page asks for everything the web app asks for when that page is opened. A request is measured from the moment
 // it was due, so a server that falls behind is not flattered by a program that waits for it.
+import { randomInt } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { performance } from "node:perf_hooks";
@@ -60,7 +61,7 @@ for (const link of o.link) {
   cookies.push(a.headers["set-cookie"].map((c) => c.split(";")[0]).join("; "));
 }
 
-const pick = (list) => list[Math.floor(Math.random() * list.length)];
+const pick = (list) => (list.length ? list[randomInt(list.length)] : undefined);
 const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 const clubs = (await need("GET", "/v1/clubs")).slice(0, 4);
 const members = [], names = new Set();
@@ -98,7 +99,7 @@ const pages = {
   coaches: () => [get("Coaches to choose from", "/v1/instructors")],
   day: () => [get("Schedule, a day", `/v1/schedule?club_id=${pick(clubs).id}&from=${day(0)}&to=${day(0)}`)],
   class: () => [get("A class with who is in it", `/v1/schedule/sessions/${pick(next).id}`)],
-  search: () => { const s = pick(surnames), m = Math.random(); return [get("Member search", `/v1/people?search=${encodeURIComponent(m < 0.3 ? s.slice(0, 3) : s)}${m < 0.6 ? `&club_id=${pick(clubs).id}` : ""}`)]; },
+  search: () => { const s = pick(surnames), m = randomInt(10); return [get("Member search", `/v1/people?search=${encodeURIComponent(m < 3 ? s.slice(0, 3) : s)}${m < 6 ? `&club_id=${pick(clubs).id}` : ""}`)]; },
   members: () => [get("Members, first page", `/v1/people?club_id=${pick(clubs).id}`)],
   member: () => { const p = `/v1/people/${pick(members).id}`; return [get("Member page", p), ...["memberships", "family", "timeline", "bookings"].map((x) => get(`Member page, ${x}`, `${p}/${x}`))]; },
   door: () => { const p = pick(members).id; return [get("At the door, may they come in", `/v1/bookings/check?session_id=${pick(next).id}&person_id=${p}`)]; },
