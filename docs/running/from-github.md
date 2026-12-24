@@ -35,7 +35,7 @@ There is no AWS key on GitHub. A job proves with a signed note from GitHub which
 
 | Role | What it can do | What it cannot |
 | --- | --- | --- |
-| Website | Write the site's bucket, clear its cache, change its stack | Anything else |
+| Website | Write the site's bucket, clear its cache, and change its stack: the bucket, the distribution, its function and its headers | Anything else |
 | Demo, Hosted | Start CloudFormation on its one stack, always with the service role | Delete the stack, look into it, use another role |
 | Service role | Make and change what a Harbor stack holds, by name, by tag or by exact id | Reach another product, people in IAM, billing, the organisation or these roles |
 | Roles inside the stack | What Harbor needs to run | Go past the limit every one of them carries, or change the stack |
@@ -52,9 +52,9 @@ A Harbor made this way has `RolesBoundary` filled in. It has no role to update i
 
 ## Manual steps
 
-- A change to the roles themselves.
+- A change to the roles themselves, before the deploy that needs it. The first deploy of the website that changes its headers is red until the role with `SiteHeaders` is in place.
 - A first deploy, and a release that adds or replaces something AWS names by an id, such as the gateway. For that time the service role gets wider rights, and an administrator takes them away again.
-- A change to the website's certificate, headers or records.
+- A change to the website's certificate, its DNS records or its origin access control. The role may read some of these and change none, so an administrator updates the stack.
 - A red run. Look at it before you start the next one.
 
 ## Start a deploy by hand
