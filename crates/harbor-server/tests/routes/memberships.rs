@@ -45,6 +45,7 @@ pub fn routes() -> Vec<Route> {
         ("mergePeople", person(May("people.write", Every)), json!({ "other_id": other, "other_version": 1, "reason": "x" })),
         // A company belongs to every club. Someone at one club reads it with their own people on its list.
         ("listCompanies", May("people.read", Its), none()),
+        ("findCompany", May("people.read", Its), none()),
         ("readCompany", May("people.read", Its), none()),
         ("addCompany", May("people.write", Every), company()),
         ("changeCompany", May("people.write", Every), company()),

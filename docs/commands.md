@@ -56,7 +56,8 @@ The folder holds Harbor's own files, or another system's files with the `mapping
 
 | Option | What it does |
 | --- | --- |
-| `--people 300` | About how many people to invent. 1,200 unless you say otherwise |
+| `--people 300` | About how many people to invent. 1,200 unless you say otherwise, and a million with `--large` |
+| `--large` | Fills an empty database with 250 clubs, a million members and their bills, to see how Harbor does at that size. The database user has to be a superuser. It takes about 20 minutes and 6 GB, or less with `--people` |
 | `--mistakes` | Puts mistakes in the files, to see how they are reported |
 | `--write <folder>` | Writes the files instead of loading them |
 

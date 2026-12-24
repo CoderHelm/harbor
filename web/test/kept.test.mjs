@@ -41,6 +41,13 @@ function wrongIn(name, text, used = new Set()) {
     if (WITHOUT.includes(route)) used.add(route);
     else say(m.index, `${route} is sent without a key. Send it with useKept from kept.ts.`);
   }
+  // The shared read function sends something when it is given a body. Working out what would happen saves nothing.
+  if (name !== "api.ts") for (const m of text.matchAll(/\bread(?:<[^()]*>)?\(/g)) {
+    let end = m.index + m[0].length;
+    for (let depth = 1; depth && end < text.length; end++) depth += { "(": 1, ")": -1 }[text[end]] ?? 0;
+    const call = text.slice(m.index, end);
+    if (/, \{\}, |"(POST|PUT|PATCH|DELETE)"/.test(call) && !/, key\)$/.test(call) && !call.includes("dry_run: true")) say(m.index, "is sent without a key. Send it with useKept from kept.ts.");
+  }
   if (!["api.ts", "kept.ts"].includes(name)) for (const m of text.matchAll(/\bonce\(\)|\bconst key = useState|useState\(once\)|useRef\(once/g)) say(m.index, "makes a key of its own. Use useKept from kept.ts.");
   if (name !== "api.ts" && !FETCHES.includes(name)) for (const m of text.matchAll(/(?<![\w.])fetch\(/g)) say(m.index, "sends a request past api.ts.");
   return found;
@@ -59,5 +66,7 @@ test("a new page that forgets the key is found", () => {
   assert.equal(wrong('ask(api.POST("/v1/payments", { body }))'), 1);
   assert.equal(wrong('ask(api.POST("/v1/payments", { headers: once(), body }))'), 2);
   assert.equal(wrong('const key = once(); ask(api.POST("/v1/payments", { headers: key, body }))'), 1);
+  assert.equal(wrong('useKept((_: void, key) => read("/v1/views", {}, { name }, "POST", key))'), 0);
+  assert.equal(wrong('read<Saved>("/v1/views", {}, { name })'), 1);
   assert.equal(wrong('fetch("/v1/payments", { method: "POST" })'), 1);
 });

@@ -204,11 +204,17 @@ async fn someone_with_one_club_sees_that_club_and_no_other(pool: PgPool) {
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_very_long_list_says_about_how_many(pool: PgPool) {
-    let (app, boss, ..) = many(pool, 12_000).await;
+    let (app, boss, ..) = many(pool, 8).await;
+    sqlx::raw_sql("INSERT INTO people.person (id, first_name, last_name) SELECT gen_random_uuid(), 'Ada', 'Moss ' || n FROM generate_series(1, 12000) n")
+        .execute(&app.pool)
+        .await
+        .unwrap();
     sqlx::query("ANALYZE").execute(&app.pool).await.unwrap();
-    let total = page(&boss, "").await["total"].clone();
+    let total = boss.get("/v1/people/page").await.body["total"].clone();
     assert_eq!(total["exact"], false);
     assert!((10_001..=14_000).contains(&total["count"].as_i64().unwrap()), "{total}");
+    // Where every row is read to find some, they are counted as well.
+    assert_eq!(boss.get("/v1/people/page?search=moss").await.body["total"], json!({ "count": 12_000, "exact": true }));
     assert_eq!(page(&boss, "where=status:any:off").await["total"], json!({ "count": 0, "exact": true }));
 }
 

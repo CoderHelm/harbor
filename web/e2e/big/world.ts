@@ -49,7 +49,7 @@ export function person(i: number) {
     phone: reach === 1 ? null : `+1212555${String(100 + (h(i, 7) % 9900)).padStart(4, "0")}`, texts: reach > 9, email: reach < 3 && !his ? null : `${first.replace(/[^A-Za-z]/g, "").toLowerCase()}.${last.replaceAll(" ", "").toLowerCase()}@example.com`,
     owes_minor: late ? Math.round(3900 + ((h(i, 8) % 1000) / 1000) ** 4 * 128_000 + (h(i, 19) % 9) * 500) : 0, currency: club.currency, late_days, why,
     tries: his ? 4 : card ? 1 + (h(i, 15) % Math.min(4, 1 + Math.floor(late_days / 5))) : 0, told_on: late && h(i, 16) % 3 ? day(1 + (h(i, 17) % Math.min(30, late_days))) : null, card: his ? "Mastercard 5520" : card, invoices: late ? 1 + (late_days > 31 ? 1 : 0) : 0,
-    joined: his ? "2024-03-11" : day(160 + (h(i, 11) % Math.min(3400, (age - 5) * 365 - 160))), visit: status === "starts" ? null : day(h(i, 12) % (status === "active" ? 28 : 240)), age, needs: h(i, 13) % 67 === 0 ? "signature" : null, company: h(i, 14) % 9 === 0 ? "Saltmarsh Logistics" : null,
+    joined: his ? "2024-03-11" : day(160 + (h(i, 11) % Math.min(3400, (age - 5) * 365 - 160))), visit: status === "starts" ? null : day(h(i, 12) % (status === "active" ? 28 : 240)), age, needs: why === "no_method" ? "way_to_pay" : h(i, 13) % 67 === 0 ? (age < 18 ? "guardian" : of(["way_to_pay", "no_end", "nobody_covered"], h(i, 26))) : null, company: h(i, 14) % 9 === 0 ? "Saltmarsh Logistics" : null,
   };
 }
 export type Person = ReturnType<typeof person>;
@@ -165,6 +165,25 @@ function page(name: string, part: string, q: URLSearchParams, may: Set<string> |
   return ok({ rows: Array.from(all.slice(from, to), list.row), next: to < all.length ? `c${to}` : null, prev: from > 0 ? `c${from}` : null, total: top ? { count: all.length, exact } : null, sums: exact || name === "unpaid" ? sums : null });
 }
 
+/** What somebody who owes is collected for, as the pages of billing ask for it. */
+function debt(i: number) {
+  const p = person(i), gone = p.why === "no_method" || p.why === "closed", said = { declined: "The bank said no", funds: "Not enough money", expired: "The card has expired", closed: "The account is closed", no_method: null }[p.why ?? "declined"];
+  return {
+    id: `debt-${i}`, club_id: p.club_id, club: clubs.find((c) => c.id === p.club_id)!.name, account_id: `acc-${i}`, person_id: p.id, payer: p.name, open_minor: p.owes_minor, due_minor: p.owes_minor, currency: p.currency, by_invoice: false, opened_on: day(p.late_days), days: p.late_days,
+    promised_on: i % 5 === 2 ? day(-6) : null, promised_minor: null, promise_note: null, promises_broken: i % 7 === 3 ? 1 : 0, blocked_since: p.late_days > 60 ? day(p.late_days - 60) : null, method: p.card, method_expired: p.why === "expired", last_state: p.tries ? "declined" : null, last_text: said, last_at: p.tries ? `${day(3)}T12:00:00Z` : null,
+    in_flight: false, tries: p.tries, needs_person: p.late_days > 45, ask_for_card: gone || p.why === "expired", cause: null, to_say: gone ? "Please add a card or another account." : null, cannot_charge: gone ? "No way to pay can be charged" : null, next_action: gone ? null : "retry", waits: null, next_on: gone ? null : day(-4), write_off: null, version: 1,
+  };
+}
+const account = (i: number) => { const p = person(i); return { id: `acc-${i}`, club_id: p.club_id, club: clubs.find((c) => c.id === p.club_id)!.name, person_id: p.id, currency: p.currency, owes_minor: p.owes_minor, credit_minor: 0, blocked_since: null, collect: "charge", provider: "pretend", way_to_pay: p.card ? "card" : "none", methods: [], entries: [], splits: [], booking_fees: [], debt: p.owes_minor ? debt(i) : null, terms_days: null, version: 1 }; };
+function debts(q: URLSearchParams, may: Set<string> | null): Said {
+  const asks = new URLSearchParams({ search: q.get("search") ?? "", sort: "-owes" }), at = q.get("club_id");
+  if (at) asks.set("scope", `club:${at}`);
+  const filter = q.get("filter"), all = Array.from(fits("unpaid", asks, may), debt).filter((d) => (filter === "person" ? d.needs_person : filter === "promised" ? d.promised_on : filter === "blocked" ? d.blocked_since : filter !== "write_off"));
+  const total = new Map<string, number>(), from = Number(q.get("offset") ?? 0);
+  for (const d of all) total.set(d.currency, (total.get(d.currency) ?? 0) + d.open_minor);
+  return ok({ debts: all.slice(from, from + Number(q.get("limit") ?? 50)), count: all.length, people: all.length, companies: 0, total: [...total].map(([currency, amount_minor]) => ({ currency, amount_minor })) });
+}
+
 type Found = { id: string; name: string; number?: string | null; detail?: string | null };
 function found(what: string, q: URLSearchParams, seen: typeof clubs, may: Set<string> | null): Said {
   const ids = q.get("ids")?.split(","), text = q.get("search") ?? "", words = text.toLowerCase().split(/\s+/).filter(Boolean), limit = Number(q.get("limit") ?? 20);
@@ -229,6 +248,9 @@ export function answer(method: string, address: string, body: string | null, rol
   if (path === "content/kinds") return ok(kinds);
   const [, name = "", part] = path.match(/^([a-z-]+)\/(page|marks)$/) ?? [];
   if (part && lists[name]) return page(name, part, q, may);
+  if (path === "billing/debts") return debts(q, may);
+  if (path === "billing/accounts") return ok([account(Number(q.get("person_id")!.slice(1)))]);
+  if (path.startsWith("billing/accounts/acc-")) return ok(account(Number(path.slice(21))));
   if (path.startsWith("find/")) return found(path.slice(5), q, seen, may);
   if (path === "schedule/setup") return ok(setup);
   if (path === "instructors") return ok(coaches.map((c) => ({ id: c.id, name: c.name, club_ids: ["club-0-3", "club-0-0"], state: "active", qualifications: [], hours: [], has_photo: false, next_week: 6, bio: null, staff_user_id: null, version: 1 })));
@@ -243,7 +265,7 @@ export function answer(method: string, address: string, body: string | null, rol
   if (rule && path.endsWith("/publish")) return ok({ ...rule, state: "live" });
   if (rule && method === "PATCH") return ok({ ...rule, ...sent(), state: rule.state === "draft" ? "draft" : "changed", changed_by: who.name, changed_at: `${NOW}T22:52:00Z`, version: rule.version + 1 });
   if (rule) return ok(rule);
-  if (path === "bulk") return ok(desk ? [] : ["people.message", "unpaid.remind", "plans.price"]);
+  if (path === "bulk") return ok(desk ? [] : ["export", "people.message", "unpaid.remind", "plans.price"]);
   if (path.startsWith("bulk/")) return bulk(path.slice(5), sent(), may);
   if (method !== "GET") return ok({ id: "done" }, 202);
   return { status: 404, body: { error: { code: "not_found", message: "There is no such address." } } };

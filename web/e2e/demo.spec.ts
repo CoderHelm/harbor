@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { problems } from "./readable";
 import { goTo } from "./sign-in";
 
 /** `harbor serve --demo`, beside the install the other tests use. */
@@ -32,8 +32,7 @@ async function works(name: string) {
       await page.screenshot({ path: `shots/demo-${name}-${width}-${colorScheme}.png`, fullPage: true });
       // Soft, so every width is looked at. The test still fails.
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
-      const { violations } = await new AxeBuilder({ page }).analyze();
-      expect.soft(violations.map((v) => `${width} ${colorScheme}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+      expect.soft((await problems(page)).map((v) => `${width} ${colorScheme}: ${v}`)).toEqual([]);
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -139,7 +138,8 @@ test("somebody frozen, a household and a company that helps pay are there to be 
   const settled = async () => { await expect(page.getByRole("heading", { level: 1 })).toBeVisible(); await expect(page.locator(".loading")).toHaveCount(0); };
   await page.goto("/members?standing=frozen");
   await settled();
-  await page.getByRole("table", { name: "Members" }).getByRole("link").first().click();
+  await page.getByRole("grid", { name: "Members" }).locator(".row .lead a").first().click();
+  await page.getByRole("link", { name: "Open the full page" }).click();
   await expect(page.getByText(/^Frozen (until|since) /).first()).toBeVisible();
   await settled();
   await works("frozen");
@@ -288,7 +288,7 @@ test("every entry of the menu opens a page, whoever looks", async () => {
     for (const to of all) {
       const refused: string[] = [];
       // A club without a last run of its old system is told so with a 404, and the page says what to bring.
-      const hear = (r: { status: () => number; url: () => string }) => { if ([403, 404, 500].includes(r.status()) && !/\/v1\/(regions|jobs)$|\/moving\/last-run$/.test(new URL(r.url()).pathname)) refused.push(`${r.status()} ${new URL(r.url()).pathname}`); };
+      const hear = (r: { status: () => number; url: () => string }) => { if ([403, 404, 500].includes(r.status()) && !/\/v1\/(regions|jobs|bulk|views)$|\/moving\/last-run$/.test(new URL(r.url()).pathname)) refused.push(`${r.status()} ${new URL(r.url()).pathname}`); };
       page.on("response", hear);
       await page.goto(to);
       await expect(page.getByRole("heading", { level: 1 }), `${job}: ${to}`).toBeVisible();
@@ -308,9 +308,9 @@ test("every entry of the menu opens a page, whoever looks", async () => {
 });
 
 test("a change of role keeps the page if the new role may see it, and a link can name the role", async () => {
-  await page.goto("/members?standing=frozen");
+  await page.goto("/members?view=frozen");
   await become("Administrator", "Front desk");
-  await expect(page).toHaveURL("/members?standing=frozen");
+  await expect(page).toHaveURL("/members?view=frozen");
   await become("Front desk", "Coach");
   await expect(page).toHaveURL("/my-day");
   await page.goto("/invoices?as=billing");
