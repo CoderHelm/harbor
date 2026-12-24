@@ -559,3 +559,45 @@ async fn harbor_charges_nobody_whose_last_day_is_not_said(pool: PgPool) {
     }
     assert_eq!(m.number("SELECT count(*) FROM memberships.membership WHERE billed_through IS NULL").await, 0);
 }
+
+/// Two records become one, and then a file has an earlier last day for the one that was kept.
+async fn a_day_that_goes_back_after_two_records_became_one(pool: PgPool, payer_stays: bool) {
+    let w = world(app(pool), &["good"]).await;
+    assert_eq!(took(&w).await, MONTH);
+    load(&w, &files(&[row("Ma0", month().1)], &[]), true).await;
+    let staff = with_person(&w.app, &[ALL, &["people.write", "memberships.read", "memberships.write"]].concat()).await;
+    let id_of = async |key: &str| -> Uuid {
+        sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE file = 'people' AND source_key = $1").bind(key).fetch_one(&w.pool).await.unwrap()
+    };
+    let (ada, di) = (id_of("Pa0").await, id_of("N1").await);
+    let (keep, gone) = if payer_stays { (ada, di) } else { (di, ada) };
+    let both = staff.get(&format!("/v1/people/{keep}/merge/{gone}")).await.body;
+    let body = json!({ "other_id": gone, "other_version": both["other"]["version"], "reason": "Same card", "emails": both["undecided"] });
+    let r = send(&staff, "POST", &format!("/v1/people/{keep}/merge"), body, both["keep"]["version"].as_i64()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // The files still have both people, and either of them can stand on the membership.
+    for (payer, day) in [("Pa0", (before() - Months::new(1)).to_string()), ("N1", before().to_string()), ("Pa0", String::new())] {
+        for overwrite in [false, true] {
+            load(&w, &files(&[Row { payer, person: payer, ..row("Ma0", &day) }], &[]), overwrite).await;
+            assert_eq!(took(&w).await, MONTH, "{payer} {day} {overwrite}");
+        }
+    }
+    let day: Option<NaiveDate> = sqlx::query_scalar("SELECT billed_through FROM memberships.membership").fetch_one(&w.pool).await.unwrap();
+    assert_eq!(day, Some(month().1));
+    // Under another number it is asked about, for whoever was kept.
+    let (id, counts) = sent(&w, &staff, &files(&[Row { payer: "N1", person: "N1", ..row("Ma9", before()) }], &[])).await;
+    assert_eq!((&counts["waiting"][0]["other"], &counts["created"]), (&json!("Ma0"), &json!(0)), "{counts}");
+    loaded(&w, &staff, id).await;
+    assert_eq!(took(&w).await, MONTH);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_earlier_last_day_for_a_payer_who_was_kept(pool: PgPool) {
+    a_day_that_goes_back_after_two_records_became_one(pool, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_earlier_last_day_for_a_payer_whose_record_was_closed(pool: PgPool) {
+    a_day_that_goes_back_after_two_records_became_one(pool, false).await;
+}
