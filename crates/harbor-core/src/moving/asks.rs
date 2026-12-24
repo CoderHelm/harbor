@@ -144,14 +144,14 @@ pub const ASKS: &[Ask] = &[
         "Check in history, attendance",
         &[],
     )),
-    later(ask_for(
+    ask_for(
         "packs",
         "Packs and lessons left",
-        "Member number, what was bought, how many are left, and when they expire.",
+        "Member number, club, what was bought and when, how many sessions it had, how many are used, when it expires, and the clubs it is good at.",
         "Members paid for these. A lost lesson is remembered longer than a wrong bill.",
         "Session packs, credits, unused visits",
-        &[],
-    )),
+        &["packs"],
+    ),
     later(ask_for(
         "gifts",
         "Gift cards",

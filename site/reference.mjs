@@ -129,6 +129,14 @@ export const REFERENCE = [
       ["billBookingFee", "Bill a booking fee", "Bills a fee that Harbor does not bill by itself, because another system charged the payer then or does now. It is billed once."],
       ["waiveBookingFee", "Waive a booking fee", "Waives the fee for a late cancel or a no show. A fee that is on a bill is taken off with a credit note, which needs `billing.write`."],
     ] },
+    { slug: "packs", name: "Packs", object: "Pack", about: "Sessions somebody paid for ahead, with everything that happened to each of them.", routes: [
+      ["listPacks", "List packs", "Lists packs by the club they were bought at."],
+      ["readPack", "Get a pack", "Returns one pack and everything that happened to its sessions, newest first."],
+      ["listPersonPacks", "List a person's packs", "Lists the packs of a person and the ones their household shares with them. What can still be used comes first."],
+      ["adjustPack", "Correct a pack", "Adds or takes away sessions, moves the last day, or ends the pack. Only a person who may go against the terms can. Send the version of the pack."],
+      ["listPackCovers", "List what packs are for", "Lists what the sessions of each published pack are for."],
+      ["setPackCover", "Set what a pack is for", "Sets what the sessions of a published pack are for, for packs sold from now on."],
+    ] },
     { slug: "appointments", name: "Appointments", object: "Opening", about: "Time with an instructor.", routes: [
       ["listOpenings", "List open times", "Lists when an appointment can be booked: in the instructor's bookable hours, while they are free and qualified. At most 14 days."],
       ["bookAppointment", "Book an appointment", "Books an instructor's time."],
@@ -322,10 +330,11 @@ export const REFERENCE = [
       ["cancelGuest", "Cancel a guest pass", "Cancels a pass that was not used."],
     ] },
     { slug: "desk-sales", name: "Desk sales", object: "Sale", about: "What is sold and paid at the desk.", routes: [
-      ["sell", "Create a sale", "Sells what is in the cart. Only a person can put it on an account."],
+      ["sell", "Create a sale", "Sells what is in the cart. Only a person can sell a pack, or put a sale on an account."],
+      ["listPacksForSale", "List packs for sale", "Lists the session packs a club sells today, with the price for a person."],
       ["readSale", "Get a sale", "Returns a sale with its lines and payments."],
       ["listSales", "List sales", "Lists sales, returns and payments at the desk, newest first."],
-      ["returnSale", "Return items", "Takes items back and gives the money back, never more than was sold. Only a person can."],
+      ["returnSale", "Return items", "Takes items back and gives the money back, never more than was sold. Only a person can, and for a pack they say how much."],
       ["takeDeskPayment", "Take a payment at the desk", "Takes money toward what a person owes, never more than they owe."],
       ["chargeAtDesk", "Charge a card on file at the desk", "Charges the card or bank account on file for what a person owes. Only a person who is signed in can."],
     ] },

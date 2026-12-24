@@ -5,9 +5,10 @@ import api, { type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { date } from "../../format";
 import { useMay } from "../../session";
-import { Button, Empty, Failed, List, Loading, Problem, Section, TextButton } from "../../ui";
+import { Button, Empty, Failed, List, Loading, Section, TextButton } from "../../ui";
 import { AppointmentForm } from "./appointment";
 import { ask, clubMoment, longDay } from "./data";
+import { Packs, packsOf } from "./packs";
 import { dayOf, span } from "./plan";
 import { CancelBooking } from "./session";
 import "../schedule.css";
@@ -18,14 +19,15 @@ const states: Record<string, string> = { attended: "Came", no_show: "Did not com
 /** What a member has booked, what is left in their packs, and what they came to. */
 export function MemberBookings({ person }: { person: { id: string; first_name: string } }) {
   const q = useQuery({ queryKey: ["schedule", "person", person.id], queryFn: () => ask(api.GET("/v1/people/{id}/bookings", { params: { path: { id: person.id } } })) });
+  const held = useQuery(packsOf(person.id));
   const { clubs } = useClub();
   const [cancelling, setCancelling] = useState<Booking>();
   const [timing, setTiming] = useState(false);
   const books = useMay("bookings.write");
-  if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
-  if (!q.data) return <Loading rows={5} />;
+  if (q.error ?? held.error) return <Failed error={q.error ?? held.error} again={() => { void q.refetch(); void held.refetch(); }} />;
+  if (!q.data || !held.data) return <Loading rows={5} />;
   const book = timing && <AppointmentForm person={person} onClose={() => setTiming(false)} />;
-  const { upcoming, past, packs, levels } = q.data;
+  const { upcoming, past, levels } = q.data, packs = held.data;
   const to = (b: Booking) => `/schedule?day=${dayOf(b.starts_local)}&class=${b.session_id}`;
   const when = (b: Booking) => <>{longDay(dayOf(b.starts_local))}<small>{span(b)}</small></>;
   const moment = (b: Booking) => <span className="on-phone">{longDay(dayOf(b.starts_local))}, {span(b)}</span>;
@@ -44,7 +46,7 @@ export function MemberBookings({ person }: { person: { id: string; first_name: s
           { name: "Do", quiet: true, right: true, phone: true, cell: (b) => books && !b.enrolment_id && <Button small aria-label={`Cancel ${b.name}, ${longDay(dayOf(b.starts_local))}, ${span(b)}`} onClick={() => setCancelling(b)}>Cancel</Button> },
         ]} /> : <p className="quiet">Nothing booked.</p>}
       </Section>
-      {packs.length > 0 && <Section title="Packs"><List label="Packs" first="Pack" rows={packs} id={(p) => p.id} name={(p) => p.name} sub={(p) => p.expires_on && `Until ${date(p.expires_on)}`} columns={[{ name: "Left", right: true, phone: true, cell: (p) => (p.used >= p.sessions ? <Problem>None left</Problem> : `${p.sessions - p.used} of ${p.sessions} left`) }]} /></Section>}
+      {packs.length > 0 && <Packs person={person} rows={packs} />}
       {levels.length > 0 && <Section title="Levels passed"><List label="Levels passed" first="Level" rows={levels} id={(l) => l.group + l.name} name={(l) => l.name} sub={(l) => l.group} columns={[{ name: "When", phone: true, cell: (l) => <>{date(l.passed_on)}<small>{l.recorded_by}</small></> }]} /></Section>}
       {past.length > 0 && <Section title="Earlier"><List label="Earlier" first="Class" rows={past} id={(b) => b.id} name={(b) => b.name} to={to} sub={(b) => <>{moment(b)}{b.club}</>} columns={[
         { name: "When", cell: when }, { name: "What happened", phone: true, cell: (b) => <>{states[b.state]}{b.late && <small>Late</small>}</> },

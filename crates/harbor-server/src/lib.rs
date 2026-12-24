@@ -49,6 +49,7 @@ pub mod moves;
 pub mod moving_payments;
 pub mod outside;
 pub mod overview;
+pub mod pack_sales;
 pub mod pdf;
 pub mod people;
 pub mod plans;

@@ -195,7 +195,7 @@ pub struct Freed {
 pub async fn settle(tx: &mut PgConnection, by: &By, moved: &mut BTreeMap<String, u64>, keep: Uuid, gone: Uuid) -> Result<Freed> {
     let mut freed = Freed::default();
     for b in booked(tx, keep, gone).await? {
-        bookings::refund(tx, b.given_up).await?;
+        bookings::refund(tx, by, b.given_up, REASON).await?;
         sqlx::query(
             "UPDATE bookings.booking SET state = 'cancelled', cancelled_at = now(), late = false, penalty = NULL, fee_minor = NULL, reason = $2, version = version + 1, updated_at = now() WHERE id = $1",
         )

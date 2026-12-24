@@ -21,6 +21,10 @@ GRANT UPDATE (account_id) ON desk.sale_payment TO harbor_app;
 GRANT USAGE ON SCHEMA members TO harbor_app;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA members TO harbor_app;
 GRANT DELETE ON members.attempt, members.session, members.token, members.rate TO harbor_app;
+-- The history of a pack is only added to.
+REVOKE UPDATE ON bookings.pack_line FROM harbor_app;
+GRANT DELETE ON bookings.pack_club TO harbor_app;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA bookings TO harbor_app;
 -- These rows are worked out from a membership's changes, which are never removed.
 GRANT DELETE ON memberships.membership_price_line, memberships.membership_person, memberships.membership_freeze, memberships.membership_addon, memberships.membership_share, memberships.brought_price TO harbor_app;
 REVOKE UPDATE ON memberships.membership_start, people.person_merge FROM harbor_app;

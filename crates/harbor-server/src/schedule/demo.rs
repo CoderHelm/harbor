@@ -1006,10 +1006,11 @@ async fn around(tx: &mut PgConnection, town: &Town) -> Result<()> {
     .fetch_all(&mut *tx)
     .await?;
     for (n, (person,)) in some.iter().enumerate() {
-        sqlx::query("INSERT INTO bookings.pack (id, person_id, entitlement, name, sessions, used, expires_on) VALUES ($1, $2, 'classes', 'Ten classes', 10, $3, current_date + 90)")
+        sqlx::query("INSERT INTO bookings.pack (id, person_id, entitlement, name, sessions, used, expires_on, club_id, bought_on) VALUES ($1, $2, 'classes', 'Ten classes', 10, $3, current_date + 90, $4, current_date - 30)")
             .bind(Uuid::now_v7())
             .bind(person)
             .bind(n as i32 * 2 % 10)
+            .bind(town.sites["Harbour"].id)
             .execute(&mut *tx)
             .await?;
     }
@@ -1022,5 +1023,24 @@ async fn around(tx: &mut PgConnection, town: &Town) -> Result<()> {
             .execute(tx)
             .await?;
     }
+    Ok(())
+}
+
+/// What the published packs are for, and the tax category their sales go to, so that the desk can sell them.
+pub async fn packs_for_sale(app: &App) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    sqlx::query("INSERT INTO bookings.pack_covers (product_id, entitlement) SELECT DISTINCT item_id, 'coaching' FROM catalog.standing_version WHERE kind = 'pack' ON CONFLICT DO NOTHING")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO billing.tax_category (club_id, code, name) SELECT id, 'services', 'Services' FROM platform.club ON CONFLICT DO NOTHING")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO billing.ledger_account VALUES ('lessons', 'Lessons', 'income') ON CONFLICT DO NOTHING").execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO billing.club_ledger (club_id, code, name, export_code) SELECT id, 'lessons', 'Lessons', '4100' FROM platform.club ON CONFLICT DO NOTHING",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }

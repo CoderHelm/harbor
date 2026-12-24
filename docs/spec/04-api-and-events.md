@@ -35,7 +35,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `memberships.read` | Reading memberships and what is planned |
 | `memberships.sell` | Selling at the price of the plan, freezing by the terms, ending a freeze, and undoing a freeze |
 | `memberships.write` | Every other change and undoing it, a price or a freeze fee set by hand, and price increases. It does not include selling or freezing |
-| `memberships.except` | Going against the terms, `waive`, beside the permission for the change. For a person only: no key can be given it |
+| `memberships.except` | Going against the terms, `waive`, beside the permission for the change, and putting a pack of sessions right. For a person only: no key can be given it |
 | `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments |
 | `billing.books` | Seeing the entries in the books behind a payment, a payout or an invoice |
 | `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. For a key: refunds, credit and credit notes up to the limit |
@@ -133,6 +133,10 @@ A reader that keeps its own copy of members needs `person.merged`.
 | `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled` | Somebody has a place, waits, moves up, or gives it back. A session that is called off writes one `booking.cancelled` for each person |
 | `booking.session_changed` | The time, room or instructor changed for somebody booked. One for each person, with what changed |
 | `booking.attended`, `booking.missed` | Somebody came or did not |
+| `pack.bought`, `pack.returned` | A pack was sold at the desk, or given back. `data` has the `sale_id` |
+| `pack.used_up` | The last session was taken, with the `booking_id` |
+| `pack.corrected` | A person added or took away sessions, moved the last day or ended it |
+| `pack.ends_soon` | A pack with sessions left ends within fourteen days. Written once for each last day |
 | `booking.fee_waived` | The fee for a late cancel or a no show was let go. With `credit_note_id` when it was billed already |
 | `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` | The same for a program |
 | `cover.asked`, `cover.taken`, `cover.withdrawn` | A session is offered to those who can take it, and who took it |

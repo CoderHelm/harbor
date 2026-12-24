@@ -313,6 +313,28 @@ pub const FILES: &[File] = &[
         ],
     },
     File {
+        name: "packs",
+        about: "Sessions somebody bought ahead, such as ten classes. They were paid for before Harbor, so a row holds no price and nobody is charged for it.",
+        columns: &[
+            ID,
+            must("person_id", Kind::Ref("people"), "Whose it is"),
+            must("club_id", Kind::Ref("clubs"), "The club it was bought at"),
+            must("name", Kind::Text(200), "What members see, such as `Ten classes`"),
+            must("good_for", Kind::OneOf(&["classes", "coaching"]), "What its sessions are for"),
+            must("sessions", Kind::Count, "How many were bought. When only what is left is known, put that here"),
+            may("used", Kind::Count, "How many of them are used. `0` when left empty"),
+            may("bought_on", Kind::Date, "The day it was bought"),
+            may("ends_on", Kind::Date, "The last day it can be used. Empty when it has no end"),
+            may("every_club", Kind::Bool, "Whether it is good at every club. When left empty, only at its own club and those in the next file"),
+            may("shared", Kind::Bool, "Whether others in the household may use it. `false` when left empty"),
+        ],
+    },
+    File {
+        name: "pack_clubs",
+        about: "The other clubs a pack is good at, when it is not every club.",
+        columns: &[ID, must("pack_id", Kind::Ref("packs"), "The pack"), must("club_id", Kind::Ref("clubs"), "A club it is good at")],
+    },
+    File {
         name: "class_types",
         about: "Each kind of class. Harbor uses this once, to find the class with the same name or to make it. From then on its name and page are written in Harbor.",
         columns: &[

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import api, { Failure, type Schemas } from "../../api";
 import { useZone } from "../../club";
-import { count, many } from "../../format";
+import { count, date, many } from "../../format";
 import { useMay } from "../../session";
 import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, SidePanel, type Someone, TextButton, toast } from "../../ui";
 import { ChangeForm } from "./class-form";
@@ -184,7 +184,7 @@ export function BookForm({ s, onClose }: { s: Detail; onClose: () => void }) {
           <div role="status" className="standing">
             {c.already ? <p className="problem">{who!.name} is already {c.already === "waiting" ? "on the waitlist" : "booked"}.</p>
               : c.refusals.length ? c.refusals.map((r) => <p key={r.code} className="problem">{inWords(r.text)}</p>)
-                : <p>{c.covered_by ? `Covered by ${c.covered_by}.` : "May book."}</p>}
+                : <p>{c.pack ? `Takes a session from ${c.pack.name}${c.pack.shared_by ? `, shared by ${c.pack.shared_by}` : ""}. ${c.pack.left} left${c.pack.ends_on ? `, until ${date(c.pack.ends_on)}` : ""}.` : c.covered_by ? `Covered by ${c.covered_by}.` : "May book."}</p>}
             {full ? <p className="problem">The class and its waitlist are full.</p> : <p className="quiet">{wait ? `The class is full. ${many(c.waitlist_left, "place", "places")} left on the waitlist.` : `${many(c.places_left, "place", "places")} left.`}</p>}
           </div>
         )}

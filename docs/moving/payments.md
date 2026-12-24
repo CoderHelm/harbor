@@ -194,6 +194,6 @@ Bringing in the tokens of stored cards, pointing a card at another token, taking
 
 ## What to enter by hand
 
-- A pack of visits that is bought again when it is used up comes over with the visits that are left. Sell the next one in Harbor. One that renews by date comes over as a membership.
+- A pack that is bought again when it is used up comes over with the sessions that are left. Sell the next one in Harbor. One that renews by date comes over as a membership.
 - Open bills sent to a company rather than a person.
 - What is left on gift cards.

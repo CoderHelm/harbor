@@ -55,6 +55,10 @@ pub(crate) fn query(file: &str) -> &'static str {
             amount_minor::text AS amount, refunded_minor::text AS refunded, a.currency::text, coalesce(method_id::text, method_was) AS payment_method_id, provider, payment_ref, merchant_account, dispute
             FROM billing.old_payment p JOIN billing.account a ON a.id = p.account_id WHERE a.person_id IS NOT NULL ORDER BY p.id",
         "notes" => "SELECT id::text, person_id::text, body, author, to_char(written_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS written_at FROM people.person_note ORDER BY person_note.id",
+        "packs" => "SELECT p.id::text, p.person_id::text, coalesce(p.club_id, q.home_club_id, (SELECT id FROM platform.club ORDER BY created_at, id LIMIT 1))::text AS club_id, p.name, p.entitlement AS good_for,
+            p.sessions::text, p.used::text, p.bought_on::text, least(p.expires_on, p.ended_on - 1)::text AS ends_on, p.every_club::text, p.shared::text
+            FROM bookings.pack p JOIN people.person q ON q.id = p.person_id ORDER BY p.id",
+        "pack_clubs" => "SELECT id::text, pack_id::text, club_id::text FROM bookings.pack_club ORDER BY pack_club.id",
         "class_types" => "SELECT id::text, name, description, minutes::text, capacity::text FROM bookings.activity WHERE kind IN (SELECT code FROM bookings.activity_kind WHERE books = 'place') ORDER BY activity.id",
         "rooms" => "SELECT id::text, club_id::text, name, holds::text FROM bookings.space ORDER BY space.id",
         "coaches" => "SELECT id::text, name FROM bookings.instructor ORDER BY instructor.id",

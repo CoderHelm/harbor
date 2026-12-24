@@ -26,6 +26,7 @@ Before you ask, look in your current system. Most systems let an administrator e
 | [Entry cards and barcodes](#entry-cards-and-barcodes) | Key tags, access cards, barcode list | If you have it |
 | [Notes staff wrote](#notes-staff-wrote) | Member notes, comments, contact log | If you have it |
 | [The class schedule, and bookings already made](#the-class-schedule-and-bookings-already-made) | Reservations, rosters, class schedule | If you have it |
+| [Packs and lessons left](#packs-and-lessons-left) | Session packs, credits, unused visits | If you have it |
 
 ## Data to keep outside Harbor
 
@@ -35,7 +36,6 @@ Harbor does not load these. Ask your current provider for them all the same, bec
 | --- | --- |
 | [Signed contracts and waivers](#signed-contracts-and-waivers) | Document export, signed waivers, contract archive |
 | [Visits](#visits) | Check in history, attendance |
-| [Packs and lessons left](#packs-and-lessons-left) | Session packs, credits, unused visits |
 | [Gift cards](#gift-cards) | Gift card balances, stored value |
 
 ## What each export should hold
@@ -114,6 +114,12 @@ Kinds of class, weekly times, every class ahead with its room and coach, who is 
 
 **Why:** Members booked these and expect them to stand.
 
+### Packs and lessons left
+
+Member number, club, what was bought and when, how many sessions it had, how many are used, when it expires, and the clubs it is good at.
+
+**Why:** Members paid for these. A lost lesson is remembered longer than a wrong bill.
+
 ### Signed contracts and waivers
 
 The signed files, named by member number, with a list of member number, document, version, signer and date.
@@ -125,12 +131,6 @@ The signed files, named by member number, with a list of member number, document
 Member number, club, date and time.
 
 **Why:** Useful for reports, and for finding members who stopped coming.
-
-### Packs and lessons left
-
-Member number, what was bought, how many are left, and when they expire.
-
-**Why:** Members paid for these. A lost lesson is remembered longer than a wrong bill.
 
 ### Gift cards
 
@@ -164,7 +164,7 @@ We need:
 11. The class schedule, and bookings already made. Kinds of class, weekly times, every class ahead with its room and coach, who is booked, who waits, and since when. Add courses, camps, lessons and appointments if you have them.
 12. Signed contracts and waivers. The signed files, named by member number, with a list of member number, document, version, signer and date.
 13. Visits. Member number, club, date and time.
-14. Packs and lessons left. Member number, what was bought, how many are left, and when they expire.
+14. Packs and lessons left. Member number, club, what was bought and when, how many sessions it had, how many are used, when it expires, and the clubs it is good at.
 15. Gift cards. The code, what is left on it, and when it expires.
 
 Please send spreadsheets, Excel or CSV, and not PDF. Each row should carry the member number, and the numbers should be the same in every export. Please leave out passwords and full card or bank account numbers.

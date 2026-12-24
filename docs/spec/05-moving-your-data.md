@@ -55,6 +55,7 @@ A folder, or a zip of it, with a small `harbor.json` and the CSV files you have.
 | `invoices.csv`, `payments.csv` | What was billed and paid before, only to read |
 | `balances.csv` | What each payer owes, or has in credit, on a date |
 | `notes.csv` | Staff notes with their dates |
+| `packs.csv`, `pack_clubs.csv` | Sessions bought ahead, how many are used, their last day, and the clubs they are good at |
 | `class_types.csv`, `rooms.csv`, `coaches.csv` | What the class schedule is made of |
 | `class_series.csv`, `class_sessions.csv` | Weekly times, and every class ahead |
 | `class_bookings.csv` | Who is booked and who waits, in order |
@@ -63,7 +64,7 @@ The class files are in Harbor's own format only. They may lie in the same folder
 
 Papers signed in the old system are written down with `POST /v1/documents/signed-before`, up to 500 at a time, by the old id of each person and with the name of that system. Sending them again writes nothing twice.
 
-Packs and gift cards join the format later. Entries stay where they were made.
+Entries stay where they were made.
 
 ## A move as a project
 

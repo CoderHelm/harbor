@@ -325,7 +325,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
     .await?;
     for (word, name, account, tax, kinds) in [
         ("a_plans", "Membership income", "4000", "Services", vec!["plan"]),
-        ("a_coaching", "Coaching income", "4100", "Services", vec!["pack", "service"]),
+        ("a_coaching", "Coaching income", "lessons", "services", vec!["pack", "service"]),
         ("a_shop", "Shop", "4200", "Goods", vec!["retail"]),
         ("a_fees", "Fees", "4300", "Services", vec!["fee"]),
     ] {

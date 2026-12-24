@@ -5,6 +5,7 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
+use super::packs::{self, Usable};
 use crate::error::Result;
 
 /// The booking rule of one activity at one club.
@@ -54,15 +55,11 @@ pub enum Cover {
     /// Nothing is needed.
     Open,
     Membership(String),
-    Pack {
-        id: Uuid,
-        name: String,
-        left: i32,
-    },
+    Pack(Usable),
 }
 
 /// The membership or pack that covers this, or nothing.
-pub async fn cover(db: &mut PgConnection, person: Uuid, needs: Option<&str>, date: NaiveDate) -> Result<Option<Cover>> {
+pub async fn cover(db: &mut PgConnection, person: Uuid, needs: Option<&str>, club: Uuid, date: NaiveDate) -> Result<Option<Cover>> {
     let Some(needs) = needs else { return Ok(Some(Cover::Open)) };
     let plan: Option<(String,)> = sqlx::query_as(
         "SELECT p.name FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN catalog.plan p ON p.id = m.plan_id
@@ -82,28 +79,7 @@ pub async fn cover(db: &mut PgConnection, person: Uuid, needs: Option<&str>, dat
     if let Some((name,)) = plan {
         return Ok(Some(Cover::Membership(name)));
     }
-    // The pack that runs out first is used first.
-    let pack: Option<(Uuid, String, i32)> = sqlx::query_as(
-        "SELECT id, name, sessions - used FROM bookings.pack
-         WHERE person_id = $1 AND entitlement = $2 AND used < sessions AND (expires_on IS NULL OR expires_on >= $3) ORDER BY expires_on NULLS LAST, id LIMIT 1",
-    )
-    .bind(person)
-    .bind(needs)
-    .bind(date)
-    .fetch_optional(db)
-    .await?;
-    Ok(pack.map(|(id, name, left)| Cover::Pack { id, name, left }))
-}
-
-/// Takes one session from a pack. Answers whether there was one left.
-pub async fn take(db: &mut PgConnection, pack: Uuid) -> Result<bool> {
-    let taken = sqlx::query("UPDATE bookings.pack SET used = used + 1 WHERE id = $1 AND used < sessions").bind(pack).execute(db).await?;
-    Ok(taken.rows_affected() > 0)
-}
-
-pub async fn give_back(db: &mut PgConnection, pack: Uuid) -> Result<()> {
-    sqlx::query("UPDATE bookings.pack SET used = used - 1 WHERE id = $1").bind(pack).execute(db).await?;
-    Ok(())
+    Ok(packs::usable(db, person, needs, club, date).await?.map(Cover::Pack))
 }
 
 pub async fn is_member(db: &mut PgConnection, person: Uuid, date: NaiveDate) -> Result<bool> {

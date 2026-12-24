@@ -21,6 +21,7 @@ use crate::billing::payments::{self, ByHand, Meant, by_hand};
 use crate::billing::{invoices, settings};
 use crate::change::{Answer, audit, begin_change, event, refused};
 use crate::error::{Error, Problem, Result};
+use crate::pack_sales;
 use crate::people;
 use crate::stock;
 use crate::tender::{self, Posting, Tender};
@@ -123,7 +124,10 @@ pub async fn choose_methods(State(app): State<App>, caller: Caller, headers: Hea
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct CartLine {
-    pub item_id: Uuid,
+    /// Something from the shelf.
+    pub item_id: Option<Uuid>,
+    /// Or a published session pack, which needs a person.
+    pub product_id: Option<Uuid>,
     pub quantity: i32,
     /// The price the clerk saw. The sale is refused if it has changed since.
     pub unit_minor: i64,
@@ -156,7 +160,16 @@ pub struct NewSale {
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
 pub struct SaleLine {
     pub id: Uuid,
-    pub item_id: Uuid,
+    /// Something from the shelf.
+    pub item_id: Option<Uuid>,
+    /// Or a session pack.
+    pub product_id: Option<Uuid>,
+    /// The pack that was sold, with its sessions and how many of them are used now.
+    pub pack_id: Option<Uuid>,
+    pub pack_sessions: Option<i32>,
+    pub pack_used: Option<i32>,
+    #[serde(skip)]
+    income: Option<String>,
     pub name: String,
     pub quantity: i32,
     pub unit_minor: i64,
@@ -220,9 +233,9 @@ async fn read_sale(db: &mut PgConnection, id: Uuid) -> Result<Sale> {
     let head: Option<SaleHead> = sqlx::query_as(crate::db::fixed(format!("{HEAD} WHERE s.id = $1"))).bind(id).fetch_optional(&mut *db).await?;
     let head = head.ok_or_else(|| Error::not_found("sale"))?;
     let lines = sqlx::query_as(
-        "SELECT l.id, l.item_id, l.name, l.quantity, l.unit_minor, l.off_minor, l.off_reason, l.tax_minor,
+        "SELECT l.id, l.item_id, l.product_id, l.income, k.id AS pack_id, k.sessions AS pack_sessions, k.used AS pack_used, l.name, l.quantity, l.unit_minor, l.off_minor, l.off_reason, l.tax_minor,
            coalesce((SELECT sum(quantity) FROM desk.sale_line WHERE returns_line_id = l.id), 0)::bigint AS returned
-         FROM desk.sale_line l WHERE l.sale_id = $1 ORDER BY l.id",
+         FROM desk.sale_line l LEFT JOIN bookings.pack k ON k.sale_line_id = coalesce(l.returns_line_id, l.id) AND l.product_id IS NOT NULL WHERE l.sale_id = $1 ORDER BY l.id",
     )
     .bind(id)
     .fetch_all(&mut *db)
@@ -408,8 +421,11 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         return Err(Error::invalid("lines", "Add something to the cart."));
     }
     // One order for every sale, so two sales never wait for each other's shelves.
-    body.lines.sort_by_key(|l| l.item_id);
-    if body.lines.windows(2).any(|w| w[0].item_id == w[1].item_id) {
+    body.lines.sort_by_key(|l| (l.item_id, l.product_id));
+    if body.lines.iter().any(|l| l.item_id.is_some() == l.product_id.is_some()) {
+        return Err(Error::invalid("lines", "Each line is an item or a pack."));
+    }
+    if body.lines.windows(2).any(|w| w[0].item_id.is_some() && w[0].item_id == w[1].item_id) {
         return Err(Error::invalid("lines", "Put the same item on one line."));
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/sales");
@@ -425,8 +441,9 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     }
     let mut lines = Vec::new();
     let (mut net, mut tax) = (0i64, 0i64);
-    for l in &body.lines {
-        let item = stock::shelf(tx, l.item_id, club.id).await?;
+    let packs = Box::pin(pack_sales::wanted(tx, &caller, &club, body.person_id, &body.lines)).await?;
+    for (l, id) in body.lines.iter().filter_map(|l| Some((l, l.item_id?))) {
+        let item = stock::shelf(tx, id, club.id).await?;
         if !(1..=10_000).contains(&l.quantity) {
             return Err(Error::invalid("quantity", "Sell between 1 and 10,000."));
         }
@@ -445,16 +462,19 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         let line_tax = tax_on(full - l.off_minor, item.tax_rate);
         net += full - l.off_minor;
         tax += line_tax;
-        lines.push((l, item, why.map(String::from), line_tax));
+        lines.push((l, id, item, why.map(String::from), line_tax));
     }
+    let shelf = net;
+    net += packs.iter().map(|p| p.net).sum::<i64>();
+    tax += packs.iter().map(|p| p.tax).sum::<i64>();
     let sale =
         NewSaleRow { id: Uuid::now_v7(), club: &club, point: body.point_id, kind: "sale", returns: None, person: body.person_id, net, tax, reason: None };
     insert_sale(tx, &sale, &actor).await?;
-    for (l, item, why, line_tax) in &lines {
+    for (l, id, item, why, line_tax) in &lines {
         sqlx::query("INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, off_minor, off_reason, tax_minor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
             .bind(Uuid::now_v7())
             .bind(sale.id)
-            .bind(l.item_id)
+            .bind(id)
             .bind(&item.name)
             .bind(l.quantity)
             .bind(l.unit_minor)
@@ -464,12 +484,17 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             .execute(&mut **tx)
             .await?;
         if item.counted {
-            stock::move_stock(tx, (l.item_id, club.id), "sale", -l.quantity, None, (Some(sale.id), None), &actor).await?;
+            stock::move_stock(tx, (*id, club.id), "sale", -l.quantity, None, (Some(sale.id), None), &actor).await?;
         }
+    }
+    if let Some(person) = body.person_id {
+        Box::pin(pack_sales::sold(tx, &club, sale.id, person, &packs, &actor)).await?;
     }
     let paid = settle(tx, &sale, &body.payments, None).await?;
     let mut entries: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, *n)).collect();
-    entries.extend([("desk_sales", None, -net), ("sales_tax", None, -tax)]);
+    entries.push(("desk_sales", None, -shelf));
+    entries.extend(packs.iter().map(|p| (p.income(), None, -p.net)));
+    entries.push(("sales_tax", None, -tax));
     post(tx, sale.post("desk_sale", "Desk sale", &actor), &entries).await?;
     finish_sale(app, change, &caller, &sale, "sale.made").await
 }
@@ -490,8 +515,13 @@ async fn finish_sale(app: App, mut change: crate::change::Change, caller: &Calle
 pub struct ReturnLine {
     pub line_id: Uuid,
     pub quantity: i32,
-    /// Put back on the shelf. False when it is broken.
+    /// Put back on the shelf. False when it is broken, and for a pack.
+    #[serde(default)]
     pub to_shelf: bool,
+    /// For a pack, how much of its price before tax is given back. A person decides it.
+    pub amount_minor: Option<i64>,
+    /// For a pack, how many of its sessions were used when that was decided. When it has changed, nothing is given back.
+    pub used: Option<i32>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -536,6 +566,7 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     }
     let (club, actor) = (Club::read(tx, sold.head.club_id).await?, caller.actor());
     let (mut net, mut tax, mut lines) = (0, 0, Vec::new());
+    let (mut shelf, mut incomes) = (0, Vec::<(&str, i64)>::new());
     for l in &body.lines {
         let was = sold.lines.iter().find(|s| s.id == l.line_id).ok_or_else(|| Error::not_found("line in this sale"))?;
         let left = i64::from(was.quantity) - was.returned;
@@ -546,9 +577,18 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
                 format!("Only {left} of {} can still be returned.", was.name)
             }));
         }
+        if was.product_id.is_some() {
+            let (back, line_tax) = pack_sales::given_back(l, was)?;
+            net += back;
+            tax += line_tax;
+            incomes.push((was.income.as_deref().unwrap_or("desk_sales"), back));
+            lines.push((l, was, was.unit_minor - back, line_tax));
+            continue;
+        }
         let part = |of| share(of, l.quantity.into(), was.quantity.into(), was.returned);
         let (off, line_tax) = (part(was.off_minor), part(was.tax_minor));
         net += was.unit_minor * i64::from(l.quantity) - off;
+        shelf += was.unit_minor * i64::from(l.quantity) - off;
         tax += line_tax;
         lines.push((l, was, off, line_tax));
     }
@@ -571,29 +611,38 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     };
     insert_sale(tx, &sale, &actor).await?;
     for (l, was, off, line_tax) in &lines {
+        let line = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, off_minor, off_reason, tax_minor, returns_line_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            "INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, off_minor, off_reason, tax_minor, returns_line_id, product_id, income) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
         )
-        .bind(Uuid::now_v7())
+        .bind(line)
         .bind(sale.id)
         .bind(was.item_id)
         .bind(&was.name)
         .bind(l.quantity)
         .bind(was.unit_minor)
         .bind(off)
-        .bind(was.off_reason.as_deref().filter(|_| *off > 0))
+        .bind(if was.product_id.is_some() { Some(why.as_str()) } else { was.off_reason.as_deref() }.filter(|_| *off > 0))
         .bind(line_tax)
         .bind(was.id)
+        .bind(was.product_id)
+        .bind(&was.income)
         .execute(&mut **tx)
         .await
         .map_err(refused("sale_line_returned", "Someone else has just returned this."))?;
-        if l.to_shelf && stock::shelf(tx, was.item_id, club.id).await?.counted {
-            stock::move_stock(tx, (was.item_id, club.id), "return", l.quantity, Some(&why), (Some(sale.id), None), &actor).await?;
+        let Some(item) = was.item_id else {
+            Box::pin(pack_sales::returned(tx, &club, was, l, (sale.id, line), &why, &actor)).await?;
+            continue;
+        };
+        if l.to_shelf && stock::shelf(tx, item, club.id).await?.counted {
+            stock::move_stock(tx, (item, club.id), "return", l.quantity, Some(&why), (Some(sale.id), None), &actor).await?;
         }
     }
     let paid = settle(tx, &sale, &body.payments, Some(&sold.payments)).await?;
     let mut entries: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, -*n)).collect();
-    entries.extend([("desk_sales", None, net), ("sales_tax", None, tax)]);
+    entries.push(("desk_sales", None, shelf));
+    entries.extend(incomes.iter().map(|(income, back)| (*income, None, *back)));
+    entries.push(("sales_tax", None, tax));
     post(tx, sale.post("desk_return", "Desk return", &actor), &entries).await?;
     finish_sale(app, change, &caller, &sale, "sale.returned").await
 }

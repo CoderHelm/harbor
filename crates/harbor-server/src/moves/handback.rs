@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use harbor_core::check::{Checked, Folder, Row};
 use harbor_core::format::{self, FILES, Kind};
 use harbor_core::money;
@@ -14,6 +14,7 @@ use super::{classes, owner};
 use crate::db::fixed;
 use crate::error::{Error, Result};
 use crate::schedule::outside::{self, Ref};
+use crate::schedule::packs;
 use crate::{export, imports, memberships};
 
 /// Rows by file and id, each column as the text of an export. Money is in the smallest unit.
@@ -69,6 +70,15 @@ pub async fn snapshot(db: &mut PgConnection, scope: &Scope, source: &str, before
         .bind(accounts.iter().map(|a| a.0).collect::<Vec<_>>())
         .fetch_all(&mut *db)
         .await?;
+    let packs: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT p.id FROM bookings.pack p JOIN people.person q ON q.id = p.person_id WHERE coalesce(p.club_id, q.home_club_id) = $1
+         AND CASE WHEN $3 THEN NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = p.person_id AND h.club_id = $1 AND h.ended_at IS NULL) ELSE p.person_id = ANY($2) END",
+    )
+    .bind(club)
+    .bind(&people)
+    .bind(all)
+    .fetch_all(&mut *db)
+    .await?;
     // What belongs to a person and to no club goes with their home club. Somebody who changed clubs since then may have a new note too.
     let were: Vec<Uuid> = before.and_then(|b| b.get("people")).into_iter().flat_map(|r| r.keys()).filter_map(|id| id.parse().ok()).collect();
     let people: Vec<Uuid> =
@@ -82,6 +92,7 @@ pub async fn snapshot(db: &mut PgConnection, scope: &Scope, source: &str, before
     let people = texts(&mut people.iter().copied());
     let plans = texts(&mut memberships.iter().map(|m| m.1));
     let memberships = texts(&mut memberships.iter().map(|m| m.0));
+    let packs = texts(&mut packs.iter().copied());
     let clubs = texts(&mut all.then_some(club).into_iter());
     let pays: Vec<String> = pays.into_iter().collect();
     let mut out = Snapshot::new();
@@ -95,6 +106,8 @@ pub async fn snapshot(db: &mut PgConnection, scope: &Scope, source: &str, before
             "old_ids" => ("q.person_id = ANY($1) AND q.system <> $2", &people),
             "memberships" => ("q.id = ANY($1)", &memberships),
             "membership_people" | "freezes" | "price_changes" => ("q.membership_id = ANY($1)", &memberships),
+            "packs" => ("q.id = ANY($1)", &packs),
+            "pack_clubs" => ("q.pack_id = ANY($1)", &packs),
             "payment_methods" | "invoices" | "payments" => ("q.payer_person_id || ' ' || q.club_id = ANY($1)", &pays),
             "balances" => ("q.person_id || ' ' || q.club_id = ANY($1)", &pays),
             _ => ("q.person_id = ANY($1)", &people),
@@ -265,6 +278,10 @@ pub async fn keep(db: &mut PgConnection, move_id: Uuid, turn: Uuid, source: &str
             let person = match c.file.as_str() {
                 "people" => Some(json!(c.id)),
                 "freezes" | "price_changes" => payer(row.get("membership_id")),
+                "pack_clubs" => {
+                    let pack = now.get("packs").and_then(|p| p.get(row.get("pack_id")?.as_str()?));
+                    pack.and_then(|p| p.get("person_id")).cloned()
+                }
                 _ => ["person_id", "payer_person_id", "to_person_id", "primary_person_id"].iter().find_map(|k| row.get(*k)).cloned(),
             };
             json!({ "file": c.file, "id": c.id, "kind": c.kind, "person": person, "before": c.before, "after": c.after })
@@ -394,6 +411,8 @@ fn usual(file: &str, column: &str) -> Option<&'static str> {
         (_, "is_primary" | "is_default") => Some("false"),
         ("household_members", "role") => Some("other"),
         ("membership_people", "role") => Some("holder"),
+        ("packs", "used") => Some("0"),
+        ("packs", "every_club" | "shared") => Some("false"),
         ("class_sessions", "state") => Some("open"),
         ("class_bookings", "late") => Some("false"),
         _ => None,
@@ -417,6 +436,8 @@ fn natural(file: &str) -> &'static [&'static str] {
         "payments" => &["provider", "payment_ref"],
         "balances" => &["person_id", "club_id", "currency"],
         "notes" => &["person_id", "body"],
+        "packs" => &["person_id", "club_id", "name", "ends_on"],
+        "pack_clubs" => &["pack_id", "club_id"],
         "class_series" => &["class_type_id", "club_id", "weekdays", "at_time"],
         "class_sessions" => &["class_type_id", "club_id", "starts_at"],
         "class_bookings" => &["session_id", "person_id"],
@@ -482,6 +503,11 @@ impl Open {
                 continue;
             }
             let ours = self.ours(l, name, kind);
+            // The current system counts on from here, so what it has used may be more by now.
+            let count = |v: &Option<String>| v.as_deref().and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+            if (file, name.as_str()) == ("packs", "used") && count(&theirs) >= count(&ours) {
+                continue;
+            }
             let usual = usual(file, name).map(String::from);
             if theirs.or(usual.clone()) != ours.clone().or(usual) {
                 columns.push((name.clone(), typed(ours, kind)));
@@ -582,6 +608,12 @@ pub async fn take_out(db: &mut PgConnection, turn: Uuid, club: Uuid, file: &str,
             "UPDATE memberships.membership SET state = 'ended', ends_on = starts_on, void_from = starts_on, next_on = NULL, version = version + 1, updated_at = now() WHERE id = $1"
         }
         "membership_people" => "DELETE FROM memberships.membership_person WHERE id = $1",
+        "packs" => {
+            let (ended,): (NaiveDate,) = sqlx::query_as("SELECT platform.today($1)").bind(club).fetch_one(&mut *db).await?;
+            packs::end(db, actor, id, ended, "ended", "Not in the current system, which counts now", None).await?;
+            return Ok(());
+        }
+        "pack_clubs" => "DELETE FROM bookings.pack_club WHERE id = $1",
         "contacts" => "UPDATE people.person_contact SET ended_at = now(), version = version + 1, updated_at = now() WHERE id = $1 AND ended_at IS NULL",
         "household_members" => {
             "UPDATE people.household_member SET left_on = greatest(joined_on, platform.today(NULL)), version = version + 1, updated_at = now() WHERE id = $1 AND left_on IS NULL"

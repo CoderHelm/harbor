@@ -13,6 +13,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::packs::{self, PackLeft};
 use super::rules::{self, Cover};
 use super::sessions::{self, Assign, Make, Session};
 use super::{By, Said, begin, day, event, full, instructors, lock_instructors, lock_schedule, optional, site, time};
@@ -42,6 +43,13 @@ pub struct Place {
     pub spot: Option<String>,
     /// `membership`, `pack`, `enrolment`, `staff` or `open`.
     pub covered_by: Option<String>,
+    /// The pack that pays for it.
+    pub pack_id: Option<Uuid>,
+    pub pack: Option<String>,
+    /// The last day of that pack. A session given back after it can no longer be used.
+    pub pack_ends_on: Option<NaiveDate>,
+    /// A session was taken from the pack and not given back.
+    pub pack_used: bool,
     pub late: bool,
     /// What cancelling late or not coming cost: `lose_session` or `fee`.
     pub penalty: Option<String>,
@@ -54,8 +62,9 @@ pub struct Place {
 
 const PLACE: &str = "SELECT b.id, b.session_id, b.person_id, p.first_name, p.last_name, p.birth_date,
      (SELECT first_name || ' ' || last_name FROM people.person WHERE id = b.booked_by_id) AS booked_by, b.enrolment_id, b.state, b.spot_id,
-     (SELECT label FROM bookings.spot WHERE id = b.spot_id) AS spot, b.covered_by, b.late, b.penalty, b.fee_minor, b.reason, b.promoted_at, b.created_at, b.version
-   FROM bookings.booking b JOIN people.person p ON p.id = b.person_id";
+     (SELECT label FROM bookings.spot WHERE id = b.spot_id) AS spot, b.covered_by, b.pack_id, k.name AS pack, k.expires_on AS pack_ends_on, b.pack_used,
+     b.late, b.penalty, b.fee_minor, b.reason, b.promoted_at, b.created_at, b.version
+   FROM bookings.booking b JOIN people.person p ON p.id = b.person_id LEFT JOIN bookings.pack k ON k.id = b.pack_id";
 
 async fn place(db: &mut PgConnection, id: Uuid) -> Result<Place> {
     sqlx::query_as(fixed(format!("{PLACE} WHERE b.id = $1"))).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("booking"))
@@ -167,7 +176,7 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
     if let Some((what, at)) = clash {
         no("busy", true, format!("{name} is already booked into {what} at {at} that day."));
     }
-    let cover = rules::cover(db, person, entitlement.as_deref(), date).await?;
+    let cover = rules::cover(db, person, entitlement.as_deref(), s.club_id, date).await?;
     if cover.is_none() {
         no("not_covered", true, format!("{name} has no membership or pack that covers this on {}.", day(date)));
     } else if terms.who == "members" && matches!(cover, Some(Cover::Open)) && !rules::is_member(db, person, date).await? {
@@ -192,6 +201,8 @@ pub struct Standing {
     pub refusals: Vec<Refusal>,
     /// What would cover it, in words.
     pub covered_by: Option<String>,
+    /// The pack a session would be taken from: the one that ends first.
+    pub pack: Option<packs::Usable>,
     pub places_left: i32,
     pub waitlist_left: i32,
     /// The place they already have.
@@ -208,11 +219,12 @@ pub async fn check(State(app): State<App>, caller: Caller, Query(q): Query<Check
     caller.need_of("schedule.read", s.club_id, "session")?;
     let person = people::seen(&mut db, &caller, "schedule.read", q.person_id).await?;
     let asked = ask(&mut db, &s, person, true).await?;
-    let covered_by = asked.cover.map(|c| match c {
-        Cover::Open => "Nothing needed".into(),
-        Cover::Membership(plan) => plan,
-        Cover::Pack { name, left, .. } => format!("{name}, {left} left"),
-    });
+    let (covered_by, pack) = match asked.cover {
+        None => (None, None),
+        Some(Cover::Open) => (Some("Nothing needed".into()), None),
+        Some(Cover::Membership(plan)) => (Some(plan), None),
+        Some(Cover::Pack(p)) => (Some(format!("{}, {} left", p.name, p.left)), Some(p)),
+    };
     let already: Option<(String,)> = sqlx::query_as("SELECT state FROM bookings.booking WHERE session_id = $1 AND person_id = $2 AND state <> 'cancelled'")
         .bind(s.id)
         .bind(q.person_id)
@@ -221,6 +233,7 @@ pub async fn check(State(app): State<App>, caller: Caller, Query(q): Query<Check
     Ok(Json(Standing {
         refusals: asked.refusals,
         covered_by,
+        pack,
         places_left: s.capacity - s.taken,
         waitlist_left: s.waitlist_size - s.waiting,
         already: already.map(|a| a.0),
@@ -265,24 +278,27 @@ async fn spot(tx: &mut PgConnection, s: &Session, wanted: Option<Uuid>) -> Resul
 }
 
 /// Marks a booking as holding a place, and takes what pays for it.
-async fn seat(tx: &mut PgConnection, booking: Uuid, s: &Session, cover: Option<Cover>, wanted: Option<Uuid>) -> Result<()> {
+async fn seat(tx: &mut PgConnection, actor: &By, booking: Uuid, s: &Session, cover: Option<Cover>, wanted: Option<Uuid>) -> Result<()> {
     let spot = spot(tx, s, wanted).await?;
-    let (by, pack) = match cover {
-        Some(Cover::Open) => ("open", None),
-        Some(Cover::Membership(_)) => ("membership", None),
-        Some(Cover::Pack { id, .. }) => {
-            if !rules::take(tx, id).await? {
+    let (by, pack, taken) = match cover {
+        Some(Cover::Open) => ("open", None, false),
+        Some(Cover::Membership(_)) => ("membership", None, false),
+        // Where another system runs the pack, it counts the sessions itself.
+        Some(Cover::Pack(p)) if p.runs_elsewhere => ("pack", Some(p.id), false),
+        Some(Cover::Pack(p)) => {
+            if !packs::take(tx, actor, p.id, booking).await? {
                 return Err(Error::conflict("The last session in that pack has just been used."));
             }
-            ("pack", Some(id))
+            ("pack", Some(p.id), true)
         }
-        None => ("staff", None),
+        None => ("staff", None, false),
     };
-    sqlx::query("UPDATE bookings.booking SET state = 'booked', spot_id = $2, covered_by = $3, pack_id = $4, pack_used = $4::uuid IS NOT NULL, updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE bookings.booking SET state = 'booked', spot_id = $2, covered_by = $3, pack_id = $4, pack_used = $5, updated_at = now() WHERE id = $1")
         .bind(booking)
         .bind(spot)
         .bind(by)
         .bind(pack)
+        .bind(taken)
         .execute(tx)
         .await
         .said()?;
@@ -344,7 +360,7 @@ async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) ->
     .said()?;
     if has_place {
         // Someone let in without cover owes nothing from a pack.
-        seat(tx, id, s, asked.cover, b.spot_id).await?;
+        seat(tx, actor, id, s, asked.cover, b.spot_id).await?;
     }
     let kind = if has_place { "booking.made" } else { "booking.waiting" };
     event(tx, actor, kind, ("booking", id), 1, json!({ "session_id": s.id, "person_id": b.person_id })).await?;
@@ -401,7 +417,7 @@ pub async fn promote(tx: &mut PgConnection, actor: &By, session: Uuid) -> Result
 }
 
 async fn move_up(tx: &mut PgConnection, actor: &By, s: &Session, w: &Place, cover: Option<Cover>) -> Result<()> {
-    seat(tx, w.id, s, cover, None).await?;
+    seat(tx, actor, w.id, s, cover, None).await?;
     sqlx::query("UPDATE bookings.booking SET promoted_at = now(), version = version + 1 WHERE id = $1").bind(w.id).execute(&mut *tx).await?;
     event(tx, actor, "booking.promoted", ("booking", w.id), w.version + 1, json!({ "session_id": s.id, "person_id": w.person_id })).await
 }
@@ -435,14 +451,17 @@ pub async fn promote_one(State(app): State<App>, caller: Caller, Path(id): Path<
     change.finish(&app, answer).await
 }
 
-/// Gives a session back to the pack it came from, once.
-pub(super) async fn refund(tx: &mut PgConnection, booking: Uuid) -> Result<()> {
-    let pack: Option<(Uuid,)> = sqlx::query_as("UPDATE bookings.booking SET pack_used = false WHERE id = $1 AND pack_used RETURNING pack_id")
-        .bind(booking)
-        .fetch_optional(&mut *tx)
-        .await?;
+/// Gives a session back to the pack it came from, once. Where another system runs the pack, that system does it.
+pub(super) async fn refund(tx: &mut PgConnection, actor: &By, booking: Uuid, why: &str) -> Result<()> {
+    let pack: Option<(Uuid,)> = sqlx::query_as(
+        "UPDATE bookings.booking b SET pack_used = false FROM bookings.pack p WHERE b.id = $1 AND b.pack_used AND p.id = b.pack_id
+           AND bookings.pack_runner(p.club_id, p.person_id) IS DISTINCT FROM 'there' RETURNING p.id",
+    )
+    .bind(booking)
+    .fetch_optional(&mut *tx)
+    .await?;
     if let Some((pack,)) = pack {
-        rules::give_back(tx, pack).await?;
+        packs::give_back(tx, actor, pack, booking, why).await?;
     }
     Ok(())
 }
@@ -478,7 +497,8 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let waive = optional(&body.waive);
     let cost = if late && waive.is_none() { terms.late_cancel.as_str() } else { "none" };
     if cost != "lose_session" {
-        refund(tx, id).await?;
+        let why = waive.clone().filter(|_| late).unwrap_or_else(|| "Cancelled in time".into());
+        refund(tx, &actor, id, &why).await?;
     }
     sqlx::query(
         "UPDATE bookings.booking SET state = 'cancelled', cancelled_at = now(), late = $2, penalty = $3, fee_minor = $4, reason = coalesce($5, reason),
@@ -509,7 +529,7 @@ pub async fn release(tx: &mut PgConnection, actor: &By, session: Uuid) -> Result
             .fetch_all(&mut *tx)
             .await?;
     for (id, person, version) in &all {
-        refund(tx, *id).await?;
+        refund(tx, actor, *id, "The class was called off").await?;
         sqlx::query("UPDATE bookings.booking SET state = 'cancelled', cancelled_at = now(), version = version + 1, updated_at = now() WHERE id = $1")
             .bind(id)
             .execute(&mut *tx)
@@ -629,15 +649,19 @@ pub async fn attendance(State(app): State<App>, caller: Caller, Path(id): Path<U
         }
         let cost = if m.state == "no_show" && b.enrolment_id.is_none() { terms.no_show.as_str() } else { "none" };
         if m.state == "no_show" && cost != "lose_session" {
-            refund(tx, b.id).await?;
+            refund(tx, &actor, b.id, "Not there, which costs no session").await?;
         } else {
             // Taken again when it had been given back for a missed session.
-            let again: Option<(Uuid,)> = sqlx::query_as("SELECT pack_id FROM bookings.booking WHERE id = $1 AND pack_id IS NOT NULL AND NOT pack_used")
-                .bind(b.id)
-                .fetch_optional(&mut **tx)
-                .await?;
+            let again: Option<(Uuid,)> = sqlx::query_as(
+                "SELECT p.id FROM bookings.booking b JOIN bookings.pack p ON p.id = b.pack_id WHERE b.id = $1 AND NOT b.pack_used
+                   AND EXISTS (SELECT 1 FROM bookings.pack_line WHERE booking_id = b.id AND kind = 'given_back')
+                   AND bookings.pack_runner(p.club_id, p.person_id) IS DISTINCT FROM 'there'",
+            )
+            .bind(b.id)
+            .fetch_optional(&mut **tx)
+            .await?;
             if let Some((pack,)) = again
-                && rules::take(tx, pack).await?
+                && packs::take(tx, &actor, pack, b.id).await?
             {
                 sqlx::query("UPDATE bookings.booking SET pack_used = true WHERE id = $1").bind(b.id).execute(&mut **tx).await?;
             }
@@ -684,15 +708,6 @@ pub struct PersonBooking {
     pub penalty: Option<String>,
     /// Cancelling after this has a cost.
     pub free_until: DateTime<Utc>,
-}
-
-#[derive(Serialize, FromRow, ToSchema)]
-pub struct PackLeft {
-    pub id: Uuid,
-    pub name: String,
-    pub sessions: i32,
-    pub used: i32,
-    pub expires_on: Option<NaiveDate>,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -745,12 +760,7 @@ pub async fn of_person(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         .bind(&clubs)
         .fetch_all(&mut *db)
         .await?;
-    let packs = sqlx::query_as(
-        "SELECT id, name, sessions, used, expires_on FROM bookings.pack WHERE person_id = $1 AND used < sessions AND (expires_on IS NULL OR expires_on >= platform.today(NULL)) ORDER BY expires_on NULLS LAST, id",
-    )
-    .bind(id)
-    .fetch_all(&mut *db)
-    .await?;
+    let packs = packs::left(&mut db, id).await?;
     let levels = sqlx::query_as(
         "SELECT l.name, g.name AS \"group\", p.passed_on, p.recorded_by FROM bookings.person_level p JOIN bookings.level l ON l.id = p.level_id
          JOIN bookings.activity_group g ON g.id = l.group_id WHERE p.person_id = $1 ORDER BY g.name, l.rank DESC",

@@ -21,6 +21,7 @@ use crate::change::{self, Answer, audit, begin_change, event};
 use crate::documents;
 use crate::error::{Error, Problem, Result};
 use crate::people::{self, age, like};
+use crate::schedule::packs::{self, PackLeft};
 use crate::stock::{self, Shelf};
 
 /// A second scan this soon is the same visit.
@@ -118,6 +119,8 @@ pub struct DeskCard {
     pub phone: Option<String>,
     pub loans: Vec<Loan>,
     pub classes: Vec<TodayClass>,
+    /// Packs they can still use, the one that ends first at the top.
+    pub packs: Vec<PackLeft>,
 }
 
 #[derive(Serialize, Deserialize, FromRow, Clone, ToSchema)]
@@ -270,10 +273,12 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     .bind(now)
     .fetch_all(&mut *db)
     .await?;
+    let packs = packs::left(&mut *db, person).await?;
     Ok(DeskCard {
         phone,
         loans,
         classes,
+        packs,
         person_id: person,
         age: who.birth_date.and_then(|b| age(b, today)),
         first_name: who.first_name,

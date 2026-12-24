@@ -5,6 +5,7 @@ import { useClub } from "../../club";
 import { length, many } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Failed, Field, List, Loading, MoneyField, Page, Section, Tick, Views } from "../../ui";
 import { ask, loose, match, type Setup as Lists, useChange, useOneClub, useSetup, wrong } from "./data";
+import { PackCovers } from "./packs";
 import "../schedule.css";
 
 type Activity = Lists["activities"][number];
@@ -26,13 +27,13 @@ export function ScheduleSetup() {
   const close = () => setOpen(undefined);
   const s = q.data;
   const buttons: Record<string, string> = { "": "Add a class", rooms: "Add a room", rules: "Add a rule", levels: "Add a level" };
-  const titles: Record<string, string> = { "": "Set up", rooms: "Rooms", rules: "Booking rules", levels: "Levels and qualifications" };
+  const titles: Record<string, string> = { "": "Set up", rooms: "Rooms", rules: "Booking rules", levels: "Levels and qualifications", packs: "Packs" };
   if (!(view in titles)) return <Page title="Not found"><Empty title="There is nothing at this address" /></Page>;
   const groups = s?.groups.map((g) => ({ g, its: s.activities.filter((a) => a.group_id === g.id && (!a.club_id || a.club_id === id)) })) ?? [];
   return (
-    <Page title={titles[view]!} about={view === "rooms" && club ? `Where things take place at ${club.name}.` : undefined} actions={<Button kind="main" onClick={() => setOpen({ what: view })}>{buttons[view]}</Button>}>
-      <Views label="Set up" items={[{ to: "/schedule-setup", name: "Classes", end: true }, { to: "/schedule-setup/rooms", name: "Rooms" }, { to: "/schedule-setup/rules", name: "Booking rules" }, { to: "/schedule-setup/levels", name: "Levels and qualifications" }]} />
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !s ? <Loading rows={8} /> : view === "" ? (
+    <Page title={titles[view]!} about={view === "rooms" && club ? `Where things take place at ${club.name}.` : undefined} actions={view !== "packs" && <Button kind="main" onClick={() => setOpen({ what: view })}>{buttons[view]}</Button>}>
+      <Views label="Set up" items={[{ to: "/schedule-setup", name: "Classes", end: true }, { to: "/schedule-setup/rooms", name: "Rooms" }, { to: "/schedule-setup/rules", name: "Booking rules" }, { to: "/schedule-setup/levels", name: "Levels and qualifications" }, { to: "/schedule-setup/packs", name: "Packs" }]} />
+      {view === "packs" ? <PackCovers /> : q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !s ? <Loading rows={8} /> : view === "" ? (
         !s.activities.length ? <Empty title="Nothing to teach yet" action={<Button onClick={() => setOpen({ what: "" })}>Add a class</Button>}>Say once what a class is, how long it takes and who may come. Then put it on the schedule as often as you like.</Empty>
           : <div className="even">{groups.filter((x) => x.its.length).map(({ g, its }) => (
             <Section key={g.id} title={g.name}>

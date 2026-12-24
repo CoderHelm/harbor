@@ -790,6 +790,7 @@ pub async fn everything(app: &App, person: Uuid) -> anyhow::Result<(Folder, i64)
         ("memberships.membership", "SELECT DISTINCT membership_id FROM memberships.membership_person WHERE person_id = $1"),
         ("documents.document", "SELECT id FROM documents.document WHERE person_id = $1"),
         ("desk.sale", "SELECT id FROM desk.sale WHERE person_id = $1"),
+        ("bookings.pack", "SELECT id FROM bookings.pack WHERE person_id = $1"),
     ] {
         roots.push((table, sqlx::query_scalar(of).bind(person).fetch_all(&mut *tx).await?));
     }

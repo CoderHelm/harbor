@@ -88,7 +88,7 @@ impl Reach {
 /// Which area the rows of a file belong to.
 pub fn area_of(file: &str) -> &'static str {
     match file {
-        "memberships" | "membership_people" | "freezes" | "price_changes" => "memberships",
+        "memberships" | "membership_people" | "freezes" | "price_changes" | "packs" | "pack_clubs" => "memberships",
         "payment_methods" | "balances" | "invoices" | "payments" => "payments",
         file if classes::kind(file).is_some() => "classes",
         _ => "people",
@@ -119,6 +119,8 @@ struct Known {
     homes: HashMap<Uuid, (Option<Uuid>, Vec<Uuid>)>,
     /// Club and payer of memberships already in Harbor.
     held: HashMap<Uuid, (Uuid, Option<Uuid>)>,
+    /// Club and owner of packs already in Harbor, by the current system's ids.
+    packs: HashMap<String, (Option<Uuid>, Option<Uuid>)>,
 }
 
 /// Where a class belongs, from Harbor and by the current system's ids.
@@ -247,7 +249,17 @@ pub async fn reach(db: &mut PgConnection, checked: &Checked, last_for: Option<Uu
         .bind(memberships.values().copied().collect::<Vec<_>>())
         .fetch_all(&mut *db)
         .await?;
+        let packs: Vec<(String, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+            "SELECT r.source_key, coalesce(p.club_id, q.home_club_id), p.person_id FROM platform.import_record r JOIN bookings.pack p ON p.id = r.target_id JOIN people.person q ON q.id = p.person_id
+             WHERE r.source = $1 AND r.file = 'packs' AND $1 <> $2
+             UNION ALL SELECT p.id::text, coalesce(p.club_id, q.home_club_id), p.person_id FROM bookings.pack p JOIN people.person q ON q.id = p.person_id WHERE $1 = $2",
+        )
+        .bind(source)
+        .bind(HARBOR_SOURCE)
+        .fetch_all(&mut *db)
+        .await?;
         let known = Known {
+            packs: packs.into_iter().map(|(key, c, p)| (key, (c, p))).collect(),
             clubs,
             people,
             memberships,
@@ -295,6 +307,12 @@ fn judge(checked: &Checked, known: &Known, out: &mut Reach) {
             needed.insert(p);
         }
     }
+    let mut pack: HashMap<&str, Stand> = HashMap::new();
+    let pack_was = |key: &str| known.packs.get(key).map(|(c, p)| known.of(*c, *p, "memberships"));
+    for r in rows("packs") {
+        let new = known.of(r.text("club_id").and_then(|c| known.club(c)), payer(r, "person_id"), "memberships");
+        pack.insert(&r.id, pack_was(&r.id).filter(|o| *o != Stand::Take).unwrap_or(new));
+    }
     let class_of =
         |r: &Row| known.class(r.text("club_id").and_then(|c| known.club(c)), r.text("class_type_id").and_then(|t| known.classes.types.get(t).copied()));
     let sessions: HashMap<&str, Stand> = rows("class_sessions").iter().map(|r| (r.id.as_str(), class_of(r))).collect();
@@ -320,6 +338,8 @@ fn judge(checked: &Checked, known: &Known, out: &mut Reach) {
                 "membership_people" | "freezes" | "price_changes" => {
                     r.text("membership_id").and_then(|m| membership.get(m).copied().or_else(|| stored(m))).unwrap_or(Stand::Take)
                 }
+                "packs" => pack.get(r.id.as_str()).copied().unwrap_or(Stand::Take),
+                "pack_clubs" => r.text("pack_id").and_then(|p| pack.get(p).copied().or_else(|| pack_was(p))).unwrap_or(Stand::Take),
                 "payment_methods" | "balances" | "invoices" | "payments" => {
                     let payer = payer(r, if name == "balances" { "person_id" } else { "payer_person_id" });
                     known.of(r.text("club_id").and_then(|c| known.club(c)), payer, "payments")

@@ -11,6 +11,7 @@ pub mod instructor_find;
 pub mod instructors;
 pub mod joining;
 pub mod outside;
+pub mod packs;
 pub mod patterns;
 pub mod programs;
 pub mod publish;
@@ -118,6 +119,7 @@ fn booking_routes() -> OpenApiRouter<App> {
         .routes(routes!(bookings::of_person))
         .routes(routes!(bookings::openings))
         .routes(routes!(bookings::book_appointment))
+        .merge(packs::routes())
 }
 
 fn program_routes() -> OpenApiRouter<App> {
@@ -301,6 +303,7 @@ pub fn differences(before: &impl Serialize, after: &impl Serialize) -> Result<(V
 /// Answers whether it got to the end.
 pub async fn upkeep(app: &App, deadline: Option<Instant>) -> Result<bool> {
     instructors::warn_of_expiry(app).await?;
+    packs::warn_of_end(app, deadline).await?;
     patterns::extend_all(app, deadline).await
 }
 

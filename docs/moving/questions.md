@@ -46,7 +46,11 @@ Bookings come along with the class schedule and the waiting lists, in the same o
 
 Harbor does not load them. Ask for the files, named by member number, and keep them somewhere safe. A signature belongs to an agreement between you and the member, and not to a program.
 
-## Packs, gift cards and visits
+## Packs of sessions
+
+Packs come along with what is left in them and their last day. They were paid for before, so Harbor charges nothing for them. Ask for the list again on the day of the switch, because the sessions used on the last day count too.
+
+## Gift cards and visits
 
 Harbor does not load these. Ask for the lists early, and again on the day of the switch, because the balance on that day counts. Honour them by hand.
 

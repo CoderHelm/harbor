@@ -1596,3 +1596,25 @@ async fn the_description_is_complete_and_the_reference_has_every_route(pool: PgP
         assert_eq!(w.call("GET", &format!("/v1/pages/{file}"), &[], None).await.status, 200, "{file}");
     }
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_sees_what_is_left_in_packs_of_their_own_and_of_their_child(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (ada, ben) = (w.person("Ada").await, w.person("Ben").await);
+    let pack = "INSERT INTO bookings.pack (id, person_id, club_id, entitlement, name, sessions, used, expires_on) VALUES (gen_random_uuid(), $1, $2, 'classes', $3, 10, $4, current_date + $5)";
+    for (who, name, used, days) in [(ada, "Later", 4, 60), (ben, "Sooner", 1, 20), (ada, "Empty", 10, 60)] {
+        sqlx::query(pack).bind(who).bind(w.club).bind(name).bind(used).bind(days).execute(&w.app.pool).await.unwrap();
+    }
+    let token = w.sign_in("ada@example.com", &[]).await;
+    let mine = async || {
+        let r = w.me(&token, "GET", "/v1/me/packs", None).await;
+        assert_eq!(r.status, 200, "{}", r.text);
+        let row = |p: &Value| format!("{} {} {}", p["name"].as_str().unwrap(), p["left"], p["state"].as_str().unwrap());
+        r.body.as_array().unwrap().iter().map(row).collect::<Vec<_>>()
+    };
+    assert_eq!(mine().await, ["Sooner 9 usable", "Later 6 usable", "Empty 0 used_up"]);
+    // A stranger's pack is never among them.
+    let gus = w.person("Gus").await;
+    sqlx::query(pack).bind(gus).bind(w.club).bind("Not hers").bind(0).bind(60).execute(&w.app.pool).await.unwrap();
+    assert_eq!(mine().await.len(), 3);
+}

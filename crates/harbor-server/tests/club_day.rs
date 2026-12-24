@@ -42,6 +42,7 @@ on_both_sides! {
     a_freeze_that_is_brought_along_is_settled_today
     files_without_a_day_are_of_the_clubs_day
     a_pack_can_be_used_to_the_end_of_its_last_day
+    a_last_day_can_be_today_at_the_club
     a_program_called_off_ends_the_day_before
     a_payer_is_asked_about_to_the_end_of_their_last_day
     an_instructor_is_qualified_to_the_end_of_the_last_day
@@ -256,7 +257,7 @@ async fn a_pack_can_be_used_to_the_end_of_its_last_day(pool: PgPool, zone: &str)
     let (t, day) = town(pool, zone).await;
     let who = t.people(1, "1990-05-06", false).await[0];
     let last = async |last: NaiveDate| {
-        t.sql(&format!("DELETE FROM bookings.pack; INSERT INTO bookings.pack (id, person_id, entitlement, name, sessions, expires_on) VALUES (gen_random_uuid(), '{who}', 'classes', 'Ten classes', 10, '{last}')")).await.unwrap();
+        t.sql(&format!("BEGIN; DELETE FROM bookings.pack_line; DELETE FROM bookings.pack; COMMIT; INSERT INTO bookings.pack (id, person_id, entitlement, name, sessions, expires_on) VALUES (gen_random_uuid(), '{who}', 'classes', 'Ten classes', 10, '{last}')")).await.unwrap();
     };
     let shown = async || t.get(&format!("/v1/people/{who}/bookings")).await["packs"].as_array().unwrap().len();
     last(day - Days::new(1)).await;
@@ -271,6 +272,30 @@ async fn a_pack_can_be_used_to_the_end_of_its_last_day(pool: PgPool, zone: &str)
     assert!(t.refused("/v1/bookings", ask.clone(), 422).await.contains("no membership or pack"));
     last(class).await;
     assert_eq!(t.made("/v1/bookings", ask).await["covered_by"], "pack");
+}
+
+async fn a_last_day_can_be_today_at_the_club(pool: PgPool, zone: &str) {
+    let (t, day) = town(pool, zone).await;
+    let who = t.people(1, "1990-05-06", false).await[0];
+    t.sql(&format!("INSERT INTO bookings.pack (id, person_id, club_id, entitlement, name, sessions) VALUES ('0190a000-0000-7000-8000-0000000000aa', '{who}', '{}', 'classes', 'Ten classes', 10)", t.club)).await.unwrap();
+    let manager = common::with_person(&t.app, &["memberships.except", "schedule.read"]).await;
+    let path = "/v1/packs/0190a000-0000-7000-8000-0000000000aa";
+    let fix = async |body: Value| {
+        let v = manager.get(path).await.body["pack"]["version"].to_string();
+        common::Client { app: t.app.clone(), headers: manager.headers.clone() }
+            .with("if-match", &format!("\"{v}\""))
+            .with("idempotency-key", &Uuid::now_v7().to_string())
+            .send("POST", &format!("{path}/adjustments"), Some(body))
+            .await
+    };
+    let last = |day: NaiveDate| json!({ "ends_on": day, "reason": "As agreed" });
+    assert_eq!(fix(last(day - Days::new(1))).await.status, 422);
+    let r = fix(last(day)).await;
+    assert_eq!((r.status.as_u16(), &r.body["pack"]["state"]), (200, &json!("usable")), "{}", r.body);
+    t.sql(&format!("UPDATE bookings.pack SET expires_on = '{}'", day - Days::new(1))).await.unwrap();
+    assert_eq!(manager.get(path).await.body["pack"]["state"], "past");
+    let r = fix(json!({ "end": true, "reason": "Asked for it" })).await;
+    assert_eq!(r.body["pack"]["ended_on"], json!(day), "{}", r.body);
 }
 
 async fn a_program_called_off_ends_the_day_before(pool: PgPool, zone: &str) {

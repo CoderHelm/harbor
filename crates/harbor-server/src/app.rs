@@ -731,6 +731,7 @@ fn sale_routes() -> OpenApiRouter<App> {
         .routes(routes!(stock::retire))
         .routes(routes!(stock::movements, stock::add_movement))
         .routes(routes!(sales::methods, sales::choose_methods))
+        .routes(routes!(crate::pack_sales::list))
         .routes(routes!(sales::sell, sales::list))
         .routes(routes!(sales::take_back))
         .routes(routes!(sales::take_payment))

@@ -66,6 +66,7 @@ fn desk() -> Vec<Route> {
         ("listPayMethods", May("desk.use", Named), at(NOBODY)),
         ("choosePayMethods", May("access.manage", Named), json!({ "club_id": NOBODY, "methods": [] })),
         ("sell", May("desk.use", Named), json!({ "club_id": NOBODY, "lines": [], "payments": [] })),
+        ("listPacksForSale", May("desk.use", Named), at(NOBODY)),
         ("returnSale", person(May("desk.use", Its)), json!({ "lines": [], "reason": "x", "payments": [] })),
         ("takeDeskPayment", May("desk.use", Named), json!({ "club_id": NOBODY, "person_id": NOBODY, "payments": [] })),
         ("listSales", May("desk.use", Its), none()),

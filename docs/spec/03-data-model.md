@@ -119,7 +119,10 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `session`, `session_staff` | One date with its time, room and places, and who leads, assists or covers it with the pay agreed that day | built |
 | `hold_kind`, `space_hold`, `rental_request` | A room kept for upkeep, own use or a rental, and somebody asking to rent one | built |
 | `booking` | One person's place or wait in one session, how it is covered, and whether they came | built |
-| `pack`, `document_on_file` | Sessions paid for ahead, a paper handed in. These stand in until the catalog and documents modules own them | built |
+| `pack`, `pack_club` | Sessions paid for ahead: how many, how many are used, until when, where it was bought and the other clubs it is good at | built |
+| `pack_line` | Everything that happened to the sessions of a pack: bought or brought over, taken for a booking, given back, corrected, ended. Lines are only added | built |
+| `pack_covers` | What the sessions of a published pack are for | built |
+| `document_on_file` | A paper handed in. It stands in until the documents module owns it | built |
 | `entitlement`, `plan_entitlement` | What a plan lets a person book. Stands in until the catalog owns it | built |
 | `instructor`, `instructor_club`, `instructor_hours`, `instructor_away` | Who teaches, at which clubs, when they can be booked and when they are away | built |
 | `qualification_kind`, `instructor_qualification` | A qualification, and who holds it at which level, for which club and until when | built |
@@ -238,7 +241,8 @@ These hold even if the program has a bug.
 - An instructor in two places at one time, at any club, or teaching while away.
 - One place, one waitlist place or one spot more than there is.
 - A person booked twice into one session.
-- Taking more sessions from a pack than it holds.
+- Taking more sessions from a pack than it holds, or a pack whose numbers are not what its lines come to.
+- A sold pack without its sale, a sale of a pack without the pack, or one given back that goes on.
 - A cancelled session without a reason.
 
 Triggers hold what a constraint cannot: that the ledger, the audit log, the history of changes, versions and approvals are only added to, that a ledger transaction balances and the other rules about more than one row of money hold, that a version was approved, and that a plan an import wrote becomes a version. They are there because a role with fewer grants would do part of the same job, but only for clubs that set one up. In the bookings schema triggers keep two things true: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap. There are no other triggers.

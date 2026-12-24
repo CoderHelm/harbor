@@ -119,6 +119,7 @@ pub fn narrow(checked: &Checked, chosen: &Chosen, out: &mut HashMap<&'static str
     let mut households: HashSet<&str> = HashSet::new();
     let mut plans: HashSet<&str> = HashSet::new();
     let mut clubs: HashSet<&str> = HashSet::new();
+    let mut packs: HashSet<&str> = HashSet::new();
     let has = |set: &HashSet<&str>, v: Option<&str>| v.is_some_and(|v| set.contains(v));
     for f in &checked.files {
         for r in &f.rows {
@@ -132,6 +133,11 @@ pub fn narrow(checked: &Checked, chosen: &Chosen, out: &mut HashMap<&'static str
                 }
                 "payment_methods" | "invoices" | "payments" if has(&comes, r.text("payer_person_id")) => clubs.extend(r.text("club_id")),
                 "balances" if has(&comes, r.text("person_id")) => clubs.extend(r.text("club_id")),
+                "packs" if has(&comes, r.text("person_id")) => {
+                    packs.insert(&r.id);
+                    clubs.extend(r.text("club_id"));
+                }
+                "pack_clubs" if has(&packs, r.text("pack_id")) => clubs.extend(r.text("club_id")),
                 _ => {}
             }
         }
@@ -148,6 +154,7 @@ pub fn narrow(checked: &Checked, chosen: &Chosen, out: &mut HashMap<&'static str
                 "relationships" => has(&comes, r.text("from_person_id")) && has(&comes, r.text("to_person_id")),
                 "memberships" => memberships.contains(r.id.as_str()),
                 "membership_people" | "freezes" | "price_changes" => has(&memberships, r.text("membership_id")),
+                "pack_clubs" => has(&packs, r.text("pack_id")),
                 "payment_methods" | "invoices" | "payments" => has(&comes, r.text("payer_person_id")),
                 // Classes come for a whole club, never for some of its members.
                 name if classes::kind(name).is_some() => false,

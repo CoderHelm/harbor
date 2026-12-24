@@ -3003,3 +3003,90 @@ async fn a_move_can_be_read_in_every_state_and_reading_it_leaves_nothing_behind(
     assert_eq!((closed.status.as_u16(), &closed.body["state"]), (200, &json!("closed")), "{}", closed.body);
     read_all(&pool, &boss, &north, Some(turn), "closed").await;
 }
+
+// --------------------------------------------------------------------- packs
+
+const PACKS: &str = "id,person_id,club_id,name,good_for,sessions,used,bought_on,ends_on,every_club\n";
+
+fn with_packs(rows: &str) -> Folder {
+    let mut f = clubs(&[]);
+    f.insert("packs.csv".into(), format!("{PACKS}{rows}").into_bytes());
+    f
+}
+
+/// Sessions, how many are used, and the last day.
+async fn holds(pool: &PgPool, key: &str) -> (i32, i32, Option<String>) {
+    sqlx::query_as("SELECT sessions, used, expires_on::text FROM bookings.pack WHERE id = $1").bind(id(pool, "packs", key).await).fetch_one(pool).await.unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_pack_follows_its_files_until_the_switch_and_then_no_longer(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &with_packs("k1,ada,N,Ten classes,classes,10,3,2020-01-02,2040-01-31,true\nk2,di,S,Five,coaching,5,0,,,\n")).await;
+    assert_eq!(holds(&pool, "k1").await, (10, 3, Some("2040-01-31".into())));
+    let owed = "SELECT count(*) FROM billing.ledger_entry WHERE memo ILIKE '%pack%' OR ledger_code IN ('income', 'desk_sales')";
+    assert_eq!(sqlx::query_scalar::<_, i64>(owed).fetch_one(&pool).await.unwrap(), 0, "what was paid for before is never charged");
+
+    // The other system counts, also downwards. In Harbor nobody can change it, whoever asks.
+    load(&app, &with_packs("k1,ada,N,Ten classes,classes,10,2,2020-01-02,2040-02-28,true\nk2,di,S,Five,coaching,5,0,,,\n")).await;
+    assert_eq!(holds(&pool, "k1").await, (10, 2, Some("2040-02-28".into())));
+    let pack = id(&pool, "packs", "k1").await;
+    let path = format!("/v1/packs/{pack}");
+    let read = async || boss.get(&path).await.body;
+    let now = read().await;
+    assert_eq!((&now["pack"]["runs_elsewhere"], &now["may_adjust"]), (&json!(true), &json!(false)), "{now}");
+    let fix = async |sessions: i32| {
+        let v = read().await["pack"]["version"].to_string();
+        Client { app: boss.app.clone(), headers: boss.headers.clone() }
+            .with("if-match", &format!("\"{v}\""))
+            .send("POST", &format!("{path}/adjustments"), Some(json!({ "sessions": sessions, "reason": "Two were called off" })))
+            .await
+    };
+    assert_eq!(fix(2).await.status, 409);
+    let e = sqlx::raw_sql("UPDATE bookings.pack SET used = used + 1").execute(&pool).await.unwrap_err().to_string();
+    assert!(e.contains("current system"), "{e}");
+
+    // The last day in the other system: four more were used. The last file has them, and then the club switches.
+    let last = "k1,ada,N,Ten classes,classes,10,6,2020-01-02,2040-02-28,true\nk2,di,S,Five,coaching,5,0,,,\n";
+    load(&app, &with_packs(last)).await;
+    pass(&boss, &north).await;
+    let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
+    assert_eq!(switched["state"], "done", "{switched}");
+    assert_eq!(holds(&pool, "k1").await.1, 6);
+    assert_eq!(fix(2).await.status, 200);
+
+    // From here on a file changes nothing here, and says so. The club that has not switched is still followed.
+    let done = load(&app, &with_packs("k1,ada,N,Ten classes,classes,10,9,2020-01-02,2040-02-28,true\nk2,di,S,Five,coaching,5,1,,,\n")).await;
+    assert_eq!((holds(&pool, "k1").await, holds(&pool, "k2").await.1), ((12, 6, Some("2040-02-28".into())), 1));
+    assert!(done.warnings > 0);
+    let wrong = "SELECT count(*) FROM bookings.pack p WHERE (sessions, used) IS DISTINCT FROM (SELECT (sum(sessions)::int, sum(used)::int) FROM bookings.pack_line WHERE pack_id = p.id)";
+    assert_eq!(sqlx::query_scalar::<_, i64>(wrong).fetch_one(&pool).await.unwrap(), 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_pack_goes_back_with_what_happened_to_it_in_harbor(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    let files = with_packs("k1,ada,N,Ten classes,classes,10,3,2020-01-02,2040-01-31,true\n");
+    load(&app, &files).await;
+    pass(&boss, &north).await;
+    let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
+    let pack = id(&pool, "packs", "k1").await;
+    let v = boss.get(&format!("/v1/packs/{pack}")).await.body["pack"]["version"].to_string();
+    let r = Client { app: boss.app.clone(), headers: boss.headers.clone() }
+        .with("if-match", &format!("\"{v}\""))
+        .send("POST", &format!("/v1/packs/{pack}/adjustments"), Some(json!({ "sessions": 2, "reason": "Two were called off" })))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let returned = back(&app, &boss, &north, &switched).await;
+    assert_eq!(returned["state"], "back", "{returned}");
+    let changes = format!("/v1/moves/{north}/turns/{}/changes", switched["id"].as_str().unwrap());
+    let list = boss.get(&changes).await.body;
+    assert!(list.as_array().unwrap().iter().any(|c| c["file"] == "packs" && c["kind"] == "changed"), "{list}");
+    // Until somebody typed it in, the old file does not undo it.
+    load(&app, &files).await;
+    assert_eq!(holds(&pool, "k1").await.0, 12);
+}

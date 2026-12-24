@@ -610,6 +610,20 @@ impl FileCheck<'_> {
                 }
             }
             "price_changes" if row.values["amount"].as_i64().is_some_and(|a| a < 0) => wrong.push(("amount", "is below zero".into())),
+            "packs" => {
+                let (sessions, used) = (row.values["sessions"].as_i64().unwrap_or_default(), row.values["used"].as_i64().unwrap_or_default());
+                if !(1..=100_000).contains(&sessions) {
+                    wrong.push(("sessions", "should be from 1 to 100000".into()));
+                } else if used > sessions {
+                    wrong.push(("used", "is more than the sessions of the pack".into()));
+                }
+            }
+            "pack_clubs" => {
+                let earlier = first(format!("{}\n{}", get("pack_id"), get("club_id")));
+                if earlier != line {
+                    wrong.push(("club_id", said("is already listed for this pack in line {}", earlier, "is already listed for this pack in another line")));
+                }
+            }
             "invoices" => {
                 let (amount, open) = (row.values["amount"].as_i64().unwrap_or_default(), row.values["open"].as_i64().unwrap_or_default());
                 if amount < 0 {

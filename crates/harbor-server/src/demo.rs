@@ -125,6 +125,7 @@ pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Res
     }
     // It adds its editor and its approver where they are not among the staff.
     Box::pin(content::demo::tidewater(app)).await?;
+    schedule::demo::packs_for_sale(app).await?;
     // What the invented past holds sets nothing off. What happens from here on does.
     sqlx::query("UPDATE platform.outbox_event SET routed_at = now() WHERE routed_at IS NULL").execute(&app.pool).await?;
     Ok(import)

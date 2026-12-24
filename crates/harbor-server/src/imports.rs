@@ -154,6 +154,8 @@ pub(crate) fn table(file: &str) -> &'static str {
         "invoices" => "billing.old_invoice",
         "payments" => "billing.old_payment",
         "notes" => "people.person_note",
+        "packs" => "bookings.pack",
+        "pack_clubs" => "bookings.pack_club",
         "class_types" => "bookings.activity",
         "rooms" => "bookings.space",
         "coaches" => "bookings.instructor",
@@ -355,6 +357,11 @@ async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<Stri
         "freezes" => "SELECT f.id FROM memberships.membership_freeze f JOIN memberships.membership_start s USING (membership_id) WHERE f.id = ANY($1)",
         "price_changes" => "SELECT b.id FROM memberships.brought_price b JOIN memberships.membership_start s USING (membership_id) WHERE b.id = ANY($1)",
         "payment_methods" => "SELECT id FROM billing.payment_method WHERE id = ANY($1) AND ended_at IS NOT NULL",
+        // Harbor has used, sold or changed it since. Where the current system still counts, its number is followed.
+        "packs" => {
+            "SELECT p.id FROM bookings.pack p WHERE p.id = ANY($1) AND bookings.pack_runner(p.club_id, p.person_id) IS DISTINCT FROM 'there'
+               AND EXISTS (SELECT 1 FROM bookings.pack_line WHERE pack_id = p.id AND kind NOT IN ('before', 'brought', 'followed'))"
+        }
         _ => return Ok(()),
     };
     let ids: Vec<Uuid> = here.values().map(|h| h.target).collect();
@@ -624,6 +631,21 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             SELECT id, person_id, body, author, written_at FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, body text, author text, written_at timestamptz)
             ON CONFLICT (id) DO UPDATE SET person_id = excluded.person_id, body = excluded.body, author = excluded.author, written_at = excluded.written_at,
               version = t.version + 1, updated_at = now() RETURNING id, version"],
+        "packs" => &[
+            "INSERT INTO bookings.pack_line (pack_id, kind, sessions, used, ends_was, ends_now, actor)
+             SELECT t.id, 'followed', r.sessions - t.sessions, coalesce(r.used, 0) - t.used, t.expires_on, r.ends_on, r.actor
+             FROM jsonb_to_recordset($1) r(id uuid, sessions int, used int, ends_on date, actor jsonb) JOIN bookings.pack t ON t.id = r.id
+             WHERE (t.sessions, t.used, t.expires_on, t.ended_on) IS DISTINCT FROM (r.sessions, coalesce(r.used, 0), r.ends_on, NULL::date)",
+            "INSERT INTO bookings.pack AS t (id, person_id, club_id, name, entitlement, sessions, used, bought_on, expires_on, every_club, shared, source, made_by)
+             SELECT id, person_id, club_id, name, good_for, sessions, coalesce(used, 0), bought_on, ends_on, coalesce(every_club, false), coalesce(shared, false), 'import', actor
+             FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, club_id uuid, name text, good_for text, sessions int, used int, bought_on date, ends_on date, every_club boolean, shared boolean, actor jsonb)
+             ON CONFLICT (id) DO UPDATE SET person_id = excluded.person_id, club_id = excluded.club_id, name = excluded.name, entitlement = excluded.entitlement,
+               sessions = excluded.sessions, used = excluded.used, bought_on = coalesce(excluded.bought_on, t.bought_on), expires_on = excluded.expires_on, ended_on = NULL,
+               every_club = excluded.every_club, shared = excluded.shared, version = t.version + 1, updated_at = now() RETURNING id, version",
+        ],
+        "pack_clubs" => &["INSERT INTO bookings.pack_club AS t (id, pack_id, club_id)
+            SELECT id, pack_id, club_id FROM jsonb_to_recordset($1) r(id uuid, pack_id uuid, club_id uuid)
+            ON CONFLICT (id) DO UPDATE SET pack_id = excluded.pack_id, club_id = excluded.club_id, version = t.version + 1, updated_at = now() RETURNING id, version"],
         other => unreachable!("{other} is not in the format"),
     }
 }
@@ -654,7 +676,7 @@ impl Writing<'_> {
             }
         }
         values.insert("id".into(), json!(target));
-        if self.spec.name == "balances" {
+        if matches!(self.spec.name, "balances" | "packs") {
             values.insert("actor".into(), self.actor.clone());
         }
         Ok(Value::Object(values))
@@ -728,6 +750,7 @@ fn refusal(e: &sqlx::Error) -> Option<String> {
         "old_payment_provider_payment_ref_key" => "Another row has the same provider reference for its payment.".into(),
         "brought_price_once" | "brought_price_from_once" => "Another change of this membership's price is in Harbor for the same days.".into(),
         "membership_person_once" => "This person is covered by this membership twice at the same time.".into(),
+        "pack_club_once" => "This pack is already good at this club in Harbor.".into(),
         "membership_freeze_once" => "This membership has another freeze on some of these days.".into(),
         "" => "Harbor could not store one of the values in this row.".into(),
         other => format!("This row breaks a rule Harbor keeps ({other})."),
@@ -824,6 +847,10 @@ async fn load_chunk(
         };
         if matches!(what, Fate::Same | Fate::Kept) {
             counts.add(what);
+            if what == Fate::Kept && w.spec.name == "packs" && found.is_some_and(|h| h.settled) {
+                let message = "Harbor has used or changed this pack since it was loaded, so it was left as it is. Compare the two and put it right on the member's page if needed.".into();
+                told.push(Told { line: row.line, id: row.id.clone(), message });
+            }
             continue;
         }
         let target = match found {

@@ -115,7 +115,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<StockF
     Ok(Json(
         sqlx::query_as(crate::db::fixed(format!(
             "WITH lately AS MATERIALIZED (SELECT l.item_id, sum(l.quantity) AS sold FROM desk.sale s JOIN desk.sale_line l ON l.sale_id = s.id
-               WHERE s.club_id = $1 AND s.kind = 'sale' AND s.created_at > now() - interval '30 days' GROUP BY l.item_id)
+               WHERE s.club_id = $1 AND s.kind = 'sale' AND s.created_at > now() - interval '30 days' AND l.item_id IS NOT NULL GROUP BY l.item_id)
              SELECT x.*, coalesce(n.sold, 0)::bigint AS sold_lately FROM ({SHELF} WHERE c.club_id = $1 AND i.retired_at IS NULL
                AND ($2::text IS NULL OR lower(i.name) LIKE $2 OR lower(i.category) LIKE $2 OR EXISTS (SELECT 1 FROM desk.item_barcode WHERE item_id = i.id AND lower(barcode) = $3))
                AND (NOT $4 OR (i.counted AND (c.on_hand < 0 OR c.on_hand <= c.low_at)))

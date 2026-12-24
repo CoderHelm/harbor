@@ -371,7 +371,9 @@ pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<Si
     let now = Utc::now();
     let people: Vec<Uuid> = sqlx::query_scalar(
         "SELECT DISTINCT mp.person_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
-         WHERE m.state <> 'ended' AND (m.club_id = $1 OR m.plan_id IN (SELECT plan_id FROM access.plan_access WHERE every_club))",
+         WHERE m.state <> 'ended' AND (m.club_id = $1 OR m.plan_id IN (SELECT plan_id FROM access.plan_access WHERE every_club))
+         UNION SELECT p.person_id FROM bookings.pack p WHERE p.product_id IS NOT NULL AND p.ended_on IS NULL AND p.used < p.sessions AND (p.expires_on IS NULL OR p.expires_on >= platform.today($1))
+           AND (p.club_id = $1 OR p.every_club OR EXISTS (SELECT 1 FROM bookings.pack_club WHERE pack_id = p.id AND club_id = $1))",
     )
     .bind(at.club.id)
     .fetch_all(&mut *db)

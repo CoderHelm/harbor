@@ -23,6 +23,7 @@ use crate::change::{Answer, audit, begin_change, event, expected_version, refuse
 use crate::documents;
 use crate::error::{Error, Problem, Result};
 use crate::people;
+use crate::schedule::packs;
 
 /// A club, and the clock its business dates are read from.
 #[derive(Clone, FromRow)]
@@ -144,6 +145,12 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
         let covers_today = own.iter().any(|(f, t)| *f <= today && t.is_none_or(|t| t >= today));
         if let Some(f) = out.get_mut(&c.person_id) {
             f.holds.push(Hold { plan: c.plan, from, to, frozen: c.state == "frozen" && !covers_today, freezes: own, hours });
+        }
+    }
+
+    for (person, hold) in packs::holds(&mut *db, club.id, people, today).await? {
+        if let Some(f) = out.get_mut(&person) {
+            f.holds.push(hold);
         }
     }
 

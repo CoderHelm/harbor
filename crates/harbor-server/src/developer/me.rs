@@ -429,6 +429,61 @@ pub async fn sign_link(State(app): State<App>, Extension(parts): Extension<Share
 // -------------------------------------------------------------------- money
 
 /// What the member owes at one club.
+/// A pack of sessions of the member or of a child, or one the household shares.
+#[derive(Serialize, ToSchema)]
+pub struct MyPack {
+    pub id: Uuid,
+    pub person_id: Uuid,
+    #[schema(example = "Ten classes")]
+    pub name: String,
+    /// What its sessions are for, such as `classes`.
+    pub good_for: String,
+    pub sessions: i32,
+    pub used: i32,
+    pub left: i32,
+    pub bought_on: NaiveDate,
+    /// The last day it can be used. Null has no end.
+    pub ends_on: Option<NaiveDate>,
+    /// `usable`, `used_up`, `past` its last day, or `ended`.
+    pub state: String,
+    pub every_club: bool,
+    /// Where it is good, when it is not every club.
+    pub clubs: Vec<String>,
+    pub shared: bool,
+}
+
+/// Packs of the member and of the children they may see: first what can still be used, the one that ends first at the top.
+#[utoipa::path(get, path = "/v1/me/packs", operation_id = "listMyPacks", tag = "Me", responses((status = 200, body = [MyPack]), (status = 401, body = Problem)))]
+pub async fn packs(State(app): State<App>, me: Member) -> Result<Json<Vec<MyPack>>> {
+    me.asks("bookings")?;
+    let mut db = app.pool.acquire().await?;
+    let mut all: Vec<crate::schedule::packs::Pack> = Vec::new();
+    for person in acts_for(&mut db, &me, "view").await? {
+        for p in crate::schedule::packs::all_of(&mut db, person).await? {
+            if !all.iter().any(|a| a.id == p.id) {
+                all.push(p);
+            }
+        }
+    }
+    all.sort_by_key(|p| (p.state != "usable", p.ends_on.is_none(), p.ends_on));
+    let mine = |p: crate::schedule::packs::Pack| MyPack {
+        clubs: if p.every_club { vec![] } else { p.club.into_iter().chain(p.other_clubs).collect() },
+        id: p.id,
+        person_id: p.person_id,
+        name: p.name,
+        good_for: p.good_for,
+        sessions: p.sessions,
+        used: p.used,
+        left: p.left,
+        bought_on: p.bought_on,
+        ends_on: p.ends_on,
+        state: p.state,
+        every_club: p.every_club,
+        shared: p.shared,
+    };
+    Ok(Json(all.into_iter().map(mine).collect()))
+}
+
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Balance {
     pub club_id: Uuid,
