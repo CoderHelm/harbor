@@ -13,6 +13,8 @@ pub fn routes() -> Vec<Route> {
     vec![
         ("readBilling", May("billing.read", Named), club()),
         ("listBillingClubs", May("billing.read", Its), none()),
+        ("pageBillingClubs", May("billing.read", Its), none()),
+        ("markBillingClubs", May("billing.read", Its), none()),
         ("readLedger", May("billing.read", Named), club()),
         ("readJournal", May("billing.read", Named), days()),
         ("downloadJournal", May("billing.read", Named), days()),

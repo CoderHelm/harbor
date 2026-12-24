@@ -244,4 +244,6 @@ INSERT INTO people.listed SELECT * FROM people.to_list;
 SELECT billing.keep_owing(array_agg(id)) FROM billing.account;
 ANALYZE billing.owing;
 INSERT INTO billing.unpaid SELECT * FROM billing.to_unpaid;
+INSERT INTO billing.not_banked SELECT * FROM billing.not_banked_now;
+ANALYZE billing.not_banked;
 SELECT catalog.keep_plan_counts(platform.today(NULL));
