@@ -123,7 +123,7 @@ async fn turn(app: &App, boss: &Client, id: &str, body: Value) -> Value {
     let asked = boss.send("POST", &format!("/v1/moves/{id}/turns"), Some(body)).await;
     assert_eq!(asked.status, 202, "{}", asked.body);
     let turn: Uuid = asked.body["id"].as_str().unwrap().parse().unwrap();
-    crate::common::program(&app).await.run(Job::Turn(turn), None).await.unwrap();
+    crate::common::program(app).await.run(Job::Turn(turn), None).await.unwrap();
     now(boss, id, &turn.to_string()).await
 }
 
@@ -136,7 +136,7 @@ async fn back(app: &App, boss: &Client, id: &str, turn: &Value) -> Value {
     let turn = turn["id"].as_str().unwrap();
     let asked = boss.send("POST", &format!("/v1/moves/{id}/turns/{turn}/back"), Some(json!({ "reason": "Rehearsing" }))).await;
     assert_eq!(asked.status, 202, "{}", asked.body);
-    crate::common::program(&app).await.run(Job::Turn(turn.parse().unwrap()), None).await.unwrap();
+    crate::common::program(app).await.run(Job::Turn(turn.parse().unwrap()), None).await.unwrap();
     now(boss, id, turn).await
 }
 
@@ -1714,7 +1714,7 @@ async fn there_and_here_again(app: &App, boss: &Client, north: &str, path: &str,
     let mark = boss.get(&format!("{path}/shares")).await.body["mark"].clone();
     let asked = boss.send("POST", &format!("{path}/back"), Some(json!({ "reason": "The doors do not open", "shares": mark }))).await;
     assert_eq!(asked.status, 202, "{}", asked.body);
-    crate::common::program(&app).await.run(Job::Turn(path.rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
+    crate::common::program(app).await.run(Job::Turn(path.rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
     // Somebody typed in how far Harbor billed. After that the other system goes its own way.
     load(app, &export("fay", month(2), "80.00")).await;
     load(app, &export(payer, month(2), amount)).await;
