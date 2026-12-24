@@ -34,6 +34,8 @@ const EMERGENCY: &[(&str, &str)] = &[
     // Only to take the need for the directory away.
     ("PUT", "/v1/roles/{id}/directory"),
     ("GET", "/v1/staff"),
+    ("GET", "/v1/staff/page"),
+    ("GET", "/v1/staff/marks"),
     // Only to turn somebody off who is not an administrator.
     ("PATCH", "/v1/staff/{id}"),
     ("DELETE", "/v1/staff/{id}/sessions"),

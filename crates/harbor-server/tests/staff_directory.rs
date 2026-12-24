@@ -204,6 +204,8 @@ const EMERGENCY: [&str; 17] = [
     "listRoles",
     "changeRoleDirectory",
     "listStaff",
+    "pageStaff",
+    "markStaff",
     "changeStaff",
     "endStaffSessions",
     "readSignInSettings",
