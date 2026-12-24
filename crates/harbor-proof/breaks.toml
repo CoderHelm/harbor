@@ -829,8 +829,40 @@ stories = [
   "a_question_comes_after_a_report_of_fraud",
   "a_question_comes_after_a_move_began",
   "a_late_question_comes_after_a_move_began_with_stripe",
+  "a_dispute_stops_a_run_that_waits",
+  "a_dispute_stops_a_retry_that_waits",
+  "a_dispute_stops_an_installment_that_waits",
+  "a_dispute_stops_a_staff_charge_that_waits",
+  "a_dispute_stops_a_debt_that_staff_charge",
+  "a_report_of_fraud_stops_a_run_that_waits",
+  "a_report_of_fraud_stops_a_retry_that_waits",
+  "a_report_of_fraud_stops_an_installment_that_waits",
+  "a_report_of_fraud_stops_a_staff_charge_that_waits",
+  "a_report_of_fraud_stops_a_debt_that_staff_charge",
+  "a_card_that_is_gone_stops_a_run_that_waits",
+  "a_card_that_is_gone_stops_a_retry_that_waits",
+  "a_card_that_is_gone_stops_an_installment_that_waits",
+  "a_card_that_is_gone_stops_a_staff_charge_that_waits",
+  "a_card_that_is_gone_stops_a_debt_that_staff_charge",
+  "a_dispute_stops_the_next_debit_of_an_account_saved_on_a_page",
 ]
 [break.says]
+a_dispute_stops_a_run_that_waits = "Run was charged although the bank questioned the card before it was asked for"
+a_dispute_stops_a_retry_that_waits = "Retry was charged although the bank questioned the card before it was asked for"
+a_dispute_stops_an_installment_that_waits = "Installment was charged although the bank questioned the card before it was asked for"
+a_dispute_stops_a_staff_charge_that_waits = "Staff was charged although the bank questioned the card before it was asked for"
+a_dispute_stops_a_debt_that_staff_charge = "StaffForDebt was charged although the bank questioned the card before it was asked for"
+a_report_of_fraud_stops_a_run_that_waits = "Run was charged although the card holder reported fraud before it was asked for"
+a_report_of_fraud_stops_a_retry_that_waits = "Retry was charged although the card holder reported fraud before it was asked for"
+a_report_of_fraud_stops_an_installment_that_waits = "Installment was charged although the card holder reported fraud before it was asked for"
+a_report_of_fraud_stops_a_staff_charge_that_waits = "Staff was charged although the card holder reported fraud before it was asked for"
+a_report_of_fraud_stops_a_debt_that_staff_charge = "StaffForDebt was charged although the card holder reported fraud before it was asked for"
+a_card_that_is_gone_stops_a_run_that_waits = "Run was charged although the card is gone before it was asked for"
+a_card_that_is_gone_stops_a_retry_that_waits = "Retry was charged although the card is gone before it was asked for"
+a_card_that_is_gone_stops_an_installment_that_waits = "Installment was charged although the card is gone before it was asked for"
+a_card_that_is_gone_stops_a_staff_charge_that_waits = "Staff was charged although the card is gone before it was asked for"
+a_card_that_is_gone_stops_a_debt_that_staff_charge = "StaffForDebt was charged although the card is gone before it was asked for"
+a_dispute_stops_the_next_debit_of_an_account_saved_on_a_page = "the account was debited although the bank had questioned the one before"
 a_request_is_not_repeated_after_the_bill_was_paid_in_cash = "the locker was taken 1 times and not 0: the bill was paid in cash before the function asked again"
 a_request_is_not_repeated_after_the_bill_was_paid_in_cash_with_stripe = "the locker was taken 1 times and not 0: the bill was paid in cash before the function asked again"
 a_request_is_not_repeated_after_a_move_began = "the locker was taken 1 times and not 0: a move had begun, and the other system charges the club"

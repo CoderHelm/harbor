@@ -146,6 +146,7 @@ impl Waits {
     /// Nothing went out, so a person ends it in a few days, and nothing else happens. After two nights at most that person
     /// is told where to look and what to do.
     async fn ends(mut self, taken: usize, why: &str) -> Result<()> {
+        self.locker_was_taken(taken, why).await?;
         self.w.live_on(2, true).await?;
         self.w.a_person_ends_the_others().await?;
         self.locker_was_taken(taken, why).await?;
