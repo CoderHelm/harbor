@@ -16,7 +16,7 @@ const title = `Birthdays in ${["January", "February", "March", "April", "May", "
 
 test("a message is written beside its preview, published, changed and brought back", async () => {
   await page.goto("/settings/messages");
-  await page.getByRole("button", { name: "New message" }).click();
+  await page.getByRole("button", { name: "New automatic message" }).click();
   const asked = page.getByRole("dialog");
   await asked.getByLabel("Name").fill(title);
   await asked.getByLabel("Sent when").selectOption({ label: "It is their birthday" });

@@ -176,6 +176,7 @@ test("what the invented clubs sell and say is there with its pictures", async ()
   await pictures();
   await works("images");
   await expect(page.getByText("up to 5 MB")).toBeVisible();
+  await page.evaluate(() => localStorage.removeItem("harbor-club"));
   await page.goto("/settings/club-hours");
   await page.getByRole("grid").getByRole("link", { name: "Tidewater Foundry" }).click();
   await page.getByRole("link", { name: "Edit hours" }).click();
