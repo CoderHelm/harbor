@@ -294,7 +294,7 @@ pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: 
          SELECT d.membership_id, d.first_day, d.last_day, own.id AS own, own.person_id AS holder, bill.id, bill.account_id, coalesce(bill.amount_minor, d.amount_minor, 0) AS amount_minor
          FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id JOIN billing.account own ON own.id = m.account_id
          LEFT JOIN LATERAL (SELECT i.id, i.account_id, sum(l.net_minor + l.tax_minor) AS amount_minor FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
-           WHERE l.billed_days_id = d.id AND i.kind = 'invoice' GROUP BY i.id) bill ON true
+           WHERE l.billed_days_id = d.id AND l.period_start IS NOT NULL AND i.kind = 'invoice' GROUP BY i.id) bill ON true
          WHERE m.club_id = $1 AND d.billed_by = 'harbor' AND d.created_at >= $3
          UNION ALL
          SELECT x.membership_id, x.first_day, x.last_day, x.account_id, own.person_id, i.id, i.account_id, i.total_minor
