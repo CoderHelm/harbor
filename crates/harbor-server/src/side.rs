@@ -107,19 +107,19 @@ const STAFF: &[&str] = &[
 ];
 
 /// A link to save a card or to pay is made for the members' address. One made before there was such an address still works
-/// at the other. Each side describes only its own routes.
-const BOTH: &[&str] = &["/v1/method-links", "/v1/openapi.json", "/v1/reference"];
+/// at the other. Pictures of what is published are on a club's website, which may point at either. Each side describes only its own routes.
+const BOTH: &[&str] = &["/v1/method-links", "/v1/openapi.json", "/v1/published/images", "/v1/reference"];
 
 impl Side {
     /// Whose this is. `None` when nobody said, and then neither side answers it.
     pub fn of(path: &str) -> Option<&'static [Side]> {
         let one = |areas: &[&str]| areas.iter().any(|area| path.strip_prefix(area).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
-        if one(MEMBERS) {
+        if one(BOTH) {
+            Some(&[Side::Staff, Side::Members])
+        } else if one(MEMBERS) {
             Some(&[Side::Members])
-        } else if one(STAFF) {
-            Some(&[Side::Staff])
         } else {
-            one(BOTH).then_some(&[Side::Staff, Side::Members])
+            one(STAFF).then_some(&[Side::Staff])
         }
     }
 
@@ -208,6 +208,8 @@ mod tests {
     fn a_name_that_only_begins_the_same_is_another_address() {
         assert_eq!(Side::of("/v1/me"), Some(&[Side::Members][..]));
         assert_eq!(Side::of("/v1/me/bookings"), Some(&[Side::Members][..]));
+        assert_eq!(Side::of("/v1/published"), Some(&[Side::Staff][..]));
+        assert!(Side::Members.answers("/v1/published/images/1/320") && !Side::Members.answers("/v1/published/1"));
         for nobodys in ["/v1/mean", "/v1/memb", "/v1/ME", "/v1/%6de", "//v1/me", "/v1//me", "/v1", "/", "/v1/staffs", "/v1/", ""] {
             assert_eq!(Side::of(nobodys), None, "{nobodys}");
         }
