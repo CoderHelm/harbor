@@ -3394,7 +3394,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What was refused in the last complete import, grouped by reason. */
+        /** What was refused in the last complete import and holds up this club, grouped by reason. A row whose club cannot be told holds up every club. */
         get: operations["listRefused"];
         put?: never;
         post?: never;
@@ -9653,6 +9653,11 @@ export interface components {
             about: string;
             key: string;
             reason: string;
+            /**
+             * Format: int64
+             * @description For `refused`, how many rows were shown. The reason is not taken when there are more or fewer by now.
+             */
+            rows?: number | null;
         };
         NewRefund: {
             /**
@@ -11218,19 +11223,27 @@ export interface components {
             staff_may: boolean;
             text: string;
         };
-        /** @description Rows refused for the same reason. */
+        /** @description Rows refused for the same reason that hold up a club. */
         Refused: {
             column?: string | null;
+            /**
+             * Format: int64
+             * @description Rows whose club cannot be told. They hold up every club that moves from the same system.
+             */
+            everywhere: number;
             file: string;
-            /** @description Stays the same from one import to the next. */
+            /** @description Send it back with a reason. */
             key: string;
             /** @description Some of the lines, to find them in the file. */
             lines: number[];
+            /** @description Without the values of single rows, which are in `values`. */
             message: string;
             reason?: string | null;
             reason_by?: string | null;
             /** Format: int64 */
             rows: number;
+            /** @description Some of the values that are wrong, when the rows differ. */
+            values: string[];
         };
         Relation: {
             /** Format: date */

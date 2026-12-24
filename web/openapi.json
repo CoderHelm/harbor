@@ -10890,7 +10890,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "What was refused in the last complete import, grouped by reason.",
+        "summary": "What was refused in the last complete import and holds up this club, grouped by reason. A row whose club cannot be told holds up every club.",
         "operationId": "listRefused",
         "parameters": [
           {
@@ -30017,6 +30017,14 @@
           },
           "reason": {
             "type": "string"
+          },
+          "rows": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For `refused`, how many rows were shown. The reason is not taken when there are more or fewer by now."
           }
         }
       },
@@ -34884,13 +34892,15 @@
       },
       "Refused": {
         "type": "object",
-        "description": "Rows refused for the same reason.",
+        "description": "Rows refused for the same reason that hold up a club.",
         "required": [
           "key",
           "file",
           "message",
           "rows",
-          "lines"
+          "everywhere",
+          "lines",
+          "values"
         ],
         "properties": {
           "column": {
@@ -34899,12 +34909,17 @@
               "null"
             ]
           },
+          "everywhere": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rows whose club cannot be told. They hold up every club that moves from the same system."
+          },
           "file": {
             "type": "string"
           },
           "key": {
             "type": "string",
-            "description": "Stays the same from one import to the next."
+            "description": "Send it back with a reason."
           },
           "lines": {
             "type": "array",
@@ -34915,7 +34930,8 @@
             "description": "Some of the lines, to find them in the file."
           },
           "message": {
-            "type": "string"
+            "type": "string",
+            "description": "Without the values of single rows, which are in `values`."
           },
           "reason": {
             "type": [
@@ -34932,6 +34948,13 @@
           "rows": {
             "type": "integer",
             "format": "int64"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Some of the values that are wrong, when the rows differ."
           }
         }
       },
