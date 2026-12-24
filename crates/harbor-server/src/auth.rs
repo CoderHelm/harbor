@@ -32,8 +32,11 @@ pub const PERMISSIONS: &[&str] = &[
     "content.write",
     "content.publish",
     "memberships.read",
+    "memberships.sell",
     "memberships.write",
+    "memberships.except",
     "billing.read",
+    "billing.books",
     "billing.write",
     "billing.refund",
     "schedule.own",
@@ -48,6 +51,8 @@ pub const PERMISSIONS: &[&str] = &[
     "messages.send",
     "webhooks.manage",
 ];
+/// What is decided by a person every time, so no key is ever given it.
+pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.except"];
 /// How long after proving who they are someone can do the most serious things.
 pub const PROOF_LASTS: Duration = Duration::minutes(10);
 /// A header another site's page cannot send, asked for on every change made with a session.
@@ -216,6 +221,13 @@ impl Caller {
     /// may do it, and a key only when it was given that by itself.
     pub fn gives_back(&self) -> &'static str {
         if matches!(self, Caller::Key { .. }) { "billing.refund" } else { "billing.write" }
+    }
+
+    /// For going against the rules of the club, which a person decides each time.
+    pub fn may_except(&self, club: Uuid) -> Result<()> {
+        self.person()?;
+        self.need_at("memberships.except", club)
+            .map_err(|_| Error::forbidden("This goes against the terms. Ask someone whose role lets them make exceptions to the rules."))
     }
 
     /// For the most serious actions: they proved who they are a moment ago. A key has nothing to prove, so where one must
@@ -463,6 +475,9 @@ pub async fn make_key(
     by: &Value,
 ) -> Result<(Uuid, String)> {
     known(permissions)?;
+    if permissions.iter().any(|p| NEVER_FOR_A_KEY.contains(&p.as_str())) {
+        return Err(Error::invalid("permissions", "Only a person can make an exception to the rules, so a key cannot be given that."));
+    }
     let (id, key) = (Uuid::now_v7(), format!("hbr_{}", secret()));
     sqlx::query(
         "INSERT INTO platform.api_key (id, name, key_prefix, key_hash, permissions, clubs, expires_at, made_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",

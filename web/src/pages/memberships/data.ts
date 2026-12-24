@@ -64,3 +64,6 @@ export const atFirst = (p: PlanPrice, cadence: string) => p.at_first.map((f) => 
 export const holds = (r: { from: string; to?: string | null }, day: string) => r.from <= day && (!r.to || r.to >= day);
 export const covered = (m: Held) => m.people.filter((p) => holds(p, m.today < m.starts_on ? m.starts_on : m.today));
 export const list = new Intl.ListFormat(undefined, { type: "conjunction" });
+
+/** What it takes to take a planned change back: the same as to make it. */
+export const rightToUndo = (kind: string) => (["freeze", "unfreeze"].includes(kind) ? "memberships.sell" : "memberships.write");

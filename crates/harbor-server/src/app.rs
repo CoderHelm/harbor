@@ -28,7 +28,7 @@ use crate::signin::{self, Install};
 use crate::{access, desk, documents, keeping, machines, messages, routing, sales, seal, signing, stock, webhooks};
 use crate::{
     adults, billing, blocks, change, companies, connected, connectors, content, events, export, family, imports, keys, mapping, memberships, merge,
-    moving_payments, overview, people, plans, providers, ready, schedule, staff, updates, watch, web,
+    moving_payments, overview, people, plans, providers, ready, reports, schedule, staff, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -400,6 +400,8 @@ async fn tidy(app: &App) -> Result<()> {
     ] {
         sqlx::query(sql).execute(&app.pool).await?;
     }
+    reports::mend(app, chrono::Utc::now()).await?;
+    reports::keep(app, chrono::Utc::now()).await?;
     Ok(())
 }
 
@@ -464,6 +466,13 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(keys::list, keys::make))
         .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
+        .routes(routes!(reports::list))
+        .routes(routes!(reports::report_overview))
+        .routes(routes!(reports::report_unusual))
+        .routes(routes!(reports::report_attendance))
+        .routes(routes!(reports::report_members))
+        .routes(routes!(reports::report_staying))
+        .routes(routes!(reports::report_rows))
 }
 
 fn people_routes() -> OpenApiRouter<App> {

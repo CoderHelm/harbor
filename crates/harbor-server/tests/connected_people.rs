@@ -49,7 +49,7 @@ async fn club(pool: PgPool) -> Club {
     let membership = sqlx::query_scalar("SELECT id FROM memberships.membership").fetch_one(&f.pool).await.unwrap();
     let plan = sqlx::query_scalar("SELECT id FROM catalog.plan").fetch_one(&f.pool).await.unwrap();
     let staff =
-        with_key(&f.app, &["people.read", "people.write", "memberships.read", "memberships.write", "desk.use"]).await.with("idempotency-key", A_NEW_KEY);
+        with_key(&f.app, &["people.read", "people.write", "memberships.read", "memberships.sell", "memberships.write", "desk.use"]).await.with("idempotency-key", A_NEW_KEY);
     Club { f, staff, membership, plan }
 }
 

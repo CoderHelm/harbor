@@ -7,6 +7,7 @@ import { Choose, DateField, Field, MoneyField, PersonField, type Someone, Tick }
 import { addDays, addMonths } from "../../ui/dates";
 import { Change, From, noPrice, NotForSale, OwnPrice, priced, type Wish } from "./ask";
 import { covered, type Held, holds, price, useChoices, useFamily, usePlansForSale } from "./data";
+import { useCan } from "../billing/shared";
 
 type Its = { held: Held; onClose: () => void };
 const first = (m: Held) => (m.today < m.starts_on ? m.starts_on : m.today);
@@ -21,7 +22,7 @@ export function Freeze({ held, onClose }: Its) {
   const [until, setUntil] = useState<string | null>(addDays(addMonths(first(held), 1), -1));
   const [open, setOpen] = useState(false);
   const [free, setFree] = useState(false);
-  const kind = kinds.find((k) => k.code === code) ?? kinds[0];
+  const kind = kinds.find((k) => k.code === code) ?? kinds[0], excepts = useCan(held.club_id)("memberships.except");
   const months = (n: number) => ({ name: n === 1 ? "1 month" : `${n} months`, day: addDays(addMonths(from ?? held.today, n), -1) });
   const wish: Wish | null = kind && from && (open || until) ? { on: from, change: { kind: "freeze", freeze_kind: kind.code, until: open ? null : until, fee_minor: free ? 0 : null } } : null;
   return (
@@ -38,7 +39,7 @@ export function Freeze({ held, onClose }: Its) {
               </div>
             )}
           </div>
-          {kind?.has_fee && <Tick label="Without the fee" checked={free} onChange={(e) => setFree(e.target.checked)} />}
+          {kind?.has_fee && excepts && <Tick label="Without the fee" checked={free} onChange={(e) => setFree(e.target.checked)} />}
         </>
       )}
     </Change>

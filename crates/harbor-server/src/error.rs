@@ -103,6 +103,10 @@ impl Error {
 #[derive(Clone, Copy)]
 pub(crate) struct OldPlan;
 
+/// Marks an answer of 500 or more whose cause is the current system of a club, not Harbor.
+#[derive(Clone, Copy)]
+pub(crate) struct NotHere;
+
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -124,11 +128,11 @@ impl From<sqlx::Error> for Error {
             tracing::warn!("no connection to the database was free in time");
             return Error::busy();
         }
-        // Limits a team can run into on a server that holds many.
+        // The database is full, or a question took longer than a page or a team may ask.
         match e.as_database_error().and_then(|d| d.code()).as_deref() {
             Some("53300") => return Error::busy(),
             Some("57014") => {
-                return Error::because(503, "too_long", "That took too long, so Harbor stopped it. Nothing was changed. Try again, or ask for less at once.");
+                return Error::because(503, "too_long", "This took too long, so Harbor stopped it. Try again, or ask for less at once.");
             }
             _ => {}
         }
@@ -177,10 +181,14 @@ impl IntoResponse for Error {
                 Problem { kind: "broken".into(), status: 500, detail: BROKEN.into(), field: None }
             }
         };
+        let not_here = matches!(problem.kind.as_str(), "not_reachable" | "still_checking");
         let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         let mut answer = (status, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response();
         if status == StatusCode::SERVICE_UNAVAILABLE {
             answer.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static(RETRY_AFTER));
+        }
+        if not_here {
+            answer.extensions_mut().insert(NotHere);
         }
         if old {
             answer.extensions_mut().insert(OldPlan);

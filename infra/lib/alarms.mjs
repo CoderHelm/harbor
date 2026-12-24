@@ -5,7 +5,7 @@
  * None comes from one request that failed, and an install that nobody uses sends none. When it is
  * over, a rule at the end of this file sends one line that says so.
  *
- * Only Failing takes an update back. Slow answers do not: in the ten minutes after an update every
+ * Only Failing takes an update back. Many people at once do not, see there. Slow answers do not either: in the ten minutes after an update every
  * function starts anew and nothing is at hand yet, so a good release would be slow as well.
  */
 import { arn, att, NAME, policy, ref, sub, when } from "./names.mjs";
@@ -23,6 +23,9 @@ export const QUEUES = {
   Hosted: { name: "hosted", late: 1800, what: "Making organizations or copies" },
   Mail: { name: "mail", late: 900, what: "Emails with sign-in links and invitations" },
   Payments: { name: "payments", late: 900, what: "Charges and refunds on their way to the payment provider" },
+  Outgoing: { name: "outgoing", late: 900, what: "Messages to members and calls to your other software" },
+  ReaderRequests: { name: "reader-requests", late: 1800, what: "Reads of another system" },
+  Errands: { name: "errands", late: 300, what: "What people do in Harbor for a club that still works in another system" },
   DirectoryRequests: { name: "directory-requests", late: 300, what: "Questions to the directory staff sign in with" },
 };
 
@@ -31,6 +34,9 @@ export const FUNCTIONS = {
   Api: { name: "api", what: "Pages and API requests end without an answer" },
   Worker: { name: "worker", what: "Imports, exports, billing runs or the hourly work stop before they are done" },
   Directory: { name: "directory", what: "Staff may not be able to sign in, and invitations are not sent" },
+  Courier: { name: "courier", what: "Members do not get their messages, and your other software is not called" },
+  Reader: { name: "reader", what: "Harbor cannot read the other systems it is connected to" },
+  Carrier: { name: "carrier", what: "Bookings and other changes do not reach the other system a club still works in" },
   Teller: { name: "payments", what: "Charges and refunds do not reach the payment provider" },
   Relay: { name: "relay", what: "Your other software is not told about changes" },
   Updater: { name: "updater", what: "Harbor cannot look for updates or start one" },
@@ -64,9 +70,18 @@ export function alarms(add, resources) {
 
   // --------------------------------------------------------------- answers
   const gateway = (name) => metric("AWS/ApiGateway", name, { ApiId: ref("Gateway") });
-  // An update that sets this off within ten minutes is taken back.
+  // An update that sets this off within ten minutes is taken back, and that must never happen because many people
+  // came at once. So the requests Lambda turned away are left out of what the gateway calls failed. Should the
+  // gateway not count them there, that would hide as many real failures. The second sum has those: a function that
+  // broke off, and answers of 500 and more that Harbor gave itself (watch.rs). Harbor also counts the answers that say
+  // a club's own current system is not there. No version of Harbor mends that, so they are left out too. AWS takes a
+  // missing number for 0.
   alarm("Failing", "failing", "Harbor is failing requests. Open Harbor yourself. If it was updated in the last ten minutes, AWS is already taking that back.", "failing-requests",
-    { ...gateway("5xx"), Statistic: "Sum", ...over(5, 60, 2, 2) });
+    worked("MAX([failed - away - there, broke + own])", {
+      failed: [gateway("5xx"), "Sum"], away: [metric("AWS/Lambda", "Throttles", { FunctionName: ref("Api") }), "Sum"],
+      broke: [metric("AWS/Lambda", "Errors", { FunctionName: ref("Api") }), "Sum"], own: [{ Namespace: sub(NAME), MetricName: "failed" }, "Sum"],
+      there: [{ Namespace: sub(NAME), MetricName: "not_here" }, "Sum"],
+    }, 60, over(5, 60, 2, 2)));
   // Ten times what is aimed for. A single slow page, a cold start or a quiet night does not count.
   alarm("Slow", "slow", "Pages take longer than two seconds. See whether a large import or a billing run is going on, and how busy the database is.", "slow-answers",
     worked("IF(asked >= 50, wait, 0)", { asked: [gateway("Count"), "Sum"], wait: [gateway("Latency"), "p95"] }, 300, over(2000, 300, 3, 3)));
@@ -136,9 +151,10 @@ export function alarms(add, resources) {
   });
   add("AlertsPolicy", "AWS::SNS::TopicPolicy", {
     Topics: [ref("Alerts")],
+    // A topic takes no two statements without a name of their own.
     PolicyDocument: policy(
-      { Effect: "Allow", Principal: { Service: "cloudwatch.amazonaws.com" }, Action: "sns:Publish", Resource: ref("Alerts"), Condition: { ArnLike: { "aws:SourceArn": sub(its) } } },
-      { Effect: "Allow", Principal: { Service: "events.amazonaws.com" }, Action: "sns:Publish", Resource: ref("Alerts"), Condition: { ArnEquals: { "aws:SourceArn": att("FineAgain") } } },
+      { Sid: "Alarms", Effect: "Allow", Principal: { Service: "cloudwatch.amazonaws.com" }, Action: "sns:Publish", Resource: ref("Alerts"), Condition: { ArnLike: { "aws:SourceArn": sub(its) } } },
+      { Sid: "FineAgain", Effect: "Allow", Principal: { Service: "events.amazonaws.com" }, Action: "sns:Publish", Resource: ref("Alerts"), Condition: { ArnEquals: { "aws:SourceArn": att("FineAgain") } } },
     ),
   });
 }

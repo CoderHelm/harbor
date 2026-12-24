@@ -2,7 +2,7 @@
 -- changes tables, and it can never edit the ledger or the audit log.
 GRANT USAGE ON SCHEMA platform, people, catalog, memberships, billing, bookings TO harbor_app;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA platform, people, catalog, memberships, billing, bookings TO harbor_app;
-GRANT DELETE ON platform.request_key, platform.sign_in_link, platform.staff_session, platform.sign_in_attempt, platform.role_grant, platform.group_rule, platform.role, platform.outbox_event, platform.import_problem, platform.connection, platform.app_connection, platform.payers_told, billing.switch_exception TO harbor_app;
+GRANT DELETE ON platform.request_key, platform.sign_in_link, platform.staff_session, platform.sign_in_attempt, platform.role_grant, platform.group_rule, platform.role, platform.outbox_event, platform.import_problem, platform.connection, platform.app_connection, platform.payers_told, billing.switch_exception, billing.split TO harbor_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA platform TO harbor_app;
 GRANT EXECUTE ON FUNCTION billing.forget_old_days TO harbor_app;
 GRANT DELETE ON catalog.draft, catalog.due, catalog.plan_reach, catalog.price_from_import TO harbor_app;
@@ -26,5 +26,7 @@ GRANT DELETE ON memberships.membership_price_line, memberships.membership_person
 -- An import that has them otherwise writes the parts of a membership anew.
 GRANT DELETE ON billing.split TO harbor_app;
 REVOKE UPDATE ON memberships.membership_start, people.person_merge FROM harbor_app;
+-- Sums of the reports, which can always be counted again.
+GRANT DELETE ON platform.report_day, platform.report_day_split, platform.report_day_changed TO harbor_app;
 -- The front door of a server with many teams. Empty everywhere else.
 GRANT DELETE ON platform.front_link, platform.front_session, platform.team_person, platform.team_job TO harbor_app;

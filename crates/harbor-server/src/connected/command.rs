@@ -849,7 +849,8 @@ fn takes(kind: Kind) -> &'static str {
         Kind::Book | Kind::CancelBooking | Kind::ShowUp => "bookings.write",
         Kind::WriteVisit => "desk.use",
         Kind::AddPerson | Kind::ChangePerson => "people.write",
-        Kind::Join | Kind::Freeze | Kind::EndFreeze | Kind::CancelMembership => "memberships.write",
+        Kind::Join | Kind::Freeze | Kind::EndFreeze => "memberships.sell",
+        Kind::CancelMembership => "memberships.write",
         Kind::Pay => "billing.write",
     }
 }

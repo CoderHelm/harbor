@@ -409,12 +409,12 @@ async fn a_payer_has_one_request_about_money_at_a_time(pool: PgPool) {
     assert_eq!(kind(freeze(&f, "M1", f.ada, 14).await), (409, "still_checking".into()));
     let said = json!({ "done": false, "note": "It is not there" });
     let path = format!("/v1/requests/{}/settle", first.id);
-    let key = common::with_key(&f.app, &["desk.use", "memberships.write"]).await;
+    let key = common::with_key(&f.app, &["desk.use", "memberships.sell"]).await;
     let no = key.send("POST", &path, Some(said.clone())).await;
     assert_eq!(no.status, 403, "a key says nothing about money: {}", no.body);
     let desk = common::someone(&f.app, &["desk.use"]).await;
     assert_eq!(desk.send("POST", &path, Some(said.clone())).await.status, 403, "whoever may not freeze a membership does not say that it was done");
-    let person = common::someone(&f.app, &["desk.use", "memberships.write"]).await;
+    let person = common::someone(&f.app, &["desk.use", "memberships.sell"]).await;
     let settled_by_hand = person.send("POST", &path, Some(said)).await;
     assert_eq!(settled_by_hand.status, 200, "{}", settled_by_hand.body);
     assert_ne!(freeze(&f, "M1", f.ada, 14).await.unwrap().id, first.id);

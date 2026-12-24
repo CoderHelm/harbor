@@ -56,7 +56,7 @@ pub async fn open(pool: PgPool) -> Club {
         );
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
     }
-    let desk = with_person(&app, &["people.read", "people.write", "memberships.read", "memberships.write"]).await;
+    let desk = with_person(&app, &["people.read", "people.write", "memberships.read", "memberships.sell", "memberships.write", "memberships.except"]).await;
     let c = Club { app, pool, desk };
     for (plan, price) in [(SOLO, 4900), (FAMILY, 12900), (YEARLY, 48000)] {
         c.price(plan, &[], price, -400).await;
@@ -215,7 +215,9 @@ impl Club {
     }
 
     pub async fn settle(&self, days: i64) {
-        assert!(harbor::memberships::settle::run(&self.app, chrono::Utc::now() + chrono::Duration::days(days), None).await.unwrap());
+        assert!(
+            harbor::memberships::settle::run(&crate::common::program(&self.app).await, chrono::Utc::now() + chrono::Duration::days(days), None).await.unwrap()
+        );
     }
 
     pub async fn row(&self, id: &str) -> (String, Option<String>, i32) {

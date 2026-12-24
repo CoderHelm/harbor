@@ -9,6 +9,7 @@ pub mod payer;
 pub mod provider;
 pub mod shape;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -36,6 +37,44 @@ pub fn app(pool: PgPool) -> App {
         reader: Some(Arc::new(reader)),
         ..App::new(pool, Files::Folder(dir), Work::Caller)
     }
+}
+
+/// Harbor as a club runs it. The program works in the database as a user of its own, with the rights in src/grants.sql and
+/// no more, and a test sets things up as the owner. So a right that is missing turns a test red here, and not at a club.
+pub async fn program(app: &App) -> App {
+    // The program of a team has its own user already.
+    if app.team.is_some() {
+        return app.clone();
+    }
+    // One for each database, with as many connections as the test itself may have.
+    static KNOWN: tokio::sync::Mutex<BTreeMap<(String, u32), PgPool>> = tokio::sync::Mutex::const_new(BTreeMap::new());
+    let owner = app.pool.connect_options();
+    let (name, most) = (owner.get_database().unwrap().to_string(), app.pool.options().get_max_connections());
+    let mut known = KNOWN.lock().await;
+    if let Some(pool) = known.get(&(name.clone(), most)).filter(|p| !p.is_closed()) {
+        return App { pool: pool.clone(), ..app.clone() };
+    }
+    if !known.keys().any(|k| k.0 == name) {
+        // Every test has a database of its own, and all of them share the users of the server.
+        let role = "DO $$ BEGIN CREATE ROLE harbor_app NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$";
+        sqlx::raw_sql(role).execute(&app.pool).await.unwrap();
+        harbor::db::grant(&app.pool).await.unwrap();
+    }
+    let pool = harbor::db::options(most)
+        .acquire_timeout(app.pool.options().get_acquire_timeout())
+        .idle_timeout(std::time::Duration::from_secs(1))
+        .after_connect(|db, _| Box::pin(async move { sqlx::query("SET ROLE harbor_app").execute(db).await.map(drop) }))
+        .connect_lazy_with(owner.as_ref().clone());
+    // Closed when the test closes its own, because a database that somebody is connected to cannot be removed.
+    tokio::spawn({
+        let (test, pool) = (app.pool.clone(), pool.clone());
+        async move {
+            test.close_event().await;
+            pool.close().await;
+        }
+    });
+    known.insert((name, most), pool.clone());
+    App { pool, ..app.clone() }
 }
 
 pub fn actor() -> Value {
@@ -122,7 +161,7 @@ impl Client {
             let from = Address::behind_the_edge(r.headers(), gateway_saw.as_deref());
             r.extensions_mut().insert(from);
         }
-        let reply = router(self.app.clone()).oneshot(r).await.unwrap();
+        let reply = router(program(&self.app).await).oneshot(r).await.unwrap();
         let (parts, body) = reply.into_parts();
         let bytes = body.collect().await.unwrap().to_bytes().to_vec();
         Reply { status: parts.status, headers: parts.headers, body: serde_json::from_slice(&bytes).unwrap_or(Value::Null), bytes }
@@ -132,9 +171,9 @@ impl Client {
     }
 }
 
-/// A caller with a key that can do these things.
+/// A caller with a key that can do these things, as far as a key can be given them.
 pub async fn with_key(app: &App, permissions: &[&str]) -> Client {
-    let permissions: Vec<String> = permissions.iter().map(|p| p.to_string()).collect();
+    let permissions: Vec<String> = permissions.iter().filter(|p| !harbor::auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect();
     let key = harbor::auth::create_key(&app.pool, "test", &permissions).await.unwrap();
     Client::new(app).with("x-api-key", &key)
 }

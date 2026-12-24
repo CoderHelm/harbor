@@ -4,7 +4,8 @@ import { test } from "node:test";
 import { build } from "../build.mjs";
 import { file, written } from "../deploys/build.mjs";
 import { deploys, STAGES } from "../lib/deploys.mjs";
-import { where } from "./where.mjs";
+import { may as allowed } from "../lib/may.mjs";
+import { mayDeploy, toDeploy, toRun } from "../lib/needs.mjs";
 
 const ACCOUNT = "111122223333";
 const usual = {
@@ -36,21 +37,8 @@ function filled(given = {}, from = deploys()) {
   return Object.fromEntries(Object.entries(from.Resources).filter(([, r]) => !r.Condition || is(r.Condition)).map(([id, r]) => [id, read(r.Properties)]));
 }
 
-const like = (pattern, text) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*").replaceAll("?", ".")}$`).test(text);
 const list = (v) => [v].flat();
-const holds = {
-  StringEquals: (has, want) => has !== undefined && list(has).some((h) => want.includes(h)), StringNotEquals: (has, want) => !list(has).some((h) => want.includes(h)),
-  StringLike: (has, want) => has !== undefined && list(has).some((h) => want.some((w) => like(w, h))), "ForAllValues:StringLike": (has, want) => list(has ?? []).every((h) => want.some((w) => like(w, h))),
-  Null: (has, want) => String(has === undefined) === want[0],
-};
-holds.ArnLike = holds.StringLike;
-const covers = (s, action, resource, has) => list(s.Action).some((a) => like(a.toLowerCase(), action.toLowerCase())) && list(s.Resource).some((r) => like(r, resource))
-  && Object.entries(s.Condition ?? {}).every(([op, keys]) => Object.entries(keys).every(([key, want]) => (holds[op] ?? assert.fail(op))(has[key], list(want))));
-/** What AWS answers: a refusal wins, and then something has to allow it. */
-const may = (document, action, resource = "*", has = {}) => {
-  const found = document.Statement.filter((s) => covers(s, action, resource, { "aws:ResourceAccount": ACCOUNT, ...has }));
-  return found.length > 0 && found.every((s) => s.Effect === "Allow");
-};
+const may = (document, action, resource = "*", has = {}) => allowed(document, action, resource, { "aws:ResourceAccount": ACCOUNT, ...has });
 const own = (role) => role.Policies[0].PolicyDocument;
 const services = (r) => STAGES.map((stage) => ({ stage, name: `harbor-${stage}`, id: stage === "demo" ? "Demo" : "Hosted" })).map((s) => {
   const limit = r[`${s.id}Limit`].PolicyDocument;
@@ -197,83 +185,23 @@ test("whatever the website is made of, its role can change it or the guide says 
 });
 
 const product = build({ version: "v1.2.3", program: "a".repeat(64) });
-const kinds = (type) => Object.entries(product.Resources).filter(([, x]) => x.Type === type);
+
+const stackFor = (s) => ({ name: s.name, account: ACCOUNT, host: usual[`${s.id}Host`], zone: usual.Zone, gateway: usual[`${s.id}Gateway`], secret: usual[`${s.id}Secret`], boundary: `arn:aws:iam::${ACCOUNT}:policy/harbor-deploys/harbor-deploys-${s.stage}-parts-limit` });
 
 test("the service role can make each kind of thing a new stack holds, and change it in the everyday one", () => {
-  const cf = (rest) => `arn:aws:cloudfront::${ACCOUNT}:${rest}`, role = (n) => `arn:aws:iam::${ACCOUNT}:role/${n}-api`, gate = (rest) => `arn:aws:apigateway:us-east-1::/${rest}`;
-  // For each kind: to make it, and to change it. One that is made only with a new stack says so.
-  const calls = (n, id) => {
-    const limit = { "iam:PermissionsBoundary": `arn:aws:iam::${ACCOUNT}:policy/harbor-deploys/harbor-deploys-${id.toLowerCase()}-parts-limit` };
-    const apis = usual[`${id}Gateway`], host = usual[`${id}Host`], group = [at("ec2", "security-group/sg-1"), tag(n)], record = ["route53:ChangeResourceRecordSets", "arn:aws:route53:::hostedzone/Z0EXAMPLE", { "route53:ChangeResourceRecordSetsNormalizedRecordNames": [host, `_x.${host}`] }];
-    const queue = at("sqs", `${n}-jobs`), fn = at("lambda", `function:${n}-api`), feed = { "lambda:FunctionArn": fn }, bucket = `arn:aws:s3:::${n}-files-x`, pool = [at("cognito-idp", "userpool/x"), tag(n)], ec2 = (kind) => at("ec2", `${kind}/x-1`);
-    const made = (kind, call) => ({ make: [[`ec2:Create${call}`, ec2(kind), request(n)], ["ec2:CreateTags", ec2(kind), { ...request(n), "ec2:CreateAction": `Create${call}` }]], change: [["ec2:CreateTags", ec2(kind), tag(n)]] });
-    return {
-      "AWS::ApiGatewayV2::Api": { first: true, make: [["apigateway:POST", gate("apis")]], change: [["apigateway:PATCH", gate(`apis/${apis}`)]] },
-      "AWS::ApiGatewayV2::Integration": { make: [["apigateway:POST", gate(`apis/${apis}/integrations`)]], change: [["apigateway:PATCH", gate(`apis/${apis}/integrations/i`)]] },
-      "AWS::ApiGatewayV2::Route": { make: [["apigateway:POST", gate(`apis/${apis}/routes`)]] }, "AWS::ApiGatewayV2::Stage": { make: [["apigateway:POST", gate(`apis/${apis}/stages`)], ["logs:CreateLogDelivery"]], change: [["apigateway:PATCH", gate(`apis/${apis}/stages/$default`)]] },
-      "AWS::CertificateManager::Certificate": { first: true, make: [["acm:RequestCertificate", "*", request(n)], record], change: [["acm:DescribeCertificate", at("acm", "certificate/x"), tag(n)]] },
-      "AWS::CloudFront::Distribution": { first: true, make: [["cloudfront:CreateDistribution", "*", request(n)], ["cloudfront:TagResource", cf("distribution/E1"), request(n)]], change: [["cloudfront:UpdateDistribution", cf("distribution/E1"), tag(n)]] },
-      "AWS::CloudFront::Function": { make: [["cloudfront:CreateFunction"], ["cloudfront:PublishFunction", cf(`function/${n}-address`)]] }, "AWS::CloudWatch::Alarm": { make: [["cloudwatch:PutMetricAlarm", at("cloudwatch", `alarm:${n}-failing`)]] }, "AWS::CloudWatch::Dashboard": { make: [["cloudwatch:PutDashboard", `arn:aws:cloudwatch::${ACCOUNT}:dashboard/${n}`]] },
-      "AWS::Cognito::ManagedLoginBranding": { make: [["cognito-idp:CreateManagedLoginBranding", ...pool]] }, "AWS::Cognito::UserPool": { first: true, make: [["cognito-idp:CreateUserPool", "*", request(n)]], change: [["cognito-idp:UpdateUserPool", ...pool]] },
-      "AWS::Cognito::UserPoolClient": { make: [["cognito-idp:CreateUserPoolClient", ...pool]] }, "AWS::Cognito::UserPoolDomain": { make: [["cognito-idp:CreateUserPoolDomain", ...pool], ["cognito-idp:DescribeUserPoolDomain"]] }, "AWS::Cognito::UserPoolUser": { make: [["cognito-idp:AdminCreateUser", ...pool]] },
-      "AWS::EC2::RouteTable": made("route-table", "RouteTable"), "AWS::EC2::SecurityGroup": made("security-group", "SecurityGroup"), "AWS::EC2::Subnet": made("subnet", "Subnet"), "AWS::EC2::VPC": made("vpc", "Vpc"), "AWS::EC2::VPCEndpoint": made("vpc-endpoint", "VpcEndpoint"),
-      "AWS::EC2::SecurityGroupEgress": { make: [["ec2:AuthorizeSecurityGroupEgress", ...group], ["ec2:AuthorizeSecurityGroupEgress", at("ec2", "security-group-rule/*")]] }, "AWS::EC2::SecurityGroupIngress": { make: [["ec2:AuthorizeSecurityGroupIngress", ...group], ["ec2:AuthorizeSecurityGroupIngress", at("ec2", "security-group-rule/*")]] },
-      "AWS::EC2::SubnetRouteTableAssociation": { make: [["ec2:AssociateRouteTable", ec2("subnet"), tag(n)], ["ec2:AssociateRouteTable", ec2("route-table"), tag(n)]] },
-      "AWS::Events::EventBus": { make: [["events:CreateEventBus", at("events", `event-bus/${n}`)]] }, "AWS::Events::Rule": { make: [["events:PutRule", at("events", `rule/${n}-tidy`)], ["events:PutTargets", at("events", `rule/${n}-tidy`)]] },
-      // Only in a club's own install, which neither of these is.
-      "AWS::SecretsManager::Secret": { elsewhere: true },
-      // The fixed address for reading another system. It is asked for in a club's own install only.
-      ...Object.fromEntries(["InternetGateway", "VPCGatewayAttachment", "EIP", "NatGateway", "Route"].map((kind) => [`AWS::EC2::${kind}`, { elsewhere: true }])),
-      // These are only on a server with many teams.
-      "AWS::SES::EmailIdentity": { many: true, make: [["ses:CreateEmailIdentity", at("ses", `identity/${host}`)]] }, "AWS::Logs::MetricFilter": { many: true, make: [["logs:PutMetricFilter", at("logs", `log-group:/aws/lambda/${n}-api`)], ["logs:DescribeMetricFilters"]] },
-      "AWS::CloudFront::CachePolicy": { many: true, make: [["cloudfront:CreateCachePolicy"], ["cloudfront:GetCachePolicy"]] },
-      "AWS::IAM::Role": { make: [["iam:CreateRole", role(n), limit], ["iam:PutRolePolicy", role(n), limit], ["iam:TagRole", role(n)]], change: [["iam:UpdateAssumeRolePolicy", role(n), limit], ["iam:DeleteRole", role(n)]] },
-      "AWS::IAM::RolePolicy": { make: [["iam:PutRolePolicy", role(n), limit]], change: [["iam:DeleteRolePolicy", role(n)]] },
-      "AWS::Lambda::EventSourceMapping": { make: [["lambda:CreateEventSourceMapping", "*", feed]], change: [["lambda:UpdateEventSourceMapping", at("lambda", "event-source-mapping:x"), feed]] },
-      "AWS::Lambda::Function": { make: [["lambda:CreateFunction", fn], ["iam:PassRole", role(n), { "iam:PassedToService": "lambda.amazonaws.com" }], ["s3:GetObject", `arn:aws:s3:::${n}-release-x/v1.2.3/harbor.zip`], ["ec2:DescribeSubnets"]] }, "AWS::Lambda::Permission": { make: [["lambda:AddPermission", fn]] },
-      "AWS::Logs::LogGroup": { make: [["logs:CreateLogGroup", at("logs", `log-group:/aws/lambda/${n}-api`)], ["logs:CreateLogGroup", at("logs", `log-group:/aws/apigateway/${n}`)]], change: [["logs:PutRetentionPolicy", at("logs", `log-group:/aws/lambda/${n}-api:log-stream:`)]] },
-      "AWS::RDS::DBCluster": { first: true, make: [["rds:CreateDBCluster", at("rds", `cluster:${n}`)], ["rds:CreateDBCluster", at("rds", "cluster-pg:default.aurora-postgresql16")], ["rds:CreateDBCluster", at("rds", `subgrp:${n}-databasesubnets-x`)], ["secretsmanager:CreateSecret", at("secretsmanager", "secret:rds!cluster-x")], ["kms:DescribeKey", at("kms", "key/x"), { "kms:ViaService": "rds.us-east-1.amazonaws.com" }]], change: [["rds:ModifyDBCluster", at("rds", `cluster:${n}`)]] },
-      "AWS::RDS::DBInstance": { make: [["rds:CreateDBInstance", at("rds", `db:${n}-1`)]] }, "AWS::RDS::DBSubnetGroup": { make: [["rds:CreateDBSubnetGroup", at("rds", `subgrp:${n}-databasesubnets-x`)]] },
-      "AWS::Route53::RecordSet": { make: [record, ["route53:GetChange", "arn:aws:route53:::change/C1"]] }, "AWS::S3::Bucket": { make: [["s3:CreateBucket", bucket], ["s3:PutBucketNotification", bucket], ["s3:PutLifecycleConfiguration", bucket], ["s3:PutEncryptionConfiguration", bucket], ...["CreateBucket", "PutBucketVersioning", "PutBucketObjectLockConfiguration"].map((a) => [`s3:${a}`, `arn:aws:s3:::${n}-kept-x`])] }, "AWS::S3::BucketPolicy": { make: [["s3:PutBucketPolicy", bucket]] },
-      "AWS::SES::ConfigurationSet": { make: [["ses:CreateConfigurationSet", at("ses", `configuration-set/${n}`)]] }, "AWS::SES::ConfigurationSetEventDestination": { make: [["ses:CreateConfigurationSetEventDestination", at("ses", `configuration-set/${n}`)]] },
-      "AWS::SNS::TopicPolicy": { make: [["sns:SetTopicAttributes", at("sns", `${n}-alerts`)]] },
-      "AWS::SNS::Topic": { make: [["sns:CreateTopic", at("sns", `${n}-alerts`)], ["sns:Subscribe", at("sns", `${n}-alerts`)]] }, "AWS::SQS::Queue": { make: [["sqs:CreateQueue", queue], ["sqs:TagQueue", queue]] }, "AWS::SQS::QueuePolicy": { make: [["sqs:SetQueueAttributes", queue]] },
-      "AWS::WAFv2::WebACL": { make: [["wafv2:CreateWebACL", at("wafv2", `global/webacl/${n}/x`)], ["wafv2:CreateWebACL", at("wafv2", "global/managedruleset/AWS/x")]], change: [["wafv2:UpdateWebACL", at("wafv2", `global/webacl/${n}/x`)]] },
-      // The product's own limit and update role, which a stack with RolesBoundary does not make.
-      "AWS::IAM::ManagedPolicy": { make: [] },
-    };
-  };
-  const types = new Set(Object.values(product.Resources).map((x) => x.Type).filter((x) => x.startsWith("AWS::")));
-  for (const s of services(filled())) {
-    const first = services(filled({ Making: s.stage })).find((x) => x.stage === s.stage);
-    for (const type of types) {
-      const call = calls(s.name, s.id)[type];
-      assert.ok(call, `${type} is new. Add what makes it here, and to infra/lib/deploys.mjs when the service role may not.`);
-      if (call.elsewhere || (call.many && s.stage !== "hosted")) continue;
-      for (const ask of call.make) assert.ok(first.can(...ask), `${s.name}, being made: ${ask[0]} ${ask[1] ?? ""}`);
-      for (const ask of [...(call.change ?? []), ...(call.first ? [] : call.make)]) assert.ok(s.can(...ask), `${s.name}: ${ask[0]} ${ask[1] ?? ""}`);
-    }
+  const unknown = (type) => assert.fail(`${type} is new. Add what makes it to infra/lib/needs.mjs, and to infra/lib/deploys.mjs when the service role may not.`);
+  for (const s of services(filled())) for (const making of [true, false]) {
+    const now = making ? services(filled({ Making: s.stage })).find((x) => x.stage === s.stage) : s;
+    const asks = toDeploy(product, stackFor(s), { making, many: s.stage === "hosted", unknown });
+    assert.ok(asks.length > 50, `${asks.length}`);
+    for (const { ask } of asks) assert.ok(now.can(...ask), `${s.name}${making ? ", being made" : ""}: ${ask[0]} ${ask[1] ?? ""}`);
   }
 });
 
-test("whatever a function of the product is given, its limit allows, but for email", () => {
-  for (const s of services(filled({ Making: "none" }))) {
-    for (const [id, role] of kinds("AWS::IAM::Role")) {
-      if (id === "DeployRole") continue;
-      const kind = s.stage === "demo" ? ["IsDemo", "HoldsOne", "MakesDatabases"] : ["HoldsMany", "MakesDatabases", "SendsFromItsName", "HasHostname", "HasZone"];
-      if (role.Condition && !kind.includes(role.Condition)) continue;
-      const given = where(role.Properties.Policies, ...kind).flatMap((p) => p.PolicyDocument.Statement).filter((x) => x.Effect === "Allow");
-      for (const g of given) for (const action of list(g.Action)) for (const resource of list(g.Resource)) {
-        // Names as this stack fills them in. An id is replaced by one of the same kind.
-        if (action === "ses:SendEmail") continue;
-        const text = JSON.stringify(resource), word = resource["Fn::Sub"] ? [resource["Fn::Sub"]].flat()[0] : "";
-        const on = text.includes("MasterUserSecret") ? usual[`${s.id}Secret`] : resource === "*" ? "*" : text.includes('"People"') ? at("cognito-idp", "userpool/x")
-          : text.includes('"Bus"') ? at("events", `event-bus/${s.name}`) : resource["Fn::GetAtt"] ? at("sqs", `${s.name}-jobs`)
-            : word.replace("${AWS::Partition}", "aws").replace("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", ACCOUNT).replaceAll("${Stage}", s.stage).replace(/\$\{(Hostname|Domain)\}/, usual[`${s.id}Host`]).replace(/\$\{\w+\}/, "x");
-        assert.ok(!on.includes("${") && on, `${id}: ${text}`);
-        assert.ok(may(s.parts, action, on, { ...tag(s.name), ...request(s.name), "kms:ViaService": "ssm.us-east-1.amazonaws.com" }), `${s.name} ${id}: ${action} ${on}`);
-      }
-    }
+test("whatever a function of the product is given, its limit allows", () => {
+  for (const s of services(filled({ Making: "none" }))) for (const { type, ask: [action, on, has] } of toRun(product, stackFor(s), s.stage)) {
+    assert.ok(!on.includes("${") && on, `${type}: ${on}`);
+    assert.ok(may(s.parts, action, on, has), `${s.name} ${type}: ${action} ${on}`);
   }
 });
 
@@ -290,12 +218,74 @@ test("the demo sends no email, and hosted sends from its own address only", () =
   }
 });
 
-test("everything fits what AWS takes, with long addresses", () => {
-  const long = `${"a".repeat(52)}.example.com`, bare = (d) => JSON.stringify(d).length;
-  for (const Making of ["none", ...STAGES]) for (const [id, x] of Object.entries(filled({ Making, DemoHost: long, HostedHost: long }))) {
-    if (x.PolicyDocument) assert.ok(bare(x.PolicyDocument) <= 6144, `${id} has ${bare(x.PolicyDocument)}`);
-    if (x.Policies) assert.ok(bare(x.Policies[0].PolicyDocument) <= 10240, `${id} has ${bare(x.Policies[0].PolicyDocument)}`);
-    if (x.RoleName) assert.ok(x.RoleName.length <= 64);
+/** An account with these roles in it. `denied` is a GitHub role from before it could look. */
+function inAws(r, { denied = false, gateway = "demogate01" } = {}) {
+  const calls = [], said = [];
+  const aws = async (args) => {
+    calls.push(args[1]);
+    const of = (name) => args[args.indexOf(name) + 1];
+    if (args[1] === "describe-stack-resources") return { StackResources: [{ LogicalResourceId: "Gateway", PhysicalResourceId: gateway }] };
+    if (denied) throw new Error("An error occurred (AccessDenied) when calling the GetPolicy operation: User is not authorized");
+    if (args[1] === "get-policy") return { Policy: { DefaultVersionId: "v7" } };
+    assert.equal(of("--version-id"), "v7");
+    return { PolicyVersion: { Document: of("--policy-arn").endsWith("-service-limit") ? r.DemoLimit.PolicyDocument : r.DemoParts.PolicyDocument } };
+  };
+  return { io: { aws, say: (t) => said.push(t) }, calls, said };
+}
+const before = (r, template = product, more = {}) => {
+  const it = inAws(r, more), policies = `arn:aws:iam::${ACCOUNT}:policy/harbor-deploys/harbor-deploys-demo`;
+  const there = more.making ? undefined : { Parameters: [{ ParameterKey: "HostedZone", ParameterValue: usual.Zone }] };
+  return Object.assign(mayDeploy(it.io, { role: `arn:aws:iam::${ACCOUNT}:role/harbor-deploys/harbor-deploys-demo-service`, boundary: `${policies}-parts-limit`, template: JSON.stringify(template), host: usual.DemoHost, there, zone: more.making && usual.Zone, region: "us-east-1" }), { it });
+};
+
+test("a deploy holds the roles in AWS against the new version, and names each right that is missing", async () => {
+  await before(filled());
+  await before(filled({ Making: "demo" }), product, { making: true });
+  const less = (change) => { const r = filled(); change(r); return r; };
+  const without = (document, word) => { for (const s of document.Statement) { s.Resource = list(s.Resource).filter((x) => !x.includes(word)); s.Action = list(s.Action).filter((x) => !x.includes(word)); } };
+  // As it was before the dashboard, before a function asked how much it may do at once, and after the gateway was replaced.
+  await assert.rejects(before(less((r) => without(r.DemoLimit.PolicyDocument, ":dashboard/"))), /^Error: The roles in AWS lack what this version needs:\n  cloudwatch:PutDashboard, for AWS::CloudWatch::Dashboard\nAn administrator applies .*Nothing was changed\.$/);
+  await assert.rejects(before(less((r) => without(r.DemoParts.PolicyDocument, "lambda:GetAccountSettings"))), /  lambda:GetAccountSettings, for \w+/);
+  await assert.rejects(before(filled(), product, { gateway: "another001" }), /apigateway:PATCH/);
+  // A stack that is not there needs the wider rights.
+  await assert.rejects(before(filled(), product, { making: true }), /cognito-idp:CreateUserPool/);
+  const old = before(filled(), product, { denied: true });
+  await assert.rejects(old, /older than this deploy.*Nothing was changed/);
+  const odd = before(filled(), { Resources: { Odd: { Type: "AWS::Odd::Thing" } } });
+  await odd;
+  assert.match(odd.it.said.join(), /AWS::Odd::Thing is not in/);
+});
+
+test("GitHub may read the two limits of its own stack, and no other policy", () => {
+  const p = own(filled().Demo), policy = (n) => `arn:aws:iam::${ACCOUNT}:policy/harbor-deploys/harbor-deploys-${n}-limit`;
+  for (const action of ["iam:GetPolicy", "iam:GetPolicyVersion"]) {
+    for (const mine of ["demo-service", "demo-parts"]) assert.ok(may(p, action, policy(mine)));
+    for (const other of [policy("hosted-service"), `arn:aws:iam::${ACCOUNT}:policy/shop`]) assert.equal(may(p, action, other), false);
+  }
+  assert.equal(may(p, "iam:CreatePolicyVersion", policy("demo-service")), false);
+});
+
+/** The longest value each parameter lets in, so that nothing an administrator can fill in makes a policy too long. */
+const longest = {
+  Zone: `Z${"0".repeat(31)}`, SiteDistribution: `E${"0".repeat(31)}`, DemoGateway: "g".repeat(20), HostedGateway: "g".repeat(20),
+  DemoHost: `${"a".repeat(52)}.example.com`, HostedHost: `${"a".repeat(52)}.example.com`,
+};
+
+test("every policy fits what AWS takes, for a first install and for an update, with the longest names", () => {
+  for (const [name, value] of Object.entries(longest)) {
+    const { AllowedPattern, MaxLength } = deploys().Parameters[name];
+    assert.match(value, new RegExp(AllowedPattern), name);
+    assert.ok(value.length === MaxLength || !new RegExp(AllowedPattern).test(`${value}0`), `${name} may be longer than ${value.length}`);
+  }
+  // Without room no right can be added. The limit of a service role is also its boundary, and a role has only one, so it cannot be split in two.
+  const AWS_TAKES = 6144, LEFT_FREE = 144, bare = (d) => JSON.stringify(d).length;
+  for (const [what, given] of [["an update", {}], ["the first install of demo", { Making: "demo", DemoGateway: "", DemoSecret: "" }], ["the first install of hosted", { Making: "hosted", HostedGateway: "", HostedSecret: "" }],
+    ["demo before Making is set back", { Making: "demo" }], ["hosted before Making is set back", { Making: "hosted" }]]) {
+    for (const [id, x] of Object.entries(filled({ ...longest, ...given }))) {
+      if (x.PolicyDocument) assert.ok(bare(x.PolicyDocument) <= AWS_TAKES - LEFT_FREE, `${id} has ${bare(x.PolicyDocument)} characters for ${what}. AWS takes ${AWS_TAKES}, and ${LEFT_FREE} stay free`);
+      if (x.Policies) assert.ok(bare(x.Policies[0].PolicyDocument) <= 10240, `${id} has ${bare(x.Policies[0].PolicyDocument)}`);
+      if (x.RoleName) assert.ok(x.RoleName.length <= 64);
+    }
   }
   // More than this has to go through a bucket.
   assert.ok(written().length < 51_200, `${written().length}`);

@@ -304,7 +304,6 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow("rds-data:ExecuteStatement", arn("rds", `cluster:${NAME}`)),
       allow("lambda:GetAccountSettings", "*"),
       allow(["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"], arn("lambda", `function:${NAME}-api`)),
-      allow("secretsmanager:GetSecretValue", att("Database", "MasterUserSecret.SecretArn")),
       allow(["ssm:GetParametersByPath", "ssm:DeleteParameters"], [secrets, `${secrets}/*`, passwords, `${passwords}/*`]),
     ],
     forMany: [allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))],
