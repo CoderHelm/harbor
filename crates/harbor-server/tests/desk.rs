@@ -4,7 +4,7 @@
 mod common;
 
 use chrono::NaiveDate;
-use common::desk::{Place, account, id, keyed, member, owe, person, place};
+use common::desk::{Place, account, id, keyed, member, owe, person, place, shop};
 use common::{Client, with_person};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -508,7 +508,8 @@ async fn guests_are_counted_and_a_pass_works_once(pool: PgPool) {
 }
 
 async fn item(p: &Place, name: &str, price: i64, on_hand: i32) -> Uuid {
-    id(&p.made("/v1/stock", json!({ "club_id": p.club, "name": name, "barcodes": [format!("BC-{name}")], "price_minor": price, "tax_rate": 800, "counted": true, "on_hand": on_hand })).await)
+    let sold_as = shop(&p.app.pool, 80_000).await;
+    id(&p.made("/v1/stock", json!({ "club_id": p.club, "name": name, "barcodes": [format!("BC-{name}")], "price_minor": price, "product_id": sold_as, "counted": true, "on_hand": on_hand })).await)
 }
 
 async fn balanced(p: &Place) {
@@ -873,7 +874,7 @@ async fn nothing_is_said_about_what_is_not_there(pool: PgPool) {
     }
     // An item of one club has no movements to show at the other.
     let made = p
-        .made("/v1/stock", json!({ "club_id": p.club, "name": "Lock", "barcodes": [], "price_minor": 900, "tax_rate": 0, "counted": true, "on_hand": 3 }))
+        .made("/v1/stock", json!({ "club_id": p.club, "name": "Lock", "barcodes": [], "price_minor": 900, "product_id": shop(&p.app.pool, 0).await, "counted": true, "on_hand": 3 }))
         .await;
     let moved = async |club: Uuid| p.staff.get(&format!("/v1/stock/{}/movements?club_id={club}", id(&made))).await.status;
     assert_eq!((moved(p.club).await, moved(p.other_club).await), (axum::http::StatusCode::OK, axum::http::StatusCode::NOT_FOUND));

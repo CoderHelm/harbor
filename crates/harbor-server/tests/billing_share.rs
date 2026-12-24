@@ -87,8 +87,8 @@ async fn the_next_bill_is_shown_before_anything_is_saved_and_is_what_the_run_bil
     let w = world(app(pool), &["good"]).await;
     w.set(json!({ "tax_category": { "code": "sales", "name": "Sales tax" } })).await;
     w.set(json!({ "tax_rate": { "category": "sales", "name": "State", "rate_ppm": 88_750, "starts_on": "2020-01-01" } })).await;
-    let plan = w.get(&format!("/v1/clubs/{}/billing", w.club)).await["plans"][0]["plan_id"].clone();
-    w.set(json!({ "plan": { "plan_id": plan, "ledger_code": "income", "tax_category": "sales" } })).await;
+    let plan = w.get(&format!("/v1/clubs/{}/billing", w.club)).await["products"][0]["product_id"].clone();
+    w.set(json!({ "product": { "product_id": plan, "ledger_code": "income", "tax_category": "sales" } })).await;
     let (m, ben, cleo) = (membership(&w, 0).await, person(&w, "Ben", w.club).await, person(&w, "Cleo", w.club).await);
 
     let alone = shares(&w, m).await;

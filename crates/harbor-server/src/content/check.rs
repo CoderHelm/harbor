@@ -1,6 +1,6 @@
 //! What has to be right before anything goes out, looked at as if it already had.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::{Kinds, OpenClub, Status, Stored, by_code, drafts, kind_of, open_clubs, overlaps, reach, read::as_version, seen, sees, stored, today};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::books::{Choices, NotYet};
 use crate::catalog::{self, Shelf, Version};
 use crate::error::{Error, Problem, Result};
 
@@ -54,6 +55,16 @@ pub(super) async fn first_day(db: &mut PgConnection, set: &[Stored], asked: Opti
         Some(d) if d > now + chrono::Months::new(60) => Err(Error::invalid("starts_on", "This is more than five years away.")),
         Some(d) => Ok(d),
         None => Ok(now),
+    }
+}
+
+/// A few names as in a sentence, and how many more there are.
+fn some(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).into(),
+        [first @ .., last] if names.len() <= 6 => format!("{} and {last}", first.join(", ")),
+        _ => format!("{} and {} more", names[..5].join(", "), names.len() - 5),
     }
 }
 
@@ -180,6 +191,9 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
 
     // Everything sold that this touches: the products in it, and those whose price or account it changes.
     let changed: BTreeSet<Uuid> = set.iter().map(|d| d.item_id).collect();
+    let choices = Choices::of_clubs(&mut *db, &clubs.iter().map(|c| c.id).collect::<Vec<_>>()).await?;
+    // Many clubs often lack the same thing, and that is said once.
+    let mut unbooked: BTreeMap<(Uuid, NotYet), Vec<&str>> = BTreeMap::new();
     let sold = |v: &&Version| kinds.get(&v.kind).is_some_and(|k| k.sold);
     for club in clubs.iter().filter(|c| overlaps(&mine, &[c.id])) {
         let (was, will) = (Shelf::from(&before, club.id, on), Shelf::from(&after, club.id, on));
@@ -192,10 +206,20 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
             if will.standing_price(p.item_id).is_none() && (own || was.standing_price(p.item_id).is_some()) {
                 say("no_price", format!("There is no price at {}.", club.name));
             }
-            if will.account(p.item_id).is_none() && (own || was.account(p.item_id).is_some()) {
-                say("no_account", format!("There is no revenue account and tax category at {}.", club.name));
+            let Some(choices) = choices.get(&club.id) else { continue };
+            // A draft goes by the id of its record.
+            let own = own || will.account(p.item_id).is_some_and(|a| changed.contains(&a.version_id));
+            if let Some(not_yet) = choices.of(&will, p.item_id).not_yet
+                && (own || choices.of(&was, p.item_id).not_yet.is_none())
+            {
+                unbooked.entry((p.item_id, not_yet)).or_default().push(&club.name);
             }
         }
+    }
+    for ((id, not_yet), clubs) in unbooked {
+        let Some(p) = find(id) else { continue };
+        let (code, message) = ("no_account".into(), not_yet.say(&some(&clubs)));
+        out.push(Found { id, kind: p.kind.clone(), title: p.title.clone(), field: None, code, message, stops: true });
     }
     if clubs.is_empty() {
         for d in set {

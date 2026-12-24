@@ -7,7 +7,7 @@ mod town;
 use std::collections::HashSet;
 
 use chrono::{Days, NaiveDate};
-use common::desk::{ALLOWED, Place, id, person, place_in};
+use common::desk::{ALLOWED, Place, id, person, place_in, shop};
 use common::{Browser, Client, Reply, with_key, with_person};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -71,7 +71,7 @@ impl Shop {
             out(&ada, &ben, "price", json!({ "product": product, "amount": { "amount_minor": amount, "currency": "USD" } })).await;
         }
         out(&ada, &ben, "account_map", json!({ "name": "Lessons", "account": "lessons", "tax": "services", "kinds": ["pack"] })).await;
-        let item = json!({ "club_id": p.club, "name": "Towel", "barcodes": ["BC-1"], "price_minor": 500, "tax_rate": 800, "counted": true, "on_hand": 10 });
+        let item = json!({ "club_id": p.club, "name": "Towel", "barcodes": ["BC-1"], "price_minor": 500, "product_id": shop(&p.app.pool, 80_000).await, "counted": true, "on_hand": 10 });
         let towel = id(&p.made("/v1/stock", item).await);
         p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 10_000 })).await;
         Shop { p, town, ten, five, towel }
@@ -475,10 +475,16 @@ async fn somebody_is_told_once_before_a_pack_ends(pool: PgPool) {
 async fn an_account_that_only_looks_alike_is_not_used(pool: PgPool) {
     let s = Shop::open(pool).await;
     s.covers().await;
-    let (ada, ben) = (staff(&s.p, "Rosa").await, staff(&s.p, "Tom").await);
-    // The number and the name instead of the codes.
-    out(&ada, &ben, "account_map", json!({ "name": "Ten", "account": "4100", "tax": "Services", "products": [s.ten] })).await;
+    let ada = staff(&s.p, "Rosa").await;
+    // The number and the name instead of the codes: nobody can write that any more, and what was published before counts for nothing.
+    let old = json!({ "name": "Ten", "account": "4100", "tax": "Services", "products": [s.ten] });
+    let r = ada.send("POST", "/v1/content", Some(json!({ "kind": "account_map", "values": old }))).await;
+    assert_eq!((r.status.as_u16(), r.body["detail"].as_str()), (422, Some("Choose an account.")), "{}", r.body);
+    s.town.sql(&format!(
+        "WITH i AS (INSERT INTO catalog.item (id, kind) VALUES (gen_random_uuid(), 'account_map') RETURNING id)
+         INSERT INTO catalog.version (id, item_id, number, title, body, origin, written_by, published_by) SELECT gen_random_uuid(), id, 1, 'Ten', '{old}', 'import', '{{}}', '{{}}' FROM i"
+    )).await.unwrap();
     let r = s.p.post("/v1/desk/sales", s.cart(json!([line(s.ten, 20_000)]), cash(20_000))).await;
     let says = r.body["detail"].as_str().unwrap();
-    assert!(r.status == 409 && says.contains("code 4100") && says.contains("code Services"), "{} {}", r.status, r.body);
+    assert!(r.status == 409 && says.contains("Choose an account"), "{} {}", r.status, r.body);
 }

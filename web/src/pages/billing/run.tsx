@@ -3,8 +3,8 @@ import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { choose, useOnly } from "../../club";
-import { count, date, many, money, month } from "../../format";
-import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Search, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
+import { ago, count, date, many, money, month } from "../../format";
+import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Search, Section, SidePanel, Sum, TextButton, Tick, toast } from "../../ui";
 import { feeWords, SettleFee, settles } from "./account";
 import { Comparisons } from "./compare";
 import { runWord } from "./runs";
@@ -63,6 +63,7 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
       {r.kind === "bill" && next && <WhoCan to={next} needs={waits ? ["billing.write", "billing.refund"] : ["billing.write"]} club={r.club_id} />}
       {["running", "paused"].includes(r.state) && <Progress run={r} />}
       {waits && <Now title="Somebody else has to approve this run"><p>Whoever worked it out cannot approve it.</p></Now>}
+      {r.booking_changes.length > 0 && <Booked run={r} />}
       {r.state === "done" && <Check run={r} />}
       {r.kind === "compare" && <Comparisons run={r} />}
       <div className="halves">
@@ -101,10 +102,34 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
   );
 }
 
+const taxChanges = (r: Run) => r.booking_changes.filter((b) => b.tax_category !== b.was_tax_category).length;
+const bookedTitle = (r: Run) => { const n = taxChanges(r); return n ? `Tax changes for ${many(n, "product")}` : `The account changes for ${many(r.booking_changes.length, "product")}`; };
+const asks = (r: Run) => r.booking_changes.length > 0 && !r.bookings_confirmed_at;
+
+/** Products that this run books in another way than the one before. */
+function Booked({ run: r }: { run: Run }) {
+  const c = r.currency, [every, setEvery] = useState(false), rows = every ? r.booking_changes : r.booking_changes.slice(0, 20);
+  return (
+    <Section title={bookedTitle(r)}>
+      <p className="quiet">{r.bookings_confirmed_at ? `Confirmed by ${r.bookings_confirmed_by}, ${ago(r.bookings_confirmed_at)}.` : "Since the last run somebody changed how these are booked. Whoever lets this run go ahead confirms it once."}</p>
+      <List label="Products that change" first="Product" rows={rows} id={(b) => b.product_id} name={(b) => b.product} short={(b) => `${b.was_tax}, then ${b.tax}`} columns={[
+        { name: "Tax before", cell: (b) => b.was_tax }, { name: "Tax now", cell: (b) => b.tax }, { name: "Account before", cell: (b) => b.was_account }, { name: "Account now", cell: (b) => b.account },
+        { name: "Tax in this run", right: true, cell: (b) => signed(b.tax_difference_minor, c) }, { name: "Payers pay", right: true, phone: true, cell: (b) => signed(b.more_minor, c) },
+      ]} />
+      {!every && r.booking_changes.length > rows.length && <p><TextButton onClick={() => setEvery(true)}>Show all {count(r.booking_changes.length)}</TextButton></p>}
+    </Section>
+  );
+}
+
+/** Asked once, by whoever approves the run or starts it. */
+const Confirm = ({ run: r, yes, onChange }: { run: Run; yes: boolean; onChange: (yes: boolean) => void }) => asks(r) && (
+  <><p><strong>{bookedTitle(r)}.</strong> Payers pay {signed(r.booking_changes.reduce((sum, b) => sum + b.more_minor, 0), r.currency)} because of it.</p><Tick label="I looked at them and they are right" checked={yes} onChange={(e) => onChange(e.target.checked)} /></>
+);
+
 function Actions({ run: r, named }: { run: Run; named: string }) {
-  const [asking, setAsking] = useState<"start" | "few" | "drop">();
+  const [asking, setAsking] = useState<"approve" | "start" | "few" | "drop">(), [right, setRight] = useState(false);
   const act = useDo(
-    (body: Partial<Schemas["RunAction"]> & { action: string }, key) => sure(() => api.POST("/v1/billing/runs/{id}", { params: { path: { id: r.id }, header: { "If-Match": `"${r.version}"` } }, headers: key, body: { first_accounts: [], ...body } })),
+    (body: Partial<Schemas["RunAction"]> & { action: string }, key) => sure(() => api.POST("/v1/billing/runs/{id}", { params: { path: { id: r.id }, header: { "If-Match": `"${r.version}"` } }, headers: key, body: { first_accounts: [], confirm_bookings: false, ...body } })),
     (now) => { setAsking(undefined); toast({ running: "Billing has started.", paused: "Paused. Nobody new is billed.", dropped: "Dropped. Nobody was billed.", ready: "Approved." }[now.state] ?? "Done."); },
   );
   const does = (action: string) => () => { if (!act.isPending) act.mutate({ action }); };
@@ -113,29 +138,32 @@ function Actions({ run: r, named }: { run: Run; named: string }) {
     <>
       {act.error && !asking && <Wrong error={act.error} />}
       {r.state === "ready" && <Menu words="More" items={[...(waits ? [] : [{ name: "Bill a few first", do: () => setAsking("few" as const) }]), { name: "Drop this run", do: () => setAsking("drop" as const) }]} />}
-      {r.state === "ready" && (waits ? approves && <Button kind="main" busy={act.isPending} onClick={does("approve")}>Approve</Button> : <Button kind="blue" onClick={() => setAsking("start")}>Start billing</Button>)}
+      {r.state === "ready" && (waits ? approves && <Button kind="main" busy={act.isPending} onClick={asks(r) ? () => setAsking("approve") : does("approve")}>Approve</Button> : <Button kind="blue" onClick={() => setAsking("start")}>Start billing</Button>)}
       {r.state === "running" && <Button kind="main" busy={act.isPending} onClick={does("pause")}>Pause</Button>}
       {r.state === "paused" && <Button kind="blue" busy={act.isPending} onClick={does("resume")}>Go on billing</Button>}
       {asking === "start" && (
-        <Sure title={`Bill ${named}?`} button={`Bill ${money(r.total_minor, r.currency)}`} blue busy={act.isPending} error={act.error} onYes={() => act.mutate({ action: "start" })} onClose={() => setAsking(undefined)}>
+        <Sure title={`Bill ${named}?`} button={`Bill ${money(r.total_minor, r.currency)}`} blue busy={act.isPending} error={act.error} onYes={() => act.mutate({ action: "start", confirm_bookings: right })} onClose={() => setAsking(undefined)}>
+          <Confirm run={r} yes={right} onChange={setRight} />
           <p>{many(r.payers, "payer")} will be billed now.</p>
           <Facts rows={r.by_how.map((x) => [how[x.key] ?? x.key, `${money(x.amount_minor, r.currency)} from ${count(x.count)}`])} />
           <p className="quiet">You can pause it. Whoever was charged by then stays charged.</p>
         </Sure>
       )}
-      {asking === "few" && <Few run={r} busy={act.isPending} error={act.error} onYes={(first) => act.mutate({ action: "start", first })} onClose={() => setAsking(undefined)} />}
+      {asking === "approve" && <Sure title={`Approve ${named}?`} button="Approve" blue busy={act.isPending} error={act.error} onYes={() => act.mutate({ action: "approve", confirm_bookings: right })} onClose={() => setAsking(undefined)}><Confirm run={r} yes={right} onChange={setRight} /></Sure>}
+      {asking === "few" && <Few run={r} confirm={<Confirm run={r} yes={right} onChange={setRight} />} busy={act.isPending} error={act.error} onYes={(first) => act.mutate({ action: "start", first, confirm_bookings: right })} onClose={() => setAsking(undefined)} />}
       {asking === "drop" && <Sure title="Drop this run?" button="Drop it" busy={act.isPending} error={act.error} onYes={does("drop")} onClose={() => setAsking(undefined)}><p>Nobody has been billed. You can work the month out again at any time.</p></Sure>}
     </>
   );
 }
 
-function Few({ run: r, busy, error, onYes, onClose }: { run: Run; busy: boolean; error: unknown; onYes: (first: number) => void; onClose: () => void }) {
+function Few({ run: r, confirm, busy, error, onYes, onClose }: { run: Run; confirm: ReactNode; busy: boolean; error: unknown; onYes: (first: number) => void; onClose: () => void }) {
   const [first, setFirst] = useState("5");
   const n = Number(first);
   return (
     <Dialog title="Bill a few first" onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!busy && n > 0) onYes(n); }}>
         <Field label="How many payers" name="first" inputMode="numeric" value={first} onChange={(e) => setFirst(e.target.value.replace(/\D/g, ""))} error={wrong(error, "first") ?? (first && !n ? "At least one." : undefined)} hint={`Of ${count(r.payers)}. Billing then pauses, so you can look at the result.`} />
+        {confirm}
         <Wrong error={error} fields={["first"]} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={busy}>Bill {n > 0 ? many(n, "payer") : "them"}</Button></footer>
       </form>

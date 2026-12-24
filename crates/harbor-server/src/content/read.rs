@@ -18,6 +18,7 @@ use super::{
 };
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::books::Choices;
 use crate::catalog::{self, Shelf, Version};
 use crate::change;
 use crate::db::fixed;
@@ -610,9 +611,14 @@ async fn around(
             world.retain(|v| v.item_id != d.item_id);
             world.push(as_version(d, on));
         }
-        for club in open_clubs(db).await?.into_iter().filter(|c| (clubs.is_empty() || clubs.contains(&c.id)) && overlaps(allowed, &[c.id])) {
+        let open: Vec<_> = open_clubs(db).await?.into_iter().filter(|c| (clubs.is_empty() || clubs.contains(&c.id)) && overlaps(allowed, &[c.id])).collect();
+        let choices = Choices::of_clubs(db, &open.iter().map(|c| c.id).collect::<Vec<_>>()).await?;
+        for club in open {
             let shelf = Shelf::from(&world, club.id, on);
-            for (what, there) in [("price", shelf.standing_price(id).is_some()), ("account_map", shelf.account(id).is_some())] {
+            let booked = choices.get(&club.id).is_some_and(|c| c.of(&shelf, id).not_yet.is_none());
+            // An item of the shop has its price in the stock of each club.
+            let priced = kind.code == "retail" || shelf.standing_price(id).is_some();
+            for (what, there) in [("price", priced), ("account_map", booked)] {
                 if !there {
                     missing.push(Missing { kind: what.into(), club_id: club.id, club: club.name.clone() });
                 }

@@ -92,7 +92,7 @@ fn one(field: &Field, value: &Value, path: &str) -> Result<Option<Value>, Wrong>
         FieldType::Choice => match text()? {
             "" => Ok(None),
             t if known(t) => Ok(Some(json!(t))),
-            _ => Err(wrong("This is not one of the choices.")),
+            _ => Err(wrong(choose(field))),
         },
         FieldType::Choices => {
             let chosen: BTreeSet<&str> = list()?.iter().filter_map(Value::as_str).collect();
@@ -164,6 +164,14 @@ pub fn problems(kind: &Kind, values: &Values) -> Vec<Wrong> {
     out
 }
 
+fn choose(field: &Field) -> &'static str {
+    match field.options_from.as_deref() {
+        Some("income_accounts") => "Choose an account.",
+        Some(_) => "Choose how it is taxed.",
+        None => "This is not one of the choices.",
+    }
+}
+
 fn look(known: &[Field], values: &Values, at: &str, out: &mut Vec<Wrong>) {
     for f in known.iter().filter(|f| shown(f, values)) {
         let field = format!("{at}{}", f.name);
@@ -193,6 +201,8 @@ fn look(known: &[Field], values: &Values, at: &str, out: &mut Vec<Wrong>) {
             }
         }
         match f.kind {
+            // What was written before there was a list to choose from.
+            FieldType::Choice if f.options_from.is_some() && !f.options.iter().any(|o| Some(o.value.as_str()) == value.as_str()) => say(choose(f).into()),
             FieldType::Slug if !value.as_str().is_some_and(slug) => {
                 say("Use small letters, numbers and single hyphens, such as opening-hours.".into());
             }

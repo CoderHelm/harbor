@@ -324,7 +324,7 @@ const NO_SECRET: &[(&str, &str)] = &[
     ("HomeAddress", "postal_code"),
     ("LedgerAccount", "code"),
     ("LedgerAccount", "export_code"),
-    ("PlanAccounting", "ledger_code"),
+    ("ProductAccount", "ledger_code"),
     ("ProviderField", "code"),
     ("ProviderKind", "code"),
     ("Settings", "default_ledger_code"),

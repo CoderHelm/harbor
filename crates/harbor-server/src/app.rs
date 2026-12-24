@@ -737,6 +737,7 @@ fn access_routes() -> OpenApiRouter<App> {
 fn sale_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(stock::list, stock::add))
+        .routes(routes!(stock::products))
         .routes(routes!(stock::update))
         .routes(routes!(stock::retire))
         .routes(routes!(stock::movements, stock::add_movement))

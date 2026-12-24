@@ -1,9 +1,10 @@
 //! An invented club halfway through its move, made from the files in examples/moving.
 
-use chrono::{Days, Utc};
+use chrono::{Days, NaiveDate, Utc};
 use harbor_core::check::Folder;
 use harbor_core::moving::{Size, example};
 use serde_json::json;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{MoveChoice, alone, begin_move};
@@ -45,6 +46,23 @@ pub async fn fill(app: &App) -> Result<()> {
     tx.commit().await?;
     imports::run_folder(app, &exports(&example(today)), "Exports of the old system", false, &actor).await?;
     Ok(())
+}
+
+/// The move of a club that is in Harbor and that its own system still charges.
+pub(crate) async fn planned(tx: &mut PgConnection, club: Uuid, source: &str, switch_on: NaiveDate) -> Result<()> {
+    alone(tx, false).await?;
+    let choice = MoveChoice {
+        name: sqlx::query_scalar("SELECT name FROM platform.club WHERE id = $1").bind(club).fetch_one(&mut *tx).await?,
+        club_id: Some(club),
+        source: Some(source.into()),
+        size: Size::Small,
+        switch_on,
+        billing_day: 1,
+        lead: "Noor Hale".into(),
+        sample: Some(20),
+        keep_files: false,
+    };
+    begin_move(tx, &json!({ "kind": "command", "name": "Command line" }), Uuid::now_v7(), &choice).await
 }
 
 /// The files of one export, with the columns already matched.

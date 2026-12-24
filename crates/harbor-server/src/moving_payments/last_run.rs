@@ -97,7 +97,9 @@ pub async fn hold(db: &mut PgConnection, club: Uuid, run: Option<Uuid>) -> Resul
         })
         .collect();
     let would = match run {
-        None => would(runs::work_out(db, &club, first, true, NewPayers::Named).await?.into_iter().map(|i| (i.account_id, i.method_id, i.lines)).collect()),
+        None => {
+            would(runs::work_out(db, &club, first, true, NewPayers::Named).await?.items.into_iter().map(|i| (i.account_id, i.method_id, i.lines)).collect())
+        }
         Some(run) => {
             let items: Vec<(Uuid, Option<Uuid>, Value)> =
                 sqlx::query_as("SELECT account_id, method_id, lines FROM billing.run_item WHERE run_id = $1").bind(run).fetch_all(&mut *db).await?;

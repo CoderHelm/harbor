@@ -9,7 +9,7 @@
 //! | What a plan costs somebody at a club on a day | [`price_for()`], or [`price_with_code()`] when they gave a code |
 //! | What a plan or a pack lets them enter and book | [`entitlements()`] |
 //! | The freeze, cancellation, unpaid balance or booking rule | [`policy()`] |
-//! | The revenue account and tax category of a sale | [`account()`] |
+//! | The revenue account and tax category of a sale | `billing::books` |
 //! | One version exactly as it was | [`version()`] |
 //! | Today, at a club | [`today()`] |
 //!
@@ -383,9 +383,9 @@ pub async fn policy(db: &mut PgConnection, policy: Policy, product: Uuid, club: 
     Ok(Shelf::of(db, &[policy.kind()], club, on).await?.policy(policy, product).cloned())
 }
 
-/// The revenue account and tax category of a product at a club.
-pub async fn account(db: &mut PgConnection, product: Uuid, club: Uuid, on: NaiveDate) -> Result<Option<Account>> {
-    Ok(Shelf::of(db, &["account_map", "plan", "pack", "service", "fee", "retail"], club, on).await?.account(product))
+/// What the published products of a club say about their accounts. `billing::books` weighs it against what the club set.
+pub(crate) async fn for_booking(db: &mut PgConnection, club: Uuid, on: NaiveDate) -> Result<Shelf> {
+    Shelf::of(db, &["account_map", "plan", "pack", "service", "fee", "retail"], club, on).await
 }
 
 /// One version exactly as it was published.

@@ -15,10 +15,11 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::accounts::{self, BillingAccount, account_for, seen};
+use super::books::Books;
 use super::elsewhere;
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since};
-use super::runs::{Ways, books, dues, payers};
+use super::runs::{Ways, dues, payers};
 use super::settings::{self, Club};
 use crate::app::App;
 use crate::auth::Caller;
@@ -506,11 +507,11 @@ async fn parts(db: &mut PgConnection, membership: Uuid) -> Result<Vec<SharePart>
 async fn bills(db: &mut PgConnection, k: &Known, club: &Club) -> Result<Vec<NextBill>> {
     let months = owed::coming(db, k, club, Since::AnySystem, 25).await?;
     let all: Vec<Owed> = months.iter().flat_map(|m| m.1.iter().cloned()).collect();
-    let (payers, books) = (payers(db, club, &all).await?, books(db, club.id).await?);
+    let (payers, books) = (payers(db, club, &all).await?, Books::read(db, club, club.today).await?);
     let mut out = Vec::new();
     let mut last: Vec<(Uuid, i64)> = Vec::new();
     for (month, owed) in &months {
-        let dues = dues(owed, &payers, &books, &Ways::default(), club);
+        let dues = dues(owed, &payers, &books, &Ways::default());
         let sums: Vec<(Uuid, i64)> = dues.iter().map(|((account, _), d)| (*account, d.lines.iter().map(|l| l.1.amount_minor).sum())).collect();
         if sums == last {
             continue;

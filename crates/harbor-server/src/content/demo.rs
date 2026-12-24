@@ -279,6 +279,8 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
     ] {
         d.live(word, "fee", 140, json!({ "name": name, "description": about, "charged": charged })).await?;
     }
+    d.live("shop", "retail", 140, json!({ "name": "Shop", "description": "What the desks sell." })).await?;
+    d.live("shop_free", "retail", 140, json!({ "name": "Shop, not taxed", "description": "Water, clothing and small repairs." })).await?;
     d.live("goggles", "retail", 140, json!({ "name": "Swim goggles", "description": "Clear or smoked.", "code": "0400000004608", "stock_kept": true })).await?;
     d.live("towel", "retail", 140, json!({ "name": "Towel to take home", "code": "0400000004615", "stock_kept": true })).await?;
     for (word, product, minor) in [
@@ -324,13 +326,14 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
     )
     .await?;
     for (word, name, account, tax, kinds) in [
-        ("a_plans", "Membership income", "4000", "Services", vec!["plan"]),
+        ("a_plans", "Membership income", "income", "sales", vec!["plan"]),
         ("a_coaching", "Coaching income", "lessons", "services", vec!["pack", "service"]),
-        ("a_shop", "Shop", "4200", "Goods", vec!["retail"]),
-        ("a_fees", "Fees", "4300", "Services", vec!["fee"]),
+        ("a_shop", "Shop", "desk_sales", "sales", vec!["retail"]),
+        ("a_fees", "Fees", "other_income", "sales", vec!["fee"]),
     ] {
         d.live(word, "account_map", 139, json!({ "name": name, "account": account, "tax": tax, "kinds": kinds })).await?;
     }
+    d.live("a_free", "account_map", 139, json!({ "name": "Shop, not taxed", "account": "desk_sales", "tax": "none", "products": [d.id("shop_free")] })).await?;
     for (word, name, products, more) in [
         ("e_all", "Every club, any time", vec!["all", "annual"], json!({ "allows": "enter" })),
         ("e_one", "Their own club, any time", vec!["one", "family"], json!({ "allows": "enter", "home_only": true })),

@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::desk::{Place, agrees, email, id, person, place};
+use common::desk::{Place, agrees, email, id, person, place, shop};
 use common::{Browser, Client, Reply};
 use harbor::app::Job;
 use serde_json::{Value, json};
@@ -213,7 +213,8 @@ async fn a_till_belongs_to_its_club(pool: PgPool) {
     let point = json!({ "club_id": south, "name": "South desk", "kind": "desk" });
     assert_eq!(here.post("/v1/access/points", point.clone()).await.status, 403);
     let desk = id(&p.made("/v1/access/points", point).await);
-    let item = |club: Uuid, name: &str, price: i64| json!({ "club_id": club, "name": name, "barcodes": ["BC"], "price_minor": price, "tax_rate": 0, "counted": true, "on_hand": 10 });
+    let sold_as = shop(&p.app.pool, 0).await;
+    let item = |club: Uuid, name: &str, price: i64| json!({ "club_id": club, "name": name, "barcodes": ["BC"], "price_minor": price, "product_id": sold_as, "counted": true, "on_hand": 10 });
     let balls = id(&p.made("/v1/stock", item(north, "Balls", 500)).await);
 
     // The price is a club's own. The name is not once another club sells it too.

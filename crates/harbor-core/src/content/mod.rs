@@ -120,6 +120,9 @@ pub struct Field {
     pub max: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<Pick>,
+    /// The list of the organization that the options are, `income_accounts` or `tax_categories`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options_from: Option<String>,
     /// The kinds a link may point at.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub to: Vec<String>,

@@ -45,6 +45,24 @@ pub async fn person(db: &PgPool, club: Uuid, first: &str, born: &str) -> Uuid {
     id
 }
 
+/// Something every club sells in its shop, with this much tax in millionths.
+pub async fn shop(db: &PgPool, ppm: i32) -> Uuid {
+    let (product, code) = (Uuid::now_v7(), format!("shop_{ppm}"));
+    for (sql, needs) in [
+        ("INSERT INTO billing.tax_category (club_id, code, name) SELECT id, $2, 'Shop' FROM platform.club WHERE $1::uuid IS NOT NULL ON CONFLICT DO NOTHING", true),
+        ("INSERT INTO billing.tax_rate (id, club_id, category, name, rate_ppm, starts_on) SELECT gen_random_uuid(), id, $2, 'State', split_part($2, '_', 2)::int, '2020-01-01' FROM platform.club c
+           WHERE $1::uuid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM billing.tax_rate WHERE club_id = c.id AND category = $2)", ppm > 0),
+        ("INSERT INTO catalog.item (id, kind) SELECT $1, 'retail' WHERE $2::text IS NOT NULL", true),
+        ("INSERT INTO catalog.version (id, item_id, number, title, body, origin, written_by, published_by) SELECT gen_random_uuid(), $1, 1, $2, jsonb_build_object('name', $2::text), 'import', '{}', '{}'", true),
+        ("INSERT INTO billing.product_account (club_id, product_id, ledger_code, tax_category) SELECT id, $1, 'desk_sales', $2 FROM platform.club", true),
+    ] {
+        if needs {
+            sqlx::query(sql).bind(product).bind(&code).execute(db).await.unwrap();
+        }
+    }
+    product
+}
+
 pub async fn email(db: &PgPool, person: Uuid, value: &str) {
     sqlx::query("INSERT INTO people.person_contact (id, person_id, kind, value, is_primary) VALUES ($1, $2, 'email', $3, true)")
         .bind(Uuid::now_v7())

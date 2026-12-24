@@ -13,7 +13,7 @@ fn at(club: &str) -> Value {
 }
 
 fn desk() -> Vec<Route> {
-    let item = json!({ "club_id": NOBODY, "name": "x", "barcodes": [], "price_minor": 30, "tax_rate": 30, "counted": true });
+    let item = json!({ "club_id": NOBODY, "name": "x", "barcodes": [], "price_minor": 30, "product_id": NOBODY, "counted": true });
     vec![
         ("scan", May("desk.use", Named), json!({ "club_id": NOBODY, "text": "x" })),
         ("findAtDesk", May("desk.use", Named), Value::from(format!("club_id={NOBODY}&text=x"))),
@@ -75,6 +75,7 @@ fn desk() -> Vec<Route> {
         ("listDrawers", May("desk.use", Named), at(NOBODY)),
         ("openDrawer", May("desk.use", Its), json!({ "point_id": NOBODY, "float_minor": 30 })),
         ("countDrawer", May("desk.use", Its), json!({ "counted_minor": 30 })),
+        ("listShopProducts", May("desk.use", Named), at(NOBODY)),
         ("listStock", May("desk.use", Named), at(NOBODY)),
         ("addItem", May("desk.use", Named), item.clone()),
         ("changeItem", May("desk.use", Named), item),

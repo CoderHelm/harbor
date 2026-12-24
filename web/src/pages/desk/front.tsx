@@ -159,7 +159,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     if (now) safely(() => show(it)); else show(it, true);
   };
 
-  const add = (item: Schemas["Shelf"]) => { setBasket((b) => oneMore(b, item)); setSelling(true); };
+  const add = (item: Schemas["Shelf"]) => { if (item.not_yet) toast(`${item.name} cannot be sold yet. ${item.not_yet}`); setBasket((b) => oneMore(b, item)); setSelling(true); };
   // Things are scanned faster than they are answered. Each waits for the one before, and none is lost.
   const scan = useKeptInTurn(({ value, hand }: { value: string; hand?: boolean }, key) => ask(api.POST("/v1/desk/scan", { headers: key, body: { club_id: club.id, point_id: point?.id, text: value, again: unread.current === value, by_hand: hand } })), (answer, { value }) => {
     refresh();

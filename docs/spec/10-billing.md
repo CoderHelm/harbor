@@ -20,7 +20,7 @@ How Harbor bills members, takes payments and proves that the money adds up.
 
 Every amount is a whole number in the smallest unit of its currency. Debits are above zero and credits below. A balance is always the sum of its lines and is never stored.
 
-The accounts are rows. A club can rename one, give it the number it has in the accounting system, and add income accounts. Which account a plan's income goes to, and how the plan is taxed, is set for each plan at each club. Tax categories and their rates are rows too, and a rate has a first day, so a new one is entered before it begins.
+The accounts are rows. A club can rename one, give it the number it has in the accounting system, and add income accounts. The next part says which account and tax count for a product. Tax categories and their rates are rows too, and a rate has a first day, so a new one is entered before it begins.
 
 | When | Debit | Credit |
 | --- | --- | --- |
@@ -42,6 +42,20 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 Cash taken at a desk stays with its drawer. Once the drawer is counted, **Matching** lists it as one sum to bring to the bank, with checks and wires from sales beside it. Cash given back for a payment, also from the billing screens, comes out of the drawer that is open at the desk that took it. Without an open drawer there the refund is refused.
 
 **Billing** then **Settings** shows each account with its balance. The journal by account and day can be taken out as CSV, from the screen or `GET /v1/billing/journal.csv`.
+
+### Accounts and tax of a product
+
+Every product has an income account and a tax category, both chosen from the organization's lists by their code. A club gives a code its own name, number and rates. The nearest answer counts:
+
+1. What the club set for this product.
+2. What the product's published code says, under **Settings**, **Tax and account codes**.
+3. What is usual at the club. It counts once somebody has saved it in **Billing setup**, and **No tax** is one of the choices.
+
+Billing runs, previews, fees, session packs and the desk all ask the same function, and **Billing setup** shows the answer for each product and where it comes from. A code that is not on the lists counts for nothing, and is shown as **Choose an account**. A product is only published when every club it is sold at has an answer. Otherwise the clubs are named.
+
+What a club sells in its shop points to a published product, which says how it is taxed. Tax is worked out for each line and rounded half up. Booking fees can point to a fee product.
+
+A posting keeps the account and the rate it was made with. A return or a credit goes to the account and rate of the line it is for, also when they were changed since.
 
 ## Payers
 
@@ -115,6 +129,8 @@ A payer's invoice, its ledger lines and how far the membership is billed are sav
 **When a club or a payer goes back during a run**, whoever is not billed yet is held back, and whoever is billed is not charged. The bills that were made stay on the page of the run and on the list of the move.
 
 **Approval.** A club can ask that somebody else approves each run, and one run can be held for approval on its own. Whoever worked it out cannot approve it, and the database refuses to start it without.
+
+**When accounts or taxes changed.** A run names each product that is booked in another way than in the run before, with the account and the tax before and after, and what the difference is in this run. Whoever approves the run confirms it once with `confirm_bookings`, and where nobody has to approve, whoever starts it. The database refuses to start the run without. The name and the time are in the activity log, and the same change is not asked about again.
 
 **A few first.** Start with a number of payers, or with chosen ones. They are billed and charged, and then the run pauses so that you can look at the result before anybody else is billed.
 

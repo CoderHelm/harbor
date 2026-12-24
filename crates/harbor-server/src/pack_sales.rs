@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::access::{Club, at_desk};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::books::{Booked, Choices};
 use crate::billing::{invoices, settings};
 use crate::catalog::{Shelf, Who};
 use crate::change::{audit, event};
@@ -46,9 +47,9 @@ pub struct PackForSale {
     #[serde(skip)]
     code: Option<String>,
     #[serde(skip)]
-    income: Option<String>,
+    income: String,
     #[serde(skip)]
-    tax: Option<String>,
+    tax: String,
     #[serde(skip)]
     clubs: Vec<Uuid>,
 }
@@ -70,14 +71,7 @@ async fn on_offer(db: &mut PgConnection, club: &Club, person: Option<Uuid>) -> R
         sqlx::query_as("SELECT c.product_id, e.code, e.name FROM bookings.pack_covers c JOIN bookings.entitlement e ON e.code = c.entitlement")
             .fetch_all(&mut *db)
             .await?;
-    let incomes: Vec<String> = sqlx::query_scalar(
-        "SELECT g.code FROM billing.ledger_account g LEFT JOIN billing.club_ledger c ON c.code = g.code AND c.club_id = $1
-         WHERE g.kind = 'income' AND (c.code IS NOT NULL OR g.code IN ('income', 'other_income'))",
-    )
-    .bind(club.id)
-    .fetch_all(&mut *db)
-    .await?;
-    let taxes: Vec<String> = sqlx::query_scalar("SELECT code FROM billing.tax_category WHERE club_id = $1").bind(club.id).fetch_all(&mut *db).await?;
+    let choices = Choices::of_clubs(db, &[club.id]).await?.remove(&club.id).ok_or_else(|| Error::not_found("club"))?;
     let there: Option<String> = sqlx::query_scalar("SELECT platform.runner($1, 'memberships', $2)").bind(club.id).bind(person).fetch_one(db).await?;
     let mut out = Vec::new();
     for p in packs {
@@ -87,21 +81,8 @@ async fn on_offer(db: &mut PgConnection, club: &Club, person: Option<Uuid>) -> R
         if currency != club.currency || shelf.price(p.item_id, None, None).is_none() {
             not_yet.push(format!("It has no price in {} at this club.", club.currency));
         }
-        let booked = shelf.account(p.item_id);
-        // By code only: a name that looks alike may mean something else.
-        let income = booked.as_ref().filter(|b| incomes.contains(&b.account)).map(|b| b.account.clone());
-        let tax = booked.as_ref().filter(|b| taxes.contains(&b.tax)).map(|b| b.tax.clone());
-        match &booked {
-            None => not_yet.push("Say under Products which revenue account and tax category it belongs to.".into()),
-            Some(b) => {
-                if income.is_none() {
-                    not_yet.push(format!("This club has no revenue account with the code {}. Add it under Billing, or change it on the product.", b.account));
-                }
-                if tax.is_none() {
-                    not_yet.push(format!("This club has no tax category with the code {}. Add it under Billing, or change it on the product.", b.tax));
-                }
-            }
-        }
+        let Booked { ledger_code, tax_category, not_yet: unbooked, .. } = choices.of(&shelf, p.item_id);
+        not_yet.extend(unbooked.map(|n| n.say(&club.name)));
         let cover = covers.iter().find(|c| c.0 == p.item_id);
         if cover.is_none() {
             not_yet.push("Choose in the settings of the schedule what its sessions are for.".into());
@@ -109,8 +90,7 @@ async fn on_offer(db: &mut PgConnection, club: &Club, person: Option<Uuid>) -> R
         if there.as_deref() == Some("there") {
             not_yet.push("The current system still sells and counts packs at this club.".into());
         }
-        let category = tax.as_deref().unwrap_or("");
-        let priced = invoices::price(&[(amount, category)], &rates, billing.settings.prices_include_tax);
+        let priced = invoices::price(&[(amount, &tax_category)], &rates, billing.settings.prices_include_tax);
         let sessions = p.number("sessions").and_then(|n| i32::try_from(n).ok()).filter(|n| *n > 0).unwrap_or(1);
         let ends_on = p.number("good_for_days").and_then(|d| u64::try_from(d).ok()).and_then(|d| today.checked_add_days(Days::new(d)));
         out.push(PackForSale {
@@ -129,8 +109,8 @@ async fn on_offer(db: &mut PgConnection, club: &Club, person: Option<Uuid>) -> R
             not_yet: (!not_yet.is_empty()).then(|| not_yet.join(" ")),
             version_id: p.version_id,
             code: cover.map(|c| c.1.clone()),
-            income,
-            tax,
+            income: ledger_code,
+            tax: tax_category,
             clubs: p.clubs.clone(),
         });
     }
@@ -204,9 +184,10 @@ pub async fn wanted(tx: &mut PgConnection, caller: &Caller, club: &Club, person:
         if !(0..=pack.unit_minor).contains(&l.off_minor) {
             return Err(Error::invalid("off_minor", "This is more than the price."));
         }
-        let (Some(income), Some(code), Some(category)) = (pack.income.clone(), pack.code.clone(), pack.tax.clone()) else {
+        let Some(code) = pack.code.clone() else {
             return Err(Error::conflict(format!("{} cannot be sold yet.", pack.name)));
         };
+        let (income, category) = (pack.income.clone(), pack.tax.clone());
         let (net, mut tax) = (pack.unit_minor - l.off_minor, pack.tax_minor);
         if l.off_minor > 0 {
             caller.may_except(club.id)?;

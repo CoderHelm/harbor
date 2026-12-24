@@ -80,9 +80,9 @@ function OneField(one: One) {
     case "slug":
       return <Labelled {...around}>{(its) => <span className="with-unit before"><span aria-hidden="true">/</span><input {...its} value={text} autoCapitalize="none" spellCheck={false} onChange={(e) => set(slug(e.target.value))} /></span>}</Labelled>;
     case "choice":
-      return f.options!.length <= 4
+      return f.options!.length <= 4 && !f.options_from
         ? <Group {...around} optional={false}>{({ labelledBy }) => <div className="tick-list">{f.options!.map((o) => <label key={o.value} className="tick"><input type="radio" name={labelledBy} checked={value === o.value} onChange={() => set(o.value)} />{o.label}</label>)}</div>}</Group>
-        : <Choose {...around} value={text} onChange={(e) => set(e.target.value)}><option value="">Choose one</option>{f.options!.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</Choose>;
+        : <Choose {...around} value={f.options!.some((o) => o.value === text) ? text : ""} onChange={(e) => set(e.target.value)}><option value="">{f.options_from === "income_accounts" ? "Choose an account" : f.options_from ? "Choose how it is taxed" : "Choose one"}</option>{f.options!.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</Choose>;
     case "choices": {
       const chosen = (value as string[] | undefined) ?? [];
       const all = f.options!.map((o) => o.value);

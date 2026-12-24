@@ -13,10 +13,11 @@ export type Line = { item: Item; quantity: number };
 const SHOWN = 8;
 
 /** Rounded half up for each line, the way the server does it. */
-const taxOf = (l: Line) => Math.floor((l.item.price_minor * l.quantity * l.item.tax_rate + 5_000) / 10_000);
+const taxOf = (l: Line) => Math.floor((l.item.price_minor * l.quantity * l.item.tax_ppm + 500_000) / 1_000_000);
 
+/** Something that nobody has settled the tax of stays out of the basket, also when it is scanned. */
 export const oneMore = (lines: Line[], item: Item) =>
-  lines.some((l) => l.item.id === item.id) ? lines.map((l) => (l.item.id === item.id ? { ...l, quantity: l.quantity + 1 } : l)) : [...lines, { item, quantity: 1 }];
+  item.not_yet ? lines : lines.some((l) => l.item.id === item.id) ? lines.map((l) => (l.item.id === item.id ? { ...l, quantity: l.quantity + 1 } : l)) : [...lines, { item, quantity: 1 }];
 
 /** At the right of the desk: what is sold most, and what this person takes. */
 export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, onSold }: {
@@ -51,7 +52,7 @@ export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, on
       {items.error && !items.data ? <Failed error={items.error} again={() => items.refetch()} /> : !items.data ? <Loading rows={4} /> : !every.length ? <p className="quiet">Nothing is for sale yet. <LinkButton small to="/stock">Add an item</LinkButton></p> : (
         <>
           {every.length > SHOWN && <input type="search" aria-label="Find an item" placeholder={`Find one of ${count(every.length)} items`} autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />}
-          <ul className="goods">{matches.slice(0, SHOWN).map((i) => <li key={i.id}><button type="button" onClick={() => { add(i); setText(""); }}><span>{i.name}</span><small>{money(i.price_minor, i.currency)}{i.counted && i.on_hand <= 0 && <span className="problem">, none left</span>}</small></button></li>)}</ul>
+          <ul className="goods">{matches.slice(0, SHOWN).map((i) => <li key={i.id}><button type="button" disabled={Boolean(i.not_yet)} onClick={() => { add(i); setText(""); }}><span>{i.name}</span><small>{money(i.price_minor, i.currency)}{i.counted && i.on_hand <= 0 && <span className="problem">, none left</span>}</small>{i.not_yet && <small className="problem">{i.not_yet}</small>}</button></li>)}</ul>
           {!matches.length && <p className="quiet" role="status">Nothing by that name.</p>}
           {wanted && matches.length > SHOWN && <p className="quiet">{count(matches.length - SHOWN)} more. Type more letters.</p>}
         </>
@@ -71,7 +72,7 @@ export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, on
           <dl>{tax > 0 && (
             <div className="taxed" tabIndex={0} aria-describedby="taxed">
               <dt>Tax</dt><dd>{money(tax, club.currency)}</dd>
-              <dd id="taxed" role="tooltip">{lines.map((l) => <span key={l.item.id}><span>{l.item.name}, {l.item.tax_rate ? `${l.item.tax_rate / 100}%` : "no tax"}</span><span>{l.item.tax_rate > 0 && money(taxOf(l), club.currency)}</span></span>)}</dd>
+              <dd id="taxed" role="tooltip">{lines.map((l) => <span key={l.item.id}><span>{l.item.name}, {l.item.tax_ppm ? `${l.item.tax_ppm / 10_000}%` : "no tax"}</span><span>{l.item.tax_ppm > 0 && money(taxOf(l), club.currency)}</span></span>)}</dd>
             </div>
           )}<div className="total"><dt>Total</dt><dd>{money(total, club.currency)}</dd></div></dl>
           {total > 0 ? <Button kind="main" onClick={() => { sell.clear(); setAsking(true); }}>Take {money(total, club.currency)}</Button> : <Button kind="main" busy={sell.busy} onClick={() => sell.go([])}>Hand out</Button>}

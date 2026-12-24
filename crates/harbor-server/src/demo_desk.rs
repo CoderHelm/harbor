@@ -23,14 +23,14 @@ type Item = (&'static str, &'static str, &'static str, i64, i32, i32, Option<i32
 
 const ITEMS: &[Item] = &[
     ("Water, half litre", "Drinks", "0850001000016", 250, 0, 96, Some(24), true),
-    ("Electrolyte drink", "Drinks", "0850001000023", 395, 888, 41, Some(12), true),
-    ("Coffee", "Drinks", "", 350, 888, 0, None, false),
-    ("Protein bar", "Snacks", "0850001000047", 375, 888, 58, Some(20), true),
+    ("Electrolyte drink", "Drinks", "0850001000023", 395, 850, 41, Some(12), true),
+    ("Coffee", "Drinks", "", 350, 850, 0, None, false),
+    ("Protein bar", "Snacks", "0850001000047", 375, 850, 58, Some(20), true),
     ("Banana", "Snacks", "", 100, 0, 0, None, false),
-    ("Swim goggles", "Gear", "0850001000061", 2400, 888, 9, Some(6), true),
-    ("Swim cap", "Gear", "0850001000078", 1200, 888, 22, Some(8), true),
-    ("Squash balls, two", "Gear", "0850001000085", 900, 888, 4, Some(6), true),
-    ("Combination lock", "Gear", "0850001000092", 1450, 888, 13, Some(5), true),
+    ("Swim goggles", "Gear", "0850001000061", 2400, 850, 9, Some(6), true),
+    ("Swim cap", "Gear", "0850001000078", 1200, 850, 22, Some(8), true),
+    ("Squash balls, two", "Gear", "0850001000085", 900, 850, 4, Some(6), true),
+    ("Combination lock", "Gear", "0850001000092", 1450, 850, 13, Some(5), true),
     ("Towel to rent", "Services", "0850001000108", 300, 0, 0, None, false),
     ("Racket restring", "Services", "", 3200, 0, 0, None, false),
     ("Tidewater hoodie", "Clothing", "0850001000122", 5800, 0, 17, Some(6), true),
@@ -132,6 +132,17 @@ async fn places(db: &PgPool, clubs: &[Club]) -> anyhow::Result<Vec<Uuid>> {
     .await?;
     sqlx::query("INSERT INTO access.plan_access (id, plan_id, days, opens, closes) SELECT gen_random_uuid(), id, '{1,2,3,4,5}', 600, 960 FROM catalog.plan WHERE name = 'Off Peak'").execute(db).await?;
     Ok(desks)
+}
+
+/// What the shop sells, once the products are published.
+pub async fn sold_as(db: &PgPool) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE desk.item_club c SET product_id = v.item_id FROM catalog.version v JOIN catalog.item i ON i.id = v.item_id AND i.kind = 'retail'
+         WHERE c.product_id IS NULL AND v.title = CASE WHEN c.tax_rate = 0 THEN 'Shop, not taxed' ELSE 'Shop' END",
+    )
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 async fn stock(db: &PgPool, clubs: &[Club]) -> anyhow::Result<()> {

@@ -1,7 +1,7 @@
 //! Desk sales, returns, money toward a balance, and the cash drawer. Each posts a balanced ledger entry.
 //! Money toward a balance is a payment like any other in billing, which settles the oldest bill with it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -42,8 +42,8 @@ async fn account(tx: &mut PgConnection, payer: Uuid, club: &Club) -> Result<Uuid
 }
 
 /// Tax on an amount, half a unit up.
-fn tax_on(net: i64, rate: i32) -> i64 {
-    (net * i64::from(rate) + 5_000) / 10_000
+fn tax_on(net: i64, ppm: i64) -> i64 {
+    (net * ppm + 500_000) / 1_000_000
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
@@ -178,6 +178,13 @@ pub struct SaleLine {
     pub tax_minor: i64,
     /// How many of them came back since.
     pub returned: i64,
+}
+
+impl SaleLine {
+    /// The account the line was sold to, where its return goes too.
+    fn income(&self) -> &str {
+        self.income.as_deref().unwrap_or(stock::SHOP_INCOME)
+    }
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
@@ -459,19 +466,25 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         if l.off_minor > 0 && why.is_none() {
             return Err(Error::invalid("off_reason", "Give a reason for the lower price."));
         }
-        let line_tax = tax_on(full - l.off_minor, item.tax_rate);
+        if let Some(why) = &item.not_yet {
+            return Err(Error::conflict(format!("{} cannot be sold yet. {why}", item.name)));
+        }
+        let line_tax = tax_on(full - l.off_minor, item.tax_ppm);
         net += full - l.off_minor;
         tax += line_tax;
         lines.push((l, id, item, why.map(String::from), line_tax));
     }
-    let shelf = net;
+    let mut incomes: BTreeMap<&str, i64> = BTreeMap::new();
+    for (l, _, item, ..) in &lines {
+        *incomes.entry(&item.income).or_default() += l.unit_minor * i64::from(l.quantity) - l.off_minor;
+    }
     net += packs.iter().map(|p| p.net).sum::<i64>();
     tax += packs.iter().map(|p| p.tax).sum::<i64>();
     let sale =
         NewSaleRow { id: Uuid::now_v7(), club: &club, point: body.point_id, kind: "sale", returns: None, person: body.person_id, net, tax, reason: None };
     insert_sale(tx, &sale, &actor).await?;
     for (l, id, item, why, line_tax) in &lines {
-        sqlx::query("INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, off_minor, off_reason, tax_minor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
+        sqlx::query("INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, off_minor, off_reason, tax_minor, income) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)")
             .bind(Uuid::now_v7())
             .bind(sale.id)
             .bind(id)
@@ -481,6 +494,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             .bind(l.off_minor)
             .bind(why)
             .bind(line_tax)
+            .bind(item.product_id.is_some().then_some(&item.income))
             .execute(&mut **tx)
             .await?;
         if item.counted {
@@ -492,7 +506,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     }
     let paid = settle(tx, &sale, &body.payments, None).await?;
     let mut entries: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, *n)).collect();
-    entries.push(("desk_sales", None, -shelf));
+    entries.extend(incomes.iter().map(|(income, amount)| (*income, None, -amount)));
     entries.extend(packs.iter().map(|p| (p.income(), None, -p.net)));
     entries.push(("tax", None, -tax));
     post(tx, sale.post("desk_sale", "Desk sale", &actor), &entries).await?;
@@ -566,7 +580,7 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     }
     let (club, actor) = (Club::read(tx, sold.head.club_id).await?, caller.actor());
     let (mut net, mut tax, mut lines) = (0, 0, Vec::new());
-    let (mut shelf, mut incomes) = (0, Vec::<(&str, i64)>::new());
+    let mut incomes: BTreeMap<&str, i64> = BTreeMap::new();
     for l in &body.lines {
         let was = sold.lines.iter().find(|s| s.id == l.line_id).ok_or_else(|| Error::not_found("line in this sale"))?;
         let left = i64::from(was.quantity) - was.returned;
@@ -581,14 +595,14 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
             let (back, line_tax) = pack_sales::given_back(l, was)?;
             net += back;
             tax += line_tax;
-            incomes.push((was.income.as_deref().unwrap_or("desk_sales"), back));
+            *incomes.entry(was.income()).or_default() += back;
             lines.push((l, was, was.unit_minor - back, line_tax));
             continue;
         }
         let part = |of| share(of, l.quantity.into(), was.quantity.into(), was.returned);
         let (off, line_tax) = (part(was.off_minor), part(was.tax_minor));
         net += was.unit_minor * i64::from(l.quantity) - off;
-        shelf += was.unit_minor * i64::from(l.quantity) - off;
+        *incomes.entry(was.income()).or_default() += was.unit_minor * i64::from(l.quantity) - off;
         tax += line_tax;
         lines.push((l, was, off, line_tax));
     }
@@ -640,7 +654,6 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     }
     let paid = settle(tx, &sale, &body.payments, Some(&sold.payments)).await?;
     let mut entries: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, -*n)).collect();
-    entries.push(("desk_sales", None, shelf));
     entries.extend(incomes.iter().map(|(income, back)| (*income, None, *back)));
     entries.push(("tax", None, tax));
     post(tx, sale.post("desk_return", "Desk return", &actor), &entries).await?;

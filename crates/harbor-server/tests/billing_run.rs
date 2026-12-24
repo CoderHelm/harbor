@@ -350,8 +350,8 @@ async fn a_bill_shared_with_a_company_is_two_invoices_and_no_lost_cent(pool: PgP
     let w = world(app(pool), &["good"]).await;
     w.set(json!({ "tax_category": { "code": "sales", "name": "Sales tax" } })).await;
     w.set(json!({ "tax_rate": { "category": "sales", "name": "State", "rate_ppm": 88_750, "starts_on": "2020-01-01" } })).await;
-    let plan = w.get(&format!("/v1/clubs/{}/billing", w.club)).await["plans"][0]["plan_id"].clone();
-    w.set(json!({ "plan": { "plan_id": plan, "ledger_code": "income", "tax_category": "sales" } })).await;
+    let plan = w.get(&format!("/v1/clubs/{}/billing", w.club)).await["products"][0]["product_id"].clone();
+    w.set(json!({ "product": { "product_id": plan, "ledger_code": "income", "tax_category": "sales" } })).await;
     let company: uuid::Uuid =
         sqlx::query_scalar("INSERT INTO people.company (id, name) VALUES (gen_random_uuid(), 'Quayside Books') RETURNING id").fetch_one(&w.pool).await.unwrap();
     let membership: uuid::Uuid = sqlx::query_scalar("SELECT id FROM memberships.membership").fetch_one(&w.pool).await.unwrap();

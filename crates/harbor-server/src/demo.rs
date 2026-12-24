@@ -14,7 +14,7 @@ use crate::memberships::today_in;
 use crate::{billing, content, demo_desk, demo_memberships, demo_staff, developer, schedule};
 
 /// What the invented files say they come from.
-const SOURCE: &str = "tidewater-old";
+pub(crate) const SOURCE: &str = "tidewater-old";
 /// The same for an invented person who was added at the desk and is in no file.
 pub const DESK: &str = "tidewater-desk";
 const CLUBS: &[(&str, &str)] = &[
@@ -125,6 +125,7 @@ pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Res
     }
     // It adds its editor and its approver where they are not among the staff.
     Box::pin(content::demo::tidewater(app)).await?;
+    demo_desk::sold_as(&app.pool).await?;
     schedule::demo::packs_for_sale(app).await?;
     // What the invented past holds sets nothing off. What happens from here on does.
     sqlx::query("UPDATE platform.outbox_event SET routed_at = now() WHERE routed_at IS NULL").execute(&app.pool).await?;

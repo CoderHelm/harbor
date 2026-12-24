@@ -202,7 +202,7 @@ function Around({ item, address, add }: { item: Item; address: ReturnType<typeof
         {prices.length > 0 && <ul className="around">{prices.map((r) => row(r, listed(r.summary.map(local))))}</ul>}
         {missing.map((m) => {
           const everywhere = m.at.length === clubs.length;
-          return <p key={m.kind} className="lacks"><Problem>{m.kind === "price" ? "No price" : "No revenue account"} at {everywhere ? "any club" : clubNames(m.at.map((x) => x.club_id), clubs)}.</Problem>{item.may.write && <TextButton onClick={() => add(m.kind, everywhere ? undefined : m.at.map((x) => x.club_id))}>{m.kind === "price" ? "Add it" : "Say which"}</TextButton>}</p>;
+          return <p key={m.kind} className="lacks"><Problem>{m.kind === "price" ? "No price" : "No account and tax"} at {everywhere ? "any club" : clubNames(m.at.map((x) => x.club_id), clubs)}.</Problem>{item.may.write && <TextButton onClick={() => add(m.kind, everywhere ? undefined : m.at.map((x) => x.club_id))}>{m.kind === "price" ? "Add it" : "Say which"}</TextButton>}</p>;
         })}
         {!prices.length && !missing.length && <p className="quiet">None yet.</p>}
       </Section>

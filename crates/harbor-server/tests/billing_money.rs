@@ -843,6 +843,32 @@ async fn the_demo_has_money_in_it_and_adds_up(pool: PgPool) {
     }
     let sum: i64 = sqlx::query_scalar("SELECT sum(amount_minor)::bigint FROM billing.ledger_entry").fetch_one(&pool).await.unwrap();
     assert_eq!(sum, 0);
+    let moves: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.move WHERE state = 'preparing'").fetch_one(&pool).await.unwrap();
+    assert_eq!(moves, 1, "the club that its own system still charges has a switch planned");
+    // Who owes does so since different days, and was reminded and tried on days of their own.
+    for (sql, least) in [
+        ("SELECT count(DISTINCT due_on) FROM billing.invoice_standing WHERE open_minor > 0 AND due_on < issued_on + 1", 4),
+        ("SELECT count(*) FROM billing.invoice_standing i WHERE open_minor > 0 AND due_on < current_date - 40", 1),
+        ("SELECT count(DISTINCT d.done_on) FROM billing.debt_step_done d WHERE d.action = 'message'", 3),
+        (
+            "SELECT count(DISTINCT (p.tried_on, p.decline_code)) FROM billing.payment p JOIN billing.debt_case c ON c.account_id = p.account_id AND p.created_at > c.created_at WHERE p.state = 'declined'",
+            3,
+        ),
+        (
+            "SELECT count(*) FROM billing.ledger_line l JOIN billing.invoice i ON i.id = l.source_id WHERE l.kind = 'invoice' AND l.entry_date = i.issued_on AND i.issued_on < current_date - 40",
+            3,
+        ),
+    ] {
+        let n: i64 = sqlx::query_scalar(sql).fetch_one(&pool).await.unwrap();
+        assert!(n >= least, "{n} of {least}: {sql}");
+    }
+    let other_day: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM billing.ledger_line l JOIN billing.invoice i ON i.id = l.source_id WHERE l.kind = 'invoice' AND l.entry_date <> i.issued_on",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(other_day, 0, "each bill stands in the ledger on its own day");
     // Once is enough.
     harbor::billing::demo::fill(&app).await.unwrap();
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.run").fetch_one(&pool).await.unwrap(), 5);

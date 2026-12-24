@@ -19,7 +19,7 @@ mod release;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, NaiveDate, Utc};
-use harbor_core::content::{self, Kind, Names, Values};
+use harbor_core::content::{self, Kind, Names, Pick, Values};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -46,9 +46,22 @@ pub async fn kinds(db: &mut PgConnection) -> Result<Vec<Kind>> {
     let rows: Vec<(Value,)> = sqlx::query_as(
         "SELECT definition || jsonb_build_object('code', code, 'needs_review', needs_review, 'ended', ended) FROM catalog.kind ORDER BY sort, code",
     )
+    .fetch_all(&mut *db)
+    .await?;
+    let mut kinds: Vec<Kind> = rows.into_iter().map(|(v,)| serde_json::from_value(v)).collect::<std::result::Result<_, _>>()?;
+    let lists: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT 'income_accounts', code, name FROM billing.ledger_account WHERE kind = 'income' UNION ALL SELECT 'tax_categories', code, name FROM billing.tax_kind ORDER BY 1, 3, 2",
+    )
     .fetch_all(db)
     .await?;
-    Ok(rows.into_iter().map(|(v,)| serde_json::from_value(v)).collect::<std::result::Result<_, _>>()?)
+    for f in kinds.iter_mut().flat_map(|k| &mut k.fields).filter(|f| f.options_from.is_some()) {
+        f.options = lists
+            .iter()
+            .filter(|l| Some(&l.0) == f.options_from.as_ref())
+            .map(|(_, value, label)| Pick { value: value.clone(), label: label.clone() })
+            .collect();
+    }
+    Ok(kinds)
 }
 
 async fn by_code(db: &mut PgConnection) -> Result<Kinds> {

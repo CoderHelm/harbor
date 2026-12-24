@@ -6,16 +6,18 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use chrono::{NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::books::{BookedFrom, Books, SOLD};
 use super::provider::{PROVIDERS, refused};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::catalog;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
 
@@ -42,10 +44,14 @@ pub struct Settings {
     pub prices_include_tax: bool,
     pub default_ledger_code: String,
     pub default_tax: String,
+    /// When somebody chose the usual account and tax. Until then nobody has decided how this club is taxed.
+    pub default_chosen_at: Option<DateTime<Utc>>,
     /// The income account for fees for late cancels and no shows.
     pub fee_ledger_code: String,
     /// How those fees are taxed. The usual tax when empty.
     pub fee_tax: Option<String>,
+    /// The published fee they are sold as, whose account and tax go before these two.
+    pub fee_product_id: Option<Uuid>,
     pub refund_limit_minor: i64,
     /// Somebody else than the person who worked a run out has to approve it before it starts.
     pub approve_runs: bool,
@@ -78,8 +84,10 @@ impl Settings {
             prices_include_tax: false,
             default_ledger_code: "income".into(),
             default_tax: "none".into(),
+            default_chosen_at: None,
             fee_ledger_code: "other_income".into(),
             fee_tax: None,
+            fee_product_id: None,
             refund_limit_minor: 10_000,
             approve_runs: false,
             grace_days: 3,
@@ -126,7 +134,7 @@ pub async fn as_it_is(db: &mut PgConnection, id: Uuid) -> Result<Club> {
         sqlx::query_as("SELECT name, time_zone, currency::text, country::text FROM platform.club WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
     let (name, zone, currency, country) = row.ok_or_else(|| Error::not_found("club"))?;
     let settings: Option<Settings> = sqlx::query_as(
-        "SELECT legal_name, address, tax_number, invoice_note, invoice_prefix, credit_prefix, terms_days, prices_include_tax, default_ledger_code, default_tax, fee_ledger_code, fee_tax,
+        "SELECT legal_name, address, tax_number, invoice_note, invoice_prefix, credit_prefix, terms_days, prices_include_tax, default_ledger_code, default_tax, default_chosen_at, fee_ledger_code, fee_tax, fee_product_id,
            refund_limit_minor, approve_runs, grace_days, version FROM billing.club_settings WHERE club_id = $1",
     )
     .bind(id)
@@ -182,12 +190,18 @@ pub struct TaxCategory {
     pub name: String,
 }
 
-#[derive(Serialize, FromRow, ToSchema)]
-pub struct PlanAccounting {
-    pub plan_id: Uuid,
-    pub plan: String,
+/// Where the income of something the club sells goes, and how it is taxed.
+#[derive(Serialize, ToSchema)]
+pub struct ProductAccount {
+    pub product_id: Uuid,
+    pub product: String,
+    /// `plan`, `pack`, `service`, `fee` or `retail`.
+    pub kind: String,
     pub ledger_code: String,
     pub tax_category: String,
+    pub from: BookedFrom,
+    /// What somebody has to choose first, in words.
+    pub not_yet: Option<String>,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -235,7 +249,7 @@ pub struct BillingSettings {
     pub accounts: Vec<LedgerAccount>,
     pub tax_categories: Vec<TaxCategory>,
     pub tax_rates: Vec<TaxRate>,
-    pub plans: Vec<PlanAccounting>,
+    pub products: Vec<ProductAccount>,
     pub steps: Vec<DebtStep>,
     pub providers: Vec<ProviderAccount>,
     /// The providers a club can choose from.
@@ -261,13 +275,7 @@ async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettin
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
-    let plans = sqlx::query_as(
-        "SELECT p.id AS plan_id, p.name AS plan, coalesce(m.ledger_code, s.default_ledger_code) AS ledger_code, coalesce(m.tax_category, s.default_tax) AS tax_category
-         FROM catalog.plan p CROSS JOIN billing.club_settings s LEFT JOIN billing.accounting_map m ON m.plan_id = p.id AND m.club_id = s.club_id WHERE s.club_id = $1 ORDER BY p.name, p.id",
-    )
-    .bind(id)
-    .fetch_all(&mut *db)
-    .await?;
+    let products = Books::read(db, &club, club.today).await?.products(db).await?;
     let steps =
         sqlx::query_as("SELECT id, after_days, action, message FROM billing.debt_step WHERE club_id = $1 AND ended_at IS NULL ORDER BY after_days, place, id")
             .bind(id)
@@ -297,7 +305,7 @@ async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettin
         accounts,
         tax_categories,
         tax_rates,
-        plans,
+        products,
         steps,
         providers,
         provider_kinds,
@@ -330,6 +338,8 @@ pub struct SettingsChange {
     pub default_tax: Option<String>,
     pub fee_ledger_code: Option<String>,
     pub fee_tax: Option<String>,
+    /// The id of a published fee, or an empty text for none.
+    pub fee_product_id: Option<String>,
     pub refund_limit_minor: Option<i64>,
     pub approve_runs: Option<bool>,
     pub grace_days: Option<i32>,
@@ -378,13 +388,22 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if let Some(code) = body.fee_tax.as_ref().filter(|c| !c.trim().is_empty()) {
         tax_category(tx, id, code, "fee_tax").await?;
     }
+    if let Some(fee) = body.fee_product_id.as_ref().filter(|f| !f.trim().is_empty()) {
+        let own = club(tx, id).await?;
+        let shelf = catalog::for_booking(tx, id, own.today).await?;
+        if fee.trim().parse().ok().and_then(|f| shelf.item(f)).is_none_or(|f| f.kind != "fee") {
+            return Err(Error::invalid("fee_product_id", "Choose one of the fees that are published at this club."));
+        }
+    }
     let changed = sqlx::query(
         "UPDATE billing.club_settings SET legal_name = CASE WHEN $3::text IS NULL THEN legal_name ELSE nullif(trim($3), '') END,
            address = CASE WHEN $4::text IS NULL THEN address ELSE nullif(trim($4), '') END, tax_number = CASE WHEN $5::text IS NULL THEN tax_number ELSE nullif(trim($5), '') END,
            invoice_note = CASE WHEN $6::text IS NULL THEN invoice_note ELSE nullif(trim($6), '') END, invoice_prefix = coalesce($7, invoice_prefix), credit_prefix = coalesce($8, credit_prefix),
            terms_days = coalesce($9, terms_days), prices_include_tax = coalesce($10, prices_include_tax), default_ledger_code = coalesce($11, default_ledger_code),
            default_tax = coalesce($12, default_tax), refund_limit_minor = coalesce($13, refund_limit_minor), grace_days = coalesce($14, grace_days), approve_runs = coalesce($15, approve_runs),
-           fee_ledger_code = coalesce($16, fee_ledger_code), fee_tax = CASE WHEN $17::text IS NULL THEN fee_tax ELSE nullif(trim($17), '') END, version = version + 1, updated_at = now()
+           default_chosen_by = CASE WHEN $12 IS NULL THEN default_chosen_by ELSE $18 END, default_chosen_at = CASE WHEN $12 IS NULL THEN default_chosen_at ELSE now() END,
+           fee_ledger_code = coalesce($16, fee_ledger_code), fee_tax = CASE WHEN $17::text IS NULL THEN fee_tax ELSE nullif(trim($17), '') END,
+           fee_product_id = CASE WHEN $19::text IS NULL THEN fee_product_id ELSE nullif(trim($19), '')::uuid END, version = version + 1, updated_at = now()
          WHERE club_id = $1 AND version = $2",
     )
     .bind(id)
@@ -404,6 +423,8 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     .bind(body.approve_runs)
     .bind(&body.fee_ledger_code)
     .bind(&body.fee_tax)
+    .bind(caller.actor())
+    .bind(&body.fee_product_id)
     .execute(&mut **tx)
     .await?
     .rows_affected();
@@ -460,11 +481,11 @@ pub enum SettingsPart {
         id: Uuid,
         ends_on: NaiveDate,
     },
-    /// Where a plan's income goes and how it is taxed.
-    Plan {
-        plan_id: Uuid,
-        ledger_code: String,
-        tax_category: String,
+    /// Where the income of a product goes and how it is taxed at this club. Leave both out to go by what the product says.
+    Product {
+        product_id: Uuid,
+        ledger_code: Option<String>,
+        tax_category: Option<String>,
     },
     /// Every debt step, in place of the ones there are. What was done about a debt is not done again.
     Steps(Vec<NewStep>),
@@ -595,17 +616,26 @@ pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
                 return Err(Error::invalid("ends_on", "Choose a day on or after the rate's first one."));
             }
         }
-        SettingsPart::Plan { plan_id, ledger_code, tax_category: tax } => {
+        SettingsPart::Product { product_id, ledger_code: None, tax_category: None } => {
+            sqlx::query("DELETE FROM billing.product_account WHERE club_id = $1 AND product_id = $2").bind(id).bind(product_id).execute(&mut **tx).await?;
+        }
+        SettingsPart::Product { product_id, ledger_code, tax_category: tax } => {
+            let ledger_code = ledger_code.as_ref().ok_or_else(|| Error::invalid("ledger_code", "Choose an account."))?;
+            let tax = tax.as_ref().ok_or_else(|| Error::invalid("tax_category", "Choose how it is taxed."))?;
             income_account(tx, ledger_code).await?;
             tax_category(tx, id, tax, "tax_category").await?;
-            let plan: Option<Uuid> = sqlx::query_scalar("SELECT id FROM catalog.plan WHERE id = $1").bind(plan_id).fetch_optional(&mut **tx).await?;
-            plan.ok_or_else(|| Error::invalid("plan_id", "There is no such plan."))?;
+            let product: Option<Uuid> = sqlx::query_scalar("SELECT id FROM catalog.item WHERE id = $1 AND kind = ANY($2)")
+                .bind(product_id)
+                .bind(SOLD)
+                .fetch_optional(&mut **tx)
+                .await?;
+            product.ok_or_else(|| Error::invalid("product_id", "There is no such product."))?;
             sqlx::query(
-                "INSERT INTO billing.accounting_map AS m (club_id, plan_id, ledger_code, tax_category) VALUES ($1, $2, $3, $4)
-                 ON CONFLICT (club_id, plan_id) DO UPDATE SET ledger_code = excluded.ledger_code, tax_category = excluded.tax_category, version = m.version + 1",
+                "INSERT INTO billing.product_account AS m (club_id, product_id, ledger_code, tax_category) VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (club_id, product_id) DO UPDATE SET ledger_code = excluded.ledger_code, tax_category = excluded.tax_category, version = m.version + 1",
             )
             .bind(id)
-            .bind(plan_id)
+            .bind(product_id)
             .bind(ledger_code)
             .bind(tax)
             .execute(&mut **tx)

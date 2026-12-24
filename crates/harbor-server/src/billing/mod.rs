@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod agreements;
 pub mod ahead;
+pub mod books;
 pub mod check;
 pub mod compare;
 pub mod corrections;

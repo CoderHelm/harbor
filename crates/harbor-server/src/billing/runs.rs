@@ -23,6 +23,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::accounts::{account_for, company_account};
+use super::books::{Booked, Books};
 use super::corrections::{self, Fix};
 use super::failures::UNREAD;
 use super::fees::{self, Which};
@@ -319,16 +320,7 @@ fn detail(o: &Owed, l: &DueLine) -> Option<String> {
     Some(text)
 }
 
-/// How income is booked and taxed, by plan.
-pub(super) type Books = HashMap<Uuid, (String, String)>;
-
-pub(super) async fn books(db: &mut PgConnection, club: Uuid) -> Result<Books> {
-    let rows: Vec<(Uuid, String, String)> =
-        sqlx::query_as("SELECT plan_id, ledger_code, tax_category FROM billing.accounting_map WHERE club_id = $1").bind(club).fetch_all(db).await?;
-    Ok(rows.into_iter().map(|(plan, code, tax)| (plan, (code, tax))).collect())
-}
-
-pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, club: &Club) -> BTreeMap<Key, Due> {
+pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways) -> BTreeMap<Key, Due> {
     let mut out: BTreeMap<Key, Due> = BTreeMap::new();
     for o in owed {
         let (kind, key) = match o.what {
@@ -348,8 +340,7 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, c
             if amount_minor == 0 {
                 return;
             }
-            let (ledger_code, tax_category) =
-                books.get(&plan_id).cloned().unwrap_or_else(|| (club.settings.default_ledger_code.clone(), club.settings.default_tax.clone()));
+            let Booked { ledger_code, tax_category, .. } = books.of(plan_id);
             let dated = kind != Part::Once;
             let line = Line {
                 description,
@@ -412,8 +403,8 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, c
 
 /// The lines each account would get for what is owed.
 pub(crate) async fn parts(db: &mut PgConnection, club: &Club, owed: &[Owed], new: NewPayers) -> Result<Vec<(Uuid, Line)>> {
-    let (payers, books) = (who_pays(db, club, owed, new).await?, books(db, club.id).await?);
-    Ok(dues(owed, &payers, &books, &Ways::default(), club)
+    let (payers, books) = (who_pays(db, club, owed, new).await?, Books::read(db, club, club.today).await?);
+    Ok(dues(owed, &payers, &books, &Ways::default())
         .into_iter()
         .flat_map(|((account, _), due)| due.lines.into_iter().map(move |(_, line)| (account, line)))
         .collect())
@@ -504,30 +495,95 @@ fn plan_only<'a>(owed: &[&'a Owed]) -> Vec<&'a Owed> {
     owed.iter().copied().filter(|o| o.what == For::Plan).collect()
 }
 
+/// How a run books one product, and how the run before it did.
+#[derive(Serialize)]
+struct RunBooking {
+    product_id: Uuid,
+    ledger_code: String,
+    tax_category: String,
+    was_ledger_code: Option<String>,
+    was_tax_category: Option<String>,
+    tax_minor: i64,
+    was_tax_minor: i64,
+    more_minor: i64,
+}
+
+/// A month as it was worked out.
+pub(crate) struct Month {
+    pub(crate) items: Vec<NewItem>,
+    bookings: Vec<RunBooking>,
+}
+
+/// The same bills priced twice for each product that is booked in another way than last time: as they are, and as they were.
+fn bookings(due: &BTreeMap<Key, Due>, books: &Books, before: &HashMap<Uuid, (String, String)>, rates: &Rates, club: &Club) -> Vec<RunBooking> {
+    let fee = |l: &Line| l.once_key.as_deref().and_then(fees::booking).and(books.fee_product);
+    let own = |l: &Line| l.plan_id.or_else(|| fee(l)).filter(|_| l.fixed.is_none());
+    let mut at: BTreeMap<Uuid, Vec<&Due>> = BTreeMap::new();
+    for d in due.values() {
+        for product in d.lines.iter().filter_map(|(_, l)| own(l)).collect::<HashSet<_>>() {
+            at.entry(product).or_default().push(d);
+        }
+    }
+    let included = club.settings.prices_include_tax;
+    at.into_iter()
+        .map(|(product_id, dues)| {
+            let Booked { ledger_code, tax_category, .. } = books.of(product_id);
+            let was = before.get(&product_id);
+            let (mut tax_minor, mut was_tax_minor) = (0, 0);
+            if let Some((_, was_tax)) = was.filter(|w| w.1 != tax_category) {
+                for d in dues {
+                    let now = d.bill(rates, club).lines;
+                    let mut then = now.clone();
+                    then.iter_mut().filter(|l| own(l) == Some(product_id)).for_each(|l| l.tax_category = was_tax.clone());
+                    tax_minor += invoices::priced(&now, rates, included).tax;
+                    was_tax_minor += invoices::priced(&then, rates, included).tax;
+                }
+            }
+            RunBooking {
+                product_id,
+                ledger_code,
+                tax_category,
+                was_ledger_code: was.map(|w| w.0.clone()),
+                was_tax_category: was.map(|w| w.1.clone()),
+                tax_minor,
+                was_tax_minor,
+                more_minor: if included { 0 } else { tax_minor - was_tax_minor },
+            }
+        })
+        .collect()
+}
+
+/// How each product was booked by the last run, or confirmed since.
+async fn booked_before(db: &mut PgConnection, club: Uuid) -> Result<HashMap<Uuid, (String, String)>> {
+    let rows: Vec<(Uuid, String, String)> =
+        sqlx::query_as("SELECT product_id, ledger_code, tax_category FROM billing.booked_as WHERE club_id = $1").bind(club).fetch_all(db).await?;
+    Ok(rows.into_iter().map(|(product, code, tax)| (product, (code, tax))).collect())
+}
+
 /// Works out a month for every payer of a club.
-pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDate, compare: bool, new: NewPayers) -> Result<Vec<NewItem>> {
+pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDate, compare: bool, new: NewPayers) -> Result<Month> {
     let last_month = month - Months::new(1);
     // A comparison is about the month itself, whatever Harbor has billed.
     let since = if compare { Since::Never } else { Since::LastBilled };
     let now = owed::owed(db, club.id, month, since, None).await?;
     let nominal = owed::owed(db, club.id, month, Since::Never, None).await?;
     let before = owed::owed(db, club.id, last_month, Since::Never, None).await?;
-    let books = books(db, club.id).await?;
+    let books = Books::read(db, club, month).await?;
     let rates = settings::rates(db, club.id, month).await?;
     let corrections = if compare { Default::default() } else { corrections::work_out(db, club, None).await? };
     let memberships: HashSet<Uuid> = now.iter().chain(&before).map(|o| o.membership_id).chain(corrections.fixes.iter().map(|f| f.membership_id)).collect();
     let ways = Ways::read(db, club.id, &memberships.into_iter().collect::<Vec<_>>()).await?;
     let (paying_now, paid_before) = (who_pays(db, club, &now, new).await?, who_pays(db, club, &before, new).await?);
-    let mut due = dues(&now, &paying_now, &books, &ways, club);
+    let mut due = dues(&now, &paying_now, &books, &ways);
     for f in corrections.fixes {
         due.entry(ways.of(f.membership_id, f.account_id)).or_default().add(f);
     }
     let noted = if compare { Vec::new() } else { fees::open(db, club.id, Which::default()).await? };
     for (account, f) in fees::with_payers(db, club, noted).await? {
-        due.entry(ways.usual(account)).or_default().lines.push((Part::Fee, f.line(club)));
+        due.entry(ways.usual(account)).or_default().lines.push((Part::Fee, f.line(&books)));
     }
     let unclear: HashSet<Uuid> = corrections.unsettled.iter().map(|u| u.membership_id).collect();
-    let mut was = dues(&before, &paid_before, &books, &ways, club);
+    let mut was = dues(&before, &paid_before, &books, &ways);
     if !compare {
         for (account, line) in fees::billed_in(db, club, last_month).await? {
             was.entry(ways.usual(account)).or_default().lines.push((Part::Fee, line));
@@ -551,9 +607,10 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
     .bind(club.today)
     .bind(keys.iter().map(|k| k.1).collect::<Vec<_>>())
     .bind(keys.iter().map(|k| currencies.get(&k.0).map(|c| c.as_str())).collect::<Vec<Option<&str>>>())
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
 
+    let bookings = bookings(&due, &books, &booked_before(db, club.id).await?, &rates, club);
     let groups = groups(&due);
     let nothing = Due::default();
     let mut items = Vec::new();
@@ -644,7 +701,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
             i.odd.push("large");
         }
     }
-    Ok(items)
+    Ok(Month { items, bookings })
 }
 
 /// Payers who share a membership get the same number, since they are billed together.
@@ -679,8 +736,8 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
             .await?;
     let Some((club, month, kind)) = row else { return Ok(()) };
     let club = settings::club(&mut tx, club).await?;
-    let items = match Box::pin(work_out(&mut tx, &club, month, kind == "compare", NewPayers::Made)).await {
-        Ok(items) => items,
+    let Month { items, bookings } = match Box::pin(work_out(&mut tx, &club, month, kind == "compare", NewPayers::Made)).await {
+        Ok(month) => month,
         Err(e) => {
             tx.rollback().await?;
             sqlx::query("UPDATE billing.run SET state = 'failed', failure = 'The month could not be worked out. Nothing was billed.', updated_at = now(), version = version + 1 WHERE id = $1 AND state = 'previewing'")
@@ -704,6 +761,14 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
         .await?;
         stops::here().await;
     }
+    sqlx::query(
+        "INSERT INTO billing.run_booking (run_id, product_id, ledger_code, tax_category, was_ledger_code, was_tax_category, tax_minor, was_tax_minor, more_minor)
+         SELECT $1, x.* FROM jsonb_to_recordset($2) AS x(product_id uuid, ledger_code text, tax_category text, was_ledger_code text, was_tax_category text, tax_minor bigint, was_tax_minor bigint, more_minor bigint)",
+    )
+    .bind(id)
+    .bind(serde_json::to_value(&bookings)?)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("UPDATE billing.run SET state = 'ready', previewed_at = now(), updated_at = now(), version = version + 1 WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -1156,7 +1221,8 @@ impl Run<'_> {
         let club = self.club;
         let owed = Box::pin(owed::owed(&mut tx, club.id, self.month, Since::LastBilled, Some(&memberships))).await?;
         let ways = Ways::read(&mut tx, club.id, &memberships).await?;
-        let mut due = dues(&owed, &payers(&mut tx, club, &owed).await?, &books(&mut tx, club.id).await?, &ways, club);
+        let books = Books::of_run(&mut tx, club, self.month, self.id).await?;
+        let mut due = dues(&owed, &payers(&mut tx, club, &owed).await?, &books, &ways);
         let fixes = Box::pin(corrections::work_out(&mut tx, club, Some(&memberships))).await?.fixes;
         let still: HashSet<Uuid> = owed.iter().map(|o| o.membership_id).chain(fixes.iter().map(|f| f.membership_id)).collect();
         for f in fixes {
@@ -1188,7 +1254,7 @@ impl Run<'_> {
                 }
                 if *key == ways.usual(account) {
                     billed.insert(f.booking_id);
-                    due.entry(*key).or_default().lines.push((Part::Fee, f.line(club)));
+                    due.entry(*key).or_default().lines.push((Part::Fee, f.line(&books)));
                 } else {
                     other_way.insert(f.booking_id);
                 }
@@ -1451,6 +1517,43 @@ pub struct BillingRun {
     /// By the words on the lines, without tax. All corrections are together under `Corrections`.
     pub by_line: Vec<Tally>,
     pub corrections: RunCorrections,
+    /// Products that are booked in another way than by the run before. Whoever approves the run, or starts it when nobody has to approve it, confirms them once.
+    pub booking_changes: Vec<BookingChange>,
+    pub bookings_confirmed_by: Option<String>,
+    pub bookings_confirmed_at: Option<DateTime<Utc>>,
+}
+
+/// A product whose income goes to another account from this run on, or that is taxed in another way.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct BookingChange {
+    pub product_id: Uuid,
+    pub product: String,
+    pub ledger_code: String,
+    pub account: String,
+    pub was_ledger_code: String,
+    pub was_account: String,
+    pub tax_category: String,
+    pub tax: String,
+    pub was_tax_category: String,
+    pub was_tax: String,
+    /// How much more tax there is in this run because of it. Below zero when it is less.
+    pub tax_difference_minor: i64,
+    /// How much more the payers pay in this run because of it. Nothing where prices include tax.
+    pub more_minor: i64,
+}
+
+async fn booking_changes(db: &mut PgConnection, run: Uuid) -> Result<Vec<BookingChange>> {
+    Ok(sqlx::query_as(
+        "SELECT b.product_id, coalesce((SELECT title FROM catalog.version WHERE item_id = b.product_id ORDER BY number DESC LIMIT 1), '') AS product, b.ledger_code, a.name AS account, b.was_ledger_code, wa.name AS was_account, b.tax_category, coalesce(t.name, k.name) AS tax,
+           b.was_tax_category, coalesce(wt.name, wk.name) AS was_tax, b.tax_minor - b.was_tax_minor AS tax_difference_minor, b.more_minor
+         FROM billing.run_booking b JOIN billing.run r ON r.id = b.run_id JOIN billing.ledger_account a ON a.code = b.ledger_code JOIN billing.ledger_account wa ON wa.code = b.was_ledger_code
+           JOIN billing.tax_kind k ON k.code = b.tax_category JOIN billing.tax_kind wk ON wk.code = b.was_tax_category
+           LEFT JOIN billing.tax_category t ON t.club_id = r.club_id AND t.code = b.tax_category LEFT JOIN billing.tax_category wt ON wt.club_id = r.club_id AND wt.code = b.was_tax_category
+         WHERE b.run_id = $1 AND (b.ledger_code, b.tax_category) <> (b.was_ledger_code, b.was_tax_category) ORDER BY abs(b.tax_minor - b.was_tax_minor) DESC, product, b.product_id",
+    )
+    .bind(run)
+    .fetch_all(db)
+    .await?)
 }
 
 /// Days that were billed before and cost something else now, with tax.
@@ -1497,9 +1600,26 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingRun> {
     .bind(id)
     .fetch_one(&mut *db)
     .await?;
+    let booking_changes = booking_changes(db, id).await?;
+    let (bookings_confirmed_by, bookings_confirmed_at) =
+        sqlx::query_as("SELECT bookings_confirmed_by ->> 'name', bookings_confirmed_at FROM billing.run WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
     let mut next = tallies.into_iter();
     let mut take = || next.next().unwrap_or_default();
-    Ok(BillingRun { row, net_minor, tax_minor, previous_minor, by_state: take(), by_how: take(), by_change: take(), odd: take(), by_line: take(), corrections })
+    Ok(BillingRun {
+        row,
+        net_minor,
+        tax_minor,
+        previous_minor,
+        by_state: take(),
+        by_how: take(),
+        by_change: take(),
+        odd: take(),
+        by_line: take(),
+        corrections,
+        booking_changes,
+        bookings_confirmed_by,
+        bookings_confirmed_at,
+    })
 }
 
 /// The newest billing run of each club.
@@ -1733,6 +1853,31 @@ pub struct RunAction {
     /// With `start`: bill only these payers first, and then pause.
     #[serde(default)]
     pub first_accounts: Vec<Uuid>,
+    /// With `approve`, or with `start` when nobody has to approve the run: you looked at `booking_changes` and they are right.
+    #[serde(default)]
+    pub confirm_bookings: bool,
+}
+
+/// Nobody finds out from the bills that a product is taxed in another way. Once confirmed, the same change is not asked about again.
+async fn confirm_bookings(tx: &mut PgConnection, run: Uuid, actor: &Value, yes: bool) -> Result<()> {
+    let confirmed: bool = sqlx::query_scalar("SELECT bookings_confirmed_at IS NOT NULL FROM billing.run WHERE id = $1").bind(run).fetch_one(&mut *tx).await?;
+    let changes = booking_changes(&mut *tx, run).await?;
+    if !confirmed && !changes.is_empty() {
+        if !yes {
+            let taxed = changes.iter().filter(|c| c.tax_category != c.was_tax_category).count();
+            let (what, n) = if taxed > 0 { ("Tax changes", taxed) } else { ("The account changes", changes.len()) };
+            let products = if n == 1 { "product" } else { "products" };
+            return Err(Error::invalid("confirm_bookings", format!("{what} for {n} {products}. Look at what changes and confirm it.")));
+        }
+        sqlx::query("UPDATE billing.run SET bookings_confirmed_by = $2, bookings_confirmed_at = now() WHERE id = $1")
+            .bind(run)
+            .bind(actor)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("SELECT billing.keep_bookings($1)").bind(run).execute(&mut *tx).await?;
+        audit(tx, actor, "billing_run.bookings_confirmed", ("billing_run", run), None, None, Some(serde_json::to_value(&changes)?)).await?;
+    }
+    Ok(())
 }
 
 /// Approve, start, pause, resume or drop a run. Needs `If-Match`, so nobody starts a run they have not seen.
@@ -1808,6 +1953,9 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
             return Err(Error::invalid("first", "None of these payers are in this run."));
         }
         sqlx::query("UPDATE billing.run SET first_only = true WHERE id = $1").bind(id).execute(&mut **tx).await?;
+    }
+    if ["billing_run.approved", "billing_run.started"].contains(&done) {
+        confirm_bookings(tx, id, &actor, body.confirm_bookings).await?;
     }
     if done == "billing_run.approved" {
         sqlx::query("UPDATE billing.run SET approved_by = $2 WHERE id = $1").bind(id).bind(&actor).execute(&mut **tx).await?;

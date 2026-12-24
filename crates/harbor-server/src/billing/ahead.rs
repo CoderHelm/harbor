@@ -5,10 +5,11 @@ use harbor_core::membership::{Item, Life};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::books::Books;
 use super::corrections::{self, first_day};
 use super::fees::{self, Which};
 use super::owed::{self, Owed, days, month_of};
-use super::runs::{Part, Ways, books, dues, payers};
+use super::runs::{Part, Ways, dues, payers};
 use super::{invoices, ledger, settings};
 use crate::error::Result;
 use crate::memberships::Known;
@@ -47,8 +48,9 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
         None if corrected_minor > 0 || !noted.is_empty() => (month_of(club.today).0 + Months::new(1), Vec::new()),
         None => return Ok(out),
     };
+    let books = Books::read(db, &club, month).await?;
     // Without the ways to pay, everything this payer owes for the membership comes together.
-    let mut all = dues(&owed, &payers(db, &club, &owed).await?, &books(db, club.id).await?, &Ways::default(), &club);
+    let mut all = dues(&owed, &payers(db, &club, &owed).await?, &books, &Ways::default());
     let mut due = all.remove(&(own, None)).unwrap_or_default();
     let mut parts = parts(&k.life, &owed, own);
     // Shared with another payer, so the lines are not the whole price.
@@ -56,7 +58,7 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
         parts = due.lines.iter().map(|(_, l)| part(l.description.clone(), l.period, l.amount_minor)).collect();
     }
     for f in &noted {
-        let line = f.line(&club);
+        let line = f.line(&books);
         parts.push(part(line.description.clone(), None, line.amount_minor));
         due.lines.push((Part::Fee, line));
     }

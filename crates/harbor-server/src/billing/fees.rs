@@ -12,6 +12,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::accounts::account_for;
+use super::books::Books;
 use super::invoices::{self, Invoice, Line, New, hold, limit, reason};
 use super::settings::{self, Club};
 use super::{debts, stops};
@@ -109,14 +110,14 @@ pub(super) async fn with_payers(tx: &mut PgConnection, club: &Club, fees: Vec<Fe
 }
 
 impl Fee {
-    pub fn line(&self, club: &Club) -> Line {
-        let s = &club.settings;
+    pub fn line(&self, books: &Books) -> Line {
+        let (ledger_code, tax_category) = books.fee();
         Line {
             description: if self.missed { "No show fee" } else { "Late cancel fee" }.into(),
             detail: Some(format!("{}, {}", self.what, self.on.format("%b %-d"))),
             amount_minor: self.amount_minor,
-            tax_category: s.fee_tax.clone().unwrap_or_else(|| s.default_tax.clone()),
-            ledger_code: s.fee_ledger_code.clone(),
+            tax_category,
+            ledger_code,
             membership_id: None,
             plan_id: None,
             person_id: Some(self.person_id),
@@ -283,7 +284,7 @@ pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         return Err(Error::conflict("This fee comes with the next bill by itself."));
     }
     let club = settings::club(tx, fee.club_id).await?;
-    let (line, why) = (fee.line(&club), fee.reason.clone());
+    let (line, why) = (fee.line(&Books::read(tx, &club, club.today).await?), fee.reason.clone());
     let (account, _) = with_payers(tx, &club, vec![fee]).await?.remove(0);
     let payer = hold(tx, account).await?;
     let actor = caller.actor();

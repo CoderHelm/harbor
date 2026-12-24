@@ -13,7 +13,7 @@ use super::owed::month_of;
 use super::payments::{ByHand, by_hand};
 use super::provider::{About, Notice, Outcome, Payout, PayoutLine};
 use super::settings::{self, Club};
-use super::{debts, matching, payments, runs};
+use super::{debts, failures, matching, payments, runs};
 use crate::app::App;
 use crate::db::fixed;
 use crate::error::Result;
@@ -44,6 +44,8 @@ pub async fn fill(app: &App) -> Result<()> {
                 .bind(this)
                 .execute(&mut *tx)
                 .await?;
+        } else {
+            crate::moves::demo::planned(&mut tx, id, crate::demo::SOURCE, this + Months::new(2)).await?;
         }
         if n == 0 {
             // As if this month had not been billed by the old system.
@@ -55,9 +57,12 @@ pub async fn fill(app: &App) -> Result<()> {
                 .await?;
             behave(&mut tx, id).await?;
             company(&mut tx, &club).await?;
+            owed_for_longer(&mut tx, &club).await?;
         }
         tx.commit().await?;
         if n == 0 {
+            // Why the earlier tries failed is written down by the same rules as for any other.
+            failures::read_earlier(&app.pool).await?;
             let run = a_run(app, id, this).await?;
             // A few first, and then the others.
             sqlx::query(fixed(format!(
@@ -101,7 +106,7 @@ async fn decide(tx: &mut PgConnection, club: &Club, n: usize) -> Result<()> {
         .await?;
     sqlx::query(
         "UPDATE billing.club_settings SET legal_name = $2, address = $3, tax_number = '00-0000000', invoice_note = 'Questions about this invoice? Ask at the front desk or write to billing@example.com.',
-           default_tax = 'sales', terms_days = 14 WHERE club_id = $1",
+           default_tax = 'sales', default_chosen_at = now(), default_chosen_by = jsonb_build_object('kind', 'harbor', 'name', 'Harbor'), terms_days = 14 WHERE club_id = $1",
     )
     .bind(club.id)
     .bind(format!("{} LLC", club.name))
@@ -127,7 +132,7 @@ async fn decide(tx: &mut PgConnection, club: &Club, n: usize) -> Result<()> {
         .bind(club.id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("INSERT INTO billing.accounting_map (club_id, plan_id, ledger_code, tax_category) SELECT $1, id, 'lessons', 'none' FROM catalog.plan WHERE name = 'Junior Swim Team' ON CONFLICT DO NOTHING")
+    sqlx::query("INSERT INTO billing.product_account (club_id, product_id, ledger_code, tax_category) SELECT $1, id, 'lessons', 'none' FROM catalog.plan WHERE name = 'Junior Swim Team' ON CONFLICT DO NOTHING")
         .bind(club.id)
         .execute(tx)
         .await?;
@@ -194,6 +199,102 @@ async fn company(tx: &mut PgConnection, club: &Club) -> Result<()> {
             .bind(month_of(club.today).0)
             .execute(&mut *tx)
             .await?;
+    }
+    Ok(())
+}
+
+/// Bills from days and weeks ago of people whose cards do not work, each made on its day, and what was done about them since.
+async fn owed_for_longer(tx: &mut PgConnection, club: &Club) -> Result<()> {
+    let owing: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(fixed(format!(
+        "SELECT a.id, m.id, p.id FROM billing.account a JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.kind = 'card' JOIN billing.provider_account p ON p.club_id = a.club_id AND p.provider = 'demo'
+         WHERE a.club_id = $1 AND a.person_id IS NOT NULL AND a.collect = 'charge' AND m.token_ref ~ '_(declined|expired|stolen)$' ORDER BY {BY_NAME}"
+    )))
+    .bind(club.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let actor = staff();
+    let sold = [("Private swimming lesson", 8_500, "lessons"), ("Locker for a year", 12_000, "other_income"), ("Court hire", 6_000, "other_income")];
+    for (n, (account, method, provider)) in owing.into_iter().enumerate() {
+        let late = [14, 0, 4, 61, 6, 0, 13, 3, 5, 0, 15, 58][n % 12];
+        if late == 0 {
+            continue;
+        }
+        let day = club.today - Days::new(late);
+        let then = Club { today: day, ..club.clone() };
+        let payer = hold(&mut *tx, account).await?;
+        let (what, amount, code) = sold[n % sold.len()];
+        let made = issue(
+            &mut *tx,
+            &then,
+            &payer,
+            New { lines: vec![line(what, amount, code)], due_on: None, period: None, run_id: None, taxed_on: day, actor: &actor },
+        )
+        .await?;
+        // The debt begins once the days of grace are over.
+        let opened = day + Days::new(club.settings.grace_days.max(0) as u64 + 1);
+        if made.open == 0 || opened >= club.today {
+            continue;
+        }
+        let case = Uuid::now_v7();
+        sqlx::query("INSERT INTO billing.debt_case (id, club_id, account_id, opened_on, created_at) VALUES ($1, $2, $3, $4, $4::date + interval '12 hours')")
+            .bind(case)
+            .bind(club.id)
+            .bind(account)
+            .bind(opened)
+            .execute(&mut *tx)
+            .await?;
+        let steps: Vec<(Uuid, i32, String)> =
+            sqlx::query_as("SELECT id, after_days, action FROM billing.debt_step WHERE club_id = $1 AND ended_at IS NULL AND $2::date + after_days < $3 ORDER BY after_days, place, id")
+                .bind(club.id)
+                .bind(opened)
+                .bind(club.today)
+                .fetch_all(&mut *tx)
+                .await?;
+        let mut tries = 0;
+        for (step, after, action) in steps {
+            let on = opened + Days::new(after as u64);
+            let mut payment = None;
+            match action.as_str() {
+                // A debt of two weeks was tried once, one of two months twice.
+                "retry" if tries == 0 || late > 30 => {
+                    let id = Uuid::now_v7();
+                    let (code, text) =
+                        [("insufficient_funds", "There was not enough money in the account."), ("do_not_honor", "The bank said no and did not say why.")]
+                            [tries % 2];
+                    tries += 1;
+                    sqlx::query(
+                        "INSERT INTO billing.payment (id, club_id, account_id, invoice_id, method_id, provider_account_id, how, amount_minor, currency, state, cause, provider, provider_ref, decline_code, decline_text, try_again, tried_on, actor, created_at, settled_at)
+                         VALUES ($1, $2, $3, $4, $5, $6, 'card', $7, $8, 'declined', 'retry', 'demo', 'demo_before_' || $1::text, $9, $10, true, $11, $12, $11::date + interval '14 hours', $11::date + interval '14 hours')",
+                    )
+                    .bind(id)
+                    .bind(club.id)
+                    .bind(account)
+                    .bind(made.id)
+                    .bind(method)
+                    .bind(provider)
+                    .bind(made.open)
+                    .bind(&club.currency)
+                    .bind(code)
+                    .bind(text)
+                    .bind(on)
+                    .bind(super::harbor())
+                    .execute(&mut *tx)
+                    .await?;
+                    payment = Some(id);
+                }
+                "block" => {
+                    sqlx::query("UPDATE billing.account SET blocked_since = $2 WHERE id = $1").bind(account).bind(on).execute(&mut *tx).await?;
+                }
+                _ => {}
+            }
+            sqlx::query("INSERT INTO billing.debt_step_done (case_id, step_id, payment_id, done_on) VALUES ($1, $2, $3, $4)")
+                .bind(case)
+                .bind(step)
+                .bind(payment)
+                .bind(on)
+                .execute(&mut *tx)
+                .await?;
+        }
     }
     Ok(())
 }
@@ -291,15 +392,6 @@ async fn after(app: &App, club: &Club) -> Result<()> {
     };
     super::ledger::post(&mut tx, p, &[("bank", None, 77_400), ("unmatched", None, -77_400)]).await?;
     payout(&mut tx, club).await?;
-    // Debts that are not all from today. The bank debit that came back is.
-    sqlx::query(fixed(format!(
-        "UPDATE billing.debt_case d SET opened_on = opened_on - (ARRAY[0, 3, 4, 7, 9, 15, 22, 1])[1 + n % 8]
-         FROM (SELECT c.id, row_number() OVER (ORDER BY {BY_NAME})::int AS n FROM billing.debt_case c JOIN billing.account a ON a.id = c.account_id WHERE c.club_id = $1
-           AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = c.account_id AND p.how = 'bank' AND p.state = 'declined')) x WHERE x.id = d.id"
-    )))
-    .bind(club.id)
-    .execute(&mut *tx)
-    .await?;
     tx.commit().await?;
     debts::daily(app, club.id).await?;
 

@@ -13,6 +13,9 @@ use uuid::Uuid;
 use crate::access::Club;
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::books::Books;
+use crate::billing::settings;
+use crate::catalog;
 use crate::change::{Answer, and, audit, begin_change, event, expected_version, refused};
 use crate::error::{Error, Problem, Result};
 use crate::people::like;
@@ -27,8 +30,18 @@ pub struct Shelf {
     pub barcodes: Vec<String>,
     pub price_minor: i64,
     pub currency: String,
-    /// Hundredths of a percent, added to the price.
-    pub tax_rate: i32,
+    /// The published product it is sold as at this club, which says its account and tax.
+    pub product_id: Option<Uuid>,
+    pub product: Option<String>,
+    /// What has to be chosen before it can be sold.
+    #[sqlx(default)]
+    pub not_yet: Option<String>,
+    /// Millionths, added to the price. 88750 is 8.875 percent.
+    pub tax_ppm: i64,
+    /// The account its income goes to.
+    #[sqlx(default)]
+    #[serde(skip)]
+    pub income: String,
     /// A service is sold and never counted.
     pub counted: bool,
     pub on_hand: i32,
@@ -40,35 +53,59 @@ pub struct Shelf {
     #[schema(required = true)]
     pub sold_lately: i64,
 }
+/// Where the income of an item goes that is not sold as a product yet.
+pub(crate) const SHOP_INCOME: &str = "desk_sales";
+
 const SHELF: &str =
     "SELECT i.id, c.club_id, i.name, i.category, ARRAY(SELECT barcode FROM desk.item_barcode WHERE item_id = i.id ORDER BY barcode) AS barcodes,
-    c.price_minor, c.currency::text AS currency, c.tax_rate, i.counted, c.on_hand, c.low_at, c.version
+    c.price_minor, c.currency::text AS currency, c.product_id, (SELECT title FROM catalog.version WHERE item_id = c.product_id ORDER BY number DESC LIMIT 1) AS product, c.tax_rate::bigint * 100 AS tax_ppm, i.counted, c.on_hand, c.low_at, c.version
   FROM desk.item i JOIN desk.item_club c ON c.item_id = i.id";
 
 pub async fn shelf(db: &mut PgConnection, item: Uuid, club: Uuid) -> Result<Shelf> {
-    let found = sqlx::query_as(crate::db::fixed(format!("{SHELF} WHERE i.id = $1 AND c.club_id = $2"))).bind(item).bind(club).fetch_optional(db).await?;
-    found.ok_or_else(|| Error::not_found("item at this club"))
+    let found = sqlx::query_as(crate::db::fixed(format!("{SHELF} WHERE i.id = $1 AND c.club_id = $2"))).bind(item).bind(club).fetch_optional(&mut *db).await?;
+    let found = found.ok_or_else(|| Error::not_found("item at this club"))?;
+    Ok(booked(db, club, vec![found]).await?.remove(0))
+}
+
+/// The account and the tax of each item, from the product it is sold as.
+async fn booked(db: &mut PgConnection, club: Uuid, mut items: Vec<Shelf>) -> Result<Vec<Shelf>> {
+    items.iter_mut().for_each(|i| i.income = SHOP_INCOME.into());
+    if items.iter().all(|i| i.product_id.is_none()) {
+        return Ok(items);
+    }
+    let club = settings::as_it_is(&mut *db, club).await?;
+    let (books, rates) = (Books::read(db, &club, club.today).await?, settings::rates(db, club.id, club.today).await?);
+    for i in &mut items {
+        let Some(product) = i.product_id else { continue };
+        let as_sold = books.of(product);
+        i.tax_ppm = rates.get(&as_sold.tax_category).into_iter().flatten().map(|r| i64::from(r.1)).sum();
+        i.income = as_sold.ledger_code;
+        i.not_yet = as_sold.not_yet.map(|n| n.say(&club.name));
+    }
+    Ok(items)
 }
 
 pub async fn by_barcode(db: &mut PgConnection, barcode: &str, club: Uuid) -> Result<Option<Shelf>> {
-    Ok(sqlx::query_as(crate::db::fixed(format!(
+    let found: Option<Shelf> = sqlx::query_as(crate::db::fixed(format!(
         "{SHELF} WHERE c.club_id = $2 AND i.retired_at IS NULL AND i.id = (SELECT item_id FROM desk.item_barcode WHERE barcode = $1)"
     )))
     .bind(barcode)
     .bind(club)
-    .fetch_optional(db)
-    .await?)
+    .fetch_optional(&mut *db)
+    .await?;
+    Ok(booked(db, club, found.into_iter().collect()).await?.pop())
 }
 
 pub async fn matching(db: &mut PgConnection, club: Uuid, pattern: &str, limit: i64) -> Result<Vec<Shelf>> {
-    Ok(sqlx::query_as(crate::db::fixed(format!(
+    let found = sqlx::query_as(crate::db::fixed(format!(
         "{SHELF} WHERE c.club_id = $1 AND i.retired_at IS NULL AND lower(i.name) LIKE $2 ORDER BY i.name, i.id LIMIT $3"
     )))
     .bind(club)
     .bind(pattern)
     .bind(limit)
-    .fetch_all(db)
-    .await?)
+    .fetch_all(&mut *db)
+    .await?;
+    booked(db, club, found).await
 }
 
 /// Writes one movement of an item at a club. The count follows by itself.
@@ -110,10 +147,10 @@ pub struct StockFilter {
 #[utoipa::path(get, path = "/v1/stock", operation_id = "listStock", tag = "Stock", params(StockFilter), responses((status = 200, body = Vec<Shelf>)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<StockFilter>) -> Result<Json<Vec<Shelf>>> {
     caller.need_at("desk.use", q.club_id)?;
-    crate::access::Club::read(&mut *app.pool.acquire().await?, q.club_id).await?;
+    let mut db = app.pool.acquire().await?;
+    crate::access::Club::read(&mut db, q.club_id).await?;
     let search = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
-    Ok(Json(
-        sqlx::query_as(crate::db::fixed(format!(
+    let found = sqlx::query_as(crate::db::fixed(format!(
             "WITH lately AS MATERIALIZED (SELECT l.item_id, sum(l.quantity) AS sold FROM desk.sale s JOIN desk.sale_line l ON l.sale_id = s.id
                WHERE s.club_id = $1 AND s.kind = 'sale' AND s.created_at > now() - interval '30 days' AND l.item_id IS NOT NULL GROUP BY l.item_id)
              SELECT x.*, coalesce(n.sold, 0)::bigint AS sold_lately FROM ({SHELF} WHERE c.club_id = $1 AND i.retired_at IS NULL
@@ -125,9 +162,43 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<StockF
         .bind(search.as_deref().map(like))
         .bind(&search)
         .bind(q.low.unwrap_or(false))
-        .fetch_all(&app.pool)
-        .await?,
-    ))
+        .fetch_all(&mut *db)
+        .await?;
+    Ok(Json(booked(&mut db, q.club_id, found).await?))
+}
+
+/// A published product that items can be sold as.
+#[derive(Serialize, ToSchema)]
+pub struct ShopProduct {
+    pub id: Uuid,
+    pub name: String,
+    /// Millionths, added to the price.
+    pub tax_ppm: i64,
+    /// What has to be chosen before anything can be sold as this.
+    pub not_yet: Option<String>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AtShop {
+    pub club_id: Uuid,
+}
+
+/// What the items of a club can be sold as.
+#[utoipa::path(get, path = "/v1/stock/products", operation_id = "listShopProducts", tag = "Stock", params(AtShop),
+    responses((status = 200, body = Vec<ShopProduct>), (status = 404, body = Problem)))]
+pub async fn products(State(app): State<App>, caller: Caller, Query(q): Query<AtShop>) -> Result<Json<Vec<ShopProduct>>> {
+    caller.need_at("desk.use", q.club_id)?;
+    let mut db = app.pool.acquire().await?;
+    let club = settings::as_it_is(&mut db, q.club_id).await?;
+    let (books, rates) = (Books::read(&mut db, &club, club.today).await?, settings::rates(&mut db, club.id, club.today).await?);
+    let shop = catalog::for_booking(&mut db, club.id, club.today).await?;
+    let one = |p: &catalog::Version| {
+        let booked = books.of(p.item_id);
+        let tax_ppm = rates.get(&booked.tax_category).into_iter().flatten().map(|r| i64::from(r.1)).sum();
+        ShopProduct { id: p.item_id, name: p.title.clone(), tax_ppm, not_yet: booked.not_yet.map(|n| n.say(&club.name)) }
+    };
+    Ok(Json(shop.all("retail").map(one).collect()))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -137,8 +208,8 @@ pub struct ItemTerms {
     pub category: Option<String>,
     pub barcodes: Vec<String>,
     pub price_minor: i64,
-    /// Hundredths of a percent, added to the price.
-    pub tax_rate: i32,
+    /// The published product it is sold as at this club, which says its account and tax. A new item needs one. Leave it out to keep what there is.
+    pub product_id: Option<Uuid>,
     pub counted: bool,
     pub low_at: Option<i32>,
     /// How many are on the shelf now. Only for a new item.
@@ -152,9 +223,6 @@ fn check(terms: &ItemTerms) -> Result<(String, Option<String>, Vec<String>)> {
     }
     if terms.price_minor < 0 {
         return Err(Error::invalid("price_minor", "A price cannot be below zero."));
-    }
-    if !(0..=10_000).contains(&terms.tax_rate) {
-        return Err(Error::invalid("tax_rate", "Use a rate from 0 to 100 percent."));
     }
     if terms.low_at.is_some_and(|n| n < 0) {
         return Err(Error::invalid("low_at", "This cannot be below zero."));
@@ -192,6 +260,9 @@ async fn set_barcodes(tx: &mut PgConnection, item: Uuid, barcodes: &[String]) ->
 pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<ItemTerms>) -> Result<Answer> {
     caller.need_at("desk.use", body.club_id)?;
     let (name, category, barcodes) = check(&body)?;
+    if body.product_id.is_none() {
+        return Err(Error::invalid("product_id", "Choose what it is sold as."));
+    }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/stock");
     let tx = &mut change.tx;
     let club = Club::read(tx, body.club_id).await?;
@@ -215,16 +286,26 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
 }
 
 async fn put_on_shelf(tx: &mut PgConnection, item: Uuid, club: &Club, terms: &ItemTerms) -> Result<()> {
+    if let Some(product) = terms.product_id {
+        let club = settings::as_it_is(&mut *tx, club.id).await?;
+        let shop = catalog::for_booking(&mut *tx, club.id, club.today).await?;
+        if shop.item(product).is_none_or(|p| p.kind != "retail") {
+            return Err(Error::invalid("product_id", "Choose one of the shop items that are published at this club."));
+        }
+        if let Some(why) = Books::read(&mut *tx, &club, club.today).await?.of(product).not_yet {
+            return Err(Error::invalid("product_id", why.say(&club.name)));
+        }
+    }
     sqlx::query(
-        "INSERT INTO desk.item_club (item_id, club_id, price_minor, currency, tax_rate, low_at) VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (item_id, club_id) DO UPDATE SET price_minor = excluded.price_minor, tax_rate = excluded.tax_rate, low_at = excluded.low_at,
+        "INSERT INTO desk.item_club (item_id, club_id, price_minor, currency, product_id, low_at) VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (item_id, club_id) DO UPDATE SET price_minor = excluded.price_minor, product_id = coalesce(excluded.product_id, desk.item_club.product_id), low_at = excluded.low_at,
            version = desk.item_club.version + 1, updated_at = now()",
     )
     .bind(item)
     .bind(club.id)
     .bind(terms.price_minor)
     .bind(&club.currency)
-    .bind(terms.tax_rate)
+    .bind(terms.product_id)
     .bind(terms.low_at)
     .execute(tx)
     .await?;
@@ -404,12 +485,12 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
             if to.currency.trim() != before.currency.trim() {
                 return Err(Error::invalid("to_club_id", format!("{} uses another currency. Add the item there with its price first.", to.name)));
             }
-            sqlx::query("INSERT INTO desk.item_club (item_id, club_id, price_minor, currency, tax_rate, low_at) VALUES ($1, $2, $3, $4, $5, $6)")
+            sqlx::query("INSERT INTO desk.item_club (item_id, club_id, price_minor, currency, tax_rate, product_id, low_at) SELECT $1, $2, $3, $4, tax_rate, product_id, $6 FROM desk.item_club WHERE item_id = $1 AND club_id = $5")
                 .bind(id)
                 .bind(to.id)
                 .bind(before.price_minor)
                 .bind(&to.currency)
-                .bind(before.tax_rate)
+                .bind(body.club_id)
                 .bind(before.low_at)
                 .execute(&mut **tx)
                 .await

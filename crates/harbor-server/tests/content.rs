@@ -58,7 +58,7 @@ impl Club {
         let plan = sqlx::query_scalar("SELECT id FROM catalog.plan").fetch_one(&pool).await.unwrap();
         let (ada, ben) = (staff(&app, "Ada").await, staff(&app, "Ben").await);
         let mut c = Club { app, ada, ben, club, plan, price: String::new() };
-        c.out("account_map", json!({ "name": "Income", "account": "4000", "tax": "Services", "kinds": ["plan", "service"] }), None).await;
+        c.out("account_map", json!({ "name": "Income", "account": "income", "tax": "none", "kinds": ["plan", "service"] }), None).await;
         c.price = c.out("price", json!({ "product": plan, "amount": usd(10_000) }), None).await;
         c
     }

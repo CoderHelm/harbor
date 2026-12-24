@@ -17,9 +17,10 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::books::Books;
 use super::invoices::{Fixed, Line, hold};
 use super::owed::{self, Owed};
-use super::runs::{Ways, books, dues, payers};
+use super::runs::{Ways, dues, payers};
 use super::settings::{Club, Rates};
 use super::stops;
 use crate::app::App;
@@ -213,7 +214,7 @@ pub async fn of(db: &mut PgConnection, club: &Club, all: &[Known]) -> Result<Cor
     let lives: HashMap<Uuid, &Known> = all.iter().map(|k| (k.membership_id, k)).collect();
     let now: Vec<Owed> = days.iter().filter_map(|d| Some(owed::again(lives.get(&d.membership_id)?, d, &names))).collect();
     let mut costs: HashMap<Uuid, BTreeMap<Key, (i64, Uuid)>> = HashMap::new();
-    for ((account, _), due) in dues(&now, &payers(db, club, &now).await?, &books(db, club.id).await?, &Ways::default(), club) {
+    for ((account, _), due) in dues(&now, &payers(db, club, &now).await?, &Books::read(db, club, club.today).await?, &Ways::default()) {
         for (_, l) in due.lines {
             let (Some(d), Some(plan)) = (l.days, l.plan_id) else { continue };
             // Booked and taxed the way it was, unless the plan was not on the bill.

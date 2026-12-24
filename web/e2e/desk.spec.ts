@@ -540,18 +540,18 @@ test("scanned items are sold for cash, and one comes back", async () => {
   await scan("0850001000061");
   const basket = page.getByRole("region", { name: "Basket" });
   await expect(basket.getByText("Swim goggles", { exact: true })).toBeVisible();
-  await expect(basket.getByText("$52.26", { exact: true })).toBeVisible();
+  await expect(basket.getByText("$52.08", { exact: true })).toBeVisible();
   await axe();
   await pictures("desk-sell");
-  await basket.getByRole("button", { name: "Take $52.26" }).click();
+  await basket.getByRole("button", { name: "Take $52.08" }).click();
   const paying = page.getByRole("dialog");
   await paying.getByRole("radio", { name: "Cash" }).check();
   await paying.getByLabel(/Cash received/).fill("60");
-  await expect(paying.getByText("$7.74")).toBeVisible();
+  await expect(paying.getByText("$7.92")).toBeVisible();
   await axe();
   await pictures("desk-cash");
-  await paying.getByRole("button", { name: "Take $52.26" }).click();
-  await expect(page.getByRole("status").getByText("Change $7.74")).toBeVisible();
+  await paying.getByRole("button", { name: "Take $52.08" }).click();
+  await expect(page.getByRole("status").getByText("Change $7.92")).toBeVisible();
 
   await page.goto("/sales");
   await page.getByRole("table", { name: "Sales" }).getByRole("button").first().click();
@@ -560,11 +560,11 @@ test("scanned items are sold for cash, and one comes back", async () => {
   await dialog.getByLabel("How many of Swim goggles").selectOption("1");
   await dialog.getByLabel("Reason").fill("Too small");
   await pictures("sale-return");
-  await dialog.getByRole("button", { name: "Give back $26.13" }).click();
-  await expect(page.getByText("$26.13 given back.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Give back $26.04" }).click();
+  await expect(page.getByText("$26.04 given back.")).toBeVisible();
   // The list and the panel say the same sum, and the return leads to its sale.
   const row = page.getByRole("table", { name: "Sales" }).getByRole("row").filter({ hasText: "Return" }).first();
-  await expect(row).toContainText("$26.13Given back");
+  await expect(row).toContainText("$26.04Given back");
   await row.getByRole("button").click();
   await expect(page.getByRole("complementary").getByText("Given back", { exact: true })).toBeVisible();
   await pictures("sale-returned");

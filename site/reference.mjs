@@ -347,6 +347,7 @@ export const REFERENCE = [
       ["choosePayMethods", "Set the ways to pay", "Sets which ways to pay a club accepts at its desks."],
     ] },
     { slug: "stock", name: "Stock", object: "Shelf", about: "The items a club sells at its desks, and how many it has.", routes: [
+      ["listShopProducts", "List what items can be sold as", "Lists the published products a club can sell an item as, with the tax of each."],
       ["listStock", "List items", "Lists what a club sells and how many it has."],
       ["addItem", "Create an item", "Adds an item to what a club sells."],
       ["changeItem", "Update an item", "Changes an item and its price at a club."],
@@ -818,7 +819,8 @@ export const SAMPLES = {
   ledger_code: "income", default_ledger_code: "income", fee_ledger_code: "other_income", "LedgerAccount.code": "income", "LedgerAccount.name": "Membership income", "JournalRow.code": "receivable", "JournalRow.name": "Owed by members",
   tax_category: "sales", default_tax: "sales", "TaxCategory.code": "sales", "TaxCategory.name": "Sales", "TaxRate.name": "Sales tax",
   invoice_prefix: "INV-", credit_prefix: "CR-", grace_days: 3, terms_days: 14, refund_limit_minor: 10000, "DebtStep.after_days": 7, "UseGiftCard.code": "GIFT-7K2M-94QD",
-  "SettingsPart.code": "merchant", "SettingsPart.name": "Merchant account", "ProviderKind.code": "pretend", "ProviderKind.name": "Demo, with no real money", "ProviderAccount.key_name": "harbour", "ProviderAccount.state": "on", "DebtStep.action": "message",
+  "SettingsPart.code": "merchant", "SettingsPart.name": "Merchant account", "ProviderKind.code": "pretend", "ProviderKind.name": "Demo, with no real money", "ProviderAccount.key_name": "harbour", "ProviderAccount.state": "on", "DebtStep.action": "message", "ProductAccount.product": "One Club", "ProductAccount.kind": "plan", "ProductAccount.from": "product",
+  "BookingChange.product": "One Club", "BookingChange.account": "Membership income", "BookingChange.was_account": "Membership income", "BookingChange.was_ledger_code": "income", "BookingChange.tax": "Sales", "BookingChange.was_tax": "No tax", "BookingChange.was_tax_category": "none", "BookingChange.tax_difference_minor": 214995, "BookingChange.more_minor": 214995,
   "SharedBill.pays": "50 percent", "SharedBills.mark": "9f2c41d07ab35e8816c4f0aa",
   "OpenPart.because": "The bill of 1 January from the previous system.",
 
@@ -933,7 +935,7 @@ export const SAMPLES = {
   "InLine.name": "June Harrow", "InLine.reason": "owes", "InLine.words": "Overdue: 45.00 USD since 2030-01-01.", "InLine.since": "2030-01-15T17:48:00Z", "InLine.taken_by": "Jo Ek", "InLine.mine": true,
   "CameIn.happened_at": "2030-01-15T17:50:00Z", "CameIn.name": "Marcus Bell", "CameIn.how": "code", "CameIn.class": "Slow Yoga", "CameIn.class_starts_local": "2030-01-15T18:30", "CameIn.fresh": true, "CameIn.times": 1, "Floor.in_today": 412,
   "Guest.name": "Dov Santoro", "NewGuest.name": "Dov Santoro",
-  "Shelf.name": "Tennis balls", "Shelf.barcodes": ["0400000000017"], "Shelf.on_hand": 36, "Shelf.price_minor": 500, "Shelf.tax_rate": 800, "ItemTerms.name": "Tennis balls", "ItemTerms.barcodes": ["0400000000017"], "ItemTerms.price_minor": 500, "ItemTerms.tax_rate": 800,
+  "Shelf.name": "Tennis balls", "Shelf.barcodes": ["0400000000017"], "Shelf.on_hand": 36, "Shelf.price_minor": 500, "Shelf.tax_ppm": 85000, "Shelf.product": "Shop", "ShopProduct.name": "Shop", "ShopProduct.tax_ppm": 85000, "ItemTerms.name": "Tennis balls", "ItemTerms.barcodes": ["0400000000017"], "ItemTerms.price_minor": 500,
   "Movement.kind": "delivery", "Movement.quantity": 24, "NewMovement.quantity": 24,
   "CartLine.unit_minor": 500, "PayWith.method": "cash", "PayWith.amount_minor": 540,
   "SaleHead.net_minor": 500, "SaleHead.tax_minor": 40, "SaleHead.total_minor": 540, "SaleHead.number": 1284, "Sale.net_minor": 500, "Sale.tax_minor": 40, "Sale.total_minor": 540, "Sale.number": 1284,

@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::desk::{Place, agrees, id, member, person, place};
+use common::desk::{Place, agrees, id, member, person, place, shop};
 use common::{Browser, Client, Reply, with_key, with_person};
 use harbor::app::Job;
 use serde_json::{Value, json};
@@ -315,7 +315,7 @@ async fn a_new_link_after_growing_up_goes_to_themselves(pool: PgPool) {
 
 async fn thing(p: &Place, price: i64) -> Uuid {
     id(&p
-        .made("/v1/stock", json!({ "club_id": p.club, "name": "Racket", "barcodes": [], "price_minor": price, "tax_rate": 0, "counted": false, "on_hand": 0 }))
+        .made("/v1/stock", json!({ "club_id": p.club, "name": "Racket", "barcodes": [], "price_minor": price, "product_id": shop(&p.app.pool, 0).await, "counted": false, "on_hand": 0 }))
         .await)
 }
 
