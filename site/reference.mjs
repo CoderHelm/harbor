@@ -158,7 +158,7 @@ export const REFERENCE = [
       ["askCover", "Request cover", "Asks for another instructor to take a class."],
       ["takeCover", "Accept a cover request", "Takes a class over. The first to accept has it."],
       ["listUncovered", "List classes without a coach", "Lists the classes from now on that need somebody else, with the best coaches for each when you name a club."],
-      ["settleUncovered", "Settle classes without a coach", "Gives each class to a coach, asks several, or cancels it. At most 200 at a time. Each class is settled whole or left as it is, and the answer says which. Nobody is told unless you say so."],
+      ["settleUncovered", "Settle classes without a coach", "Gives each class to a coach, asks several, or cancels it. At most 50 at a time, and more in parts. Each class is settled whole or left as it is, and the answer says which. Nobody is told unless you say so."],
       ["withdrawCover", "Withdraw a cover request", "Withdraws a request when cover is no longer needed."],
     ] },
     { slug: "payroll", name: "Payroll", object: "Taught", about: "Classes taught, with their hours and pay.", routes: [
