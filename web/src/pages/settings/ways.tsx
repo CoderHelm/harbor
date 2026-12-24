@@ -1,7 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import api, { ask, Failure, once, type Schemas, sure } from "../../api";
+import api, { ask, Failure, type Schemas, sure } from "../../api";
+import { useKept } from "../../kept";
 import { many } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { openTrip, useArrival } from "./door";
@@ -53,13 +54,13 @@ export function Ways() {
     ...(options.data?.links ? [{ id: "link", name: "One time link", about: "Made where Harbor is running", state: "On", second: "", used: "" }] : []),
   ];
   return (
-    <Page title="Sign-in" about="How staff sign in to Harbor.">
+    <Page title="Sign in" about="How staff sign in to Harbor.">
       {providers.error ? <Failed error={providers.error} again={() => providers.refetch()} /> : !providers.data || !options.data ? <Loading rows={5} /> : (
         <>
           <div className="section">
             <List label="Ways to sign in" rows={rows} id={(r) => r.id} name={(r) => (r.to ? <Link to={r.to} className="opens">{r.name}</Link> : r.name)} sub={(r) => r.about}
               columns={[
-                { name: "State", phone: true, cell: (r) => r.state }, { name: "Two step", cell: (r) => r.second }, { name: "Used by", cell: (r) => r.used },
+                { name: "State", phone: true, cell: (r) => r.state }, { name: "Two step", cell: (r) => r.second || <span className="quiet">None</span> }, ...(rows.some((r) => r.used) ? [{ name: "Used by", cell: (r: Row) => r.used }] : []),
                 { name: "Edit", quiet: true, right: true, cell: (r) => r.to && <span className="link">Edit</span> },
               ]} />
           </div>
@@ -79,11 +80,11 @@ function Sessions() {
   const kept = useQuery({ queryKey: ["sign-in-settings"], queryFn: async () => { const r = await api.GET("/v1/sign-in/settings"); return { ...(await ask(Promise.resolve(r))), etag: r.response.headers.get("etag") ?? "" }; } });
   const [form, setForm] = useState<{ idle: number; hours: number }>();
   const now = form ?? (kept.data && { idle: kept.data.idle_minutes, hours: kept.data.session_hours });
-  const save = useMutation({
-    mutationFn: () => { const key = once(); return sure(() => api.PUT("/v1/sign-in/settings", { params: { header: { "If-Match": kept.data!.etag } }, headers: key, body: { idle_minutes: now!.idle, session_hours: now!.hours } })); },
-    onSuccess: async () => { await client.invalidateQueries({ queryKey: ["sign-in-settings"] }); client.invalidateQueries({ queryKey: ["session"] }); setForm(undefined); toast("Changes saved."); },
-  });
-  if (kept.error) return <Failed error={kept.error} />;
+  const save = useKept(
+    (_: void, key) => sure(() => api.PUT("/v1/sign-in/settings", { params: { header: { "If-Match": kept.data!.etag } }, headers: key, body: { idle_minutes: now!.idle, session_hours: now!.hours } })),
+    async () => { await client.invalidateQueries({ queryKey: ["sign-in-settings"] }); client.invalidateQueries({ queryKey: ["session"] }); setForm(undefined); toast("Changes saved."); },
+  );
+  if (kept.error) return <Failed error={kept.error} again={() => kept.refetch()} />;
   if (!now) return null;
   const pick = (have: number, list: number[]) => [...new Set([...list, have])].toSorted((a, b) => a - b);
   return (
@@ -103,10 +104,10 @@ function Sessions() {
 export function Way() {
   const { id, kind } = useParams();
   const providers = useProviders();
-  const nothing = <Page title="Sign-in"><Empty title="There is no such provider" action={<LinkButton to="/settings/sign-in">Go to Sign-in</LinkButton>} /></Page>;
+  const nothing = <Page title="Sign in"><Empty title="There is no such provider" action={<LinkButton to="/settings/sign-in">Go to Sign in</LinkButton>} /></Page>;
   if (kind) return kinds[kind] ? <Setup key={kind} kind={kind} /> : nothing;
-  if (providers.error) return <Page title="Sign-in"><Failed error={providers.error} again={() => providers.refetch()} /></Page>;
-  if (!providers.data) return <Page title="Sign-in"><Loading /></Page>;
+  if (providers.error) return <Page title="Sign in"><Failed error={providers.error} again={() => providers.refetch()} /></Page>;
+  if (!providers.data) return <Page title="Sign in"><Loading /></Page>;
   const p = providers.data.find((p) => p.id === id);
   return p ? <Setup key={p.id} kind={p.kind} saved={p} /> : nothing;
 }
@@ -124,9 +125,8 @@ function Setup({ kind, saved }: { kind: string; saved?: Provider }) {
   const settle = () => { for (const key of ["providers", "sign-in", "audit"]) client.invalidateQueries({ queryKey: [key] }); };
   useArrival((purpose) => { if (purpose === "try") settle(); });
   const set = (field: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [field]: e.target.value });
-  const save = useMutation({
-    mutationFn: () => {
-      const key = once();
+  const save = useKept(
+    (_: void, key) => {
       // Proof someone set up through the API is kept as it is.
       const proof = form.second ? (saved?.proof_claim ? { claim: saved.proof_claim, values: saved.proof_values } : { claim: "amr", values: ["mfa"] }) : { claim: "", values: [] };
       const common = { name: form.name, client_id: form.client_id, domains: form.domains.split(/[\s,]+/).filter(Boolean), proof };
@@ -135,16 +135,16 @@ function Setup({ kind, saved }: { kind: string; saved?: Provider }) {
         ? sure(() => api.PATCH("/v1/sign-in/providers/{id}", { params: { path: { id: saved.id }, header: { "If-Match": `"${saved.version}"` } }, headers: key, body: { ...common, ...(issuer !== saved.issuer ? { issuer } : {}), ...(form.client_secret ? { client_secret: form.client_secret } : {}) } }))
         : sure(() => api.POST("/v1/sign-in/providers", { headers: key, body: { ...common, kind, issuer, client_secret: form.client_secret, address: window.location.origin, groups_claim: k.groups && "groups" } }));
     },
-    onSuccess: (p) => { settle(); setForm((f) => ({ ...f, client_secret: "" })); setEditing(false); if (!saved) go(`/settings/sign-in/${p.id}`, { replace: true }); },
-  });
-  const turn = useMutation({
-    mutationFn: (on: boolean) => { const key = once(); const params = { path: { id: saved!.id } }; return sure(() => (on ? api.POST("/v1/sign-in/providers/{id}/on", { params, headers: key }) : api.POST("/v1/sign-in/providers/{id}/off", { params, headers: key }))); },
-    onSuccess: (_, on) => { settle(); toast(`Sign-in with ${saved!.name} is ${on ? "on" : "off"}.`); },
-  });
-  const remove = useMutation({
-    mutationFn: () => { const key = once(); return sure(() => api.DELETE("/v1/sign-in/providers/{id}", { params: { path: { id: saved!.id } }, headers: key })); },
-    onSuccess: () => { settle(); toast(`${saved!.name} is removed.`); go("/settings/sign-in"); },
-  });
+    (p) => { settle(); setForm((f) => ({ ...f, client_secret: "" })); setEditing(false); if (!saved) go(`/settings/sign-in/${p.id}`, { replace: true }); },
+  );
+  const turn = useKept(
+    (on: boolean, key) => { const params = { path: { id: saved!.id } }; return sure(() => (on ? api.POST("/v1/sign-in/providers/{id}/on", { params, headers: key }) : api.POST("/v1/sign-in/providers/{id}/off", { params, headers: key }))); },
+    (_, on) => { settle(); toast(`Sign-in with ${saved!.name} is ${on ? "on" : "off"}.`); },
+  );
+  const remove = useKept(
+    (_: void, key) => sure(() => api.DELETE("/v1/sign-in/providers/{id}", { params: { path: { id: saved!.id } }, headers: key })),
+    () => { settle(); toast(`${saved!.name} is removed.`); go("/settings/sign-in"); },
+  );
   const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
   const placed = ["name", "issuer", "client_id", "client_secret", "domains"].some(wrong);
   const trial = saved?.trial as Trial | null | undefined;
@@ -223,8 +223,8 @@ function Groups({ provider: p, hint, seen }: { provider: Provider; hint: string;
   const none = { group_value: "", label: "", role_id: "", clubs: null as string[] | null };
   const [form, setForm] = useState<typeof none>();
   const settle = () => client.invalidateQueries({ queryKey: ["providers"] });
-  const add = useMutation({ mutationFn: () => { const key = once(); return sure(() => api.POST("/v1/sign-in/providers/{id}/groups", { params: { path: { id: p.id } }, headers: key, body: form! })); }, onSuccess: () => { setForm(undefined); settle(); toast("Group added."); } });
-  const drop = useMutation({ mutationFn: (rule: string) => { const key = once(); return sure(() => api.DELETE("/v1/sign-in/providers/{id}/groups/{rule}", { params: { path: { id: p.id, rule } }, headers: key })); }, onSuccess: () => { settle(); toast("Group removed."); } });
+  const add = useKept((_: void, key) => sure(() => api.POST("/v1/sign-in/providers/{id}/groups", { params: { path: { id: p.id } }, headers: key, body: form! })), () => { setForm(undefined); settle(); toast("Group added."); });
+  const drop = useKept((rule: string, key) => sure(() => api.DELETE("/v1/sign-in/providers/{id}/groups/{rule}", { params: { path: { id: p.id, rule } }, headers: key })), () => { settle(); toast("Group removed."); });
   if (!roles.data || !clubs.data) return null;
   const wrong = (field: string) => (add.error instanceof Failure && add.error.field === field ? add.error.message : undefined);
   return (

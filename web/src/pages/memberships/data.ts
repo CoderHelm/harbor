@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import api, { ask, once, type Schemas, sure } from "../../api";
+import api, { ask, onceFor, type Schemas, sure } from "../../api";
 import { date, every, many, money } from "../../format";
 import { toast } from "../../ui";
 
@@ -34,7 +34,7 @@ export function useFresh() {
 export function useUndo() {
   const fresh = useFresh();
   return async (entry: { id: string; version: number }) => {
-    await sure(() => api.POST("/v1/membership-changes/{id}/undo", { params: seen(entry.id, entry.version), headers: once() }));
+    await sure(() => api.POST("/v1/membership-changes/{id}/undo", { params: seen(entry.id, entry.version), headers: onceFor(entry.id, entry.version) }));
     fresh();
   };
 }

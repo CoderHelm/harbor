@@ -116,7 +116,7 @@ for (const [who, cents, turned] of [
       await record.click();
       await expect.poll(() => keys.length).toBe(press);
       await expect(record).toBeEnabled();
-      await expect(dialog.getByRole("alert")).toBeVisible();
+      await expect(dialog.getByRole("alert")).toContainText(press === 1 || turned.status === 429 ? "Harbor is busy right now" : /./);
     }
     // Harbor knows the key, and answers with the payment it has already taken.
     await record.click();
@@ -242,7 +242,7 @@ test("with all clubs chosen the pages of one club open with a line about each", 
     const first = clubs.locator(".opens").first(), club = await first.innerText();
     await first.click();
     await expect(clubs).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^Club: / })).toHaveAccessibleName(`Club: ${club}. Change`);
+    await expect(page.getByRole("button", { name: /^Shown: / })).toHaveAccessibleName(`Shown: ${club}. Change`);
   }
 });
 

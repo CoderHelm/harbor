@@ -18,7 +18,7 @@ Your copy is deleted after three hours. The bar at the top says when. Do not typ
 
 ## 2. Open the Today page
 
-**Today** says what needs somebody, such as people who owe money. Press **View** beside a line to see who is behind it.
+**Overview** says what needs somebody, such as people who owe money. Press **View** beside a line to see who is behind it.
 
 ![The Today page with five things that need attention, each with a link to the people](../images/today-light.webp)
 
@@ -41,7 +41,7 @@ Every change to a membership works like this. You see what it does before you sa
 
 ## 5. Open a class
 
-Open **Schedule** and press **View** beside a class. The panel shows the coach, the room and everybody who is booked. **Book someone** says at once whether a person may come.
+Open **Calendar** and press **View** beside a class. The panel shows the coach, the room and everybody who is booked. **Book someone** says at once whether a person may come.
 
 ## 6. Switch to another role
 

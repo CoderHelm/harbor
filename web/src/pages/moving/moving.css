@@ -8,4 +8,4 @@
 .aside .links { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 12px; } .aside .links a { color: var(--blue); font-weight: 600; }
 .facts code { overflow-wrap: anywhere; }
 @media (max-width: 820px) { .on-phone { display: block; margin-top: 6px; } .lead { display: grid; gap: 16px; } .lead .actions { flex-wrap: wrap; } }
-@media print { .bar, .views, .skip, .pages, .now, .top .actions, .section .links, .aside .links, .lead .actions { display: none !important; } .columns { display: block; } body:has(.sheet) .section:not(.sheet .section) { display: none; } tr { break-inside: avoid; } }
+@media print { .bar, .views, .skip, .now, .top .actions, .section .links, .aside .links, .lead .actions { display: none !important; } .columns { display: block; } body:has(.sheet) .section:not(.sheet .section) { display: none; } tr { break-inside: avoid; } }

@@ -1,7 +1,8 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useDeferredValue, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import api, { ask, Failure, once, spent } from "../api";
+import api, { ask, Failure } from "../api";
+import { useKept } from "../kept";
 import { useClub } from "../club";
 import { age, count, money, phone } from "../format";
 import { useMay } from "../session";
@@ -36,7 +37,6 @@ export function Members() {
   });
   const totals = useOverview().data?.totals;
   const everyone = useCount("", club);
-  const counts = [at || !totals ? everyone : count(totals.people), useCount("owes", club), useCount("frozen", club), useCount("ending_soon", club)];
   const rows = people.data?.pages.flatMap((p) => p.people) ?? [];
   const total = people.data?.pages[0]?.count ?? 0;
   const address = (value: string) => { const q = new URLSearchParams(query); if (value) q.set("standing", value); else q.delete("standing"); return `/members${q.size ? `?${q}` : ""}`; };
@@ -44,7 +44,7 @@ export function Members() {
   const nobody = !rows.length && !search && !standing && !club;
   return (
     <Page title="Members" about={!nobody && about} actions={<>{!nobody && sells && <LinkButton to="/members/join">Sell a membership</LinkButton>}{writes && <Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}</>}>
-      <Views label="Views" items={views.map(([value, name], n) => ({ to: address(value), name, count: counts[n], on: standing === value }))} />
+      <Views label="Views" items={views.map(([value, name]) => ({ to: address(value), name, on: standing === value }))} />
       <Search label="Search members" hint="Name, email, phone or card number" value={text} onChange={setText} results={total > 0 && (search || standing) && `${howMany(total)} ${total === 1 ? "person" : "people"}`}>
         <select aria-label="Status" value={standing} onChange={(e) => set("standing", e.target.value)}>{statuses.map(([v, w]) => <option key={v} value={v}>{w}</option>)}</select>
       </Search>
@@ -75,15 +75,13 @@ export function AddPerson({ onClose, clubs, club, typed = "", onAdded }: { onClo
   const [first = "", ...last] = typed.split(/\s+/);
   const go = useNavigate();
   const client = useQueryClient();
-  const [key] = useState(once);
-  const add = useMutation({
-    mutationFn: (form: FormData) => {
+  const add = useKept(
+    (form: FormData, key) => {
       const get = (name: string) => String(form.get(name) ?? "").trim() || null;
       return ask(api.POST("/v1/people", { headers: key, body: { first_name: get("first_name") ?? "", last_name: get("last_name") ?? "", birth_date: get("birth_date"), email: get("email"), phone: get("phone"), home_club_id: get("home_club_id") } }));
     },
-    onSuccess: (p) => { client.invalidateQueries({ queryKey: ["people"] }); client.invalidateQueries({ queryKey: ["overview"] }); if (onAdded) onAdded({ id: p.id, name: `${p.first_name} ${p.last_name}` }); else go(`/members/${p.id}`); },
-    onError: (e) => { if (spent(e)) Object.assign(key, once()); },
-  });
+    (p) => { client.invalidateQueries({ queryKey: ["people"] }); client.invalidateQueries({ queryKey: ["overview"] }); if (onAdded) onAdded({ id: p.id, name: `${p.first_name} ${p.last_name}` }); else go(`/members/${p.id}`); },
+  );
   const wrong = wrongIn(add, ["first_name", "last_name"]);
   const placed = add.error instanceof Failure && ["first_name", "last_name", "birth_date", "email", "phone"].includes(add.error.field ?? "");
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); if (!add.isPending) add.mutate(new FormData(e.currentTarget)); };

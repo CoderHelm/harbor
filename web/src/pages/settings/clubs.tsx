@@ -1,7 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router";
-import api, { ask, Failure, once, spent, sure } from "../../api";
+import api, { ask, Failure, sure } from "../../api";
+import { useKept } from "../../kept";
 import { countries, currencies, currencyOf, likelyCountry } from "../../countries";
 import { Button, Choose, Empty, Failed, Field, LinkButton, List, Loading, Page, toast } from "../../ui";
 
@@ -10,7 +11,7 @@ export function Clubs() {
   return (
     <Page title="Clubs" actions={<LinkButton kind="main" to="/settings/clubs/new">Add a club</LinkButton>}>
       {clubs.error ? <Failed error={clubs.error} again={() => clubs.refetch()} /> : !clubs.data ? <Loading rows={3} /> : !clubs.data.length ? <Empty title="No clubs yet" /> : (
-        <List label="Clubs" rows={clubs.data} id={(c) => c.id} first="Club" name={(c) => c.name} columns={[{ name: "Time zone", cell: (c) => c.time_zone.replaceAll("_", " ") }, { name: "Currency", right: true, phone: true, cell: (c) => c.currency }]} />
+        <List label="Clubs" rows={clubs.data} id={(c) => c.id} first="Club" name={(c) => c.name} columns={[{ name: "Time zone", cell: (c) => c.time_zone.split("/").at(-1)!.replaceAll("_", " ") }, { name: "Currency", right: true, phone: true, cell: (c) => c.currency }]} />
       )}
     </Page>
   );
@@ -21,16 +22,14 @@ export function NewClub() {
   const client = useQueryClient();
   const [lists] = useState(() => ({ countries: countries(), currencies: currencies(), zones: Intl.supportedValuesOf("timeZone") }));
   const [form, setForm] = useState(() => { const country = likelyCountry(); return { name: "", country, currency: currencyOf(country), time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }; });
-  const [key] = useState(once);
-  const add = useMutation({
-    mutationFn: () => sure(() => api.POST("/v1/clubs", { headers: key, body: form })),
-    onSuccess: () => {
+  const add = useKept(
+    (_: void, key) => sure(() => api.POST("/v1/clubs", { headers: key, body: form })),
+    () => {
       toast(`${form.name.trim()} is added.`);
       for (const k of ["clubs", "overview", "audit"]) client.invalidateQueries({ queryKey: [k] });
       go("/settings/clubs");
     },
-    onError: (e) => { if (spent(e)) Object.assign(key, once()); },
-  });
+  );
   const wrong = (field: string) => (add.error instanceof Failure && add.error.field === field ? add.error.message : undefined);
   const set = (more: Partial<typeof form>) => setForm({ ...form, ...more });
   // A browser may say its zone by a name the list has not.

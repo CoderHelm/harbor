@@ -3,8 +3,18 @@ import api, { ask, type Schemas } from "./api";
 
 export type Session = Schemas["Session"];
 
+const KEPT = "harbor-session";
+/** The last answer, so that the menu and the page are there before the server has said who this is. It is asked every time, and lets nobody in: without a sign-in every request is refused. */
+export function keepSession(session?: Session) {
+  if (session) return localStorage.setItem(KEPT, JSON.stringify({ ...session, email: "", proved_until: null }));
+  localStorage.removeItem(KEPT);
+  // The names somebody chose last go with them.
+  for (const key of Object.keys(localStorage)) if (key.startsWith("harbor-recent:")) localStorage.removeItem(key);
+}
+const kept = (): Session | undefined => { try { return JSON.parse(localStorage.getItem(KEPT) ?? "") as Session; } catch { return undefined; } };
+
 /** Who is signed in, and what they may do where. */
-export const useSession = () => useQuery({ queryKey: ["session"], queryFn: () => ask(api.GET("/v1/session")), staleTime: 60_000 });
+export const useSession = () => useQuery({ queryKey: ["session"], queryFn: () => ask(api.GET("/v1/session")), staleTime: 60_000, initialData: kept, initialDataUpdatedAt: 0 });
 
 /** Whether a session may do any of these at any club. It only decides what is shown: the server checks everything again. */
 export const may = (session: Session | undefined, any?: string[]) => !any || any.some((p) => session && p in session.permissions);

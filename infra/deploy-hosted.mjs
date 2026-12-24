@@ -64,6 +64,9 @@ async function create(o, io, at, release) {
   // One Harbor for one club is an install like any other. This is for many, and a release has to know how.
   const known = JSON.parse(release.template).Parameters;
   if (!known.Hosting) throw new Error(`${release.version} cannot hold more than one team yet. Nothing was made.`);
+  // The stack asks this too, but only once its first parts are made. A role that may not ask leaves it to the stack.
+  const { AccountLimit: limit } = await io.aws(["lambda", "get-account-settings"], { region: REGION }).catch(() => ({}));
+  if (limit && limit.UnreservedConcurrentExecutions < 160) throw new Error(`This account has ${limit.UnreservedConcurrentExecutions} of Lambda's concurrent executions free, and many teams need 160. Ask AWS for more under Service Quotas, Lambda, Concurrent executions. Nothing was made.`);
   io.say(`${at.name} is not there yet. Making it with ${release.version}.`);
   if (!o.yes && !/^y(es)?$/i.test(await io.ask("Make it (yes/no)"))) { io.say("Nothing was made."); return 1; }
   const wanted = { AdminEmail: o.email, Stage: o.name, Hosting: "many", Hostname: o.host, HostedZone: o.zone, DatabaseMin: "0.5", RolesBoundary: o.boundary, AccountInNames: "off" };

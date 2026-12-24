@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, useEffect, useRef, useState } from "react";
-import api, { ask, Failure, once, type Schemas } from "../../api";
+import api, { ask, Failure, type Schemas } from "../../api";
 import { ago, many } from "../../format";
 import { everywhere, useMay, useSession } from "../../session";
 import { Area, Button, Dialog, Empty, Facts, Failed, Loading, More, Page, Search, SidePanel, toast } from "../../ui";
@@ -51,7 +51,7 @@ function Send({ file, onClose, onDone }: { file: File; onClose: () => void; onDo
   const [error, setError] = useState<string>();
   const send = useMutation({
     mutationFn: async () => {
-      const made = await ask(api.POST("/v1/content/images", { headers: once(), body: { name: file.name, size: file.size, alt } }));
+      const made = await ask(api.POST("/v1/content/images", { body: { name: file.name, size: file.size, alt } }));
       if (!made.url) throw new Failure("This image was announced before. Add it again.", 0);
       const reply = await fetch(made.url, { method: "PUT", body: file, headers: made.url.startsWith("/") ? { "x-harbor-request": "1" } : {} }).catch(() => undefined);
       if (!reply?.ok) throw new Failure("The image did not arrive. Check your connection and try again.", 0);

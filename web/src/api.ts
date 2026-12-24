@@ -12,7 +12,7 @@ export default client;
 
 /** A failure in words a person can act on. */
 export class Failure extends Error {
-  constructor(message: string, readonly status: number, readonly field?: string | null, readonly kind?: string) {
+  constructor(message: string, readonly status: number, readonly field?: string | null, readonly kind?: string, /** Seconds until another try is worth it, when Harbor said so. */ readonly after?: number) {
     super(message);
   }
 }
@@ -23,6 +23,9 @@ export class Failure extends Error {
  * earlier try went through: its answer may have been lost, and this one turned away before Harbor saw it.
  */
 export const spent = (e: unknown) => e instanceof Failure && e.kind === "key_reused";
+
+/** Too much at once, in Harbor or in front of it. */
+const crowded = (status: number) => status === 429 || status === 502 || status === 503 || status === 504;
 
 type Reply<T> = { data?: T; error?: unknown; response: Response };
 
@@ -38,7 +41,8 @@ export async function ask<T>(request: Promise<Reply<T>>): Promise<T> {
   const problem = (reply.error ?? {}) as Partial<Schemas["Problem"]>;
   if (problem.type === "locked" || problem.type === "signed_out" || problem.type === "checking") window.dispatchEvent(new CustomEvent("harbor-door", { detail: problem.type }));
   if (problem.type === "key_reused") problem.detail = "An earlier try went through, with other details than these. Look at what was saved before you do this too.";
-  throw new Failure(problem.detail ?? "Something went wrong. Try again.", reply.response.status, problem.field, problem.type);
+  const { status, headers } = reply.response;
+  throw new Failure(problem.detail ?? (crowded(status) ? "Harbor is busy right now. Try again in a moment." : "Something went wrong. Try again."), status, problem.field, problem.type, Number(headers.get("retry-after")) || undefined);
 }
 
 let prove: (() => Promise<boolean>) | undefined;
@@ -57,15 +61,28 @@ export async function sure<T>(request: () => Promise<Reply<T>>): Promise<T> {
 }
 
 /** One key for one intention, so pressing twice or a retry never does it twice. */
-export const once = () => ({ "idempotency-key": crypto.randomUUID() });
+export const once = (): Key => ({ "idempotency-key": crypto.randomUUID() });
+/** The same without a place to keep it, for what can be done to this version of a record a single time. */
+export const onceFor = (id: string, version: number): Key => ({ "idempotency-key": `${id}-${version}` });
+export type Key = { "idempotency-key": string };
 
 export const queries = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 15_000,
-      retry: (count, error) => (error instanceof Failure && error.kind === "checking" ? count < 20 : count < 2 && !(error instanceof Failure && error.status >= 400 && error.status < 500)),
+      retry: (count, error) => (error instanceof Failure && error.kind === "checking" ? count < 20 : count < 2 && !(error instanceof Failure && error.status >= 400 && error.status < 500 && !(error.status === 429 && !error.kind))),
+      // Not all at the same moment, or a crowd comes back as a crowd.
+      retryDelay: (count, error) => ((error instanceof Failure && error.after) || 2 ** count) * 1000 * (1 + Math.random() / 2),
     },
     // A change is only ever sent again by a person.
     mutations: { retry: false },
   },
 });
+
+/** Asks an address that has no types yet, with the same failures as `ask`. */
+export async function read<T>(path: string, query: Record<string, string | number | string[] | undefined> = {}, body?: unknown, method = body === undefined ? "GET" : "POST", headers: Record<string, string> = {}): Promise<T> {
+  const q = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) for (const v of Array.isArray(value) ? value : [value]) if (v !== undefined && v !== "") q.append(name, String(v));
+  const sent = fetch(`${path}${q.size ? `?${q}` : ""}`, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { "x-harbor-request": "1", ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers } });
+  return ask(sent.then(async (response) => { const said = (await response.json().catch(() => undefined)) as T; return response.ok ? { data: said, response } : { error: said, response }; }));
+}

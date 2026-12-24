@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import api, { ask, Failure, once, type Schemas } from "../../api";
+import api, { ask, Failure, type Schemas } from "../../api";
+import { useKept } from "../../kept";
 import { useClub, useToday } from "../../club";
 import { date, local, many } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Effect, Failed, Field, Loading, toast } from "../../ui";
-import { type Item, type Kind, shown, useAddress, type Values } from "./data";
+import { type Item, type Kind, newOne, shown, useAddress, type Values } from "./data";
 import { Fields, slug } from "./fields";
 import { act, sent } from "./saving";
 
@@ -20,19 +21,19 @@ export function New({ kind, start = {}, goesWith, onClose, onMade }: { kind: Kin
   const plain = ["text", "money", "number", "percent", "link", "choice"];
   const fields = kind.fields.filter((f) => (f.name === kind.title_from || (f.required && plain.includes(f.type) && f.start == null)) && !(f.name in start)).slice(0, 4);
   const missing = (f: string) => (tried && values[f] === undefined ? "This is needed." : undefined);
-  const make = useMutation({
-    mutationFn: () => {
+  const make = useKept(
+    (_: void, key) => {
       const all = { ...values };
       const path = kind.fields.find((f) => f.type === "slug");
       if (path && !all[path.name]) all[path.name] = slug(String(all[kind.title_from] ?? "")).replace(/\//g, "-");
-      return ask(api.POST("/v1/content", { headers: once(), body: { kind: kind.code, values: sent(all), goes_with: goesWith } }));
+      return ask(api.POST("/v1/content", { headers: key, body: { kind: kind.code, values: sent(all), goes_with: goesWith } }));
     },
-    onSuccess: (item) => {
+    (item) => {
       void client.invalidateQueries({ queryKey: ["content"] });
       onClose();
       if (onMade) onMade(item); else go(address(kind.code, item.id));
     },
-  });
+  );
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
@@ -40,7 +41,7 @@ export function New({ kind, start = {}, goesWith, onClose, onMade }: { kind: Kin
   };
   const currency = clubs.find((c) => c.id === ((start.clubs as string[] | undefined)?.[0] ?? club))?.currency ?? clubs[0]?.currency ?? "USD";
   return (
-    <Dialog title={`New ${kind.name.toLowerCase()}`} onClose={onClose}>
+    <Dialog title={newOne(kind)} onClose={onClose}>
       <form onSubmit={submit}>
         <Fields fields={fields.map((f) => ({ ...f, help: f.help?.startsWith("Leave") ? null : f.help }))} values={values} currency={currency} epoch={0} wrong={missing} set={(f, v) => setValues((old) => { const next = { ...old }; if (v === undefined || v === "") delete next[f]; else next[f] = v; return next; })} />
         <Trouble error={make.error} />
@@ -137,15 +138,15 @@ export function IntoRelease({ item, onClose, onDone }: { item: Item; onClose: ()
   const [chosen, setChosen] = useState<string>();
   const to = chosen ?? open[0]?.id ?? "new";
   const [name, setName] = useState("");
-  const put = useMutation({
-    mutationFn: async (): Promise<unknown> => {
+  const put = useKept(
+    async (_: void, key): Promise<unknown> => {
       const r = open.find((x) => x.id === to);
       return r
         ? ask(api.PATCH("/v1/content/releases/{id}", { params: { path: { id: r.id }, header: { "If-Match": `"${r.version}"` } }, body: { add: [item.id] } }))
-        : ask(api.POST("/v1/content/releases", { headers: once(), body: { name, add: [item.id] } }));
+        : ask(api.POST("/v1/content/releases", { headers: key, body: { name, add: [item.id] } }));
     },
-    onSuccess: () => { toast(`${item.title} is in the release.`); onDone(); onClose(); },
-  });
+    () => { toast(`${item.title} is in the release.`); onDone(); onClose(); },
+  );
   return (
     <Dialog title="Put in a release" onClose={onClose}>
       {!q.data ? q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={1} /> : (

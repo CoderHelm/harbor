@@ -25,7 +25,7 @@ A freeze pauses a membership. The member pays what the rule for this kind of fre
 - **Lost**: nobody on the membership can come in while it is frozen.
 - **Terms**: what the rule allows in a year, and how much of it this uses.
 
-If you do not know the last day, tick **No last day yet**. The member then shows on **Today** until somebody gives it an end.
+If you do not know the last day, tick **No last day yet**. The member then shows on **Overview** until somebody gives it an end.
 
 ## End a freeze
 
