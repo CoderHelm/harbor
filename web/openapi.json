@@ -7635,7 +7635,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Say that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again.",
+        "summary": "Say that Harbor charges for new memberships, that one is the same as another under a new number, or that a change of one it charges is right. Then the files are checked again.",
         "operationId": "settleArrivals",
         "parameters": [
           {
@@ -18073,7 +18073,7 @@
       },
       "Arrival": {
         "type": "object",
-        "description": "A new membership at a club that Harbor charges.",
+        "description": "A membership that waits at a club that Harbor charges: a new one, or one whose price or terms the files change.",
         "required": [
           "number",
           "person",
@@ -18110,6 +18110,13 @@
           },
           "currency": {
             "type": "string"
+          },
+          "differs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArrivalChange"
+            },
+            "description": "What the files change of one that Harbor charges already, as it is in Harbor and as the files have it. Empty for a new one."
           },
           "ends_on": {
             "type": [
@@ -18167,6 +18174,17 @@
           "starts_on": {
             "type": "string",
             "format": "date"
+          },
+          "was": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ArrivalPrice",
+                "description": "What Harbor charges for it now. Missing for a new one."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -18209,7 +18227,7 @@
           },
           "same": {
             "type": "boolean",
-            "description": "False when Harbor may charge for it. True when both are one membership. The old number then takes the new one, and the later last billed day stays."
+            "description": "False when Harbor may charge for it, or for a change when Harbor may charge what the files say. True when both are one membership. The old number then takes the new one, and the later last billed day stays."
           }
         }
       },
@@ -18258,6 +18276,27 @@
             "description": "Everybody it covers."
           },
           "plan": {
+            "type": "string"
+          }
+        }
+      },
+      "ArrivalPrice": {
+        "type": "object",
+        "required": [
+          "amount_minor",
+          "currency",
+          "cadence"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cadence": {
+            "type": "string",
+            "description": "`monthly`, `yearly` or `once`."
+          },
+          "currency": {
             "type": "string"
           }
         }
@@ -22501,7 +22540,7 @@
             "items": {
               "$ref": "#/components/schemas/Arrival"
             },
-            "description": "New memberships that Harbor would charge for. They stay out until a person says so."
+            "description": "New memberships that Harbor would charge for, and changes of those it charges already. They wait until a person says yes.\nOne can stand in more than one file, and one answer counts for all of them."
           }
         }
       },
