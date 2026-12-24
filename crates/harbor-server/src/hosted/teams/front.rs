@@ -93,6 +93,7 @@ pub const OPEN: &[&str] = &[
     "relationships",
     "rentals",
     "reports",
+    "requests",
     "roles",
     "run-by",
     "schedule",
@@ -106,8 +107,38 @@ pub const OPEN: &[&str] = &[
     "teams",
     "terminals",
 ];
-/// Whoever runs the server updates it, for all teams at once.
-pub const CLOSED: &[&str] = &["updates"];
+/// Whoever runs the server updates it, for all teams at once. A team lets in no website and no app.
+pub const CLOSED: &[&str] = &["apps", "public", "updates"];
+/// Members cannot sign in at a team, and it has no desk, papers or messages. What belongs to those is not there.
+pub const NOT_HERE: &[&str] = &[
+    "access",
+    "attachments",
+    "audit",
+    "desk",
+    "document-keeping",
+    "document-requirements",
+    "document-rules",
+    "document-templates",
+    "documents",
+    "email-changes",
+    "event-types",
+    "letter-rules",
+    "machine",
+    "me",
+    "member-sign-in",
+    "message-adapters",
+    "message-kinds",
+    "message-rules",
+    "message-setup",
+    "message-stops",
+    "messages",
+    "oauth",
+    "sign",
+    "stock",
+    "unsubscribe",
+    "webhook-deliveries",
+    "webhooks",
+];
 
 const LINK_LASTS: Duration = Duration::minutes(20);
 const STAYS: Duration = Duration::hours(12);
@@ -196,10 +227,10 @@ async fn pass_on(front: &Front, host: &str, mut request: Request) -> Result<Resp
         return own::answer(teams, team, request).instrument(span).await;
     }
     if !OPEN.contains(&area) {
-        return Err(if CLOSED.contains(&area) {
-            Error::forbidden("Harbor is kept up to date for you here, for everybody at once.")
-        } else {
-            Error::not_found("page")
+        return Err(match area {
+            "updates" => Error::forbidden("Harbor is kept up to date for you here, for everybody at once."),
+            _ if CLOSED.contains(&area) => Error::forbidden("Websites and apps cannot be let in here yet."),
+            _ => Error::not_found("page"),
         });
     }
     let people_may_change = !request.method().is_safe() && (area == "staff" || path == "/v1/session/return");
@@ -572,11 +603,13 @@ mod tests {
 
     #[test]
     fn every_area_of_the_api_is_open_or_closed_on_purpose() {
-        for path in crate::app::openapi().paths.paths.keys() {
+        // What is outside /v1 is closed before its area is looked at.
+        for path in crate::app::openapi().paths.paths.keys().filter(|p| p.starts_with("/v1/")) {
             let area = path.trim_start_matches("/v1/").split('/').next().unwrap();
-            assert!(
-                OPEN.contains(&area) != CLOSED.contains(&area),
-                "{area} is new: say in OPEN or CLOSED whether hosted teams have it, and why in docs/hosted-doors.md"
+            assert_eq!(
+                [OPEN, CLOSED, NOT_HERE].iter().filter(|of| of.contains(&area)).count(),
+                1,
+                "{area} is new: say in OPEN, CLOSED or NOT_HERE whether hosted teams have it, and why in docs/hosted-doors.md"
             );
         }
     }

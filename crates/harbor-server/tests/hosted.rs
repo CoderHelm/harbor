@@ -542,7 +542,7 @@ async fn a_copy_reads_the_invented_app_and_no_other(pool: PgPool) {
     assert!(said.status == 409 && said.body.to_string().contains("The demo reads no other system."), "{}", said.body);
     let said = a.send("PUT", there, typed("harbour-cloud")).await;
     assert_eq!(said.status, 200, "{}", said.body);
-    let shown = a.get("/v1/apps").await.body[0].clone();
+    let shown = a.get("/v1/connected-apps").await.body[0].clone();
     assert!(shown["found"]["files"].as_array().is_some_and(|f| !f.is_empty()) && shown["problem"].is_null(), "{shown}");
 
     // What it brings is taken by the regular work of that copy.

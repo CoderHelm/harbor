@@ -27,6 +27,8 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | --- | --- | --- |
 | Session cookie | Sessions are in the team's own database, and the cookie is for one host name | `no_route_opens_for_the_login_or_the_key_of_another_team`, over every route of the API |
 | API key | Keys are in the team's own database | The same test |
+| Website, app and member | None is let in. `/v1/apps` and `/v1/public` are refused before anything is looked up. `/v1/member-sign-in`, `/v1/oauth` and `/v1/me` answer like an address that is not there | In `hosted/teams/front.rs`, `every_area_of_the_api_is_open_or_closed_on_purpose` |
+| Desk, doors, papers, messages and webhooks | A team has none of them. Their addresses answer as if they were not there | The same test |
 | Id in a path or a body | The record is not in this database | `links_files_jobs_events_and_exports_stay_in_their_team` |
 | Search and lists | The same | The same test |
 | Sign in link | Links are in the team's own database | The same test |
