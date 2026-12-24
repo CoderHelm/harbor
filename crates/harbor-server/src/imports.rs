@@ -1,6 +1,6 @@
 //! Bringing data in: receive files, check them, preview, load, and prove the load.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,7 @@ use crate::moves::owner::{Reach, Stand, keep_incoming, reach};
 use crate::moves::{self, feeds};
 use crate::schedule::outside::Ref;
 
+pub(crate) mod program;
 pub mod twice;
 
 use twice::Listed;
@@ -327,6 +328,9 @@ pub struct Counts {
     /// New memberships that Harbor would charge for. They stay out until a person says so.
     #[serde(default)]
     pub waiting: Vec<twice::Arrival>,
+    /// Clubs Harbor charges where these rows change what somebody pays. A program cannot load them.
+    #[serde(default)]
+    pub needs_person: BTreeSet<String>,
 }
 
 impl Counts {
@@ -380,15 +384,21 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
             let mut here = here(db, &checked.source, file.spec.name, &keys, false).await?;
             mark_settled(db, file.spec.name, &mut here).await?;
             let mut written = Vec::new();
+            let mut touched = Vec::new();
             for row in chunk {
                 let what = fate(&checked.source, file.spec.name, here.get(&row.id), &row.fingerprint(), overwrite);
-                match around.reach.of(file.spec.name, &row.id) {
+                let stand = around.reach.of(file.spec.name, &row.id);
+                if stand == Stand::Take && matches!(what, Fate::New | Fate::Changed) {
+                    touched.push((row, here.get(&row.id).map(|h| h.target)));
+                }
+                match stand {
                     Stand::NotChosen => counts.left += 1,
                     Stand::Here | Stand::Frozen if what != Fate::Same => counts.held += 1,
                     _ if file.spec.name == "memberships" && matches!(what, Fate::New | Fate::Changed) => written.push((row, what)),
                     _ => counts.add(what),
                 }
             }
+            counts.needs_person.append(&mut program::clubs(db, &around.listed, links, file.spec.name, &touched).await?);
             if !written.is_empty() {
                 let rows: Vec<_> = written.iter().map(|(r, _)| (r.id.as_str(), here.get(&r.id).map(|h| h.target))).collect();
                 let mut found = around.listed.look(db, &checked.source, None, links, &rows).await?;
@@ -406,6 +416,7 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
         }
         if around.whole {
             counts.missing = missing(db, checked, file.spec.name, &file.rows).await?;
+            counts.needs_person.append(&mut program::gone(db, checked, file.spec.name).await?);
         }
         out.push(counts);
     }
@@ -625,6 +636,8 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
 }
 
 struct Writing<'a> {
+    /// A person allowed it.
+    allowed: bool,
     batch: Uuid,
     source: &'a str,
     spec: &'static File,
@@ -725,6 +738,7 @@ fn refusal(e: &sqlx::Error) -> Option<String> {
         "brought_price_once" | "brought_price_from_once" => "Another change of this membership's price is in Harbor for the same days.".into(),
         "membership_person_once" => "This person is covered by this membership twice at the same time.".into(),
         "membership_freeze_once" => "This membership has another freeze on some of these days.".into(),
+        "billed_days_stay" => "This membership is billed further than the row says. Harbor would bill those days again.".into(),
         "" => "Harbor could not store one of the values in this row.".into(),
         other => format!("This row breaks a rule Harbor keeps ({other})."),
     })
@@ -843,9 +857,18 @@ async fn load_chunk(
         }
         !ask
     });
-    if w.spec.name == "memberships" && !ready.is_empty() {
+    if program::matters(w.spec.name) && !ready.is_empty() {
         // Who charges a club stays as it is until these rows are written.
         sqlx::query("SELECT platform.steady()").execute(&mut *db).await?;
+        if !w.allowed {
+            let rows: Vec<_> = ready.iter().map(|(what, r)| (r.row, (!matches!(what, Fate::New)).then_some(r.target))).collect();
+            let clubs = program::clubs(db, &around.listed, links, w.spec.name, &rows).await?;
+            if !clubs.is_empty() {
+                return Err(program::needs_person(&clubs));
+            }
+        }
+    }
+    if w.spec.name == "memberships" && !ready.is_empty() {
         let rows: Vec<_> = ready.iter().map(|(what, r)| (r.row.id.as_str(), (!matches!(what, Fate::New)).then_some(r.target))).collect();
         let mut found = around.listed.look(db, w.source, Some(w.batch), links, &rows).await?;
         counts.waiting.append(&mut found.waiting);
@@ -1037,7 +1060,7 @@ pub async fn check(app: &App, batch: Uuid) -> Result<()> {
 
 /// What the files of an import turned out to be.
 enum Found {
-    Rows(Box<Checked>, Links, Origin),
+    Rows(Box<Checked>, Links, Origin, String),
     /// Another system's files, which a person has to look at first.
     Theirs(Vec<bring::Sketch>),
 }
@@ -1065,6 +1088,7 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let told = |e: check::Unreadable| Error::invalid("files", e.0);
     let mut folder = stored_folder(app, batch).await?;
     let mut origin = Origin::default();
+    let mut sum = program::sum(&folder, None);
     if !folder.contains_key(format::MANIFEST) {
         let beside = bring::own(&mut folder);
         let (recipe, made_at): (Option<Value>, DateTime<Utc>) =
@@ -1076,6 +1100,7 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
             }
             (None, None) => feeds::recipe(app, batch, &folder).await?,
         };
+        sum = program::sum(&folder, recipe.as_ref().map(|r| json!(r)).as_ref());
         // The day the import was made, so that a check and a load after midnight agree.
         let made = tokio::task::spawn_blocking(move || {
             let tables = bring::read(&folder)?;
@@ -1101,12 +1126,12 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let known = links.known();
     // Reading a large folder is all processor work, so it is kept off the request threads.
     let checked = tokio::task::spawn_blocking(move || check::check(&folder, &known)).await.map_err(|e| Error::Broken(e.into()))?.map_err(told)?;
-    Ok(Found::Rows(Box::new(checked), links, origin))
+    Ok(Found::Rows(Box::new(checked), links, origin, sum))
 }
 
 async fn check_now(app: &App, batch: Uuid) -> Result<()> {
-    let (checked, mut links, origin) = match read_and_check(app, batch).await? {
-        Found::Rows(checked, links, origin) => (checked, links, origin),
+    let (checked, mut links, origin, files_sum) = match read_and_check(app, batch).await? {
+        Found::Rows(checked, links, origin, sum) => (checked, links, origin, sum),
         Found::Theirs(sketches) => return crate::mapping::ask(app, batch, sketches).await,
     };
     let mut tx = app.pool.begin().await?;
@@ -1135,12 +1160,13 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     let total: usize = checked.files.iter().map(|f| f.rows.len()).sum();
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'ready', source = $2, preview = $3, rows_total = $4, rows_done = 0, counts = '[]', reconcile = NULL,
-           failure = NULL, updated_at = now() WHERE id = $1 AND state = 'checking'",
+           failure = NULL, files_sum = $5, updated_at = now() WHERE id = $1 AND state = 'checking'",
     )
     .bind(batch)
     .bind(&checked.source)
     .bind(json!(preview))
     .bind(total as i32)
+    .bind(&files_sum)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1164,8 +1190,28 @@ async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked, links: &m
 pub async fn load(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<bool> {
     match load_now(app, batch, deadline).await {
         Ok(done) => Ok(done),
+        Err(e) if program::is_for_a_person(&e) => hold(app, batch, e).await.map(|()| true),
         Err(e) => fail(app, batch, e).await.map(|()| true),
     }
+}
+
+/// Puts a load that only a person may do back to where one can look at it. One that wrote rows already says that it stopped.
+async fn hold(app: &App, batch: Uuid, e: Error) -> Result<()> {
+    let why = e.to_string();
+    let mut tx = app.pool.begin().await?;
+    let actor: Option<Value> = sqlx::query_scalar(
+        "UPDATE platform.import_batch SET state = CASE rows_done WHEN 0 THEN 'ready' ELSE 'failed' END, held_why = ARRAY[$2],
+           failure = CASE rows_done WHEN 0 THEN NULL ELSE $2 END, updated_at = now() WHERE id = $1 AND state = 'loading' RETURNING started_by",
+    )
+    .bind(batch)
+    .bind(why)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(actor) = actor {
+        event(&mut tx, &actor, "import.held", ("import", batch), 1, json!({ "reasons": 1 })).await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// How long a turn waits for another that holds the source before it hands the job back.
@@ -1205,24 +1251,29 @@ async fn load_now(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<b
 
 async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instant>) -> Result<bool> {
     // Read only now that nobody else is loading. It may have been finished in the meantime.
-    let Some(row) = sqlx::query("SELECT overwrite, rows_done, counts, started_by FROM platform.import_batch WHERE id = $1 AND state = 'loading'")
-        .bind(batch)
-        .fetch_optional(&app.pool)
-        .await?
+    let Some(row) =
+        sqlx::query("SELECT overwrite, rows_done, counts, started_by, allowed_by, files_sum FROM platform.import_batch WHERE id = $1 AND state = 'loading'")
+            .bind(batch)
+            .fetch_optional(&app.pool)
+            .await?
     else {
         return Ok(true);
     };
     let overwrite: bool = row.get("overwrite");
-    let actor: Value = row.get("started_by");
+    let allowed_by: Option<Value> = row.get("allowed_by");
+    let allowed = allowed_by.is_some();
+    // Whoever allowed it stands for what comes in.
+    let actor: Value = allowed_by.unwrap_or_else(|| row.get("started_by"));
+    let files_sum: Option<String> = row.get("files_sum");
     let done: i32 = row.get("rows_done");
     let counts: Value = row.get("counts");
     let mut done = done as usize;
     let mut all: Vec<Counts> = serde_json::from_value(counts)?;
 
-    let Found::Rows(checked, mut links, origin) = read_and_check(app, batch).await? else {
+    let Found::Rows(checked, mut links, origin, sum) = read_and_check(app, batch).await? else {
         return Err(Error::conflict("Say what the files are before loading them."));
     };
-    if checked.source != source {
+    if checked.source != source || files_sum.is_some_and(|s| s != sum) {
         return Err(Error::conflict("The files changed since they were checked. Check them again."));
     }
     let mut tx = app.pool.begin().await?;
@@ -1231,6 +1282,14 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         links.add(file, key, id);
     }
     around.listed.renumber(&mut tx, source, batch, &mut links).await?;
+    if !allowed && done == 0 {
+        // As a whole, so nothing of it is in Harbor when a person has to look first.
+        let (counts, _) = Box::pin(preview(&mut tx, &checked, overwrite, &around, &links)).await?;
+        let clubs: BTreeSet<String> = counts.into_iter().flat_map(|c| c.needs_person).collect();
+        if !clubs.is_empty() {
+            return Err(program::needs_person(&clubs));
+        }
+    }
     tx.commit().await?;
     let mut start = 0;
     let mut moved = false;
@@ -1248,7 +1307,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             moved = true;
             let from = done - start;
             let chunk = &file.rows[from..(from + CHUNK).min(file.rows.len())];
-            let writing = Writing { batch, source, spec: file.spec, actor: &actor };
+            let writing = Writing { allowed, batch, source, spec: file.spec, actor: &actor };
             let mut tx = app.pool.begin().await?;
             follow(&mut tx).await?;
             let (refused, told) = Box::pin(load_chunk(&mut tx, &writing, chunk, &mut links, &mut all[at], overwrite, &around)).await?;
@@ -1278,7 +1337,14 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
 
     let mut tx = app.pool.begin().await?;
     if around.whole {
+        if !allowed {
+            sqlx::query("SELECT platform.steady()").execute(&mut *tx).await?;
+        }
         for file in &checked.files {
+            let clubs = if allowed { BTreeSet::new() } else { program::gone(&mut tx, &checked, file.spec.name).await? };
+            if !clubs.is_empty() {
+                return Err(program::needs_person(&clubs));
+            }
             let n = missing(&mut tx, &checked, file.spec.name, &file.rows).await?;
             mark_gone(&mut tx, &checked, file.spec.name, &file.rows).await?;
             // An empty file says nothing about what is still on.
@@ -1514,16 +1580,17 @@ pub async fn run_folder(app: &App, folder: &Folder, name: &str, overwrite: bool,
         ));
     }
     if state == "ready" {
-        begin_load(&mut *app.pool.acquire().await?, id, &LoadChoice { overwrite, ..Default::default() }).await?;
+        begin_load(&mut *app.pool.acquire().await?, id, &LoadChoice { overwrite, ..Default::default() }, Some(actor)).await?;
         app.run(Job::Load(id), None).await?;
     }
     fetch(app, id).await
 }
 
-pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadChoice) -> Result<()> {
+/// `by` is the person who loads it, or nobody when a program does.
+pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadChoice, by: Option<&Value>) -> Result<()> {
     use sqlx::Connection;
     let mut tx = db.begin().await?;
-    let row = sqlx::query("SELECT source, state, rows_total FROM platform.import_batch WHERE id = $1 FOR UPDATE")
+    let row = sqlx::query("SELECT source, state, started_by, files_sum, preview FROM platform.import_batch WHERE id = $1 FOR UPDATE")
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
@@ -1535,6 +1602,25 @@ pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadCho
     if !matches!(state.as_str(), "ready" | "failed") {
         return Err(Error::conflict("This import is not waiting to be loaded."));
     }
+    let files_sum: Option<String> = row.get("files_sum");
+    let seen: Vec<Counts> = row.get::<Option<Value>, _>("preview").map(serde_json::from_value).transpose()?.unwrap_or_default();
+    let clubs: BTreeSet<String> = seen.into_iter().flat_map(|c| c.needs_person).collect();
+    let sent_by = row.get::<Value, _>("started_by");
+    match by {
+        None if choice.overwrite => return Err(Error::forbidden("Only a person who signed in can replace what was changed in Harbor. A key cannot.")),
+        None if !clubs.is_empty() => return Err(program::needs_person(&clubs)),
+        // They allow the files they saw, and not what a program sent since.
+        Some(_) if choice.files_sum.is_some() && choice.files_sum != files_sum => {
+            return Err(Error::conflict("The files changed since you looked at them. Look at them again."));
+        }
+        Some(_) if choice.files_sum.is_none() && files_sum.is_some() && !clubs.is_empty() && program::is_program(&sent_by) => {
+            return Err(Error::invalid(
+                "files_sum",
+                "A program sent these files, and they change what members pay. Send the files_sum of the import you looked at.",
+            ));
+        }
+        _ => {}
+    }
     moves::before_load(&mut tx, id, &source, choice.last_for).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("start {source}"))).execute(&mut *tx).await?;
     let busy: Option<(String,)> =
@@ -1544,14 +1630,19 @@ pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadCho
     }
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'loading', overwrite = $2, last_for = coalesce($3, last_for), chosen = coalesce($4, chosen), held_why = '{}', failure = NULL,
-           updated_at = now() WHERE id = $1",
+           allowed_by = $5, updated_at = now() WHERE id = $1",
     )
         .bind(id)
         .bind(choice.overwrite)
         .bind(choice.last_for)
         .bind(choice.chosen.as_ref().map(|c| json!(c)))
+        .bind(by)
         .execute(&mut *tx)
         .await?;
+    if let Some(by) = by.filter(|_| program::is_program(&sent_by)) {
+        let after = json!({ "source": source, "files_sum": files_sum, "clubs": clubs });
+        audit(&mut tx, by, "import.allowed", ("import", id), None, None, Some(after)).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -1567,6 +1658,8 @@ pub struct Import {
     /// `receiving`, `checking`, `mapping` (say what the files are), `ready`, `loading`, `done` or `failed`.
     pub state: String,
     pub started_by: String,
+    /// An API key or a regular delivery sent it, and no person.
+    pub sent_by_program: bool,
     pub overwrite: bool,
     pub preview: Option<Vec<Counts>>,
     pub counts: Vec<Counts>,
@@ -1581,8 +1674,14 @@ pub struct Import {
     pub whole: bool,
     /// When the export was made in the other system.
     pub taken_at: Option<DateTime<Utc>>,
-    /// Why this delivery waits for a person. Nothing of it was loaded.
+    /// Why this waits for a person. Nothing of it was loaded.
     pub held_why: Vec<String>,
+    /// Clubs Harbor charges where this changes what somebody pays. Only a person can load it.
+    pub needs_person: BTreeSet<String>,
+    /// Stands for exactly these files, as they were checked. Send it with the load.
+    pub files_sum: Option<String>,
+    /// The person who loaded what a program sent.
+    pub allowed_by: Option<String>,
     pub chosen: Option<Chosen>,
     pub last_for: Option<Uuid>,
     /// Clubs of this source where Harbor charges nobody, because the system before still does until somebody switches.
@@ -1598,14 +1697,20 @@ const COLUMNS: &str =
 
 pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
     let counts: Value = r.get("counts");
+    let preview: Option<Vec<Counts>> = r.get::<Option<Value>, _>("preview").map(serde_json::from_value).transpose()?;
+    let (started_by, allowed_by): (Value, Option<Value>) = (r.get("started_by"), r.get("allowed_by"));
     Ok(Import {
         id: r.get("id"),
         name: r.get("name"),
         source: r.get("source"),
         state: r.get("state"),
-        started_by: r.get::<Value, _>("started_by")["name"].as_str().unwrap_or("Harbor").into(),
+        sent_by_program: program::is_program(&started_by),
+        started_by: started_by["name"].as_str().unwrap_or("Harbor").into(),
+        needs_person: preview.iter().flatten().flat_map(|c| c.needs_person.clone()).collect(),
+        files_sum: r.get("files_sum"),
+        allowed_by: allowed_by.filter(|_| program::is_program(&started_by)).and_then(|a| a["name"].as_str().map(Into::into)),
         overwrite: r.get("overwrite"),
-        preview: r.get::<Option<Value>, _>("preview").map(serde_json::from_value).transpose()?,
+        preview,
         counts: if counts.is_array() { serde_json::from_value(counts)? } else { Vec::new() },
         rows_total: r.get("rows_total"),
         rows_done: r.get("rows_done"),
@@ -1791,17 +1896,19 @@ pub async fn start_check(State(app): State<App>, caller: Caller, Path(id): Path<
 
 #[derive(Default, Serialize, Deserialize, ToSchema)]
 pub struct LoadChoice {
-    /// Replace records that were changed in Harbor since they were loaded.
+    /// Replace records that were changed in Harbor since they were loaded. Never taken from a key.
     #[serde(default)]
     pub overwrite: bool,
     /// The move for which this is the last import before the switch.
     pub last_for: Option<Uuid>,
     /// Bring only these people, with everyone who has to come with them.
     pub chosen: Option<Chosen>,
+    /// The `files_sum` of the import you looked at. Needed when a program sent the files and they change what members pay.
+    pub files_sum: Option<String>,
 }
 
-/// Load what was checked. Read the import again until it is `done`.
-#[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 409, body = Problem)))]
+/// Load what was checked. Read the import again until it is `done`. A key cannot load what changes what somebody pays at a club that Harbor charges, and never sends `overwrite`.
+#[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LoadChoice>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
     let mut db = app.pool.acquire().await?;
@@ -1814,7 +1921,8 @@ pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<U
     if cards == Some(true) {
         caller.proved_person()?;
     }
-    begin_load(&mut db, id, &body).await?;
+    let person = (!caller.is_key()).then(|| caller.actor());
+    begin_load(&mut db, id, &body, person.as_ref()).await?;
     drop(db);
     app.start(Job::Load(id)).await?;
     Ok((StatusCode::ACCEPTED, Json(fetch(&app, id).await?)))
