@@ -88,7 +88,7 @@ export function home({ file, code }) {
       ["Billing is compared first", "Harbor works out months you have already billed and lists every difference. It charges nobody."],
       ["Only one system charges", "After the switch, Harbor charges nobody until you confirm that billing in the old system has stopped."],
     ])}
-    <p class="more"><a href="/docs/how-a-move-goes/">How a move works</a></p>
+    <p class="more"><a href="/docs/moving/">How a move works</a></p>
   </div>
   ${screen("steps", "The ten steps of a move, from collecting the files to closing it, each with who does it, its dates and its status", { wide: "(max-width: 1000px) calc(100vw - 64px), 808px" })}
 </div></section>

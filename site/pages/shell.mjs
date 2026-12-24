@@ -95,7 +95,7 @@ const TASKS = [
   ["Get started", "What Harbor is, and a first look at it.", ["start/what-harbor-does", "start/look-around", "start/first-day", "try-it"]],
   ["Work at the desk", "The things that are done every day.", ["using/find-somebody", "memberships/sell", "memberships/freeze", "schedule/book-somebody", "schedule/check-in"]],
   ["Run a club", "The timetable, prices, and who may do what.", ["schedule/weekly-plan", "schedule/find-cover", "memberships/raise-a-price", "members/companies", "staff/roles"]],
-  ["Migrate to Harbor", "From the first file to the day of the switch.", ["how-a-move-goes", "moving-in", "import-format", "taking-data-out"]],
+  ["Migrate to Harbor", "From the first file to the day of the switch.", ["moving", "moving-in", "import-format", "taking-data-out"]],
   ["Run it yourself", "In your own AWS account.", ["install", "costs", "updating", "backups", "signing-in"]],
   ["Build with the API", "Use members, classes and bookings in your own programs.", ["api", "api/authentication", "developers/first-call", "developers/book-a-class", "events"]],
 ];

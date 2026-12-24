@@ -42,7 +42,7 @@ export function Copy({ label, text, hint }: { label: string; text: string; hint?
       {(its) => (
         <span className="copy">
           <input {...its} readOnly value={text} onFocus={(e) => e.target.select()} />
-          <Button aria-label={`Copy ${label.toLowerCase()}`} onClick={() => navigator.clipboard.writeText(text).then(() => setDone(true), () => undefined)}>{done ? "Copied" : "Copy"}</Button>
+          <Button aria-label={`${done ? "Copied" : "Copy"} ${label.toLowerCase()}`} onClick={() => navigator.clipboard.writeText(text).then(() => setDone(true), () => undefined)}>{done ? "Copied" : "Copy"}</Button>
           <span className="hidden" role="status">{done && `${label} copied`}</span>
         </span>
       )}

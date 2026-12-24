@@ -216,7 +216,10 @@ test("the first club is added", async () => {
   await expect(bar.getByRole("link", { name: "Support" })).toBeInViewport({ ratio: 1 });
   await expect(bar.getByRole("link", { name: "Your organization" })).toBeHidden();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(bar.getByRole("link", { name: "Your organization" })).toBeVisible();
+  // While the steps stand in the row, the last page is still under More.
+  await bar.getByRole("button", { name: "More in Settings" }).click();
+  await expect(page.getByRole("menuitem", { name: "Your organization" })).toBeVisible();
+  await page.keyboard.press("Escape");
   // What is still missing at the club is said, and the rest is there to do.
   await page.goto(at("tidewater"));
   await expect(page.getByRole("button", { name: /Your first club/ })).toContainText("No opening hours yet: Tidewater North.");
