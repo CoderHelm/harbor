@@ -39,18 +39,18 @@ async fn a_payment_is_found_by_whatever_somebody_has(pool: PgPool) {
 
     assert_eq!(found(&w, "").await.len(), 4);
     assert_eq!(found(&w, "129.00").await.len(), 3);
-    assert_eq!(found(&w, "$129 3270").await, [id.clone()]);
-    assert_eq!(found(&w, "3270").await, [id.clone()]);
+    assert_eq!(found(&w, "$129 3270").await, std::slice::from_ref(&id));
+    assert_eq!(found(&w, "3270").await, std::slice::from_ref(&id));
     assert_eq!(found(&w, "ada1").await.len(), 0, "a word with digits is no name");
     assert_eq!(found(&w, "moss").await.len(), 4);
-    assert_eq!(found(&w, "42").await, [check.clone()]);
-    assert_eq!(found(&w, second.2.as_deref().unwrap()).await, [id.clone()]);
+    assert_eq!(found(&w, "42").await, std::slice::from_ref(&check));
+    assert_eq!(found(&w, second.2.as_deref().unwrap()).await, std::slice::from_ref(&id));
     let today: chrono::NaiveDate = sqlx::query_scalar("SELECT platform.today($1)").bind(w.club).fetch_one(&w.pool).await.unwrap();
-    assert_eq!(found(&w, &today.format("%-d %b 3270").to_string()).await, [id.clone()]);
+    assert_eq!(found(&w, &today.format("%-d %b 3270").to_string()).await, std::slice::from_ref(&id));
     assert_eq!(found(&w, &format!("{} 129.00", today.pred_opt().unwrap())).await.len(), 0);
 
     let number = w.get(&format!("/v1/payments/{id}")).await["paid"][0]["number"].as_str().unwrap().to_string();
-    assert_eq!(found(&w, &number).await, [id.clone()]);
+    assert_eq!(found(&w, &number).await, std::slice::from_ref(&id));
     let line = PayoutLine { line_ref: "1".into(), kind: "payment".into(), provider_ref: first.2, payment_ref: None, gross_minor: 12_900, fee_minor: 0 };
     let payout = Payout { provider_ref: "po_77".into(), arrived_on: month().0, net_minor: 12_900, currency: "USD".into(), lines: vec![line] };
     assert_eq!(w.notice(About::Payouts(vec![payout]), "1").await, StatusCode::OK);
