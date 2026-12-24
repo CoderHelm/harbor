@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
+use harbor::address::Address;
 use harbor::app::{App, Job, Work, openapi, router, router_with};
 use harbor::developer::sample::Sample;
 use harbor::directory::{Accounts, Directory, Keep, Question};
