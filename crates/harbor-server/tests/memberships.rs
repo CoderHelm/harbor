@@ -155,9 +155,9 @@ async fn work_that_is_stopped_carries_on(pool: PgPool) {
     }
     let later = chrono::Utc::now() + chrono::Duration::days(1);
     let past = std::time::Instant::now();
-    assert!(!harbor::memberships::settle::run(&c.app, later, Some(past)).await.unwrap(), "no time, so not finished");
+    assert!(!harbor::memberships::settle::run(&crate::common::program(&c.app).await, later, Some(past)).await.unwrap(), "no time, so not finished");
     assert_eq!(c.count("SELECT count(*) FROM memberships.membership WHERE state = 'frozen'").await, 0);
-    assert!(harbor::memberships::settle::run(&c.app, later, None).await.unwrap());
+    assert!(harbor::memberships::settle::run(&crate::common::program(&c.app).await, later, None).await.unwrap());
     assert_eq!(c.count("SELECT count(*) FROM memberships.membership WHERE state = 'frozen'").await, 3);
 }
 
@@ -690,8 +690,10 @@ async fn an_increase_is_looked_at_trimmed_and_then_reaches_each_once(pool: PgPoo
     c.made(&ids[0], json!({ "kind": "price", "price_minor": 12000, "price_reason": "staff_override" })).await;
     assert_eq!(c.post(&format!("{path}/commit"), Some(2), json!({})).await.status, 202);
     let increase: uuid::Uuid = id.parse().unwrap();
-    assert!(!harbor::memberships::increases::run(&c.app, increase, Some(std::time::Instant::now())).await.unwrap());
-    let (a, b) = tokio::join!(harbor::memberships::increases::run(&c.app, increase, None), harbor::memberships::increases::run(&c.app, increase, None));
+    assert!(!harbor::memberships::increases::run(&crate::common::program(&c.app).await, increase, Some(std::time::Instant::now())).await.unwrap());
+    let (a, b) = tokio::join!(async { harbor::memberships::increases::run(&crate::common::program(&c.app).await, increase, None).await }, async {
+        harbor::memberships::increases::run(&crate::common::program(&c.app).await, increase, None).await
+    });
     assert!(a.unwrap() && b.unwrap());
     let done = c.desk.get(&path).await.body;
     assert_eq!((done["state"].as_str(), done["done"].as_i64(), done["refused"].as_i64()), (Some("done"), Some(1), Some(1)), "{done}");
@@ -754,7 +756,7 @@ async fn a_club_that_another_system_still_runs_is_left_alone(pool: PgPool) {
     // One that was looked at before the club was followed is left out when its turn comes.
     let path = format!("/v1/price-increases/{}", before["id"].as_str().unwrap());
     assert_eq!(c.post(&format!("{path}/commit"), Some(1), json!({})).await.status, 202);
-    assert!(harbor::memberships::increases::run(&c.app, before["id"].as_str().unwrap().parse().unwrap(), None).await.unwrap());
+    assert!(harbor::memberships::increases::run(&crate::common::program(&c.app).await, before["id"].as_str().unwrap().parse().unwrap(), None).await.unwrap());
     let done = c.desk.get(&path).await.body;
     assert_eq!((done["state"].as_str(), done["done"].as_i64(), &done["left_out_because"]), (Some("done"), Some(2), &left), "{done}");
     assert_eq!(c.row(&south).await, was);
