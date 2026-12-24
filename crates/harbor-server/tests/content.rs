@@ -876,3 +876,22 @@ async fn a_member_is_found_where_their_plan_works(pool: PgPool) {
     sqlx::query("UPDATE memberships.membership SET state = 'ended', ends_on = '2024-02-01' WHERE id = $1").bind(membership).execute(&c.app.pool).await.unwrap();
     assert_eq!(finds(&at_west).await, (404, 0));
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_price_says_how_often_it_is_paid_to_whoever_approves_it(pool: PgPool) {
+    let c = Club::open(pool).await;
+    let fee = c.write("fee", json!({ "name": "Guest fee", "charged": "guest" })).await;
+    for role in ["Content editor", "Content approver"] {
+        let who = Browser::staff(&c.app, &format!("{}@example.com", role.replace(' ', ".").to_lowercase()), &[(role, None)]).await;
+        assert_eq!(who.get("/v1/plans").await.status, 403, "{role}");
+        let all = ok(who.get("/v1/content").await);
+        let row = |id: &str| all["items"].as_array().unwrap().iter().find(|i| i["id"] == id).unwrap().clone();
+        let plan = row(&c.plan.to_string());
+        assert_eq!((&plan["cadence"], &plan["prices"][0]["amount_minor"]), (&json!("monthly"), &json!(10_000)), "{role} {plan}");
+        assert_eq!((&row(&c.price)["cadence"], &row(&fee)["cadence"]), (&json!("monthly"), &Value::Null), "{role}");
+    }
+    // Until a draft is published it is paid as before.
+    c.change(&c.plan.to_string(), json!({ "billing_cadence": "yearly" })).await;
+    let plans = ok(c.ada.get("/v1/content?kind=plan").await);
+    assert_eq!(plans["items"][0]["cadence"], "monthly", "{plans}");
+}

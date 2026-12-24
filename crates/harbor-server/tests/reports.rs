@@ -12,7 +12,7 @@ use sqlx::PgPool;
 use town::{Town, at, id, today};
 use uuid::Uuid;
 
-const ALL: &[&str] = &["schedule.read", "memberships.read", "people.read"];
+const ALL: &[&str] = &["reports.read", "schedule.read", "memberships.read", "people.read"];
 
 /// By the clock of the club in Denver, where a day is over last. For two hours of every night the other club is a day ahead of it.
 fn ago(days: i64) -> NaiveDate {
@@ -369,7 +369,9 @@ async fn everyone_sees_the_numbers_of_their_own_clubs(pool: PgPool) {
     class(&t, t.other, 1, 10, [5, 0, 0, 0]).await;
     membership(&t, t.club, 1).await;
     membership(&t, t.other, 1).await;
-    for (role, rights) in [("Classes", vec!["schedule.read"]), ("Members", vec!["memberships.read"]), ("People", vec!["people.read"])] {
+    for (role, rights) in
+        [("Classes", vec!["reports.read", "schedule.read"]), ("Members", vec!["reports.read", "memberships.read"]), ("People", vec!["people.read"])]
+    {
         sqlx::query("INSERT INTO platform.role (id, name, permissions) VALUES (gen_random_uuid(), $1, $2)")
             .bind(role)
             .bind(rights)
@@ -571,7 +573,7 @@ async fn attendance_adds_up_however_it_is_split(pool: PgPool) {
         .await
         .unwrap();
     }
-    let me = with_key(&t.app, &["schedule.read", "schedule.write"]).await;
+    let me = with_key(&t.app, &["reports.read", "schedule.read", "schedule.write"]).await;
     let span = format!("from={}&to={}", ago(7), ago(1));
     let ask = async |more: &str| me.get(&format!("/v1/reports/attendance?{span}{more}")).await.body;
     let report = ask("").await;
@@ -672,7 +674,7 @@ async fn attendance_adds_up_however_it_is_split(pool: PgPool) {
     }
 
     // What is said about one coach takes the right to change the schedule, at each club.
-    let reads = with_key(&t.app, &["schedule.read"]).await;
+    let reads = with_key(&t.app, &["reports.read", "schedule.read"]).await;
     assert_eq!(reads.get("/v1/reports/attendance").await.status, 200);
     assert_eq!(reads.get("/v1/reports/attendance?by=coach").await.status, 403);
     let behind = format!("/v1/reports/rows/page?number=attendance&from={}&day={}&by=coach&key={}", ago(7), ago(1), t.coaches[0]);
@@ -685,7 +687,7 @@ async fn a_few_who_can_be_compared_do_not_stand_for_all(pool: PgPool) {
     long_open(&t).await;
     class(&t, t.club, 1, 10, [5, 0, 0, 0]).await;
     class(&t, t.club, 8, 10, [4, 0, 0, 0]).await;
-    let me = with_key(&t.app, &["schedule.read"]).await;
+    let me = with_key(&t.app, &["reports.read", "schedule.read"]).await;
     let ask = async || me.get(&format!("/v1/reports/attendance?by=club&from={}&to={}", ago(7), ago(1))).await.body;
     class(&t, t.other, 2, 10, [5, 0, 0, 0]).await;
     let half = ask().await;
@@ -710,7 +712,7 @@ async fn a_year_of_many_clubs_waits_for_its_sums_and_says_so(pool: PgPool) {
     .unwrap();
     long_open(&t).await;
     class(&t, t.club, 10, 10, [5, 0, 0, 0]).await;
-    let me = with_key(&t.app, &["schedule.read"]).await;
+    let me = with_key(&t.app, &["reports.read", "schedule.read"]).await;
     let ask = async |more: &str| {
         let r = me.get(&format!("/v1/reports/attendance?{more}")).await;
         (r.status.as_u16(), r.body)
@@ -824,7 +826,7 @@ async fn members_at_the_end_are_those_before_and_who_came_less_who_left(pool: Pg
 
     // Who may see one club gets that one, and no other by its id.
     Browser::staff(&t.app, "grace@example.com", &[]).await;
-    t.sql("INSERT INTO platform.role (id, name, permissions) VALUES (gen_random_uuid(), 'Members', '{memberships.read}')").await.unwrap();
+    t.sql("INSERT INTO platform.role (id, name, permissions) VALUES (gen_random_uuid(), 'Members', '{reports.read,memberships.read}')").await.unwrap();
     let one = Browser::staff(&t.app, "ada@example.com", &[("Members", Some(vec![t.other]))]).await;
     let seen = one.get("/v1/reports/members?by=club").await.body;
     assert_eq!((seen["clubs"].as_i64(), plain(&seen["total"])), (Some(1), [0, 0, 0, 1, 1, 0, 0]));
@@ -882,8 +884,57 @@ async fn who_stays_is_counted_from_their_own_first_day(pool: PgPool) {
             .sum::<i64>()
     };
     assert_eq!((of(t.club).await, of(t.other).await), (5, 0));
-    let none = with_key(&t.app, &["schedule.read"]).await;
+    let none = with_key(&t.app, &["reports.read", "schedule.read"]).await;
     assert_eq!(none.get("/v1/reports/staying").await.status, 403);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_report_is_for_whoever_runs_the_club_or_plans_its_classes(pool: PgPool) {
+    let t = Town::new(pool).await;
+    long_open(&t).await;
+    class(&t, t.club, 1, 10, [3, 0, 0, 0]).await;
+    membership(&t, t.club, 1).await;
+    Browser::staff(&t.app, "grace@example.com", &[]).await;
+    let day = ago(1);
+    let rows = |number: &str| format!("/v1/reports/rows/page?number={number}&day={day}");
+    let of_members = ["joined", "cancelled", "left"].map(rows).into_iter().chain(["/v1/reports/members".into(), "/v1/reports/staying".into()]);
+    let of_members: Vec<String> = of_members.collect();
+    let of_classes = ["/v1/reports/attendance".to_string(), rows("attendance")];
+    let taught = format!("/v1/reports/rows/page?number=taught&day={day}&by=coach&key={}", t.coaches[0]);
+    let both =
+        [format!("/v1/reports/overview?day={day}"), format!("/v1/reports/unusual?day={day}"), "/v1/reports".into(), "/v1/reports/coaches".into(), taught];
+
+    let refused = async |who: &Browser, paths: &[String]| {
+        let mut answers = Vec::new();
+        for path in paths {
+            answers.push(who.get(path).await.status == 403);
+        }
+        answers
+    };
+    for (role, members, classes, some) in [
+        ("Club manager", true, true, true),
+        ("Finance", true, false, true),
+        ("Schedule manager", false, true, true),
+        ("Front desk", false, false, false),
+        ("Member services", false, false, false),
+        ("Read only", false, false, false),
+        ("Coach", false, false, false),
+        ("Content editor", false, false, false),
+        ("Content approver", false, false, false),
+    ] {
+        let who = Browser::staff(&t.app, &format!("{}@example.com", role.to_lowercase().replace(' ', ".")), &[(role, None)]).await;
+        for (paths, may) in [(&of_members[..], members), (&of_classes[..], classes), (&both[..], some)] {
+            assert_eq!(refused(&who, paths).await, vec![!may; paths.len()], "{role}: {paths:?}");
+        }
+    }
+
+    // Whoever plans the classes gets the one number about them, and nobody's name.
+    let plans = Browser::staff(&t.app, "schedule.manager@example.com", &[]).await;
+    let report = plans.get(&both[0]).await.body;
+    let codes: Vec<&str> = report["numbers"].as_array().unwrap().iter().map(|n| n["code"].as_str().unwrap()).collect();
+    assert_eq!(codes, ["attendance"]);
+    let there = plans.get(&of_classes[1]).await.body;
+    assert_eq!((there["rows"].as_array().unwrap().len(), &there["rows"][0]["person_id"], &there["rows"][0]["price_minor"]), (1, &Value::Null, &Value::Null));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -954,6 +1005,10 @@ async fn what_coaches_taught_is_what_payroll_says(pool: PgPool) {
     for asked in ["number=taught&day=2026-03-01", "number=taught&day=2026-03-01&by=club&key=x"] {
         assert_eq!(me.get(&format!("/v1/reports/rows/page?{asked}")).await.status, 422, "{asked}");
     }
+    // The reports are enough for them, without a right to change the schedule.
+    let looks = with_key(&t.app, &["reports.read"]).await;
+    let same = looks.get(&format!("/v1/reports/coaches?from={}&to={}", ago(7), ago(1))).await.body;
+    assert_eq!(same["total"], all["total"]);
     // Who may only read the schedule sees neither, and who plans one club sees that one.
     let reads = with_key(&t.app, &["schedule.read"]).await;
     assert_eq!(reads.get("/v1/reports/coaches").await.status, 403);

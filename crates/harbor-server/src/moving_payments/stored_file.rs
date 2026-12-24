@@ -26,7 +26,9 @@ pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[utoipa::path(get, path = "/v1/clubs/{id}/moving/to-send.csv", operation_id = "downloadCardsToMove", tag = "Moving payments", params(("id" = Uuid, Path)),
     responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn to_send(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<axum::response::Response> {
-    caller.need_at("billing.write", id)?;
+    for permission in caller.bills_a_club() {
+        caller.need_at(permission, id)?;
+    }
     let rows: Vec<(String, String, String, String, String, String, String)> = sqlx::query_as(
         "SELECT a.id::text, coalesce((SELECT min(source_key) FROM platform.import_record WHERE file = 'payment_methods' AND target_id = m.id), m.id::text), coalesce(m.payer_ref, ''), m.token_ref, m.kind, coalesce(m.last_four, ''),
            coalesce(m.expires_on::text, '')
@@ -85,7 +87,9 @@ pub struct FileRead {
 #[utoipa::path(post, path = "/v1/clubs/{id}/moving/stored-file", operation_id = "readStoredFile", tag = "Moving payments", params(("id" = Uuid, Path), Reading), request_body(content = String, content_type = "text/csv"),
     responses((status = 200, body = FileRead), (status = 422, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, q: Asked, body: Bytes) -> Result<Json<FileRead>> {
-    caller.need_at("billing.write", id)?;
+    for permission in caller.bills_a_club() {
+        caller.need_at(permission, id)?;
+    }
     let Query(q) = q.map_err(|e| Error::invalid("provider", e.body_text()))?;
     if q.save {
         caller.proved_person()?;

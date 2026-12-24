@@ -139,7 +139,7 @@ test("the search of the top bar has a name on a phone too", async ({ page }) => 
   await page.setViewportSize({ width: 390, height: 844 });
   await world(page);
   await page.goto("/members");
-  await expect(page.getByRole("button", { name: "Search members, invoices, products" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Search members and pages" })).toBeVisible();
   await expect(grid(page)).toBeVisible();
   expect(await problems(page)).toEqual([]);
 });

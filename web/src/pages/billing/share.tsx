@@ -118,7 +118,8 @@ const fields = ["person_id", "company_id", "share_ppm", "amount_minor", "starts_
 
 /** A new part, or other terms for one from a day on. */
 function Pays({ shares: s, part, onClose }: { shares: Shares; part?: Part; onClose: () => void }) {
-  const companies = useQuery({ queryKey: ["billing", "companies"], queryFn: () => ask(api.GET("/v1/billing/companies")), enabled: !part });
+  const sees = useCan(s.club_id)("billing.read");
+  const companies = useQuery({ queryKey: ["billing", "companies"], queryFn: () => ask(api.GET("/v1/billing/companies")), enabled: !part && sees });
   const [kind, setKind] = useState<"person" | "company">(part?.company_id ? "company" : "person");
   const [person, setPerson] = useState<Someone | null>(null), [company, setCompany] = useState("");
   const [by, setBy] = useState<By>(part?.share_ppm ? (part.share_ppm === REST ? "rest" : "percent") : "amount");
@@ -145,7 +146,7 @@ function Pays({ shares: s, part, onClose }: { shares: Shares; part?: Part; onClo
       <form noValidate onChange={() => save.error && save.reset()} onSubmit={(e) => { e.preventDefault(); if (ready && !save.isPending) save.mutate(wish!); }}>
         {!part && (
           <div className="two">
-            <Choose label="Who pays" value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}><option value="person">A person</option><option value="company">A company</option></Choose>
+            <Choose label="Who pays" value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}><option value="person">A person</option>{sees && <option value="company">A company</option>}</Choose>
             {kind === "person" ? <PersonField label="Person" value={person} onChange={setPerson} error={wrong("person_id")} />
               : <Choose label="Company" value={company} onChange={(e) => setCompany(e.target.value)} error={wrong("company_id")}><option value="">Choose</option>{companies.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
           </div>
