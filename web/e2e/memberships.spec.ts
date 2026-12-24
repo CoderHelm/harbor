@@ -76,7 +76,7 @@ test("a membership is sold, frozen, seen ahead and the freeze is undone", async 
   await box.getByLabel("Reason").fill("Broken wrist");
   await box.getByRole("button", { name: /^Freeze until/ }).click();
   await expect(box).toBeHidden();
-  await expect(page.getByText(/^Frozen until/)).toBeVisible();
+  await expect(page.locator(".facts").getByText(/^Frozen until/)).toBeVisible();
 
   await page.getByRole("button", { name: "Undo", exact: true }).first().click();
   await expect(page.getByText(/^Active since/)).toBeVisible();

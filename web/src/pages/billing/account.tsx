@@ -31,23 +31,28 @@ function unpaid(a: Account) {
   return out;
 }
 
-/** The box on a member's page: how much, what for, since when, and taking a payment. */
-export function Owes({ person, account: b, many: several, label, children }: { person: string; account: Schemas["Account"]; many: boolean; label: string; children?: ReactNode }) {
+/** The button that takes what is owed. `instead` stands there for whoever may not take payments at that club. */
+export function TakeOwed({ person, account, main, instead }: { person: string; account: string; main?: boolean; instead?: ReactNode }) {
   const [paying, setPaying] = useState(false);
   const q = useQuery({ queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })) });
-  const a = q.data?.find((x) => x.id === b.id), can = useCan(a?.club_id ?? "");
+  const a = q.data?.find((x) => x.id === account), can = useCan(a?.club_id ?? "");
+  if (q.error || (a && !can("billing.write"))) return instead;
+  return <><Button kind={main ? "main" : "blue"} disabled={!a} onClick={() => setPaying(true)}>Take payment</Button>{paying && a && <TakePayment account={a} onClose={() => setPaying(false)} />}</>;
+}
+
+/** The box on a member's page: how much, what for and since when. The first of them is taken with the button at the top of the page. */
+export function Owes({ person, account: b, many: several, label, first, children }: { person: string; account: Schemas["Account"]; many: boolean; label: string; first?: boolean; children?: ReactNode }) {
+  const q = useQuery({ queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })) });
+  const a = q.data?.find((x) => x.id === b.id);
   const charges = a ? unpaid(a) : [], oldest = charges.at(-1);
   // The ledger has the day something was written down. Since when it is owed only the debt knows, and of an amount brought over from another system nobody does.
   const from = a?.debt?.opened_on, one = charges.length === 1;
   const what = oldest && [one ? named(oldest) : `${charges.length} charges, the first ${lower(named(oldest))}`, from ? `owed since ${date(from)}.` : `${oldest.kind === "opening" ? "on" : "of"} ${date(oldest.on)}.`].join(from ? ", " : " ");
   return (
-    <>
-      <Now label={label} problem title={`Owes ${money(b.owes_minor, b.currency)}${several ? ` at ${b.club}` : ""}`} action={a && can("billing.write") && <Button kind="blue" onClick={() => setPaying(true)}>Take payment</Button>}>
+      <Now label={label} problem title={`Owes ${money(b.owes_minor, b.currency)}${several ? ` at ${b.club}` : ""}`} action={!first && <TakeOwed person={person} account={b.id} />}>
         {q.isPending ? <p><span className="soon" aria-hidden="true" /></p> : (what || a?.debt) && <p>{[what, a?.debt && happening(a.debt)].filter(Boolean).join(" ")}</p>}
         {children}
       </Now>
-      {paying && a && <TakePayment account={a} onClose={() => setPaying(false)} />}
-    </>
   );
 }
 

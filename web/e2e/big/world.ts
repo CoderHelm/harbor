@@ -54,7 +54,7 @@ export function person(i: number) {
 }
 export type Person = ReturnType<typeof person>;
 
-const everything = "people.read,people.write,memberships.read,memberships.write,billing.read,billing.write,billing.refund,schedule.read,schedule.write,bookings.write,desk.use,access.manage,documents.read,documents.write,messages.send,content.read,content.write,staff.manage,export.read,audit.read".split(",");
+const everything = "people.read,people.write,memberships.read,memberships.write,memberships.sell,billing.read,billing.write,billing.refund,schedule.read,schedule.write,bookings.write,desk.use,access.manage,documents.read,documents.write,messages.send,content.read,content.write,staff.manage,export.read,audit.read".split(",");
 export const roles = {
   "regional-manager": { name: "Nora Whitfield", permissions: everything, at: regionRows.slice(0, 3).flatMap((r) => r.clubs) as string[] | null },
   "front-desk": { name: "Jo Ek", permissions: "people.read,people.write,memberships.read,schedule.read,bookings.write,desk.use,documents.read,documents.write,content.read".split(","), at: ["club-0-3"] as string[] | null },
@@ -205,7 +205,7 @@ function debt(i: number) {
     in_flight: false, tries: p.tries, needs_person: p.late_days > 45, ask_for_card: gone || p.why === "expired", cause: null, to_say: gone ? "Please add a card or another account." : null, cannot_charge: gone ? "No way to pay can be charged" : null, next_action: gone ? null : "retry", waits: null, next_on: gone ? null : day(-4), write_off: null, version: 1,
   };
 }
-const account = (i: number) => { const p = person(i); return { id: `acc-${i}`, club_id: p.club_id, club: clubs.find((c) => c.id === p.club_id)!.name, person_id: p.id, currency: p.currency, owes_minor: p.owes_minor, credit_minor: 0, blocked_since: null, collect: "charge", provider: "pretend", way_to_pay: p.card ? "card" : "none", methods: [], entries: [], splits: [], booking_fees: [], debt: p.owes_minor ? debt(i) : null, terms_days: null, version: 1 }; };
+const account = (i: number) => { const p = person(i); return { id: `acc-${i}`, club_id: p.club_id, club: clubs.find((c) => c.id === p.club_id)!.name, person_id: p.id, currency: p.currency, owes_minor: p.owes_minor, credit_minor: 0, blocked_since: null, collect: "charge", provider: "pretend", way_to_pay: p.card ? "card" : "none", methods: [], entries: p.owes_minor ? [{ kind: "invoice", label: `INV-${10_000 + i}`, memo: null, on: day(p.late_days), amount_minor: p.owes_minor, credit_minor: 0, owes_after_minor: p.owes_minor, source_id: `inv-${i}` }] : [], splits: [], booking_fees: [], debt: p.owes_minor ? debt(i) : null, terms_days: null, version: 1 }; };
 function debts(q: URLSearchParams, may: Set<string> | null): Said {
   const asks = new URLSearchParams({ search: q.get("search") ?? "", sort: "-owes" }), at = q.get("club_id");
   if (at) asks.set("scope", `club:${at}`);
@@ -213,6 +213,38 @@ function debts(q: URLSearchParams, may: Set<string> | null): Said {
   const total = new Map<string, number>(), from = Number(q.get("offset") ?? 0);
   for (const d of all) total.set(d.currency, (total.get(d.currency) ?? 0) + d.open_minor);
   return ok({ debts: all.slice(from, from + Number(q.get("limit") ?? 50)), count: all.length, people: all.length, companies: 0, total: [...total].map(([currency, amount_minor]) => ({ currency, amount_minor })) });
+}
+
+/** Everything the page of one person asks for. Whoever has no plan of their own ended it in the autumn. */
+const split = (name: string) => { const [first_name = "", ...rest] = name.split(" "); if (/^[JMR]\.$/.test(rest[0] ?? "")) return { first_name: `${first_name} ${rest.shift()}`, last_name: rest.join(" ") }; return { first_name, last_name: rest.join(" ") }; };
+const placeOf = (id: string) => clubs.find((c) => c.id === id)!;
+function whole(i: number) {
+  const p = person(i), at = placeOf(p.club_id), plan = plans.find((x) => x.id === p.plan_id)!, owes = p.owes_minor, over = p.status === "ended", other = person(i + 1), child = p.age > 24 ? person(i + 2) : null;
+  const state = over ? "ended" : p.status === "frozen" ? "frozen" : p.status === "starts" ? "pending" : "active", ends = over ? day(24) : p.status === "leaving" ? "2027-01-31" : null, starts = state === "pending" ? "2027-01-04" : p.joined;
+  const freezes = state === "frozen" ? [{ starts_on: day(20), ends_on: "2027-02-15", reason: "Medical" }] : [];
+  return {
+    p, at, plan, state, ends, starts, freezes, other, child, id: p.id, version: 3, ...split(p.name), preferred_name: null, birth_date: `${2026 - p.age}-06-14`, home_club: at.name, home_club_id: at.id, joined_on: p.joined, category: null, status: "active",
+    contacts: [p.email && { id: "c1", kind: "email", value: p.email, is_primary: true, label: null }, p.phone && { id: "c2", kind: "phone", value: p.phone, is_primary: true, label: "mobile" }, { id: "c3", kind: "address", line1: `${12 + (i % 80)} Lantern Street`, line2: null, city: at.name.split(" ")[1], region: null, postal_code: "10751", country: "US", is_primary: true, label: "home" }].filter(Boolean),
+    flags: owes ? [{ code: "owes", level: "stop", text: "Owes money." }] : [], old_ids: [{ system: "card", value: p.number }], notes: [{ id: "n1", body: "Prefers a call after six.", author: "Jo Ek", written_at: `${day(40)}T18:00:00Z` }],
+    household: child ? [p, child].map((x, n) => ({ ...split(x.name), person_id: x.id, household_id: "home-1", household_name: `The ${split(p.name).last_name} household`, birth_date: n ? "2015-04-02" : `${2026 - p.age}-06-14`, role: n ? "child" : "primary" })) : [],
+    relationships: child ? [{ id: "tie-1", ...split(child.name), person_id: child.id, holds: true, reads: "Parent of", rights: ["book_for", "pay_for", "sign_for"], ends_on: null }] : [],
+    accounts: [{ id: `acc-${i}`, club: at.name, currency: p.currency, owes_minor: owes, pays_with: p.card ?? "Visa 4417", pays_with_expires_on: p.card?.startsWith("Bank") ? null : p.why === "expired" ? "2026-11-30" : "2028-08-31", way_to_pay: "chosen" }],
+    memberships: [{ id: `m-${i}`, amount_minor: plan.amount_minor, billing_cadence: plan.every, billed_through: "2026-12-31", club: at.name, commitment_ends_on: null, currency: p.currency, ends_on: ends, payer_id: p.id, payer_name: p.name, plan: plan.name, starts_on: starts, state, freezes, people: [{ person_id: p.id, ...split(p.name), role: "holder" }] }],
+  };
+}
+function held(i: number) {
+  const { p, at, plan, state, ends, starts, freezes } = whole(i);
+  return [{
+    id: `m-${i}`, club: at.name, club_id: at.id, plan: plan.name, plan_id: plan.id, price_minor: plan.amount_minor, currency: p.currency, cadence: plan.every, state, starts_on: starts, today: NOW, covers: 2, notice_days: 30, version: 4, void: false, holder_id: p.id, payer: p.name, payer_id: p.id, billed_through: "2026-12-31", earliest_end: "2027-01-31", cool_off_until: null,
+    addons: i % 3 ? [] : [{ id: "x1", name: "Towel service", price_minor: 1200, cadence: "monthly", from: starts, to: null, while_frozen: false }], shares: p.company ? [{ id: "s1", company: p.company, company_id: "co-1", basis_points: 5000, from: starts, to: null }] : [],
+    freezes: freezes.map((f) => ({ from: f.starts_on, to: f.ends_on, name: f.reason, note: null, fee_minor: 1500 })), people: [{ person_id: p.id, name: p.name, from: starts, to: null, role: "holder" }], prices: [{ code: "list_price", for_a_while: false, from: starts, to: null, price_minor: plan.amount_minor, reason: "List price", note: null, approved_by: null }],
+    ahead: ends && state !== "ended" ? [{ id: "e1", kind: "end", title: "The membership ends", text: "Asked for at the desk.", on: ends, at: `${day(9)}T15:00:00Z`, by: "Jo Ek", can_undo: true, state: "scheduled", version: 1, waived: false }] : [],
+    outlook: { commitment_ends_on: null, ends_on: ends, moments: [], next_payment: state === "ended" || state === "frozen" ? null : { on: "2027-01-01", amount_minor: plan.amount_minor, parts: [{ name: plan.name, amount_minor: plan.amount_minor }] } },
+  }];
+}
+function family(i: number) {
+  const w = whole(i), of_ = (x: typeof w.p, role: string, n: number) => ({ id: `lives-${n}`, person_id: x.id, name: x.name, role, birth_date: n ? "2015-04-02" : w.birth_date, joined_on: x.joined, membership_state: "active", plan: x.plan, version: 1 });
+  return { blocks: [], companies: [], merged: [], kinds: [], homes: w.child ? [{ id: "home-1", name: `The ${w.last_name} household`, primary_person_id: w.id, version: 1, people: [of_(w.p, "primary", 0), of_(w.child, "child", 1)] }] : [], ties: w.child ? [{ id: "tie-1", person_id: w.child.id, name: w.child.name, holds: true, kind: "parent", reads: "Parent of", rights: ["book_for", "pay_for", "sign_for"], starts_on: null, ends_on: null, version: 1 }] : [] };
 }
 
 type Found = { id: string; name: string; number?: string | null; detail?: string | null };
@@ -288,6 +320,17 @@ export function answer(method: string, address: string, body: string | null, rol
   if (path === "billing/debts") return debts(q, may);
   if (path === "billing/accounts") return ok([account(Number(q.get("person_id")!.slice(1)))]);
   if (path.startsWith("billing/accounts/acc-")) return ok(account(Number(path.slice(21))));
+  if (path === "run-by") return ok([]);
+  const [, who_, what_] = path.match(/^people\/p(\d+)(?:\/(\w+))?$/) ?? [];
+  if (who_ && method === "GET") {
+    const n = Number(who_);
+    if (may && !may.has(person(n).club_id)) return { status: 404, body: { error: { code: "not_found", message: "There is no such person." } } };
+    if (!what_) return ok(whole(n));
+    if (what_ === "memberships") return ok(held(n));
+    if (what_ === "family") return ok(family(n));
+    if (what_ === "timeline") return ok({ ahead: held(n)[0]!.ahead, past: [{ id: "t1", kind: "start", title: "Membership started", text: "", on: person(n).joined, at: `${person(n).joined}T15:00:00Z`, by: "Jo Ek", can_undo: false, state: "done", waived: false }] });
+    if (what_ === "bookings") return ok({ levels: [], packs: [], past: [], upcoming: [] });
+  }
   if (path.startsWith("find/")) return found(path.slice(5), q, seen, may);
   if (path === "schedule/setup") return ok(setup);
   if (path === "instructors") return ok(coaches.map((c) => ({ id: c.id, name: c.name, club_ids: ["club-0-3", "club-0-0"], state: "active", qualifications: [], hours: [], has_photo: false, next_week: 6, bio: null, staff_user_id: null, version: 1 })));

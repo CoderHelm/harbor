@@ -11,7 +11,7 @@ export function Page({ title, beside, views, about, actions, initials, fill, chi
   const head = (
       <header className={initials ? "top person" : "top"}>
         {initials && <span className="initials" aria-hidden="true">{lettersOf(initials)}</span>}
-        <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && <p>{parted(about)}</p>}</div>
+        <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && (typeof about === "string" ? <p>{parted(about)}</p> : <div className="standing">{about}</div>)}</div>
         {views}
         {actions && <div className="actions">{actions}</div>}
       </header>
@@ -76,14 +76,14 @@ export function Views({ label, items }: { label: string; items: { to: string; na
 }
 
 /** A heading with a black line under it, and what belongs to it. `aside` is its links, at the right. */
-export const Section = ({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) => <section className="section"><header><h2>{title}</h2>{aside && <div className="links">{aside}</div>}</header>{children}</section>;
+export const Section = ({ title, aside, acts, children }: { title: string; aside?: ReactNode; /** Its buttons, where changing it is daily work. */ acts?: ReactNode; children: ReactNode }) => <section className="section"><header><h2>{title}</h2>{aside && <div className="links">{aside}</div>}{acts && <div className="acts">{acts}</div>}</header>{children}</section>;
 
 /** The page of one thing: its sections, and a narrow column of short facts beside them, each an Aside. */
 export const Columns = ({ aside, children }: { aside: ReactNode; children: ReactNode }) => <div className="columns"><div>{children}</div><aside aria-label="Details">{aside}</aside></div>;
-export const Aside = ({ title, children }: { title: string; children: ReactNode }) => <div className="aside"><h3>{title}</h3>{children}</div>;
+export const Aside = ({ title, action, children }: { title: string; /** Changes what stands in it. */ action?: ReactNode; children: ReactNode }) => <div className="aside">{action ? <header><h3>{title}</h3>{action}</header> : <h3>{title}</h3>}{children}</div>;
 
 /** Label and value rows. An empty value leaves its row out. */
-export const Facts = ({ rows }: { rows: [name: string, value: ReactNode][] }) => <dl className="facts">{rows.filter(([, v]) => v !== null && v !== undefined && v !== false && v !== "").map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{parted(value)}</dd></div>)}</dl>;
+export const Facts = ({ rows, wide }: { rows: [name: string, value: ReactNode][]; /** Two beside each other where there is room. */ wide?: boolean }) => <dl className={wide ? "facts paired" : "facts"}>{rows.filter(([, v]) => v !== null && v !== undefined && v !== false && v !== "").map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{parted(value)}</dd></div>)}</dl>;
 
 /** The only box on a page, for the one thing that needs doing now. */
 export const Now = ({ title, problem, action, label, children }: { title: ReactNode; problem?: boolean; action?: ReactNode; label?: string; children?: ReactNode }) =>
