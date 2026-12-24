@@ -1,0 +1,50 @@
+name: Load, plans
+on:
+  push:
+    branches: ["try-*"]
+permissions:
+  contents: read
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      DATABASE_URL: postgres://harbor:harbor@127.0.0.1:5432/harbor
+      HARBOR_FILES: /tmp/files
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: nproc; free -m; lscpu | grep 'Model name'
+      - run: npm ci && npm run build
+        working-directory: web
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && cargo build --release --locked
+      - name: A small one first, so that nothing is waited for in vain
+        run: |
+          docker run -d --name small -p 5433:5432 -e POSTGRES_USER=harbor -e POSTGRES_PASSWORD=harbor postgres:16-alpine -c shared_preload_libraries=auto_explain -c auto_explain.log_analyze=on -c auto_explain.log_buffers=on
+          until docker exec small pg_isready -U harbor; do sleep 1; done; sleep 3
+          export DATABASE_URL=postgres://harbor:harbor@127.0.0.1:5433/harbor HARBOR_FILES=/tmp/small
+          ./target/release/harbor demo > /dev/null
+          docker exec -i small psql -U harbor harbor < load/seed.sql
+          ./target/release/harbor serve > /tmp/small.log 2>&1 & P=$!
+          curl --retry 60 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4600/v1/health
+          link() { ./target/release/harbor sign-in-link load@example.com --name Load | grep -o 'http.*'; }
+          docker exec small psql -U harbor harbor -c "ALTER SYSTEM SET auto_explain.log_min_duration='40ms'" -c "SELECT pg_reload_conf()"
+          for m in day first; do node load/run.mjs --link "$(link)" --link "$(link)" --mix $m --rate 5 --seconds 15 || true; done
+          docker logs small > /tmp/plans.log 2>&1
+          grep -c 'duration:' /tmp/plans.log
+          # The slowest plan of each statement, so that the log stays readable.
+          python3 - <<'P'
+          import re
+          t=open('/tmp/plans.log').read(); by={}
+          for p in re.split(r'\n(?=\d{4}-\d\d-\d\d )',t):
+              m=re.search(r'duration: ([\d.]+) ms  plan:\s+Query Text: (.{0,300})',p,re.S)
+              if m: by.setdefault(m[2],[]).append((float(m[1]),p))
+          for q,ps in sorted(by.items(),key=lambda x:-max(a for a,_ in x[1])):
+              ps.sort(reverse=True); print('=====',len(ps),'times, slowest',ps[0][0],'ms'); print(ps[0][1][:14000])
+          P
+          kill $P; docker rm -f small
