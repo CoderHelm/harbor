@@ -95,6 +95,8 @@ test("the menu shows a role what the server lets it read, and nothing else", asy
     const theirs = await (await browser.newContext({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 900 } })).newPage();
     await signIn(theirs, email, role);
     const shown = await entries(theirs);
+    const mine = await theirs.getByRole("button", { name: /^Account of/ }).boundingBox();
+    expect.soft(mine!.x, `${role}: the account stands at the right`).toBeGreaterThan(1300);
     for (const to of shown) {
       expect.soft((await readsBoth(theirs, to, club)).refused, `${role}: ${to} is in the menu`).toEqual([]);
       expect.soft(await barred(theirs).count(), `${role}: ${to} is in the menu, and does not open`).toBe(0);
