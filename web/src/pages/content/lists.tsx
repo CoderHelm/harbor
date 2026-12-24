@@ -39,7 +39,8 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
     getNextPageParam: (last) => last.next ?? undefined,
   });
   // How many hold a plan is counted by the members, not kept with the words about it.
-  const held = useQuery({ queryKey: ["plans"], queryFn: () => ask(api.GET("/v1/plans")), enabled: kind.code === "plan", retry: false });
+  const counts = useMay("people.read") && kind.code === "plan";
+  const held = useQuery({ queryKey: ["plans"], queryFn: () => ask(api.GET("/v1/plans")), enabled: counts, retry: false });
   const rows = q.data?.pages.flatMap((p) => p.items) ?? [];
   const writes = useMay("content.write"), add = writes && <Button kind="main" onClick={() => setAdding(true)}>{newOne(kind)}</Button>;
   const pictures = kind.section === "say" && rows.some((r) => r.image);
@@ -48,7 +49,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
     ...(pictures ? [{ name: "Image", quiet: true, cell: (r: Row) => r.image && <img src={image(r.image, 320)} alt="" loading="lazy" /> }] : []),
     { name: "Status", phone: !kind.sold, cell: (r) => { const [word, coming] = standing(r); return <>{word}{coming && <small>{coming}</small>}</>; } },
     { name: "Last change", cell: (r) => <>{ago(r.updated_at)}{r.updated_by && <small>{r.updated_by}</small>}</> },
-    ...(kind.code === "plan" ? [{ name: "Members", right: true, cell: (r: Row) => { const n = held.data?.find((p) => p.id === r.id)?.live; return n ? count(n) : ""; } }] : []),
+    ...(counts ? [{ name: "Members", right: true, cell: (r: Row) => { const n = held.data?.find((p) => p.id === r.id)?.live; return n ? count(n) : ""; } }] : []),
   ];
   const narrowed = search || state || club;
   return (
