@@ -2,7 +2,7 @@
 //! new membership at a club that Harbor charges waits for a person, who also says whether it is one Harbor
 //! has under another number.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -26,8 +26,8 @@ use crate::memberships::words::amount;
 use crate::moves::handback::pair;
 use crate::moves::owner::Reach;
 
-/// A new membership at a club that Harbor charges.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+/// A membership that waits at a club that Harbor charges: a new one, or one whose price or terms the files change.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 pub struct Arrival {
     /// Its number in the files.
     pub number: String,
@@ -60,6 +60,20 @@ pub struct Arrival {
     /// What is no longer as it was when somebody answered. An answer holds only for what it was given for.
     #[serde(default)]
     pub changed: Vec<ArrivalChange>,
+    /// What the files change of one that Harbor charges already, as it is in Harbor and as the files have it. Empty for a new one.
+    #[serde(default)]
+    pub differs: Vec<ArrivalChange>,
+    /// What Harbor charges for it now. Missing for a new one.
+    #[serde(default)]
+    pub was: Option<Paid>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct Paid {
+    pub amount_minor: i64,
+    pub currency: String,
+    /// `monthly`, `yearly` or `once`.
+    pub cadence: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, ToSchema)]
@@ -89,7 +103,7 @@ pub struct ArrivalChange {
 
 impl Arrival {
     /// What is different from the one somebody answered for.
-    fn since(&self, was: &Arrival) -> Vec<ArrivalChange> {
+    pub(super) fn since(&self, was: &Arrival) -> Vec<ArrivalChange> {
         let day = |d: Option<NaiveDate>| d.map_or("none".into(), |d| d.to_string());
         let price = |a: &Arrival| amount(a.amount_minor, &a.currency);
         let later = |a: &Arrival| match a.later_prices.as_slice() {
@@ -115,7 +129,7 @@ impl Arrival {
 }
 
 /// For the reason of a refused row.
-fn in_words(changed: &[ArrivalChange]) -> String {
+pub(super) fn in_words(changed: &[ArrivalChange]) -> String {
     let what = |c: &ArrivalChange| match c.what.as_str() {
         "cadence" => "how often it is paid",
         "later_prices" => "its later prices",
@@ -132,20 +146,20 @@ fn in_words(changed: &[ArrivalChange]) -> String {
 }
 
 /// A membership as the files have it.
-struct Brief {
+pub(super) struct Brief {
     /// Its place in the file.
-    at: usize,
-    club: String,
-    payer: String,
-    plan: String,
+    pub at: usize,
+    pub club: String,
+    pub payer: String,
+    pub plan: String,
     starts: NaiveDate,
     ends: Option<NaiveDate>,
-    ended: bool,
-    billed: Option<NaiveDate>,
+    pub ended: bool,
+    pub billed: Option<NaiveDate>,
     amount: i64,
     currency: String,
     /// Everybody it covers.
-    people: Vec<String>,
+    pub people: Vec<String>,
     later: Vec<LaterPrice>,
 }
 
@@ -156,26 +170,33 @@ impl Brief {
 }
 
 /// What a person said about a number.
-struct Said {
-    same: bool,
+pub(super) struct Said {
+    pub same: bool,
     /// Empty when there was no other one to ask about.
     other: String,
     membership_id: Option<Uuid>,
     /// What it was said about.
-    of: Arrival,
+    pub of: Arrival,
 }
 
 /// The memberships of an import, and what was said about them.
 pub(super) struct Listed {
     harbor: bool,
-    rows: HashMap<String, Brief>,
+    /// The files have everything there is, so what is missing is gone there.
+    pub whole: bool,
+    pub rows: HashMap<String, Brief>,
     /// Who is covered, by the number of the row that says so.
     covered: HashMap<String, (String, String)>,
-    said: HashMap<String, Said>,
+    pub said: HashMap<String, Said>,
+    /// Changes of memberships that Harbor charges, as they were shown to whoever said yes to them.
+    pub agreed: HashMap<String, Arrival>,
+    /// Prices for a time by membership, each with the number of its row, and the rows that could not be read.
+    pub later: HashMap<String, Vec<(String, LaterPrice)>>,
+    pub unread: HashSet<String>,
     /// Answers that no longer hold, because the files say something else now.
     lapsed: HashMap<String, Vec<ArrivalChange>>,
     /// Names of people and plans, by file and number.
-    names: HashMap<(&'static str, String), String>,
+    pub names: HashMap<(&'static str, String), String>,
 }
 
 /// What is wrong with some rows, by their numbers.
@@ -185,6 +206,8 @@ pub(super) struct Found {
     /// The last billed day to write, where the row names an earlier one and a person said it is the same membership.
     pub billed: HashMap<String, NaiveDate>,
     pub waiting: Vec<Arrival>,
+    /// What a row changes where Harbor does not charge.
+    pub told: HashMap<String, String>,
 }
 
 fn day(row: &Row, column: &str) -> Option<NaiveDate> {
@@ -224,11 +247,14 @@ impl Listed {
             }
             covered.insert(r.id.clone(), (membership, person));
         }
+        let mut later: Vec<(String, String, LaterPrice)> = Vec::new();
         for r in file("price_changes") {
-            let later = day(r, "starts_on").zip(r.values.get("amount").and_then(Value::as_i64));
-            if let Some((m, (starts_on, amount_minor))) = rows.get_mut(&text(r, "membership_id")).zip(later) {
-                m.later.push(LaterPrice { starts_on, ends_on: day(r, "ends_on"), amount_minor });
+            let Some((starts_on, amount_minor)) = day(r, "starts_on").zip(r.values.get("amount").and_then(Value::as_i64)) else { continue };
+            let price = LaterPrice { starts_on, ends_on: day(r, "ends_on"), amount_minor };
+            if let Some(m) = rows.get_mut(&text(r, "membership_id")) {
+                m.later.push(price.clone());
             }
+            later.push((text(r, "membership_id"), r.id.clone(), price));
         }
         for m in rows.values_mut() {
             m.people.sort();
@@ -241,7 +267,7 @@ impl Listed {
         )
         .bind(&checked.source)
         .bind(SAID)
-        .fetch_all(db)
+        .fetch_all(&mut *db)
         .await?;
         let mut names = HashMap::new();
         for (name, from, columns) in [
@@ -254,7 +280,27 @@ impl Listed {
                 names.insert((name, r.id.clone()), columns.iter().filter_map(|c| r.text(c)).collect::<Vec<_>>().join(" "));
             }
         }
-        let mut out = Self { harbor: checked.source == HARBOR_SOURCE, rows, covered, said: HashMap::new(), lapsed: HashMap::new(), names };
+        let unread = checked.problems.iter().filter(|p| p.file == "price_changes").filter_map(|p| p.old_id.clone()).collect();
+        let agreed: Vec<(String, Value)> = sqlx::query_as(
+            "SELECT source_key, values FROM platform.incoming_change WHERE source = $1 AND file = 'memberships' AND fingerprint = $2 AND settled_at IS NOT NULL",
+        )
+        .bind(&checked.source)
+        .bind(AGREED)
+        .fetch_all(db)
+        .await?;
+        let agreed = agreed.into_iter().map(|(number, of)| Ok((number, serde_json::from_value(of)?))).collect::<Result<_>>()?;
+        let mut out = Self {
+            harbor: checked.source == HARBOR_SOURCE,
+            whole: false,
+            rows,
+            covered,
+            said: HashMap::new(),
+            agreed,
+            later: HashMap::new(),
+            unread,
+            lapsed: HashMap::new(),
+            names,
+        };
         for (number, same, other, membership_id, of, loaded) in answers {
             let of: Arrival = serde_json::from_value(of)?;
             // Once it is in Harbor the answer was used, and what a file changes then goes by the rules for that.
@@ -272,6 +318,10 @@ impl Listed {
                     out.said.insert(number, Said { same, other, membership_id, of });
                 }
             }
+        }
+        for (membership, row, price) in later {
+            let number = out.stands_for(&membership).unwrap_or(&membership).to_string();
+            out.later.entry(number).or_default().push((row, price));
         }
         Ok(out)
     }
@@ -389,13 +439,14 @@ impl Listed {
             "SELECT * FROM (
                SELECT r.number, (SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id), greatest(m.billed_through, (SELECT max(last_day) FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL),
                  (SELECT max(period_to) FROM billing.old_invoice WHERE membership_id = m.id), (SELECT max(period_to) FROM billing.old_payment WHERE membership_id = m.id),
-                 (SELECT max(nullif(i.values ->> 'billed_through', '')::date) FROM platform.incoming_change i WHERE i.source = $2 AND i.file = 'memberships' AND i.source_key = r.number)) AS known
+                 (SELECT max(nullif(i.values ->> 'billed_through', '')::date) FROM platform.incoming_change i WHERE i.source = $2 AND i.file = 'memberships' AND i.source_key = r.number AND i.fingerprint <> $3)) AS known
                FROM jsonb_to_recordset($1) r(number text, id uuid, club_id uuid, payer uuid) JOIN memberships.membership m ON m.id = r.id JOIN billing.account a ON a.id = m.account_id
                WHERE platform.may_charge(m.club_id, a.person_id) OR r.club_id IS NOT NULL AND platform.may_charge(r.club_id, r.payer)) x
              WHERE known IS NOT NULL",
         )
         .bind(&told)
         .bind(source)
+        .bind(AGREED)
         .fetch_all(&mut *db)
         .await?;
         for (number, payer, known) in known {
@@ -509,7 +560,7 @@ impl Listed {
 
     /// A new membership that Harbor would charge for, before anything else is known of it.
     fn waiting(&self, c: &Charged) -> Option<Arrival> {
-        let b = self.rows.get(&c.number).filter(|b| !b.ended && b.amount > 0)?;
+        let b = self.rows.get(&c.number).filter(|b| !b.ended && (b.amount > 0 || b.later.iter().any(|l| l.amount_minor > 0)))?;
         let known = b.people.iter().all(|p| self.names.contains_key(&("people", p.clone())));
         let ours = c.cadence.clone().filter(|_| c.plan_kept || !self.names.contains_key(&("cadence", b.plan.clone())));
         let mut out = self.arrival(&c.number, b, &ours.unwrap_or_else(|| self.name("cadence", &b.plan)));
@@ -526,7 +577,7 @@ impl Listed {
     }
 
     /// A membership as the files have it.
-    fn arrival(&self, number: &str, b: &Brief, cadence: &str) -> Arrival {
+    pub fn arrival(&self, number: &str, b: &Brief, cadence: &str) -> Arrival {
         Arrival {
             number: number.into(),
             other: None,
@@ -544,6 +595,8 @@ impl Listed {
             later_prices: b.later.clone(),
             numbers: ArrivalNumbers { club: b.club.clone(), payer: b.payer.clone(), plan: b.plan.clone(), people: b.people.clone() },
             changed: Vec::new(),
+            differs: Vec::new(),
+            was: None,
         }
     }
 
@@ -591,13 +644,15 @@ struct Charged {
 
 /// Stands where a change that was set aside has its fingerprint, so there is one answer for each number.
 const SAID: &str = "same or second";
+/// The same for a change of one that Harbor charges.
+pub(super) const AGREED: &str = "changed by the files";
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct ArrivalChoice {
     pub number: String,
     /// The other number, when one was named.
     pub other: Option<String>,
-    /// False when Harbor may charge for it. True when both are one membership. The old number then takes the new one, and the later last billed day stays.
+    /// False when Harbor may charge for it, or for a change when Harbor may charge what the files say. True when both are one membership. The old number then takes the new one, and the later last billed day stays.
     pub same: bool,
 }
 
@@ -608,7 +663,7 @@ pub struct ArrivalChoices {
     pub choices: Vec<ArrivalChoice>,
 }
 
-/// Say that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again.
+/// Say that Harbor charges for new memberships, that one is the same as another under a new number, or that a change of one it charges is right. Then the files are checked again.
 #[utoipa::path(post, path = "/v1/imports/{id}/arrivals", operation_id = "settleArrivals", tag = "Moving data", params(("id" = Uuid, Path)), request_body = ArrivalChoices,
     responses((status = 202, body = Import), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<ArrivalChoices>) -> Result<(StatusCode, Json<Import>)> {
@@ -651,7 +706,7 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .bind(&source)
         .bind(&c.number)
         .bind(json!(d))
-        .bind(SAID)
+        .bind(if d.differs.is_empty() { SAID } else { AGREED })
         .bind(id)
         .bind(by)
         .execute(&mut *tx)
@@ -664,8 +719,12 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             .bind(&c.number)
             .execute(&mut *tx)
             .await?;
-        let action = if c.same { "import.same_membership" } else { "import.membership_allowed" };
-        let after = json!({ "source": source, "number": d.number, "other": d.other, "with_id": d.membership_id, "amount_minor": d.amount_minor, "currency": d.currency });
+        let action = match c.same {
+            true => "import.same_membership",
+            false if d.differs.is_empty() => "import.membership_allowed",
+            false => "import.change_allowed",
+        };
+        let after = json!({ "differs": d.differs, "source": source, "number": d.number, "other": d.other, "with_id": d.membership_id, "amount_minor": d.amount_minor, "currency": d.currency });
         audit(&mut tx, &caller.actor(), action, ("import", id), None, None, Some(after)).await?;
     }
     let again = sqlx::query("UPDATE platform.import_batch SET state = 'checking', failure = NULL, updated_at = now() WHERE id = $1 AND (state = 'ready' OR state = 'failed' AND rows_done = 0)")
