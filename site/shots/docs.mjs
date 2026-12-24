@@ -66,7 +66,7 @@ const SHOTS = {
   today: { at: "/", high: 480 },
   "set-up": { at: "/set-up", high: 900 },
   /** This one is a page of the website, from `npm run dev` beside it. */
-  "install-page": { at: `${process.env.HARBOR_SITE ?? "http://127.0.0.1:4720"}/install/`, high: 900, wide: 1100 },
+  "install-page": { at: `${process.env.HARBOR_SITE ?? "http://127.0.0.1:4720"}/install/`, high: 980, wide: 1100 },
   search: { at: "/", go: async (p) => { await p.keyboard.press("ControlOrMeta+k"); await box(p).getByRole("combobox").or(box(p).getByRole("searchbox")).first().fill(family.last_name); }, show: box },
   members: { at: "/members", high: 620 },
   member: { at: `/members/${family.id}`, high: 640 },
@@ -110,7 +110,7 @@ const webp = async (png) => Buffer.from(await encoder.evaluate(async (data) => {
 
 let failed = 0;
 for (const [name, { at, go, show, high = 900, wide = 640, tall = 780 }] of Object.entries(SHOTS).filter(([n]) => !only.length || only.includes(n))) for (const colorScheme of ["light", "dark"]) {
-  const context = await browser.newContext({ storageState, baseURL: base, viewport: { width: show ? 860 : wide, height: show ? tall : 1000 }, deviceScaleFactor: 2, colorScheme, reducedMotion: "reduce", locale: "en-US" });
+  const context = await browser.newContext({ storageState, baseURL: base, viewport: { width: show ? 860 : wide, height: show ? tall : Math.max(1000, high + 100) }, deviceScaleFactor: 2, colorScheme, reducedMotion: "reduce", locale: "en-US" });
   await context.addInitScript((id) => localStorage.setItem("harbor-club", id), club);
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
