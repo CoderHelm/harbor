@@ -40,5 +40,5 @@ Your people, families, plans, memberships, balances and notes come out again as 
 ## Next steps
 
 - [Try the demo](look-around.md)
-- [How migration works](../how-a-move-goes.md)
+- [How migration works](../moving/README.md)
 - [Self hosted or hosted](your-account-or-ours.md)

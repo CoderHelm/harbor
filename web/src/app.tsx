@@ -3,7 +3,7 @@ import { type ComponentType, type ReactNode, useEffect, useLayoutEffect, useRef,
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useParams } from "react-router";
 import { Failure } from "./api";
 import { areasFor, placeOf, places } from "./areas";
-import { useShown } from "./club";
+import { KnownClubs, useClubList, useShown } from "./club";
 import { frontDoor, HOSTED, HOSTING } from "./hosting";
 import { Palette } from "./palette";
 import { PayLink } from "./pages/pay-link";
@@ -17,7 +17,7 @@ import { SignIn, signOut } from "./pages/sign-in";
 import { TeamBar } from "./pages/team";
 import { type Session, useSession } from "./session";
 import { applyTheme, type Theme, theme } from "./theme";
-import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Logo, Menu, Offline, Options, Page, Toasts, useLine } from "./ui";
+import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Loading, Logo, Menu, Offline, Options, Page, Toasts, useLine } from "./ui";
 
 export function App() {
   const { pathname } = useLocation();
@@ -46,6 +46,13 @@ function SignedIn() {
 function Fresh({ page: Its }: { page: ComponentType }) {
   const { id } = useParams();
   return <Its key={id} />;
+}
+
+/** Pages write days and hours of a club, so they wait until the clubs and their clocks are known. */
+function WithClubs({ children }: { children: ReactNode }) {
+  const clubs = useClubList();
+  if (clubs.data) return <KnownClubs value={clubs.data}>{children}</KnownClubs>;
+  return clubs.error ? <Failed error={clubs.error} again={() => clubs.refetch()} /> : <Loading rows={6} />;
 }
 
 function Shell({ session, above }: { session: Session; above?: ReactNode }) {
@@ -81,15 +88,17 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />
         {here?.area === "Billing" && <WhoCharges />}
-        <Routes>
-          {places.flatMap((p) => [
-            <Route key={p.to} path={p.to} element={p.to === "/" && !areas.some((a) => a.pages.includes(p)) && areas[0] ? <Navigate to={areas[0].pages[0]!.to} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,
-            ...Object.entries(p.inner ?? {}).map(([path, inner]) => <Route key={p.to + path} path={`${p.to}/${path}`} element={<Needs session={session} any={p.needs}><Fresh page={inner} /></Needs>} />),
-          ])}
-          <Route path="/account" element={<Profile />} />
-          <Route path="/settings" element={<Navigate to={areas.find((a) => a.name === "Settings")?.pages[0]?.to ?? "/account"} replace />} />
-          <Route path="*" element={<Page title="Not found"><Empty title="There is nothing at this address" action={<LinkButton to="/">Go to Today</LinkButton>}>It may have moved, or a letter may be missing. Search finds every page and person.</Empty></Page>} />
-        </Routes>
+        <WithClubs>
+          <Routes>
+            {places.flatMap((p) => [
+              <Route key={p.to} path={p.to} element={p.to === "/" && !areas.some((a) => a.pages.includes(p)) && areas[0] ? <Navigate to={areas[0].pages[0]!.to} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,
+              ...Object.entries(p.inner ?? {}).map(([path, inner]) => <Route key={p.to + path} path={`${p.to}/${path}`} element={<Needs session={session} any={p.needs}><Fresh page={inner} /></Needs>} />),
+            ])}
+            <Route path="/account" element={<Profile />} />
+            <Route path="/settings" element={<Navigate to={areas.find((a) => a.name === "Settings")?.pages[0]?.to ?? "/account"} replace />} />
+            <Route path="*" element={<Page title="Not found"><Empty title="There is nothing at this address" action={<LinkButton to="/">Go to Today</LinkButton>}>It may have moved, or a letter may be missing. Search finds every page and person.</Empty></Page>} />
+          </Routes>
+        </WithClubs>
       </main>
       <Toasts />
       <Keys />

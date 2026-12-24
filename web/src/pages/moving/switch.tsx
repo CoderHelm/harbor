@@ -31,7 +31,7 @@ export function Switch({ move: m }: { move: Move }) {
           <p role="status">{live.state === "switched" ? (live.rehearsal ? "Do the desk checks on the sheet, then go back. Your current system goes on billing." : live.confirmed_at ? `Since ${ago(live.switched_at!)}.` : "Somebody has to confirm that your current system stopped billing the people who pay here.") : "This takes a few seconds. You can leave this page."}</p>
         </Now>
       ) : m.state === "preparing" && (
-        <Now label="Where it stands" title={shut.length ? `${many(shut.length, "question")} still ${shut.length === 1 ? "says" : "say"} no` : "Ready to switch"} action={<><Button onClick={() => setAsking("rehearse")}>Rehearse</Button><Button kind="blue" disabled={shut.length > 0} onClick={() => setAsking("switch")}>Switch</Button></>}>
+        <Now label="Where it stands" title={shut.length ? `${many(shut.length, "question")} still ${shut.length === 1 ? "says" : "say"} no` : "Ready to switch"} action={<><Button onClick={() => setAsking("rehearse")}>Rehearse</Button><Button kind={shut.length ? "main" : "blue"} disabled={shut.length > 0} onClick={() => setAsking("switch")}>Switch</Button></>}>
           <p>Your current system runs this club. The switch is one press, and there is a way back.</p>
           {failed && <p><Problem>The last try was stopped, and changed nothing. {failed.failure}</Problem></p>}
         </Now>
@@ -196,6 +196,7 @@ function Some({ move: m }: { move: Move }) {
   const who = { people: people.map((p) => p.id), plans, leave_out: out };
   const some = people.length + plans.length > 0;
   const coming = useQuery({ queryKey: ["move", m.id, "coming", who], enabled: open && some, queryFn: () => ask(api.POST("/v1/moves/{id}/people", { params: { path: { id: m.id } }, body: who })) });
+  const ready = some && Boolean(coming.data) && !coming.error;
   const close = () => { setOpen(false); setPeople([]); setPlans([]); setOut([]); };
   const move = useDo((_: void, key) => sure(() => api.POST("/v1/moves/{id}/turns", { params: { path: { id: m.id } }, headers: key, body: { what: "people", rehearsal: false, activities: [], who } })), close);
   return (
@@ -205,10 +206,10 @@ function Some({ move: m }: { move: Move }) {
         <Dialog title="Move some people first" onClose={close} wide>
           <PersonField label="Members" value={null} onChange={(p) => p && !people.some((o) => o.id === p.id) && setPeople([...people, p])} hint="Add as many as you want." />
           {people.length > 0 && <ul className="chosen">{people.map((p) => <li key={p.id}>{p.name}<TextButton onClick={() => setPeople(people.filter((o) => o.id !== p.id))}>Take out<span className="hidden"> {p.name}</span></TextButton></li>)}</ul>}
-          <fieldset className="ticks"><legend>Or everyone who pays for a plan</legend>{all.data?.map((p) => <Tick key={p.id} label={p.name} checked={plans.includes(p.id)} onChange={(e) => setPlans(e.target.checked ? [...plans, p.id] : plans.filter((o) => o !== p.id))} />)}</fieldset>
+          <fieldset className="ticks plans-asked"><legend>Or everyone who pays for a plan</legend>{all.data?.filter((p) => p.live > 0).map((p) => <Tick key={p.id} label={p.name} checked={plans.includes(p.id)} onChange={(e) => setPlans(e.target.checked ? [...plans, p.id] : plans.filter((o) => o !== p.id))} />)}</fieldset>
           {some && (coming.error ? <Failed error={coming.error} again={out.length ? () => setOut([]) : undefined} /> : !coming.data ? <Loading rows={3} /> : (
             <>
-              <h3>Who comes along: {many(coming.data.length, "person", "people")}</h3>
+              <h3 className="along">Who comes along: {many(coming.data.length, "person", "people")}</h3>
               <List label="Who comes along" rows={coming.data} id={(c) => c.person_id} name={(c) => c.name} columns={[
                 { name: "Why", phone: true, wraps: true, cell: (c) => c.why ?? "You chose them" },
                 { name: "Leave behind", quiet: true, right: true, cell: (c) => c.why && !c.must && <TextButton onClick={() => setOut([...out, c.person_id])}>Leave behind<span className="hidden"> {c.name}</span></TextButton> },
@@ -217,7 +218,7 @@ function Some({ move: m }: { move: Move }) {
           ))}
           {out.length > 0 && <p><TextButton onClick={() => setOut([])}>Bring back the {many(out.length, "one")} you left behind</TextButton></p>}
           {move.error && <Failed error={move.error} />}
-          <div className="actions"><Button onClick={close}>Cancel</Button><Button kind="blue" disabled={!some || !coming.data || Boolean(coming.error)} busy={move.isPending} onClick={() => move.mutate()}>Move them</Button></div>
+          <div className="actions"><Button onClick={close}>Cancel</Button><Button kind={ready ? "blue" : "main"} disabled={!ready} busy={move.isPending} onClick={() => move.mutate()}>Move them</Button></div>
         </Dialog>
       )}
     </Section>

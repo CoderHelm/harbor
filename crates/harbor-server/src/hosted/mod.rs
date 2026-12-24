@@ -51,12 +51,24 @@ impl Default for Limits {
     }
 }
 
-/// One invented member of staff a visitor can be.
+/// Whom a visitor can be, and nobody else: the word for the role in an address, and who has it.
+/// The first is who comes in when no role is asked for.
+pub const ROLES: &[(&str, &str)] = &[
+    ("administrator", "grace.lin@tidewater.example.com"),
+    ("regional-manager", "nora.whitfield@tidewater.example.com"),
+    ("club-manager", "maya.lund@tidewater.example.com"),
+    ("front-desk", "jo.ek@tidewater.example.com"),
+    ("coach", "priya.santoro@tidewater.example.com"),
+    ("billing", "ines.duarte@tidewater.example.com"),
+];
+
+/// One of them, in one copy.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Staff {
     pub id: Uuid,
     pub name: String,
-    pub job: String,
+    #[serde(default)]
+    pub role: String,
 }
 
 #[derive(Debug, Clone)]
