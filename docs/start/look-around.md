@@ -41,7 +41,7 @@ Every change to a membership works like this. You see what it does before you sa
 
 ## 5. Open a class
 
-Open **Calendar** and press **View** beside a class. The panel shows the coach, the room and everybody who is booked. **Book someone** says at once whether a person may come.
+Open **Calendar** and press a class. The panel shows the coach, the room and everybody who is booked. **Book someone** says at once whether a person may come.
 
 ## 6. Switch to another role
 

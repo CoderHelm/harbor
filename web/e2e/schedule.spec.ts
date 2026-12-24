@@ -244,3 +244,26 @@ test("a season is copied after a look at what is made", async ({ page }) => {
   await page.getByRole("button", { name: "Make the season" }).click();
   await expect(page.getByRole("heading", { name })).toBeVisible();
 });
+
+test("a member is booked from the calendar that was opened for them", async ({ page }) => {
+  const found = await get<{ items: { id: string; first_name: string; last_name: string }[] }>(page, "/v1/people?search=Calloway&limit=8"), who = found.items[0]!, from = mondayIn(1);
+  const open = (await weekOf(page, from)).sessions.filter((s) => s.state === "published" && s.taken < s.capacity);
+  let chosen: Session | undefined;
+  for (const s of open) {
+    const c = await get<{ already?: string; refusals: { staff_may: boolean }[] }>(page, `/v1/bookings/check?session_id=${s.id}&person_id=${who.id}`);
+    if (!c.already && c.refusals.every((r) => r.staff_may)) { chosen = s; break; }
+  }
+  await page.goto(`/schedule?view=day&by=room&day=${chosen!.starts_local.slice(0, 10)}&for=${who.id}`);
+  await expect(page.getByRole("status").filter({ hasText: `Booking for ${who.first_name} ${who.last_name}` })).toBeVisible();
+  await its(page, chosen!.id).click();
+  await page.getByRole("button", { name: `Book ${who.first_name}` }).click();
+  const form = page.getByRole("dialog"), why = form.getByLabel("Let them in anyway because");
+  await expect(form.locator(".standing")).toBeVisible();
+  if (await why.count()) await why.fill("Trying the class once");
+  await form.getByRole("button", { name: "Book", exact: true }).click();
+  await expect(page).toHaveURL(`/members/${who.id}/bookings`);
+  await expect(page.getByText(`${who.first_name} is booked`).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: chosen!.name }).first()).toBeVisible();
+  const now = await get<{ upcoming: { session_id: string }[] }>(page, `/v1/people/${who.id}/bookings`);
+  expect(now.upcoming.filter((b) => b.session_id === chosen!.id)).toHaveLength(1);
+});

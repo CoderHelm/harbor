@@ -19,8 +19,10 @@ export function choose(id: string) {
   if (id) localStorage.setItem(KEY, id); else localStorage.removeItem(KEY);
   tell();
 }
+/** The club that pages for one club open at while all are chosen. */
+export const remember = (id: string) => { localStorage.setItem(LAST, id); tell(); };
 /** On a page that shows one club, another one is only for such pages. The rest go on with all clubs. */
-const turnTo = (id: string) => { const go = id === only ? undefined : leave; if (localStorage.getItem(KEY)) choose(id); else { localStorage.setItem(LAST, id); tell(); } go?.(id); };
+const turnTo = (id: string) => { const go = id === only ? undefined : leave; if (localStorage.getItem(KEY)) choose(id); else remember(id); go?.(id); };
 
 /** For a page that can only show one club: the bar says its name for as long as the page is open. A page about one thing of that club says with `other` where another club leads. */
 export function useOnly(id: string, other?: (id: string) => void) {

@@ -16,6 +16,7 @@ import { ClubDay } from "./clubs";
 import type { Kinds } from "./block";
 import { type CoachRow, CoachRows, freeUntil } from "./coach-rows";
 import { CoverPanel } from "./cover";
+import { GuestLine, useGuest } from "./guest";
 import type { Handling } from "./hands";
 import { Hint } from "./hint";
 import { grouped } from "./layout";
@@ -41,9 +42,9 @@ const FEW = 8;
 
 /** The classes of a club. A day or a week, by room, by coach or by time, and it is worked in where it stands. */
 export function Calendar() {
-  const { clubs, club, id } = useOneClub(), here = useToday(id), chosenView = useView(here), v = chosenView.by === "club" && (chosenView.view !== "day" || clubs.length < 2) ? { ...chosenView, by: "room" as Side } : chosenView, phone = useNarrow(), root = useRef<HTMLDivElement>(null), [slim, setSlim] = useState(false), [seeking, setSeeking] = useState(false);
+  const guest = useGuest(), { clubs, club, id } = useOneClub(guest.club, guest.turn), here = useToday(id), chosenView = useView(here), v = chosenView.by === "club" && (chosenView.view !== "day" || clubs.length < 2) ? { ...chosenView, by: "room" as Side } : chosenView, phone = useNarrow(), root = useRef<HTMLDivElement>(null), [slim, setSlim] = useState(false), [seeking, setSeeking] = useState(false);
   const { day, set } = v, days = useMemo(() => week(day), [day]), from = days[0]!, to = days[6]!;
-  const span = useSpan(id, from, to), lists = useLists(id), writes = useMay("schedule.write");
+  const span = useSpan(id, from, to), lists = useLists(id), writes = useMay("schedule.write") && !guest.id;
   const [adding, setAdding] = useState<Start>(), [publishing, setPublishing] = useState(false), [away, setAway] = useState<{ id: string; name: string }>(), [asking, setAsking] = useState<"date" | "filters">(), [choosing, setChoosing] = useState(false), [making, setMaking] = useState(false), [ids, setIds] = useState<Set<string>>(new Set());
   const [folded, setFolded] = useState(() => new Set((localStorage.getItem(FOLDED) ?? "").split(",").filter(Boolean)));
   const view = phone ? "list" : v.view, turn = (by: number) => (view === "month" ? turnMonth(day, by) : shift(day, view === "week" || (view === "list" && !phone) ? 7 * by : by)), turned = view === "day" && v.by === "coach";
@@ -160,7 +161,7 @@ export function Calendar() {
   else if (view === "day" && v.by === "club") body = <ClubDay label={`${title}, by club`} day={day} clubs={scope.kind === "club" ? clubs : scope.clubs} v={v} onClub={toClub} />;
   else if (view === "month" && lists.ready) body = <Month label={title} day={day} weeks={month.weeks} sessions={ofMonth} now={now} kinds={kinds} onDay={(d) => set({ view: "day", day: d })} />;
   // The classes of another week are never shown under these days.
-  else if (!span.data || span.isPlaceholderData || !lists.ready) body = <Shape names={v.by === "room" && view !== "list" ? rooms.map((r) => r.name) : []} heads={view === "day" || phone ? [""] : days.map((d) => `${dayName(d, true)} ${Number(d.slice(8))}`)} />;
+  else if (guest.waits || !span.data || span.isPlaceholderData || !lists.ready) body = <Shape names={v.by === "room" && view !== "list" ? rooms.map((r) => r.name) : []} heads={view === "day" || phone ? [""] : days.map((d) => `${dayName(d, true)} ${Number(d.slice(8))}`)} />;
   else if (view === "list" && phone) body = <Agenda day={day} sessions={inDay} now={now} kinds={kinds} open={v.open} counts={counts} onDay={(d) => set({ day: d })} onOpen={open} />;
   else if (!inView.length && filtered && !(turned && v.free !== undefined)) body = <Empty title="No class matches" action={<Button onClick={clearFilters}>Clear filters</Button>} />;
   else if (view === "list") body = <ClassRows label={title} sessions={found} now={now} kinds={kinds} look={look} sort={v.sort} chosen={ids} choose={writes ? setIds : undefined} open={v.open} onSort={(x) => set({ sort: x })} onOpen={open} />;
@@ -179,6 +180,7 @@ export function Calendar() {
         : writes && v.by !== "club" && <>{view !== "month" && view !== "list" && <Button onClick={() => setChoosing(true)}>Choose several</Button>}{planned > 0 && <Button onClick={() => setPublishing(true)}>Publish</Button>}<Button kind="main" onClick={() => setAdding({ local: `${day}T09:00` })}>New class</Button></>}
     >
       <div className="cal" ref={root}>
+        {guest.id && <GuestLine guest={guest} club={id} />}
         {!phone && <div className="tool-row cal-tools">
           <Segments quiet label="View" value={view} options={views1} onChange={(x) => set({ view: x })} />
           {view !== "list" && view !== "month" && <Segments quiet label="Arranged" value={v.by} options={sides1} onChange={(x) => set({ by: x, free: undefined })} />}
@@ -213,7 +215,7 @@ export function Calendar() {
         </div>}
         {!phone && view !== "list" && view !== "month" && <Hint root={root} byId={byId} kinds={kinds} />}
       </div>
-      {v.open && <SessionPanel key={v.open} id={v.open} onClose={() => set({ class: undefined })} />}
+      {v.open && <SessionPanel key={v.open} id={v.open} guest={guest} onClose={() => set({ class: undefined })} />}
       {away && !v.open && !v.covers && <AwayPanel key={away.id} coach={away} day={day < today ? today : day} onClose={() => setAway(undefined)} />}
       {v.covers && !v.open && span.data && <CoverPanel club={id} title={title} from={view === "month" ? `${day.slice(0, 7)}-01` : inWeek ? from : day} to={view === "month" ? shift(turnMonth(day, 1), -1) : inWeek ? to : day} sessions={inView} today={today} coaches={lists.coaches} setup={lists.setup} writes={writes} onOpen={(x) => set({ class: x })} onClose={() => set({ cover: undefined })} />}
       {adding && <ClassForm club={id} start={adding} onClose={() => setAdding(undefined)} />}

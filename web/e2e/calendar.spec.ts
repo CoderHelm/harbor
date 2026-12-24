@@ -483,3 +483,90 @@ test("the days of another week are never shown with these classes", async ({ pag
   go();
   await expect(page.locator("[data-id]").first()).toBeVisible();
 });
+
+const chloe = "00000000-0000-7000-8000-0000000c4c0e";
+/** The invented clubs, and somebody at Tidewater Pier who wants to come to a class. */
+async function forChloe(page: Page, path: string, refusals: { code: string; text: string; staff_may: boolean }[], size = wide) {
+  await page.setViewportSize(size);
+  await openClub(page, 4);
+  const booked: unknown[] = [];
+  const home = page.waitForResponse("**/v1/clubs").then(async (r) => ((await r.json()) as { id: string; name: string }[]).find((c) => c.name === "Tidewater Pier")!.id);
+  await page.route(`**/v1/people/${chloe}`, async (route) => route.fulfill({ json: { id: chloe, first_name: "Chloe", last_name: "Abara", home_club_id: await home, status: "member", version: 1, flags: [], contacts: [], household: [], relationships: [], memberships: [], accounts: [], notes: [], old_ids: [] } }));
+  await page.route("**/v1/bookings/check?**", (route) => route.fulfill({ json: { refusals, places_left: 3, waitlist_left: 5 } }));
+  await page.route("**/v1/bookings", (route) => { booked.push(route.request().postDataJSON()); return route.fulfill({ json: { id: chloe, first_name: "Chloe", state: "booked", spot: null } }); });
+  await page.goto(path);
+  await expect(page.locator("[data-id]").first()).toBeVisible();
+  return booked;
+}
+const theirs = (page: Page) => page.getByRole("status").filter({ hasText: "Booking for Chloe Abara" });
+
+test("the calendar opened for a member books that member and leads back", async ({ page }) => {
+  const booked = await forChloe(page, `/schedule?for=${chloe}`, [{ code: "no_cover", text: "Nothing covers this class.", staff_may: true }]);
+  const at = page.getByRole("button", { name: /^Shown: / });
+  await expect(theirs(page)).toBeVisible();
+  await expect(at).toHaveAccessibleName(/Tidewater Pier/);
+  // Whoever books moves nothing by accident.
+  for (const name of ["New class", "Publish", "Choose several"]) await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+  await page.getByRole("radio", { name: "Day" }).click();
+  await page.getByRole("button", { name: "Next day" }).click();
+  await page.reload();
+  await expect(theirs(page)).toBeVisible();
+  const free = page.locator(".cal-block.published:not(.past)").first(), id = await free.getAttribute("data-id");
+  const from = await middle(free);
+  await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x, from.y + 60, { steps: 4 });
+  await expect(page.locator(".cal-ghost")).toBeHidden();
+  await page.mouse.up();
+  await page.locator(`.cal-block[data-id="${id}"]`).click();
+  const panel = page.getByRole("complementary");
+  await expect(panel.getByRole("button", { name: /Cancel class|^Change$|Book someone|Ask for cover/ })).toHaveCount(0);
+  await panel.getByRole("button", { name: "Book Chloe" }).click();
+  const form = page.getByRole("dialog"), book = form.getByRole("button", { name: "Book", exact: true });
+  await expect(form).toContainText("Nothing covers this class.");
+  await expect(book).toBeDisabled();
+  await form.getByLabel("Let them in anyway because").fill("Trying the class once");
+  await book.click();
+  await expect(page).toHaveURL(`/members/${chloe}/bookings`);
+  await expect(page.getByText("Chloe is booked.")).toBeVisible();
+  expect(booked).toEqual([{ session_id: id, person_id: chloe, spot_id: null, or_wait: false, reason: "Trying the class once" }]);
+});
+
+test("a class the member may not book says why, and the way out keeps the day and the club", async ({ page }) => {
+  await forChloe(page, `/schedule?view=day&day=2027-01-14&for=${chloe}`, [{ code: "age", text: "Only from 16 years on.", staff_may: false }]);
+  await page.locator(".cal-block.published:not(.past)").first().click();
+  await page.getByRole("button", { name: "Book Chloe" }).click();
+  const form = page.getByRole("dialog");
+  await expect(form).toContainText("Only from 16 years on.");
+  await expect(form.getByRole("button", { name: "Book", exact: true })).toBeDisabled();
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Stop booking for Chloe" }).click();
+  await expect(theirs(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/day=2027-01-14/);
+  await expect(page).not.toHaveURL(/for=|at=/);
+  await expect(page.getByRole("button", { name: /^Shown: / })).toHaveAccessibleName(/Tidewater Pier/);
+  await expect(page.getByRole("button", { name: "New class" })).toBeVisible();
+});
+
+test("another club chosen while booking stays, and without the right to book nobody is booked", async ({ page }) => {
+  await forChloe(page, `/schedule?for=${chloe}`, []);
+  const at = page.getByRole("button", { name: /^Shown: / });
+  await expect(at).toHaveAccessibleName(/Tidewater Pier/);
+  await at.click();
+  await page.keyboard.type("Tidewater Bay");
+  await page.getByRole("option", { name: /^Tidewater Bay/ }).first().click();
+  await page.reload();
+  await expect(at).toHaveAccessibleName(/Tidewater Bay/);
+  await expect(theirs(page)).toBeVisible();
+  await page.route("**/v1/session", (route) => route.fulfill({ json: { id: chloe, name: "Grace Lin", email: "grace@example.com", kind: "staff", permissions: { "schedule.read": null, "people.read": null } } }));
+  await page.reload();
+  await expect(page.locator("[data-id]").first()).toBeVisible();
+  await expect(theirs(page)).toHaveCount(0);
+});
+
+test("booking for a member works for everyone on a phone", async ({ page }) => {
+  await forChloe(page, `/schedule?for=${chloe}`, [], { width: 390, height: 844 });
+  await expect(theirs(page)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
+  await page.locator(".cal-item").last().click();
+  await expect(page.getByRole("button", { name: "Book Chloe" })).toBeVisible();
+});

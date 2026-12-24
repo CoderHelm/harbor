@@ -24,7 +24,7 @@ Read the top of the page first. If something needs you, such as money that is ow
 
 ## Book a class
 
-1. Open **Calendar** and press **View** beside the class.
+1. Open **Calendar** and press the class.
 2. Press **Book someone** and find the person.
 3. Read what Harbor says under the name. If they are covered, press **Book**.
 
