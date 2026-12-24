@@ -51,7 +51,19 @@ CREATE TABLE platform.report_day (
   club_id  uuid NOT NULL REFERENCES platform.club (id),
   value    bigint NOT NULL,
   things   bigint NOT NULL,
+  parts    bigint[] NOT NULL DEFAULT '{}',
   PRIMARY KEY (number, on_date, club_id)
+);
+
+-- The classes of a day at all clubs together, for each class and for each hour. Written with the sums of that day, and
+-- good for as long as those are.
+CREATE TABLE platform.report_day_split (
+  split    text NOT NULL CHECK (split IN ('class', 'hour')),
+  on_date  date NOT NULL,
+  key      text NOT NULL,
+  value    bigint NOT NULL,
+  parts    bigint[] NOT NULL,
+  PRIMARY KEY (split, on_date, key)
 );
 
 -- The days on which something changed after they were counted. They are counted from their source until the next hour
@@ -84,7 +96,7 @@ BEGIN
   IF TG_OP <> 'DELETE' THEN PERFORM platform.report_changed('attendance', NEW.on_date, NEW.club_id); END IF;
   RETURN NULL;
 END $$;
-CREATE TRIGGER report_changed AFTER INSERT OR DELETE OR UPDATE OF club_id, on_date, activity_id, state, came ON bookings.session
+CREATE TRIGGER report_changed AFTER INSERT OR DELETE OR UPDATE OF club_id, on_date, starts_at, ends_at, activity_id, state, capacity, taken, came, missed, cancelled_late ON bookings.session
   FOR EACH ROW EXECUTE FUNCTION bookings.report_changed();
 
 -- A membership counts at the club where it was then, which can be another one than today. So it is the day at every club.
@@ -119,6 +131,14 @@ BEGIN
 END $$;
 CREATE TRIGGER report_changed AFTER INSERT OR DELETE OR UPDATE ON memberships.membership_change
   FOR EACH ROW EXECUTE FUNCTION memberships.report_change_changed();
+
+-- A new club had nothing on the days before, so no day has to be counted again for all the others.
+CREATE FUNCTION platform.report_new_club() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO platform.report_day (number, on_date, club_id, value, things) SELECT DISTINCT number, on_date, NEW.id, 0, 0 FROM platform.report_day ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER report_new_club AFTER INSERT ON platform.club FOR EACH ROW EXECUTE FUNCTION platform.report_new_club();
 
 -- Both are rare, and touch every day there is.
 CREATE FUNCTION platform.report_all_changed() RETURNS trigger LANGUAGE plpgsql AS $$

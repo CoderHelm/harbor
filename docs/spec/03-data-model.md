@@ -141,7 +141,7 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `audit_log` | Who did what, with before and after | built |
 | `outbox_event` | An event, saved with its change | built |
 | `request_key` | A change request already seen, with its answer | built |
-| `report_day`, `report_day_changed` | What a report counted at a club on a day that is over, and the days that changed since and are counted again within the hour | built |
+| `report_day`, `report_day_split`, `report_day_changed` | What a report counted at a club on a day that is over, the classes of all clubs by class and by hour, and the days that changed since and are counted again within the hour | built |
 | `import_batch`, `import_file`, `import_record`, `import_problem` | A load, its files, what each row became, and each refused row | built |
 | `run_by`, `person_here` | Who runs one kind of data at a club, and a member who moved before the club. The only record of who may charge | built |
 | `move`, `move_turn` | A club's move, and each time Harbor took something over or gave it back | built |

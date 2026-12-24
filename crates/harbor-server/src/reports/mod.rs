@@ -7,12 +7,14 @@ mod mend;
 mod numbers;
 mod overview;
 mod rows;
+mod sums;
 
 pub use attendance::*;
-pub use mend::{keep, mend};
+pub use mend::mend;
 pub use numbers::{Also, NUMBERS, Number};
 pub use overview::*;
 pub use rows::*;
+pub use sums::keep;
 
 use axum::Json;
 use sqlx::{PgConnection, Postgres, Transaction};

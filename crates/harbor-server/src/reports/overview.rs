@@ -135,9 +135,7 @@ impl Tally {
 type Tallies = HashMap<(Uuid, NaiveDate), Tally>;
 
 async fn count(db: &mut PgConnection, number: &Number, clubs: &[Uuid], days: &[NaiveDate]) -> Result<Tallies> {
-    // The parts are added up one by one, as an array cannot be.
-    let parts: String = (1..=number.also.len()).map(|n| format!("sum(parts[{n}])::bigint")).collect::<Vec<_>>().join(", ");
-    let sql = format!("SELECT club_id, day, sum(value)::bigint, ARRAY[{parts}]::bigint[] FROM ({}) x GROUP BY club_id, day", number.counted);
+    let sql = format!("SELECT club_id, day, value, parts FROM ({}) s", number.summed());
     let rows: Vec<(Uuid, NaiveDate, i64, Vec<i64>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(clubs).bind(days).fetch_all(db).await?;
     Ok(rows.into_iter().map(|(club, day, value, parts)| ((club, day), Tally { value, parts })).collect())
 }

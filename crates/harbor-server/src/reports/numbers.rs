@@ -41,14 +41,18 @@ macro_rules! classes {
     (from) => {
         "bookings.session s JOIN bookings.activity a ON a.id = s.activity_id JOIN bookings.activity_kind k ON k.code = a.kind AND k.books = 'place'"
     };
+    (on) => {
+        "s.state = 'published'"
+    };
     (which) => {
-        "s.club_id = ANY($1) AND s.on_date = ANY($2) AND s.state = 'published'"
+        concat!("s.club_id = ANY($1) AND s.on_date = ANY($2) AND ", classes!(on))
     };
     (not_marked) => {
         "(s.taken > 0 AND s.came + s.missed = 0 AND s.ends_at < now())"
     };
 }
 pub(super) const CLASSES: &str = classes!(from);
+pub(super) const CLASSES_ON: &str = classes!(on);
 pub(super) const CLASSES_OF: &str = classes!(which);
 pub(super) const NOT_MARKED: &str = classes!(not_marked);
 
@@ -110,6 +114,23 @@ pub static NUMBERS: [Number; 3] = [
         ),
     },
 ];
+
+impl Number {
+    /// The query of a number, added up for each club and day.
+    pub(super) fn summed(&self) -> String {
+        format!(
+            "SELECT club_id, day, sum(value)::bigint AS value, count(*) AS things, {} AS parts FROM ({}) x GROUP BY club_id, day",
+            self.parts(),
+            self.counted
+        )
+    }
+
+    /// The parts are added up one by one, as an array cannot be.
+    pub(super) fn parts(&self) -> String {
+        let parts: Vec<String> = (1..=self.also.len()).map(|n| format!("sum(x.parts[{n}])::bigint")).collect();
+        format!("ARRAY[{}]::bigint[]", parts.join(", "))
+    }
+}
 
 pub fn find(code: &str) -> Option<&'static Number> {
     NUMBERS.iter().find(|n| n.code == code)
