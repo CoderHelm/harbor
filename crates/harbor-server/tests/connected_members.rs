@@ -384,6 +384,7 @@ async fn a_member_reads_only_their_own_visits(pool: PgPool) {
     }
     let first = p.ada("GET", "/v1/me/visits?limit=1", None).await;
     assert_eq!((first.body["visits"].as_array().unwrap().len(), first.body["next"].is_string()), (1, true), "{}", first.text);
+    assert_eq!(first.body["kept_elsewhere"][0]["club_id"], json!(p.f.club), "the list is not all of them, and says so");
     let rest = p.ada("GET", &format!("/v1/me/visits?after={}", first.body["next"].as_str().unwrap()), None).await;
     let rest = &rest.body;
     assert_eq!((rest["visits"].as_array().unwrap().len(), &rest["next"], &rest["visits"][0]["person_id"]), (1, &Value::Null, &json!(p.f.ada)), "{rest}");
