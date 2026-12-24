@@ -16,7 +16,7 @@ const roleNames = (s: Staff, roles: Role[]) => held(s).map((g) => roles.find((r)
 const waits = (s: Staff, roles: Role[]) => (s.has_directory ? [] : s.roles.flatMap((g) => roles.filter((r) => r.id === g.role_id && r.needs_directory).map((r) => r.name)));
 const first = (s: Staff) => s.name.split(" ")[0];
 
-const blank: Staff = { id: "", name: "", email: "", state: "invited", roles: [], group_roles: [], ways: [], added_at: "", open_sessions: 0, version: 1 };
+const blank: Staff = { id: "", name: "", email: "", state: "invited", roles: [], group_roles: [], ways: [], has_directory: false, added_at: "", open_sessions: 0, version: 1 };
 
 export function Invite() {
   const go = useNavigate();
