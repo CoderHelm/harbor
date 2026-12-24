@@ -161,7 +161,7 @@ test("what is out of sight below the buttons is named there", async ({ page }) =
 test("somebody is blocked and the block is lifted", async ({ page }) => {
   const person = await someone(page, "Thorn");
   await page.goto(`/members/${person.id}`);
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: /^More for / }).click();
   await page.getByRole("menuitem", { name: "Block" }).click();
   await page.getByRole("dialog").getByLabel("Reason").fill("Unpaid damage");
   await page.getByRole("dialog").getByRole("button", { name: "Block", exact: true }).click();

@@ -6,17 +6,17 @@ import { useKept } from "../kept";
 import { useToday } from "../club";
 import { age, date, local, many, money, month, phone } from "../format";
 import { everywhere, may, useSession } from "../session";
-import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, TextButton, toast, Views } from "../ui";
+import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, Icon, LinkButton, Loading, Menu, Now, Page, TextButton, toast, Views } from "../ui";
 import { MemberPayments, Owes, TakeOwed } from "./billing/account";
 import { BlockDialog, Blocked } from "./memberships/blocks";
 import { History } from "./memberships/history";
 import { Household, rights } from "./memberships/household";
-import { Memberships } from "./memberships/membership";
+import { EndFreeze, Memberships } from "./memberships/membership";
 import { Merge } from "./memberships/merge";
 import { wrongIn } from "./memberships/saving";
 import { RunBy } from "./moving/run-by";
 import { AppointmentForm } from "./schedule/appointment";
-import { MemberBookings } from "./schedule/member";
+import { MemberBookings, NextBookings } from "./schedule/member";
 
 type Person = Schemas["Person"];
 const list = new Intl.ListFormat(undefined, { type: "conjunction" });
@@ -31,7 +31,7 @@ export function Member() {
   if (!q.data) return <Page title="Member"><Loading rows={8} /></Page>;
   const p = q.data;
   const name = `${p.first_name} ${p.last_name}`;
-  const live = p.memberships.find((m) => m.state !== "ended" && m.people.some((c) => c.person_id === p.id));
+  const theirs = p.memberships.filter((m) => m.state !== "ended" && m.people.some((c) => c.person_id === p.id)), live = theirs.find((m) => m.state === "active") ?? theirs[0];
   const others = [...new Map(p.memberships.filter((m) => m.state !== "ended" && m.payer_id === p.id).flatMap((m) => m.people).map((c) => [c.person_id, `${c.first_name} ${c.last_name}`])).values()];
   const none = others.length ? `Pays for ${others.length > 2 ? `${others.length} people` : list.format(others)}` : "No membership";
   const last = p.memberships.filter((m) => m.state === "ended" && m.ends_on && m.people.some((c) => c.person_id === p.id)).sort((a, b) => b.ends_on!.localeCompare(a.ends_on!))[0];
@@ -49,7 +49,8 @@ export function Member() {
   const joins = sells && !live && !others.length;
   const book = (main: boolean) => books && <Menu words="Book" look={main ? "button main" : "button plain"} items={[{ name: "A class", note: "Choose it in the calendar", to: "/schedule" }, { name: "Time with a coach", note: "From the free times", do: () => setDoing("book") }]} />;
   const join = (main: boolean) => joins && <LinkButton kind={main ? "main" : undefined} to={`/members/join?person=${id}`}>{last ? "Renew" : "Sell a membership"}</LinkButton>;
-  const next = joins ? join(true) : book(true);
+  // Somebody frozen can still book for a day after it, but that is not what they come for.
+  const ending = open && live?.state === "frozen", next = joins ? join(true) : ending ? <>{book(false)}<EndFreeze person={id} /></> : book(true);
   const more = [
     ...(sells && !joins ? [{ name: "Sell a membership", to: `/members/join?person=${id}` }] : []),
     ...(everywhere(session, "people.write") ? [{ name: "Make two records one", line: true, to: `/members/${id}/merge` }] : []),
@@ -57,14 +58,15 @@ export function Member() {
   ];
   if (view === "merge") return <Merge person={p.id} name={name} />;
   return (
-    <Page title={name} initials={name} about={<>{standing.filter(Boolean).map((s, n) => <span key={n}>{s}</span>)}</>} actions={<>{more.length > 0 && <Menu words="More" items={more} />}{(owing || joins) && book(false)}{owing ? <>{join(false)}<TakeOwed main person={id} account={owing.id} /></> : next}</>}>
+    <Page title={name} initials={name} about={<>{standing.filter(Boolean).map((s, n) => <span key={n}>{s}</span>)}</>} actions={<>{more.length > 0 && <Menu label={`More for ${name}`} look="button plain icon-only dots" words={<Icon name="more" size={18} />} items={more} />}{(owing || joins) && book(false)}{owing ? <>{join(false)}<TakeOwed main person={id} account={owing.id} /></> : next}</>}>
       <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", on: !view || view === "household" }, ...(may(session, ["schedule.read"]) ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(may(session, ["billing.read"]) ? [{ to: `/members/${id}/payments`, name: "Payments" }] : []), ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
       {!view && may(session, ["imports.run"]) && <RunBy person={id} club={p.home_club_id} />}
       {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view === "payments" ? <MemberPayments person={p.id} /> : view ? <Empty title="There is nothing at this address" /> : (
         <Columns aside={<Beside person={p} onEdit={writes ? () => setDoing("edit") : undefined} />}>
           <Blocked person={p.id} />
           <Attention person={p} />
-          {sees && <Memberships person={p.id} />}
+          {sees && <Memberships person={p.id} ending={ending && !owing} />}
+          {may(session, ["schedule.read"]) && <NextBookings person={p.id} />}
         </Columns>
       )}
       {doing === "edit" && <Edit person={p} onClose={() => setDoing(undefined)} />}

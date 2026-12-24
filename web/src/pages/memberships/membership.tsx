@@ -12,15 +12,23 @@ import "./memberships.css";
 
 type Doing = ComponentType<{ held: Held; onClose: () => void }>;
 
+/** A freeze of their own that somebody may end is the first thing to do on their page. */
+export function EndFreeze({ person }: { person: string }) {
+  const [asking, setAsking] = useState(false);
+  const m = useHeld(person).data?.find((x) => x.state === "frozen" && covered(x).some((p) => p.person_id === person)), can = useCan(m?.club_id ?? "");
+  if (!m || !can("memberships.sell")) return null;
+  return <><Button kind="main" onClick={() => setAsking(true)}>End the freeze</Button>{asking && <Unfreeze held={m} onClose={() => setAsking(false)} />}</>;
+}
+
 /** The memberships of one person, with everything that can be done to them. */
-export function Memberships({ person }: { person: string }) {
+export function Memberships({ person, ending }: { person: string; /** The button at the top ends their freeze. */ ending?: boolean }) {
   const q = useHeld(person);
   if (q.error) return <Section title="Membership"><Failed error={q.error} again={() => q.refetch()} /></Section>;
   if (!q.data) return <Section title="Membership"><Loading rows={5} /></Section>;
   const now = q.data.filter((m) => m.state !== "ended"), over = q.data.filter((m) => m.state === "ended");
   return (
     <>
-      {now.map((m) => <Membership key={m.id} held={m} person={person} />)}
+      {now.map((m) => <Membership key={m.id} held={m} person={person} ending={ending && m === now.find((x) => x.state === "frozen" && covered(x).some((p) => p.person_id === person))} />)}
       {!now.length && <Section title="Membership"><p className="quiet">No membership now.</p></Section>}
       {over.length > 0 && (
         <Section title="Earlier memberships">
@@ -34,7 +42,7 @@ export function Memberships({ person }: { person: string }) {
   );
 }
 
-function Membership({ held: m, person }: { held: Held; person: string }) {
+function Membership({ held: m, person, ending }: { held: Held; person: string; ending?: boolean }) {
   const [doing, setDoing] = useState<{ it: Doing }>();
   const clubs = useClub().clubs, can = useCan(m.club_id), freezes = can("memberships.sell"), changes = can("memberships.write");
   const go = (it: Doing) => () => setDoing({ it });
@@ -56,7 +64,7 @@ function Membership({ held: m, person }: { held: Held; person: string }) {
   return (
     <Section title="Membership" acts={(freezes || changes) && (
       <>
-        {freezes && (m.state === "frozen" ? <Button small onClick={go(Unfreeze)}>End the freeze</Button> : <Button small onClick={go(Freeze)}>Freeze</Button>)}
+        {freezes && !ending && (m.state === "frozen" ? <Button small onClick={go(Unfreeze)}>End the freeze</Button> : <Button small onClick={go(Freeze)}>Freeze</Button>)}
         {changes && <Button small onClick={go(ChangePlan)}>Change plan</Button>}
         {changes && <Button small onClick={go(End)}>End</Button>}
         {changes && <Menu words="More" label="More changes to this membership" look="button plain small" items={more} />}
@@ -81,7 +89,7 @@ function rows(m: Held, person: string, bills: boolean): [string, ReactNode][] {
       : `Active since ${date(m.starts_on)}`],
     ["People", people.length ? people.flatMap((p, n) => (n === 0 ? [link(p.person_id, p.name)] : [n === people.length - 1 ? " and " : ", ", link(p.person_id, p.name)])) : <Problem>Nobody</Problem>],
     ["Extras", extras(m).length > 0 && extras(m).map((a) => <div key={a.id}>{a.name}, {price(a.price_minor, m.currency, a.cadence)}{(a.from > m.today || a.to) && <small>{a.from > m.today ? `From ${date(a.from)}` : `Until ${date(a.to!)}`}</small>}</div>)],
-    ["Next payment", m.outlook.next_payment ? <NextPayment of={m.outlook.next_payment} currency={m.currency} /> : "None"],
+    ["Next payment", m.outlook.next_payment ? <NextPayment of={m.outlook.next_payment} currency={m.currency} plan={m.plan} company={share?.company} /> : "None"],
     ["Paid by", (bills || m.payer_id !== person) && <>{link(m.payer_id, m.payer)}{bills && <small><Link className="link" to={`/billing/share/${m.id}`}>Who pays how much</Link></small>}</>],
     ["Company", share && `${share.company} pays ${share.basis_points / 100}%${share.to ? ` until ${date(share.to)}` : ""}`],
     ["Commitment", <>{commitment && commitment >= m.today ? `Until ${date(commitment)}` : "No commitment"}<small>{m.notice_days ? `Notice: ${many(m.notice_days, "day")}` : "No notice"}</small></>],

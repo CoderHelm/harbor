@@ -27,6 +27,13 @@ test("the black button is what somebody needs next", async ({ page }) => {
   await main(page).click();
   await expect(page).toHaveURL(/\/members\/join\?person=p\d+$/);
 
+  await page.goto(`/members/${who((p) => p.status === "frozen" && !p.owes_minor).id}`);
+  await expect(main(page)).toHaveText("End the freeze");
+  await expect(page.getByRole("button", { name: "End the freeze" })).toHaveCount(1);
+  await expect(page.locator(".facts")).toContainText("on Jan 1, 2027Freeze fee");
+  await main(page).click();
+  await expect(page.getByRole("dialog", { name: "End the freeze" })).toBeVisible();
+
   await page.goto(`/members/${who((p) => p.status === "active" && !p.owes_minor).id}`);
   await expect(main(page)).toHaveText("Book");
   await main(page).click();
@@ -57,6 +64,24 @@ test("what is done to a membership are buttons, and the rest is in groups", asyn
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Edit details" }).click();
   await expect(page.getByRole("dialog", { name: /^Edit / })).toBeVisible();
+});
+
+test("the next payment is what this payer pays, and the company's part stands below", async ({ page }) => {
+  await open(page, who((p) => p.status === "active" && Boolean(p.company) && p.currency === "USD"));
+  await expect(page.locator(".facts > div", { hasText: "Next payment" })).toHaveText(/^Next payment\$[\d,.]+ on Jan 1, 2027Saltmarsh Logistics pays \$[\d,.]+$/);
+});
+
+test("what is closed is named, with what to ask for", async ({ page }) => {
+  await open(page, who((p) => p.why === "closed" && p.status === "active"));
+  await expect(page.getByRole("region", { name: "Needs attention" })).toContainText("The bank account is closed. Ask for another card or account.");
+});
+
+test("the next three bookings lead to all of them", async ({ page }) => {
+  await open(page, who((p) => p.status === "active"));
+  const next = page.locator(".section", { has: page.getByRole("heading", { name: "Next bookings" }) });
+  await expect(next.locator("tbody tr")).toHaveCount(3);
+  await next.getByRole("link", { name: "All bookings" }).click();
+  await expect(page).toHaveURL(/\/bookings$/);
 });
 
 test("the household opens from the overview", async ({ page }) => {
