@@ -3,7 +3,6 @@
 //!
 //! None of this is in the program's path on an install that is not a demo.
 
-use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,7 +10,7 @@ use axum::extract::{Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Extension, Json, Router};
+use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -19,6 +18,7 @@ use tokio::sync::OnceCell;
 use tower::ServiceExt;
 
 use super::{Limits, Place, Places, ROLES, Staff, ask_keeper};
+use crate::address::Address;
 use crate::app::{App, dress, on, routes};
 use crate::auth::{self, Cookie, SAME_SITE_HEADER};
 use crate::error::{Error, Result};
@@ -26,10 +26,6 @@ use crate::{db, demo, signin, web};
 
 /// How long the first request waits for a sleeping database before it says so.
 const PATIENCE: Duration = Duration::from_secs(3);
-
-/// Where a visitor calls from. Only the code in front of this may put it on a request.
-#[derive(Clone, Debug)]
-pub struct Address(pub String);
 
 pub struct Demo {
     main: App,
@@ -88,23 +84,28 @@ pub(super) fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
 
 /// Who comes in, what they may do and which release runs can be looked at and never changed.
 /// The database of each copy refuses it as well.
+///
+/// A copy is not there for other websites or for members, so what those call answers nobody.
 fn is_off(method: &Method, path: &str) -> bool {
     let area = path.strip_prefix("/v1/").and_then(|p| p.split('/').next()).unwrap_or_default();
+    if matches!(area, "public" | "me" | "oauth") || path.starts_with("/elements/") || path.starts_with("/.well-known/") {
+        return true;
+    }
     !method.is_safe()
-        && (matches!(area, "staff" | "roles" | "keys" | "sign-in" | "help" | "updates")
+        && (matches!(area, "staff" | "roles" | "keys" | "apps" | "sign-in" | "member-sign-in" | "email-changes" | "help" | "updates")
             // Signing out stays, and so does ending one of your own sessions.
             || area == "session" && *method != Method::DELETE)
 }
 
 async fn pass_on(State(demo): State<Arc<Demo>>, mut request: Request) -> Result<Response> {
     let path = request.uri().path();
-    if !path.starts_with("/v1/") {
-        return Ok(web::demo_page(request.uri()));
-    }
     if is_off(request.method(), path) {
         return Err(Error::forbidden("This is switched off in the demo. It works in your own Harbor."));
     }
-    let app = if path == "/v1/openapi.json" {
+    if !path.starts_with("/v1/") {
+        return Ok(web::demo_page(request.uri()));
+    }
+    let app = if matches!(path, "/v1/openapi.json" | "/v1/reference") || path.starts_with("/v1/pages/") {
         // The same for everyone, and read from no database.
         demo.main.clone()
     } else {
@@ -141,7 +142,7 @@ fn standing(status: StatusCode, state: &str, next: Option<DateTime<Utc>>) -> Res
 }
 
 /// Lets a visitor in. Asked again every few seconds until it says `ready`.
-async fn start(State(demo): State<Arc<Demo>>, Query(be): Query<Be>, address: Option<Extension<Address>>, headers: HeaderMap) -> Result<Response> {
+async fn start(State(demo): State<Arc<Demo>>, Query(be): Query<Be>, address: Address, headers: HeaderMap) -> Result<Response> {
     same_site(&headers)?;
     let role = be.role()?;
     let main = &demo.main;
@@ -157,7 +158,7 @@ async fn start(State(demo): State<Arc<Demo>>, Query(be): Query<Be>, address: Opt
         return enter(&demo, &headers, place, role, None).await;
     }
 
-    let from = from(address.as_ref().map_or("", |a| &a.0.0));
+    let from = from(&address);
     let secret = auth::secret();
     let ends_at = Utc::now() + demo.limits.lasts;
     let mut tx = main.pool.begin().await?;
@@ -252,25 +253,6 @@ async fn old_system() -> Result<Response> {
 }
 
 /// An address as it is kept: hashed, and for the long kind only the part one home or office shares.
-pub(super) fn from(address: &str) -> String {
-    let shared = match address.parse::<IpAddr>().map(|a| a.to_canonical()) {
-        Ok(IpAddr::V6(a)) => format!("{:x?}", &a.segments()[..4]),
-        Ok(IpAddr::V4(a)) => a.to_string(),
-        Err(_) => "unknown".into(),
-    };
-    auth::hash(&format!("demo visitor {shared}"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::from;
-
-    #[test]
-    fn an_address_counts_as_one_home() {
-        assert_eq!(from("2001:db8:1:2::9"), from("2001:db8:1:2:ffff::1"));
-        assert_ne!(from("2001:db8:1:2::9"), from("2001:db8:1:3::9"));
-        assert_eq!(from("::ffff:192.0.2.7"), from("192.0.2.7"));
-        assert_ne!(from("192.0.2.7"), from("192.0.2.8"));
-        assert_eq!(from("nonsense"), from(""));
-    }
+pub(super) fn from(address: &Address) -> String {
+    auth::hash(&format!("demo visitor {}", address.counted()))
 }
