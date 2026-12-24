@@ -90,7 +90,7 @@ pub struct ReportAttended {
     pub not_marked: i64,
     /// Those who came on days that can be compared: the club had classes on that day and on the same day of the span before.
     pub now: i64,
-    /// Those who came on the days before that they are compared with. Null when no day can be compared.
+    /// Those who came on the days before that they are compared with. Null when `now` is less than half of `came`, as that says nothing about the rest.
     pub before: Option<i64>,
     /// The change in percent. Null when the earlier number is under 50, where a percentage says nothing.
     pub percent: Option<f64>,
@@ -102,6 +102,7 @@ pub struct ReportAttendedDay {
     pub came: i64,
     /// Those who came at the clubs that can be compared on this day.
     pub now: i64,
+    /// Those who came at these clubs on the same day of the span before. Null when there are none.
     pub before: Option<i64>,
 }
 
@@ -168,7 +169,8 @@ struct Group {
 
 impl Group {
     fn sums(&self) -> ReportAttended {
-        let before = self.comparable.then_some(self.before);
+        // The change of a few is not the change of all.
+        let before = (self.comparable && self.now * 2 >= self.came).then_some(self.before);
         ReportAttended {
             classes: self.classes,
             places: self.places,
@@ -362,7 +364,7 @@ pub async fn report_attendance(State(app): State<App>, caller: Caller, Query(q):
             (Some(_), _) => {}
             (None, Some(day)) => {
                 let sums = w.sums.sums();
-                by_day.insert(day, ReportAttendedDay { day, came: sums.came, now: sums.now, before: sums.before });
+                by_day.insert(day, ReportAttendedDay { day, came: sums.came, now: sums.now, before: w.sums.comparable.then_some(w.sums.before) });
                 by_weekday.entry(day.weekday().number_from_monday()).or_default().add(&w.sums);
             }
             (None, None) => (total, clubs_compared, read_all, alone) = (w.sums.sums(), w.clubs_compared, w.read, (w.alone_clubs, w.alone_days)),

@@ -679,6 +679,25 @@ async fn attendance_adds_up_however_it_is_split(pool: PgPool) {
     assert_eq!(reads.get(&behind).await.status, 403);
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_few_who_can_be_compared_do_not_stand_for_all(pool: PgPool) {
+    let t = Town::new(pool).await;
+    long_open(&t).await;
+    class(&t, t.club, 1, 10, [5, 0, 0, 0]).await;
+    class(&t, t.club, 8, 10, [4, 0, 0, 0]).await;
+    let me = with_key(&t.app, &["schedule.read"]).await;
+    let ask = async || me.get(&format!("/v1/reports/attendance?by=club&from={}&to={}", ago(7), ago(1))).await.body;
+    class(&t, t.other, 2, 10, [5, 0, 0, 0]).await;
+    let half = ask().await;
+    assert_eq!((&half["total"]["came"], &half["total"]["now"], &half["total"]["before"]), (&json!(10), &json!(5), &json!(4)));
+    class(&t, t.other, 2, 10, [1, 0, 0, 0]).await;
+    let less = ask().await;
+    assert_eq!((&less["total"]["came"], &less["total"]["now"], &less["total"]["before"]), (&json!(11), &json!(5), &Value::Null));
+    // The club that can be compared still is, and so is its day.
+    let row = less["rows"].as_array().unwrap().iter().find(|r| r["id"] == json!(t.club)).unwrap();
+    assert_eq!((&row["sums"]["before"], &less["days"][6]["before"]), (&json!(4), &json!(4)));
+}
+
 /// A membership that began on a day and, with `ended`, had its last day on another.
 async fn held(t: &Town, at_club: Uuid, began: i64, ended: Option<i64>) -> Uuid {
     let id = membership(t, at_club, began).await;
