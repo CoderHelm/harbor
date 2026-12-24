@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import api, { Failure, type Schemas } from "../../api";
-import { useClub } from "../../club";
+import api, { Failure, once, type Schemas } from "../../api";
+import { useZone } from "../../club";
 import { count, many } from "../../format";
 import { useMay } from "../../session";
 import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, SidePanel, type Someone, TextButton, toast } from "../../ui";
@@ -18,12 +18,10 @@ const said: Record<string, string> = { attended: "Here", no_show: "Did not come"
 export function SessionPanel({ id, own, onClose }: { id: string; /** It is taught by whoever looks at it. */ own?: boolean; onClose: () => void }) {
   const q = useQuery({ queryKey: ["schedule", "session", id], queryFn: () => ask(api.GET("/v1/schedule/sessions/{id}", { params: { path: { id } } })) });
   const [doing, setDoing] = useState<"change" | "cancel" | "cover">();
-  const { clubs } = useClub();
   const writes = useMay("schedule.write"), looks = useMay("schedule.read");
-  const s = q.data;
+  const s = q.data, zone = useZone(s?.club_id);
   if (!s) return <SidePanel title="Class" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={5} />}</SidePanel>;
   const over = new Date(s.ends_at) <= new Date(), live = s.state !== "cancelled";
-  const zone = clubs.find((c) => c.id === s.club_id)?.time_zone;
   return (
     <SidePanel
       title={s.name} about={`${longDay(dayOf(s.starts_local))}, ${span(s)}`} onClose={onClose}
@@ -33,7 +31,7 @@ export function SessionPanel({ id, own, onClose }: { id: string; /** It is taugh
         ["Coach", s.staff.length ? <>{s.staff.map((x) => <span className="line" key={x.instructor_id}>{looks ? <Link className="link" to={`/coaches/${x.instructor_id}`}>{x.name}</Link> : x.name}{roles[x.role] && ` ${roles[x.role]}`}{x.cover_id && <small><Problem>Needs cover</Problem></small>}{x.reason && <small>No current qualification. {x.reason}</small>}</span>)}{writes && live && !over && s.staff.some((x) => !x.cover_id) && <TextButton onClick={() => setDoing("cover")}>Ask for cover</TextButton>}</> : live && s.needs_coach ? <><Problem>No coach</Problem>{writes && !over && <small><TextButton onClick={() => setDoing("change")}>Choose a coach</TextButton></small>}</> : null],
         ["Room", s.space ?? "No room"],
         ["Status", s.state === "cancelled" ? <>Cancelled<small>{s.cancel_reason}</small></> : s.state === "planned" ? <>Planned<small>Only staff can see it.</small></> : "Published"],
-        ["Free to cancel", live && s.state === "published" && !over && `Until ${clubMoment(s.free_until, zone)}`],
+        ["Free to cancel", live && s.state === "published" && !over && zone && `Until ${clubMoment(s.free_until, zone)}`],
         ["Note", s.note],
       ]} />
       {live && <People s={s} own={own} over={over} zone={zone} />}
@@ -70,7 +68,7 @@ function People({ s, own, over, zone }: { s: Detail; own?: boolean; over: boolea
     setFailed(undefined);
     const ids = new Set(who.map((p) => p.id));
     client.setQueryData<Detail>(key, (d) => d && { ...d, roster: d.roster.map((p) => (ids.has(p.id) ? { ...p, state } : p)) });
-    const send = (marks: { booking_id: string; state: string }[]) => ask(api.POST("/v1/schedule/sessions/{id}/attendance", { params: { path: { id: s.id } }, body: { marks } }));
+    const send = (marks: { booking_id: string; state: string }[]) => ask(api.POST("/v1/schedule/sessions/{id}/attendance", { params: { path: { id: s.id } }, headers: once(), body: { marks } }));
     try {
       await send(who.map((p) => ({ booking_id: p.id, state })));
       toast(who.length === 1 ? `${who[0]!.first_name} ${state === "attended" ? "is here" : state === "no_show" ? "did not come" : "is not checked in"}.` : `${many(who.length, "person", "people")} checked in.`, async () => { await send(who.map((p) => ({ booking_id: p.id, state: p.state }))); fresh(client); });
@@ -101,7 +99,7 @@ function People({ s, own, over, zone }: { s: Detail; own?: boolean; over: boolea
       {s.waitlist.length > 0 && (
         <Section title={`${count(s.waitlist.length)} waiting`}>
           <ol className="roster">{s.waitlist.map((p, n) => <li key={p.id}><div>{who(p)}<small>Number {n + 1}{p.booked_by && `, booked by ${p.booked_by}`}</small></div>{books && !over && s.taken < s.capacity && <GiveBack p={p} />}{books && <BookingMenu s={s} p={p} over={over} />}</li>)}</ol>
-          {!over && <p className="hint">Places that come free go to the first in line until {clubMoment(s.waitlist_until, zone)}.</p>}
+          {!over && zone && <p className="hint">Places that come free go to the first in line until {clubMoment(s.waitlist_until, zone)}.</p>}
         </Section>
       )}
       {adding && <BookForm s={s} onClose={() => setAdding(false)} />}
