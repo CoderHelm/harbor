@@ -35,12 +35,14 @@ export function MemberPapers({ person: p }: { person: Person }) {
   const remove = useChange((form: FormData, key) => ask(api.POST("/v1/attachments/{id}/remove", { params: { path: { id: taking!.id } }, headers: key, body: { why: String(form.get("why") ?? "").trim() } })), { fresh: ["papers"], done: () => { setTaking(undefined); toast("File removed."); } });
   if (papers.error) return <Failed error={papers.error} again={() => papers.refetch()} />;
   if (!papers.data) return <Loading />;
-  const { needed, links_by_hand, documents, attachments, signers, hold, forget } = papers.data;
+  const needed = papers.data.needed.filter((n) => n.why !== "age_unknown"), ageless = papers.data.needed.length > needed.length;
+  const { links_by_hand, documents, attachments, signers, hold, forget } = papers.data;
   const error = (unknown ? null : send.error) ?? fetchFile.error;
   const pick = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; if (f) { attach.clear(); setAdding(f); } e.target.value = ""; };
   return (
     <>
       {error && <Failed error={error} />}
+      {ageless && <p className="says-how">Add their birth date to see everything they have to sign.</p>}
       {needed.length > 0 && (
         <Section title="To sign" aside={writes && <><TextButton disabled={send.busy} onClick={() => send.go(true)}>Send a link</TextButton>{links_by_hand && <TextButton disabled={send.busy} onClick={() => send.go(false)}>Copy a link</TextButton>}</>}>
           <ul className="lines">{needed.map((n) => <li key={n.requirement_id}><span><strong>{n.title}</strong><small>{whyWords(n)}</small></span>{n.stops_entry && <Problem>Checked at the door</Problem>}</li>)}</ul>

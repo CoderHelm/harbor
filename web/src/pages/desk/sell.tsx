@@ -42,7 +42,7 @@ export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, on
   const add = (item: Item) => { setSold(undefined); sell.clear(); onChange(oneMore(lines, item)); };
   const noDrawer = sell.error instanceof Failure && sell.error.field === "drawer";
   const wanted = text.trim().toLowerCase(), every = items.data ?? [];
-  const matches = wanted ? every.filter((i) => `${i.name} ${i.category ?? ""}`.toLowerCase().includes(wanted)) : every.toSorted((a, b) => b.sold_lately - a.sold_lately || a.name.localeCompare(b.name));
+  const matches = wanted ? every.filter((i) => `${i.name} ${i.category ?? ""}`.toLowerCase().includes(wanted)) : every.toSorted((a, b) => (b.sold_lately ?? 0) - (a.sold_lately ?? 0) || a.name.localeCompare(b.name));
   const account = all.ways.some((w) => w.code === "on_account"), payer = payers[0];
   const problem = sell.error && !asking && <><Failed error={sell.error} />{noDrawer && <TextButton onClick={onDrawer}>Open the drawer</TextButton>}</>;
   return (

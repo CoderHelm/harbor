@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { age, count, date, dayOf, many } from "../../format";
@@ -15,20 +15,21 @@ import { Editor } from "./template";
 
 export const kindWords: Record<string, string> = { waiver: "Waiver", contract: "Contract", form: "Form", letter: "Letter" };
 export const useTemplates = () => useQuery({ queryKey: ["templates"], queryFn: () => ask(api.GET("/v1/document-templates")) });
-export const whyWords = (n: Schemas["Needed"]) => (n.why === "never" ? "Never signed" : n.why === "ran_out" ? `Expired${n.last_signed_on ? `, signed ${date(n.last_signed_on)}` : ""}` : n.why === "taken_back" ? "The last signature is no longer valid" : n.why === "grown_up" ? "Now an adult, so they have to sign again" : "The text has changed");
+export const whyWords = (n: Schemas["Needed"]) => (n.why === "never" ? "Never signed" : n.why === "ran_out" ? `Expired${n.last_signed_on ? `, signed ${date(n.last_signed_on)}` : ""}` : n.why === "taken_back" ? "The last signature is no longer valid" : n.why === "grown_up" ? "Now an adult, so they have to sign again" : n.why === "age_unknown" ? "Birth date needed first" : "The text has changed");
 type Text = Schemas["TemplateRow"];
 
 export function Documents() {
   const { "*": view = "" } = useParams();
   const [adding, setAdding] = useState<"text" | "rule" | "letter">();
   const [page, id] = view.split("/");
+  const rule = useSearchParams()[0].get("rule");
   const writes = useMay("documents.write"), everywhere = useEverywhere("documents.write");
   if (page === "texts" && id) return <Editor key={id} id={id} />;
   const button = page === "texts" && everywhere ? <Button kind="main" onClick={() => setAdding("text")}>Write a text</Button> : page === "rules" && writes ? <Button kind="main" onClick={() => setAdding("rule")}>Require a signature</Button> : page === "letters" && everywhere ? <Button kind="main" onClick={() => setAdding("letter")}>Add a letter</Button> : undefined;
   return (
     <Page title="Documents" actions={button}>
       <Views label="Documents" items={[{ to: "/documents", name: "To sign", end: true }, { to: "/documents/rules", name: "Who signs what" }, { to: "/documents/texts", name: "Texts" }, { to: "/documents/letters", name: "Letters" }]} />
-      {!page ? <Unsigned /> : page === "texts" ? <><Texts /><SecondPerson /><Before kinds={["document", "form", "requirement"]}>Older papers from Website</Before></> : page === "rules" ? <Rules /> : page === "letters" ? <Letters /> : <Empty title="There is nothing at this address" />}
+      {!page ? <Unsigned rule={rule} /> : page === "texts" ? <><Texts /><SecondPerson /><Before kinds={["document", "form", "requirement"]}>Older papers from Website</Before></> : page === "rules" ? <Rules /> : page === "letters" ? <Letters /> : <Empty title="There is nothing at this address" />}
       {adding === "text" && <NewText onClose={() => setAdding(undefined)} />}
       {adding === "rule" && <NewRule onClose={() => setAdding(undefined)} />}
       {adding === "letter" && <NewLetter onClose={() => setAdding(undefined)} />}
@@ -36,7 +37,40 @@ export function Documents() {
   );
 }
 
-function Unsigned() {
+const behind = { missing: "Have not signed", must_sign: "Must sign", age_unknown: "Age not known" };
+const nobody = { missing: "Everybody has signed", must_sign: "Nobody has to sign this", age_unknown: "Every age is known" };
+
+/** The people behind the numbers of one rule, as many as the rule says. */
+function OfRule({ id }: { id: string }) {
+  const asked = useSearchParams()[0].get("who"), who = asked === "must_sign" || asked === "age_unknown" ? asked : "missing";
+  const people = useInfiniteQuery({
+    queryKey: ["rule-people", id, who], initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam: after }) => ask(api.GET("/v1/signature-rules/{id}/people", { params: { path: { id }, query: { who, after } } })),
+    getNextPageParam: (last) => last.next ?? undefined,
+  });
+  const first = people.data?.pages[0], rows = people.data?.pages.flatMap((p) => p.rows) ?? [];
+  return (
+    <>
+      <Views label="People of this rule" items={Object.entries(behind).map(([key, name]) => ({ to: `/documents?rule=${id}&who=${key}`, name, on: key === who }))} />
+      {people.error ? <Failed error={people.error} again={() => people.refetch()} /> : !first ? <Loading /> : !rows.length ? <Empty title={nobody[who]} /> : (
+        <>
+          <p className="says-how">{first.document}. {first.total && many(first.total.count, "person", "people")}{first.total && !first.total.exact && ", still being counted"}</p>
+          <List label={behind[who]} rows={rows} id={(p) => p.id} name={(p) => p.name} sub={(p) => p.email ?? "No email"} to={(p) => `/members/${p.id}/documents`} columns={[
+            { name: "Club", phone: true, cell: (p) => p.club }, { name: "Born", cell: (p) => (p.birth_date ? date(p.birth_date) : <span className="quiet">Not known</span>) },
+          ]} />
+          {people.hasNextPage && <Button busy={people.isFetchingNextPage} onClick={() => people.fetchNextPage()}>Show more</Button>}
+        </>
+      )}
+    </>
+  );
+}
+
+function Unsigned({ rule }: { rule: string | null }) {
+  if (rule) return <OfRule key={rule} id={rule} />;
+  return <UnsignedAtClub />;
+}
+
+function UnsignedAtClub() {
   const { id: club } = useClub();
   const people = useQuery({ queryKey: ["unsigned", club], enabled: Boolean(club), queryFn: () => ask(api.GET("/v1/documents/unsigned", { params: { query: { club_id: club! } } })) });
   const [sent, setSent] = useState<Record<string, string>>({});
@@ -122,10 +156,12 @@ function NewRule({ onClose }: { onClose: () => void }) {
   const { clubs } = useClub();
   const texts = useTemplates().data?.filter((t) => (t.live || t.next) && t.kind !== "letter") ?? [];
   const plans = useQuery({ queryKey: ["plans"], queryFn: () => ask(api.GET("/v1/plans")) }).data ?? [];
-  const add = useChange((form: FormData, key) => {
+  const add = useChange(async (form: FormData, key) => {
     const get = (n: string) => String(form.get(n) ?? "").trim() || undefined, whole = (n: string) => (get(n) ? Number(get(n)) : undefined);
-    return ask(api.POST("/v1/document-requirements", { headers: key, body: { template_id: get("template_id") ?? "", club_id: get("club_id"), plan_id: get("plan_id"), activity: get("activity"), age_from: whole("age_from"), age_to: whole("age_to"), signer: get("signer") ?? "self", renew_months: whole("renew_months"), each_version: form.has("each_version"), stops_entry: form.has("stops_entry") } }));
-  }, { fresh: ["requirements", "unsigned"], done: () => { toast("This signature is now required."); onClose(); } });
+    const some = (n: string) => { const one = get(n); return one ? [one] : []; }, activity = get("activity") ?? null;
+    const rule = await ask(api.POST("/v1/signature-rules", { headers: key, body: { document_id: get("template_id") ?? "", club_ids: some("club_id"), plan_ids: some("plan_id"), activity, age_from: whole("age_from") ?? null, age_to: whole("age_to") ?? null, signer: get("signer") === "payer" ? "payer" : "member", expires_months: whole("renew_months") ?? null, each_version: form.has("each_version"), when: activity ? "booking" : form.has("stops_entry") ? "entry" : "joining" } }));
+    return ask(api.POST("/v1/signature-rules/{id}/publish", { params: { path: { id: rule.id }, header: { "If-Match": `"${rule.version}"` } } }));
+  }, { fresh: ["requirements", "unsigned"], done: (rule) => { toast(rule.state === "live" ? "This signature is now required." : "Sent for approval."); onClose(); } });
   const fields = ["age_from", "age_to", "activity"];
   if (!texts.length) return <Dialog title="Require a signature" onClose={onClose}><p>Write and publish a waiver, contract or form first.</p></Dialog>;
   return (

@@ -16,7 +16,9 @@ From then on Harbor asks everybody it is meant for, and shows who has not signed
 4. Open **Who signs what** and press **Require a signature**.
 5. Choose the text, the ages, the plan and how often.
 6. If somebody should not come in without it, tick **Required to check in**. The desk then says **Check first**.
-7. Press **Require it**.
+7. Press **Require it**. If your role cannot publish, it waits until somebody who can has approved it.
+
+Somebody without a birth date is not stopped by a text for an age. The desk says **Ask for the birth date**, and Harbor asks for the signature once it is known.
 
 > [!NOTE]
 > Ask your lawyer to read a waiver before you use it. The ones in the demo are examples.
