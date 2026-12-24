@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "../build.mjs";
-import { where } from "./where.mjs";
+import { where } from "../lib/where.mjs";
 
 const t = build({ version: "v1.2.3", program: "a".repeat(64) });
 const of = (type) => Object.entries(t.Resources).filter(([, r]) => r.Type === type);
@@ -442,7 +442,28 @@ test("an alarm says what to do and leads to its place in the docs, and an instal
 
 test("only failing requests take an update back", () => {
   assert.deepEqual(t.Outputs.FailingAlarm.Value, { "Fn::GetAtt": ["Failing", "Arn"] });
-  assert.equal(t.Resources.Failing.Properties.MetricName, "5xx");
+  const { Metrics: [sum, ...parts], Threshold, DatapointsToAlarm, EvaluationPeriods } = t.Resources.Failing.Properties;
+  assert.deepEqual([Threshold, DatapointsToAlarm, EvaluationPeriods], [5, 2, 2]);
+  assert.deepEqual(Object.fromEntries(parts.map((p) => [p.Id, p.MetricStat.Metric.MetricName])), { failed: "5xx", away: "Throttles", broke: "Errors", own: "failed" });
+  assert.ok(parts.every((p) => p.MetricStat.Stat === "Sum" && p.MetricStat.Period === 60 && !p.ReturnData));
+  for (const id of ["away", "broke"]) assert.deepEqual(parts.find((p) => p.Id === id).MetricStat.Metric.Dimensions, [{ Name: "FunctionName", Value: { Ref: "Api" } }]);
+
+  // One minute, worked out as CloudWatch does. MAX of several lines is the highest of them, and what is missing is 0.
+  const [, one, less, other, more] = sum.Expression.match(/^MAX\(\[(\w+) - (\w+), (\w+) \+ (\w+)\]\)$/);
+  const minute = (n) => Math.max((n[one] ?? 0) - (n[less] ?? 0), (n[other] ?? 0) + (n[more] ?? 0));
+  // Nobody has measured yet whether the gateway counts a request that Lambda turned away, so both have to be right.
+  for (const counts of [true, false]) {
+    const after = ({ away = 0, broke = 0, own = 0 }) => minute({ failed: broke + own + (counts ? away : 0), ...(away && { away }), ...(broke && { broke }), ...(own && { own }) });
+    assert.equal(after({}), 0, "neither");
+    assert.equal(after({ away: 900 }), 0, "only requests turned away");
+    assert.equal(after({ own: 6 }), 6, "only answers of its own that say so");
+    assert.equal(after({ broke: 4, own: 2 }), 6, "only failures, of both kinds");
+    assert.equal(after({ away: 900, broke: 4, own: 2 }), 6, "both");
+    assert.ok(after({ away: 900, own: 4 }) < Threshold, "both, and too few failures");
+  }
+  // What the gateway alone sees, such as a function it may not call.
+  assert.equal(minute({ failed: 6 }), 6);
+  assert.equal(minute({ away: 6 }), 0);
 });
 
 test("one mail says that an alarm is over, and an update sends none about the others", () => {
@@ -451,6 +472,15 @@ test("one mail says that an alarm is over, and an update sends none about the ot
   assert.deepEqual(FineAgain.Properties.EventPattern.detail, { state: { value: ["OK"] }, previousState: { value: ["ALARM"] } });
   assert.deepEqual(AlertsPolicy.Properties.PolicyDocument.Statement.map((s) => s.Principal.Service), ["cloudwatch.amazonaws.com", "events.amazonaws.com"]);
   assert.ok(AlertsPolicy.Properties.PolicyDocument.Statement.every((s) => s.Condition && s.Action === "sns:Publish"));
+});
+
+test("every statement about who may write to a topic has a name of its own, or AWS refuses the topic", () => {
+  const policies = of("AWS::SNS::TopicPolicy");
+  assert.ok(policies.length);
+  for (const [id, p] of policies) {
+    const names = p.Properties.PolicyDocument.Statement.map((s) => s.Sid);
+    assert.ok(names.every(Boolean) && new Set(names).size === names.length, id);
+  }
 });
 
 test("a failure of the billing work calls for itself, and not a second time with the rest", () => {

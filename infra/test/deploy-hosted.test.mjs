@@ -3,11 +3,12 @@ import { test } from "node:test";
 import { deploy } from "../deploy-hosted.mjs";
 import { hide, sayer } from "../lib/quiet.mjs";
 
-const o = { host: "app.example.com", name: "hosted", dist: "dist", role: "arn:role", boundary: "arn:limit", yes: true };
+const ROLE = "arn:aws:iam::111122223333:role/harbor-deploys/harbor-deploys-hosted-service";
+const o = { host: "app.example.com", name: "hosted", dist: "dist", role: ROLE, boundary: "arn:limit", yes: true };
 const stackOn = (version, more = {}) => ({ StackStatus: "UPDATE_COMPLETE", Parameters: [{ ParameterKey: "Stage", ParameterValue: "hosted" }, { ParameterKey: "Gone", ParameterValue: "x" }], Outputs: [{ OutputKey: "Version", OutputValue: version }, { OutputKey: "FailingAlarm", OutputValue: "arn:alarm" }], ...more });
 
 /** An account whose stack takes each version in turn. `works` are the versions that answer at the address. */
-function account({ stack = stackOn("v1.0.0"), version = "v1.1.0", works = ["v1.0.0", "v1.1.0"], fails = [], template = { Parameters: { Hosting: {} } }, free } = {}) {
+function account({ stack = stackOn("v1.0.0"), version = "v1.1.0", works = ["v1.0.0", "v1.1.0"], fails = [], template = { Parameters: { Hosting: {} } }, free, rights = "*" } = {}) {
   const calls = [], said = [];
   let now = stack, waiting;
   const io = {
@@ -21,6 +22,9 @@ function account({ stack = stackOn("v1.0.0"), version = "v1.1.0", works = ["v1.0
         case "get-account-settings": if (free === undefined) throw new Error("not allowed"); return { AccountLimit: { UnreservedConcurrentExecutions: free } };
         case "get-caller-identity": return { Account: "111122223333" };
         case "describe-stacks": if (!now) throw new Error("Stack with id harbor-hosted does not exist"); return { Stacks: [now] };
+        case "describe-stack-resources": return { StackResources: [] };
+        case "get-policy": return { Policy: { DefaultVersionId: "v1" } };
+        case "get-policy-version": return { PolicyVersion: { Document: { Statement: [{ Effect: "Allow", Action: rights, Resource: "*" }] } } };
         case "get-template": return { TemplateBody: { kept: "from before" } };
         case "get-template-summary": return { Parameters: [{ ParameterKey: "Stage" }, { ParameterKey: "RolesBoundary" }] };
         case "create-change-set": waiting = of("--change-set-name").match(/^to-(v\d+-\d+-\d+)-/)[1].replaceAll("-", "."); return {};
@@ -40,7 +44,7 @@ test("a release goes in with the service role, watched, and the other settings s
   assert.equal(await deploy(o, it.io), 0);
   const [set, ...more] = it.did("create-change-set");
   assert.equal(more.length, 0);
-  assert.equal(it.value(set, "--role-arn"), "arn:role");
+  assert.equal(it.value(set, "--role-arn"), ROLE);
   assert.deepEqual(JSON.parse(it.value(set, "--rollback-configuration")).RollbackTriggers[0].Arn, "arn:alarm");
   assert.deepEqual(JSON.parse(it.value(set, "--parameters")), [{ ParameterKey: "Stage", UsePreviousValue: true }, { ParameterKey: "RolesBoundary", ParameterValue: "arn:limit" }]);
 });
@@ -50,9 +54,19 @@ test("when the address does not answer, the version before goes back in and the 
   await assert.rejects(deploy(o, it.io), /v1.0.0 is back and answers/);
   const sets = it.did("create-change-set");
   assert.deepEqual(sets.map((c) => it.value(c, "--change-set-name").split("-").slice(0, 4).join("-")), ["to-v1-1-0", "to-v1-0-0"]);
-  assert.equal(it.value(sets[1], "--role-arn"), "arn:role");
+  assert.equal(it.value(sets[1], "--role-arn"), ROLE);
   // The two templates that went up: the new one, and the one that was there.
   assert.equal(it.did("put-object").length, 2);
+});
+
+test("a right that is missing is said before anything is changed", async () => {
+  const template = { Parameters: { Hosting: {} }, Resources: { Dashboard: { Type: "AWS::CloudWatch::Dashboard" } } };
+  for (const stack of [undefined, stackOn("v1.0.0")]) {
+    const it = account({ template, rights: "sqs:*", free: 900 }), made = { ...o, email: "ada@example.com", zone: "ZGIVEN" };
+    if (!stack) it.io.aws = ((aws) => async (args) => { if (args[1] === "describe-stacks") throw new Error("Stack with id harbor-hosted does not exist"); return aws(args); })(it.io.aws);
+    await assert.rejects(deploy(made, it.io), /cloudwatch:PutDashboard, for AWS::CloudWatch::Dashboard/);
+    for (const change of ["create-change-set", "create-stack", "create-bucket", "put-object"]) assert.equal(it.did(change).length, 0, change);
+  }
 });
 
 test("a way back that does not work is said as it is", async () => {
@@ -83,7 +97,7 @@ test("a stack that is not there is made only for many teams, and only when all i
   await assert.rejects(deploy(o, it.io), /--email/);
   assert.equal(await deploy({ ...o, email: "ada@example.com", zone: "ZONE" }, it.io), 0);
   const call = it.did("create-stack")[0];
-  assert.equal(it.value(call, "--role-arn"), "arn:role");
+  assert.equal(it.value(call, "--role-arn"), ROLE);
   assert.deepEqual(JSON.parse(it.value(call, "--parameters")), [{ ParameterKey: "Hosting", ParameterValue: "many" }]);
   await assert.rejects(deploy({ ...o, email: "ada@example.com", zone: "ZONE" }, none({ stack: null, template: { Parameters: {} } }).io), /more than one team/);
 });

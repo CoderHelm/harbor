@@ -337,15 +337,15 @@ test("whoever may only look sees who can do the rest", async ({ page }) => {
   const debt = (await debts(page)).find((d) => d.person_id)!, open = (await runs(page)).find((r) => r.state === "ready")!;
   const { invoices } = await get<{ invoices: { id: string }[] }>(page, "/v1/invoices?state=open&limit=1");
   const tries: [string, string, string[]][] = [
-    ["/billing", "Take payments and send bills", ["Compare with another system"]],
-    [`/billing/${open.id}`, "Take payments and send bills", ["Start billing", "Approve", "More"]],
-    [`/members/${debt.person_id}/payments`, "Take payments and send bills", ["Take payment", "Remove", "Use first"]],
-    [`/invoices/${invoices[0]!.id}`, "Take payments and send bills", ["Take payment", "More"]],
-    ["/matching", "Take payments and send bills", ["Record a deposit"]],
-    [`/billing/share/${(await shared(page)).id}`, "Take payments and send bills", ["Add a payer", "Change", "End", "Remove"]],
+    ["/billing", "Take payments, send bills and refund up to the club's limit", ["Compare with another system"]],
+    [`/billing/${open.id}`, "Take payments, send bills and refund up to the club's limit", ["Start billing", "Approve", "More"]],
+    [`/members/${debt.person_id}/payments`, "Take payments, send bills and refund up to the club's limit", ["Take payment", "Remove", "Use first"]],
+    [`/invoices/${invoices[0]!.id}`, "Take payments, send bills and refund up to the club's limit", ["Take payment", "More"]],
+    ["/matching", "Take payments, send bills and refund up to the club's limit", ["Record a deposit"]],
+    [`/billing/share/${(await shared(page)).id}`, "Take payments, send bills and refund up to the club's limit", ["Add a payer", "Change", "End", "Remove"]],
     ["/billing-setup", "Change sign-in, API keys and updates", ["Change"]],
     ["/billing-setup/provider", "Change sign-in, API keys and updates", ["Change", "Add a provider"]],
-    ["/billing-setup/companies", "Take payments and send bills", []],
+    ["/billing-setup/companies", "Take payments, send bills and refund up to the club's limit", []],
   ];
   for (const [n, [at, says, gone]] of tries.entries()) {
     await page.goto(at);
