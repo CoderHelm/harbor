@@ -13,7 +13,7 @@ use super::{By, Said, begin, differences, event, filled, optional, within};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Group {
@@ -222,19 +222,20 @@ async fn group(db: &mut PgConnection, id: Uuid) -> Result<Group> {
 
 /// Add a group of activities.
 #[utoipa::path(post, path = "/v1/activity-groups", operation_id = "addActivityGroup", tag = "Schedule", request_body = GroupForm, responses((status = 201, body = Group), (status = 422, body = Problem)))]
-pub async fn add_group(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<GroupForm>) -> Result<Answer> {
+pub async fn add_group(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<GroupForm>) -> Result<Answer> {
     save_group(app, caller, None, headers, body).await
 }
 
 /// Change a group. Needs `If-Match`.
 #[utoipa::path(put, path = "/v1/activity-groups/{id}", operation_id = "changeActivityGroup", tag = "Schedule", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = GroupForm,
     responses((status = 200, body = Group), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change_group(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<GroupForm>) -> Result<Answer> {
+pub async fn change_group(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<GroupForm>) -> Result<Answer> {
     save_group(app, caller, Some(id), headers, body).await
 }
 
-async fn save_group(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: GroupForm) -> Result<Answer> {
+async fn save_group(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: Sent<GroupForm>) -> Result<Answer> {
     caller.need("schedule.write")?;
+    let Json(body) = body?;
     let name = filled("name", &body.name)?;
     let expected = id.map(|_| change::expected_version(&headers)).transpose()?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("activity-groups {id:?} {expected:?}"));
@@ -302,20 +303,14 @@ async fn activity(db: &mut PgConnection, id: Uuid) -> Result<Activity> {
 /// Add an activity, for every club or for one.
 #[utoipa::path(post, path = "/v1/activities", operation_id = "addActivity", tag = "Schedule", request_body = ActivityForm,
     responses((status = 201, body = Activity), (status = 422, body = Problem)))]
-pub async fn add_activity(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<ActivityForm>) -> Result<Answer> {
+pub async fn add_activity(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<ActivityForm>) -> Result<Answer> {
     save_activity(app, caller, None, headers, body).await
 }
 
 /// Change an activity. Sessions already on the schedule keep what they were made with. Needs `If-Match`.
 #[utoipa::path(put, path = "/v1/activities/{id}", operation_id = "changeActivity", tag = "Schedule", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = ActivityForm,
     responses((status = 200, body = Activity), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change_activity(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<ActivityForm>,
-) -> Result<Answer> {
+pub async fn change_activity(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ActivityForm>) -> Result<Answer> {
     save_activity(app, caller, Some(id), headers, body).await
 }
 
@@ -338,7 +333,9 @@ async fn known(db: &mut PgConnection, field: &str, table: &str, column: &str, va
     row.map(|_| ()).ok_or_else(|| Error::invalid(field, "Choose one from the list."))
 }
 
-async fn save_activity(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: ActivityForm) -> Result<Answer> {
+async fn save_activity(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: Sent<ActivityForm>) -> Result<Answer> {
+    caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     match body.club_id {
         Some(club) => caller.need_at("schedule.write", club)?,
         None => caller.need("schedule.write")?,
@@ -424,13 +421,9 @@ async fn save_activity(app: App, caller: Caller, id: Option<Uuid>, headers: Head
 /// Say what one club does differently. Leave a value out where it is the same.
 #[utoipa::path(put, path = "/v1/activities/{id}/club", operation_id = "setActivityClub", tag = "Schedule", params(("id" = Uuid, Path)), request_body = ClubDifference,
     responses((status = 200, body = Activity), (status = 422, body = Problem)))]
-pub async fn set_activity_club(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<ClubDifference>,
-) -> Result<Answer> {
+pub async fn set_activity_club(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ClubDifference>) -> Result<Answer> {
+    caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     caller.need_at("schedule.write", body.club_id)?;
     for (field, value, from, to) in [
         ("minutes", body.minutes, 5, 1440),
@@ -495,18 +488,20 @@ async fn space(db: &mut PgConnection, id: Uuid) -> Result<Space> {
 
 /// Add a room, a court, a rink or a pool.
 #[utoipa::path(post, path = "/v1/spaces", operation_id = "addSpace", tag = "Schedule", request_body = SpaceForm, responses((status = 201, body = Space), (status = 422, body = Problem)))]
-pub async fn add_space(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<SpaceForm>) -> Result<Answer> {
+pub async fn add_space(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<SpaceForm>) -> Result<Answer> {
     save_space(app, caller, None, headers, body).await
 }
 
 /// Change a space. Needs `If-Match`.
 #[utoipa::path(put, path = "/v1/spaces/{id}", operation_id = "changeSpace", tag = "Schedule", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = SpaceForm,
     responses((status = 200, body = Space), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change_space(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SpaceForm>) -> Result<Answer> {
+pub async fn change_space(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SpaceForm>) -> Result<Answer> {
     save_space(app, caller, Some(id), headers, body).await
 }
 
-async fn save_space(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: SpaceForm) -> Result<Answer> {
+async fn save_space(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: Sent<SpaceForm>) -> Result<Answer> {
+    caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     caller.need_at("schedule.write", body.club_id)?;
     let name = filled("name", &body.name)?;
     if let Some(n) = body.holds {
@@ -598,19 +593,20 @@ async fn rule(db: &mut PgConnection, id: Uuid) -> Result<Rule> {
 
 /// Add a booking rule.
 #[utoipa::path(post, path = "/v1/booking-rules", operation_id = "addBookingRule", tag = "Schedule", request_body = RuleForm, responses((status = 201, body = Rule), (status = 422, body = Problem)))]
-pub async fn add_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<RuleForm>) -> Result<Answer> {
+pub async fn add_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<RuleForm>) -> Result<Answer> {
     save_rule(app, caller, None, headers, body).await
 }
 
 /// Change a booking rule, for every booking from now on. Needs `If-Match`.
 #[utoipa::path(put, path = "/v1/booking-rules/{id}", operation_id = "changeBookingRule", tag = "Schedule", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = RuleForm,
     responses((status = 200, body = Rule), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change_rule(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RuleForm>) -> Result<Answer> {
+pub async fn change_rule(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<RuleForm>) -> Result<Answer> {
     save_rule(app, caller, Some(id), headers, body).await
 }
 
-async fn save_rule(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: RuleForm) -> Result<Answer> {
+async fn save_rule(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: Sent<RuleForm>) -> Result<Answer> {
     caller.need("schedule.write")?;
+    let Json(body) = body?;
     let name = filled("name", &body.name)?;
     let one_of = |field: &str, value: &str, from: &[&str]| if from.contains(&value) { Ok(()) } else { Err(Error::invalid(field, "Choose one from the list.")) };
     one_of("who", &body.who, &["members", "everyone", "staff"])?;
@@ -671,8 +667,9 @@ pub struct QualificationForm {
 /// Add a qualification instructors can hold.
 #[utoipa::path(post, path = "/v1/qualifications", operation_id = "addQualificationKind", tag = "Instructors", request_body = QualificationForm,
     responses((status = 201, body = Qualification), (status = 422, body = Problem)))]
-pub async fn add_qualification(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<QualificationForm>) -> Result<Answer> {
+pub async fn add_qualification(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<QualificationForm>) -> Result<Answer> {
     caller.need("schedule.write")?;
+    let Json(body) = body?;
     let name = filled("name", &body.name)?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/qualifications");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
@@ -695,8 +692,9 @@ pub struct LevelForm {
 
 /// Add the next level of a group, above the ones it has.
 #[utoipa::path(post, path = "/v1/levels", operation_id = "addLevel", tag = "Programs", request_body = LevelForm, responses((status = 201, body = Level), (status = 422, body = Problem)))]
-pub async fn add_level(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<LevelForm>) -> Result<Answer> {
+pub async fn add_level(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<LevelForm>) -> Result<Answer> {
     caller.need("schedule.write")?;
+    let Json(body) = body?;
     let name = filled("name", &body.name)?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/levels");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));

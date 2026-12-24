@@ -14,7 +14,7 @@ use crate::app::App;
 use crate::auth::{self, Caller, PERMISSIONS};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::directory::{self, Act, PASSWORD, Question};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::signin;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -248,10 +248,11 @@ pub struct NewStaff {
 /// Invite someone.
 #[utoipa::path(post, path = "/v1/staff", operation_id = "inviteStaff", tag = "Administration", request_body = NewStaff,
     responses((status = 201, body = StaffMember), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn invite(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewStaff>) -> Result<Answer> {
+pub async fn invite(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewStaff>) -> Result<Answer> {
     caller.clubs("staff.manage")?;
     caller.person()?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let (name, email) = (body.name.trim(), body.email.trim().to_lowercase());
     if name.is_empty() || name.len() > 200 {
         return Err(Error::invalid("name", "Give their name."));
@@ -327,10 +328,11 @@ pub struct StaffChange {
 #[utoipa::path(patch, path = "/v1/staff/{id}", operation_id = "changeStaff", tag = "Administration", request_body = StaffChange,
     params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = StaffMember), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<StaffChange>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<StaffChange>) -> Result<Answer> {
     caller.clubs("staff.manage")?;
     let me = caller.person()?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let mut c = match change::begin(&app, &caller, &headers, &(id, &body, expected), "changeStaff").await? {
         Begin::New(c) => c,
@@ -545,7 +547,9 @@ fn same_name(e: sqlx::Error) -> Error {
 
 #[utoipa::path(post, path = "/v1/roles", operation_id = "addRole", tag = "Administration", request_body = RoleTerms,
     responses((status = 201, body = Role), (status = 403, body = Problem), (status = 409, body = Problem)))]
-pub async fn add_role(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<RoleTerms>) -> Result<Answer> {
+pub async fn add_role(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<RoleTerms>) -> Result<Answer> {
+    role_admin(&caller, None)?;
+    let Json(mut body) = body?;
     role_admin(&caller, Some(&mut body))?;
     let mut c = match change::begin(&app, &caller, &headers, &body, "addRole").await? {
         Begin::New(c) => c,
@@ -570,7 +574,9 @@ pub async fn add_role(State(app): State<App>, caller: Caller, headers: HeaderMap
 /// Change a role. Everyone who has it can do the new things, and no longer the old, from their next click.
 #[utoipa::path(put, path = "/v1/roles/{id}", operation_id = "changeRole", tag = "Administration", request_body = RoleTerms,
     params(("id" = Uuid, Path), ("If-Match" = String, Header)), responses((status = 200, body = Role), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<RoleTerms>) -> Result<Answer> {
+pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<RoleTerms>) -> Result<Answer> {
+    role_admin(&caller, None)?;
+    let Json(mut body) = body?;
     role_admin(&caller, Some(&mut body))?;
     let expected = change::expected_version(&headers)?;
     let mut c = match change::begin(&app, &caller, &headers, &(id, &body, expected), "changeRole").await? {

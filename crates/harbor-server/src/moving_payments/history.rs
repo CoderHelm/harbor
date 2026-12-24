@@ -23,7 +23,7 @@ use crate::billing::provider::{About, Notice, Outcome, RefundOutcome, Seen};
 use crate::billing::{failures, payments};
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 pub fn file(name: &str, csv: csv::Writer<Vec<u8>>) -> Result<Response> {
     let bytes = csv.into_inner().map_err(|e| Error::Broken(anyhow::anyhow!("{e}")))?;
@@ -394,9 +394,10 @@ pub struct WhatFor {
 /// already are refused: then one of the two has to be given back.
 #[utoipa::path(post, path = "/v1/old-payments/{id}/what-for", operation_id = "sayWhatOldPaymentWasFor", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = WhatFor,
     responses((status = 200, body = [PaidDays]), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn what_for(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<WhatFor>) -> Result<Answer> {
+pub async fn what_for(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<WhatFor>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     let row: Option<(Uuid, Uuid, Option<Uuid>)> =
         sqlx::query_as("SELECT a.club_id, a.id, a.person_id FROM billing.old_payment p JOIN billing.account a ON a.id = p.account_id WHERE p.id = $1")

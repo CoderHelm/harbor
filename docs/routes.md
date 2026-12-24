@@ -10,7 +10,7 @@ A handler has `#[utoipa::path(...)]` with an `operation_id` and is added with `.
 
 The handler takes a `Caller` and asks before it reads the body for mistakes or looks anything up. Otherwise a refusal tells someone what exists.
 
-A handler that takes `Json<T>` answers `422` to a body it cannot read before it is asked anything. Take `body: Sent<T>` from `error.rs` instead, and write `let Json(body) = body?;` after the permission.
+A handler that takes `Json<T>` answers `422` to a body it cannot read before it is asked anything. Take `body: Sent<T>` from `error.rs` instead, and write `let Json(body) = body?;` after the permission. When the permission depends on the body, ask `need_any` before it and `need_at` after it. A test sends every changing route an empty request, and fails when somebody without the permission gets anything but a refusal.
 
 | The route is about | Ask with |
 | --- | --- |

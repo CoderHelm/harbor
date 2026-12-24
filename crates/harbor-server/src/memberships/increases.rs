@@ -20,7 +20,7 @@ use super::words::amount;
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// Prices somebody set for one member. An increase leaves them alone unless it is told not to.
 const OWN: &[&str] = &["staff_override", "person_category", "complimentary", "employee"];
@@ -162,8 +162,10 @@ fn work_out(r: &Record, built: &Built, ask: &NewIncrease, here: bool) -> Item {
 /// Count and look at a new price for everyone on a plan. Nothing changes until it is committed. Only a person can.
 #[utoipa::path(post, path = "/v1/price-increases", operation_id = "draftPriceIncrease", tag = "Memberships", request_body = NewIncrease,
     responses((status = 201, body = Increase), (status = 422, body = Problem)))]
-pub async fn draft(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewIncrease>) -> Result<Answer> {
+pub async fn draft(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewIncrease>) -> Result<Answer> {
     caller.person()?;
+    caller.need_any(&["memberships.write"])?;
+    let Json(mut body) = body?;
     match body.club_id {
         Some(club) => caller.need_at("memberships.write", club)?,
         None => caller.need("memberships.write")?,
@@ -345,9 +347,10 @@ pub struct LeaveOut {
 /// Leave one member out of a drafted increase, or put them back. Only a person can.
 #[utoipa::path(post, path = "/v1/price-increases/{id}/members", operation_id = "leaveOutOfPriceIncrease", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = LeaveOut,
     responses((status = 200, body = Increase), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn leave_out(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<LeaveOut>) -> Result<Answer> {
+pub async fn leave_out(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<LeaveOut>) -> Result<Answer> {
     caller.person()?;
     caller.need_any(&["memberships.write"])?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/price-increases/{id}/members {expected}")).await? {
         Begin::New(change) => change,

@@ -132,10 +132,6 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         for b in without {
             let r = ask(b).await;
             assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without what it needs: {}", r.body);
-            if *method != "GET" && path.starts_with("/v1/moves") {
-                let r = b.send(method, path, Some(1), Some(json!({}))).await;
-                assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without what it needs, and nothing in it: {}", r.body);
-            }
         }
         let with = needs(asks);
         for p in if matches!(asks, Any(_)) { &with[..] } else { &with[..with.len().min(1)] } {
@@ -155,6 +151,71 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         assert_eq!(guest.send("PUT", &upload, None, None).await.status, 401);
         assert_eq!(people[needs].0.send("PUT", &upload, None, None).await.status, 403);
     }
+}
+
+/// Opened without a sign in, by a password, a link or the secret in the request. So they read it first.
+const OPEN: [&str; 7] = ["signInWithLink", "beginSignIn", "finishSignIn", "signOut", "readMethodLink", "openMethodLink", "backFromMethodLink"];
+
+/// A key may do part of these, and which part stands in the request. A key may pause a run, and only a person starts one.
+const READ_FOR_A_KEY: [&str; 1] = ["changeBillingRun"];
+
+/// Whoever may not do something does not learn what it asks for.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refusal_comes_before_the_request_is_read(pool: PgPool) {
+    let app = app(pool);
+    Browser::staff(&app, "ada@example.com", &[]).await;
+    let (table, spec) = (routes::all(), spec());
+    let line = |name: &str| table.iter().find(|r| r.0 == name).unwrap_or_else(|| panic!("{name} has no line in tests/routes"));
+    let mut without = HashMap::new();
+    for p in auth::PERMISSIONS {
+        let others: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|x| x != p).collect();
+        without.insert(*p, someone(&app, &format!("no {p}"), &others).await);
+    }
+    // It may read one list, which is as little as a key can have.
+    let (guest, nobody, reader) = (Browser::new(&app), Browser::new(&app), someone(&app, "reader", &["audit.read"]).await);
+    nobody.link("nobody@example.com").await;
+    let (all, little) = (common::with_key(&app, auth::PERMISSIONS).await, common::with_key(&app, &["audit.read"]).await);
+    let (mut open, mut wrong) = (BTreeSet::new(), Vec::new());
+    for (method, path, name) in spec.iter().filter(|r| r.0 != "GET") {
+        let asks = &line(name).1;
+        let needs: &[&str] = match inside(asks) {
+            Nothing => {
+                open.insert(name.as_str());
+                continue;
+            }
+            May(p, _) => &[*p],
+            Both(p, q) => &[*p, *q],
+            Any(list) => list,
+            _ => &[],
+        };
+        for body in [None, Some(json!({}))] {
+            let mut answers = vec![("no sign in", 401, guest.send(method, path, Some(1), body.clone()).await)];
+            if *inside(asks) != SignedIn {
+                answers.push(("no role", 403, nobody.send(method, path, Some(1), body.clone()).await));
+            }
+            let key = async |key: &Client| {
+                let sent = Client { app: app.clone(), headers: key.headers.clone() }.with("idempotency-key", name).with("if-match", "\"1\"");
+                sent.send(method, path, body.clone()).await
+            };
+            if matches!(asks, PersonOnly(_)) && !READ_FOR_A_KEY.contains(&name.as_str()) {
+                answers.push(("a key", 403, key(&all).await));
+            }
+            if !needs.is_empty() && !needs.contains(&"audit.read") {
+                answers.push(("a key with little", 403, key(&little).await));
+                answers.push(("a role with little", 403, reader.send(method, path, Some(1), body.clone()).await));
+            }
+            if let May(p, _) = inside(asks) {
+                answers.push(("a role without it", 403, without[p].send(method, path, Some(1), body.clone()).await));
+            }
+            for (who, status, r) in answers {
+                if r.status != status {
+                    wrong.push(format!("{name} by {who}: {} {}", r.status, r.body));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "take body: Sent<T> and read it after the permission, as docs/routes.md says:\n{}", wrong.join("\n"));
+    assert_eq!(open, OPEN.into(), "these read a request before they know who sent it");
 }
 
 /// What a key can still do with money, and why it may: a person decides after it, the payer acts on the provider's own page,

@@ -21,7 +21,7 @@ use crate::auth::Caller;
 use crate::billing::ahead;
 use crate::billing::elsewhere::{self, Payer};
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 /// What to change. Days are days at the club.
@@ -650,8 +650,9 @@ fn other_payer(r: &Record, life: &Life, on: NaiveDate, what: &What) -> bool {
 /// See exactly what a change would do. Nothing is saved.
 #[utoipa::path(post, path = "/v1/memberships/{id}/changes/preview", operation_id = "previewMembershipChange", tag = "Memberships", params(("id" = Uuid, Path)), request_body = NewChange,
     responses((status = 200, body = Effect), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<NewChange>) -> Result<Json<Effect>> {
+pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<NewChange>) -> Result<Json<Effect>> {
     caller.need_any(&["memberships.read"])?;
+    let Json(body) = body?;
     // Dropped at the end, with anything it had to make on the way.
     let mut tx = app.pool.begin().await?;
     let p = prepare(&mut tx, &caller, "memberships.read", id, &body).await?;
@@ -662,9 +663,10 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
 /// Make or schedule a change. Needs `If-Match` with the version its preview gave. Only a person can.
 #[utoipa::path(post, path = "/v1/memberships/{id}/changes", operation_id = "changeMembership", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewChange,
     responses((status = 201, body = Made), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewChange>) -> Result<Answer> {
+pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewChange>) -> Result<Answer> {
     caller.person()?;
     caller.need_any(&["memberships.write"])?;
+    let Json(mut body) = body?;
     let expected = change::expected_version(&headers)?;
     body.reason = reason(&body.reason)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/memberships/{id}/changes {expected}")).await? {

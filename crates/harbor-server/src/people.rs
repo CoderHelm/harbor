@@ -16,7 +16,7 @@ use crate::auth::Caller;
 use crate::billing::ledger::OWING;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct PersonRow {
@@ -574,8 +574,9 @@ async fn club_exists(db: &mut PgConnection, club: Option<Uuid>) -> Result<()> {
 /// Add a person.
 #[utoipa::path(post, path = "/v1/people", operation_id = "addPerson", tag = "People", request_body = NewPerson,
     responses((status = 201, body = Profile), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPerson>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewPerson>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
+    let Json(body) = body?;
     match body.home_club_id {
         Some(club) => caller.need_at("people.write", club)?,
         None if mine.is_some() => return Err(Error::invalid("home_club_id", "Choose their home club.")),
@@ -641,8 +642,9 @@ pub struct PersonChange {
 /// Change a person. Needs `If-Match` with the version you read.
 #[utoipa::path(patch, path = "/v1/people/{id}", operation_id = "changePerson", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = PersonChange,
     responses((status = 200, body = Profile), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<PersonChange>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<PersonChange>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let route = format!("PATCH /v1/people/{id} {expected}");
     let mut change = match change::begin(&app, &caller, &headers, &body, &route).await? {
@@ -723,8 +725,9 @@ pub struct NewNote {
 /// Write a note about a person.
 #[utoipa::path(post, path = "/v1/people/{id}/notes", operation_id = "addNote", tag = "People", params(("id" = Uuid, Path)), request_body = NewNote,
     responses((status = 201, body = Note), (status = 422, body = Problem)))]
-pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewNote>) -> Result<Answer> {
+pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewNote>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let text = body.body.trim();
     if text.is_empty() {
         return Err(Error::invalid("body", "Write something first."));

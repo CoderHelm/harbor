@@ -22,7 +22,7 @@ use crate::billing::pay_links;
 use crate::billing::payments::send;
 use crate::change::{Answer, Secret, audit, event};
 use crate::db::{fixed, not_long};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewLinks {
@@ -50,9 +50,10 @@ pub async fn create(
     caller: Caller,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
-    Json(body): Json<NewLinks>,
+    body: Sent<NewLinks>,
 ) -> Result<(StatusCode, Json<Vec<MethodLinkMade>>)> {
     caller.need_at("billing.write", id)?;
+    let Json(body) = body?;
     if !["card", "bank"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose a card or a bank account."));
     }

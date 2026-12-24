@@ -24,7 +24,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, Secret, audit, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::files::Upload;
 use crate::hosted;
 use crate::memberships::today_in;
@@ -1847,8 +1847,9 @@ pub struct Receiving {
 
 /// Start an import. Answers with where to send each file.
 #[utoipa::path(post, path = "/v1/imports", operation_id = "newImport", tag = "Moving data", request_body = NewImport, responses((status = 201, body = Receiving), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewImport>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewImport>) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     if body.files.is_empty() || body.files.len() > 40 {
         return Err(Error::invalid("files", "Choose the spreadsheets from your old system, or one zip of them."));
     }
@@ -1958,8 +1959,9 @@ pub struct LoadChoice {
 
 /// Load what was checked. Read the import again until it is `done`. A key cannot load what changes what somebody pays at a club that Harbor charges, and never sends `overwrite`.
 #[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LoadChoice>) -> Result<(StatusCode, Json<Import>)> {
+pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<LoadChoice>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     let mut db = app.pool.acquire().await?;
     let cards: Option<bool> =
         sqlx::query_scalar("SELECT coalesce(preview, '[]') @> '[{\"file\": \"payment_methods\"}]' FROM platform.import_batch WHERE id = $1")
