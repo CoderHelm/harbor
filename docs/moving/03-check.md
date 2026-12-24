@@ -1,36 +1,39 @@
----
-description: Correct the rows Harbor refused in your current system, and give the rest a reason.
-who: The person who matched the columns
-needs: Files that are matched
-also: errors refused rejected rows clean up data quality reasons
----
-
 # 3. Check
 
-Correct the rows Harbor refused, or give each a reason, which is kept with your name. Harbor never loads part of a row, and lists every row it leaves out.
+**Goal:** no row is refused without somebody knowing why.
 
-1. Look at the counts. If half of the members are missing, stop and ask for the export again.
-2. Read the refused rows. Each says the file, the line and what is wrong.
-3. Correct it **in your current system**, not in the file. You will export many more times, and a mistake corrected only in the file is back the next day.
+**Who:** the same person as for the matching.
+
+**How long:** half a day for a small club. For a large one, a few days over two weeks.
+
+## Before you start
+
+- The files are [matched](02-match.md).
+
+## Do this
+
+1. Look at the counts first. Is the number of members about right? If half of them are missing, stop and ask for the export again.
+2. Read **Rows to look at**. Each line says which file and line it is, and what is wrong in plain words.
+3. Correct it **in your current system**, and not in the file. You will export many more times before the switch, and a mistake corrected only in the file comes back tomorrow.
 4. Export again and send the files again. Rows that have not changed are left alone.
-5. When only rows are left that should stay out, open your move and choose **Files**.
-6. Beside each group press **Say why**, write the reason, and press **Leave out**.
+5. When only rows are left that should stay out, open the move, **Files**, and give each group a reason. A reason stays with your name.
 
-![Refused rows, grouped by what is wrong, each with its reason](../images/move-refused-light.webp)
+![Refused rows, grouped by reason](images/refused.png)
 
-In the invented files two rows need a decision. Abe Nolan has a birth date that does not exist: correct it to 11/12/1986. The agreement of member 1999 belongs to nobody, and its reason is "test account".
+With the invented files, two people need you. Abe Nolan has a birth date that does not exist. Correct it to 11/12/1986. The agreement of member 1999 belongs to nobody. Its reason is "test account".
 
-## Troubleshooting
+## How to check
 
-| What happens | What to do |
+The step is done when no refused row is left without a reason. Refused rows are never loaded halfway, and never dropped in silence.
+
+## What goes wrong
+
+| | |
 | --- | --- |
-| Hundreds of rows are refused for one reason. | It is nearly always one wrong match. Go back to [Match](02-match.md). |
-| Memberships belong to people who are not on the list. | The export of people was filtered. Ask for everyone. |
-| The same person is there twice. | Decide in your current system which one stays. Harbor does not join people by itself. |
-| New memberships stay out. | Harbor charges this club already, so a person decides about each one that costs something. Open the import and answer under **New memberships Harbor would charge for**. When one may be a membership Harbor has under another number, it shows both. |
-| The last billed day is missing, or earlier than the one Harbor has. | At a club Harbor charges the row stays out, because those days would be billed again. Correct the day in the export. If days were given back, give the member a credit in Harbor. |
-| An email address is not valid. | The person comes over without it, with a warning. Ask them at the desk. |
+| **Hundreds of rows are refused for one reason** | It is nearly always one wrong match. Go back to [Match](02-match.md) |
+| **Memberships of people who are not on the list** | The export of people was filtered. Ask for everyone |
+| **The same person is there twice** | Decide in your current system which one stays. Harbor does not join people by itself, because a mistake there is hard to undo |
+| **New memberships stay out** | Harbor charges this club already, so somebody has to say yes to each. The import lists them with their price. When one may be a membership you have under another number, it shows both |
+| **An email address is not valid** | The person comes over without it, with a warning. Ask them at the desk |
 
-## Next steps
-
-[Load a copy](04-trial.md)
+Next: [Trial load](04-trial.md)
