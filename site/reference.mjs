@@ -797,6 +797,10 @@ export const SAMPLES = {
   "MergeStop.text": "One Family membership covers both records. Take one of them off it first.", settles: "Both are in Junior Sailing. It becomes one enrollment.", doubts: "The birth dates differ.",
   reason: "Moving away", why: "Moving away", note: "Called on Monday",
 
+  // Session packs
+  "Pack.name": "Ten private lessons", "PackCover.name": "Ten private lessons", "PackForSale.name": "Ten private lessons", "PackLeft.name": "Ten private lessons", "PackForSale.good_for": "Coaching sessions", good_for: "coaching", "Pack.other_clubs": ["Tidewater Harbour"],
+  "SessionKind.code": "coaching", "SessionKind.name": "Coaching sessions", "Pack.sessions": 10, "Pack.used": 3, "Pack.left": 7, "Pack.state": "usable", "PackLeft.sessions": 10, "PackLeft.used": 3,
+
   // Clubs, classes and rooms
   club: "Tidewater Harbour", home_club: "Tidewater Harbour", clubs: "Tidewater Harbour", company: "Saltmarsh Boats", currency: "USD", country: "US", time_zone: "America/New_York",
   "NewClub.name": "Tidewater Harbour", "MoveChoice.name": "Tidewater Harbour", "Move.name": "Tidewater Harbour",

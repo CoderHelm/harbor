@@ -405,8 +405,8 @@ pub struct AdjustPack {
 
 /// Put a pack right: add or take away sessions, move its last day, or end it.
 /// Only a person who may go against the terms can do this, never a key.
-#[utoipa::path(post, path = "/v1/packs/{id}/adjustments", operation_id = "adjustPack", tag = "Bookings", params(("id" = Uuid, Path)), request_body = AdjustPack,
-    responses((status = 200, body = PackHistory), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+#[utoipa::path(post, path = "/v1/packs/{id}/adjustments", operation_id = "adjustPack", tag = "Bookings", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AdjustPack,
+    responses((status = 200, body = PackHistory), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn adjust(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AdjustPack>) -> Result<Answer> {
     caller.person()?;
     caller.need_any(&["memberships.except"]).map_err(|_| Error::forbidden("A manager can change this."))?;

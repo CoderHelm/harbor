@@ -285,6 +285,34 @@ Notes staff wrote about a person.
 | `author` |  | Who wrote it | Text, up to 200 characters |
 | `written_at` | Yes | Such as `2030-01-15T14:02:11Z` | Time with its zone |
 
+## packs.csv
+
+Sessions somebody bought ahead, such as ten classes. They were paid for before Harbor, so a row holds no price and nobody is charged for it.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `person_id` | Yes | Whose it is | An `id` in `people.csv` |
+| `club_id` | Yes | The club it was bought at | An `id` in `clubs.csv` |
+| `name` | Yes | What members see, such as `Ten classes` | Text, up to 200 characters |
+| `good_for` | Yes | What its sessions are for | One of `classes`, `coaching` |
+| `sessions` | Yes | How many were bought. When only what is left is known, put that here | Whole number |
+| `used` |  | How many of them are used. `0` when left empty | Whole number |
+| `bought_on` |  | The day it was bought | Date, `YYYY-MM-DD` |
+| `ends_on` |  | The last day it can be used. Empty when it has no end | Date, `YYYY-MM-DD` |
+| `every_club` |  | Whether it is good at every club. When left empty, only at its own club and those in the next file | `true` or `false` |
+| `shared` |  | Whether others in the household may use it. `false` when left empty | `true` or `false` |
+
+## pack_clubs.csv
+
+The other clubs a pack is good at, when it is not every club.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `pack_id` | Yes | The pack | An `id` in `packs.csv` |
+| `club_id` | Yes | A club it is good at | An `id` in `clubs.csv` |
+
 ## class_types.csv
 
 Each kind of class. Harbor uses this once, to find the class with the same name or to make it. From then on its name and page are written in Harbor.
