@@ -137,6 +137,8 @@ At a club that Harbor bills, a file cannot make days billable again:
 - A new membership that costs something waits until a person who signed in says that Harbor charges for it. The import lists each with its name and price.
 - When it covers somebody on the same plan and the same days as one with another number, both numbers are shown. The person says whether it is the same membership, which then takes the new number, or a second one. Two children on one bill are two people.
 
+**A change of a membership that Harbor charges already waits in the same way.** Price, currency, how often it is paid, plan, payer, first day, last billed day and prices for a time: the import shows each as it is in Harbor and as the files have it. A person takes it from the files, one by one, or all that change only the price at once, with what that comes to a month. Until then Harbor keeps and bills the old values. A lower price asks too. An earlier end does not, because Harbor only charges less. A yes counts for one load. Where the old system still charges, the files are followed, and the import lists what changed.
+
 An answer holds for what was shown. When the next file names another price, plan, payer, day or person for that number, the row waits again and says what changed.
 
 Who charges a club is changed by a person and never by a load. The one exception is a club where nobody has said it yet and Harbor has nothing to charge: its old system goes on until the switch, and the import says so. So its first files load without a last billed day. Before Harbor may charge anybody there, every paid membership without a last billed day is listed by name, and a person says who billed it and up to when.
