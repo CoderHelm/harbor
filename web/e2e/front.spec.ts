@@ -164,7 +164,7 @@ test("the switch comes in the middle of a booking and a scan, and nothing is los
   await expect(desk.getByRole("heading", { name: "Theo Marsh" })).toBeVisible();
   await expect(desk.getByText("Come in", { exact: true })).toBeVisible();
   await page.bringToFront();
-  await expect(page.getByRole("heading", { name: "Harbor runs this club, and charges nobody yet" })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("heading", { name: "Switched to Harbor. Billing is not active yet." })).toBeVisible({ timeout: 60_000 });
   expect([201, 202]).toContain((await booking).status());
   expect((await get<{ upcoming: unknown[] }>(`/v1/people/${ids.L4}/bookings`)).upcoming).toHaveLength(1);
   // From here Harbor decides. The other system hears of nothing.
