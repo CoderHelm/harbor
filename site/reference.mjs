@@ -237,6 +237,7 @@ export const REFERENCE = [
   { name: "Payments and debts", resources: [
     { slug: "payments", name: "Payments", object: "Payment", about: "Money that came in, and what was given back.", routes: [
       ["findPayments", "List payments", "Lists payments, newest first."],
+      ["searchPayments", "Search payments", "Finds payments by a sum, a day, the last four digits of a card, the number of an invoice, a number of the provider or of a payout, or a name. Several words narrow it down, and `understood` says what each was taken for."],
       ["readPayment", "Get a payment", "Returns one payment, with what it paid for and what was refunded."],
       ["explainPayment", "Get the reason for a payment", "Says in a sentence what was charged and what is different from the month before, with causes that come to the difference."],
       ["tracePayment", "Trace a payment", "Returns everything known about one payment: the bills and prices behind it, who asked for it, each question to the provider with its answer, refunds, disputes, the payout with its fee, and the entries in the books. What is not known yet is named under `missing`."],
