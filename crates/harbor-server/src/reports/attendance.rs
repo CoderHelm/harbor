@@ -22,7 +22,7 @@ const MOST_ROWS: usize = 500;
 const MOST_READ: i64 = 400_000;
 const MOST_LED: i64 = 100_000;
 /// The most days of a club that are counted because their sums are not there yet.
-const MOST_COUNTED: usize = 14_000;
+const MOST_COUNTED: usize = 1_400_000;
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
