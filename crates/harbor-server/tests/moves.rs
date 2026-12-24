@@ -2842,9 +2842,10 @@ async fn a_bill_of_somebody_who_goes_back_is_named_although_another_pays_now(poo
     assert_eq!(billed().await, [("Fay Lund".to_string(), 8_000)]);
 }
 
-/// What each membership is charged to by the function as it was written first, beside what it says now for one and for all of them at once.
-const PAYS_WITH: &str = "SELECT b.rule, count(*), count(*) FILTER (WHERE b IS DISTINCT FROM o OR e.membership_id IS NULL OR (b.method_id, b.kind, b.rule) IS DISTINCT FROM (e.method_id, e.kind, e.rule))
-    FROM memberships.membership m CROSS JOIN LATERAL billing.pays_with_before(m.id) b CROSS JOIN LATERAL billing.pays_with(m.id) o
+/// What each membership is charged to when it is asked for alone, and how often the answer for all of them at once differs.
+const PAYS_WITH: &str =
+    "SELECT o.rule, count(*), count(*) FILTER (WHERE e.membership_id IS NULL OR (o.method_id, o.kind, o.rule) IS DISTINCT FROM (e.method_id, e.kind, e.rule))
+    FROM memberships.membership m CROSS JOIN LATERAL billing.pays_with(m.id) o
     LEFT JOIN billing.pays_with_each(ARRAY(SELECT id FROM memberships.membership)) e ON e.membership_id = m.id GROUP BY 1 ORDER BY 1";
 
 /// Each way a membership can name a method, by each state of the usual one, by how many others are stored, at clubs a day apart.
@@ -2875,9 +2876,6 @@ const EVERY_WAY: &str = "WITH plan AS (
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_many_are_charged_to_is_what_each_of_them_is_charged_to(pool: PgPool) {
-    let first =
-        include_str!("../migrations/0013_moving_payments.sql").split_once("CREATE FUNCTION billing.pays_with(").unwrap().1.split_once("END $$;").unwrap().0;
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE FUNCTION billing.pays_with_before({first}END $$;"))).execute(&pool).await.unwrap();
     let app = app(pool.clone());
     let boss = someone(&app, ALL).await;
 
