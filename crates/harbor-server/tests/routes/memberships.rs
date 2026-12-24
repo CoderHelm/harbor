@@ -50,6 +50,7 @@ pub fn routes() -> Vec<Route> {
         ("listCompanies", Any(money), none()),
         ("pageCompanies", Any(money), none()),
         ("markCompanies", Any(money), none()),
+        ("findCompany", May("people.read", Its), none()),
         ("readCompany", Any(money), none()),
         ("addCompany", Both("people.write", "memberships.write"), company()),
         ("changeCompany", Both("people.write", "memberships.write"), company()),

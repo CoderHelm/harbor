@@ -348,6 +348,7 @@ async fn an_update_repeats_nothing_on_its_first_day(pool: PgPool) {
     save_as_before(&w, &second[1..]).await;
 
     MIGRATIONS.run(&w.pool).await.unwrap();
+    harbor::db::grant(&w.pool).await.unwrap();
     assert_eq!(w.number("SELECT count(*) FROM billing.owing WHERE club_id = $1 AND open_minor > 0").await, 2);
     assert_eq!(w.number("SELECT count(*) FROM billing.owing_off($1)").await, 0);
     sqlx::query("DELETE FROM platform.outbox_event").execute(&w.pool).await.unwrap();

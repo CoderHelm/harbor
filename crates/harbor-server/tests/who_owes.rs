@@ -176,8 +176,9 @@ async fn the_list_is_what_the_ledger_and_the_rules_say_for_every_payer(pool: PgP
     assert_eq!(sqlx::query_scalar::<_, i64>(behind).fetch_one(&pool).await.unwrap(), 0);
     same(&pool, &client, &ORDERS[..1]).await;
 
-    // Whatever makes a row wrong, the daily work finds it.
-    let club: Uuid = sqlx::query_scalar("UPDATE billing.owing SET open_minor = open_minor + 1 WHERE account_id = (SELECT min(account_id::text)::uuid FROM billing.owing WHERE open_minor > 0) RETURNING club_id")
+    // Whatever makes a row wrong, the daily work finds it. It is about somebody who owes nothing, since a step that is due would put it right on its way.
+    let club: Uuid = sqlx::query_scalar("INSERT INTO billing.owing (account_id, club_id, currency, person_id, open_minor, rules) SELECT a.id, a.club_id, a.currency, a.person_id, 1, r.number FROM billing.account a JOIN billing.owing_rules r ON r.club_id = a.club_id
+        WHERE NOT EXISTS (SELECT 1 FROM billing.owing WHERE account_id = a.id) ORDER BY a.id LIMIT 1 RETURNING club_id")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -360,17 +361,19 @@ async fn nobody_is_charged_or_left_out_because_of_a_kept_row(pool: PgPool) {
     assert_eq!((w.owes(0).await, w.owes(2).await), (0, 12_900));
 }
 
-/// Only the list, the overview, and what keeps the rows may read them. Whatever charges, stops or writes to somebody is not among them.
+/// Only the lists, the overview, and what keeps the rows of either list may read them. Whatever charges, stops or writes to somebody is not among them.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn only_lists_read_the_kept_rows(pool: PgPool) {
-    let readers: Vec<String> =
-        sqlx::query_scalar("SELECT DISTINCT p.proname::text FROM pg_proc p WHERE p.prosrc ~ 'billing\\.owing\\M' AND p.proname !~ '^(owing_|keep_owing$)'")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
+    let readers: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT p.proname::text FROM pg_proc p WHERE p.prosrc ~ 'billing\\.owing\\M' AND p.proname !~ '^(owing_|keep_owing$|unpaid_again$)'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
     assert_eq!(readers, Vec::<String>::new());
-    let views: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_views WHERE definition LIKE '%billing.owing%'").fetch_one(&pool).await.unwrap();
-    assert_eq!(views, 0);
+    // This one says why somebody has not paid, for the list of those who have not.
+    let views: Vec<String> = sqlx::query_scalar("SELECT viewname::text FROM pg_views WHERE definition LIKE '%billing.owing%'").fetch_all(&pool).await.unwrap();
+    assert_eq!(views, ["to_unpaid"]);
     let (mut folders, mut files) = (vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")], Vec::new());
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(folder).unwrap() {
@@ -383,7 +386,7 @@ async fn only_lists_read_the_kept_rows(pool: PgPool) {
         }
     }
     files.sort();
-    assert_eq!(files, ["debts.rs", "ledger.rs", "overview.rs", "people.rs"]);
+    assert_eq!(files, ["club_find.rs", "debts.rs", "demo_large.sql", "invoice_find.rs", "ledger.rs", "overview.rs", "people.rs", "people_find.rs"]);
     let debts = include_str!("../src/billing/debts.rs");
     let inside: Vec<&str> = debts
         .split("\nasync fn ")
