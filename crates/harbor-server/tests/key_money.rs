@@ -247,9 +247,9 @@ async fn a_key_writes_down_what_was_paid_elsewhere_and_looks_at_a_change(pool: P
     let bill =
         send(&till, "POST", "/v1/invoices", json!({ "account_id": account, "lines": [{ "description": "Lessons", "amount_minor": 3_000 }] }), None).await;
     assert_eq!(bill.status, 201, "{}", bill.body);
-    for how in ["cash", "check", "wire"] {
+    for (how, amount) in [("cash", 1_000), ("check", 900), ("wire", 1_100)] {
         assert_eq!(
-            ask(&till, "/v1/payments", json!({ "account_id": account, "amount_minor": 1_000, "how": how, "invoice_id": bill.body["id"] })).await.0,
+            ask(&till, "/v1/payments", json!({ "account_id": account, "amount_minor": amount, "how": how, "invoice_id": bill.body["id"] })).await.0,
             201,
             "{how}"
         );

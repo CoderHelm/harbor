@@ -261,6 +261,7 @@ async fn what_changed_after_the_preview_is_held_and_not_billed(pool: PgPool) {
 async fn the_preview_explains_every_cent_of_the_change(pool: PgPool) {
     let w = world(app(pool), &["good", "good", "", "good"]).await;
     let (first, last) = month();
+    w.let_days_go_back().await;
     // One is frozen for the first half of the month, one has a new price, and one began this month.
     let half = first + chrono::Days::new(14);
     let membership = "(SELECT id FROM memberships.membership WHERE account_id = $1)";
@@ -402,6 +403,7 @@ async fn the_database_refuses_to_bill_a_day_twice(pool: PgPool) {
     assert!(sqlx::query(copy).execute(&w.pool).await.unwrap_err().to_string().contains("without saving the days"));
 
     // Even when the date on the membership is lost, nothing is billed again.
+    w.let_days_go_back().await;
     sqlx::query("UPDATE memberships.membership SET billed_through = $1").bind(first - chrono::Days::new(1)).execute(&w.pool).await.unwrap();
     let again = w.looked(false).await;
     assert_eq!(w.get(&format!("/v1/billing/runs/{again}")).await["total_minor"], 0);
