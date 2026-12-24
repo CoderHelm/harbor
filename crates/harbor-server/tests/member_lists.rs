@@ -645,9 +645,9 @@ async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
     let same_day = asked(&pool, "SELECT id FROM billing.invoice ORDER BY issued_on DESC, id DESC").await;
     assert_eq!(all(&boss, "invoices", "").await, same_day, "the newest first, also within a day");
     let one = &overdue["rows"][0];
-    for word in [&one["number"], &one["payer"]] {
-        let word = word.as_str().unwrap().replace(' ', "%20");
-        assert!(ids(&page(&boss, "invoices", &format!("search={word}&limit=200")).await).contains(&one["id"].as_str().unwrap().parse().unwrap()), "{word}");
+    for by in ["number", "payer"] {
+        let word = one[by].as_str().unwrap().replace(' ', "%20");
+        assert!(ids(&page(&boss, "invoices", &format!("search={word}&limit=200")).await).contains(&one["id"].as_str().unwrap().parse().unwrap()), "by {by}");
     }
 
     let companies = page(&boss, "companies", "limit=200").await;
@@ -655,7 +655,7 @@ async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
     assert_eq!(ids(&companies), known);
     for c in companies["rows"].as_array().unwrap() {
         let on = format!("SELECT count(*) FROM people.company_employee WHERE left_on IS NULL AND company_id = '{}'", c["id"].as_str().unwrap());
-        assert_eq!(of(c, "people"), number(&pool, &on).await, "{c}");
+        assert_eq!(of(c, "people"), number(&pool, &on).await, "{}", c["id"]);
     }
 
     // Somebody with one club sees that one, and without the billing no amount and no order by one.
