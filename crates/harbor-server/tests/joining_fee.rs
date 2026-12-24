@@ -153,6 +153,91 @@ async fn whoever_takes_the_purchase_back_gets_all_of_it_back_once(pool: PgPool) 
     assert_eq!(w.get(&format!("/v1/billing/runs/{run}/check")).await["listed"], json!([]));
 }
 
+/// The plan has no tax, and its fee has 8 percent.
+async fn fee_with_tax(w: &World) {
+    w.set(json!({ "tax_category": { "code": "sales", "name": "Sales tax" } })).await;
+    w.set(json!({ "tax_rate": { "category": "sales", "name": "State", "rate_ppm": 80_000, "starts_on": "2020-01-01" } })).await;
+    sqlx::query("UPDATE billing.club_settings SET fee_tax = 'sales' WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE catalog.plan SET joining_fee_tax = 'fees'").execute(&w.pool).await.unwrap();
+}
+
+/// Says what this membership owes once. Harbor itself never writes this again after the sale.
+async fn charges(w: &World, id: Uuid, all: &Value) {
+    sqlx::raw_sql("ALTER TABLE memberships.membership_start DISABLE TRIGGER USER").execute(&w.pool).await.unwrap();
+    let sql = "UPDATE memberships.membership_start SET life = jsonb_set(life, '{charges}', $2) WHERE membership_id = $1";
+    assert_eq!(sqlx::query(sql).bind(id).bind(all).execute(&w.pool).await.unwrap().rows_affected(), 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn it_comes_back_too_when_it_was_billed_late(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let desk = Desk::open(&w).await;
+    // The first run is so late that it leaves out the first days.
+    let late = desk.sell(&w, today(), json!({})).await;
+    // This one had its days billed without the fee.
+    let alone = desk.sell(&w, today(), json!({})).await;
+    let sql = "SELECT life -> 'charges' FROM memberships.membership_start WHERE membership_id = $1";
+    let fee: Value = sqlx::query_scalar(sql).bind(alone).fetch_one(&w.pool).await.unwrap();
+    charges(&w, alone, &json!([])).await;
+    bill(&w, 2).await;
+    assert_eq!(lines(&w, late).await.iter().filter(|l| l.1 == FEE).count(), 1);
+    assert!(lines(&w, alone).await.iter().all(|l| l.1 != FEE));
+    charges(&w, alone, &fee).await;
+    bill(&w, 2).await;
+    assert_eq!(lines(&w, alone).await.iter().filter(|l| l.1 == FEE).count(), 1);
+    for id in [late, alone] {
+        desk.change(id, json!({ "kind": "cool_off" })).await;
+    }
+    bill(&w, 3).await;
+    for id in [late, alone] {
+        assert_eq!(lines(&w, id).await.iter().map(|l| l.1).sum::<i64>(), 0);
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_fee_that_nothing_gives_back_is_listed(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let desk = Desk::open(&w).await;
+    let id = desk.sell(&w, today(), json!({})).await;
+    let run = bill(&w, 0).await;
+    let sql = "ALTER TABLE billing.invoice_line DISABLE TRIGGER USER;
+        UPDATE billing.invoice_line SET billed_days_id = NULL WHERE once_key LIKE 'once:%';
+        ALTER TABLE billing.invoice_line ENABLE TRIGGER USER";
+    sqlx::raw_sql(sql).execute(&w.pool).await.unwrap();
+    desk.change(id, json!({ "kind": "cool_off" })).await;
+    bill(&w, 1).await;
+    let found = w.get(&format!("/v1/billing/runs/{run}/check")).await;
+    let listed = found["listed"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    let row = &listed[0];
+    assert_eq!((&row["membership_id"], &row["reason"], &row["amount_minor"]), (&json!(id), &json!("cost_changed"), &json!(-FEE)));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_plan_is_never_taxed_like_the_fee(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let desk = Desk::open(&w).await;
+    fee_with_tax(&w).await;
+    // The first days are free, so the fee is the only line there is for them.
+    let approver: Uuid = sqlx::query_scalar("SELECT id FROM platform.staff_user LIMIT 1").fetch_one(&w.pool).await.unwrap();
+    let id = desk.sell(&w, today(), json!({ "price_minor": 0, "price_reason": "complimentary", "approved_by": approver })).await;
+    bill(&w, 0).await;
+    let with_tax = FEE + FEE * 8 / 100;
+    assert_eq!(paid_for(&w).await, PRICE + with_tax);
+    desk.change(id, json!({ "kind": "cool_off" })).await;
+    bill(&w, 1).await;
+    assert_eq!(paid_for(&w).await, PRICE * 2);
+    // It was taken back by mistake, and then it gets a price.
+    let sql = "UPDATE memberships.membership_change SET state = 'undone', undone_at = now(), undone_by = made_by WHERE membership_id = $1";
+    sqlx::query(sql).bind(id).execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE memberships.membership SET state = 'active', ends_on = NULL WHERE id = $1").bind(id).execute(&w.pool).await.unwrap();
+    bill(&w, 1).await;
+    assert_eq!(paid_for(&w).await, PRICE * 2 + with_tax);
+    desk.change(id, json!({ "kind": "price", "price_minor": 1_000, "price_reason": "staff_override", "on": today(), "waive": true })).await;
+    bill(&w, 1).await;
+    assert_eq!(paid_for(&w).await, PRICE * 2 + with_tax + rest_at(1_000, today()) + 1_000);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_correction_of_the_days_leaves_the_fee_alone(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
@@ -171,10 +256,7 @@ async fn a_correction_of_the_days_leaves_the_fee_alone(pool: PgPool) {
 async fn it_has_its_own_tax_and_that_comes_back_too(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
     let desk = Desk::open(&w).await;
-    w.set(json!({ "tax_category": { "code": "sales", "name": "Sales tax" } })).await;
-    w.set(json!({ "tax_rate": { "category": "sales", "name": "State", "rate_ppm": 80_000, "starts_on": "2020-01-01" } })).await;
-    sqlx::query("UPDATE billing.club_settings SET fee_tax = 'sales' WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
-    sqlx::query("UPDATE catalog.plan SET joining_fee_tax = 'fees'").execute(&w.pool).await.unwrap();
+    fee_with_tax(&w).await;
     let seen = post(&desk.who, "/v1/memberships/preview", None, desk.wanted(&w, today(), json!({}))).await.body;
     assert_eq!(seen["outlook"]["next_payment"]["amount_minor"], json!(rest(today()) + FEE + FEE * 8 / 100));
     let id = desk.sell(&w, today(), json!({})).await;

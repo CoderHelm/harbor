@@ -204,6 +204,9 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership, id
         joining = None;
         warnings.push("Another system bills this payer, so Harbor does not ask for the joining fee, also not later.".into());
     }
+    if joining.as_ref().is_some_and(|f| !f.left_out) && !shares.is_empty() {
+        warnings.push("The company pays no part of the joining fee.".into());
+    }
     let charge =
         |f: &JoiningFee| Charge { on: starts_on, amount_minor: f.amount_minor, what: "joining".into(), change_id: id, tax_category: terms.joining_tax.clone() };
     let commitment = terms.commitment_from(starts_on);

@@ -25,7 +25,7 @@ The fee is on the plan. Whoever joins from the day you publish it pays it once, 
 | They leave after they began | Still owed. |
 | They came from another system | Not asked for. |
 | Another system still bills the payer | Harbor does not ask for it, also not later. |
-| A company pays a part of the membership | The member pays the whole fee. |
+| A company or another person pays a part of the membership | Whoever the membership is billed to pays the whole fee. |
 
 ## Leave it out for one person
 

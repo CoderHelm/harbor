@@ -352,24 +352,30 @@ impl Billed {
             net_minor: i64,
             tax_minor: i64,
             joining: bool,
+            corrects: bool,
         }
         let ids: Vec<Uuid> = days.iter().map(|d| d.id).collect();
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT l.billed_days_id AS days, i.account_id, l.tax_category, l.ledger_code, l.plan_id, l.invoice_id, l.net_minor, l.tax_minor, coalesce(l.once_key LIKE 'once:%', false) AS joining
+            "SELECT l.billed_days_id AS days, i.account_id, l.tax_category, l.ledger_code, l.plan_id, l.invoice_id, l.net_minor, l.tax_minor, coalesce(l.once_key LIKE 'once:%', false) AS joining, false AS corrects
              FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.billed_days_id = ANY($1)
              UNION ALL
-             SELECT c.billed_days_id, c.account_id, c.tax_category, c.ledger_code, l.plan_id, l.invoice_id, c.net_minor, c.tax_minor, false
+             SELECT c.billed_days_id, c.account_id, c.tax_category, c.ledger_code, l.plan_id, l.invoice_id, c.net_minor, c.tax_minor, false, true
              FROM billing.correction c LEFT JOIN billing.invoice_line l ON l.correction_id = c.id WHERE c.billed_days_id = ANY($1)",
         )
         .bind(&ids)
         .fetch_all(db)
         .await?;
         let mut out = Billed::default();
+        for r in rows.iter().filter(|r| r.joining) {
+            let key = (r.account_id, r.tax_category.clone(), r.ledger_code.clone());
+            let of = out.joining.entry(r.days).or_default();
+            of.extend(r.plan_id.map(|plan| (key, plan, Sum { net: r.net_minor, tax: r.tax_minor })));
+        }
         for r in rows {
             let key = (r.account_id, r.tax_category.clone(), r.ledger_code.clone());
-            if let Some(plan) = r.plan_id.filter(|_| r.joining) {
-                out.joining.entry(r.days).or_default().push((key.clone(), plan, Sum { net: r.net_minor, tax: r.tax_minor }));
-            } else if let Some(plan) = r.plan_id {
+            // A correction booked like the fee may be of the fee, so it does not say how the plan is taxed.
+            let of_the_fee = r.joining || (r.corrects && out.joining.get(&r.days).is_some_and(|all| all.iter().any(|j| j.0 == key)));
+            if let Some(plan) = r.plan_id.filter(|_| !of_the_fee) {
                 out.books.entry((r.days, plan)).or_insert((r.tax_category, r.ledger_code));
             }
             out.invoices.extend(r.invoice_id.map(|i| (r.days, i)));

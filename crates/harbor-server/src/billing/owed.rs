@@ -53,7 +53,7 @@ pub struct Owed {
     waits: bool,
     /// The tax category of a fee, when it is not taxed like the plan.
     pub(super) tax_category: Option<String>,
-    /// The first days of the membership, when the fee on joining is billed with them. What becomes of them becomes of it.
+    /// The days of the membership that the fee on joining is kept with. Whoever takes the purchase back gets both.
     pub(super) with: Option<Uuid>,
 }
 
@@ -141,6 +141,16 @@ pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Si
         for k in &all {
             let billed = billed.get(&k.membership_id).map(Vec::as_slice).unwrap_or_default();
             of(k, club, (floor, last), since, billed, from_day.get(&k.membership_id).copied(), &done, &names, &mut out);
+        }
+    }
+    let alone = |o: &Owed| o.what == For::Once(o.membership_id) && o.with.is_none();
+    let ids: Vec<Uuid> = out.iter().filter(|o| alone(o)).map(|o| o.membership_id).collect();
+    if !ids.is_empty() {
+        // Its days are on a bill already, so it is kept with the first of those.
+        let first = "SELECT DISTINCT ON (membership_id) membership_id, id FROM billing.days_to_settle WHERE membership_id = ANY($1) AND club_id = $2 AND addon_id IS NULL ORDER BY membership_id, first_day, id";
+        let first: HashMap<Uuid, Uuid> = sqlx::query_as(first).bind(ids).bind(club).fetch_all(db).await?.into_iter().collect();
+        for o in out.iter_mut().filter(|o| alone(o)) {
+            o.with = first.get(&o.membership_id).copied();
         }
     }
     Ok(out)
@@ -301,7 +311,7 @@ fn of(
     for l in once(life, from, last) {
         let Item::Once { change_id, .. } = l.item else { continue };
         if l.club_id == club && l.amount_minor != 0 && !done.contains(&once_key(change_id)) {
-            let begun = |o: &&Owed| o.membership_id == k.membership_id && o.what == For::Plan && o.from == l.from;
+            let begun = |o: &&Owed| o.membership_id == k.membership_id && o.what == For::Plan;
             out.push(Owed {
                 lines: vec![l.clone()],
                 tax_category: life.charges.iter().find(|c| c.change_id == change_id).and_then(|c| c.tax_category.clone()),

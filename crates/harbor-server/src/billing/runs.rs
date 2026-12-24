@@ -351,7 +351,7 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, c
             due.lines.push((kind, line));
             n += 1;
         };
-        // A fixed amount is a part of the plan, and is not taken again from an extra. What is owed once stays with its own payer.
+        // A fixed amount is a part of the plan, and is not taken again from an extra. What is owed once, such as the fee on joining, stays with its own payer.
         let wanted = |s: &&Split| {
             s.starts_on <= o.from && s.ends_on.is_none_or(|e| e >= o.from) && (kind == Part::Plan || (kind == Part::Extra && s.share_ppm.is_some()))
         };
