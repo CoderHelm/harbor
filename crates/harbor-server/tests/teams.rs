@@ -1987,7 +1987,7 @@ async fn happens(app: &App, person: Uuid) {
 async fn desk_in(s: &Server, address: &str) -> Place {
     let p = place_in(s.app(address).await).await;
     let waiver = p.template("waiver", "Waiver", "I, {{signer}}, agree for {{full_name}}.", json!([])).await;
-    p.made("/v1/document-requirements", json!({ "template_id": waiver, "stops_entry": true })).await;
+    p.asks_for(json!({ "template_id": waiver, "stops_entry": true })).await;
     p
 }
 
