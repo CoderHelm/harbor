@@ -2207,7 +2207,8 @@ async fn stopping_a_payment_is_never_called_nothing(pool: PgPool) {
     at.takes_nothing_else().await;
 }
 
-/// A club that only Harbor charges, with a payment that waits in the bucket. Then the first cards of another system arrive.
+/// A club where nobody has said who charges, and that has nothing to charge by itself. Its one member left and owes for a locker.
+/// Then the first cards of another system arrive.
 struct FirstCards {
     m: adyen_help::Mover,
     queue: App,
@@ -2218,7 +2219,10 @@ struct FirstCards {
 impl FirstCards {
     async fn new(pool: PgPool) -> Self {
         let m = moved(app(pool), files(1), 1).await;
-        sqlx::query("DELETE FROM platform.run_by WHERE club_id = $1").bind(m.club).execute(&m.pool).await.unwrap();
+        let left = "UPDATE memberships.membership SET state = 'ended', ends_on = billing.today(club_id) - 1 WHERE club_id = $1";
+        for sql in ["DELETE FROM platform.run_by WHERE club_id = $1", left] {
+            sqlx::query(sql).bind(m.club).execute(&m.pool).await.unwrap();
+        }
         let queue = App { work: Work::Queue, ..m.app.clone() };
         let desk = common::with_person(&queue, billing_help::EVERYTHING).await;
         let payer: Uuid = sqlx::query_scalar("SELECT account_id FROM billing.payment_method").fetch_one(&m.pool).await.unwrap();
@@ -2273,4 +2277,16 @@ async fn nothing_is_asked_for_after_cards_of_another_system_arrived(pool: PgPool
     let made = billing_help::send(&c.desk, "POST", "/v1/payments", c.pay.clone(), None).await;
     assert!(!made.status.is_success(), "{}", made.body);
     assert!(c.queue.files.list("payments/asks").await.unwrap().is_empty());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_club_that_harbor_charges_goes_on_when_cards_of_another_system_arrive(pool: PgPool) {
+    let c = FirstCards::new(pool).await;
+    sqlx::query("UPDATE memberships.membership SET state = 'active', ends_on = NULL WHERE club_id = $1").bind(c.m.club).execute(&c.m.pool).await.unwrap();
+    let key = c.is_asked_for().await;
+    c.cards_arrive().await;
+    for _ in 0..2 {
+        payments::tell(&c.queue.files, &HashMap::new(), &key).await.unwrap();
+    }
+    assert_eq!(c.m.fake.taken().len(), 1);
 }
