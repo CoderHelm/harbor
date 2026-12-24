@@ -144,7 +144,7 @@ function fits(name: string, q: URLSearchParams, may: Set<string> | null): Int32A
   return all;
 }
 
-const kinds = [...readFileSync(new URL("../../../crates/harbor-server/migrations/0004_content.sql", import.meta.url), "utf8").matchAll(/^\('(\w+)', (\d+), (true|false), \$j\$([\s\S]*?)\$j\$\)/gm)].map((m) => ({ code: m[1]!, position: Number(m[2]), needs_review: m[3] === "true", ...(JSON.parse(m[4]!) as object) }));
+const kinds = [...readFileSync(new URL("../../../crates/harbor-server/migrations/0004_content.sql", import.meta.url), "utf8").matchAll(/^\('(\w+)', (\d+), (true|false), \$j\$([\s\S]*?)\$j\$\)/gm)].filter((m) => !["page", "news"].includes(m[1]!)).map((m) => ({ code: m[1]!, position: Number(m[2]), needs_review: m[3] === "true", ...(JSON.parse(m[4]!) as object) }));
 
 type Said = { status: number; body: unknown };
 const ok = (body: unknown, status = 200): Said => ({ status, body });
