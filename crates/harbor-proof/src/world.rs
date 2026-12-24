@@ -501,7 +501,7 @@ impl World {
     }
 
     /// The files of a club that Harbor runs from the start.
-    fn own_files(&self) -> Vec<(&'static str, String)> {
+    pub(crate) fn own_files(&self) -> Vec<(&'static str, String)> {
         let mut people = String::from("id,first_name,last_name,birth_date\n");
         let at = if self.proxy.is_some() { "stripe" } else { "adyen" };
         let mut memberships = String::from("id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\n");

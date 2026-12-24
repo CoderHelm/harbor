@@ -43,13 +43,17 @@ struct Waits {
 }
 
 async fn month_is_paid(at: At) -> Result<Option<(World, Arc<Cloud>)>> {
+    month_is_paid_by(Member::card(), at).await
+}
+
+async fn month_is_paid_by(member: Member, at: At) -> Result<Option<(World, Arc<Cloud>)>> {
     if std::env::var("PROOF_PATH").is_err() {
         eprintln!("this story is about the functions, and is run with PROOF_PATH=aws");
         return Ok(None);
     }
     let mut w = match at {
-        At::Adyen => World::open(vec![Member::card()]).await?,
-        At::Stripe => World::open_with_stripe(vec![Member::card()]).await?,
+        At::Adyen => World::open(vec![member]).await?,
+        At::Stripe => World::open_with_stripe(vec![member]).await?,
     };
     let cloud = w.cloud().context("the functions were not started")?;
     w.bill().await?;
@@ -62,7 +66,11 @@ async fn a_charge_waits() -> Result<Option<Waits>> {
 }
 
 async fn a_charge_waits_at(at: At) -> Result<Option<Waits>> {
-    let Some((mut w, cloud)) = month_is_paid(at).await? else { return Ok(None) };
+    a_charge_waits_of(Member::card(), at).await
+}
+
+async fn a_charge_waits_of(member: Member, at: At) -> Result<Option<Waits>> {
+    let Some((mut w, cloud)) = month_is_paid_by(member, at).await? else { return Ok(None) };
     let (month, month_there) = (id(&w.payment(0).await?), w.last_taken(0).await?);
     let bill = w.rents_a_locker(0, LOCKER).await?;
     cloud.post("payments", &[Post::Kept]);
@@ -163,6 +171,23 @@ async fn a_question_comes_after_somebody_let_go() -> Result<()> {
     x.locker_was_taken(0, "somebody had let go of it").await?;
     ensure!(x.state().await? == "missed", "a question that took nothing changed the payment");
     x.charge_goes_through_anew().await
+}
+
+/// They have two cards. One charge waits with the first, one that staff asked for later waits with the second, and then
+/// somebody lets go of the first. Whether that was right is for a person to say, so neither card is charged for now.
+#[tokio::test]
+async fn letting_go_of_one_card_stops_what_waits_with_another() -> Result<()> {
+    let Some(mut x) = a_charge_waits_of(Member::with_a_spare_card(), At::Adyen).await? else { return Ok(()) };
+    x.w.minutes(JUST_BEFORE + 4)?;
+    ensure!(x.w.use_spare_card(0).await?, "the other card could not be chosen");
+    let towels = x.w.rents_a_locker(0, LOCKER / 2).await?;
+    x.cloud.post("payments", &[Post::Kept]);
+    let other = id(&x.w.charge(0, LOCKER / 2, Some(&towels)).await?.done()?);
+    let waits = x.w.get(&format!("/v1/payments/{other}")).await?;
+    ensure!(waits["state"] == "sent" && x.w.times_taken_from(0).await? == 1, "nothing waits with the other card, so this story shows nothing: {waits}");
+    x.somebody_lets_go().await?;
+    x.question_comes().await?;
+    x.ends(0, "somebody let go of a charge while another waited with the other card").await
 }
 
 /// The provider was asked in the last minute in which it may be, and its answer takes longer than that.

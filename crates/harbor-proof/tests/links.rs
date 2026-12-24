@@ -215,6 +215,42 @@ async fn a_debit_on_a_page_is_waited_for() -> Result<()> {
     w.proven().await
 }
 
+/// Somebody new has no way to pay on file, and pays the first month from a bank account on the page. Five days
+/// after the bank said yes it takes the money back. The membership went on in between, so the month is owed again,
+/// staff are told, and nothing takes it by itself. The next month is billed as always.
+/// Harbor sells nothing online with a real provider yet, so this begins with the bill of a run.
+#[tokio::test]
+async fn a_first_month_paid_from_a_bank_comes_back_after_days() -> Result<()> {
+    let mut w = World::open(vec![Member::with_nothing(), Member::card()]).await?;
+    w.bill().await?;
+    let link = w.link_to_pay(0, "bank", OPEN).await?;
+    let page = w.page_behind(&link).await?;
+    ensure!(w.on_page(&page, OnPage::PaysByDebit).await?, "the page takes no debit");
+    w.comes_back(&link).await?;
+    let debit = w.book().await?.charges.last().map(|c| c.psp.clone()).unwrap_or_default();
+    w.days(2).await?;
+    w.bank(Event::Settle { payment: debit.clone() }).await?;
+    w.deliver().await?;
+    w.holds().await?;
+    ensure!(!w.charge(0, PRICE, None).await?.went()?, "PAID TWICE: a month that was paid from a bank could be charged again");
+    w.days(5).await?;
+    w.bank(Event::Chargeback { payment: debit, reason: "R01 Insufficient funds".into() }).await?;
+    w.deliver().await?;
+    w.days(1).await?;
+    let debt = w.debt(0).await.context("NOBODY IS TOLD that the bank took the first month back")?;
+    ensure!(debt["due_minor"] == PRICE, "they owe one month: {debt}");
+    w.days(9).await?;
+    ensure!(w.times_taken().await? == 2, "PAID TWICE: something was taken by itself after the bank took the first month back");
+    w.until("2031-04-02", true).await?;
+    w.bill().await?;
+    w.days(9).await?;
+    let debt = w.debt(0).await?;
+    ensure!(debt["due_minor"] == 2 * PRICE, "they owe March and April, each once: {debt}");
+    ensure!(w.cash(0, 2 * PRICE).await?, "the desk could not take what is owed");
+    ensure!(!w.cash(0, PRICE).await?, "PAID TWICE: the desk took more than is owed");
+    w.proven().await
+}
+
 /// The next month is billed while the payer is on the page with the old bill.
 #[tokio::test]
 async fn a_month_is_billed_while_a_page_is_open() -> Result<()> {

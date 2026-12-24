@@ -9,6 +9,7 @@ pub mod beside;
 pub mod checks;
 pub mod cloud;
 pub mod company;
+pub mod files;
 mod history;
 pub mod link;
 pub mod old;

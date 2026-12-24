@@ -107,6 +107,8 @@ pub struct Cloud {
     arrives: watch::Sender<u32>,
     /// Messages a function failed on are not handed over again for now.
     kept_away: watch::Sender<bool>,
+    /// How many wait because of that.
+    away: AtomicUsize,
     /// Messages every try failed on, with the last reason. A real install raises an alarm.
     holding: Mutex<Vec<String>>,
     under_way: AtomicUsize,
@@ -352,6 +354,7 @@ impl Cloud {
             broken: Mutex::default(),
             arrives: watch::Sender::new(0),
             kept_away: watch::Sender::new(false),
+            away: AtomicUsize::new(0),
             holding: Mutex::default(),
             under_way: AtomicUsize::new(0),
             made: AtomicU64::new(0),
@@ -445,7 +448,9 @@ impl Cloud {
             eprintln!("a function failed on {why} {}", job.unwrap_or_default());
             if *self.kept_away.borrow() {
                 self.under_way.fetch_sub(1, Ordering::SeqCst);
+                self.away.fetch_add(1, Ordering::SeqCst);
                 wait(&mut self.kept_away.subscribe(), false).await;
+                self.away.fetch_sub(1, Ordering::SeqCst);
                 self.under_way.fetch_add(1, Ordering::SeqCst);
             } else {
                 tokio::time::sleep(AGAIN).await;
@@ -547,6 +552,11 @@ impl Cloud {
     pub fn stop_between_its_marks(&self) {
         *hold(&self.falls) = (MARKS, 1);
         self.kept_away.send_replace(true);
+    }
+
+    /// Whether a function failed on a message that nobody gets before `hand_on`.
+    pub fn keeps_one_away(&self) -> bool {
+        self.away.load(Ordering::SeqCst) > 0
     }
 
     pub fn hand_on(&self) {

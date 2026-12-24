@@ -96,6 +96,10 @@ name = "billed_again"
 required-features = ["stories"]
 
 [[test]]
+name = "files"
+required-features = ["stories"]
+
+[[test]]
 name = "settlement"
 required-features = ["stories"]
 
