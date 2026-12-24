@@ -114,10 +114,10 @@ async fn one_person_with_two_windows_is_two_desks(pool: PgPool) {
     let p = place(pool).await;
     let [una, dov, _] = line(&p).await;
     let (left, right) = (Uuid::now_v7(), Uuid::now_v7());
-    let ask = |what: &str, desk: Uuid, person: Uuid| {
+    let ask = async |what: &str, desk: Uuid, person: Uuid| {
         let path = format!("/v1/desk/waiting/{what}");
         let body = json!({ "club_id": p.club, "person_id": person, "desk_id": desk });
-        async move { asks(&p.staff, &path, body).await.status.as_u16() }
+        asks(&p.staff, &path, body).await.status.as_u16()
     };
     let mine = async |desk: Uuid| {
         let floor = p.staff.get(&format!("/v1/desk/floor?club_id={}&desk_id={desk}", p.club)).await.body;
