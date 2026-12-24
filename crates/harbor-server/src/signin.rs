@@ -23,6 +23,7 @@ use crate::change::audit;
 use crate::directory::{self, Answer, PASSWORD, Question, TroubleKind, Who};
 use crate::error::{Error, Problem, Result};
 use crate::providers;
+use crate::setup;
 
 /// When the directory is asked again about someone who is signed in, and when an old answer no longer counts.
 const ASK_AFTER: Duration = Duration::minutes(40);
@@ -887,6 +888,8 @@ pub struct Session {
     pub way: Option<Way>,
     /// The name of the team, on a server that holds many.
     pub team: Option<String>,
+    /// How far this Harbor is set up, only for somebody who may do it. Null also until it is known.
+    pub setup: Option<setup::SetupLeft>,
 }
 
 /// Who is signed in, and what they may do.
@@ -906,6 +909,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
             expires_at: None,
             way: None,
             team,
+            setup: None,
         })),
         Caller::Staff { id, name, email, session, proved_at, .. } => {
             type More = (i32, DateTime<Utc>, bool, Option<Uuid>, Option<String>, Option<String>);
@@ -921,6 +925,10 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 _ if by_link => None,
                 _ => Some(password_way()),
             };
+            let setup = match permissions.get("settings.manage") {
+                Some(None) => setup::left(&mut *app.pool.acquire().await?).await?,
+                _ => None,
+            };
             Ok(Json(Session {
                 id,
                 name,
@@ -932,6 +940,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 expires_at: Some(expires_at),
                 way,
                 team,
+                setup,
             }))
         }
     }
