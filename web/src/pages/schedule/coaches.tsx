@@ -29,10 +29,11 @@ const lesson = { name: "Class", width: 160, sort: "name", cell: (c: Cover) => c.
 const when: Col<Cover> = { key: "when", name: "When", width: 180, sort: "when", cell: (c) => `${dayName(c.on_date, true)}, ${shortDay(c.on_date)}, ${clockOf(c.starts_local)}`, phone: "below" };
 const club: Col<Cover> = { key: "club", name: "Club", width: 170, sort: "club", cell: (c) => c.club };
 const needs: Col<Cover>[] = [
-  when, club,
-  { key: "space", name: "Room", width: 100, held: (c) => c.space, cell: (c) => c.space },
+  when,
   { key: "asked_by", name: "Cannot teach", width: 150, sort: "asked_by", cell: (c) => c.asked_by },
   { key: "candidates", name: "Free and qualified", width: 170, sort: "candidates", cell: (c) => (c.candidates.length ? <span title={c.candidates.map((x) => x.name).join(", ")}>{c.candidates[0]!.name}{c.candidates.length > 1 && <span className="quiet"> and {c.candidates.length - 1} more</span>}</span> : <Problem>Nobody</Problem>) },
+  club,
+  { key: "space", name: "Room", width: 100, held: (c) => c.space, cell: (c) => c.space },
 ];
 const settled: Col<Cover>[] = [
   when, club,

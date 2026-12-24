@@ -17,6 +17,7 @@
 
 .matrix thead th { min-width: 104px; vertical-align: bottom; color: var(--ink); font-size: 1rem; font-weight: 600; white-space: normal; } .matrix thead small { font-weight: 400; white-space: nowrap; } .matrix thead a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .matrix thead td { border-bottom: 1px solid var(--ink); } .matrix tbody > tr > * { padding-block: 7px; } .matrix tbody th { min-width: 340px; color: var(--text); font-size: .875rem; font-weight: 400; }
+@media (max-width: 1200px) { .matrix.two-wide tbody th { min-width: 200px; } .matrix.two-wide thead small { white-space: normal; } }
 .matrix tbody .group th { padding: 20px 0 6px; color: var(--ink); font-size: .875rem; font-weight: 600; }
 .matrix .yes { display: block; margin-top: 2px; color: var(--blue); } .matrix .no { font-size: .875rem; color: var(--mute); }
 /* The last role that shows fades while more follow. The rights at the left never do */
