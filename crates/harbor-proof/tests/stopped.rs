@@ -89,6 +89,16 @@ impl Waits {
         self.w.quiet().await
     }
 
+    /// The provider has taken the money, and its answer is kept back.
+    async fn is_being_asked(&self) -> Result<()> {
+        self.w.bank(Event::AnswersWait { on: true }).await?;
+        self.cloud.arrives();
+        until("the question to the provider", async || Ok(self.w.times_taken_from(0).await? == 2)).await?;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        ensure!(self.state().await? != "paid", "the answer was not kept back, so this story shows nothing");
+        Ok(())
+    }
+
     async fn state(&self) -> Result<String> {
         Ok(self.w.get(&format!("/v1/payments/{}", self.payment)).await?["state"].as_str().unwrap_or_default().to_string())
     }
@@ -123,7 +133,7 @@ impl Waits {
     }
 
     /// Whoever let go of it charges the card anew, which goes through once.
-    async fn is_charged_anew(self) -> Result<()> {
+    async fn charge_goes_through_anew(self) -> Result<()> {
         let before = self.w.times_taken_from(0).await?;
         self.w.charge(0, LOCKER, Some(&self.bill)).await?.done()?;
         self.w.quiet().await?;
@@ -148,7 +158,7 @@ async fn a_question_comes_after_somebody_let_go() -> Result<()> {
     x.question_comes().await?;
     x.locker_was_taken(0, "somebody had let go of it").await?;
     ensure!(x.state().await? == "missed", "a question that took nothing changed the payment");
-    x.is_charged_anew().await
+    x.charge_goes_through_anew().await
 }
 
 /// The provider was asked in the last minute in which it may be, and its answer takes longer than that.
@@ -156,9 +166,7 @@ async fn a_question_comes_after_somebody_let_go() -> Result<()> {
 async fn nobody_lets_go_while_the_provider_is_asked() -> Result<()> {
     let Some(x) = a_charge_waits().await? else { return Ok(()) };
     x.w.minutes(JUST_BEFORE)?;
-    x.w.bank(Event::AnswersWait { on: true }).await?;
-    x.cloud.arrives();
-    until("the question to the provider", async || Ok(x.w.times_taken_from(0).await? == 2)).await?;
+    x.is_being_asked().await?;
     x.w.minutes(3)?;
     x.nobody_lets_go("while the provider is asked").await?;
     x.w.bank(Event::AnswersWait { on: false }).await?;
@@ -194,7 +202,7 @@ async fn it_ends_between_its_marks(comes_back: bool) -> Result<()> {
     tokio::time::sleep(Duration::from_millis(300)).await;
     x.w.quiet().await?;
     x.locker_was_taken(0, "somebody had let go of it").await?;
-    x.is_charged_anew().await
+    x.charge_goes_through_anew().await
 }
 
 #[tokio::test]
@@ -292,9 +300,7 @@ async fn a_question_comes_after_the_bill_was_taken_off() -> Result<()> {
 #[tokio::test]
 async fn what_was_taken_beside_cash_waits_for_a_person() -> Result<()> {
     let Some(mut x) = a_charge_waits().await? else { return Ok(()) };
-    x.w.bank(Event::AnswersWait { on: true }).await?;
-    x.cloud.arrives();
-    until("the question to the provider", async || Ok(x.w.times_taken_from(0).await? == 2)).await?;
+    x.is_being_asked().await?;
     let bill = x.bill.clone();
     let said = x.w.cash_all_the_same(0, LOCKER, &bill).await?;
     ensure!(said["note"].is_string(), "nobody is told that the charge may still go through: {said}");
@@ -346,7 +352,7 @@ async fn a_let_go_that_was_not_saved_leaves_it_open_and_stopped() -> Result<()> 
     x.question_comes().await?;
     x.locker_was_taken(0, "a person had stopped it").await?;
     x.somebody_lets_go().await?;
-    x.is_charged_anew().await
+    x.charge_goes_through_anew().await
 }
 
 /// How far a question has come when something makes it wrong.
@@ -520,7 +526,7 @@ async fn a_question_comes_after_somebody_let_go_with_stripe() -> Result<()> {
     x.question_comes().await?;
     x.locker_was_taken(0, "somebody had let go of it").await?;
     ensure!(x.state().await? == "missed", "a question that took nothing changed the payment");
-    x.is_charged_anew().await
+    x.charge_goes_through_anew().await
 }
 
 /// A file with another card comes in while a charge waits. Either Harbor goes on charging the club, and then the charge
