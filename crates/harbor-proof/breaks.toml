@@ -245,12 +245,20 @@ stories = ["many_presses_at_once_pay_one_bill_once", "a_page_and_the_desk_pay_on
 says = "rule 1: .* for the bill"
 [[break.change]]
 file = "crates/harbor-server/src/billing/payments.rs"
-line = "if let Some(bill) = bill {\n        still_open(tx, payer, bill).await?;"
-instead = "if let Some(bill) = bill {\n        let _ = bill;"
+line = """        still_open(tx, payer, bill).await?;
+    }
+    owed_after_credit("""
+instead = """        let _ = bill;
+    }
+    owed_after_credit("""
 [[break.change]]
 file = "crates/harbor-server/src/billing/payments.rs"
-line = "if let Some(bill) = m.bill {\n        still_open(tx, payer, bill).await?;"
-instead = "if let Some(bill) = m.bill {\n        let _ = bill;"
+line = """        still_open(tx, payer, bill).await?;
+    }
+    let shown"""
+instead = """        let _ = bill;
+    }
+    let shown"""
 [[break.change]]
 file = "crates/harbor-server/src/billing/payments.rs"
 line = "Some(bill) => within_bill(tx, payer, bill, amount).await,"
@@ -526,8 +534,8 @@ stories = ["a_bill_waits_until_an_earlier_refusal_is_read_and_is_then_charged_on
 says = "it was read, and the bill was not charged by itself"
 [[break.change]]
 file = "crates/harbor-server/src/billing/mod.rs"
-line = 'if let Err(e) = failures::read_earlier(&app.pool).await {'
-instead = 'if let Err(e) = anyhow::Ok(()) {'
+line = '|| failures::read_earlier(&app.pool)).await'
+instead = '|| async { Ok(()) }).await'
 
 [[break]]
 name = "an update takes a club that was brought over for one that Harbor charges"
@@ -757,8 +765,8 @@ stories = ["a_payout_can_be_reported_before_its_payments_are_known"]
 says = "rule 6"
 [[break.change]]
 file = "crates/harbor-server/src/billing/matching.rs"
-line = "    if problem.is_none() {"
-instead = "    if problem.is_none() || problem.is_some() {"
+line = "    if payers_of(tx, id).await? != payers {"
+instead = "    if payers_of(tx, id).await? != payers || payers.len() < usize::MAX {"
 
 [[break]]
 name = "guard: money of a dispute that comes back counts the wrong way"
@@ -784,8 +792,8 @@ line = "            look_again(app, account, Again::Paid { provider_ref, payment
 instead = "            let _ = Again::Paid { provider_ref, payment: *reference };"
 [[break.change]]
 file = "crates/harbor-server/src/billing/payments.rs"
-line = '_ if outcome == "waiting" => look_again(app, account, Again::Waits(&id)).await,'
-instead = '_ if outcome == "waiting" => {}'
+line = '            look_again(app, account, Again::Waits(&id)).await;'
+instead = '            let _ = Again::Waits(&id);'
 
 [[break]]
 name = "guard: the regular work leaves a notice that waits"
@@ -797,8 +805,8 @@ stories = [
 says = "the regular work came by. the provider has not got the 129.00"
 [[break.change]]
 file = "crates/harbor-server/src/billing/mod.rs"
-line = "if let Err(e) = payments::left_waiting(app).await {"
-instead = "if let Err(e) = if false { payments::left_waiting(app).await } else { Ok(()) } {"
+line = "|| payments::left_waiting(app)).await"
+instead = "|| async { if false { payments::left_waiting(app).await } else { Ok(()) } }).await"
 
 [[break]]
 name = "guard: a debit that was not collected is paid again by older news"
@@ -809,3 +817,67 @@ says = "the bank debit was not collected, and the 129.00 are not owed again"
 file = "crates/harbor-server/src/billing/payments.rs"
 line = "if cancelled || never_collected(tx, id, provider_ref).await? {"
 instead = "if cancelled || (false && never_collected(tx, id, provider_ref).await?) {"
+
+# Both marks are still written, and only one of the two sides does not look.
+[[break]]
+name = "the mark that stops a payment is written, and whoever asks does not read it"
+on = "aws"
+stories = [
+  "a_request_is_not_repeated_after_the_bill_was_paid_in_cash",
+  "a_request_is_not_repeated_after_the_bill_was_paid_in_cash_with_stripe",
+  "a_request_is_not_repeated_after_a_move_began",
+  "a_request_is_not_repeated_after_a_move_began_with_stripe",
+  "a_refund_is_not_repeated_after_the_bank_took_the_payment_back",
+  "a_refund_that_waits_does_not_go_out_after_the_bank_took_the_payment_back",
+  "a_question_comes_after_the_bill_was_paid_in_cash",
+  "a_late_question_comes_after_the_bill_was_paid_in_cash_with_stripe",
+  "a_question_comes_after_the_bill_was_taken_off",
+  "a_question_comes_after_the_card_was_gone",
+  "a_question_comes_after_the_bank_questioned_the_card",
+  "a_question_comes_after_a_report_of_fraud",
+  "a_question_comes_after_a_move_began",
+  "a_late_question_comes_after_a_move_began_with_stripe",
+]
+[break.says]
+a_request_is_not_repeated_after_the_bill_was_paid_in_cash = "the locker was taken 1 times and not 0: the bill was paid in cash before the function asked again"
+a_request_is_not_repeated_after_the_bill_was_paid_in_cash_with_stripe = "the locker was taken 1 times and not 0: the bill was paid in cash before the function asked again"
+a_request_is_not_repeated_after_a_move_began = "the locker was taken 1 times and not 0: a move had begun, and the other system charges the club"
+a_request_is_not_repeated_after_a_move_began_with_stripe = "the locker was taken 1 times and not 0: a move had begun, and the other system charges the club"
+a_refund_is_not_repeated_after_the_bank_took_the_payment_back = "the bank had taken the payment back, and 1 refunds went out as well"
+a_refund_that_waits_does_not_go_out_after_the_bank_took_the_payment_back = "the bank had taken the payment back, and 1 refunds went out as well"
+a_question_comes_after_the_bill_was_paid_in_cash = "the locker was taken 1 times and not 0: the bill had been paid in cash"
+a_late_question_comes_after_the_bill_was_paid_in_cash_with_stripe = "the locker was taken 1 times and not 0: the bill had been paid in cash"
+a_question_comes_after_the_bill_was_taken_off = "the locker was taken 1 times and not 0: the bill had been taken off"
+a_question_comes_after_the_card_was_gone = "the locker was taken 1 times and not 0: the provider had said that the card is gone"
+a_question_comes_after_the_bank_questioned_the_card = "the locker was taken 1 times and not 0: the bank had questioned the card"
+a_question_comes_after_a_report_of_fraud = "the month was charged after a payment with this card was reported as fraud"
+a_question_comes_after_a_move_began = "the locker was taken 1 times and not 0: a move had begun, and the other system charges the club"
+a_late_question_comes_after_a_move_began_with_stripe = "the locker was taken 1 times and not 0: a move had begun, and the other system charges the club"
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/mod.rs"
+line = 'Ok(mark) => mark.is_some(),'
+instead = 'Ok(mark) => mark.is_some() && false,'
+
+# After 20 hours nothing is sent to Adyen any more, so it is this mark alone that keeps a person from letting go too early.
+[[break]]
+name = "the mark that a payment is asked for is written, and whoever stops it does not read it"
+on = "aws"
+stories = [
+  "a_function_that_ended_between_its_marks_holds_nobody_for_good",
+  "a_function_that_ended_between_its_marks_comes_back_first",
+  "what_was_taken_and_not_saved_is_seen_the_same_day",
+  "an_answer_that_waits_is_recorded_before_anybody_lets_go",
+  "nobody_lets_go_while_the_provider_is_asked",
+  "what_was_taken_beside_cash_waits_for_a_person",
+]
+[break.says]
+a_function_that_ended_between_its_marks_holds_nobody_for_good = "somebody let go of a payment right after the function ended: 200"
+a_function_that_ended_between_its_marks_comes_back_first = "somebody let go of a payment right after the function ended: 200"
+what_was_taken_and_not_saved_is_seen_the_same_day = "somebody let go of a payment whose question can still come back: 200"
+an_answer_that_waits_is_recorded_before_anybody_lets_go = "somebody let go of a payment that the provider said was paid: 200"
+nobody_lets_go_while_the_provider_is_asked = "somebody let go of a payment while the provider is asked: 200"
+what_was_taken_beside_cash_waits_for_a_person = "nobody is told that the charge may still go through"
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/mod.rs"
+line = 'for asking in files.list(&format!("payments/asking/{of}")).await? {'
+instead = 'for asking in files.list(&format!("payments/asking/{of}")).await?.into_iter().take(0) {'
