@@ -19,9 +19,6 @@ Where that is not possible, nobody is signed in, and you get an error instead of
 
 To sign members in without a key, write `device: false`. The tokens then work for anybody who copies them, for as long as the sign-in lasts. It is refused as long as **Tie every sign-in to the device** is ticked on the page of the app, as it is for a new one. Only an app with a secret can have it taken away.
 
-> [!WARNING]
-> Nobody independent has checked the security of members' sign-in. Use it with invented members, and not with those of a club. [The design](../spec/18-member-sign-in.md) has the reasons, the threats and what was tested.
-
 ## A website without a server
 
 1. `start` makes a key that no script can read, and sends the whole browser to Harbor.

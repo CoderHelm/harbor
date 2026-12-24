@@ -126,7 +126,7 @@ pub async fn back(State(app): State<App>, from: Address, headers: HeaderMap, q: 
     let shown = a.shown(site.as_ref());
     let again = async |why: &str| -> Result<Response> {
         sqlx::query("UPDATE members.trip SET finished_at = now() WHERE id = $1 AND finished_at IS NULL").bind(trip.id).execute(&app.pool).await?;
-        let ways = oauth::Ways::read(&mut *app.pool.acquire().await?).await?;
+        let ways = oauth::Ways::offered(&app, &mut *app.pool.acquire().await?).await?;
         Ok(page::email(&shown, &ways, Some(why), ""))
     };
     if q.iss.as_ref().is_some_and(|i| *i != trip.issuer) {
@@ -134,7 +134,7 @@ pub async fn back(State(app): State<App>, from: Address, headers: HeaderMap, q: 
     }
     if !trip.returned {
         let Some(code) = q.code.filter(|c| c.len() <= 4000) else {
-            return again(&format!("{} did not sign you in. Try again, or use your email.", trip.name)).await;
+            return again(&format!("{} did not sign you in. Try again, or sign in another way.", trip.name)).await;
         };
         let first = sqlx::query("UPDATE members.trip SET returned_at = now() WHERE id = $1 AND returned_at IS NULL").bind(trip.id).execute(&app.pool).await?;
         // Only the first to come back asks, so a code is never sent twice.
@@ -162,7 +162,7 @@ pub async fn back(State(app): State<App>, from: Address, headers: HeaderMap, q: 
         (trouble, _) => {
             tx.commit().await?;
             tracing::warn!(why = trouble.map(|t| t.text), "a member's sign-in with a provider failed");
-            return again(&format!("{} did not sign you in. Try again, or use your email.", trip.name)).await;
+            return again(&format!("{} did not sign you in. Try again, or sign in another way.", trip.name)).await;
         }
     };
     let known: Option<(Uuid, String)> = sqlx::query_as("SELECT person_id, email FROM members.identity WHERE provider_id = $1 AND issuer = $2 AND subject = $3")
@@ -175,6 +175,9 @@ pub async fn back(State(app): State<App>, from: Address, headers: HeaderMap, q: 
         let found = json!({ "provider": trip.provider_id, "issuer": who.issuer, "subject": who.subject });
         sqlx::query("UPDATE members.attempt SET found = $2 WHERE id = $1 AND proven_at IS NULL").bind(a.id).bind(found).execute(&mut *tx).await?;
         tx.commit().await?;
+        if !super::mail::can_send(&app) {
+            return again("No member here uses that account. Sign in another way, or ask the club.").await;
+        }
         return Ok(page::link(&shown, &trip.name));
     };
     if !oauth::prove(&mut tx, a.id, person, &email, "provider").await? {

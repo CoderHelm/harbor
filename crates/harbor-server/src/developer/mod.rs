@@ -13,6 +13,7 @@ pub mod memberships;
 mod my_sign_in;
 pub mod notice;
 pub mod oauth;
+pub mod open;
 pub mod own_sign_in;
 mod page;
 pub mod parts;

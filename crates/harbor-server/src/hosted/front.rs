@@ -21,6 +21,7 @@ use super::{Limits, Place, Places, ROLES, Staff, ask_keeper};
 use crate::address::Address;
 use crate::app::{App, dress, on, routes};
 use crate::auth::{self, Cookie, SAME_SITE_HEADER};
+use crate::developer::open;
 use crate::error::{Error, Result};
 use crate::{db, demo, signin, web};
 
@@ -92,10 +93,10 @@ pub(super) fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
 /// Who comes in, what they may do and which release runs can be looked at and never changed.
 /// The database of each copy refuses it as well.
 ///
-/// A copy is not there for other websites or for members, so what those call answers nobody.
+/// A copy is not there for other websites, so what those call answers nobody.
 fn is_off(method: &Method, path: &str) -> bool {
     let area = path.strip_prefix("/v1/").and_then(|p| p.split('/').next()).unwrap_or_default();
-    if matches!(area, "public" | "me" | "oauth") || path.starts_with("/elements/") || path.starts_with("/.well-known/") {
+    if matches!(area, "public") || path.starts_with("/elements/") {
         return true;
     }
     !method.is_safe()
@@ -106,6 +107,9 @@ fn is_off(method: &Method, path: &str) -> bool {
 
 async fn pass_on(State(demo): State<Arc<Demo>>, mut request: Request) -> Result<Response> {
     let path = request.uri().path();
+    if open::is_for_members(path) {
+        return if path.starts_with("/v1/") { Err(Error::not_found("page")) } else { Ok(web::demo_page(request.uri())) };
+    }
     if is_off(request.method(), path) {
         return Err(Error::forbidden("This is switched off in the demo. It works in your own Harbor."));
     }

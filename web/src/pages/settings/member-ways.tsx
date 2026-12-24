@@ -21,7 +21,7 @@ export function MemberWays() {
   const [settings, providers] = [useSettings(), useProviders()];
   const error = settings.error ?? providers.error;
   return (
-    <Page title="Members' sign-in" about="How members sign in on your website and in your apps. A code by email always works.">
+    <Page title="Members' sign-in" about="How members sign in on your website and in your apps.">
       {error ? <Failed error={error} again={() => { settings.refetch(); providers.refetch(); }} /> : !settings.data || !providers.data ? <Loading rows={5} /> : (
         <>
           <EmailsWait />
@@ -40,7 +40,7 @@ export function MemberWays() {
 
 function Settings({ now }: { now: Schemas["MemberSignInSettings"] }) {
   const client = useQueryClient();
-  const [form, setForm] = useState({ address: now.address ?? window.location.origin, passkeys: now.passkeys, password: now.password, old_password: now.old_password });
+  const [form, setForm] = useState({ on: now.on, address: now.address ?? window.location.origin, passkeys: now.passkeys, password: now.password, old_password: now.old_password });
   const [moving, setMoving] = useState(false);
   const save = useKept(
     (_: void, key) => sure(() => api.PUT("/v1/member-sign-in", { params: { header: { "If-Match": `"${now.version}"` } }, headers: key, body: form })),
@@ -49,18 +49,22 @@ function Settings({ now }: { now: Schemas["MemberSignInSettings"] }) {
   );
   const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
   const elsewhere = Boolean(now.address && now.address !== form.address);
-  const changed = !now.address || elsewhere || form.passkeys !== now.passkeys || form.password !== now.password || form.old_password !== now.old_password;
+  const changed = !now.address || elsewhere || form.on !== now.on || form.passkeys !== now.passkeys || form.password !== now.password || form.old_password !== now.old_password;
   return (
     <>
       <form className="narrow" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (save.isPending) return; if (elsewhere) setMoving(true); else save.mutate(); }}>
+        <Section title="Members' sign-in">
+          <Tick label={<span>Members can sign in<small>While this is off, nobody can sign in on your website or in your apps, and whoever is signed in there gets no answer.</small></span>} checked={form.on} onChange={(e) => setForm({ ...form, on: e.target.checked })} />
+          {!now.sends_codes && <p><Problem>Harbor cannot send email here, so no member is offered a code. Nobody can sign in for the first time without one, unless they come from a sign-in of your own.</Problem></p>}
+        </Section>
         <Section title="Harbor's address">
           <Field label="Address" hint="The one this page is open at. Choose it before members make passkeys, because passkeys work at one address only." value={form.address} error={wrong("address")} spellCheck={false} onChange={(e) => setForm({ ...form, address: e.target.value })} />
         </Section>
         <Section title="Ways to sign in">
           <div className="stack">
             <Tick label={<span>Passkeys<small>A fingerprint, a face or the lock of their phone. Offered after a member signed in another way.</small></span>} checked={form.passkeys} onChange={(e) => setForm({ ...form, passkeys: e.target.checked })} />
-            <Choose label="Passwords" value={form.password} error={wrong("password")} hint={form.password === "alone" ? "15 characters or more." : form.password === "with_code" ? "8 characters or more, and then a code by email." : "Members use a passkey or a code by email."} onChange={(e) => setForm({ ...form, password: e.target.value })}>
-              <option value="off">Not used</option><option value="alone">Enough by themselves</option><option value="with_code">Followed by a code by email</option>
+            <Choose label="Passwords" value={form.password} error={wrong("password")} hint={form.password === "alone" ? "15 characters or more." : form.password === "with_code" ? "8 characters or more, and then a code by email." : now.sends_codes ? "Members use a passkey or a code by email." : "Members use a passkey."} onChange={(e) => setForm({ ...form, password: e.target.value })}>
+              <option value="off">Not used</option><option value="alone">Enough by themselves</option><option value="with_code" disabled={!now.sends_codes}>Followed by a code by email</option>
             </Choose>
             <Tick label={<span>The password from the system before<small>Works once for each member, while that system is connected. They can look, and confirm their email before they pay.</small></span>} checked={form.old_password} onChange={(e) => setForm({ ...form, old_password: e.target.checked })} />
           </div>

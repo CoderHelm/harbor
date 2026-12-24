@@ -10,9 +10,6 @@ also: login log in oauth oidc openid connect jwt token session passkey pkce auth
 
 Members sign in on a page of Harbor's own. Your site or app never sees their email, code, password or passkey. It gets tokens that open that member's things and nothing else.
 
-> [!WARNING]
-> Nobody independent has checked the security of members' sign-in. Use it with invented members, and not with those of a club. [The design](../spec/18-member-sign-in.md) has the reasons, the threats and what was tested.
-
 | You have | Use | Tokens are |
 | --- | --- | --- |
 | A website with a server | [Your server does it](#how-it-works). **The safest way** | On your server. The browser has your own cookie |
@@ -24,7 +21,7 @@ A server that acts for the club and not for a member uses a [secret API key](key
 
 ## Try it in five minutes
 
-1. In Harbor, save its own address under **Settings**, **Members' sign-in**, such as `http://localhost:4600`. Then open **Developers** and add an app. Write your site's address as an origin, such as `http://localhost:5180`, and the page members come back to as a redirect address, such as `http://localhost:5180/back`.
+1. In Harbor, open **Settings**, then **Members' sign-in**. Tick **Members can sign in**, and save Harbor's own address, such as `http://localhost:4600`. Then open **Developers** and add an app. Write your site's address as an origin, such as `http://localhost:5180`, and the page members come back to as a redirect address, such as `http://localhost:5180/back`.
 2. On the page of the app, beside **Secret**, press **Make one**. You see it once. Take away the tick at **Tie every sign-in to the device**, since the example keeps its tokens on your server.
 3. Run the [example](../../examples/sign-in/server.mjs). It needs Node 22 and no packages:
 
@@ -32,7 +29,7 @@ A server that acts for the club and not for a member uses a [secret API key](key
    HARBOR=http://localhost:4600 KEY=hbp_... SECRET=hbc_... node examples/sign-in/server.mjs
    ```
 
-Harbor does not send the email with the code itself. It is a file in the `mail` folder of Harbor's files.
+On your own machine the email with the code is a file in the `mail` folder of Harbor's files.
 
 ## How it works
 
@@ -65,6 +62,7 @@ A member can take it back at any time, and your next refresh answers `invalid_gr
 
 ## Before real members use it
 
+- [ ] **Members can sign in** is ticked under **Settings**, **Members' sign-in**. It is off in every Harbor until somebody at the club ticks it.
 - [ ] Harbor's own address is saved under **Settings**, **Members' sign-in**. Passkeys are made for its host, and **moving to another host ends every one of them**. Choose it before members make any.
 - [ ] A separate app for each website, phone app and environment. No `localhost` among the origins of the live one.
 - [ ] Redirect addresses are on `https`, or are links your phone app owns.

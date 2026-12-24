@@ -21,6 +21,8 @@ use crate::error::{Error, Problem, Result};
 /// How members sign in here.
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct MemberSignInSettings {
+    /// Whether members can sign in at all. While it is off, `/v1/me` and `/v1/oauth` answer `404` like an address Harbor does not have.
+    pub on: bool,
     /// Harbor's own address. Members cannot use a passkey, and apps cannot tie tokens to a key, until it is saved.
     #[schema(example = "https://harbor.example.com")]
     pub address: Option<String>,
@@ -31,11 +33,15 @@ pub struct MemberSignInSettings {
     pub password: String,
     /// Whether a member may show the password of the system the club comes from, once.
     pub old_password: bool,
+    /// Whether Harbor can send a code by email here. Where it cannot, no page offers one.
+    pub sends_codes: bool,
     pub version: i32,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct MemberSignInFields {
+    /// Whether members can sign in at all. Left as it is when this is left out.
+    pub on: Option<bool>,
     /// Scheme and host, with nothing after them.
     #[schema(example = "https://harbor.example.com")]
     pub address: String,
@@ -47,18 +53,19 @@ pub struct MemberSignInFields {
     pub old_password: Option<bool>,
 }
 
-async fn setting(db: &mut PgConnection) -> Result<MemberSignInSettings> {
-    Ok(sqlx::query_as("SELECT address, passkeys, password, old_password, version FROM members.setting FOR UPDATE").fetch_one(db).await?)
+async fn setting(app: &App, db: &mut PgConnection) -> Result<MemberSignInSettings> {
+    let sql = "SELECT open AS \"on\", address, passkeys, password, old_password, $1::boolean AS sends_codes, version FROM members.setting FOR UPDATE";
+    Ok(sqlx::query_as(sql).bind(super::mail::can_send(app)).fetch_one(db).await?)
 }
 
 /// How members sign in here.
 #[utoipa::path(get, path = "/v1/member-sign-in", operation_id = "readMemberSignIn", tag = "Developers", responses((status = 200, body = MemberSignInSettings)))]
 pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<MemberSignInSettings>> {
     caller.need("settings.manage")?;
-    Ok(Json(setting(&mut *app.pool.acquire().await?).await?))
+    Ok(Json(setting(&app, &mut *app.pool.acquire().await?).await?))
 }
 
-/// Save Harbor's own address, and the ways members may sign in. From a browser it has to be the address the browser is on. Passkeys work only at the host they were made for, so another host ends them.
+/// Save whether members can sign in, Harbor's own address, and the ways members may sign in. From a browser it has to be the address the browser is on. Passkeys work only at the host they were made for, so another host ends them.
 #[utoipa::path(put, path = "/v1/member-sign-in", operation_id = "changeMemberSignIn", tag = "Developers", params(("If-Match" = String, Header)), request_body = MemberSignInFields,
     responses((status = 200, body = MemberSignInSettings), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<MemberSignInFields>) -> Result<Answer> {
@@ -88,24 +95,28 @@ pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let before = setting(tx).await?;
+    let before = setting(&app, tx).await?;
     if before.version != expected {
         return Err(Error::stale());
     }
+    if body.password.as_deref() == Some("with_code") && before.password != "with_code" && !before.sends_codes {
+        return Err(Error::invalid("password", "Harbor cannot send email here, so no code could follow the password."));
+    }
     sqlx::query(
-        "UPDATE members.setting SET address = $1, passkeys = coalesce($2, passkeys), password = coalesce($3, password), old_password = coalesce($4, old_password), version = version + 1, updated_at = now()",
+        "UPDATE members.setting SET open = coalesce($5, open), address = $1, passkeys = coalesce($2, passkeys), password = coalesce($3, password), old_password = coalesce($4, old_password), version = version + 1, updated_at = now()",
     )
     .bind(&address)
     .bind(body.passkeys)
     .bind(&body.password)
     .bind(body.old_password)
+    .bind(body.on)
     .execute(&mut **tx)
     .await?;
     let host = |a: &str| Url::parse(a).ok().and_then(|u| u.host_str().map(String::from));
     if before.address.as_deref().and_then(host) != host(&address) {
         sqlx::query("DELETE FROM members.passkey").execute(&mut **tx).await?;
     }
-    let after = setting(tx).await?;
+    let after = setting(&app, tx).await?;
     let subject = ("member_sign_in", Uuid::nil());
     audit(tx, &caller.actor(), "member_sign_in.changed", subject, None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&after)?)).await?;
     change.finish(&app, Answer::new(StatusCode::OK, after.version, &after)?).await
@@ -186,7 +197,7 @@ pub async fn save_app_proof(
     if before.version != expected {
         return Err(Error::stale());
     }
-    if body.needs_key && setting(tx).await?.address.is_none() {
+    if body.needs_key && setting(&app, tx).await?.address.is_none() {
         return Err(Error::invalid("needs_key", "Save Harbor's own address first."));
     }
     if before.needs_key && !body.needs_key && !before.has_secret {

@@ -21,6 +21,12 @@ So **Harbor gives out random values and looks them up, and uses signatures to pr
 
 Harbor signs no tokens of its own today, because nobody has to check one without asking Harbor. A key to sign with, its rotation and a published list of keys would be one more thing to steal. When a caller appears that needs it, the tokens follow RFC 9068, with keys in AWS KMS that never leave it.
 
+## The switch
+
+Members cannot sign in at a Harbor until somebody who may change settings, signed in within the last ten minutes, ticks **Members can sign in**. An update does not tick it, an API key cannot, and neither an app nor a saved address is enough. While it is off, everything under `/v1/me` and `/v1/oauth`, and the description at `/.well-known/oauth-authorization-server`, gives the answer of an address Harbor does not have, whatever the method, the origin or the token. Tokens given out before get that answer too. At an organization on a server with many, there is no switch and these are never there.
+
+Where Harbor cannot send email, no page offers a code. A passkey, a password or an account somewhere else is offered there only when a member has one already. Members are not told why. The settings page says it.
+
 ## What holds
 
 **Tokens**
@@ -42,7 +48,7 @@ Harbor signs no tokens of its own today, because nobody has to check one without
 | Way | Default | Notes |
 | --- | --- | --- |
 | Passkey | On | Bound to Harbor's address, so it cannot be given to a false page. The phone or computer checks the finger, face or code |
-| Code by email | Always on | Eight digits, 10 minutes, five tries, for one browser. Also the way back in |
+| Code by email | On where Harbor can send email | Eight digits, 10 minutes, five tries, for one browser. Also the way back in |
 | A provider, any that speaks OpenID Connect | Off | Known by the provider and its id for the person, and never by an email it sends. The first time, the member also proves the email the club has. Harbor asks the provider for no name and no email |
 | Password | Off | 15 characters or more, or 8 when a code by email follows. Checked against common ones and the member's own name, stored with Argon2id |
 | Password of the system a club comes from | Off | Asked there, five times at most, never stored or logged, and never again once it was right. It is enough to look. Money, and a passkey or password here, need a code by email first |

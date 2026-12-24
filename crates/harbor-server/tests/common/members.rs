@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{Browser, actor, app, folder, program};
+use super::{Browser, Client, actor, app, folder, program};
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use axum::body::Body;
@@ -123,7 +123,7 @@ impl World {
         let files = folder(&[("contacts", "id,person_id,kind,value,is_primary\nE1,P1,email,ada@example.com,true\nE2,P2,email,ada@example.com,true\n")]);
         let done = imports::run_folder(&app, &files, "x", false, &actor()).await.unwrap();
         assert_eq!(serde_json::to_value(&done).unwrap()["state"], "done");
-        sqlx::query("UPDATE members.setting SET address = $1").bind(HOME).execute(&app.pool).await.unwrap();
+        sqlx::query("UPDATE members.setting SET open = true, address = $1").bind(HOME).execute(&app.pool).await.unwrap();
         let mut w = World { app, key: String::new(), id: Uuid::nil(), old: None };
         (w.id, w.key) = w.site("Tidewater website").await;
         w
@@ -249,6 +249,27 @@ impl World {
 
     pub async fn count(&self, sql: &'static str) -> i64 {
         sqlx::query_scalar(sql).fetch_one(&self.app.pool).await.unwrap()
+    }
+}
+
+/// Asks every route for members, with every method, and holds each answer against that of an address Harbor does not have.
+pub async fn there_is_no_sign_in(app: &App, headers: &[(&str, &str)]) {
+    let pages = ["email", "code", "person", "password", "passkey", "passkey/ask", "go-on", "provider", "back", "my-sign-in", "my-sign-in/ask", "not-me"];
+    let mut paths: Vec<String> = pages.iter().map(|p| format!("/v1/oauth/{p}")).collect();
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let described = spec["paths"].as_object().unwrap().keys().filter(|p| harbor::developer::open::is_for_members(p));
+    paths.extend(described.map(|p| p.replace("{id}", "0190a000-0000-7000-8000-000000000000")));
+    assert!(paths.len() > 30 && paths.iter().any(|p| p == "/v1/me") && paths.iter().any(|p| p.starts_with("/.well-known/")), "{paths:?}");
+    for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+        let ask = async |path: &str| {
+            let all = headers.iter().fold(Client::new(app), |c, (name, value)| c.with(name, value));
+            all.send(method, path, (method != "GET").then(|| json!({}))).await
+        };
+        for path in &paths {
+            let nobodys = if path.starts_with("/v1/") { "/v1/nothing-here" } else { "/.well-known/nothing-here" };
+            let (one, other) = (ask(path).await, ask(nobodys).await);
+            assert_eq!((one.status, one.headers, one.bytes), (other.status, other.headers, other.bytes), "{method} {path} with {headers:?}");
+        }
     }
 }
 

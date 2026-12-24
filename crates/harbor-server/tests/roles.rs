@@ -67,6 +67,8 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         .execute(&app.pool)
         .await
         .unwrap();
+    // What members ask for is only there once they can sign in.
+    sqlx::query("UPDATE members.setting SET open = true").execute(&app.pool).await.unwrap();
     // Three people for each permission: with everything but it, with it and little else, and with that at one club.
     let needs = |a: &Asks| match inside(a) {
         May(p, _) => vec![*p],

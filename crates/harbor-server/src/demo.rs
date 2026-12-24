@@ -92,6 +92,9 @@ pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
     let import = clubs(app, people, mistakes, true).await?;
     if import.state == "done" {
         developer::demo::add(&app.pool).await?;
+        if only_invented(&app.pool).await.is_ok() {
+            sqlx::query("UPDATE members.setting SET open = true").execute(&app.pool).await?;
+        }
         demo_staff::coach(&app.pool).await?;
     }
     Ok(import)

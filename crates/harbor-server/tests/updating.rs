@@ -5,6 +5,7 @@ mod billing_help;
 mod common;
 
 use billing_help::{dispute, paid, world};
+use common::members::there_is_no_sign_in;
 use common::shape::{self, BEFORE, differ, rows};
 use common::{Browser, app};
 use harbor::billing::provider::{About, Outcome};
@@ -63,6 +64,20 @@ async fn an_updated_database_is_the_same_as_a_new_one(pool: PgPool) {
     assert!(found.is_empty(), "{} things are not the same:\n{}", found.len(), found.join("\n"));
 }
 
+#[sqlx::test(migrations = false)]
+async fn members_cannot_sign_in_after_an_update_until_somebody_switches_it_on(pool: PgPool) {
+    let beside = Beside::two(pool).await;
+    let [new, updated] = &beside.pools[..] else { unreachable!() };
+    db::migrate(new).await.unwrap();
+    shape::begin_before(updated).await;
+    db::migrate(updated).await.unwrap();
+    for (pool, which) in [(new, "new"), (updated, "updated")] {
+        assert!(!harbor::developer::open::is_on(pool).await.unwrap(), "{which}");
+        there_is_no_sign_in(&app(pool.clone()), &[]).await;
+    }
+    beside.end().await;
+}
+
 /// Every list the API gives, asked of one club where it needs one.
 async fn answers(pool: &PgPool) -> Vec<(String, u16, Value)> {
     let app = app(pool.clone());
@@ -72,7 +87,8 @@ async fn answers(pool: &PgPool) -> Vec<(String, u16, Value)> {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut out = vec![];
     for (path, methods) in spec["paths"].as_object().unwrap() {
-        if path.contains('{') || methods["get"].is_null() {
+        // Members sign in where somebody switched it on, which an update never does.
+        if path.contains('{') || methods["get"].is_null() || harbor::developer::open::is_for_members(path) {
             continue;
         }
         let needs = methods["get"]["parameters"].as_array().into_iter().flatten().filter(|p| p["in"] == "query" && p["required"] == true);

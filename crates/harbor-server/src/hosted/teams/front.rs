@@ -104,8 +104,10 @@ pub const OPEN: &[&str] = &[
     "teams",
     "terminals",
 ];
-/// Whoever runs the server updates it, for all teams at once. A team lets in no website, no app and no member yet.
-pub const CLOSED: &[&str] = &["apps", "me", "member-sign-in", "oauth", "public", "updates"];
+/// Whoever runs the server updates it, for all teams at once. A team lets in no website and no app.
+pub const CLOSED: &[&str] = &["apps", "public", "updates"];
+/// Members cannot sign in at a team, so what they and the settings for it would call is not there.
+pub const NOT_HERE: &[&str] = &["me", "member-sign-in", "oauth"];
 
 const LINK_LASTS: Duration = Duration::minutes(20);
 const STAYS: Duration = Duration::hours(12);
@@ -159,7 +161,7 @@ pub fn router(teams: Arc<Teams>) -> Router {
 }
 
 fn nobody_yet() -> Error {
-    Error::forbidden("Websites, apps and members cannot be let in here yet.")
+    Error::forbidden("Websites and apps cannot be let in here yet.")
 }
 
 /// Hands a request to the Harbor of the team at its host name.
@@ -192,8 +194,8 @@ async fn pass_on(front: &Front, host: &str, mut request: Request) -> Result<Resp
             return Ok(page);
         }
     };
-    // What a club's own website and OAuth libraries ask for.
-    if path.starts_with("/elements/") || path.starts_with("/.well-known/") {
+    // What a club's own website asks for.
+    if path.starts_with("/elements/") {
         return Err(nobody_yet());
     }
     let Some(area) = path.strip_prefix("/v1/").map(|p| p.split('/').next().unwrap_or_default()) else { return Ok(web::team_page(request.uri())) };
@@ -576,9 +578,10 @@ mod tests {
         // What is outside /v1 is closed before its area is looked at.
         for path in crate::app::openapi().paths.paths.keys().filter(|p| p.starts_with("/v1/")) {
             let area = path.trim_start_matches("/v1/").split('/').next().unwrap();
-            assert!(
-                OPEN.contains(&area) != CLOSED.contains(&area),
-                "{area} is new: say in OPEN or CLOSED whether hosted teams have it, and why in docs/hosted-doors.md"
+            assert_eq!(
+                [OPEN, CLOSED, NOT_HERE].iter().filter(|of| of.contains(&area)).count(),
+                1,
+                "{area} is new: say in OPEN, CLOSED or NOT_HERE whether hosted teams have it, and why in docs/hosted-doors.md"
             );
         }
     }

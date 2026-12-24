@@ -2,6 +2,8 @@
 
 CREATE TABLE members.setting (
   only_one    boolean PRIMARY KEY DEFAULT true CHECK (only_one),
+  -- whether members can sign in at all. Somebody at the club switches it on
+  open        boolean NOT NULL DEFAULT false,
   -- Harbor's own address, such as https://harbor.example.com. Proofs, passkeys and links are made for it,
   -- so it is saved here and never read from a request.
   address     text CHECK (address ~ '^https?://[^/]+$'),

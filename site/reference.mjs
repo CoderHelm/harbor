@@ -847,8 +847,8 @@ export const AFTER = {
   readAppProof: { has_secret: false },
   readOwnSignIn: { keys: KEYS },
   saveOwnSignIn: { keys: KEYS },
-  readMemberSignIn: { address: "https://harbor.tidewater.example.com", old_password: false },
-  changeMemberSignIn: { address: "https://harbor.tidewater.example.com", old_password: false },
+  readMemberSignIn: { on: true, sends_codes: true, address: "https://harbor.tidewater.example.com", old_password: false },
+  changeMemberSignIn: { on: true, sends_codes: true, address: "https://harbor.tidewater.example.com", old_password: false },
   cancelMyBooking: { state: "cancelled", can_cancel: false },
   readMembershipOptions: { freeze: { first_day: "2030-01-15", least_days: 14, most_days: 90, fee: null }, cancel: { first_last_day: "2030-02-28", notice_days: 30 } },
 };

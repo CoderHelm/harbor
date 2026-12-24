@@ -448,7 +448,12 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
             let r = v.at("saltmarsh").send(method, &path, body.clone()).await;
             // A team lets in no website, app or member at all.
             let shut = front::CLOSED.contains(&path.split(['/', '?']).nth(2).unwrap_or_default());
-            let refused = if shut { (403, "forbidden") } else { (401, "signed_out") };
+            let gone = front::NOT_HERE.contains(&path.split(['/', '?']).nth(2).unwrap_or_default());
+            let refused = match (shut, gone) {
+                (true, _) => (403, "forbidden"),
+                (_, true) => (404, "not_found"),
+                _ => (401, "signed_out"),
+            };
             assert_eq!((r.status.as_u16(), &r.body["type"]), (refused.0, &json!(refused.1)), "{name}: {}", r.body);
             // The front door and an address of nobody have none of these at all.
             for host in [BASE, "nobody", "tidewater.saltmarsh.app.example.com", "example.com", ""] {
@@ -477,13 +482,22 @@ async fn a_team_lets_in_no_website_no_app_and_no_member(pool: PgPool) {
     let (mut anybody, mut tried) = (s.visitor(), 0);
     for (path, methods) in spec["paths"].as_object().unwrap() {
         let theirs = ["apps", "member-sign-in", "oauth", "me", "public"].iter().any(|of| path.split('/').nth(2) == Some(of));
-        if !theirs && !path.starts_with("/.well-known/") {
+        let known = path.starts_with("/.well-known/");
+        if !theirs && !known {
             continue;
         }
+        let of_members = known || front::NOT_HERE.contains(&path.split('/').nth(2).unwrap());
         for method in methods.as_object().unwrap().keys() {
             let (method, path) = (method.to_uppercase(), path.replace("{id}", NOBODY));
             for v in [&mut a, &mut anybody] {
-                let r = v.at("tidewater").send(&method, &path, (method != "GET").then(|| json!({}))).await;
+                let body = (method != "GET").then(|| json!({}));
+                let r = v.at("tidewater").send(&method, &path, body.clone()).await;
+                if of_members {
+                    let nobodys = if known { "/.well-known/nothing-here" } else { "/v1/nothing-here" };
+                    let none = v.at("tidewater").send(&method, nobodys, body).await;
+                    assert_eq!((r.status, r.headers, r.bytes), (none.status, none.headers, none.bytes), "{method} {path}");
+                    continue;
+                }
                 assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{method} {path}: {}", r.body);
                 assert!(r.body["detail"].as_str().unwrap().contains("cannot be let in here"), "{method} {path}: {}", r.body);
             }
@@ -492,8 +506,8 @@ async fn a_team_lets_in_no_website_no_app_and_no_member(pool: PgPool) {
     }
     assert!(tried > 30, "{tried}");
     // Pages that are in no description.
-    for path in ["/v1/oauth/my-sign-in", "/v1/oauth/back?state=x", "/elements/harbor.js"] {
-        assert_eq!(anybody.at("tidewater").get(path).await.status, 403, "{path}");
+    for (path, status) in [("/v1/oauth/my-sign-in", 404), ("/v1/oauth/back?state=x", 404), ("/elements/harbor.js", 403)] {
+        assert_eq!(anybody.at("tidewater").get(path).await.status, status, "{path}");
     }
     assert_eq!(everything(&s.app("tidewater").await.pool).await, before);
     // The staff of the team still settle the emails of its members, and read about the API.

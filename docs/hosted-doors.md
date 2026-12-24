@@ -29,7 +29,7 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | --- | --- | --- |
 | Session cookie | Sessions are in the team's own database, and the cookie is for one host name | `no_route_opens_for_the_login_or_the_key_of_another_team`, over every route of the API |
 | API key | Keys are in the team's own database | The same test |
-| Website, app and member | None is let in. `/v1/apps`, `/v1/member-sign-in`, `/v1/oauth`, `/v1/me` and `/v1/public` are refused before anything is looked up, and the pages that lead there are not shown | `a_team_lets_in_no_website_no_app_and_no_member` |
+| Website, app and member | None is let in. `/v1/apps` and `/v1/public` are refused before anything is looked up. `/v1/member-sign-in`, `/v1/oauth` and `/v1/me` answer like an address that is not there. The pages that lead there are not shown | `a_team_lets_in_no_website_no_app_and_no_member` |
 | Changed emails and emails to confirm | They are about people in the team's own database, and are for its staff | `no_route_opens_for_the_login_or_the_key_of_another_team` |
 | Description of the API, `/v1/reference`, and what a club's own page loads, `/v1/pages` | The same for every Harbor, made from the program alone. It is given out only at the address of a team | `a_team_lets_in_no_website_no_app_and_no_member` |
 | Id in a path or a body | The record is not in this database | `links_files_jobs_events_and_exports_stay_in_their_team` |

@@ -102,6 +102,12 @@ pub fn email(s: &Shown<'_>, ways: &Ways, why: Option<&str>, typed: &str) -> Resp
         );
     }
     let others = if others.is_empty() { others } else { format!("<div class=\"others\">{others}</div>") };
+    if !ways.code && !ways.takes_passwords() {
+        // There is no use for an email.
+        let none = if others.is_empty() { "<p>You cannot sign in here right now. Ask the club.</p>" } else { "" };
+        let body = format!("<h1>Sign in</h1><p class=\"lead\">{to}</p>{}{none}{others}{sees}{}", problem(why), cancel(s));
+        return write(200, "Sign in", &body, Some(s.redirect));
+    }
     let body = format!(
         "<h1>Sign in</h1><p class=\"lead\">{to}</p><form method=\"post\" action=\"/v1/oauth/email\">{}<label for=\"email\">Email</label>\
          <input id=\"email\" name=\"email\" type=\"email\" autocomplete=\"{}\" required autofocus value=\"{}\"{}>{}<button>{}</button></form>{others}{sees}{}",
@@ -116,13 +122,21 @@ pub fn email(s: &Shown<'_>, ways: &Ways, why: Option<&str>, typed: &str) -> Resp
     write(200, "Sign in", &body, Some(s.redirect))
 }
 
-pub fn password(s: &Shown<'_>, email: &str, why: Option<&str>) -> Response {
+pub fn password(s: &Shown<'_>, email: &str, code: bool, why: Option<&str>) -> Response {
+    let instead = if code {
+        format!(
+            "<form method=\"post\" action=\"/v1/oauth/email\" class=\"after\">{}<input type=\"hidden\" name=\"by\" value=\"code\"><input type=\"hidden\" name=\"email\" value=\"{}\">\
+             <button class=\"link\">Send me a code instead</button></form>",
+            hidden(s.id),
+            safe(email)
+        )
+    } else {
+        String::new()
+    };
     let body = format!(
         "<h1>Your password</h1><p class=\"lead\">{email}</p><form method=\"post\" action=\"/v1/oauth/password\">{hidden}\
          <input type=\"text\" name=\"username\" value=\"{email}\" autocomplete=\"username\" hidden><label for=\"password\">Password</label>\
-         <input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required autofocus{marks}>{problem}<button>Sign in</button></form>\
-         <form method=\"post\" action=\"/v1/oauth/email\" class=\"after\">{hidden}<input type=\"hidden\" name=\"by\" value=\"code\"><input type=\"hidden\" name=\"email\" value=\"{email}\">\
-         <button class=\"link\">Send me a code instead</button></form>{cancel}",
+         <input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required autofocus{marks}>{problem}<button>Sign in</button></form>{instead}{cancel}",
         email = safe(email),
         hidden = hidden(s.id),
         marks = marks(why),

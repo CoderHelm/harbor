@@ -23,7 +23,7 @@ pub fn refuse(status: u16, kind: &str, detail: impl Into<String>) -> Error {
 }
 
 /// Where Harbor says how to sign in, which any website may read before it has a key.
-const ABOUT: &str = "/.well-known/oauth-authorization-server";
+pub const ABOUT: &str = "/.well-known/oauth-authorization-server";
 
 /// The routes other websites may call. Harbor's own sign-in pages are not among them.
 fn is_open(path: &str) -> bool {

@@ -162,7 +162,7 @@ pub async fn authorize(State(app): State<App>, from: Address, headers: HeaderMap
     .execute(&app.pool)
     .await?;
     let shown = Shown { id, site: Some(&site), redirect: &redirect, scopes: &scopes };
-    let mut response = page::email(&shown, &Ways::read(&mut *app.pool.acquire().await?).await?, None, "");
+    let mut response = page::email(&shown, &Ways::offered(&app, &mut *app.pool.acquire().await?).await?, None, "");
     response.headers_mut().insert(header::SET_COOKIE, cookie(&app, &token)?);
     Ok(response)
 }
@@ -176,8 +176,10 @@ pub struct Shown<'a> {
     pub scopes: &'a [String],
 }
 
-/// The ways to sign in that are on here, besides a code by email.
+/// The ways to sign in that are on here.
 pub struct Ways {
+    /// Whether a code can be sent by email.
+    pub code: bool,
     pub passkeys: bool,
     pub password: Mode,
     /// Whether the password of the system the club comes from is good once.
@@ -187,12 +189,35 @@ pub struct Ways {
 }
 
 impl Ways {
-    pub async fn read(db: &mut PgConnection) -> Result<Ways> {
+    pub async fn read(app: &App, db: &mut PgConnection) -> Result<Ways> {
+        let code = mail::can_send(app);
         let (passkeys, password, old_password): (bool, String, bool) =
             sqlx::query_as("SELECT passkeys, password, old_password FROM members.setting").fetch_one(&mut *db).await?;
         let passkeys = passkeys && passkeys::can(&Own::read_with(db).await?);
         let sql = "SELECT id, name FROM members.provider WHERE removed_at IS NULL AND authorize_url IS NOT NULL AND problem IS NULL ORDER BY created_at, id";
-        Ok(Ways { passkeys, password: Mode::read(&password), old_password, providers: sqlx::query_as(sql).fetch_all(db).await? })
+        let password = Some(Mode::read(&password)).filter(|m| code || *m != Mode::WithCode).unwrap_or(Mode::Off);
+        Ok(Ways { code, passkeys, password, old_password, providers: sqlx::query_as(sql).fetch_all(db).await? })
+    }
+
+    /// What the page to sign in offers. Without codes nobody can prove who they are for the first time, so a way
+    /// is only there when somebody has it already.
+    pub async fn offered(app: &App, db: &mut PgConnection) -> Result<Ways> {
+        let mut ways = Self::read(app, db).await?;
+        if ways.code {
+            return Ok(ways);
+        }
+        let (passkeys, passwords, linked): (bool, bool, Vec<Uuid>) = sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM members.passkey), EXISTS (SELECT 1 FROM members.password),
+               ARRAY(SELECT id FROM members.provider p WHERE EXISTS (SELECT 1 FROM members.identity WHERE provider_id = p.id))",
+        )
+        .fetch_one(db)
+        .await?;
+        ways.passkeys &= passkeys;
+        if !passwords {
+            ways.password = Mode::Off;
+        }
+        ways.providers.retain(|p| linked.contains(&p.0));
+        Ok(ways)
     }
 
     pub fn takes_passwords(&self) -> bool {
@@ -257,7 +282,7 @@ pub async fn begin_here(app: &App, headers: &HeaderMap) -> Result<Response> {
         .execute(&app.pool)
         .await?;
     let shown = Shown { id, site: None, redirect: "", scopes: &[] };
-    let mut response = page::email(&shown, &Ways::read(&mut *app.pool.acquire().await?).await?, None, "");
+    let mut response = page::email(&shown, &Ways::offered(app, &mut *app.pool.acquire().await?).await?, None, "");
     response.headers_mut().insert(header::SET_COOKIE, cookie(app, &token)?);
     Ok(response)
 }
@@ -290,12 +315,15 @@ pub async fn email(State(app): State<App>, from: Address, headers: HeaderMap, fo
     let Ok(Form(form)) = form else { return Ok(over()) };
     let Some((a, site)) = attempt(&app, &headers, form.attempt).await? else { return Ok(over()) };
     let shown = a.shown(site.as_ref());
-    let ways = Ways::read(&mut *app.pool.acquire().await?).await?;
+    let ways = Ways::offered(&app, &mut *app.pool.acquire().await?).await?;
     let typed = form.email.trim();
+    if !ways.code && !ways.takes_passwords() {
+        return Ok(page::email(&shown, &ways, None, ""));
+    }
     let Some(email) = harbor_core::check::email(typed).filter(|e| e.len() <= 254) else {
         return Ok(page::email(&shown, &ways, Some("Write your whole email address, like name@example.com."), typed));
     };
-    let by_code = form.by == "code" || !ways.takes_passwords() || a.found.is_some();
+    let by_code = ways.code && (form.by == "code" || !ways.takes_passwords() || a.found.is_some());
     let from = from.counted();
     let here = format!("{email} {from}");
     for (limit, who) in [(&limits::CODES, &from), (&limits::CODES_HERE, &here), (&limits::CODES_EMAIL, &email)] {
@@ -315,7 +343,7 @@ pub async fn email(State(app): State<App>, from: Address, headers: HeaderMap, fo
         return Ok(over());
     }
     if !by_code {
-        return Ok(page::password(&shown, &email, None));
+        return Ok(page::password(&shown, &email, ways.code, None));
     }
     app.start(Job::MemberCode(a.id)).await?;
     Ok(page::code(&shown, &email, None))
@@ -342,14 +370,15 @@ pub async fn password(
 ) -> Result<Response> {
     let Ok(Form(form)) = form else { return Ok(over()) };
     let Some((a, site)) = attempt(&app, &headers, form.attempt).await? else { return Ok(over()) };
-    let ways = Ways::read(&mut *app.pool.acquire().await?).await?;
+    let ways = Ways::offered(&app, &mut *app.pool.acquire().await?).await?;
     let Some(email) = a.email.clone().filter(|_| !a.answered && ways.takes_passwords()) else { return Ok(over()) };
     let shown = a.shown(site.as_ref());
     let from = from.counted();
     let here = format!("{email} {from}");
     for (limit, who) in [(&limits::PASSWORDS, &from), (&limits::PASSWORDS_HERE, &here), (&limits::PASSWORDS_EMAIL, &email)] {
         if count(&app.pool, None, limit, who).await.is_err() {
-            return Ok(page::password(&shown, &email, Some("Too many tries. Wait 15 minutes, or have a code sent to your email.")));
+            let why = if ways.code { "Too many tries. Wait 15 minutes, or have a code sent to your email." } else { "Too many tries. Wait 15 minutes." };
+            return Ok(page::password(&shown, &email, ways.code, Some(why)));
         }
     }
     let began = tokio::time::Instant::now();
@@ -379,7 +408,12 @@ pub async fn password(
         if ways.old_password {
             tokio::time::sleep_until(began + OLD_SYSTEM).await;
         }
-        return Ok(page::password(&shown, &email, Some("That email and password do not fit together. Try again, or have a code sent to your email.")));
+        let why = if ways.code {
+            "That email and password do not fit together. Try again, or have a code sent to your email."
+        } else {
+            "That email and password do not fit together. Try again."
+        };
+        return Ok(page::password(&shown, &email, ways.code, Some(why)));
     };
     if way == "password" && ways.password == Mode::WithCode {
         let asked = sqlx::query(
@@ -467,7 +501,7 @@ pub async fn passkey_ask(State(app): State<App>, from: Address, headers: HeaderM
     let gone = || refuse(400, "gone", "This page has run out.");
     let (a, site) = attempt(&app, &headers, form.attempt).await?.ok_or_else(gone)?;
     let mut tx = app.pool.begin().await?;
-    if !Ways::read(&mut tx).await?.passkeys {
+    if !Ways::read(&app, &mut tx).await?.passkeys {
         return Err(passkeys::off());
     }
     let own = Own::read_with(&mut tx).await?;
@@ -506,8 +540,8 @@ pub async fn passkey(State(app): State<App>, from: Address, headers: HeaderMap, 
     let Some((a, site)) = attempt(&app, &headers, form.attempt).await? else { return Ok(over()) };
     let shown = a.shown(site.as_ref());
     let mut tx = app.pool.begin().await?;
-    let ways = Ways::read(&mut tx).await?;
-    let state = asked(&mut tx, a.id).await?.filter(|_| ways.passkeys);
+    let on = Ways::read(&app, &mut tx).await?.passkeys;
+    let state = asked(&mut tx, a.id).await?.filter(|_| on);
     let own = Own::read_with(&mut tx).await?;
     if a.answered {
         let (Some(email), Some(person), true) = (&a.email, a.person_id, a.proven) else { return Ok(over()) };
@@ -543,7 +577,13 @@ pub async fn passkey(State(app): State<App>, from: Address, headers: HeaderMap, 
                 refused(&mut tx, &sign_in(), a.id, person, site.as_ref(), "the passkey was wrong").await?;
             }
             tx.commit().await?;
-            return Ok(page::email(&shown, &ways, Some("That passkey does not work here. Sign in with your email."), ""));
+            let ways = Ways::offered(&app, &mut *app.pool.acquire().await?).await?;
+            let why = if ways.code || ways.takes_passwords() {
+                "That passkey does not work here. Sign in with your email."
+            } else {
+                "That passkey does not work here."
+            };
+            return Ok(page::email(&shown, &ways, Some(why), ""));
         }
     };
     if !prove(&mut tx, a.id, person, &email, "passkey").await? {
@@ -683,7 +723,7 @@ pub async fn go_on(app: &App, tx: &mut PgConnection, headers: &HeaderMap, id: Uu
             mail::tell_way(app, &email, "Another account can sign in to yours now.").await;
         }
     }
-    if !a.offered && good && Ways::read(tx).await?.passkeys {
+    if !a.offered && good && Ways::read(app, tx).await?.passkeys {
         // Asked once a month at most, and only of somebody who has none.
         let due = sqlx::query(
             "INSERT INTO members.handle AS h (person_id, offered_at) SELECT $1, now() WHERE NOT EXISTS (SELECT 1 FROM members.passkey WHERE person_id = $1)
@@ -785,6 +825,9 @@ async fn kept_out(db: &mut PgConnection, email: &str) -> Result<bool> {
 /// Sends the code for an attempt, if there is a reason to. Runs apart from the page, so how
 /// long it takes tells nobody anything.
 pub async fn send_code(app: &App, id: Uuid) -> Result<()> {
+    if !super::open::is_on(&app.pool).await? {
+        return Ok(());
+    }
     let row: Option<(String, Option<Uuid>)> = sqlx::query_as(
         "SELECT email, app_id FROM members.attempt WHERE id = $1 AND email IS NOT NULL AND code_hash IS NULL AND proven_at IS NULL AND ended_at IS NULL AND expires_at > now()",
     )

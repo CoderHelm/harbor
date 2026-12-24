@@ -1,5 +1,5 @@
-//! The one message member sign-in sends. Sending email is not part of Harbor yet, so on a
-//! developer's machine it is a file and on AWS it is refused.
+//! The one message member sign-in sends. On this machine it is a file in the folder of files. Where there is no such
+//! folder nothing can be sent, and no page offers a code.
 
 use serde::Serialize;
 use uuid::Uuid;
@@ -69,7 +69,7 @@ pub async fn send_change(app: &App, change: Uuid, to: &[String], name: &str, lin
     all
 }
 
-/// On a developer's machine the message is a file. Anywhere else there is no way out yet, and
+/// On a developer's machine the message is a file. Anywhere else there is no way out, and
 /// saying so in the log is better than a code left in a bucket.
 pub async fn send_code(app: &App, code: &Code) -> Result<()> {
     if !can_send(app) {

@@ -952,7 +952,8 @@ async fn no_website_and_no_member_comes_into_a_copy(pool: PgPool) {
         who.extra = vec![("x-harbor-key".into(), harbor::developer::demo::KEY.into()), ("origin".into(), site.into())];
         for (method, path) in &asked {
             let reply = who.send(method, &format!("{path}?club_id={club}"), json!({ "email": "ada@example.com" })).await;
-            assert_eq!(reply.status, 403, "{method} {path}: {}", reply.body);
+            let nobodys = if path.starts_with("/v1/public/") || path.starts_with("/elements/") { 403 } else { 404 };
+            assert_eq!(reply.status, nobodys, "{method} {path}: {}", reply.body);
             assert!(!reply.headers.contains_key("access-control-allow-origin"), "{method} {path}");
         }
         assert_eq!(who.get("/v1/reference").await.status, 200);

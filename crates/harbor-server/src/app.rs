@@ -568,7 +568,10 @@ pub fn router(app: App) -> Router {
 pub fn router_with(app: App, parts: parts::Shared) -> Router {
     let calls = app.may_call.clone();
     let routes = on(routes(), app.clone());
-    let routes = routes.layer(axum::middleware::from_fn_with_state(app, developer::door::stand)).layer(axum::Extension(parts));
+    let routes = routes
+        .layer(axum::middleware::from_fn_with_state(app.clone(), developer::door::stand))
+        .layer(axum::middleware::from_fn_with_state(app, developer::open::stand))
+        .layer(axum::Extension(parts));
     dress(routes.layer(axum::Extension(ready::Last::default())), &calls)
 }
 

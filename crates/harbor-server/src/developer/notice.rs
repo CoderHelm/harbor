@@ -23,7 +23,7 @@ const DUE: &str = "told_at IS NULL AND tries < 8 AND (taken_at IS NULL OR taken_
 
 /// Sends what has not been sent. Called after every change, so it goes out at once.
 pub async fn tell(app: &App) -> Result<()> {
-    if !mail::can_send(app) {
+    if !mail::can_send(app) || !super::open::is_on(&app.pool).await? {
         return Ok(());
     }
     let left: Vec<Uuid> = sqlx::query_scalar(crate::db::fixed(format!("SELECT id FROM members.email_change WHERE {DUE} ORDER BY made_at LIMIT 100")))

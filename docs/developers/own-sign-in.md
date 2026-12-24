@@ -48,9 +48,6 @@ Harbor never looks a member up by an email in your token.
 
 When another company runs the app, a token gets only what the member agreed to on Harbor's page. Before that, or for more than that, the answer is `consent_needed`: send them through [Harbor's sign-in](sign-in.md) once. When a member takes it back, the link goes too.
 
-> [!WARNING]
-> Nobody independent has checked the security of members' sign-in. Use it with invented members, and not with those of a club. [The design](../spec/18-member-sign-in.md) has the reasons, the threats and what was tested.
-
 ## Next
 
 - [Every rule, limit and error of signing in](sign-in-rules.md)

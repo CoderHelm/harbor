@@ -133,8 +133,8 @@ async fn visit(db: &mut PgConnection, app: &App, headers: &HeaderMap) -> Result<
     .await?)
 }
 
-async fn mine(db: &mut PgConnection, v: &Visit) -> Result<Mine> {
-    let ways = Ways::read(db).await?;
+async fn mine(app: &App, db: &mut PgConnection, v: &Visit) -> Result<Mine> {
+    let ways = Ways::read(app, db).await?;
     let password = sqlx::query_scalar("SELECT changed_at FROM members.password WHERE person_id = $1").bind(v.person_id).fetch_optional(&mut *db).await?;
     let passkeys = sqlx::query_as("SELECT id, device, created_at AS at FROM members.passkey WHERE person_id = $1 ORDER BY created_at, id");
     let accounts = sqlx::query_as(
@@ -170,7 +170,7 @@ pub async fn show(State(app): State<App>, from: Address, headers: HeaderMap) -> 
     }
     let mut db = app.pool.acquire().await?;
     match visit(&mut db, &app, &headers).await? {
-        Some(v) => Ok(page::mine(&mine(&mut db, &v).await?, None, None)),
+        Some(v) => Ok(page::mine(&mine(&app, &mut db, &v).await?, None, None)),
         None => {
             drop(db);
             oauth::begin_here(&app, &headers).await
@@ -185,7 +185,7 @@ pub async fn ask(State(app): State<App>, from: Address, headers: HeaderMap) -> R
     let own = Own::read_with(&mut tx).await?;
     let gone = || refuse(403, "gone", "This page has run out.");
     let v = visit(&mut tx, &app, &headers).await?.filter(|v| v.strong && from_here(&headers, &own)).ok_or_else(gone)?;
-    if !Ways::read(&mut tx).await?.passkeys {
+    if !Ways::read(&app, &mut tx).await?.passkeys {
         return Err(passkeys::off());
     }
     let (ask, state) = passkeys::ask_for_new(&mut tx, &own, v.person_id, &v.email).await?;
@@ -236,7 +236,7 @@ pub async fn act(State(app): State<App>, from: Address, headers: HeaderMap, form
         response.headers_mut().insert(header::SET_COOKIE, cookie(&app, "", 0)?);
         return Ok(response);
     }
-    let done = change(&mut tx, &own, &v, &form, id, &headers).await?;
+    let done = change(&app, &mut tx, &own, &v, &form, id, &headers).await?;
     let (said, why) = match &done {
         Ok((said, audit, told)) => {
             if let Some((what, after)) = audit {
@@ -249,7 +249,7 @@ pub async fn act(State(app): State<App>, from: Address, headers: HeaderMap, form
         }
         Err(why) => (None, Some(why.as_str())),
     };
-    let shown = page::mine(&mine(&mut tx, &v).await?, said, why);
+    let shown = page::mine(&mine(&app, &mut tx, &v).await?, said, why);
     tx.commit().await?;
     Ok(shown)
 }
@@ -261,7 +261,7 @@ async fn end_others(tx: &mut PgConnection, v: &Visit) -> Result<()> {
 }
 
 /// One change to how this member signs in. An error is for the member to read.
-async fn change(tx: &mut PgConnection, own: &Own, v: &Visit, form: &Act, id: Uuid, headers: &HeaderMap) -> Result<Result<Done, String>> {
+async fn change(app: &App, tx: &mut PgConnection, own: &Own, v: &Visit, form: &Act, id: Uuid, headers: &HeaderMap) -> Result<Result<Done, String>> {
     let gone = || Err("That is gone already.".to_string());
     let first = match form.act.as_str() {
         "place_end" => {
@@ -301,7 +301,7 @@ async fn change(tx: &mut PgConnection, own: &Own, v: &Visit, form: &Act, id: Uui
     if !v.strong {
         return Ok(Err("Come in with your passkey or password to change this.".into()));
     }
-    let ways = Ways::read(tx).await?;
+    let ways = Ways::read(app, tx).await?;
     Ok(match form.act.as_str() {
         "passkey_add" => {
             let state: Option<Value> = sqlx::query_scalar("SELECT asked FROM members.visit WHERE id = $1").bind(v.id).fetch_one(&mut *tx).await?;

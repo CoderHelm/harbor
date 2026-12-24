@@ -6,7 +6,7 @@ mod common;
 use aws_lc_rs::signature::KeyPair;
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD as B64};
-use common::members::{BACK, Device, HOME, World, text};
+use common::members::{BACK, Device, HOME, Page, World, text, there_is_no_sign_in};
 use common::with_key;
 use harbor::app::Job;
 use harbor::developer::oauth::Refused;
@@ -446,5 +446,93 @@ async fn the_log_says_who_came_in_who_was_refused_and_who_left(pool: PgPool) {
     let all: String = sqlx::query_scalar("SELECT string_agg(l::text, ' ') FROM platform.audit_log l").fetch_one(&w.app.pool).await.unwrap();
     for hidden in [code.as_str(), text(&tokens, "access_token"), text(&tokens, "refresh_token")] {
         assert!(!all.contains(hidden), "{hidden}");
+    }
+}
+
+// ------------------------------------------------------ the switch, and ways that cannot work
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn members_cannot_sign_in_until_somebody_switches_it_on(pool: PgPool) {
+    let app = common::app(pool);
+    there_is_no_sign_in(&app, &[]).await;
+    let staff = common::Browser::staff(&app, "ivy@example.com", &[]).await;
+    let switch = async |on: Value| {
+        let now = staff.get("/v1/member-sign-in").await.body;
+        let r = staff.send("PUT", "/v1/member-sign-in", now["version"].as_i64(), Some(json!({ "address": HOME, "on": on }))).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        r.body["on"].clone()
+    };
+    // An app and an address are not enough, and neither is a key that may do everything.
+    let site = json!({ "name": "Tidewater website", "origins": ["https://www.example.com"], "redirects": [BACK], "scopes": ["profile"] });
+    let key = staff.post("/v1/apps", site).await.body["key"].as_str().unwrap().to_string();
+    assert_eq!(switch(Value::Null).await, false);
+    let by_key = with_key(&app, harbor::auth::PERMISSIONS).await.with("if-match", "\"2\"").with("idempotency-key", "on");
+    assert_eq!(by_key.send("PUT", "/v1/member-sign-in", Some(json!({ "address": HOME, "on": true }))).await.status, 403);
+    let from_the_site = [("x-harbor-key", key.as_str()), ("origin", "https://www.example.com")];
+    there_is_no_sign_in(&app, &from_the_site).await;
+
+    assert_eq!(switch(json!(true)).await, true);
+    let anybody = common::Client::new(&app);
+    assert_eq!(anybody.get("/v1/me").await.status, 401);
+    assert_eq!(anybody.get("/v1/oauth/authorize").await.status, 400);
+    assert_eq!(switch(Value::Null).await, true, "what is left out stays");
+    assert_eq!(switch(json!(false)).await, false);
+    there_is_no_sign_in(&app, &from_the_site).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn switching_it_off_stops_who_is_signed_in_and_who_is_on_the_way(pool: PgPool) {
+    let w = World::new(pool).await;
+    let tokens = w.sign_in("ada@example.com", None).await;
+    let bearer = format!("Bearer {}", text(&tokens, "access_token"));
+    let page = w.open(&[]).await;
+    assert_eq!(page.post("/v1/oauth/email", &[("email", "ada@example.com"), ("by", "code")]).await.status, 200);
+    w.run("UPDATE members.setting SET open = false").await;
+    there_is_no_sign_in(&w.app, &[("authorization", &bearer), ("cookie", &page.cookie), ("origin", "https://www.example.com")]).await;
+    assert_eq!(page.mailed().await, None);
+    w.run("UPDATE members.setting SET open = true").await;
+    assert_eq!(w.me("Bearer", &tokens, None).await.status, 200);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_code_is_not_offered_where_harbor_cannot_send_one(pool: PgPool) {
+    let mut w = World::new(pool).await;
+    assert_eq!(w.staff().await.get("/v1/member-sign-in").await.body["sends_codes"], true);
+    // A store that is no folder on this machine, as on a server.
+    w.app.files = harbor::files::Files::Within { files: Box::new(w.app.files.clone()), place: "x".into(), kinds: &["imports", "jobs"] };
+    let staff = w.staff().await;
+    let now = staff.get("/v1/member-sign-in").await.body;
+    assert_eq!((&now["sends_codes"], &now["passkeys"]), (&json!(false), &json!(true)));
+    let ask = json!({ "address": HOME, "password": "with_code" });
+    let r = staff.send("PUT", "/v1/member-sign-in", now["version"].as_i64(), Some(ask)).await;
+    assert_eq!((r.status.as_u16(), &r.body["field"]), (422, &json!("password")), "{}", r.body);
+
+    // Nobody has another way yet, so nothing is offered, and members are not told why.
+    let first = w.call("GET", &w.way_in(&[]), &[], None).await;
+    let cookie = first.headers["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+    let attempt: Uuid = sqlx::query_scalar("SELECT id FROM members.attempt").fetch_one(&w.app.pool).await.unwrap();
+    let page = Page { w: &w, cookie, attempt: attempt.to_string(), first };
+    assert!(page.first.text.contains("You cannot sign in here right now."), "{}", page.first.text);
+    let forced = page.post("/v1/oauth/email", &[("email", "ada@example.com"), ("by", "code")]).await;
+    for shown in [&page.first.text, &forced.text] {
+        for word in ["name=\"email\"", "passkey", "code"] {
+            assert!(!shown.contains(word), "{word}: {shown}");
+        }
+    }
+    assert_eq!(w.count("SELECT count(*) FROM members.attempt WHERE email IS NOT NULL").await, 0);
+
+    // A password somebody has already still works, and leads to no code.
+    w.run("UPDATE members.setting SET password = 'alone'").await;
+    sqlx::query("INSERT INTO members.password (person_id, email, hash) SELECT id, 'ada@example.com', $1 FROM people.person ORDER BY created_at LIMIT 1")
+        .bind(harbor::developer::passwords::hash("a long good password").await.unwrap())
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    let page = w.open(&[]).await;
+    assert!(page.first.text.contains("name=\"email\"") && !page.first.text.contains("Send me a code"), "{}", page.first.text);
+    let asked = page.post("/v1/oauth/email", &[("email", "ada@example.com"), ("by", "code")]).await;
+    let wrong = page.post("/v1/oauth/password", &[("password", "a long wrong password")]).await;
+    for shown in [&asked.text, &wrong.text] {
+        assert!(shown.contains("name=\"password\"") && !shown.contains("code"), "{shown}");
     }
 }

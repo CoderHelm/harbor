@@ -85,6 +85,7 @@ impl World {
         ]);
         let done = imports::run_folder(&app, &files, "x", false, &actor()).await.unwrap();
         assert_eq!(serde_json::to_value(&done).unwrap()["state"], "done", "{}", serde_json::to_value(&done).unwrap());
+        sqlx::query("UPDATE members.setting SET open = true").execute(&app.pool).await.unwrap();
         let club = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&app.pool).await.unwrap();
         let mut world = World { app, parts: Arc::new(Sample::default()), club, key: String::new(), id: Uuid::nil() };
         (world.id, world.key) = world.site(json!({ "may_join": true })).await;

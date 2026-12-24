@@ -75,6 +75,7 @@ Every error has `type` and `detail`. Answers of `/v1/oauth/token` also have `err
 | `invalid_client` (401) | The key or the secret is wrong, or the app was switched off |
 | `invalid_dpop_proof` | Read `detail`. Most often the method, the address or the clock |
 | `use_dpop_nonce` | Make the proof again with the value in `DPoP-Nonce` |
+| `not_found` on `/v1/me` and `/v1/oauth` | Members' sign-in is off. Tick **Members can sign in** under **Settings**, **Members' sign-in** |
 | `address_needed` | Save Harbor's own address under **Settings**, **Members' sign-in** |
 | `consent_needed` | Another company runs the app, and the member has not agreed to this. Send them through Harbor's sign-in once. See [Keep your own sign-in](own-sign-in.md) |
 | `link_needed` | The member has to sign in with Harbor once. See [Keep your own sign-in](own-sign-in.md) |
