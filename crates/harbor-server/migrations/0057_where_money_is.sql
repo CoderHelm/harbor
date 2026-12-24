@@ -271,3 +271,4 @@ CREATE INDEX payment_reference ON billing.payment (lower(reference)) WHERE refer
 CREATE INDEX payment_method_last_four ON billing.payment_method (right(label, 4));
 CREATE INDEX refund_ref ON billing.refund (provider_ref) WHERE provider_ref IS NOT NULL;
 CREATE INDEX dispute_ref ON billing.dispute (provider_ref);
+CREATE INDEX payout_newest ON billing.payout (arrived_on DESC, id DESC);

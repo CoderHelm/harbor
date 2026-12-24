@@ -76,6 +76,7 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
         ("/v1/billing/runs/{}/items", s(run)),
         ("/v1/billing/runs/{}/comparisons", s(run)),
         ("/v1/billing/payouts/{}", s(payout)),
+        ("/v1/money/payouts/{}", s(payout)),
         ("/v1/invoices/{}", s(invoice)),
         ("/v1/payments/{}", s(payment.0)),
         ("/v1/payments/{}/why", s(payment.0)),
