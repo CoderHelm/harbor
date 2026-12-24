@@ -24,11 +24,12 @@ A deploy to the hosted Harbor goes like this:
 
 1. The release's files are fetched, and their signature is checked against Harbor's own release workflow.
 2. CI has to be green for the commit the release was made from.
-3. The change is prepared and refused if it would replace the database, the files or a list of people.
-4. It is applied. If requests start to fail within ten minutes, AWS takes it back.
-5. The address is asked for its version. If it does not answer with the new one within five minutes, the version before goes in again.
+3. The roles in AWS are compared with what the release needs. If a right is missing, the run names it and stops, and nothing has changed.
+4. The change is prepared and refused if it would replace the database, the files or a list of people.
+5. It is applied. If requests start to fail within ten minutes, AWS takes it back.
+6. The address is asked for its version. If it does not answer with the new one within five minutes, the version before goes in again.
 
-If step 4 or 5 takes the release back, the run is red. Going back never undoes a change to the database: such changes always work with the release before, and the older program leaves alone what it does not know.
+If step 5 or 6 takes the release back, the run is red. The demo does step 3 too. Going back never undoes a change to the database: such changes always work with the release before, and the older program leaves alone what it does not know.
 
 ## What GitHub can access
 

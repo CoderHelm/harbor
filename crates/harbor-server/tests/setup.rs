@@ -7,7 +7,7 @@ mod common;
 use axum::http::StatusCode;
 use billing_help::world;
 use chrono::{TimeDelta, Utc};
-use common::{Browser, Client, app, with_key};
+use common::{Browser, Client, app, program, with_key};
 use harbor::app::{App, Work};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -386,7 +386,7 @@ async fn how_many_steps_are_left_comes_with_who_is_signed_in(pool: PgPool) {
     // Nobody has looked yet, and asking who is signed in looks at nothing.
     assert_eq!(said(&ada).await, Value::Null);
     found(&app, 1, json!({})).await;
-    harbor::setup::keep(&app).await.unwrap();
+    harbor::setup::keep(&program(&app).await).await.unwrap();
     let before = said(&ada).await;
     let left = before["left"].as_i64().unwrap();
     assert_eq!(before["finished"], false);
@@ -399,7 +399,7 @@ async fn how_many_steps_are_left_comes_with_who_is_signed_in(pool: PgPool) {
     // What breaks is seen by the regular work, without anybody opening the page.
     found(&app, 60, json!({ "alarms": { "confirmed": 0, "waiting": 0, "problem": null } })).await;
     assert_eq!(said(&ada).await["left"], left);
-    harbor::setup::keep(&app).await.unwrap();
+    harbor::setup::keep(&program(&app).await).await.unwrap();
     assert_eq!(said(&ada).await["left"], left + 1);
     // It asks AWS again by itself when the last answer is old.
     assert_eq!(app.files.list("updates/requests/").await.unwrap().len(), 1);
@@ -448,6 +448,6 @@ async fn when_every_step_is_done_nothing_is_left_until_one_breaks(pool: PgPool) 
     assert_eq!(said().await, (Some(0), Some(true)));
 
     sqlx::query("UPDATE platform.sign_in_provider SET problem = 'The secret has run out.'").execute(&pool).await.unwrap();
-    harbor::setup::keep(&w.app).await.unwrap();
+    harbor::setup::keep(&program(&w.app).await).await.unwrap();
     assert_eq!(said().await, (Some(1), Some(false)));
 }

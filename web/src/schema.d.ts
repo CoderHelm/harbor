@@ -2842,7 +2842,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sell a membership. A key can name somebody else as the payer only when they pay for a membership of the holder already.
+         * Sell a membership. A price other than the plan's own needs `memberships.write` as well. A key can name somebody else as the payer only when they pay for a membership of the holder already.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["joinMembership"];
@@ -2896,7 +2896,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make or schedule a change. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
+         * Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`, which no key has. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["changeMembership"];
@@ -3394,7 +3394,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What was refused in the last complete import, grouped by reason. */
+        /** What was refused in the last complete import and holds up this club, grouped by reason. A row whose club cannot be told holds up every club. */
         get: operations["listRefused"];
         put?: never;
         post?: never;
@@ -4604,6 +4604,125 @@ export interface paths {
         put?: never;
         /** Approve a request, which keeps the space, or decline it with a reason. */
         post: operations["answerRental"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The numbers you may see, and what each of them means. */
+        get: operations["listReportNumbers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/attendance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who came to the classes of a span, by class, coach, room, hour, weekday or club, against the span before or a year before. */
+        get: operations["readReportAttendance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How many members there were, who joined and who left in a span, by plan or club, against the span before or a year before. */
+        get: operations["readReportMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How a day went, over all your clubs and at each of them, against the same weekday a week and a year before. */
+        get: operations["readReportOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/rows/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The rows one number counts on a day or over several: classes by the time they begin, people by the day and then by name. For what is about a person it also takes the permission to see people there. */
+        get: operations["listReportRows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/staying": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How long members stay: of those who joined in each month, how many were still there after 1, 3, 6, 12 and 24 months. */
+        get: operations["readReportStaying"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/unusual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which numbers of a day are unusual, over all your clubs and at each of them. It looks at a whole year, so it is asked for after the overview. */
+        get: operations["listReportUnusual"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9708,6 +9827,11 @@ export interface components {
             about: string;
             key: string;
             reason: string;
+            /**
+             * Format: int64
+             * @description For `refused`, how many rows were shown. The reason is not taken when there are more or fewer by now.
+             */
+            rows?: number | null;
         };
         NewRefund: {
             /**
@@ -11273,19 +11397,27 @@ export interface components {
             staff_may: boolean;
             text: string;
         };
-        /** @description Rows refused for the same reason. */
+        /** @description Rows refused for the same reason that hold up a club. */
         Refused: {
             column?: string | null;
+            /**
+             * Format: int64
+             * @description Rows whose club cannot be told. They hold up every club that moves from the same system.
+             */
+            everywhere: number;
             file: string;
-            /** @description Stays the same from one import to the next. */
+            /** @description Send it back with a reason. */
             key: string;
             /** @description Some of the lines, to find them in the file. */
             lines: number[];
+            /** @description Without the values of single rows, which are in `values`. */
             message: string;
             reason?: string | null;
             reason_by?: string | null;
             /** Format: int64 */
             rows: number;
+            /** @description Some of the values that are wrong, when the rows differ. */
+            values: string[];
         };
         Relation: {
             /** Format: date */
@@ -11337,6 +11469,425 @@ export interface components {
             answer?: string | null;
             /** @description `approved`, `declined` or `withdrawn`. */
             state: string;
+        };
+        ReportAttendance: {
+            /** Format: date-time */
+            as_of: string;
+            /** Format: date */
+            before_from: string;
+            /** Format: date */
+            before_to: string;
+            /**
+             * Format: int64
+             * @description How many clubs it counts.
+             */
+            clubs: number;
+            /**
+             * Format: int64
+             * @description How many of them had classes on the same day of both spans at least once.
+             */
+            clubs_compared: number;
+            /** @description Every day of the span. */
+            days: components["schemas"]["ReportAttendedDay"][];
+            /** Format: int64 */
+            found: number;
+            /** Format: date */
+            from: string;
+            /** @description The splits that cannot show every span at these clubs, so that a page can say it before somebody chooses one. */
+            limits: components["schemas"]["ReportSplitLimit"][];
+            /**
+             * Format: double
+             * @description The fill rate of the row in the middle, from 0 to 1.
+             */
+            median_fill?: number | null;
+            /** @description At most 500. `found` says how many there are. */
+            rows: components["schemas"]["ReportAttendedRow"][];
+            /** Format: date */
+            to: string;
+            total: components["schemas"]["ReportAttended"];
+        };
+        /** @description The classes of a span added up. The fill rate is `booked` of `places`. */
+        ReportAttended: {
+            /**
+             * Format: int64
+             * @description Those who came on the days before that they are compared with. Null when `now` is less than half of `came`, as that says nothing about the rest.
+             */
+            before?: number | null;
+            /** Format: int64 */
+            booked: number;
+            /**
+             * Format: int64
+             * @description People marked as there.
+             */
+            came: number;
+            /** Format: int64 */
+            classes: number;
+            /** Format: int64 */
+            late_cancellations: number;
+            /** Format: int64 */
+            no_shows: number;
+            /**
+             * Format: int64
+             * @description Classes that are over, had bookings, and nobody said who came.
+             */
+            not_marked: number;
+            /**
+             * Format: int64
+             * @description Those who came on days that can be compared: the club had classes on that day and on the same day of the span before.
+             */
+            now: number;
+            /**
+             * Format: double
+             * @description The change in percent. Null when the earlier number is under 50, where a percentage says nothing.
+             */
+            percent?: number | null;
+            /** Format: int64 */
+            places: number;
+        };
+        ReportAttendedDay: {
+            /**
+             * Format: int64
+             * @description Those who came at these clubs on the same day of the span before. Null when there are none.
+             */
+            before?: number | null;
+            /** Format: int64 */
+            came: number;
+            /** Format: date */
+            day: string;
+            /**
+             * Format: int64
+             * @description Those who came at the clubs that can be compared on this day.
+             */
+            now: number;
+        };
+        ReportAttendedRow: {
+            /** @description The club of a room, or of a class that only one club has. */
+            club_name?: string | null;
+            /** @description The class, coach, room or club, the hour from `00` to `23`, the weekday from `1` for Monday, or `none`. */
+            id: string;
+            name: string;
+            sums: components["schemas"]["ReportAttended"];
+        };
+        ReportClub: {
+            country: string;
+            /** @description False while the day goes on there. It is not compared until it is over. */
+            day_over: boolean;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description Without the numbers you may not see at this club. */
+            numbers: components["schemas"]["ReportFigure"][];
+        };
+        /** @description A number beside the one of an earlier day. Only clubs that have both days are in it. */
+        ReportCompared: {
+            /**
+             * Format: int64
+             * @description Null when no club can be compared.
+             */
+            before?: number | null;
+            /** Format: int64 */
+            clubs: number;
+            /**
+             * Format: int64
+             * @description The number of the clubs that are compared. It is less than `value` when some are left out.
+             */
+            now: number;
+            /** Format: date */
+            on: string;
+            /**
+             * Format: double
+             * @description The change in percent. Null when the earlier number is under 50, where a percentage says nothing.
+             */
+            percent?: number | null;
+            /** @description Why a club is left out: `day_not_over`, `before_harbor`, `closed`, `closed_then` or `no_classes`. For several clubs, only when none can be compared. */
+            why?: string | null;
+        };
+        ReportFigure: {
+            /** @description What comes with it, by code. */
+            also: {
+                [key: string]: number;
+            };
+            /**
+             * Format: int64
+             * @description How many clubs it counts.
+             */
+            clubs: number;
+            /** @description The number this is. `GET /v1/reports` says what it means. */
+            code: string;
+            /** Format: int64 */
+            value: number;
+            week: components["schemas"]["ReportCompared"];
+            year: components["schemas"]["ReportCompared"];
+        };
+        /** @description `began` + `joined` - `left` + `moved` is `members`. */
+        ReportMemberSums: {
+            against?: components["schemas"]["ReportMembersAgainst"] | null;
+            /**
+             * Format: int64
+             * @description Memberships that were going on, frozen or not, before the first day.
+             */
+            began: number;
+            /**
+             * Format: int64
+             * @description Those of `members` that were frozen on the last day.
+             */
+            frozen: number;
+            /**
+             * Format: int64
+             * @description Those that began in the span, at the club and on the plan where they began.
+             */
+            joined: number;
+            /**
+             * Format: int64
+             * @description Those of `members` whose last day is known by now.
+             */
+            leaving: number;
+            /**
+             * Format: int64
+             * @description Those whose last day was in the span. Going on at another club or on another plan is not leaving.
+             */
+            left: number;
+            /**
+             * Format: int64
+             * @description Memberships that went on after the last day, frozen or not.
+             */
+            members: number;
+            /**
+             * Format: int64
+             * @description Those that came from another club or plan, less those that went to one.
+             */
+            moved: number;
+        };
+        /** @description The memberships of a span. A membership that covers a family counts once. */
+        ReportMembers: {
+            /** Format: date-time */
+            as_of: string;
+            /** Format: date */
+            before_from: string;
+            /** Format: date */
+            before_to: string;
+            /**
+             * Format: int64
+             * @description How many clubs it counts.
+             */
+            clubs: number;
+            /**
+             * Format: int64
+             * @description How many of them had members at the end of the span before.
+             */
+            clubs_compared: number;
+            /** @description Every day of the span. */
+            days: components["schemas"]["ReportMembersDay"][];
+            /** Format: date */
+            from: string;
+            rows: components["schemas"]["ReportMembersRow"][];
+            /** Format: date */
+            to: string;
+            total: components["schemas"]["ReportMemberSums"];
+        };
+        ReportMembersAgainst: {
+            joined: components["schemas"]["ReportMembersChange"];
+            left: components["schemas"]["ReportMembersChange"];
+            members: components["schemas"]["ReportMembersChange"];
+        };
+        ReportMembersChange: {
+            /** Format: int64 */
+            before: number;
+            /** Format: int64 */
+            now: number;
+            /**
+             * Format: double
+             * @description The change in percent. Null when the earlier number is under 50, where a percentage says nothing.
+             */
+            percent?: number | null;
+        };
+        ReportMembersDay: {
+            /** Format: date */
+            day: string;
+            /** Format: int64 */
+            joined: number;
+            /** Format: int64 */
+            left: number;
+            /**
+             * Format: int64
+             * @description Memberships that went on after this day.
+             */
+            members: number;
+            /**
+             * Format: int64
+             * @description Those that came from a club that is not counted here, less those that went to one.
+             */
+            moved: number;
+        };
+        ReportMembersRow: {
+            /**
+             * Format: uuid
+             * @description The plan or the club.
+             */
+            id: string;
+            name: string;
+            sums: components["schemas"]["ReportMemberSums"];
+        };
+        /** @description One number of the overview. */
+        ReportNumber: {
+            /** @description What is counted, in one or two sentences to show beside the number. */
+            about: string;
+            /** @description What comes with it. */
+            also: components["schemas"]["ReportNumberPart"][];
+            code: string;
+            name: string;
+            /** @description The permission it takes, at every club it counts. */
+            needs: string;
+        };
+        ReportNumberPart: {
+            code: string;
+            name: string;
+        };
+        ReportOverview: {
+            /**
+             * Format: date-time
+             * @description When this was counted. A change made later changes the numbers of its day.
+             */
+            as_of: string;
+            clubs: components["schemas"]["ReportClub"][];
+            /** Format: date */
+            day: string;
+            /** @description The numbers of all these clubs together. */
+            numbers: components["schemas"]["ReportFigure"][];
+            /** Format: date */
+            week_before: string;
+            /** Format: date */
+            year_before: string;
+        };
+        ReportRow: {
+            /** Format: int64 */
+            booked?: number | null;
+            /** @description `staff` sold it, a website or another system did with an API `key`, or it is from an `import`. */
+            came_by?: string | null;
+            /** Format: uuid */
+            club_id: string;
+            club_name: string;
+            currency?: string | null;
+            /** @description How often that is billed, such as `monthly`. */
+            every?: string | null;
+            /**
+             * Format: uuid
+             * @description The membership or the session.
+             */
+            id: string;
+            /**
+             * Format: date
+             * @description The last day of a membership that ends.
+             */
+            last_day?: string | null;
+            /** Format: int64 */
+            late_cancellations?: number | null;
+            /** @description The member, or the class. */
+            name: string;
+            /** Format: int64 */
+            no_shows?: number | null;
+            /** @description People booked, and nobody said who came. */
+            not_marked?: boolean | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            /** Format: int64 */
+            places?: number | null;
+            /** @description The plan of a membership. */
+            plan?: string | null;
+            /**
+             * Format: int64
+             * @description What the membership costs, without what holds only for a while.
+             */
+            price_minor?: number | null;
+            /** @description Who sold it, or the name of the key that did. */
+            sold_by?: string | null;
+            /** @description When a class began, as the club's clock shows it. */
+            starts_local?: string | null;
+            /**
+             * Format: date
+             * @description The first day of a membership.
+             */
+            starts_on?: string | null;
+            /** @description It was cancelled, and that was taken back later. */
+            taken_back?: boolean | null;
+            /**
+             * Format: int64
+             * @description What it adds to the number.
+             */
+            value: number;
+        };
+        ReportRows: {
+            next?: string | null;
+            rows: components["schemas"]["ReportRow"][];
+            total?: components["schemas"]["ReportRowsTotal"] | null;
+        };
+        ReportRowsTotal: {
+            /** Format: int64 */
+            count: number;
+            /** @description Always true here: these are the very rows the number counts. */
+            exact: boolean;
+            /**
+             * Format: int64
+             * @description The number itself.
+             */
+            value: number;
+        };
+        ReportSplitLimit: {
+            /** @description `class`, `coach`, `room` or `hour`. */
+            by: string;
+            /**
+             * Format: int64
+             * @description About how many days it can show at once: whole weeks, when it is one at least.
+             */
+            days: number;
+        };
+        /**
+         * @description Of the memberships that began in a month, those that still went on some months after their first day. Never an average of those who left,
+         *     as that knows only the ones who left early.
+         */
+        ReportStaying: {
+            /** @description The months after the first day that `stayed` of each row is about, in its order. */
+            after: number[];
+            /** Format: date-time */
+            as_of: string;
+            /**
+             * Format: int64
+             * @description Memberships that began in these months and were brought in from another system. They are not counted: those that ended before the move are not known, so more would seem to stay.
+             */
+            brought_in: number;
+            /**
+             * Format: int64
+             * @description How many clubs it counts.
+             */
+            clubs: number;
+            /** @description The latest month first. */
+            rows: components["schemas"]["ReportStayingRow"][];
+        };
+        ReportStayingRow: {
+            /**
+             * Format: int64
+             * @description Memberships that began in it, at the club where they began.
+             */
+            joined: number;
+            /**
+             * Format: date
+             * @description The first day of the month.
+             */
+            month: string;
+            /** @description Those of them that still went on so many months after their first day. Null while that day is not over for all of them. */
+            stayed: (number | null)[];
+        };
+        /** @description A number that lies further from the middle of the same weekdays of the twelve months before than any of them did. */
+        ReportUnusual: {
+            /**
+             * Format: uuid
+             * @description Null for all the clubs together.
+             */
+            club_id?: string | null;
+            /** @description The number this is. */
+            code: string;
+            /** @description `high` or `low`. */
+            unusual: string;
         };
         Return: {
             code?: string | null;
@@ -11397,6 +11948,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description New permissions Harbor suggests for it. Saving the role answers them, whether they are taken or not. */
+            offered: string[];
             /**
              * Format: int64
              * @description Staff who hold it by name.
@@ -22913,6 +23466,250 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listReportNumbers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportNumber"][];
+                };
+            };
+        };
+    };
+    readReportAttendance: {
+        parameters: {
+            query?: {
+                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                scope?: string;
+                /** @description The first day. Left out it follows from `days`. */
+                from?: string;
+                /** @description How many days up to the last one, when `from` is left out. Left out is 28. */
+                days?: number;
+                /** @description The last day. Left out is the last one that is over at all of these clubs, and it cannot be later. */
+                to?: string;
+                /** @description `class`, `coach`, `room`, `hour`, `weekday` or `club`. Left out is `class`. By coach it only counts clubs where you may change the schedule. */
+                by?: string;
+                /** @description `before`, as many whole weeks back as the span needs, or `year`, 52 weeks back. Left out is `before`. */
+                against?: string;
+                /** @description Only rows whose name has these words. */
+                search?: string;
+                /** @description `name`, `classes`, `places`, `booked`, `came`, `no_shows`, `late_cancellations`, `not_marked`, `fill`, `average` or `change`. With `-` in front, the largest first. */
+                sort?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportAttendance"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readReportMembers: {
+        parameters: {
+            query?: {
+                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                scope?: string;
+                /** @description The first day. Left out it follows from `days`. */
+                from?: string;
+                /** @description How many days up to the last one, when `from` is left out. Left out is 28. */
+                days?: number;
+                /** @description The last day. Left out is the last one that is over at all of these clubs, and it cannot be later. */
+                to?: string;
+                /** @description `plan` or `club`. Left out is `plan`. */
+                by?: string;
+                /** @description `before`, as many whole weeks back as the span needs, or `year`, 52 weeks back. Left out is `before`. */
+                against?: string;
+                /** @description Only rows whose name has these words. */
+                search?: string;
+                /** @description `name`, `members`, `joined`, `left`, `moved`, `frozen`, `leaving` or `change`. With `-` in front, the largest first. Left out is `-members`. */
+                sort?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportMembers"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readReportOverview: {
+        parameters: {
+            query?: {
+                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                scope?: string;
+                /** @description The day to look at, at each club by its own clock. Left out is the last day that is over at all of them. */
+                day?: string;
+                /** @description What a year before is: `weekday`, the same day of the week 364 days before, or `date`, the same date. */
+                year?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportOverview"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listReportRows: {
+        parameters: {
+            query: {
+                /** @description The code of the number, such as `joined`, or `left` for the memberships whose last day it was. */
+                number: string;
+                day: string;
+                /** @description The first day, when it is about several. Then `day` is the last one. */
+                from?: string;
+                /** @description Only what one row of a report counts, with the id of that row in `key`. For classes `class`, `coach`, `room`, `hour`, `weekday` or `club`, and for people `plan` or `club`. */
+                by?: string;
+                key?: string;
+                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                scope?: string;
+                /** @description What `next` said on the page before. */
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportRows"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readReportStaying: {
+        parameters: {
+            query?: {
+                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                scope?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportStaying"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listReportUnusual: {
+        parameters: {
+            query?: {
+                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                scope?: string;
+                /** @description The day to look at. Left out is the last day that is over at all of them. */
+                day?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportUnusual"][];
                 };
             };
             422: {

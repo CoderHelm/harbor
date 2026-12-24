@@ -12,7 +12,7 @@ use sqlx::types::Json as Stored;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::changes::{SetPrice, account, agreement, by_hand, named, person_name, reason};
+use super::changes::{SELL, SetPrice, WRITE, account, agreement, by_hand, named, person_name, reason};
 use super::effect::{Outlook, outlook};
 use super::{Known, store, terms};
 use crate::app::App;
@@ -78,10 +78,10 @@ struct Ready {
 }
 
 async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) -> Result<Ready> {
-    named(db, caller, "holder_id", ask.holder_id).await?;
-    named(db, caller, "payer_id", ask.payer_id).await?;
+    named(db, caller, SELL, "holder_id", ask.holder_id).await?;
+    named(db, caller, SELL, "payer_id", ask.payer_id).await?;
     for p in &ask.covers {
-        named(db, caller, "covers", *p).await?;
+        named(db, caller, SELL, "covers", *p).await?;
     }
     let today = store::club_today(db, ask.club_id).await?;
     let starts_on = ask.starts_on.unwrap_or(today);
@@ -145,6 +145,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
         .await?;
     let (amount_minor, why, note, approved_by) = match &ask.price {
         Some(p) if Some(p.price_minor) != terms.price_minor || p.price_reason != "list_price" => {
+            caller.need_at(WRITE, ask.club_id)?;
             by_hand(db, p).await?;
             (p.price_minor, p.price_reason.clone(), Some(ask.reason.trim().to_string()), p.approved_by)
         }
@@ -223,7 +224,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
 #[utoipa::path(post, path = "/v1/memberships/preview", operation_id = "previewMembership", tag = "Memberships", request_body = NewMembership,
     responses((status = 200, body = Quote), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<NewMembership>) -> Result<Json<Quote>> {
-    caller.need_at("memberships.write", body.club_id)?;
+    caller.need_at(SELL, body.club_id)?;
     let mut tx = app.pool.begin().await?;
     Ok(Json(prepare(&mut tx, &caller, &body).await?.quote))
 }
@@ -243,11 +244,11 @@ pub struct Joined {
     pub starts_on: NaiveDate,
 }
 
-/// Sell a membership. A key can name somebody else as the payer only when they pay for a membership of the holder already.
+/// Sell a membership. A price other than the plan's own needs `memberships.write` as well. A key can name somebody else as the payer only when they pay for a membership of the holder already.
 #[utoipa::path(post, path = "/v1/memberships", operation_id = "joinMembership", tag = "Memberships", request_body = NewMembership,
     responses((status = 201, body = Joined), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewMembership>) -> Result<Answer> {
-    caller.need_at("memberships.write", body.club_id)?;
+    caller.need_at(SELL, body.club_id)?;
     body.reason = reason(&body.reason)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/memberships").await? {
         Begin::New(change) => change,

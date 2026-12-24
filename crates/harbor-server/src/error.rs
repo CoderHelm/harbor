@@ -121,11 +121,11 @@ impl From<sqlx::Error> for Error {
             tracing::warn!("no connection to the database was free in time");
             return Error::busy();
         }
-        // Limits a team can run into on a server that holds many.
+        // The database is full, or a question took longer than a page or a team may ask.
         match e.as_database_error().and_then(|d| d.code()).as_deref() {
             Some("53300") => return Error::busy(),
             Some("57014") => {
-                return Error::because(503, "too_long", "That took too long, so Harbor stopped it. Nothing was changed. Try again, or ask for less at once.");
+                return Error::because(503, "too_long", "This took too long, so Harbor stopped it. Try again, or ask for less at once.");
             }
             _ => {}
         }

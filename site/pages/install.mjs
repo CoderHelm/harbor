@@ -53,8 +53,8 @@ ${question("Name", "", field("stage", "Install name", "Everything Harbor makes i
 </form>
 <aside aria-label="Your install">
 <h2>Cost per month</h2>
-<dl id="parts"><div><dt>Database</dt><dd>$43.80</dd></div><div><dt>Firewall</dt><dd>$8.00</dd></div><div><dt>Secrets</dt><dd>$0.80</dd></div><div><dt>Alarms</dt><dd>$3.20</dd></div></dl>
-<p class="total"><span>Fixed parts</span><span id="total">$55.80</span></p>
+<dl id="parts"><div><dt>Database</dt><dd>$43.80</dd></div><div><dt>Firewall</dt><dd>$8.00</dd></div><div><dt>Secrets</dt><dd>$0.80</dd></div><div><dt>Alarms</dt><dd>$3.50</dd></div></dl>
+<p class="total"><span>Fixed parts</span><span id="total">$56.10</span></p>
 <p class="small">You pay AWS. Storage and use come on top. These are the prices of us-east-1, read in December 2026, before tax. <a href="/docs/costs/">How this is worked out</a></p>
 <div class="launch"><a class="button main" id="launch" target="_blank" rel="noopener noreferrer" hidden>Launch stack</a><button class="button main" id="launch-off" type="button">Launch stack</button>
 <p class="small" id="state" role="status">This button needs JavaScript. You can install from a terminal instead.</p></div>

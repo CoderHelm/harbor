@@ -58,11 +58,11 @@ test("an answer that would stop the install is refused before AWS sees it", () =
 
 test("the cost is the one the docs work out", () => {
   const docs = readFileSync(new URL("../../docs/costs.md", import.meta.url), "utf8");
-  for (const said of [`$${PRICE.unit} an hour`, `${PRICE.hours} hours = **$43.80**`, "**$87.60**", "so $8,", "so $0.80", "so $3.20", "about **$56 a month**"]) assert.ok(docs.includes(said), said);
-  assert.equal(costs(usual).total.toFixed(2), "55.80");
-  assert.ok(page.includes('<span id="total">$55.80</span>'), "what is shown without a script");
-  assert.equal(costs({ ...usual, size: "1", standby: "on" }).total.toFixed(2), "187.20");
-  assert.equal(costs({ ...usual, region: "eu-west-1" }).total.toFixed(2), "47.80");
+  for (const said of [`$${PRICE.unit} an hour`, `${PRICE.hours} hours = **$43.80**`, "**$87.60**", "so $8,", "so $0.80", "so $3.50", "about **$56 a month**"]) assert.ok(docs.includes(said), said);
+  assert.equal(costs(usual).total.toFixed(2), "56.10");
+  assert.ok(page.includes('<span id="total">$56.10</span>'), "what is shown without a script");
+  assert.equal(costs({ ...usual, size: "1", standby: "on" }).total.toFixed(2), "187.50");
+  assert.equal(costs({ ...usual, region: "eu-west-1" }).total.toFixed(2), "48.10");
 });
 
 test("only a version is taken from the list of releases, and nothing when it does not look like one", async () => {
