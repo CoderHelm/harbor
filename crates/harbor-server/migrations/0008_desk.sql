@@ -231,7 +231,7 @@ CREATE TABLE desk.pay_method (
   asks      text
 );
 INSERT INTO desk.pay_method VALUES
-  ('card_terminal', 'Card', 1, NULL), ('cash', 'Cash', 2, NULL), ('on_account', 'On the member''s bill', 3, NULL),
+  ('card_terminal', 'Card', 1, NULL), ('cash', 'Cash', 2, NULL), ('on_account', 'On account', 3, NULL),
   ('credit', 'Account credit', 4, NULL), ('gift_card', 'Gift card', 5, 'Gift card number'),
   ('check', 'Check', 6, 'Check number'), ('wire', 'Wire', 7, 'Reference from the bank');
 

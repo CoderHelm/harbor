@@ -34,6 +34,7 @@ export function WayFields({ its, club, due, back, wrong }: { its: ReturnType<typ
       {method?.code === "on_account" && (payers.length > 1
         ? <Choose label="Whose account" value={way.payer || payers[0]!.person_id} onChange={(e) => setWay({ ...way, payer: e.target.value })}>{payers.map((p) => <option key={p.person_id} value={p.person_id}>{p.name}</option>)}</Choose>
         : <p>Goes on {payers[0]?.name}'s account.</p>)}
+      {method?.code === "on_account" && !back && <p className="quiet">Stays on the balance until it is paid.</p>}
       {method?.code === "cash" && !back && (
         <div className="cash">
           <MoneyField label="Cash received" optional currency={club.currency} value={way.given} onChange={(given) => setWay({ ...way, given })} />

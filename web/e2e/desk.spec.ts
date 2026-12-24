@@ -189,15 +189,21 @@ test("a code is one code, whatever happens while it arrives, and a name typed by
 
 test("ten scanned one behind the other all arrive whole, also with slow answers and while something is filled in", async () => {
   test.setTimeout(300_000);
-  const who = [...(await refused("no_membership", 10)), ...(await refused("ended", 10))].slice(0, 10), codes: string[] = [];
+  const who = [...(await refused("no_membership", 10)), ...(await refused("ended", 10))].slice(0, 10);
   expect(who).toHaveLength(10);
-  for (const p of who) codes.push((await get<{ code: string }>(`/v1/people/${p.id}/entry-code`)).code);
-  const sent: string[] = [], heard = (r: Request) => void (r.url().endsWith("/v1/desk/scan") && sent.push((r.postDataJSON() as { text: string }).text));
+  const sent: string[] = [], known: (string | null)[] = [];
+  const heard = (r: Request) => void (r.url().endsWith("/v1/desk/scan") && sent.push((r.postDataJSON() as { text: string }).text));
+  const answered = async (r: Response) => { if (r.url().endsWith("/v1/desk/scan")) known.push(((await r.json()) as { entry: { person_id: string | null } }).entry.person_id); };
   page.on("request", heard);
+  page.on("response", answered);
   const all = async (note: string) => {
-    sent.length = 0;
+    // A code is good for a minute, so every round reads its own.
+    const codes: string[] = [];
+    for (const p of who) codes.push((await get<{ code: string }>(`/v1/people/${p.id}/entry-code`)).code);
+    sent.length = known.length = 0;
     for (const c of codes) await scan(c);
     await expect.poll(() => sent, { message: note, timeout: 30_000 }).toEqual(codes);
+    await expect.poll(() => known, { message: `${note}, each answer is about its own person`, timeout: 30_000 }).toEqual(who.map((p) => p.id));
   };
   for (let n = 1; n <= 10; n++) { await openDesk(); await all(`round ${n}`); }
 
@@ -219,6 +225,7 @@ test("ten scanned one behind the other all arrive whole, also with slow answers 
   await page.unrouteAll({ behavior: "wait" });
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   page.off("request", heard);
+  page.off("response", answered);
   const { waiting } = await get<{ waiting: { person_id: string }[] }>(`/v1/desk/floor?club_id=${club}`);
   expect(waiting.map((w) => w.person_id)).toEqual(expect.arrayContaining(who.map((p) => p.id)));
 });

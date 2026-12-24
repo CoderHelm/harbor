@@ -75,7 +75,12 @@ export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, on
             </div>
           )}<div className="total"><dt>Total</dt><dd>{money(total, club.currency)}</dd></div></dl>
           {total > 0 ? <Button kind="main" onClick={() => { sell.clear(); setAsking(true); }}>Take {money(total, club.currency)}</Button> : <Button kind="main" busy={sell.busy} onClick={() => sell.go([])}>Hand out</Button>}
-          {account && payer && total > 0 && <Button busy={sell.busy && !asking} onClick={() => sell.go([{ method: "on_account", amount_minor: total, payer_id: payer.person_id }])}>Put on {payer.person_id === card?.person_id ? "the membership" : `${payer.name}'s`} bill</Button>}
+          {account && payer && total > 0 && (
+            <>
+              <Button aria-describedby="on-account" busy={sell.busy && !asking} onClick={() => sell.go([{ method: "on_account", amount_minor: total, payer_id: payer.person_id }])}>On account{payer.person_id !== card?.person_id && `, ${payer.name}`}</Button>
+              <p className="quiet" id="on-account">Stays on the balance until it is paid.</p>
+            </>
+          )}
           {problem}
         </section>
       )}
