@@ -51,20 +51,30 @@ jobs:
       fail-fast: false
       matrix:
         path: [server, aws]
-        name: [payments, waiting, beside, links, letting_go, one_bill]
+        name: [payments, waiting, beside, companies, links, letting_go, crossed, settlement, stopped, one_bill, billed_again]
         include:
           - name: payments
             parts: functions stories teams
           - name: waiting
             parts: readers months companies waiting worlds people
           - name: beside
-            parts: beside companies_beside
+            parts: beside
+          - name: companies
+            parts: companies_beside
           - name: links
             parts: links
           - name: letting_go
-            parts: letting_go left_out changed crossed
+            parts: letting_go left_out changed
+          - name: crossed
+            parts: crossed
+          - name: settlement
+            parts: settlement
+          - name: stopped
+            parts: stopped
           - name: one_bill
             parts: one_bill steps
+          - name: billed_again
+            parts: billed_again
           # Builds the program from before the update as well, which no function on AWS is here.
           - path: server
             name: updated
@@ -135,29 +145,6 @@ jobs:
           name: count
           path: count.txt
           retention-days: 30
-
-  # Started by hand. Nothing waits for it, and tally.py names what is told here and not above.
-  not_yet:
-    name: Stories Harbor does not pass yet, ${{ matrix.path }}
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        path: [server, aws]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: stories-${{ matrix.path }}
-      - run: crates/harbor-proof/run.sh
-        env:
-          PROOF_PATH: ${{ matrix.path }}
-          PROOF_PARTS: settlement billed_again stopped
 
   memberships:
     name: Memberships
