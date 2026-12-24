@@ -8,7 +8,6 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::debts::NEEDS_PERSON;
 use super::failures::{self, COLLECTS_UNTIL, ReturnRate};
 use super::ledger::OWING;
 use super::matching::{LATE, MatchFind, USUAL};
@@ -26,7 +25,7 @@ pub struct Waits {
     /// Accounts with something that is not paid, and all of it, with what is not due yet.
     pub debts: i64,
     pub debts_minor: i64,
-    /// Debts whose steps have come to one that needs a person.
+    /// Debts whose steps have come to one that needs a person. After a change of the rules it takes some minutes until this is true again.
     pub needs_person: i64,
     pub write_offs: i64,
     /// Payments and refunds the provider has not answered for.
@@ -107,8 +106,8 @@ async fn glances(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<
              CASE WHEN s.address IS NULL THEN 'address' END], NULL) AS missing
          FROM platform.club c LEFT JOIN billing.club_settings s ON s.club_id = c.id LEFT JOIN owing o ON o.club_id = c.id
          CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) t
-         CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE {NEEDS_PERSON}) AS needs_person
-           FROM billing.debt_case d JOIN billing.owing a ON a.account_id = d.account_id LEFT JOIN billing.owing_rules r ON r.club_id = a.club_id WHERE d.club_id = c.id AND d.state = 'open') d
+         CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE a.needs_person) AS needs_person
+           FROM billing.debt_case d JOIN billing.owing a ON a.account_id = d.account_id WHERE d.club_id = c.id AND d.state = 'open') d
          CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE by_card) AS late, count(*) FILTER (WHERE NOT by_card) AS to_deposit, coalesce(sum(kept) FILTER (WHERE NOT by_card), 0)::bigint AS to_deposit_minor
            FROM (SELECT p.how IN ('card', 'bank') AS by_card, p.taken_minor - (SELECT coalesce(sum(amount_minor), 0) FROM billing.refund WHERE payment_id = p.id AND state = 'done') AS kept
              FROM billing.payment p LEFT JOIN usual u ON u.provider_account_id = p.provider_account_id

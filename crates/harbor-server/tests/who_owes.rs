@@ -1,6 +1,7 @@
 //! The list of who owes reads rows that are kept ready. They have to say what the ledger and the rules say, always.
 #![allow(clippy::unwrap_used)]
 
+mod billing_help;
 mod common;
 
 use std::collections::BTreeSet;
@@ -8,9 +9,12 @@ use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::http::StatusCode;
+use billing_help::{dispute, world};
 use common::{Client, app, with_person};
 use harbor::billing::debts;
 use harbor::{app::App, demo};
+use serde_json::json;
 use sqlx::{AssertSqlSafe, PgPool, Row};
 use tracing::field::Field;
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
@@ -122,6 +126,12 @@ impl<S: tracing::Subscriber> Layer<S> for Alarms {
     }
 }
 
+/// How many clubs the list is about, for how many it is up to date, and whether new rules are the reason.
+async fn clubs(client: &Client) -> (i64, i64, bool) {
+    let page = client.get("/v1/billing/debts?limit=1").await.body;
+    (page["clubs"].as_i64().unwrap(), page["clubs_up_to_date"].as_i64().unwrap(), page["new_rules"].as_bool().unwrap())
+}
+
 async fn off(pool: &PgPool) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM platform.club c, billing.owing_off(c.id)").fetch_one(pool).await.unwrap()
 }
@@ -138,10 +148,13 @@ async fn the_list_is_what_the_ledger_and_the_rules_say_for_every_payer(pool: PgP
     let fill = &step[step.find("INSERT INTO billing.owing (account_id, club_id, currency, person_id").unwrap()..];
     sqlx::raw_sql(AssertSqlSafe(fill.to_string())).execute(&pool).await.unwrap();
     assert_eq!(off(&pool).await, 0);
-    let needs = same(&pool, &client, &ORDERS).await;
+    // Who needs a person is worked out by the regular work, and the list says for how many clubs that is done.
+    let begun = clubs(&client).await;
+    assert!(begun.1 < begun.0 && begun.2, "{begun:?}");
     debts::refresh(&app).await.unwrap();
     assert_eq!(off(&pool).await, 0);
-    assert_eq!(same(&pool, &client, &ORDERS[..1]).await, needs);
+    assert_eq!(clubs(&client).await, (begun.0, begun.0, false));
+    same(&pool, &client, &ORDERS).await;
 
     // A new name counts at once.
     let renamed = "UPDATE people.person SET last_name = 'Zzyx' WHERE id = (SELECT person_id FROM billing.owing WHERE open_minor > 0 AND person_id IS NOT NULL ORDER BY account_id LIMIT 1)";
@@ -149,13 +162,19 @@ async fn the_list_is_what_the_ledger_and_the_rules_say_for_every_payer(pool: PgP
     assert_eq!(off(&pool).await, 0);
     assert_eq!(client.get("/v1/billing/debts?search=zzyx").await.body["people"], 1);
 
-    // New rules of a club hold at once, before anything is worked out again.
+    // After new rules the list shows what was kept, says so, and does not work anything out while somebody waits.
+    let person = async || client.get("/v1/billing/debts?filter=person&limit=1").await.body["count"].as_i64().unwrap();
+    let before = person().await;
     sqlx::query("UPDATE billing.provider_account SET state = 'off'").execute(&pool).await.unwrap();
-    let all = same(&pool, &client, &ORDERS[..1]).await;
+    assert_eq!(person().await, before);
+    let behind_now = clubs(&client).await;
+    assert!(behind_now.1 < behind_now.0 && behind_now.2, "{behind_now:?}");
     debts::refresh(&app).await.unwrap();
+    assert!(person().await > before, "without a provider nobody can be charged, so more of them need somebody");
+    assert_eq!(clubs(&client).await, (begun.0, begun.0, false));
     let behind = "SELECT count(*) FROM billing.owing a JOIN billing.owing_rules r ON r.club_id = a.club_id JOIN billing.debt_case d ON d.account_id = a.account_id AND d.state = 'open' WHERE a.rules <> r.number";
     assert_eq!(sqlx::query_scalar::<_, i64>(behind).fetch_one(&pool).await.unwrap(), 0);
-    assert_eq!(same(&pool, &client, &ORDERS[..1]).await, all);
+    same(&pool, &client, &ORDERS[..1]).await;
 
     // Whatever makes a row wrong, the daily work finds it.
     let club: Uuid = sqlx::query_scalar("UPDATE billing.owing SET open_minor = open_minor + 1 WHERE account_id = (SELECT min(account_id::text)::uuid FROM billing.owing WHERE open_minor > 0) RETURNING club_id")
@@ -176,7 +195,7 @@ async fn the_list_is_what_the_ledger_and_the_rules_say_for_every_payer(pool: PgP
 /// Everything that has a time is put one day back and nothing else happens, as when a day passes without a change.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn days_that_pass_without_a_change_change_the_list_as_the_rules_do(pool: PgPool) {
-    let (_, client) = filled(&pool).await;
+    let (app, client) = filled(&pool).await;
     // Cards that rest for 30 days, from different days on, and one that can be used until today.
     let rest = "WITH picked AS (SELECT f.id, row_number() OVER (ORDER BY f.id) AS nr FROM billing.payment_failure f JOIN billing.debt_case d ON d.account_id = f.account_id AND d.state = 'open'
         JOIN billing.payment_method m ON m.id = f.method_id AND m.is_default AND m.ended_at IS NULL LIMIT 8)
@@ -201,6 +220,7 @@ async fn days_that_pass_without_a_change_change_the_list_as_the_rules_do(pool: P
             sqlx::query(AssertSqlSafe(format!("UPDATE billing.{table} SET {back}"))).execute(&mut *tx).await.unwrap();
         }
         tx.commit().await.unwrap();
+        debts::refresh(&app).await.unwrap();
         seen.insert(same(&pool, &client, &ORDERS[..1]).await);
         assert_eq!(off(&pool).await, 0);
     }
@@ -268,7 +288,7 @@ async fn every_table_the_rules_read_renews_the_rows(pool: PgPool) {
     .fetch_all(&pool)
     .await
     .unwrap();
-    // The number of the rules itself, and what is read only about a payment another system took. Such a payer is asked about each time.
+    // The number of the rules itself, and what is read only about a payment another system took. Such a payer is worked out again each time the regular work goes round.
     let known = [
         "billing.billed_days",
         "billing.owing_rules",
@@ -311,4 +331,66 @@ async fn postings_for_many_at_once_reach_each_of_them(pool: PgPool) {
     assert!(payers > 2);
     let after: i64 = sqlx::query_scalar(sums).fetch_one(&pool).await.unwrap();
     assert_eq!(after, before + owed + 500 * payers);
+}
+
+/// Whom Harbor charges is asked of the ledger and of the rules. A kept row that is wrong changes nothing about it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_is_charged_or_left_out_because_of_a_kept_row(pool: PgPool) {
+    let w = world(app(pool.clone()), &["good", "good", "declined"]).await;
+    // The bank takes a payment of the second one back, so nothing more is taken from that card.
+    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[1], "amount_minor": 5_000, "how": "stored", "more_than_owed": true })).await;
+    let payment = w.last(1).await.0;
+    assert_eq!(w.notice(dispute(payment, 5_000, "open"), "taken_back").await, StatusCode::OK);
+    let taken = w.provider_took().await;
+
+    // From here on nothing keeps the rows, and each says the opposite: the first and the third owe nothing and wait for a
+    // person, and the second is ready to be charged.
+    let still = "DO $$ DECLARE t record; BEGIN FOR t IN SELECT tgrelid::regclass AS name, tgname FROM pg_trigger WHERE tgname LIKE 'owing%' LOOP EXECUTE format('ALTER TABLE %s DISABLE TRIGGER %I', t.name, t.tgname); END LOOP; END $$";
+    sqlx::raw_sql(still).execute(&pool).await.unwrap();
+    let wrong = "INSERT INTO billing.owing (account_id, club_id, currency, open_minor, method_until, declined, needs_person, rules)
+        SELECT a.id, a.club_id, a.currency, 0, CASE WHEN a.id = $1 THEN date 'infinity' END, a.id <> $1, a.id <> $1, 0 FROM billing.account a
+        ON CONFLICT (account_id) DO UPDATE SET open_minor = 0, method_until = excluded.method_until, declined = excluded.declined, needs_person = excluded.needs_person, sure_until = 'infinity'";
+    assert_eq!(sqlx::query(wrong).bind(w.accounts[1]).execute(&pool).await.unwrap().rows_affected(), 3);
+
+    w.billed().await;
+    let asked = "SELECT account_id, state FROM billing.payment WHERE cause = 'run' ORDER BY state";
+    let asked: Vec<(Uuid, String)> = sqlx::query_as(asked).fetch_all(&pool).await.unwrap();
+    assert_eq!(asked, [(w.accounts[2], "declined".to_string()), (w.accounts[0], "paid".to_string())]);
+    assert_eq!(w.provider_took().await, taken + 12_900);
+    assert_eq!((w.owes(0).await, w.owes(2).await), (0, 12_900));
+}
+
+/// Only the list, the overview, and what keeps the rows may read them. Whatever charges, stops or writes to somebody is not among them.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn only_lists_read_the_kept_rows(pool: PgPool) {
+    let readers: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT p.proname::text FROM pg_proc p WHERE p.prosrc ~ 'billing\\.owing\\M' AND p.proname !~ '^(owing_|keep_owing$)'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(readers, Vec::<String>::new());
+    let views: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_views WHERE definition LIKE '%billing.owing%'").fetch_one(&pool).await.unwrap();
+    assert_eq!(views, 0);
+    let (mut folders, mut files) = (vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")], Vec::new());
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if std::fs::read_to_string(&path).is_ok_and(|text| text.contains("billing.owing") || text.contains("OWING")) {
+                files.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            }
+        }
+    }
+    files.sort();
+    assert_eq!(files, ["debts.rs", "ledger.rs", "overview.rs", "people.rs"]);
+    let debts = include_str!("../src/billing/debts.rs");
+    let inside: Vec<&str> = debts
+        .split("\nasync fn ")
+        .flat_map(|f| f.split("\npub async fn "))
+        .skip(1)
+        .filter(|f| f.contains("billing.owing"))
+        .map(|f| f.split('(').next().unwrap())
+        .collect();
+    assert_eq!(inside, ["refresh", "compare", "find"]);
 }

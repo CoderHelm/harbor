@@ -35,6 +35,7 @@ export function Owed() {
         <input type="search" aria-label="Find a payer" placeholder="Find a payer" value={search} onChange={(e) => setSearch(e.target.value)} />
         <select aria-label="Order" value={sort} onChange={(e) => setSort(e.target.value)}><option value="first">Most pressing first</option><option value="amount">Largest first</option><option value="oldest">Oldest first</option><option value="name">By name</option></select>
       </div>
+      {q.data && <Behind list={q.data} />}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !debts.length ? (filter || search ? <NothingHere /> : <p className="quiet">Nobody owes anything.</p>) : (
         <List label="Owed" first="Payer" rows={debts} id={(d) => d.account_id} name={(d) => d.payer ?? "Unknown"} sub={(d) => (club ? d.opened_on && `Since ${date(d.opened_on)}` : d.club)} open={(d) => setOpen(d.account_id)} current={open} old={q.isPlaceholderData}
           more={q.data.count > debts.length && limit < 200 ? { busy: q.isFetching, load: () => setLimit(200) } : undefined} columns={[
@@ -47,6 +48,12 @@ export function Owed() {
       {one && <OneDebt key={one.account_id} debt={one} onClose={() => setOpen(undefined)} />}
     </Page>
   );
+}
+
+/** Says so while the clubs are worked out again after a change of their rules. */
+function Behind({ list: q }: { list: Schemas["DebtPage"] }) {
+  if (q.clubs_up_to_date === q.clubs) return null;
+  return <p className="quiet" role="status">{q.new_rules && "New rules are being applied. "}{q.clubs === 1 ? "Who needs a call is up to date again in a few minutes." : `This list is up to date for ${q.clubs_up_to_date} of ${q.clubs} clubs.`}</p>;
 }
 
 /** What somebody at the club has to do next, when it is not Harbor. */

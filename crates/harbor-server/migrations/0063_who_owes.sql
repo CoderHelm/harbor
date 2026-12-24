@@ -53,10 +53,6 @@ END $$;
 CREATE OR REPLACE FUNCTION billing.needs_person(d billing.debt_case) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT billing.needs_person(d, billing.cannot_charge(d.account_id, NULL, 'retry'))
 $$;
-CREATE FUNCTION billing.case_needs_person(debt uuid) RETURNS boolean LANGUAGE plpgsql STABLE AS $$
-BEGIN
-  RETURN (SELECT billing.needs_person(d) FROM billing.debt_case d WHERE d.id = debt);
-END $$;
 
 CREATE OR REPLACE FUNCTION billing.first_try(payer uuid, method uuid) RETURNS uuid LANGUAGE plpgsql STABLE AS $$
 BEGIN
@@ -93,10 +89,12 @@ CREATE FUNCTION billing.last_try(payer uuid) RETURNS TABLE (state text, text tex
   WHERE p.account_id = payer AND p.how IN ('card', 'bank') AND p.cause <> 'history' ORDER BY p.id DESC LIMIT 1
 $$;
 
--- Counts the changes to a club's steps, providers and time zone. They are about all its payers at once.
+-- Counts the changes to a club's steps, providers and time zone. They are about all its payers at once, so their rows are
+-- worked out again bit by bit. `done` is the number that all of them have.
 CREATE TABLE billing.owing_rules (
   club_id uuid PRIMARY KEY REFERENCES platform.club (id),
-  number  bigint NOT NULL
+  number  bigint NOT NULL,
+  done    bigint NOT NULL
 );
 
 -- No link to the account, because joining two people moves every row that has one.
@@ -121,9 +119,10 @@ CREATE TABLE billing.owing (
 CREATE INDEX owing_club ON billing.owing (club_id) WHERE open_minor > 0;
 CREATE INDEX owing_person ON billing.owing (person_id);
 CREATE INDEX owing_company ON billing.owing (company_id);
+CREATE INDEX owing_sure ON billing.owing (sure_until) WHERE sure_until < 'infinity';
 
 -- Until when billing.needs_person says the same without a change. Only the limits of 30 days end by themselves. What
--- another system took is looked at each time. An hour early, for days that are not 24 hours long.
+-- another system took is asked again each time the work goes round. An hour early, for days that are not 24 hours long.
 CREATE FUNCTION billing.sure_until(d billing.debt_case) RETURNS timestamptz LANGUAGE plpgsql STABLE AS $$
 BEGIN
   RETURN CASE
@@ -246,9 +245,12 @@ CREATE TRIGGER owing_changed AFTER UPDATE ON billing.account FOR EACH ROW
   EXECUTE FUNCTION billing.owing_account();
 
 CREATE FUNCTION billing.owing_rules_changed() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE club uuid := CASE WHEN TG_TABLE_NAME = 'club' THEN to_jsonb(NEW) ->> 'id' ELSE to_jsonb(NEW) ->> 'club_id' END;
+DECLARE club uuid := CASE WHEN TG_TABLE_NAME = 'club' THEN to_jsonb(NEW) ->> 'id' ELSE to_jsonb(NEW) ->> 'club_id' END; owes boolean;
 BEGIN
-  INSERT INTO billing.owing_rules AS r (club_id, number) VALUES (club, 1) ON CONFLICT (club_id) DO UPDATE SET number = r.number + 1;
+  -- Without a debt there is nobody to work out again.
+  owes := EXISTS (SELECT 1 FROM billing.debt_case d WHERE d.club_id = club AND d.state = 'open');
+  INSERT INTO billing.owing_rules AS r (club_id, number, done) VALUES (club, 1, CASE WHEN owes THEN 0 ELSE 1 END)
+    ON CONFLICT (club_id) DO UPDATE SET number = r.number + 1, done = CASE WHEN owes THEN r.done ELSE r.number + 1 END;
   RETURN NULL;
 END $$;
 CREATE TRIGGER owing_rules AFTER INSERT OR UPDATE ON billing.debt_step FOR EACH ROW EXECUTE FUNCTION billing.owing_rules_changed();
@@ -271,7 +273,7 @@ CREATE TRIGGER owing_name AFTER UPDATE ON people.person FOR EACH ROW WHEN ((OLD.
 CREATE TRIGGER owing_name AFTER UPDATE ON people.company FOR EACH ROW WHEN (OLD.name IS DISTINCT FROM NEW.name) EXECUTE FUNCTION billing.owing_name();
 
 -- Whoever owes nothing has no row until something changes. Who needs a person takes long to work out for many, so the
--- number of the rules is one that no club has: the list asks for each until the work of the next minutes has done them.
+-- number of the rules is one that no club has: the work of the next minutes does them, and the list says so until then.
 INSERT INTO billing.owing (account_id, club_id, currency, person_id, company_id, payer, open_minor, method_until, declined, rules)
   SELECT a.id, a.club_id, a.currency, a.person_id, a.company_id, lower(coalesce(p.first_name || ' ' || p.last_name, k.name)), coalesce(o.minor, 0),
     CASE WHEN m.id IS NOT NULL THEN coalesce(m.expires_on, 'infinity') END, coalesce(l.state = 'declined', false), CASE WHEN d.id IS NULL THEN 0 ELSE -1 END
@@ -281,3 +283,5 @@ INSERT INTO billing.owing (account_id, club_id, currency, person_id, company_id,
     LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company k ON k.id = a.company_id
     LEFT JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL
     LEFT JOIN LATERAL (SELECT t.state FROM billing.last_try(d.account_id) t) l ON true;
+INSERT INTO billing.owing_rules AS r (club_id, number, done) SELECT DISTINCT club_id, 0, -1 FROM billing.debt_case WHERE state = 'open'
+  ON CONFLICT (club_id) DO UPDATE SET done = -1;

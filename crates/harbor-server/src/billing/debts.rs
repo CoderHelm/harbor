@@ -373,6 +373,12 @@ pub struct DebtPage {
     pub companies: i64,
     /// All that is not paid, by currency.
     pub total: Vec<super::invoices::Sum>,
+    /// How many clubs this is about, and for how many of them `needs_person` has been worked out by the rules of today. For the
+    /// others it is what it was before, until the regular work has reached them. Amounts are always those of now.
+    pub clubs: i64,
+    pub clubs_up_to_date: i64,
+    /// Whether clubs are waiting because their rules have changed.
+    pub new_rules: bool,
 }
 
 fn rows() -> String {
@@ -409,17 +415,12 @@ fn rows() -> String {
     )
 }
 
-/// Whether a person has to do something about debt `d` of kept row `a`, where `r` counts the changes to the rules of its
-/// club. Asked again where time or the rules may have changed the answer.
-pub const NEEDS_PERSON: &str =
-    "CASE WHEN a.sure_until > now() AND a.rules = coalesce(r.number, 0) THEN a.needs_person ELSE billing.case_needs_person(d.id) END";
-
-/// Works out again what time or new rules may have changed, for a minute at most. What is left waits for the next time,
-/// and whoever reads before that asks for each one.
+/// Works out again what time or new rules may have changed, club by club and for a minute at most. What is left waits for
+/// the next time. Until then the lists show what was kept, and say so.
 pub async fn refresh(app: &App) -> Result<()> {
     let due: Vec<Uuid> = sqlx::query_scalar(
         "SELECT a.account_id FROM billing.debt_case d JOIN billing.owing a ON a.account_id = d.account_id LEFT JOIN billing.owing_rules r ON r.club_id = a.club_id
-         WHERE d.state = 'open' AND ((a.sure_until <= now() AND a.sure_until > '-infinity') OR a.rules <> coalesce(r.number, 0)) ORDER BY a.account_id",
+         WHERE d.state = 'open' AND (a.sure_until <= now() OR a.rules <> coalesce(r.number, 0)) ORDER BY a.sure_until = '-infinity', a.club_id, a.account_id",
     )
     .fetch_all(&app.pool)
     .await?;
@@ -430,6 +431,12 @@ pub async fn refresh(app: &App) -> Result<()> {
         }
         sqlx::query("SELECT billing.keep_owing($1)").bind(some).execute(&app.pool).await?;
     }
+    sqlx::query(
+        "UPDATE billing.owing_rules r SET done = r.number WHERE r.club_id IN (SELECT club_id FROM billing.owing_rules WHERE done <> number FOR UPDATE SKIP LOCKED)
+           AND NOT EXISTS (SELECT 1 FROM billing.debt_case d JOIN billing.owing a ON a.account_id = d.account_id WHERE d.state = 'open' AND a.club_id = r.club_id AND a.rules <> r.number)",
+    )
+    .execute(&app.pool)
+    .await?;
     Ok(())
 }
 
@@ -463,11 +470,14 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<DebtFi
         Some("name") => "payer",
         Some(_) => return Err(Error::invalid("sort", "That is not something debts can be sorted by.")),
     };
+    // Clubs of whose payers some have to be worked out again, because of new rules or because time went on.
+    const BEHIND: &str = "SELECT club_id, true AS new_rules FROM billing.owing_rules WHERE done <> number
+        UNION ALL SELECT club_id, false FROM billing.owing WHERE sure_until < 'infinity' AND sure_until > '-infinity' AND sure_until <= now()";
     const NO_METHOD: &str = "(a.method_until IS NULL OR a.method_until < c.today)";
     const WRITE_OFF: &str = "coalesce(d.id IN (SELECT case_id FROM billing.write_off WHERE state = 'asked'), false)";
     let filter = match q.filter.as_deref() {
         None | Some("") => "true",
-        Some("person") => &format!("d.id IS NOT NULL AND {NEEDS_PERSON}"),
+        Some("person") => "d.id IS NOT NULL AND a.needs_person",
         Some("promised") => "d.promised_on IS NOT NULL",
         Some("no_method") => &format!("d.id IS NOT NULL AND {NO_METHOD}"),
         Some("declined") => "d.id IS NOT NULL AND a.declined",
@@ -475,26 +485,24 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<DebtFi
         Some("write_off") => WRITE_OFF,
         Some(_) => return Err(Error::invalid("filter", "That is not something debts can be filtered by.")),
     };
-    // Worked out for all of them only where the order asks for it.
-    let needs = if order.contains("needs_person") { &format!("d.id IS NOT NULL AND {NEEDS_PERSON}") } else { "false" };
     // The name is wide, and only one order asks for it.
     let name = if order == "payer" { "a.payer" } else { "NULL::text" };
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
     let sql = format!(
         "WITH k AS MATERIALIZED (
-           SELECT a.account_id, a.person_id, a.company_id, a.currency, a.open_minor, d.id, d.opened_on, d.promised_on, {NO_METHOD} AS no_method, {WRITE_OFF} AS write_off, {needs} AS needs_person, {name} AS payer
+           SELECT a.account_id, a.person_id, a.company_id, a.currency, a.open_minor, d.id, d.opened_on, d.promised_on, {NO_METHOD} AS no_method, {WRITE_OFF} AS write_off, d.id IS NOT NULL AND a.needs_person AS needs_person, {name} AS payer
            FROM billing.owing a JOIN (SELECT id, (now() AT TIME ZONE time_zone)::date AS today FROM platform.club OFFSET 0) c ON c.id = a.club_id
-             LEFT JOIN billing.owing_rules r ON r.club_id = a.club_id
              LEFT JOIN (SELECT id, account_id, opened_on, promised_on FROM billing.debt_case WHERE state = 'open') d ON d.account_id = a.account_id
            WHERE a.open_minor > 0 AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND ($2::uuid IS NULL OR a.club_id = $2) AND ($3::text IS NULL OR a.payer LIKE $3) AND {filter}),
+         p AS MATERIALIZED (SELECT account_id, needs_person, row_number() OVER (ORDER BY {order}, account_id) AS place FROM k ORDER BY place LIMIT $4 OFFSET $5),
          s AS (SELECT currency::text AS currency, count(*) AS n, sum(open_minor)::bigint AS minor FROM k GROUP BY 1)
-         SELECT ARRAY(SELECT account_id FROM k ORDER BY {order}, account_id LIMIT $4 OFFSET $5), (SELECT coalesce(sum(n), 0)::bigint FROM s),
+         SELECT ARRAY(SELECT account_id FROM p ORDER BY place), ARRAY(SELECT needs_person FROM p ORDER BY place), (SELECT coalesce(sum(n), 0)::bigint FROM s),
            (SELECT count(*) FROM (SELECT FROM k WHERE person_id IS NOT NULL GROUP BY person_id) x), (SELECT count(*) FROM (SELECT FROM k WHERE company_id IS NOT NULL GROUP BY company_id) x),
            ARRAY(SELECT currency FROM s ORDER BY currency), ARRAY(SELECT minor FROM s ORDER BY currency)"
     );
-    type Found = (Vec<Uuid>, i64, i64, i64, Vec<String>, Vec<i64>);
+    type Found = (Vec<Uuid>, Vec<bool>, i64, i64, i64, Vec<String>, Vec<i64>);
     // Read for the filters it has: a plan that is kept for all of them is a slow one for some.
-    let (page, count, people, companies, currencies, sums): Found = sqlx::query_as(fixed(sql))
+    let (page, needs, count, people, companies, currencies, sums): Found = sqlx::query_as(fixed(sql))
         .persistent(false)
         .bind(&clubs)
         .bind(q.club_id)
@@ -505,9 +513,22 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<DebtFi
         .await?;
     let mut debts: Vec<Debt> = sqlx::query_as(fixed(format!("{} WHERE a.id = ANY($1)", rows()))).bind(&page).fetch_all(&app.pool).await?;
     debts.sort_by_key(|d| page.iter().position(|id| *id == d.account_id));
+    // As they were sorted and filtered.
+    for d in &mut debts {
+        d.needs_person = page.iter().position(|id| *id == d.account_id).is_some_and(|n| needs[n]);
+    }
     debts.iter_mut().for_each(Debt::say);
     let total = currencies.into_iter().zip(sums).map(|(currency, amount_minor)| super::invoices::Sum { currency, amount_minor }).collect();
-    Ok(Json(DebtPage { debts, count, people, companies, total }))
+    let (at_clubs, up_to_date, new_rules): (i64, i64, bool) = sqlx::query_as(fixed(format!(
+        "SELECT count(*), count(*) FILTER (WHERE b.club_id IS NULL), coalesce(bool_or(b.new_rules), false) FROM platform.club c
+           LEFT JOIN (SELECT club_id, bool_or(new_rules) AS new_rules FROM ({BEHIND}) x GROUP BY club_id) b ON b.club_id = c.id
+         WHERE ($1::uuid[] IS NULL OR c.id = ANY($1)) AND ($2::uuid IS NULL OR c.id = $2)"
+    )))
+    .bind(&clubs)
+    .bind(q.club_id)
+    .fetch_one(&app.pool)
+    .await?;
+    Ok(Json(DebtPage { debts, count, people, companies, total, clubs: at_clubs, clubs_up_to_date: up_to_date, new_rules }))
 }
 
 /// What is being collected from a payer.
