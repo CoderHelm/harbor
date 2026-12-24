@@ -43,28 +43,26 @@ Parameters:
     Description: "The ARN of the secret RDS keeps the password of harbor-hosted in. Empty only until the stack is there."
 Rules:
   Region:
-    Assertions:
-      - Assert: { "Fn::Equals": [{ Ref: "AWS::Region" }, "us-east-1"] }
-        AssertDescription: "Harbor's own address needs a certificate from us-east-1, so its stacks and these roles are there."
+    Assertions: [{ Assert: { "Fn::Equals": [!Ref "AWS::Region", "us-east-1"] }, AssertDescription: "Harbor's own address needs a certificate from us-east-1, so its stacks and these roles are there." }]
   Website:
     Assertions:
-      - Assert: { "Fn::Or": [{ "Fn::Equals": [{ Ref: SiteDistribution }, ""] }, { "Fn::Not": [{ "Fn::Equals": [{ Ref: SiteHeaders }, ""] }] }] }
+      - Assert: { "Fn::Or": [{ "Fn::Equals": [!Ref "SiteDistribution", ""] }, { "Fn::Not": [{ "Fn::Equals": [!Ref "SiteHeaders", ""] }] }] }
         AssertDescription: "Fill in SiteHeaders, the policy for the website's headers. infra/deploys/README.md says where it is."
   Zone:
     Assertions:
-      - Assert: { "Fn::Or": [{ "Fn::And": [{ "Fn::Equals": [{ Ref: DemoHost }, ""] }, { "Fn::Equals": [{ Ref: HostedHost }, ""] }] }, { "Fn::Not": [{ "Fn::Equals": [{ Ref: Zone }, ""] }] }] }
+      - Assert: { "Fn::Or": [{ "Fn::And": [{ "Fn::Equals": [!Ref "DemoHost", ""] }, { "Fn::Equals": [!Ref "HostedHost", ""] }] }, { "Fn::Not": [{ "Fn::Equals": [!Ref "Zone", ""] }] }] }
         AssertDescription: "Fill in Zone, the zone the addresses are in."
 Conditions:
-  MakesProvider: { "Fn::Equals": [{ Ref: MakeProvider }, "yes"] }
-  HasWebsite: { "Fn::Not": [{ "Fn::Equals": [{ Ref: SiteDistribution }, ""] }] }
-  HasDemo: { "Fn::Not": [{ "Fn::Equals": [{ Ref: DemoHost }, ""] }] }
-  DemoHasGateway: { "Fn::Not": [{ "Fn::Equals": [{ Ref: DemoGateway }, ""] }] }
-  DemoHasSecret: { "Fn::Not": [{ "Fn::Equals": [{ Ref: DemoSecret }, ""] }] }
-  MakingDemo: { "Fn::Equals": [{ Ref: Making }, demo] }
-  HasHosted: { "Fn::Not": [{ "Fn::Equals": [{ Ref: HostedHost }, ""] }] }
-  HostedHasGateway: { "Fn::Not": [{ "Fn::Equals": [{ Ref: HostedGateway }, ""] }] }
-  HostedHasSecret: { "Fn::Not": [{ "Fn::Equals": [{ Ref: HostedSecret }, ""] }] }
-  MakingHosted: { "Fn::Equals": [{ Ref: Making }, hosted] }
+  MakesProvider: { "Fn::Equals": [!Ref "MakeProvider", "yes"] }
+  HasWebsite: { "Fn::Not": [{ "Fn::Equals": [!Ref "SiteDistribution", ""] }] }
+  HasDemo: { "Fn::Not": [{ "Fn::Equals": [!Ref "DemoHost", ""] }] }
+  DemoHasGateway: { "Fn::Not": [{ "Fn::Equals": [!Ref "DemoGateway", ""] }] }
+  DemoHasSecret: { "Fn::Not": [{ "Fn::Equals": [!Ref "DemoSecret", ""] }] }
+  MakingDemo: { "Fn::Equals": [!Ref "Making", demo] }
+  HasHosted: { "Fn::Not": [{ "Fn::Equals": [!Ref "HostedHost", ""] }] }
+  HostedHasGateway: { "Fn::Not": [{ "Fn::Equals": [!Ref "HostedGateway", ""] }] }
+  HostedHasSecret: { "Fn::Not": [{ "Fn::Equals": [!Ref "HostedSecret", ""] }] }
+  MakingHosted: { "Fn::Equals": [!Ref "Making", hosted] }
 Resources:
   Provider:
     Type: "AWS::IAM::OIDCProvider"
@@ -84,9 +82,9 @@ Resources:
         Statement:
           - Effect: Allow
             Action: "sts:AssumeRoleWithWebIdentity"
-            Principal: { Federated: { "Fn::If": [MakesProvider, { Ref: Provider }, { "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com" }] } }
+            Principal: { Federated: { "Fn::If": [MakesProvider, !Ref "Provider", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"] } }
             Condition:
-              StringEquals: { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com", "token.actions.githubusercontent.com:sub": { "Fn::Sub": "repo:${Owner}/${Repository}:environment:website" } }
+              StringEquals: { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com", "token.actions.githubusercontent.com:sub": !Sub "repo:${Owner}/${Repository}:environment:website" }
       Policies:
         - PolicyName: website
           PolicyDocument:
@@ -102,7 +100,7 @@ Resources:
                   - "cloudformation:ExecuteChangeSet"
                   - "cloudformation:DeleteChangeSet"
                   - "cloudformation:GetTemplateSummary"
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/harbor-site/*" }]
+                Resource: [!Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/harbor-site/*"]
               - { Effect: Allow, Action: "cloudformation:GetTemplateSummary", Resource: ["*"] }
               - Effect: Allow
                 Action:
@@ -113,8 +111,8 @@ Resources:
                   - "s3:PutEncryptionConfiguration"
                   - "s3:GetLifecycleConfiguration"
                   - "s3:PutLifecycleConfiguration"
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-site-${AWS::AccountId}" }]
-              - { Effect: Allow, Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-site-${AWS::AccountId}/*" }] }
+                Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-site-${AWS::AccountId}"]
+              - { Effect: Allow, Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-site-${AWS::AccountId}/*"] }
               - Effect: Allow
                 Action:
                   - "cloudfront:CreateInvalidation"
@@ -123,13 +121,13 @@ Resources:
                   - "cloudfront:GetDistributionConfig"
                   - "cloudfront:UpdateDistribution"
                   - "cloudfront:ListTagsForResource"
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${SiteDistribution}" }]
+                Resource: [!Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${SiteDistribution}"]
               - Effect: Allow
                 Action: ["cloudfront:DescribeFunction", "cloudfront:GetFunction", "cloudfront:UpdateFunction", "cloudfront:PublishFunction", "cloudfront:ListTagsForResource"]
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/harbor-site-*" }]
+                Resource: [!Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/harbor-site-*"]
               - Effect: Allow
                 Action: "cloudfront:UpdateResponseHeadersPolicy"
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:response-headers-policy/${SiteHeaders}" }]
+                Resource: [!Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:response-headers-policy/${SiteHeaders}"]
               - { Effect: Allow, Action: ["cloudfront:GetOriginAccessControl", "cloudfront:GetResponseHeadersPolicy"], Resource: ["*"] }
       Tags: [{ Key: Name, Value: "harbor-deploys-website-github" }]
   Demo:
@@ -145,9 +143,9 @@ Resources:
         Statement:
           - Effect: Allow
             Action: "sts:AssumeRoleWithWebIdentity"
-            Principal: { Federated: { "Fn::If": [MakesProvider, { Ref: Provider }, { "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com" }] } }
+            Principal: { Federated: { "Fn::If": [MakesProvider, !Ref "Provider", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"] } }
             Condition:
-              StringEquals: { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com", "token.actions.githubusercontent.com:sub": { "Fn::Sub": "repo:${Owner}/${Repository}:environment:demo" } }
+              StringEquals: { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com", "token.actions.githubusercontent.com:sub": !Sub "repo:${Owner}/${Repository}:environment:demo" }
       Policies:
         - PolicyName: start
           PolicyDocument:
@@ -163,31 +161,36 @@ Resources:
                   - "cloudformation:DeleteChangeSet"
                   - "cloudformation:ExecuteChangeSet"
                   - "cloudformation:GetTemplate"
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/harbor-demo/*" }]
+                Resource: [!Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/harbor-demo/*"]
               - Effect: Allow
                 Action: ["cloudformation:CreateChangeSet", "cloudformation:UpdateStack"]
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/harbor-demo/*" }]
-                Condition: { StringEquals: { "cloudformation:RoleArn": { "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-deploys/harbor-deploys-demo-service" } } }
+                Resource: [!Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/harbor-demo/*"]
+                Condition: { StringEquals: { "cloudformation:RoleArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-deploys/harbor-deploys-demo-service" } }
               - "Fn::If":
                   - MakingDemo
                   - Effect: Allow
                     Action: "cloudformation:CreateStack"
-                    Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/harbor-demo/*" }]
-                    Condition: { StringEquals: { "cloudformation:RoleArn": { "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-deploys/harbor-deploys-demo-service" } } }
-                  - { Ref: "AWS::NoValue" }
+                    Resource: [!Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/harbor-demo/*"]
+                    Condition: { StringEquals: { "cloudformation:RoleArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-deploys/harbor-deploys-demo-service" } }
+                  - !Ref "AWS::NoValue"
               - { Effect: Allow, Action: "cloudformation:GetTemplateSummary", Resource: ["*"] }
               - Effect: Allow
+                Action: ["iam:GetPolicy", "iam:GetPolicyVersion"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/harbor-deploys/harbor-deploys-demo-service-limit"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/harbor-deploys/harbor-deploys-demo-parts-limit"
+              - Effect: Allow
                 Action: "iam:PassRole"
-                Resource: { "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-deploys/harbor-deploys-demo-service" }
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-deploys/harbor-deploys-demo-service"
                 Condition: { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } }
               - Effect: Allow
                 Action: ["s3:CreateBucket", "s3:DeleteBucket", "s3:PutObject", "s3:GetObject", "s3:DeleteObject"]
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-install-${AWS::AccountId}-*" }, { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-install-${AWS::AccountId}-*/*" }]
-                Condition: { StringEquals: { "aws:ResourceAccount": { Ref: "AWS::AccountId" } } }
+                Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-install-${AWS::AccountId}-*", !Sub "arn:${AWS::Partition}:s3:::harbor-install-${AWS::AccountId}-*/*"]
+                Condition: { StringEquals: { "aws:ResourceAccount": !Ref "AWS::AccountId" } }
               - Effect: Allow
                 Action: "s3:PutObject"
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-demo-release-*/v*/harbor.zip" }]
-                Condition: { StringEquals: { "aws:ResourceAccount": { Ref: "AWS::AccountId" } } }
+                Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-demo-release-*/v*/harbor.zip"]
+                Condition: { StringEquals: { "aws:ResourceAccount": !Ref "AWS::AccountId" } }
       Tags: [{ Key: Name, Value: "harbor-deploys-demo-github" }]
   DemoService:
     Type: "AWS::IAM::Role"
@@ -196,15 +199,11 @@ Resources:
       Path: "/harbor-deploys/"
       RoleName: "harbor-deploys-demo-service"
       Description: "CloudFormation makes harbor-demo with this."
-      PermissionsBoundary: { Ref: DemoLimit }
+      PermissionsBoundary: !Ref "DemoLimit"
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal: { Service: "cloudformation.amazonaws.com" }
-            Action: "sts:AssumeRole"
-            Condition: { StringEquals: { "aws:SourceAccount": { Ref: "AWS::AccountId" } } }
-      ManagedPolicyArns: [{ Ref: DemoLimit }]
+        Statement: [{ Effect: Allow, Principal: { Service: "cloudformation.amazonaws.com" }, Action: "sts:AssumeRole", Condition: { StringEquals: { "aws:SourceAccount": !Ref "AWS::AccountId" } } }]
+      ManagedPolicyArns: [!Ref "DemoLimit"]
       Tags: [{ Key: Name, Value: "harbor-deploys-demo-service" }]
   DemoLimit:
     Type: "AWS::IAM::ManagedPolicy"
@@ -219,79 +218,73 @@ Resources:
           - Effect: Allow
             Action: ["lambda:*", "sqs:*", "sns:*", "events:*", "logs:*", "cloudwatch:*", "rds:*", "wafv2:*", "cloudfront:*"]
             Resource:
-              - { "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:harbor-demo-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:harbor-demo-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/harbor-demo" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/harbor-demo-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/*/harbor-demo*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:harbor-demo-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/harbor-demo" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-demo" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-demo-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/webacl/harbor-demo/*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/harbor-demo-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*pg:default.*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:og:default:*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/managedruleset/*/*" }
-          - Effect: Allow
-            Action: ["ses:*Configuration*", "ses:*ag*"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/harbor-demo" }]
+              - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-*"
+              - !Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:harbor-demo-*"
+              - !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:harbor-demo-*"
+              - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/harbor-demo"
+              - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/harbor-demo-*"
+              - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/*/harbor-demo*"
+              - !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:harbor-demo-*"
+              - !Sub "arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/harbor-demo"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-demo"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-demo-*"
+              - !Sub "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/webacl/harbor-demo/*"
+              - !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/harbor-demo-*"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*pg:default.*"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:og:default:*"
+              - !Sub "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/managedruleset/*/*"
+          - { Effect: Allow, Action: ["ses:*Configuration*", "ses:*ag*"], Resource: [!Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/harbor-demo"] }
           - Effect: Allow
             Action: ["s3:CreateBucket", "s3:DeleteBucket*", "s3:GetBucket*", "s3:Get*Configuration", "s3:List*", "s3:PutBucket*", "s3:Put*Configuration", "s3:*agResource"]
-            Resource:
-              - { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-demo-release-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-demo-files-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-demo-kept-*" }
+            Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-demo-release-*", !Sub "arn:${AWS::Partition}:s3:::harbor-demo-files-*", !Sub "arn:${AWS::Partition}:s3:::harbor-demo-kept-*"]
           - Effect: Allow
             Action: "s3:GetObject"
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-demo-release-*/*" }, { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-install-${AWS::AccountId}-*/*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-demo-release-*/*", !Sub "arn:${AWS::Partition}:s3:::harbor-install-${AWS::AccountId}-*/*"]
           - { Effect: Allow, Action: ["ec2:*", "cognito-idp:*", "cloudfront:*", "acm:*"], Resource: ["*"], Condition: { StringEquals: { "aws:ResourceTag/harbor:install": "harbor-demo" } } }
           - Effect: Allow
             Action: "ec2:CreateVpc"
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc/*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc/*"]
             Condition: { StringEquals: { "aws:RequestTag/harbor:install": "harbor-demo" } }
           - Effect: Allow
             Action: ["ec2:CreateSubnet", "ec2:CreateSecurityGroup", "ec2:CreateRouteTable", "ec2:CreateVpcEndpoint"]
             Resource:
-              - { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:route-table/*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc-endpoint/*" }
+              - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/*"
+              - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*"
+              - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:route-table/*"
+              - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc-endpoint/*"
             Condition: { StringEquals: { "aws:RequestTag/harbor:install": "harbor-demo" } }
           - Effect: Allow
             Action: "ec2:CreateTags"
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:*/*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:*/*"]
             Condition: { StringEquals: { "aws:RequestTag/harbor:install": "harbor-demo", "ec2:CreateAction": [CreateVpc, CreateSubnet, CreateSecurityGroup, CreateRouteTable, CreateVpcEndpoint] } }
-          - { Effect: Allow, Action: "ec2:AuthorizeSecurityGroup*gress", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group-rule/*" }] }
+          - { Effect: Allow, Action: "ec2:AuthorizeSecurityGroup*gress", Resource: [!Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group-rule/*"] }
           - Effect: Allow
             Action: "lambda:*EventSourceMapping"
             Resource: ["*"]
-            Condition: { ArnLike: { "lambda:FunctionArn": { "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-*" } } }
+            Condition: { ArnLike: { "lambda:FunctionArn": !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-*" } }
           - "Fn::If":
               - MakingDemo
               - Effect: Allow
                 Action: "apigateway:*"
                 Resource:
-                  - { "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis" }
-                  - { "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*" }
-                  - { "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*" }
+                  - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis"
+                  - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*"
+                  - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*"
               - "Fn::If":
                   - DemoHasGateway
                   - Effect: Allow
                     Action: "apigateway:*"
-                    Resource:
-                      - { "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${DemoGateway}" }
-                      - { "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${DemoGateway}/*" }
-                  - { Ref: "AWS::NoValue" }
+                    Resource: [!Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${DemoGateway}", !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${DemoGateway}/*"]
+                  - !Ref "AWS::NoValue"
           - Effect: Allow
             Action: "route53:ChangeResourceRecordSets"
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:route53:::hostedzone/${Zone}" }]
+            Resource: [!Sub "arn:${AWS::Partition}:route53:::hostedzone/${Zone}"]
             Condition:
-              "ForAllValues:StringLike": { "route53:ChangeResourceRecordSetsNormalizedRecordNames": [{ Ref: DemoHost }, { "Fn::Sub": "*.${DemoHost}" }] }
+              "ForAllValues:StringLike": { "route53:ChangeResourceRecordSetsNormalizedRecordNames": [!Ref "DemoHost", !Sub "*.${DemoHost}"] }
               "Null": { "route53:ChangeResourceRecordSetsNormalizedRecordNames": "false" }
-          - { Effect: Allow, Action: ["route53:GetHostedZone", "route53:ListResourceRecordSets"], Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:route53:::hostedzone/${Zone}" }] }
-          - { Effect: Allow, Action: "route53:GetChange", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:route53:::change/*" }] }
+          - Effect: Allow
+            Action: ["route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:GetChange"]
+            Resource: [!Sub "arn:${AWS::Partition}:route53:::hostedzone/${Zone}", !Sub "arn:${AWS::Partition}:route53:::change/*"]
           - Effect: Allow
             Action:
               - "ec2:Describe*"
@@ -299,22 +292,24 @@ Resources:
               - "logs:Describe*"
               - "cloudwatch:DescribeAlarms"
               - "cognito-idp:DescribeUserPoolDomain"
-              - "logs:CreateLogDelivery"
-              - "logs:GetLogDelivery"
-              - "logs:ListLogDeliveries"
-              - "logs:UpdateLogDelivery"
               - "cloudfront:CreateFunction"
+              - { "Fn::If": [MakingDemo, !Ref "AWS::NoValue", "logs:CreateLogDelivery"] }
+              - { "Fn::If": [MakingDemo, !Ref "AWS::NoValue", "logs:GetLogDelivery"] }
+              - { "Fn::If": [MakingDemo, !Ref "AWS::NoValue", "logs:ListLogDeliveries"] }
+              - { "Fn::If": [MakingDemo, !Ref "AWS::NoValue", "logs:UpdateLogDelivery"] }
+              - { "Fn::If": [MakingDemo, "logs:*LogDeliver*", !Ref "AWS::NoValue"] }
+              - { "Fn::If": [MakingDemo, "logs:PutResourcePolicy", !Ref "AWS::NoValue"] }
             Resource: ["*"]
           - Effect: Allow
             Action: ["iam:GetRole*", "iam:List*", "iam:*agRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:UpdateRoleDescription"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-demo-*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-demo-*"]
           - Effect: Allow
             Action: ["iam:CreateRole", "iam:PutRolePolicy", "iam:PutRolePermissionsBoundary", "iam:UpdateAssumeRolePolicy"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-demo-*" }]
-            Condition: { StringEquals: { "iam:PermissionsBoundary": { Ref: DemoParts } } }
+            Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-demo-*"]
+            Condition: { StringEquals: { "iam:PermissionsBoundary": !Ref "DemoParts" } }
           - Effect: Allow
             Action: "iam:PassRole"
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-demo-*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-demo-*"]
             Condition: { StringEquals: { "iam:PassedToService": "lambda.amazonaws.com" } }
           - "Fn::If":
               - MakingDemo
@@ -322,28 +317,27 @@ Resources:
                 Action: ["cognito-idp:CreateUserPool", "cognito-idp:TagResource", "acm:RequestCertificate", "acm:AddTagsToCertificate", "cloudfront:CreateDistribution", "cloudfront:TagResource"]
                 Resource: ["*"]
                 Condition: { StringEquals: { "aws:RequestTag/harbor:install": "harbor-demo" } }
-              - { Ref: "AWS::NoValue" }
-          - { "Fn::If": [MakingDemo, { Effect: Allow, Action: ["logs:PutResourcePolicy", "logs:DeleteLogDelivery"], Resource: ["*"] }, { Ref: "AWS::NoValue" }] }
+              - !Ref "AWS::NoValue"
           - "Fn::If":
               - MakingDemo
               - Effect: Allow
                 Action: ["secretsmanager:CreateSecret", "secretsmanager:TagResource"]
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:rds!cluster-*" }]
-              - { Ref: "AWS::NoValue" }
+                Resource: [!Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:rds!cluster-*"]
+              - !Ref "AWS::NoValue"
           - "Fn::If":
               - MakingDemo
               - Effect: Allow
                 Action: ["kms:DescribeKey", "kms:CreateGrant", "kms:Decrypt", "kms:GenerateDataKey"]
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*" }]
-                Condition: { StringEquals: { "kms:ViaService": [{ "Fn::Sub": "rds.${AWS::Region}.amazonaws.com" }, { "Fn::Sub": "secretsmanager.${AWS::Region}.amazonaws.com" }] } }
-              - { Ref: "AWS::NoValue" }
+                Resource: [!Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*"]
+                Condition: { StringEquals: { "kms:ViaService": [!Sub "rds.${AWS::Region}.amazonaws.com", !Sub "secretsmanager.${AWS::Region}.amazonaws.com"] } }
+              - !Ref "AWS::NoValue"
           - "Fn::If":
               - MakingDemo
               - Effect: Allow
                 Action: "iam:CreateServiceLinkedRole"
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/*" }]
+                Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/*"]
                 Condition: { StringEquals: { "iam:AWSServiceName": ["rds.amazonaws.com", "ops.apigateway.amazonaws.com"] } }
-              - { Ref: "AWS::NoValue" }
+              - !Ref "AWS::NoValue"
   DemoParts:
     Type: "AWS::IAM::ManagedPolicy"
     Condition: HasDemo
@@ -356,57 +350,55 @@ Resources:
         Statement:
           - Effect: Allow
             Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/harbor-demo-*:*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/harbor-demo-*:*"]
           - Effect: Allow
             Action: ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]
             Resource: ["*"]
           - Effect: Allow
             Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket", "s3:DeleteBucket"]
             Resource:
-              - { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-demo-release-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-demo-release-*/*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-demo-files-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-demo-files-*/*" }
+              - !Sub "arn:${AWS::Partition}:s3:::harbor-demo-release-*"
+              - !Sub "arn:${AWS::Partition}:s3:::harbor-demo-release-*/*"
+              - !Sub "arn:${AWS::Partition}:s3:::harbor-demo-files-*"
+              - !Sub "arn:${AWS::Partition}:s3:::harbor-demo-files-*/*"
           - Effect: Allow
             Action: ["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ListBucket", "s3:ListBucketVersions"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-demo-kept-*" }, { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-demo-kept-*/*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-demo-kept-*", !Sub "arn:${AWS::Partition}:s3:::harbor-demo-kept-*/*"]
           - Effect: Allow
             Action: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:harbor-demo-*" }]
-          - { Effect: Allow, Action: "events:PutEvents", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/harbor-demo" }] }
+            Resource: [!Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:harbor-demo-*"]
+          - { Effect: Allow, Action: "events:PutEvents", Resource: [!Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/harbor-demo"] }
           - Effect: Allow
             Action: "rds-db:connect"
             Resource:
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_app" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_owner" }
-          - { Effect: Allow, Action: "rds-data:ExecuteStatement", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:harbor-demo" }] }
-          - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-migrate" }] }
+              - !Sub "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_app"
+              - !Sub "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_owner"
+          - { Effect: Allow, Action: "rds-data:ExecuteStatement", Resource: [!Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:harbor-demo"] }
+          - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-migrate"] }
           - { Effect: Allow, Action: "lambda:GetAccountSettings", Resource: ["*"] }
           - Effect: Allow
             Action: ["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-api" }]
+            Resource: [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-api"]
           - Effect: Allow
             Action: ["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"]
             Resource:
-              - { "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-demo/directory" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-demo/directory/*" }
+              - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-demo/directory"
+              - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-demo/directory/*"
           - Effect: Allow
             Action: ["kms:Encrypt", "kms:Decrypt"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*" }]
-            Condition: { StringEquals: { "kms:ViaService": { "Fn::Sub": "ssm.${AWS::Region}.amazonaws.com" } } }
+            Resource: [!Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*"]
+            Condition: { StringEquals: { "kms:ViaService": !Sub "ssm.${AWS::Region}.amazonaws.com" } }
           - Effect: Allow
             Action: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*"]
             Condition: { StringEquals: { "aws:ResourceTag/harbor:install": "harbor-demo" } }
           - "Fn::If":
               - DemoHasSecret
-              - { Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: [{ Ref: DemoSecret }] }
+              - { Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: [!Ref "DemoSecret"] }
               - "Fn::If":
                   - MakingDemo
-                  - Effect: Allow
-                    Action: "secretsmanager:GetSecretValue"
-                    Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:rds!cluster-*" }]
-                  - { Ref: "AWS::NoValue" }
+                  - { Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: [!Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:rds!cluster-*"] }
+                  - !Ref "AWS::NoValue"
   Hosted:
     Type: "AWS::IAM::Role"
     Condition: HasHosted
@@ -420,9 +412,9 @@ Resources:
         Statement:
           - Effect: Allow
             Action: "sts:AssumeRoleWithWebIdentity"
-            Principal: { Federated: { "Fn::If": [MakesProvider, { Ref: Provider }, { "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com" }] } }
+            Principal: { Federated: { "Fn::If": [MakesProvider, !Ref "Provider", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"] } }
             Condition:
-              StringEquals: { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com", "token.actions.githubusercontent.com:sub": { "Fn::Sub": "repo:${Owner}/${Repository}:environment:hosted" } }
+              StringEquals: { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com", "token.actions.githubusercontent.com:sub": !Sub "repo:${Owner}/${Repository}:environment:hosted" }
       Policies:
         - PolicyName: start
           PolicyDocument:
@@ -438,27 +430,32 @@ Resources:
                   - "cloudformation:DeleteChangeSet"
                   - "cloudformation:ExecuteChangeSet"
                   - "cloudformation:GetTemplate"
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/harbor-hosted/*" }]
+                Resource: [!Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/harbor-hosted/*"]
               - Effect: Allow
                 Action: ["cloudformation:CreateChangeSet", "cloudformation:UpdateStack"]
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/harbor-hosted/*" }]
-                Condition: { StringEquals: { "cloudformation:RoleArn": { "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-deploys/harbor-deploys-hosted-service" } } }
+                Resource: [!Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/harbor-hosted/*"]
+                Condition: { StringEquals: { "cloudformation:RoleArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-deploys/harbor-deploys-hosted-service" } }
               - "Fn::If":
                   - MakingHosted
                   - Effect: Allow
                     Action: "cloudformation:CreateStack"
-                    Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/harbor-hosted/*" }]
-                    Condition: { StringEquals: { "cloudformation:RoleArn": { "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-deploys/harbor-deploys-hosted-service" } } }
-                  - { Ref: "AWS::NoValue" }
+                    Resource: [!Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/harbor-hosted/*"]
+                    Condition: { StringEquals: { "cloudformation:RoleArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-deploys/harbor-deploys-hosted-service" } }
+                  - !Ref "AWS::NoValue"
               - { Effect: Allow, Action: "cloudformation:GetTemplateSummary", Resource: ["*"] }
               - Effect: Allow
+                Action: ["iam:GetPolicy", "iam:GetPolicyVersion"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/harbor-deploys/harbor-deploys-hosted-service-limit"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/harbor-deploys/harbor-deploys-hosted-parts-limit"
+              - Effect: Allow
                 Action: "iam:PassRole"
-                Resource: { "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-deploys/harbor-deploys-hosted-service" }
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-deploys/harbor-deploys-hosted-service"
                 Condition: { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } }
               - Effect: Allow
                 Action: ["s3:CreateBucket", "s3:DeleteBucket", "s3:PutObject", "s3:GetObject", "s3:DeleteObject"]
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-install-${AWS::AccountId}-*" }, { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-install-${AWS::AccountId}-*/*" }]
-                Condition: { StringEquals: { "aws:ResourceAccount": { Ref: "AWS::AccountId" } } }
+                Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-install-${AWS::AccountId}-*", !Sub "arn:${AWS::Partition}:s3:::harbor-install-${AWS::AccountId}-*/*"]
+                Condition: { StringEquals: { "aws:ResourceAccount": !Ref "AWS::AccountId" } }
       Tags: [{ Key: Name, Value: "harbor-deploys-hosted-github" }]
   HostedService:
     Type: "AWS::IAM::Role"
@@ -467,15 +464,11 @@ Resources:
       Path: "/harbor-deploys/"
       RoleName: "harbor-deploys-hosted-service"
       Description: "CloudFormation makes harbor-hosted with this."
-      PermissionsBoundary: { Ref: HostedLimit }
+      PermissionsBoundary: !Ref "HostedLimit"
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal: { Service: "cloudformation.amazonaws.com" }
-            Action: "sts:AssumeRole"
-            Condition: { StringEquals: { "aws:SourceAccount": { Ref: "AWS::AccountId" } } }
-      ManagedPolicyArns: [{ Ref: HostedLimit }]
+        Statement: [{ Effect: Allow, Principal: { Service: "cloudformation.amazonaws.com" }, Action: "sts:AssumeRole", Condition: { StringEquals: { "aws:SourceAccount": !Ref "AWS::AccountId" } } }]
+      ManagedPolicyArns: [!Ref "HostedLimit"]
       Tags: [{ Key: Name, Value: "harbor-deploys-hosted-service" }]
   HostedLimit:
     Type: "AWS::IAM::ManagedPolicy"
@@ -490,80 +483,74 @@ Resources:
           - Effect: Allow
             Action: ["lambda:*", "sqs:*", "sns:*", "events:*", "logs:*", "cloudwatch:*", "rds:*", "wafv2:*", "cloudfront:*", "ses:*"]
             Resource:
-              - { "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:harbor-hosted-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:harbor-hosted-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/harbor-hosted" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/harbor-hosted-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/*/harbor-hosted*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:harbor-hosted-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/harbor-hosted" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-hosted" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-hosted-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/webacl/harbor-hosted/*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/harbor-hosted-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*pg:default.*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:og:default:*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/managedruleset/*/*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${HostedHost}" }
-          - Effect: Allow
-            Action: ["ses:*Configuration*", "ses:*ag*"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/harbor-hosted" }]
+              - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-*"
+              - !Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:harbor-hosted-*"
+              - !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:harbor-hosted-*"
+              - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/harbor-hosted"
+              - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/harbor-hosted-*"
+              - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/*/harbor-hosted*"
+              - !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:harbor-hosted-*"
+              - !Sub "arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/harbor-hosted"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-hosted"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-hosted-*"
+              - !Sub "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/webacl/harbor-hosted/*"
+              - !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/harbor-hosted-*"
+              - !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${HostedHost}"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*pg:default.*"
+              - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:og:default:*"
+              - !Sub "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/managedruleset/*/*"
+          - { Effect: Allow, Action: ["ses:*Configuration*", "ses:*ag*"], Resource: [!Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/harbor-hosted"] }
           - Effect: Allow
             Action: ["s3:CreateBucket", "s3:DeleteBucket*", "s3:GetBucket*", "s3:Get*Configuration", "s3:List*", "s3:PutBucket*", "s3:Put*Configuration", "s3:*agResource"]
-            Resource:
-              - { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-hosted-release-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-hosted-files-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-hosted-kept-*" }
+            Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-hosted-release-*", !Sub "arn:${AWS::Partition}:s3:::harbor-hosted-files-*", !Sub "arn:${AWS::Partition}:s3:::harbor-hosted-kept-*"]
           - Effect: Allow
             Action: "s3:GetObject"
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-hosted-release-*/*" }, { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-install-${AWS::AccountId}-*/*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-hosted-release-*/*", !Sub "arn:${AWS::Partition}:s3:::harbor-install-${AWS::AccountId}-*/*"]
           - { Effect: Allow, Action: ["ec2:*", "cognito-idp:*", "cloudfront:*", "acm:*"], Resource: ["*"], Condition: { StringEquals: { "aws:ResourceTag/harbor:install": "harbor-hosted" } } }
           - Effect: Allow
             Action: "ec2:CreateVpc"
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc/*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc/*"]
             Condition: { StringEquals: { "aws:RequestTag/harbor:install": "harbor-hosted" } }
           - Effect: Allow
             Action: ["ec2:CreateSubnet", "ec2:CreateSecurityGroup", "ec2:CreateRouteTable", "ec2:CreateVpcEndpoint"]
             Resource:
-              - { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:route-table/*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc-endpoint/*" }
+              - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/*"
+              - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*"
+              - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:route-table/*"
+              - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc-endpoint/*"
             Condition: { StringEquals: { "aws:RequestTag/harbor:install": "harbor-hosted" } }
           - Effect: Allow
             Action: "ec2:CreateTags"
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:*/*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:*/*"]
             Condition: { StringEquals: { "aws:RequestTag/harbor:install": "harbor-hosted", "ec2:CreateAction": [CreateVpc, CreateSubnet, CreateSecurityGroup, CreateRouteTable, CreateVpcEndpoint] } }
-          - { Effect: Allow, Action: "ec2:AuthorizeSecurityGroup*gress", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group-rule/*" }] }
+          - { Effect: Allow, Action: "ec2:AuthorizeSecurityGroup*gress", Resource: [!Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group-rule/*"] }
           - Effect: Allow
             Action: "lambda:*EventSourceMapping"
             Resource: ["*"]
-            Condition: { ArnLike: { "lambda:FunctionArn": { "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-*" } } }
+            Condition: { ArnLike: { "lambda:FunctionArn": !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-*" } }
           - "Fn::If":
               - MakingHosted
               - Effect: Allow
                 Action: "apigateway:*"
                 Resource:
-                  - { "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis" }
-                  - { "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*" }
-                  - { "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*" }
+                  - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis"
+                  - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*"
+                  - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*"
               - "Fn::If":
                   - HostedHasGateway
                   - Effect: Allow
                     Action: "apigateway:*"
-                    Resource:
-                      - { "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${HostedGateway}" }
-                      - { "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${HostedGateway}/*" }
-                  - { Ref: "AWS::NoValue" }
+                    Resource: [!Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${HostedGateway}", !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${HostedGateway}/*"]
+                  - !Ref "AWS::NoValue"
           - Effect: Allow
             Action: "route53:ChangeResourceRecordSets"
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:route53:::hostedzone/${Zone}" }]
+            Resource: [!Sub "arn:${AWS::Partition}:route53:::hostedzone/${Zone}"]
             Condition:
-              "ForAllValues:StringLike": { "route53:ChangeResourceRecordSetsNormalizedRecordNames": [{ Ref: HostedHost }, { "Fn::Sub": "*.${HostedHost}" }] }
+              "ForAllValues:StringLike": { "route53:ChangeResourceRecordSetsNormalizedRecordNames": [!Ref "HostedHost", !Sub "*.${HostedHost}"] }
               "Null": { "route53:ChangeResourceRecordSetsNormalizedRecordNames": "false" }
-          - { Effect: Allow, Action: ["route53:GetHostedZone", "route53:ListResourceRecordSets"], Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:route53:::hostedzone/${Zone}" }] }
-          - { Effect: Allow, Action: "route53:GetChange", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:route53:::change/*" }] }
+          - Effect: Allow
+            Action: ["route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:GetChange"]
+            Resource: [!Sub "arn:${AWS::Partition}:route53:::hostedzone/${Zone}", !Sub "arn:${AWS::Partition}:route53:::change/*"]
           - Effect: Allow
             Action:
               - "ec2:Describe*"
@@ -571,24 +558,27 @@ Resources:
               - "logs:Describe*"
               - "cloudwatch:DescribeAlarms"
               - "cognito-idp:DescribeUserPoolDomain"
-              - "logs:CreateLogDelivery"
-              - "logs:GetLogDelivery"
-              - "logs:ListLogDeliveries"
-              - "logs:UpdateLogDelivery"
               - "cloudfront:CreateFunction"
               - "cloudfront:CreateCachePolicy"
               - "cloudfront:GetCachePolicy*"
+              - { "Fn::If": [MakingHosted, !Ref "AWS::NoValue", "logs:CreateLogDelivery"] }
+              - { "Fn::If": [MakingHosted, !Ref "AWS::NoValue", "logs:GetLogDelivery"] }
+              - { "Fn::If": [MakingHosted, !Ref "AWS::NoValue", "logs:ListLogDeliveries"] }
+              - { "Fn::If": [MakingHosted, !Ref "AWS::NoValue", "logs:UpdateLogDelivery"] }
+              - { "Fn::If": [MakingHosted, "logs:*LogDeliver*", !Ref "AWS::NoValue"] }
+              - { "Fn::If": [MakingHosted, "logs:PutResourcePolicy", !Ref "AWS::NoValue"] }
+              - { "Fn::If": [MakingHosted, "cloudfront:DeleteCachePolicy", !Ref "AWS::NoValue"] }
             Resource: ["*"]
           - Effect: Allow
             Action: ["iam:GetRole*", "iam:List*", "iam:*agRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:UpdateRoleDescription"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-hosted-*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-hosted-*"]
           - Effect: Allow
             Action: ["iam:CreateRole", "iam:PutRolePolicy", "iam:PutRolePermissionsBoundary", "iam:UpdateAssumeRolePolicy"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-hosted-*" }]
-            Condition: { StringEquals: { "iam:PermissionsBoundary": { Ref: HostedParts } } }
+            Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-hosted-*"]
+            Condition: { StringEquals: { "iam:PermissionsBoundary": !Ref "HostedParts" } }
           - Effect: Allow
             Action: "iam:PassRole"
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-hosted-*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-hosted-*"]
             Condition: { StringEquals: { "iam:PassedToService": "lambda.amazonaws.com" } }
           - "Fn::If":
               - MakingHosted
@@ -596,28 +586,27 @@ Resources:
                 Action: ["cognito-idp:CreateUserPool", "cognito-idp:TagResource", "acm:RequestCertificate", "acm:AddTagsToCertificate", "cloudfront:CreateDistribution", "cloudfront:TagResource"]
                 Resource: ["*"]
                 Condition: { StringEquals: { "aws:RequestTag/harbor:install": "harbor-hosted" } }
-              - { Ref: "AWS::NoValue" }
-          - "Fn::If": [MakingHosted, { Effect: Allow, Action: ["logs:PutResourcePolicy", "logs:DeleteLogDelivery", "cloudfront:DeleteCachePolicy"], Resource: ["*"] }, { Ref: "AWS::NoValue" }]
+              - !Ref "AWS::NoValue"
           - "Fn::If":
               - MakingHosted
               - Effect: Allow
                 Action: ["secretsmanager:CreateSecret", "secretsmanager:TagResource"]
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:rds!cluster-*" }]
-              - { Ref: "AWS::NoValue" }
+                Resource: [!Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:rds!cluster-*"]
+              - !Ref "AWS::NoValue"
           - "Fn::If":
               - MakingHosted
               - Effect: Allow
                 Action: ["kms:DescribeKey", "kms:CreateGrant", "kms:Decrypt", "kms:GenerateDataKey"]
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*" }]
-                Condition: { StringEquals: { "kms:ViaService": [{ "Fn::Sub": "rds.${AWS::Region}.amazonaws.com" }, { "Fn::Sub": "secretsmanager.${AWS::Region}.amazonaws.com" }] } }
-              - { Ref: "AWS::NoValue" }
+                Resource: [!Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*"]
+                Condition: { StringEquals: { "kms:ViaService": [!Sub "rds.${AWS::Region}.amazonaws.com", !Sub "secretsmanager.${AWS::Region}.amazonaws.com"] } }
+              - !Ref "AWS::NoValue"
           - "Fn::If":
               - MakingHosted
               - Effect: Allow
                 Action: "iam:CreateServiceLinkedRole"
-                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/*" }]
+                Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/*"]
                 Condition: { StringEquals: { "iam:AWSServiceName": ["rds.amazonaws.com", "ops.apigateway.amazonaws.com"] } }
-              - { Ref: "AWS::NoValue" }
+              - !Ref "AWS::NoValue"
   HostedParts:
     Type: "AWS::IAM::ManagedPolicy"
     Condition: HasHosted
@@ -630,52 +619,52 @@ Resources:
         Statement:
           - Effect: Allow
             Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/harbor-hosted-*:*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/harbor-hosted-*:*"]
           - Effect: Allow
             Action: ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]
             Resource: ["*"]
           - Effect: Allow
             Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket", "s3:DeleteBucket"]
             Resource:
-              - { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-hosted-release-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-hosted-release-*/*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-hosted-files-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-hosted-files-*/*" }
+              - !Sub "arn:${AWS::Partition}:s3:::harbor-hosted-release-*"
+              - !Sub "arn:${AWS::Partition}:s3:::harbor-hosted-release-*/*"
+              - !Sub "arn:${AWS::Partition}:s3:::harbor-hosted-files-*"
+              - !Sub "arn:${AWS::Partition}:s3:::harbor-hosted-files-*/*"
           - Effect: Allow
             Action: ["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ListBucket", "s3:ListBucketVersions"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-hosted-kept-*" }, { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-hosted-kept-*/*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-hosted-kept-*", !Sub "arn:${AWS::Partition}:s3:::harbor-hosted-kept-*/*"]
           - Effect: Allow
             Action: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:harbor-hosted-*" }]
-          - { Effect: Allow, Action: "events:PutEvents", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/harbor-hosted" }] }
+            Resource: [!Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:harbor-hosted-*"]
+          - { Effect: Allow, Action: "events:PutEvents", Resource: [!Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/harbor-hosted"] }
           - Effect: Allow
             Action: "rds-db:connect"
             Resource:
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_app" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_owner" }
-          - { Effect: Allow, Action: "rds-data:ExecuteStatement", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:harbor-hosted" }] }
-          - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-migrate" }] }
+              - !Sub "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_app"
+              - !Sub "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_owner"
+          - { Effect: Allow, Action: "rds-data:ExecuteStatement", Resource: [!Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:harbor-hosted"] }
+          - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-migrate"] }
           - { Effect: Allow, Action: "lambda:GetAccountSettings", Resource: ["*"] }
           - Effect: Allow
             Action: ["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-api" }]
+            Resource: [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-api"]
           - Effect: Allow
             Action: ["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"]
             Resource:
-              - { "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-hosted/directory" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-hosted/directory/*" }
+              - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-hosted/directory"
+              - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-hosted/directory/*"
           - Effect: Allow
             Action: ["kms:Encrypt", "kms:Decrypt"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*" }]
-            Condition: { StringEquals: { "kms:ViaService": { "Fn::Sub": "ssm.${AWS::Region}.amazonaws.com" } } }
+            Resource: [!Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*"]
+            Condition: { StringEquals: { "kms:ViaService": !Sub "ssm.${AWS::Region}.amazonaws.com" } }
           - Effect: Allow
             Action: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*"]
             Condition: { StringEquals: { "aws:ResourceTag/harbor:install": "harbor-hosted" } }
-          - { Effect: Allow, Action: "rds-db:connect", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_team_*" }] }
-          - { Effect: Allow, Action: "sts:AssumeRole", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-hosted-team-files" }] }
-          - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-helper" }] }
-          - { Effect: Allow, Action: "s3:BypassGovernanceRetention", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-hosted-kept-*/kept/*" }] }
+          - { Effect: Allow, Action: "rds-db:connect", Resource: [!Sub "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_team_*"] }
+          - { Effect: Allow, Action: "sts:AssumeRole", Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-hosted-team-files"] }
+          - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-helper"] }
+          - { Effect: Allow, Action: "s3:BypassGovernanceRetention", Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-hosted-kept-*/kept/*"] }
           - Effect: Allow
             Action: ["cognito-idp:CreateUserPool", "cognito-idp:TagResource"]
             Resource: ["*"]
@@ -695,17 +684,15 @@ Resources:
               - "cognito-idp:CreateManagedLoginBranding"
               - "cognito-idp:DeleteUserPoolDomain"
               - "cognito-idp:DeleteUserPool"
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*" }]
+            Resource: [!Sub "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*"]
             Condition: { StringEquals: { "aws:ResourceTag/harbor:install": "harbor-hosted" } }
           - "Fn::If":
               - HostedHasSecret
-              - { Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: [{ Ref: HostedSecret }] }
+              - { Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: [!Ref "HostedSecret"] }
               - "Fn::If":
                   - MakingHosted
-                  - Effect: Allow
-                    Action: "secretsmanager:GetSecretValue"
-                    Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:rds!cluster-*" }]
-                  - { Ref: "AWS::NoValue" }
+                  - { Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: [!Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:rds!cluster-*"] }
+                  - !Ref "AWS::NoValue"
           - Effect: Deny
             Action: "cognito-idp:TagResource"
             Resource: "*"
@@ -713,13 +700,13 @@ Resources:
           - Effect: Allow
             Action: "ses:SendEmail"
             Resource:
-              - { "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${HostedHost}" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/harbor-hosted" }
+              - !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${HostedHost}"
+              - !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/harbor-hosted"
 Outputs:
   WebsiteRole: { Condition: HasWebsite, Description: "AWS_ROLE in the environment website", Value: { "Fn::GetAtt": [Website, Arn] } }
   DemoRole: { Condition: HasDemo, Description: "AWS_ROLE in the environment demo", Value: { "Fn::GetAtt": [Demo, Arn] } }
   DemoServiceRole: { Condition: HasDemo, Description: "HARBOR_SERVICE_ROLE in the environment demo", Value: { "Fn::GetAtt": [DemoService, Arn] } }
-  DemoBoundary: { Condition: HasDemo, Description: "HARBOR_BOUNDARY in the environment demo", Value: { Ref: DemoParts } }
+  DemoBoundary: { Condition: HasDemo, Description: "HARBOR_BOUNDARY in the environment demo", Value: !Ref "DemoParts" }
   HostedRole: { Condition: HasHosted, Description: "AWS_ROLE in the environment hosted", Value: { "Fn::GetAtt": [Hosted, Arn] } }
   HostedServiceRole: { Condition: HasHosted, Description: "HARBOR_SERVICE_ROLE in the environment hosted", Value: { "Fn::GetAtt": [HostedService, Arn] } }
-  HostedBoundary: { Condition: HasHosted, Description: "HARBOR_BOUNDARY in the environment hosted", Value: { Ref: HostedParts } }
+  HostedBoundary: { Condition: HasHosted, Description: "HARBOR_BOUNDARY in the environment hosted", Value: !Ref "HostedParts" }
