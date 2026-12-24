@@ -41,7 +41,7 @@ export function TeamBar() {
   if (!team || !(team.invented || doing || team.failed)) return null;
   const manages = may(session, ["settings.manage"]);
   const words = doing === "invented" ? "Invented people are on their way. This takes a minute or two." : doing === "empty" ? "The invented people are being taken out. This takes a minute."
-    : doing ? "This organization is being put back to an earlier day. This takes a few minutes." : team.failed ? "That did not work, and nothing was changed. You can try again." : "The people here are invented.";
+    : doing ? "This organization is being restored to an earlier time. This takes a few minutes." : team.failed ? "That did not work, and nothing was changed. You can try again." : "The people here are invented.";
   return (
     <>
       <div className="demo-bar" role="region" aria-label="About this organization">

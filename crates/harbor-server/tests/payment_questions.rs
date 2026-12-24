@@ -83,7 +83,7 @@ impl Bucket {
     }
 
     async fn tell(&self, key: &str) {
-        tell(self.files(), &HashMap::new(), key).await.unwrap();
+        tell(self.files(), None, key).await.unwrap();
     }
 
     /// The function stops after Adyen has done what it was asked, and before its answer is stored. The question comes back.
@@ -91,7 +91,7 @@ impl Bucket {
         let Files::Folder(root) = self.files() else { unreachable!() };
         let _ = std::fs::remove_dir(root.join("payments/answers"));
         self.files().put("payments/answers", Vec::new()).await.unwrap();
-        assert!(tell(self.files(), &HashMap::new(), key).await.is_err());
+        assert!(tell(self.files(), None, key).await.is_err());
         self.files().remove("payments/answers").await.unwrap();
         assert_eq!(self.waiting().await, key);
     }
@@ -336,7 +336,7 @@ async fn nothing_is_sent_when_the_mark_cannot_be_written(pool: PgPool) {
     let b = bucket(pool).await;
     let (payment, key) = b.charge().await;
     b.files().put("payments/begun", Vec::new()).await.unwrap();
-    assert!(tell(b.files(), &HashMap::new(), &key).await.is_err());
+    assert!(tell(b.files(), None, &key).await.is_err());
     assert_eq!((b.fake.taken().len(), b.state(payment).await.as_str(), b.waiting().await), (0, "sent", key.clone()));
     b.files().remove("payments/begun").await.unwrap();
     b.tell(&key).await;
@@ -426,7 +426,7 @@ mod s3 {
             .build();
         let app = Router::new().fallback(serve).with_state(kept.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
-        (Files::Bucket { client: aws_sdk_s3::Client::from_conf(config), bucket: "files".into(), lists: true }, kept)
+        (Files::Bucket { client: aws_sdk_s3::Client::from_conf(config).into(), bucket: "files".into(), lists: true }, kept)
     }
 }
 
@@ -446,11 +446,11 @@ async fn a_bucket_that_cannot_say_who_was_first_stops_the_question(pool: PgPool)
 
     kept.lock().unwrap().conflict = true;
     // The queue brings a question back that ended in an error.
-    assert!(tell(&files, &HashMap::new(), &key).await.is_err());
+    assert!(tell(&files, None, &key).await.is_err());
     assert_eq!((b.fake.taken().len(), names()), (0, vec!["payments/asks".to_string()]));
 
     kept.lock().unwrap().conflict = false;
-    tell(&files, &HashMap::new(), &key).await.unwrap();
+    tell(&files, None, &key).await.unwrap();
     assert_eq!(
         (b.fake.taken().len(), names()),
         (1, ["jobs", "payments/answers", &format!("payments/asking/{payment}"), "payments/begun"].map(String::from).to_vec())
@@ -458,7 +458,7 @@ async fn a_bucket_that_cannot_say_who_was_first_stops_the_question(pool: PgPool)
 
     // Announced once more, the mark is there, and Adyen is only asked what became of it.
     files.put(&key, question).await.unwrap();
-    tell(&files, &HashMap::new(), &key).await.unwrap();
+    tell(&files, None, &key).await.unwrap();
     assert_eq!(b.fake.taken().len(), 1);
     assert_eq!(names().iter().filter(|n| *n == "payments/begun").count(), 2);
 }
@@ -568,7 +568,8 @@ impl Bucket {
         sqlx::query("UPDATE billing.refund SET created_at = created_at - interval '11 minutes'").execute(&self.w.pool).await.unwrap();
         payments::loose_ends(&self.w.app, self.w.club, None).await.unwrap();
         for key in self.files().list("payments/asks").await.unwrap() {
-            tell(self.files(), keys, &key).await.unwrap();
+            let name = payments::name_of_keys(self.files(), &key).await.unwrap();
+            tell(self.files(), name.and_then(|n| keys.get(&n)), &key).await.unwrap();
         }
         self.record().await;
     }
@@ -646,7 +647,16 @@ async fn a_mark_that_is_gone_lets_no_old_question_ask_for_money() {
 
 async fn adyen(fake: &Fake, what: What) -> Ask {
     let settings = json!({ "merchant_account": ACCOUNT, "environment": "test", "test_host": fake.host, "test_keys": { "api_key": "test-key" } });
-    Ask { id: Uuid::now_v7(), provider_account: Uuid::now_v7(), provider: "adyen".into(), key_name: "pretend".into(), settings, what }
+    Ask {
+        id: Uuid::now_v7(),
+        provider_account: Uuid::now_v7(),
+        provider: "adyen".into(),
+        key_name: "pretend".into(),
+        settings,
+        team: None,
+        claimed: None,
+        what,
+    }
 }
 
 fn charge(asked_at: chrono::DateTime<Utc>) -> Charge {
@@ -666,7 +676,7 @@ fn charge(asked_at: chrono::DateTime<Utc>) -> Charge {
 async fn told(files: &Files, ask: &Ask) -> (What, Answer) {
     let key = format!("payments/asks/{}.json", ask.id);
     files.put(&key, serde_json::to_vec(ask).unwrap()).await.unwrap();
-    tell(files, &HashMap::new(), &key).await.unwrap();
+    tell(files, None, &key).await.unwrap();
     let answers = files.list("payments/answers").await.unwrap();
     assert_eq!(answers.len(), 1);
     let h: Heard = serde_json::from_slice(&files.get(&answers[0]).await.unwrap().unwrap()).unwrap();
@@ -755,9 +765,21 @@ async fn list(State(books): State<Books>, Path(of): Path<String>, headers: Heade
     Json(json!({ "data": all, "has_more": false }))
 }
 
+async fn single(State(books): State<Books>, Path((_, id)): Path<(String, String)>, headers: HeaderMap) -> (StatusCode, Json<Value>) {
+    let (account, _) = whose(&headers);
+    let b = books.lock().unwrap();
+    if b.silent {
+        return (StatusCode::BAD_GATEWAY, Json(Value::Null));
+    }
+    b.paid
+        .iter()
+        .find(|(k, v)| k.0 == account && v["id"] == id.as_str())
+        .map_or((StatusCode::NOT_FOUND, Json(json!({}))), |(_, v)| (StatusCode::OK, Json(v.clone())))
+}
+
 async fn stripe() -> (Books, String) {
     let books = Books::default();
-    let routes = Router::new().route("/account", get(account)).route("/{of}", post(take).get(list)).with_state(books.clone());
+    let routes = Router::new().route("/account", get(account)).route("/{of}", post(take).get(list)).route("/{of}/{id}", get(single)).with_state(books.clone());
     let at = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = format!("http://{}", at.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(at, routes).await.unwrap() });
@@ -774,6 +796,8 @@ async fn stripe_is_only_believed_at_the_account_that_was_asked() {
         provider: "stripe".into(),
         key_name: "pretend".into(),
         settings: json!({ "test_host": host, "test_keys": { "api_key": key } }),
+        team: None,
+        claimed: None,
         what,
     };
     let days_ago = |what: &What| match what {
@@ -785,25 +809,24 @@ async fn stripe_is_only_believed_at_the_account_that_was_asked() {
         let back = Refund { reference: Uuid::now_v7(), payment_ref: "pi_1".into(), amount_minor: OWED, currency: "USD".into(), asked_at: Utc::now() };
         [What::Charge(charge(Utc::now())), What::Refund(back)]
     };
-    let none = HashMap::new();
     let count = || books.lock().unwrap().paid.len();
     let never = |a: &Answer| matches!(a, Answer::Charge(Outcome::Never) | Answer::Refund(RefundOutcome::Never));
     let done = |a: &Answer| matches!(a, Answer::Charge(Outcome::Paid { .. }) | Answer::Refund(RefundOutcome::Done { .. }));
     for what in money() {
         let before = count();
         books.lock().unwrap().silent = true;
-        assert!(matches!(answer(&files, &none, &ask("sk_test_one_1", what.clone()), &Gate::open()).await.unwrap(), Answer::Unknown { .. }));
+        assert!(matches!(answer(&files, None, &ask("sk_test_one_1", what.clone()), &Gate::open()).await.unwrap(), Answer::Unknown { .. }));
         books.lock().unwrap().silent = false;
         assert_eq!(count(), before + 1);
         // The key of another account that knows the same payer and card.
         for what in [what.once_more(), days_ago(&what)] {
-            let said = answer(&files, &none, &ask("sk_test_two_1", what), &Gate::open()).await.unwrap();
+            let said = answer(&files, None, &ask("sk_test_two_1", what), &Gate::open()).await.unwrap();
             assert!(matches!(&said, Answer::Unknown { why } if why.contains("acct_one")), "{said:?}");
         }
         assert_eq!(count(), before + 1, "the other account took nothing");
         // A new key of the same account finds it.
         for what in [what.once_more(), days_ago(&what)] {
-            assert!(done(&answer(&files, &none, &ask("sk_test_one_2", what), &Gate::open()).await.unwrap()));
+            assert!(done(&answer(&files, None, &ask("sk_test_one_2", what), &Gate::open()).await.unwrap()));
         }
         assert_eq!(count(), before + 1);
     }
@@ -811,7 +834,7 @@ async fn stripe_is_only_believed_at_the_account_that_was_asked() {
     for what in money() {
         let first = ask("sk_test_one_1", what.clone());
         books.lock().unwrap().silent = true;
-        answer(&files, &none, &first, &Gate::open()).await.unwrap();
+        answer(&files, None, &first, &Gate::open()).await.unwrap();
         books.lock().unwrap().silent = false;
         let last = |b: &mut Shared| {
             let reference = match &what {
@@ -822,24 +845,24 @@ async fn stripe_is_only_believed_at_the_account_that_was_asked() {
             b.paid.remove(&("one".into(), reference.to_string()))
         };
         assert!(last(&mut books.lock().unwrap()).is_some());
-        assert!(never(&answer(&files, &none, &ask("sk_test_one_2", days_ago(&what)), &Gate::open()).await.unwrap()));
+        assert!(never(&answer(&files, None, &ask("sk_test_one_2", days_ago(&what)), &Gate::open()).await.unwrap()));
         // The first question may still be on its way for a day, so until then nobody says that it never arrived.
-        let young = answer(&files, &none, &ask("sk_test_one_2", what.clone().only_find()), &Gate::open()).await.unwrap();
+        let young = answer(&files, None, &ask("sk_test_one_2", what.clone().only_find()), &Gate::open()).await.unwrap();
         assert!(matches!(&young, Answer::Unknown { why } if why.contains("may still arrive")), "{young:?}");
-        assert!(never(&answer(&files, &none, &ask("sk_test_one_2", days_ago(&what).only_find()), &Gate::open()).await.unwrap()));
-        assert!(!never(&answer(&files, &none, &ask("sk_test_two_1", days_ago(&what)), &Gate::open()).await.unwrap()));
+        assert!(never(&answer(&files, None, &ask("sk_test_one_2", days_ago(&what).only_find()), &Gate::open()).await.unwrap()));
+        assert!(!never(&answer(&files, None, &ask("sk_test_two_1", days_ago(&what)), &Gate::open()).await.unwrap()));
     }
     // A key that may not say whose it is counts for itself only.
     books.lock().unwrap().blind.extend(["sk_test_one_8".to_string(), "sk_test_one_9".to_string()]);
     let [what, _] = money();
     books.lock().unwrap().silent = true;
-    answer(&files, &none, &ask("sk_test_one_8", what.clone()), &Gate::open()).await.unwrap();
+    answer(&files, None, &ask("sk_test_one_8", what.clone()), &Gate::open()).await.unwrap();
     books.lock().unwrap().silent = false;
-    assert!(done(&answer(&files, &none, &ask("sk_test_one_8", days_ago(&what)), &Gate::open()).await.unwrap()));
-    assert!(matches!(answer(&files, &none, &ask("sk_test_one_9", days_ago(&what)), &Gate::open()).await.unwrap(), Answer::Unknown { .. }));
+    assert!(done(&answer(&files, None, &ask("sk_test_one_8", days_ago(&what)), &Gate::open()).await.unwrap()));
+    assert!(matches!(answer(&files, None, &ask("sk_test_one_9", days_ago(&what)), &Gate::open()).await.unwrap(), Answer::Unknown { .. }));
     // Nothing was kept from the start, as for a question of an earlier release.
     let [what, _] = money();
-    let said = answer(&files, &none, &ask("sk_test_one_1", days_ago(&what)), &Gate::open()).await.unwrap();
+    let said = answer(&files, None, &ask("sk_test_one_1", days_ago(&what)), &Gate::open()).await.unwrap();
     assert!(matches!(said, Answer::Unknown { .. }), "{said:?}");
 }
 
@@ -972,6 +995,7 @@ async fn a_refund_of_what_was_taken_back_is_only_looked_for(pool: PgPool) {
         let payment_ref: String =
             sqlx::query_scalar("SELECT provider_ref FROM billing.payment WHERE id = $1").bind(payment).fetch_one(&b.w.pool).await.unwrap();
         let about = About::Dispute {
+            reference: None,
             payment_ref,
             provider_ref: format!("dp_{n}"),
             amount_minor: OWED,
@@ -1091,7 +1115,7 @@ impl Bucket {
         let wait = Arc::new((Notify::new(), Notify::new()));
         self.fake.books.lock().unwrap().wait = Some(wait.clone());
         let (files, key) = (self.files().clone(), key.to_string());
-        let asking = tokio::spawn(async move { tell(&files, &HashMap::new(), &key).await.unwrap() });
+        let asking = tokio::spawn(async move { tell(&files, None, &key).await.unwrap() });
         wait.0.notified().await;
         (wait, asking)
     }
@@ -1191,7 +1215,7 @@ async fn without_its_marks_nothing_is_sent_and_nothing_is_let_go(pool: PgPool) {
         let Files::Folder(root) = b.files() else { unreachable!() };
         let _ = std::fs::remove_dir_all(root.join(place));
         b.files().put(place, Vec::new()).await.unwrap();
-        assert!(tell(b.files(), &HashMap::new(), &key).await.is_err(), "{place}");
+        assert!(tell(b.files(), None, &key).await.is_err(), "{place}");
         assert!(b.files().get(&key).await.unwrap().is_some(), "the question waits for the next try");
         b.files().remove(place).await.unwrap();
     }
@@ -1248,7 +1272,7 @@ async fn a_question_without_enough_time_is_left_for_the_next_try(pool: PgPool) {
     let b = bucket(pool).await;
     let (payment, key) = b.charge().await;
     let soon = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
-    assert!(payments::tell_until(b.files(), &HashMap::new(), &key, soon).await.is_err());
+    assert!(payments::tell_until(b.files(), None, &key, soon).await.is_err());
     assert_eq!((b.fake.taken().len(), b.waiting().await), (0, key.clone()));
     b.tell(&key).await;
     b.record().await;
@@ -1480,11 +1504,20 @@ enum News {
 }
 
 fn disputed(payment_ref: String) -> About {
-    About::Dispute { payment_ref, provider_ref: "DIS1".into(), amount_minor: OWED, state: "open".into(), reason: None, code: None, answer_by: None }
+    About::Dispute {
+        reference: None,
+        payment_ref,
+        provider_ref: "DIS1".into(),
+        amount_minor: OWED,
+        state: "open".into(),
+        reason: None,
+        code: None,
+        answer_by: None,
+    }
 }
 
 fn reported(payment_ref: String) -> About {
-    About::Warned { payment_ref, kind: "fraud_report".into(), code: None, answer_by: None }
+    About::Warned { reference: None, payment_ref, kind: "fraud_report".into(), code: None, answer_by: None }
 }
 
 /// Something that waits in the bucket, and the news that it should not move any money.
@@ -1508,6 +1541,7 @@ impl Crossing {
                 let state = if matches!(news, News::TakenBack) { "lost" } else { "open" };
                 let payment_ref = b.fake.taken().remove(0).psp;
                 let about = About::Dispute {
+                    reference: None,
                     payment_ref,
                     provider_ref: "DIS1".into(),
                     amount_minor: OWED,
@@ -1966,4 +2000,58 @@ async fn regular_work_that_stays_undone_sets_off_an_alarm(pool: PgPool) {
     assert_eq!(alarms(&app).await, (vec![], vec![]));
     let tried: i64 = sqlx::query_scalar("SELECT last_value FROM tries").fetch_one(&b.w.pool).await.unwrap();
     assert!(tried > 2, "it failed once and was tried again");
+}
+
+/// Where a payment can be looked up by its number, Harbor looks before it believes the number that a person typed.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_number_counts_when_stripe_has_this_payment_under_it(pool: PgPool) {
+    let (b, books) = at_stripe(pool, 2).await;
+    let mut asked = Vec::new();
+    for account in &b.w.accounts {
+        let made = b.w.done("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": OWED, "how": "stored" })).await;
+        let key = b.waiting().await;
+        b.stops_before_it_says(&key).await;
+        b.files().remove(&key).await.unwrap();
+        asked.push(made["id"].as_str().unwrap().parse::<Uuid>().unwrap());
+    }
+    run(&b, "UPDATE billing.payment SET state = 'unknown'").await;
+    run(&b, "INSERT INTO billing.put_back (id, why, went_on_at, went_on_by) VALUES (gen_random_uuid(), 'older', now(), '{}')").await;
+    run(&b, "INSERT INTO billing.put_back_ask (id, put_back_id, asked, asked_at, was_open, state) SELECT p.id, b.id, '{}', now(), true, 'listed' FROM billing.payment p, billing.put_back b").await;
+    let app = App { work: Work::Caller, ..b.w.app.clone() };
+    let desk = with_person(&app, EVERYTHING).await;
+    let found = async |payment: Uuid, number: &str| {
+        let body = json!({ "provider_ref": number, "reason": "It is in the list there" });
+        desk.send("POST", &format!("/v1/payments/{payment}/found"), Some(body)).await
+    };
+    let takes = |amount: i64| {
+        for v in books.lock().unwrap().paid.values_mut() {
+            v["amount_received"] = json!(amount);
+        }
+    };
+    // Another member's payment, another amount, and one that is no number at Stripe.
+    takes(OWED);
+    for (number, amount) in [("payment_intents_1", OWED), ("payment_intents_0", OWED - 100), ("payment_intents_0?x=1", OWED)] {
+        takes(amount);
+        let r = found(asked[0], number).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{number}: {}", r.body);
+        assert_eq!(b.state(asked[0]).await, "unknown");
+    }
+    takes(OWED);
+    // No answer: it counts by the person's word, and nothing is given back for it.
+    books.lock().unwrap().silent = true;
+    let r = found(asked[0], "payment_intents_0").await;
+    assert_eq!((r.status, &r.body["state"], &r.body["not_confirmed"]), (StatusCode::OK, &json!("paid"), &json!(true)), "{}", r.body);
+    assert!(r.body["look"].as_str().unwrap().contains("not confirmed"), "{}", r.body);
+    books.lock().unwrap().silent = false;
+    assert_eq!(b.refund(asked[0]).await, StatusCode::CONFLICT);
+    // This one is there, so it counts by Stripe's own word.
+    let r = found(asked[1], "payment_intents_1").await;
+    assert_eq!(
+        (r.status, &r.body["state"], &r.body["not_confirmed"], &r.body["by_word"]),
+        (StatusCode::OK, &json!("paid"), &json!(false), &json!(false)),
+        "{}",
+        r.body
+    );
+    assert_eq!(b.refund(asked[1]).await, StatusCode::CREATED);
+    assert_eq!((b.w.owes(0).await, books.lock().unwrap().paid.len()), (0, 2));
 }

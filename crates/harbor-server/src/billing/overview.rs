@@ -13,7 +13,7 @@ use super::ledger::OWING;
 use super::matching::{LATE, MatchFind, USUAL};
 use super::runs::{RunFind, RunRow};
 use super::tries::{self, LeftOutOfRun};
-use super::{owed, payments, runs, settings};
+use super::{owed, payments, put_back, runs, settings};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::db::fixed;
@@ -36,6 +36,8 @@ pub struct Waits {
     pub decide: i64,
     /// Of these, the ones the bank takes an answer for during less than three more days.
     pub answer_soon: i64,
+    /// Payments and refunds from before the database was restored to an earlier time that only a person can look up.
+    pub asked_before: i64,
     /// Payout lines and deposits that do not match.
     pub unmatched: i64,
     /// Taken this month, less what was given back.
@@ -89,6 +91,7 @@ pub struct ClubBilling {
 /// All clubs in one go, or those that are named.
 async fn glances(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<ClubBilling>> {
     let late = payments::late();
+    let asked_before = put_back::by_hand("c.id");
     let sql = format!(
         "WITH {USUAL}, owing AS MATERIALIZED (SELECT a.club_id, count(*) AS debts, sum(o.open_minor)::bigint AS debts_minor FROM billing.account a JOIN ({OWING}) o ON o.account_id = a.id GROUP BY a.club_id)
          SELECT c.id AS club_id, c.name AS club, c.currency::text AS currency, coalesce(o.debts, 0) AS debts, coalesce(o.debts_minor, 0) AS debts_minor, d.needs_person,
@@ -99,6 +102,7 @@ async fn glances(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<
            (SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = c.id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop')) AS decide,
            (SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = c.id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop')
               AND f.answer_by > now() AND f.answer_by < now() + interval '3 days' AND {TO_ANSWER}) AS answer_soon,
+           {asked_before} AS asked_before,
            (SELECT count(*) FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id
               WHERE v.club_id = c.id AND l.problem IS NOT NULL AND l.settled_by IS NULL) + (SELECT count(*) FROM billing.deposit WHERE club_id = c.id AND state = 'waiting') AS unmatched,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line

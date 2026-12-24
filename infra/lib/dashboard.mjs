@@ -12,7 +12,8 @@ const WIDTH = 12, HEIGHT = 6;
 
 /** Every install has one but a public demo, whose clubs are invented. */
 export function dashboard(add, resources) {
-  const has = (many) => (id) => many || !["HoldsMany", "MakesDatabases"].includes(resources[id].Condition);
+  // Nothing makes what TeamsPay stands for.
+  const has = (many) => (id) => resources[id].Condition !== "TeamsPay" && (many || !["HoldsMany", "MakesDatabases"].includes(resources[id].Condition));
   const body = (many) => sub(drawn(has(many)));
   add("Dashboard", "AWS::CloudWatch::Dashboard", { DashboardName: sub(NAME), DashboardBody: when("HoldsMany", body(true), body(false)) }, { Condition: "RunsByTheClock" });
 }

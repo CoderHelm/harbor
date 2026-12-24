@@ -115,6 +115,8 @@ export const conditions = {
   HoldsMany: is("Hosting", "many"),
   HoldsOne: is("Hosting", "one"),
   IsForAClub: { "Fn::And": [is("Demo", "off"), is("Hosting", "one")] },
+  // Payments of teams wait for a look from outside, so nothing makes this true.
+  TeamsPay: { "Fn::Equals": ["waits", "ready"] },
   MakesDatabases: { "Fn::Or": [is("Demo", "on"), is("Hosting", "many")] },
   SendsFromItsName: { "Fn::And": [is("Hosting", "many"), is("MailFrom", "")] },
   Sleeps: is("DatabaseMin", "0"),

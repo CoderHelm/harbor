@@ -18,11 +18,13 @@ use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::sync::Mutex;
 
 use crate::app::{App, Job, Work, router};
+use crate::billing::payments as billed;
+use crate::billing::provider::Keys;
 use crate::db;
 use crate::directory::{Accounts, Directory, Keep, Kept};
 use crate::error::Error;
 use crate::events;
-use crate::files::{Files, TEAM_KINDS};
+use crate::files::{Clients, Files, PAYMENTS, TEAM_KINDS};
 use crate::hosted::front::{self, Address, Demo};
 use crate::hosted::teams::address::Base;
 use crate::hosted::teams::front::Hostname;
@@ -92,19 +94,33 @@ fn teams(database: &Database, main: App, base: Base, connections: u32, most: usi
     let terms = std::env::var("HARBOR_TERMS").ok().filter(|t| !t.is_empty());
     // Nobody can agree to terms that are not there, so without them sign up stays closed.
     let sign_up = terms.is_some() && std::env::var("HARBOR_SIGN_UP").is_ok_and(|v| v == "on");
-    Ok(Teams::new(Parts { main, base, login, files_of, directory: None, connections, most, other_server: Some(other_server), jobs, sign_up, terms }))
+    Ok(Teams::new(Parts {
+        main,
+        base,
+        login,
+        files_of,
+        directory: None,
+        connections,
+        most,
+        other_server: Some(other_server),
+        jobs,
+        sign_up,
+        terms,
+        payment_keys: None,
+        try_payments: false,
+    }))
 }
 
 /// The files of one team, with credentials that reach no others.
 async fn files_of(config: &aws_config::SdkConfig, bucket: &str, role: &str, team: uuid::Uuid) -> Files {
-    let provider = aws_config::sts::AssumeRoleProvider::builder(role)
-        .session_name(format!("team-{team}"))
-        .policy(only_its_own(bucket, team).to_string())
-        .configure(config)
-        .build()
-        .await;
-    let config = aws_sdk_s3::config::Builder::from(config).credentials_provider(provider).build();
-    Files::Bucket { client: aws_sdk_s3::Client::from_conf(config), bucket: bucket.into(), lists: false }
+    let client = async |policy: Value| {
+        let provider =
+            aws_config::sts::AssumeRoleProvider::builder(role).session_name(format!("team-{team}")).policy(policy.to_string()).configure(config).build().await;
+        aws_sdk_s3::Client::from_conf(aws_sdk_s3::config::Builder::from(config).credentials_provider(provider).build())
+    };
+    // One policy has no room to name every place, so what is about payments has credentials of its own.
+    let client = Clients { payments: client(only_its_payments(bucket, team)).await, rest: client(only_its_own(bucket, team)).await };
+    Files::Bucket { client, bucket: bucket.into(), lists: false }
 }
 
 fn only_its_own(bucket: &str, team: uuid::Uuid) -> Value {
@@ -114,11 +130,25 @@ fn only_its_own(bucket: &str, team: uuid::Uuid) -> Value {
     };
     // The directory function writes the answers, and nobody else may answer for it. Each place stands here
     // once, because AWS takes no policy of more than 2,048 characters.
-    let (answers, its): (Vec<&str>, Vec<&str>) = TEAM_KINDS.iter().copied().partition(|k| matches!(*k, "directory/answers" | "directory/public"));
+    let (answers, its): (Vec<&str>, Vec<&str>) =
+        TEAM_KINDS.iter().copied().filter(|k| !k.starts_with(PAYMENTS)).partition(|k| matches!(*k, "directory/answers" | "directory/public"));
     let places = |kinds: Vec<&str>| kinds.into_iter().map(place).collect::<Vec<_>>();
     json!({ "Version": "2012-10-17", "Statement": [
         { "Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": places(answers) },
         { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": places(its) },
+    ] })
+}
+
+/// The same for what is asked of its payment provider. Only the function that asks writes the answers, and that it is asking.
+fn only_its_payments(bucket: &str, team: uuid::Uuid) -> Value {
+    let places = |kinds: &[&str]| kinds.iter().map(|k| format!("arn:aws:s3:::{bucket}/{k}/{team}/*")).collect::<Vec<_>>();
+    let (theirs, its): (Vec<&str>, Vec<&str>) =
+        TEAM_KINDS.iter().copied().filter(|k| k.starts_with(PAYMENTS)).partition(|k| matches!(*k, "payments/answers" | "payments/asking"));
+    let seen = ["asks", "answers", "asking", "stopped"].map(|kind| format!("payments/{kind}/{team}/*"));
+    json!({ "Version": "2012-10-17", "Statement": [
+        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": places(&theirs) },
+        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": places(&its) },
+        { "Effect": "Allow", "Action": "s3:ListBucket", "Resource": format!("arn:aws:s3:::{bucket}"), "Condition": { "StringLike": { "s3:prefix": seen } } },
     ] })
 }
 
@@ -180,7 +210,7 @@ impl Database {
 
 async fn open(connections: u32) -> anyhow::Result<(Arc<Database>, App)> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, lists: true };
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config).into(), bucket: var("HARBOR_BUCKET")?, lists: true };
     let database = Arc::new(Database::open(config, connections).await?);
     let app = app_of(&database, files)?;
     Ok((database, app))
@@ -296,13 +326,15 @@ async fn migrate() -> Result<(), lambda_runtime::Error> {
         db::grant(&database.pool).await?;
         if is_demo() {
             // Refuses when there is a real club here, and with it the change that turned the demo on.
-            let app = app_of(&database, Files::Bucket { client: aws_sdk_s3::Client::new(&database.config), bucket: var("HARBOR_BUCKET")?, lists: true })?;
+            let app =
+                app_of(&database, Files::Bucket { client: aws_sdk_s3::Client::new(&database.config).into(), bucket: var("HARBOR_BUCKET")?, lists: true })?;
             let next = keeper::keep(&app, &Limits::default(), true).await.map_err(anyhow::Error::from)?;
             app.files.put(NEXT, serde_json::to_vec(&next)?).await?;
         }
         let mut more = false;
         if let Some(base) = base()? {
-            let app = app_of(&database, Files::Bucket { client: aws_sdk_s3::Client::new(&database.config), bucket: var("HARBOR_BUCKET")?, lists: true })?;
+            let app =
+                app_of(&database, Files::Bucket { client: aws_sdk_s3::Client::new(&database.config).into(), bucket: var("HARBOR_BUCKET")?, lists: true })?;
             let teams = teams(&database, app, base, 1, 1, true)?;
             // Every team before the new program takes over. The first that cannot be updated stops the release.
             more = !teams.update_all(&db::MIGRATIONS, Some(Instant::now() + time), true).await?;
@@ -323,7 +355,7 @@ const NEXT: &str = "demo/next.json";
 async fn keeper() -> Result<(), lambda_runtime::Error> {
     lambda_runtime::run(service_fn(|event: LambdaEvent<Value>| async move {
         let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-        let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, lists: true };
+        let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config).into(), bucket: var("HARBOR_BUCKET")?, lists: true };
         if base()?.is_none() && event.payload.get("Records").is_none() {
             let next = files.get(NEXT).await?.and_then(|n| serde_json::from_slice::<keeper::Next>(&n).ok());
             if next.is_some_and(|n| !n.is_due(chrono::Utc::now())) {
@@ -352,7 +384,7 @@ async fn keeper() -> Result<(), lambda_runtime::Error> {
 /// Speaks to the directories staff sign in with. Runs outside the database's network and cannot reach the database.
 async fn directory() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, lists: true };
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config).into(), bucket: var("HARBOR_BUCKET")?, lists: true };
     let keep = Keep::Parameters { client: aws_sdk_ssm::Client::new(&config), prefix: var("HARBOR_SECRETS")? };
     let client = aws_sdk_cognitoidentityprovider::Client::new(&config);
     let directory = if base()?.is_some() {
@@ -396,7 +428,7 @@ async fn operator() -> Result<(), lambda_runtime::Error> {
 /// Puts saved events on the event bus. Runs outside the database's network and cannot reach the database.
 async fn relay() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, lists: true };
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config).into(), bucket: var("HARBOR_BUCKET")?, lists: true };
     let (bus, name) = (aws_sdk_eventbridge::Client::new(&config), var("HARBOR_BUS")?);
     let (files, bus, name) = (&files, &bus, &name);
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
@@ -428,22 +460,95 @@ async fn relay() -> Result<(), lambda_runtime::Error> {
 /// the database's network, and is the only function that reads the providers' keys.
 async fn payments() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, lists: true };
-    let (secrets, name) = (aws_sdk_secretsmanager::Client::new(&config), var("HARBOR_PAYMENT_SECRET")?);
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config).into(), bucket: var("HARBOR_BUCKET")?, lists: true };
+    let (secrets, name) = (aws_sdk_secretsmanager::Client::new(&config), std::env::var("HARBOR_PAYMENT_SECRET").unwrap_or_default());
     let (files, secrets, name) = (&files, &secrets, &name);
+    let of_teams = TeamSecrets {
+        config: &config,
+        role: std::env::var("HARBOR_TEAM_KEYS").ok().filter(|r| !r.is_empty()),
+        name: std::env::var("HARBOR_TEAM_SECRETS").unwrap_or_default(),
+    };
+    let of_teams = &of_teams;
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
         let left = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default();
         let until = tokio::time::Instant::now() + left;
-        // Read each time, so a changed key counts at once.
-        let secret = secrets.get_secret_value().secret_id(name).send().await?;
-        let provider_keys = serde_json::from_str(secret.secret_string().unwrap_or("{}"))
-            .map_err(|_| anyhow::anyhow!("the secret with the payment keys is not in the shape the docs show"))?;
         for key in keys(&event.payload)? {
-            crate::billing::payments::tell_until(files, &provider_keys, &key, until).await?;
+            // Read each time, so a changed key counts at once.
+            let team = billed::team_of(&key)?;
+            if let (Some(team), Some(account)) = (team, billed::to_forget(&key)) {
+                of_teams.forget(team, account).await?;
+                files.remove(&key).await?;
+                continue;
+            }
+            let provider_keys: Option<Keys> = match team {
+                Some(team) => match account_asked(files, &key).await? {
+                    Some(account) => of_teams.keys(team, account).await?,
+                    None => continue,
+                },
+                None => {
+                    let secret = secrets.get_secret_value().secret_id(name).send().await?;
+                    let mut all: std::collections::HashMap<String, Keys> = serde_json::from_str(secret.secret_string().unwrap_or("{}"))
+                        .map_err(|_| anyhow::anyhow!("the secret with the payment keys is not in the shape the docs show"))?;
+                    billed::name_of_keys(files, &key).await?.and_then(|name| all.remove(&name))
+                }
+            };
+            billed::tell_until(files, provider_keys.as_ref(), &key, until).await?;
         }
         Ok::<_, lambda_runtime::Error>(json!({}))
     }))
     .await
+}
+
+/// The keys of teams: one secret for each provider account, `<name>/<team>/<provider account>`, read with
+/// credentials that reach the secrets of that one team.
+struct TeamSecrets<'a> {
+    config: &'a aws_config::SdkConfig,
+    role: Option<String>,
+    name: String,
+}
+
+impl TeamSecrets<'_> {
+    async fn client(&self, team: uuid::Uuid) -> anyhow::Result<aws_sdk_secretsmanager::Client> {
+        let role = self.role.as_deref().context("this server holds one organization")?;
+        let provider = aws_config::sts::AssumeRoleProvider::builder(role)
+            .session_name(format!("team-{team}"))
+            .policy(only_its_keys(&self.name, team).to_string())
+            .configure(self.config)
+            .build()
+            .await;
+        let config = aws_sdk_secretsmanager::config::Builder::from(self.config).credentials_provider(provider).build();
+        Ok(aws_sdk_secretsmanager::Client::from_conf(config))
+    }
+
+    async fn keys(&self, team: uuid::Uuid, account: uuid::Uuid) -> anyhow::Result<Option<Keys>> {
+        match self.client(team).await?.get_secret_value().secret_id(format!("{}/{team}/{account}", self.name)).send().await {
+            Ok(secret) => Ok(Some(
+                serde_json::from_str(secret.secret_string().unwrap_or("{}"))
+                    .map_err(|_| anyhow::anyhow!("the keys of a team are not in the shape the docs show"))?,
+            )),
+            Err(e) if e.as_service_error().is_some_and(|s| s.is_resource_not_found_exception()) => Ok(None),
+            Err(e) => Err(e).context("the keys of a team could not be read"),
+        }
+    }
+
+    async fn forget(&self, team: uuid::Uuid, account: uuid::Uuid) -> anyhow::Result<()> {
+        match self.client(team).await?.delete_secret().secret_id(format!("{}/{team}/{account}", self.name)).recovery_window_in_days(7).send().await {
+            Ok(_) => Ok(()),
+            Err(e) if e.as_service_error().is_some_and(|s| s.is_resource_not_found_exception()) => Ok(()),
+            Err(e) => Err(e).context("the keys of a team could not be thrown away"),
+        }
+    }
+}
+
+fn only_its_keys(name: &str, team: uuid::Uuid) -> Value {
+    json!({ "Version": "2012-10-17", "Statement": [
+        { "Effect": "Allow", "Action": ["secretsmanager:GetSecretValue", "secretsmanager:DeleteSecret"], "Resource": format!("arn:aws:secretsmanager:*:*:secret:{name}/{team}/*") },
+    ] })
+}
+
+async fn account_asked(files: &Files, key: &str) -> anyhow::Result<Option<uuid::Uuid>> {
+    let Some(bytes) = files.get(key).await? else { return Ok(None) };
+    Ok(Some(serde_json::from_slice::<crate::billing::provider::Ask>(&bytes)?.provider_account))
 }
 
 #[cfg(test)]
@@ -466,16 +571,31 @@ mod tests {
         let team = uuid::Uuid::now_v7();
         // As long as the name of a bucket can be.
         let bucket = "h".repeat(63);
-        let policy = only_its_own(&bucket, team);
-        let places = |n: usize| policy["Statement"][n]["Resource"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect::<Vec<_>>();
-        assert_eq!((places(0).len(), places(1).len()), (2, TEAM_KINDS.len() - 2));
-        assert!(!places(1).iter().any(|p| p.contains("answers") || p.contains("public")));
-        assert!(places(0).iter().all(|p| p.contains("answers") || p.contains("public")) && !policy["Statement"][0]["Action"].to_string().contains("Put"));
-        for place in places(0).into_iter().chain(places(1)) {
-            assert!(place.contains(&format!("/{team}")) && place.starts_with(&format!("arn:aws:s3:::{bucket}/")), "{place}");
-            assert_eq!(place.matches('*').count(), usize::from(place.ends_with("/*")), "{place}");
+        let (rest, payments) = (only_its_own(&bucket, team), only_its_payments(&bucket, team));
+        let places = |policy: &Value, n: usize| -> Vec<String> { serde_json::from_value(policy["Statement"][n]["Resource"].clone()).unwrap() };
+        let kinds = |policy: &Value, n: usize| -> Vec<String> {
+            let kind = |p: String| p.strip_prefix(&format!("arn:aws:s3:::{bucket}/")).unwrap().split(&format!("/{team}")).next().unwrap().to_string();
+            places(policy, n).into_iter().map(kind).collect()
+        };
+        assert_eq!(kinds(&rest, 0), ["directory/answers", "directory/public"]);
+        assert_eq!(kinds(&payments, 0), ["payments/answers", "payments/asking"]);
+        assert_eq!(kinds(&payments, 1), ["payments/asks", "payments/begun", "payments/stopped"]);
+        // Every kind is named, once, and none by a pattern.
+        let mut all: Vec<String> = [(&rest, 0), (&rest, 1), (&payments, 0), (&payments, 1)].into_iter().flat_map(|(p, n)| kinds(p, n)).collect();
+        all.sort();
+        let mut known = TEAM_KINDS.to_vec();
+        known.sort_unstable();
+        assert_eq!(all, known);
+        for policy in [&rest, &payments] {
+            for place in places(policy, 0).into_iter().chain(places(policy, 1)) {
+                assert_eq!(place.matches('*').count(), usize::from(place.ends_with(&format!("/{team}/*"))), "{place}");
+            }
+            assert!(!policy["Statement"][0]["Action"].to_string().contains("Put"));
+            // What AWS accepts for a session policy.
+            assert!(policy.to_string().len() < 2048);
         }
-        // What AWS accepts for a session policy.
-        assert!(policy.to_string().len() < 2048);
+        let seen: Vec<String> = serde_json::from_value(payments["Statement"][2]["Condition"]["StringLike"]["s3:prefix"].clone()).unwrap();
+        assert!(seen.len() == 4 && seen.iter().all(|p| p.starts_with("payments/") && p.ends_with(&format!("/{team}/*")) && p.matches('*').count() == 1));
+        assert_eq!(rest["Statement"].as_array().unwrap().len(), 2, "only what is about payments is listed");
     }
 }

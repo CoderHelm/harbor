@@ -8,7 +8,7 @@ mod day;
 mod join;
 mod proof;
 
-pub use after::{Cause, Next, cause};
+pub use after::{Cause, Next, TOLD_AGAIN, cause};
 pub use compare::{ChargeTaken, Compared, LastRunKind, Reason, Was, Would, compare};
 pub use day::{NotADay, day};
 pub use join::{Joined, Match, Output, Payer, join, read_output};

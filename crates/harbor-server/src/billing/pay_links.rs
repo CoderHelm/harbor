@@ -13,9 +13,10 @@ use uuid::Uuid;
 
 use super::accounts::{origin, provider_for};
 use super::invoices::{Payer, hold};
-use super::payments::{self, NOT_OURS, Pay, Payment, question, send};
+use super::ledger::PAYER;
+use super::payments::{self, ByItsNumber, NOT_OURS, Pay, Payment, question, send};
 use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, What};
-use super::{failures, harbor, provider_said, settings};
+use super::{failures, harbor, provider_said, put_back, settings};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, event};
@@ -455,6 +456,7 @@ pub(super) async fn paid_again(tx: &mut PgConnection, payer: &Payer, pay: &Pay, 
             .await?;
         return Ok(());
     }
+    payments::free_number(tx, pay.id, provider_ref).await?;
     let id = Uuid::now_v7();
     let new = sqlx::query(
         "INSERT INTO billing.payment (id, club_id, account_id, provider_account_id, how, amount_minor, taken_minor, currency, state, cause, provider, provider_ref, look, settled_at, actor)
@@ -531,7 +533,7 @@ async fn ask_reader(app: &App, id: Uuid) -> Result<Option<String>> {
     }
 }
 
-/// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.
+/// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment, or when it was asked for before the database was put back. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.
 #[utoipa::path(post, path = "/v1/payments/{id}/let-go", operation_id = "letGoOfPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = LetGo,
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LetGo>) -> Result<Json<Payment>> {
@@ -566,7 +568,7 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::conflict("The provider took money for this. Give it back there first, and then say so here."));
     }
     let why = if pay.took_other() { format!("{} It was given back at the provider.", look.as_deref().unwrap_or_default()) } else { LET_GO.into() };
-    if pay.cause == "link" {
+    if pay.cause == "link" && !put_back::from_before(&mut tx, id).await? {
         may_let_go(&mut tx, &pay).await?;
         over(&mut tx, id, &why).await?;
         failures::note(&mut tx, &pay, failures::Heard { kind: "declined", code: failures::LET_GO, answer_by: None }).await?;
@@ -574,6 +576,7 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         let ago = Utc::now() - pay.created_at;
         let asks_for = payments::asks_for(provider.as_deref(), pay.terminal_id.is_some());
         let still = match pay.state.as_str() {
+            "unknown" if put_back::from_before(&mut tx, id).await? => None,
             "sent" | "unknown" if pay.took_other() || look.as_deref() == Some(payments::READER_LOST_IT) || ago >= asks_for => None,
             "sent" | "unknown" if asks_for < payments::NO_ANSWER => {
                 Some("Harbor still asks the provider about this. A person can let go of it after 20 hours.")
@@ -615,6 +618,25 @@ fn waits(pay: &Pay) -> bool {
     matches!(pay.state.as_str(), "sent" | "unknown" | "pending")
 }
 
+/// Refuses a number that is known from another payment, at whichever club. Whose it is, is only said to somebody who may see it.
+async fn of_no_other(tx: &mut PgConnection, caller: &Caller, id: Uuid, number: &str) -> Result<()> {
+    let other: Option<(Option<Uuid>, Option<String>)> = sqlx::query_as(fixed(format!(
+        "SELECT o.club_id, {PAYER} FROM billing.payment p JOIN billing.payment o ON o.provider = p.provider AND o.id <> p.id JOIN billing.account a ON a.id = o.account_id
+           WHERE p.id = $1 AND lower($2) IN (lower(o.provider_ref), lower(o.found_ref))
+         UNION ALL SELECT NULL, NULL FROM billing.payment p JOIN billing.old_payment o ON o.provider = p.provider WHERE p.id = $1 AND lower(o.payment_ref) = lower($2) LIMIT 1"
+    )))
+    .bind(id)
+    .bind(number)
+    .fetch_optional(tx)
+    .await?;
+    let Some((club, payer)) = other else { return Ok(()) };
+    let whose = match (club, payer) {
+        (Some(club), Some(payer)) if caller.need_at("billing.read", club).is_ok() => format!("a payment of {payer}"),
+        _ => "another payment".into(),
+    };
+    Err(Error::invalid("provider_ref", format!("Harbor knows this number from {whose}. Look again which one belongs to this.")))
+}
+
 /// Say that a payment without an answer is there at the provider, with the provider's number for it. Harbor goes on waiting for the notice, keeps the payment on the list, and charges nothing else meanwhile. Without a number, take that back.
 #[utoipa::path(post, path = "/v1/payments/{id}/found", operation_id = "foundPaymentAtProvider", tag = "Billing", params(("id" = Uuid, Path)), request_body = FoundThere,
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
@@ -623,7 +645,7 @@ pub async fn found(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     caller.proved_person()?;
     let mut tx = app.pool.begin().await?;
     not_long(&mut tx).await?;
-    let (payer, pay) = payments::held(&mut tx, id).await?;
+    let (mut payer, mut pay) = payments::held(&mut tx, id).await?;
     caller.need_of("billing.refund", pay.club_id, "payment")?;
     let reason = super::invoices::reason(&body.reason)?;
     if !waits(&pay) {
@@ -636,16 +658,39 @@ pub async fn found(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     if number.is_some_and(|n| n.is_empty() || n.len() > 100 || n.contains(char::is_whitespace)) {
         return Err(Error::invalid("provider_ref", "Copy the number of the payment from the provider."));
     }
-    let of_another: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM billing.payment o JOIN billing.payment p ON p.id = $1 AND o.provider = p.provider WHERE o.id <> p.id AND $2 IN (o.provider_ref, o.found_ref))
-           OR EXISTS (SELECT 1 FROM billing.old_payment o JOIN billing.payment p ON p.id = $1 AND o.provider = p.provider WHERE o.payment_ref = $2)",
-    )
-    .bind(id)
-    .bind(number)
-    .fetch_one(&mut *tx)
-    .await?;
-    if of_another {
-        return Err(Error::invalid("provider_ref", "Harbor knows this number from another payment. Look again which one belongs to this."));
+    if let Some(number) = number {
+        of_no_other(&mut tx, &caller, id, number).await?;
+    }
+    let from_before = put_back::from_before(&mut tx, id).await?;
+    let mut not_said = None;
+    if let Some(number) = number.filter(|_| from_before) {
+        // The provider is asked while nobody is held.
+        tx.commit().await?;
+        let said = payments::ask_by_number(&app, id, number).await?;
+        tx = app.pool.begin().await?;
+        not_long(&mut tx).await?;
+        (payer, pay) = payments::held(&mut tx, id).await?;
+        match said {
+            ByItsNumber::Another => {
+                return Err(Error::invalid(
+                    "provider_ref",
+                    "The provider does not have this payment under this number. Its reference or amount is another one, or it was not paid. Look again which one belongs to this.",
+                ));
+            }
+            ByItsNumber::Counted => {
+                let what =
+                    json!({ "provider_ref": number, "club_id": pay.club_id, "reason": reason, "amount_minor": pay.amount_minor, "currency": pay.currency });
+                audit(&mut tx, &caller.actor(), "payment.found_there", ("payment", id), payer.person_id, None, Some(what)).await?;
+            }
+            ByItsNumber::NotSaid(why) => not_said = why,
+        }
+        if !waits(&pay) {
+            let payment = payments::one(&mut tx, id).await?;
+            tx.commit().await?;
+            app.publish().await;
+            return Ok(Json(payment));
+        }
+        of_no_other(&mut tx, &caller, id, number).await?;
     }
     if pay.found_ref.as_deref() != number {
         let look = number.map_or_else(
@@ -662,6 +707,14 @@ pub async fn found(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         let what = json!({ "provider_ref": number.or(pay.found_ref.as_deref()), "club_id": pay.club_id, "reason": reason, "amount_minor": pay.amount_minor, "currency": pay.currency });
         audit(&mut tx, &caller.actor(), action, ("payment", id), payer.person_id, None, Some(what)).await?;
         event(&mut tx, &caller.actor(), action, ("payment", id), pay.version + 1, json!({ "account_id": payer.id })).await?;
+        // The notice went to the database that is gone, and may never come again. If it does, it finds this paid already.
+        if let Some(number) = number.filter(|_| from_before) {
+            let paid = Outcome::Paid { provider_ref: number.into(), amount_minor: pay.amount_minor, currency: pay.currency.clone() };
+            payments::charge_found(&mut tx, id, paid).await?;
+            if let Some(why) = not_said {
+                payments::to_look_at(&mut tx, id, &format!("Harbor asked the provider for {number}, and it is not confirmed. {why}")).await?;
+            }
+        }
     }
     let payment = payments::one(&mut tx, id).await?;
     tx.commit().await?;

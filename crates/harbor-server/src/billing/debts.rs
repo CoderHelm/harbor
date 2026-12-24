@@ -15,6 +15,7 @@ use super::failures;
 use super::invoices::{Payer, hold, put, reason, use_credit};
 use super::ledger::{self, OWING, PAYER, Post, post};
 use super::payments::{Began, NOT_SAVED, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send, send_saved};
+use super::put_back::STOPPED;
 use super::settings::{self, Club};
 use super::{harbor, stops};
 use crate::app::App;
@@ -137,6 +138,11 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     went
 }
 
+/// Whether Harbor charges debt `d` of payer `a` again by itself: a person allowed it, or a step is left that does, and nothing
+/// stands in the way. What a member is told and what the event says both come from this.
+const WILL_TRY: &str = "(billing.try_allowed(a.id) OR (a.collect = 'charge' AND billing.cannot_charge(a.id, NULL, 'retry') IS NULL
+           AND EXISTS (SELECT 1 FROM billing.steps_left(d) s WHERE s.action = 'retry')))";
+
 async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     let payer = hold(&mut tx, account).await?;
@@ -205,7 +211,7 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
                             ask = Some(*asked);
                         }
                         // Nothing was tried, so this step and all that follow it stay due.
-                        Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE | NOT_SAVED) => break,
+                        Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE | NOT_SAVED | STOPPED) => break,
                         // Due again once somebody has looked, or there is a way to pay. The other steps go on.
                         Began::No(_) => continue,
                     }
@@ -226,12 +232,12 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
             }
             "message" => {
                 // Whoever writes the message says what happened, which is not the same for a dispute and an empty account.
-                let cause: Option<String> = sqlx::query_scalar("SELECT (billing.last_failure($1, created_at)).cause FROM billing.debt_case WHERE id = $2")
-                    .bind(account)
-                    .bind(case)
-                    .fetch_one(&mut *tx)
-                    .await?;
-                event(&mut tx, &actor, "debt.message_due", ("account", account), 1, json!({ "debt_id": case, "message": message, "cause": cause })).await?;
+                let sql = format!(
+                    "SELECT (billing.last_failure(a.id, d.created_at)).cause, {WILL_TRY} FROM billing.debt_case d JOIN billing.account a ON a.id = d.account_id WHERE d.id = $1"
+                );
+                let (cause, will_try): (Option<String>, bool) = sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(case).fetch_one(&mut *tx).await?;
+                let data = json!({ "debt_id": case, "message": message, "cause": cause, "will_try_again": will_try });
+                event(&mut tx, &actor, "debt.message_due", ("account", account), 1, data).await?;
             }
             "person" => event(&mut tx, &actor, "debt.needs_a_person", ("account", account), 1, json!({ "debt_id": case })).await?,
             _ => {}
@@ -342,6 +348,8 @@ pub struct Debt {
     #[serde(skip)]
     pub not_tried: Option<String>,
     #[serde(skip)]
+    pub will_try: bool,
+    #[serde(skip)]
     pub kind: String,
     /// The next step that will be taken. Trying again is left out when it could not take any money.
     pub next_action: Option<String>,
@@ -357,7 +365,8 @@ pub struct Debt {
 
 impl Debt {
     fn say(&mut self) {
-        self.to_say = self.cause.as_deref().and_then(Cause::named).map(|c| c.told(self.kind == "bank").into());
+        let told = self.cause.as_deref().and_then(Cause::named).map(|c| c.told_of_debt(self.kind == "bank", self.will_try));
+        self.to_say = told.map(Into::into);
         self.cannot_charge = self.not_tried.as_deref().map(|why| failures::says(why).into());
     }
 }
@@ -381,7 +390,7 @@ fn rows() -> String {
            a.blocked_since, m.label AS method, coalesce(m.expires_on < t.today, false) AS method_expired, l.state AS last_state, l.text AS last_text, l.created_at AS last_at, v.in_flight,
            (SELECT count(*) FROM billing.payment WHERE account_id = a.id AND created_at >= d.created_at - interval '1 minute' AND how IN ('card', 'bank')) AS tries,
            d.id IS NOT NULL AND billing.needs_person(d) AS needs_person, coalesce(w.not_tried IN ('none', 'elsewhere', 'another', 'rest', 'bank_limit'), false) AS ask_for_card,
-           w.not_tried, w.cause, coalesce(m.kind, 'card') AS kind, CASE WHEN w.allowed THEN 'retry' ELSE n.action END AS next_action, h.waits,
+           w.not_tried, w.cause, d.id IS NOT NULL AND {WILL_TRY} AS will_try, coalesce(m.kind, 'card') AS kind, CASE WHEN w.allowed THEN 'retry' ELSE n.action END AS next_action, h.waits,
            CASE WHEN d.id IS NOT NULL THEN greatest(d.promised_on + 1, CASE WHEN w.allowed THEN t.today ELSE d.opened_on + n.after_days END) WHEN h.waits = 'not_due' THEN f.due_on
              WHEN h.waits = 'grace' AND f.due_on + g.days >= t.today THEN f.due_on + g.days + 1 END AS next_on,
            (SELECT jsonb_build_object('id', w.id, 'amount_minor', w.amount_minor, 'reason', w.reason, 'by', w.asked_by ->> 'name', 'by_id', coalesce(w.asked_by -> 'made_by' ->> 'id', w.asked_by ->> 'id'))

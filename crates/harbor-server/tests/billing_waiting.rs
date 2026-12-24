@@ -114,6 +114,7 @@ async fn a_payment_is_late_only_where_payouts_are_reported(pool: PgPool) {
 
     let (a, b) = (w.last(0).await.2, w.last(1).await.2);
     let line = |n: &str, provider_ref: Option<String>| PayoutLine {
+        reference: None,
         line_ref: n.into(),
         kind: "payment".into(),
         provider_ref,

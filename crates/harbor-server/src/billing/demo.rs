@@ -370,6 +370,7 @@ async fn payout(tx: &mut PgConnection, club: &Club) -> Result<()> {
             kind: "payment".into(),
             provider_ref: Some(provider_ref),
             payment_ref: None,
+            reference: None,
             gross_minor: if n == 12 { amount - 500 } else { amount },
             fee_minor: harbor_core::tax::part(amount, 26, 1000) + 10,
         })
@@ -379,6 +380,7 @@ async fn payout(tx: &mut PgConnection, club: &Club) -> Result<()> {
         kind: "payment".into(),
         provider_ref: Some("terminal_0041".into()),
         payment_ref: None,
+        reference: None,
         gross_minor: 4_200,
         fee_minor: 119,
     });

@@ -106,7 +106,7 @@ async fn taken_before(tx: &mut PgConnection, account: Uuid, line: &SentLine) -> 
 struct Named {
     payments: Vec<String>,
     refunds: Vec<String>,
-    /// Payments that only change when their money was missing.
+    /// Payments that only change when their money was missing, or when only a person has said that they were taken.
     paid: Vec<String>,
 }
 
@@ -123,14 +123,16 @@ impl Named {
 
     /// The payers, in the order in which everybody holds more than one.
     async fn payers(&self, tx: &mut PgConnection, account: Uuid) -> Result<Vec<Uuid>> {
-        Ok(sqlx::query_scalar(
+        Ok(sqlx::query_scalar(fixed(format!(
             "SELECT p.account_id FROM billing.payment p WHERE p.provider_account_id = ANY($2) AND p.provider_ref = ANY($3)
              UNION SELECT p.account_id FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.provider_account_id = ANY($2) AND r.provider_ref = ANY($4)
              UNION SELECT p.account_id FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id
                WHERE p.provider_account_id = ANY($2) AND p.provider_ref = ANY($5) AND d.provider_ref IN ('capture:' || p.provider_ref, 'returned:' || p.provider_ref)
+             UNION SELECT p.account_id FROM billing.payment p WHERE p.provider_account_id = $1 AND p.provider_ref = ANY($5) AND {TYPED}
              UNION SELECT o.account_id FROM billing.old_payment o JOIN billing.provider_account v ON v.id = $1 AND v.provider = o.provider WHERE o.payment_ref = ANY($3)
              ORDER BY 1",
-        )
+            TYPED = payments::TYPED
+        )))
         .bind(account)
         .bind(payments::same_place(tx, account).await?)
         .bind(&self.payments)
@@ -142,7 +144,8 @@ impl Named {
 }
 
 /// A payout can say that a payment was not collected, or that a refund came back, before any notice does or without one.
-async fn hear(tx: &mut PgConnection, account: Uuid, line: &SentLine) -> Result<()> {
+/// When it leads to a payment only by a number that a person typed, that is listed for a person the `first` time and not every day.
+async fn hear(tx: &mut PgConnection, account: Uuid, line: &SentLine, first: bool) -> Result<()> {
     let Some(provider_ref) = &line.provider_ref else { return Ok(()) };
     let about = match (line.kind.as_str(), provider_ref.strip_prefix(NOT_COLLECTED)) {
         ("dispute", Some(payment)) if line.gross_minor < 0 => {
@@ -159,6 +162,7 @@ async fn hear(tx: &mut PgConnection, account: Uuid, line: &SentLine) -> Result<(
             }
             About::Dispute {
                 payment_ref: payment.into(),
+                reference: line.reference,
                 provider_ref: provider_ref.clone(),
                 amount_minor: -line.gross_minor,
                 state: "open".into(),
@@ -184,6 +188,7 @@ async fn hear(tx: &mut PgConnection, account: Uuid, line: &SentLine) -> Result<(
             let Some((missing, amount_minor)) = missing else { return Ok(()) };
             About::Dispute {
                 payment_ref: provider_ref.clone(),
+                reference: line.reference,
                 provider_ref: missing,
                 amount_minor,
                 state: "won".into(),
@@ -199,7 +204,9 @@ async fn hear(tx: &mut PgConnection, account: Uuid, line: &SentLine) -> Result<(
         },
         _ => return Ok(()),
     };
-    payments::told_by_payout(tx, account, &about).await?;
+    if first || payments::is_certain(tx, account, &about).await? {
+        payments::told_by_payout(tx, account, &about).await?;
+    }
     Ok(())
 }
 
@@ -220,6 +227,11 @@ async fn place(tx: &mut PgConnection, account: Uuid, line: &SentLine, except: Op
         ),
         _ => return Ok(unknown),
     };
+    // A number that a person typed does not say yet whose money this is.
+    let typed = format!("SELECT EXISTS (SELECT 1 FROM billing.payment p WHERE p.provider_account_id = $1 AND p.provider_ref = $2 AND {})", payments::TYPED);
+    if line.kind == "payment" && sqlx::query_scalar(fixed(typed)).bind(account).bind(provider_ref).fetch_one(&mut *tx).await? {
+        return Ok(unknown);
+    }
     let found: Option<(Uuid, i64, bool)> = sqlx::query_as(sql).bind(account).bind(provider_ref).fetch_optional(&mut *tx).await?;
     let Some((id, amount, settled)) = found else {
         return Ok(if taken_before(tx, account, line).await? { Placed { before: true, ..Placed::default() } } else { unknown });
@@ -292,9 +304,10 @@ pub async fn arrived(tx: &mut PgConnection, account: Uuid, payouts: &[Sent], unt
         if fresh == 0 {
             continue;
         }
+        payments::confirmed_by(tx, account, &p.lines).await?;
         // A payout that was read before says nothing new.
         for line in &p.lines {
-            hear(tx, account, line).await?;
+            hear(tx, account, line, true).await?;
         }
         let (mut clearing, mut fees, mut unmatched, mut opening) = (0, 0, 0, 0);
         let mut lines = p.lines.clone();
@@ -306,6 +319,7 @@ pub async fn arrived(tx: &mut PgConnection, account: Uuid, payouts: &[Sent], unt
                 kind: "other".into(),
                 provider_ref: None,
                 payment_ref: None,
+                reference: None,
                 gross_minor: p.net_minor - sum,
                 fee_minor: 0,
             });
@@ -328,8 +342,8 @@ pub async fn arrived(tx: &mut PgConnection, account: Uuid, payouts: &[Sent], unt
             unmatched += held;
             fees += l.fee_minor;
             sqlx::query(
-                "INSERT INTO billing.payout_line (id, payout_id, line_ref, kind, provider_ref, gross_minor, fee_minor, payment_id, refund_id, problem, unmatched_minor, payment_ref, settled_note)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT DO NOTHING",
+                "INSERT INTO billing.payout_line (id, payout_id, line_ref, kind, provider_ref, gross_minor, fee_minor, payment_id, refund_id, problem, unmatched_minor, payment_ref, settled_note, reference)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT DO NOTHING",
             )
             .bind(Uuid::now_v7())
             .bind(id)
@@ -344,6 +358,7 @@ pub async fn arrived(tx: &mut PgConnection, account: Uuid, payouts: &[Sent], unt
             .bind(held)
             .bind(&l.payment_ref)
             .bind(placed.before.then_some(OLD_NOTE))
+            .bind(l.reference)
             .execute(&mut *tx)
             .await?;
         }
@@ -409,19 +424,19 @@ async fn place_later(tx: &mut PgConnection, club: &Club, id: Uuid) -> Result<()>
     for payer in &payers {
         hold(tx, *payer).await?;
     }
-    type Row = (String, Uuid, String, String, Option<String>, i64, i64, Option<String>);
+    type Row = (String, Uuid, String, String, Option<String>, i64, i64, Option<String>, Option<Uuid>);
     let waits = format!(
-        "SELECT l.problem, o.provider_account_id, o.currency::text, l.kind, l.provider_ref, l.gross_minor, l.unmatched_minor, l.payment_ref
+        "SELECT l.problem, o.provider_account_id, o.currency::text, l.kind, l.provider_ref, l.gross_minor, l.unmatched_minor, l.payment_ref, l.reference
          FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id WHERE l.id = $1 AND {WAITS} FOR UPDATE OF l"
     );
     let row: Option<Row> = sqlx::query_as(fixed(waits.clone())).bind(id).fetch_optional(&mut *tx).await?;
-    let Some((problem, account, currency, kind, provider_ref, gross_minor, held, payment_ref)) = row else { return Ok(()) };
+    let Some((problem, account, currency, kind, provider_ref, gross_minor, held, payment_ref, reference)) = row else { return Ok(()) };
     // Whoever has made its payment known in this moment looks at the line as well.
     if payers_of(tx, id).await? != payers {
         return Ok(());
     }
-    let line = SentLine { line_ref: String::new(), kind, provider_ref, payment_ref, gross_minor, fee_minor: 0 };
-    hear(tx, account, &line).await?;
+    let line = SentLine { line_ref: String::new(), kind, provider_ref, payment_ref, reference, gross_minor, fee_minor: 0 };
+    hear(tx, account, &line, false).await?;
     // What was heard may have placed it already.
     if sqlx::query_as::<_, Row>(fixed(waits)).bind(id).fetch_optional(&mut *tx).await?.is_none() {
         return Ok(());

@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::Asks::May;
+use super::Asks::{Both, May};
 use super::Where::{Every, Its, Named};
 use super::{NOBODY, Route, none, person};
 
@@ -13,6 +13,10 @@ pub fn routes() -> Vec<Route> {
     vec![
         ("readBilling", May("billing.read", Named), club()),
         ("listBillingClubs", May("billing.read", Its), none()),
+        ("readPutBack", May("billing.read", Its), none()),
+        ("goOnAfterPutBack", person(Both("settings.manage", "billing.write")), none()),
+        ("listPutBackAsks", May("billing.read", Its), none()),
+        ("lookedUpPutBackAsk", person(May("billing.refund", Its)), json!({ "there": false, "reason": "x" })),
         ("readLedger", May("billing.read", Named), club()),
         ("readJournal", May("billing.read", Named), days()),
         ("downloadJournal", May("billing.read", Named), days()),

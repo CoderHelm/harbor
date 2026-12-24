@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    About, Answer, AtDesk, CAPTURE_FAILED, Charge, Held, Keys, Look, MISSING, NOT_COLLECTED, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider,
-    Refund, RefundOutcome, Reply, Seen, StorePage, account_print, hmac_sha256, same, send, text,
+    About, Account, Answer, AtDesk, CAPTURE_FAILED, Charge, Held, Keys, Look, MISSING, NOT_COLLECTED, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine,
+    Provider, Refund, RefundOutcome, Reply, Seen, StorePage, account_print, hmac_sha256, same, send, text,
 };
 
 const VERSION: &str = "v72";
@@ -34,6 +34,10 @@ pub struct Place {
 }
 
 impl Place {
+    pub fn account(&self) -> Account {
+        Account { reference: self.merchant_account.clone(), live: self.live }
+    }
+
     /// None when a live account has no prefix, or one that could lead somewhere else.
     pub fn read(settings: &Value) -> Option<Self> {
         let merchant_account = text(settings, "/merchant_account")?;
@@ -69,6 +73,7 @@ pub struct Adyen {
     pub keys: Keys,
     pub http: reqwest::Client,
     pub place: Place,
+    pub team: Option<Uuid>,
 }
 
 /// Safe inside a path or a query.
@@ -232,6 +237,7 @@ fn seen(item: &Value) -> Seen {
         amount_minor: item.pointer("/amount/value").and_then(Value::as_i64),
         at: text(item, "/eventDate").and_then(|t| DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
         on_file: extra(item, "shopperInteraction").map(|i| i == "ContAuth"),
+        no_account: text(item, "/merchantAccountCode").is_none(),
     }
 }
 
@@ -239,6 +245,11 @@ fn seen(item: &Value) -> Seen {
 /// one Harbor gave the payment, and the one of the notice, which may be known from an earlier one.
 fn payment_of(item: &Value, provider_ref: &str) -> String {
     text(item, "/originalReference").or_else(|| text(item, "/merchantReference").filter(|r| r.parse::<Uuid>().is_ok())).unwrap_or_else(|| provider_ref.into())
+}
+
+/// Harbor's own reference for a payment. A cancel is named after the payment it stops.
+fn ours(item: &Value) -> Option<Uuid> {
+    text(item, "/merchantReference").and_then(|t| t.strip_prefix("cancel-").unwrap_or(&t).parse().ok())
 }
 
 fn dispute(item: &Value, second: bool, state: &str) -> About {
@@ -249,7 +260,7 @@ fn dispute(item: &Value, second: bool, state: &str) -> About {
     // The money can leave a second time after a dispute was won, so that is a dispute of its own.
     let provider_ref = if second { format!("{provider_ref}-second") } else { provider_ref };
     let (reason, code) = (text(item, "/reason"), extra(item, "chargebackReasonCode"));
-    About::Dispute { payment_ref, provider_ref, amount_minor, state: state.into(), reason, code, answer_by: answer_by(item) }
+    About::Dispute { payment_ref, reference: ours(item), provider_ref, amount_minor, state: state.into(), reason, code, answer_by: answer_by(item) }
 }
 
 fn answer_by(item: &Value) -> Option<DateTime<Utc>> {
@@ -260,8 +271,7 @@ fn answer_by(item: &Value) -> Option<DateTime<Utc>> {
 fn about(item: &Value) -> About {
     let kind = text(item, "/eventCode").unwrap_or_default();
     let yes = item.get("success").is_some_and(|v| v == "true" || v == &json!(true));
-    // A cancel is named after the payment it stops.
-    let reference = text(item, "/merchantReference").and_then(|t| t.strip_prefix("cancel-").unwrap_or(&t).parse::<Uuid>().ok());
+    let reference = ours(item);
     let Some(provider_ref) = text(item, "/pspReference") else { return About::Unknown };
     let original = text(item, "/originalReference").unwrap_or_else(|| provider_ref.clone());
     let amount = item.pointer("/amount/value").and_then(Value::as_i64).zip(text(item, "/amount/currency"));
@@ -319,6 +329,7 @@ fn about(item: &Value) -> About {
             Some((amount_minor, _)) if !debit || kind == "SETTLED_REVERSED" => About::Dispute {
                 provider_ref: format!("{NOT_COLLECTED}{}", payment_of(item, &provider_ref)),
                 payment_ref: payment_of(item, &provider_ref),
+                reference,
                 amount_minor,
                 state: if kind == "CAPTURE" { "won" } else { "open" }.into(),
                 reason: Some(if kind == "SETTLED_REVERSED" { MISSING.into() } else { reason() }),
@@ -352,7 +363,7 @@ fn about(item: &Value) -> About {
                 "REQUEST_FOR_INFORMATION" => ("inquiry", "rfiReasonCode"),
                 _ => ("incoming", "chargebackReasonCode"),
             };
-            About::Warned { payment_ref: payment_of(item, &provider_ref), kind: kind.into(), code: extra(item, code), answer_by: answer_by(item) }
+            About::Warned { payment_ref: payment_of(item, &provider_ref), reference, kind: kind.into(), code: extra(item, code), answer_by: answer_by(item) }
         }
         "CANCELLATION"
         | "TECHNICAL_CANCEL"
@@ -434,6 +445,7 @@ pub fn settlement(bytes: &[u8], account: &str) -> Result<Vec<Payout>, String> {
             kind: kind.into(),
             provider_ref: Some(provider_ref).filter(|r| !r.is_empty()),
             payment_ref: Some(get("Psp Reference")).filter(|r| !r.is_empty()),
+            reference: get("Merchant Reference").parse().ok(),
             gross_minor,
             fee_minor: if kind == "fee" { 0 } else { gross_minor - net },
         });
@@ -619,7 +631,7 @@ impl Adyen {
             let code = text(v, "/data/notificationOfChange/reasonCode").unwrap_or_else(|| "changed".into());
             let id = format!("{kind}:{}:{code}", payment_ref.as_deref().unwrap_or_default());
             let about = About::NewDetails { payment_ref, payer: text(v, "/data/shopperReference"), code };
-            return Answer::Notices(vec![Notice { id, kind, about, seen: Seen::default() }]);
+            return Answer::Notices(vec![Notice { id, kind, about, seen: Seen { no_account: true, ..Seen::default() } }]);
         }
         if text(v, "/data/merchantAccount").as_deref() != Some(&self.place.merchant_account) {
             return Answer::Refused { why: "The notice is about another merchant account.".into() };
@@ -696,7 +708,7 @@ impl Provider for Adyen {
             "amount": { "value": 0, "currency": p.currency },
             "reference": p.reference,
             "countryCode": p.country,
-            "shopperReference": p.payer.clone().unwrap_or_else(|| p.account.to_string()),
+            "shopperReference": p.payer.clone().unwrap_or_else(|| self.team.map_or(p.account.to_string(), |team| format!("{team}-{}", p.account))),
             "shopperInteraction": "Ecommerce",
             "recurringProcessingModel": "Subscription",
             "storePaymentMethodMode": "enabled",
@@ -770,7 +782,9 @@ impl Provider for Adyen {
     async fn cancel(&self, c: &Charge) -> Answer {
         let body = json!({ "merchantAccount": self.place.merchant_account, "paymentReference": c.reference, "reference": format!("cancel-{}", c.reference) });
         match self.post(format!("{}/cancels", self.place.checkout), &body, Some(format!("cancel-{}", c.reference)), None).await {
-            Ok(reply) if (200..300).contains(&reply.status) => Answer::Works { note: "Adyen has taken the request and will say what came of it.".into() },
+            Ok(reply) if (200..300).contains(&reply.status) => {
+                Answer::Works { note: "Adyen has taken the request and will say what came of it.".into(), account: None }
+            }
             Ok(reply) => trouble(&reply),
             Err(answer) => answer,
         }
@@ -806,7 +820,7 @@ impl Provider for Adyen {
 
     async fn works(&self) -> Answer {
         match self.held(&self.place.merchant_account, "harbor-connection-test").await {
-            Ok(_) => Answer::Works { note: format!("Adyen knows the merchant account {}.", self.place.merchant_account) },
+            Ok(_) => Answer::Works { note: format!("Adyen knows the merchant account {}.", self.place.merchant_account), account: Some(self.place.account()) },
             Err(answer) => answer,
         }
     }
@@ -874,6 +888,16 @@ mod tests {
         assert!(!signed(payload(&other).as_bytes(), good, KEY));
         assert!(!signed(payload(&example()).as_bytes(), good, ""));
         assert!(!signed(payload(&example()).as_bytes(), "", KEY));
+    }
+
+    #[test]
+    fn a_notice_says_whether_it_names_an_account() {
+        assert!(!seen(&example()).no_account);
+        for account in [Value::Null, json!("")] {
+            let mut bare = example();
+            bare["merchantAccountCode"] = account;
+            assert!(seen(&bare).no_account);
+        }
     }
 
     #[test]

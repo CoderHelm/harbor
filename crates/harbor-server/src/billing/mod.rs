@@ -19,6 +19,7 @@ pub mod owed;
 pub mod pay_links;
 pub mod payments;
 pub mod provider;
+pub mod put_back;
 pub mod runs;
 pub mod settings;
 pub mod shares;
@@ -69,6 +70,7 @@ async fn part<F: Future<Output = Result<()>>>(app: &App, what: &'static str, clu
 /// Gives back what could not be done.
 pub async fn daily(app: &App) -> Vec<&'static str> {
     let mut left = Vec::new();
+    left.extend(part(app, "whether this database asked for the last payment", None, || async { put_back::look(app).await.map(drop) }).await);
     left.extend(part(app, "clubs that nobody charges", None, || crate::moving_payments::nobody::daily(app)).await);
     // The version before this one may still have been at work while the database was changed.
     left.extend(part(app, "earlier payments that failed", None, || failures::read_earlier(&app.pool)).await);

@@ -104,7 +104,7 @@ Nothing is lost. The next run makes up for the days in between, in order.
 
 ### Billing work that fails
 
-Part of the hourly billing work still failed at a club after three tries. The parts are asking the provider about payments without an answer, installments, debts and payouts.
+Part of the hourly billing work still failed at a club after three tries. The parts are asking the provider about payments without an answer, installments, debts, payouts, and whether the database [was put back to an earlier time](backups.md#payments-after-a-restore).
 
 1. Open the log group `/aws/lambda/harbor-<name>-worker` and search for `billing_work`. The line says which part and which club.
 2. Look at the lines before it for the reason, such as a key of the payment provider that was changed.

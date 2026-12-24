@@ -161,7 +161,12 @@ async fn pass_on(front: &Front, host: &str, mut request: Request) -> Result<Resp
         return Ok(web::marked_page(request.uri(), ""));
     }
     let teams = &front.teams;
-    let team = match teams.at(host).await? {
+    // What a payment provider says about a closed team is written down like before.
+    let found = match teams.at(host).await? {
+        Found::Not("closed") if path.starts_with("/v1/payments/notices/") => teams.closed_at(host).await?.map_or(Found::Not("closed"), Found::Team),
+        found => found,
+    };
+    let team = match found {
         Found::Team(team) => team,
         found => {
             let (status, kind, says) = match found {

@@ -78,7 +78,9 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     let (mut people, mut none_of) = (HashMap::new(), HashMap::new());
     for p in needed {
         let without: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|x| *x != p).collect();
-        let with: BTreeSet<&str> = [p, "staff.manage", "people.read"].into();
+        let mut with: BTreeSet<&str> = [p, "staff.manage", "people.read"].into();
+        // Where two are asked for, whoever has the first has the second too.
+        with.extend(table.iter().filter_map(|r| if let Both(first, second) = inside(&r.1) { (*first == p).then_some(*second) } else { None }));
         let with: Vec<&str> = with.into_iter().collect();
         let role = format!("with {p}");
         let (without, with) = (someone(&app, &format!("no {p}"), &without).await, someone(&app, &role, &with).await);

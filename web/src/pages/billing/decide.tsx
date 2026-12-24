@@ -17,8 +17,8 @@ export const causeWord: Record<string, string> = {
 };
 const kindWord: Record<string, string> = { declined: "Refused", returned: "The bank took it back", inquiry: "The bank asks about it", fraud_report: "Reported as fraud", incoming: "About to be taken back", dispute: "Disputed" };
 /** What happened. A payment that was not collected is told like a dispute, and nobody disputes it. */
-const happened = (f: PaymentFailure) => f.code === "let_go" ? "Somebody let go of it" : f.missing_since ? "The money never reached the provider" : f.collects_until ? "The provider could not collect it" : kindWord[f.kind] ?? f.kind;
-const cause = (f: PaymentFailure) => f.code === "let_go" ? "Nobody found it at the provider" : causeWord[f.cause] ?? f.cause;
+const happened = (f: PaymentFailure) => f.code === "let_go" ? "Somebody let go of it" : f.code === "not_taken" ? "Somebody said that it was not taken" : f.missing_since ? "The money never reached the provider" : f.collects_until ? "The provider could not collect it" : kindWord[f.kind] ?? f.kind;
+const cause = (f: PaymentFailure) => f.code === "let_go" ? "Nobody found it at the provider" : f.code === "not_taken" ? f.decided_why : causeWord[f.cause] ?? f.cause;
 const noDay = "Last day not reported by the provider";
 const due = (f: PaymentFailure) => Boolean(f.collects_until) && new Date(f.collects_until!) <= new Date();
 const unplaced: Record<string, string> = { not_ours: "Nobody here made it", several: "Fits more than one payer", other_club: "Belongs to another club", unknown: "Harbor does not know what this means", waiting: "Harbor never heard of this payment" };

@@ -83,7 +83,7 @@ test("sign up is off, and needs the terms people agree to", () => {
 });
 
 test("on a server with many teams a function reaches a team's files only by becoming that team", () => {
-  const kinds = /\/(imports|exports|incoming|moves|photos|images|events|directory\/[a-z]+)\//;
+  const kinds = /\/(imports|exports|incoming|moves|photos|images|events|directory\/[a-z]+|payments\/(asks|answers|begun|asking|stopped)|asked)\//;
   for (const id of ["Api", "Worker", "Keeper", "Migrate", "Operator"]) {
     const own = where(t.Resources[`${id}Role`].Properties.Policies, "HoldsMany").flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow");
     assert.ok(!own.some((s) => [s.Resource].flat().some((r) => kinds.test(text(r)))), id);
@@ -92,6 +92,11 @@ test("on a server with many teams a function reaches a team's files only by beco
   assert.ok(!only("HoldsMany", "MakesDatabases").includes("Teller") && t.Resources.Teller.Condition === "IsForAClub");
   const { TeamFilesRole: files, TeamDoor: door } = t.Resources;
   assert.ok(files.Properties.Policies[0].PolicyDocument.Statement[0].Resource.every((r) => kinds.test(text(r).replace("/jobs/", "/imports/"))));
+  // A team reads what the payments function writes about its questions, and never writes it.
+  const team = files.Properties.Policies[0].PolicyDocument.Statement, may = (a) => text(team.filter((s) => [s.Action].flat().includes(a)).map((s) => s.Resource));
+  for (const kind of ["answers", "asking"]) assert.ok(may("s3:GetObject").includes(`/payments/${kind}/*`) && !may("s3:PutObject").includes(`/payments/${kind}/*`), kind);
+  assert.ok(may("s3:PutObject").includes("/payments/stopped/*"));
+  assert.deepEqual(team.filter((s) => s.Action === "s3:ListBucket").map((s) => s.Condition), [{ StringLike: { "s3:prefix": "payments/*" } }]);
   assert.deepEqual(door.Properties.PolicyDocument.Statement.map((s) => [s.Action, s.Resource]), [["sts:AssumeRole", { "Fn::GetAtt": ["TeamFilesRole", "Arn"] }]]);
 });
 
@@ -150,6 +155,21 @@ test("a payment is stopped by one side and asked for by the other, and each read
   }
   for (const [action, folder] of [["s3:PutObject", "asking"], ["s3:DeleteObject", "asking"], ["s3:GetObject", "stopped"]]) assert.ok(may("TellerRole", action).includes(`/payments/${folder}/*`), `${action} ${folder}`);
   for (const action of ["s3:PutObject", "s3:DeleteObject"]) assert.ok(!may("TellerRole", action).includes("/payments/stopped/*"), action);
+});
+
+test("what was asked of a payment provider last outlives the database, and is asked for before every payment", () => {
+  for (const role of ["ApiRole", "WorkerRole"]) for (const action of ["s3:GetObject", "s3:PutObject"]) {
+    const may = where(t.Resources[role].Properties.Policies, "HoldsOne").flatMap((p) => p.PolicyDocument.Statement).filter((s) => [s.Action].flat().includes(action));
+    assert.ok(text(may).includes("/asked/*"), `${role} ${action}`);
+  }
+  for (const [id, role] of of("AWS::IAM::Role")) for (const s of statements(role)) assert.ok(id === "TeamFilesRole" || ![s.Action].flat().includes("s3:DeleteObject") || !text(s.Resource).includes("/asked/"), id);
+  for (const id of ["TellerRole", "TeamTellerRole"]) {
+    const teller = statements(t.Resources[id]).filter((s) => text(s.Resource).includes("/asked/"));
+    assert.deepEqual(new Set(teller.map((s) => s.Action)), new Set(["s3:GetObject"]), "whoever asks providers reads which questions were left behind");
+    assert.ok(text(teller).includes("/asked/gone.json"));
+  }
+  assert.ok(!t.Resources.Files.Properties.LifecycleConfiguration.Rules.some((r) => text(r).includes("asked")));
+  for (const id of ["Api", "Worker"]) assert.deepEqual(t.Resources[id].Properties.Environment.Variables.HARBOR_FROM_SNAPSHOT, { Ref: "RestoreFromSnapshot" });
 });
 
 test("photos can be stored, shown and replaced, and go with a copy of the demo", () => {
@@ -348,6 +368,26 @@ test("only the payments function reads the payment keys, and it cannot reach the
   assert.ok(!text(statements(t.Resources.TellerRole)).includes("rds-db"));
   assert.ok(!text(statements(t.Resources.DeployRole)).includes("secretsmanager:GetSecretValue"));
   assert.equal(t.Resources.PaymentKeys.Properties.SecretString, "{}");
+});
+
+test("no server with many teams has a function that reaches a payment provider", () => {
+  // Two words that are never the same, and nobody can set either.
+  const [one, other] = t.Conditions.TeamsPay["Fn::Equals"];
+  assert.ok(typeof one === "string" && typeof other === "string" && one !== other);
+  const waits = only("TeamsPay");
+  for (const id of ["TeamPayments", "TeamTeller", "TeamTellerRole", "TeamTellerFeed", "TeamKeysRole"]) assert.ok(waits.includes(id), id);
+  assert.deepEqual(named(["HoldsMany", "MakesDatabases"], waits), []);
+  assert.deepEqual(named(["HoldsOne", "IsForAClub"], waits), []);
+});
+
+test("the payment keys of a team are read only with credentials that are put on for it", () => {
+  const { TeamKeysRole: keys, TeamTellerRole: teller } = t.Resources;
+  assert.deepEqual(keys.Properties.AssumeRolePolicyDocument.Statement.map((s) => s.Principal), [{ AWS: { "Fn::GetAtt": ["TeamTellerRole", "Arn"] } }]);
+  assert.match(text(keys.Properties.Policies), /secret:harbor-\$\{Stage\}-payments-teams\/\*/);
+  const own = statements(teller);
+  assert.ok(!text(own).includes("secretsmanager") && own.some((s) => s.Action === "sts:AssumeRole"));
+  for (const [id, role] of of("AWS::IAM::Role")) if (!["TeamKeysRole", "DeployRole"].includes(id)) assert.ok(!text(statements(role)).includes("payments-teams"), id);
+  assert.equal(t.Resources.TeamTeller.Properties.VpcConfig, undefined);
 });
 
 test("a question for a payment provider is not picked up again while it is still being asked", () => {

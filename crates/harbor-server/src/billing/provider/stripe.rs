@@ -10,8 +10,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    About, Answer, Charge, Keys, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage, hmac_sha256, same,
-    send, text,
+    About, Account, Answer, ByNumber, Charge, Keys, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage,
+    hmac_sha256, same, send, text,
 };
 use crate::files::Files;
 
@@ -28,6 +28,8 @@ pub struct Stripe<'a> {
     pub http: reqwest::Client,
     pub host: String,
     pub files: &'a Files,
+    /// On a server with many teams a notice is read again at Stripe, with the keys of the team.
+    pub team: bool,
 }
 
 /// Where money was asked for, kept from before the first request. Accounts of one organization can share payers and
@@ -218,6 +220,7 @@ fn payout_line(v: &Value) -> Option<PayoutLine> {
         kind: kind.into(),
         provider_ref: source.or_else(|| text(v, "/source/id")).or_else(|| text(v, "/source")),
         payment_ref: text(v, "/source/payment_intent"),
+        reference: v.get("source").filter(|_| kind == "payment").and_then(|s| our(s, "harbor_payment")),
         gross_minor: v.get("amount")?.as_i64()?,
         fee_minor: v.get("fee")?.as_i64()?,
     })
@@ -261,6 +264,16 @@ pub fn place(reference: Uuid) -> String {
 }
 
 impl Stripe<'_> {
+    /// The account these keys belong to.
+    pub async fn whose(&self) -> Result<Account, Answer> {
+        let reply = self.get("/account", &[]).await?;
+        match (reply.status, text(&reply.body, "/id")) {
+            (200, Some(reference)) => Ok(Account { reference, live: self.keys.api_key.contains("_live_") }),
+            (200, None) => Err(Answer::Unknown { why: "Stripe did not say whose keys these are.".into() }),
+            _ => Err(trouble(&reply)),
+        }
+    }
+
     async fn post(&self, path: &str, form: &Form, key: String) -> Result<Reply, Answer> {
         send(
             self.http
@@ -455,13 +468,22 @@ fn dispute(object: &Value) -> About {
         Some("won" | "warning_closed" | "prevented") => "won",
         Some("lost") => "lost",
         // A warning takes no money yet.
-        Some("warning_needs_response" | "warning_under_review") => return About::Warned { payment_ref, kind: "inquiry".into(), code, answer_by },
+        Some("warning_needs_response" | "warning_under_review") => {
+            return About::Warned { reference: None, payment_ref, kind: "inquiry".into(), code, answer_by };
+        }
         _ => "open",
     };
     match (text(object, "/id"), object.get("amount").and_then(Value::as_i64)) {
-        (Some(provider_ref), Some(amount_minor)) => {
-            About::Dispute { payment_ref, provider_ref, amount_minor, state: state.into(), reason: code.as_ref().map(|r| r.replace('_', " ")), code, answer_by }
-        }
+        (Some(provider_ref), Some(amount_minor)) => About::Dispute {
+            reference: None,
+            payment_ref,
+            provider_ref,
+            amount_minor,
+            state: state.into(),
+            reason: code.as_ref().map(|r| r.replace('_', " ")),
+            code,
+            answer_by,
+        },
         _ => About::Unknown,
     }
 }
@@ -503,6 +525,32 @@ impl Provider for Stripe<'_> {
             Ok(sure) => self.look_for_charge(c, sure).await,
             Err(answer) => answer,
         }
+    }
+
+    async fn by_number(&self, n: &ByNumber) -> Answer {
+        let sure = match self.at_its_account(n.reference, false).await {
+            Ok(sure) => sure,
+            Err(Answer::Refused { why }) => return Answer::Unknown { why },
+            Err(answer) => return answer,
+        };
+        // It goes into an address, and no number of Stripe has anything else in it.
+        if !n.number.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Answer::Charge(Outcome::NotKnown);
+        }
+        or(self.get(&format!("/payment_intents/{}", n.number), &[]).await, |r| match r.status {
+            200 => match intent(&r.body) {
+                Answer::Charge(paid @ Outcome::Paid { .. }) => {
+                    let same = matches!(&paid, Outcome::Paid { provider_ref, amount_minor, currency }
+                        if *provider_ref == n.number && *amount_minor == n.amount_minor && *currency == n.currency);
+                    Answer::Charge(if same && our(&r.body, "harbor_payment") == Some(n.reference) { paid } else { Outcome::NotKnown })
+                }
+                Answer::Charge(_) => Answer::Charge(Outcome::NotKnown),
+                other => other,
+            },
+            404 if sure => Answer::Charge(Outcome::NotKnown),
+            404 => not_there(),
+            _ => Answer::Unknown { why: format!("Stripe answered {}.", r.status) },
+        })
     }
 
     async fn refund(&self, r: &Refund) -> Answer {
@@ -562,11 +610,29 @@ impl Provider for Stripe<'_> {
         if !signed(header, body, &self.keys.notice_secret, Utc::now().timestamp()) {
             return Answer::Refused { why: "The signature is not right.".into() };
         }
-        let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::Refused { why: "The notice could not be read.".into() } };
+        let Ok(mut v) = serde_json::from_slice::<Value>(body) else { return Answer::Refused { why: "The notice could not be read.".into() } };
+        if self.team {
+            // It names no account, so it counts only as Stripe tells it to these keys.
+            let Some(id) = text(&v, "/id").filter(|id| id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')) else {
+                return Answer::Refused { why: "The notice has no id.".into() };
+            };
+            match self.get(&format!("/events/{id}"), &[]).await {
+                Ok(reply) if reply.status == 200 => v = reply.body,
+                Ok(reply) => return trouble(&reply),
+                Err(answer) => return answer,
+            }
+        }
         let (Some(id), Some(kind)) = (text(&v, "/id"), text(&v, "/type")) else { return Answer::Refused { why: "The notice has no id.".into() } };
         or(self.about(&kind, v.pointer("/data/object").unwrap_or(&Value::Null)).await, |about| {
             Answer::Notices(vec![Notice { id, kind, about, seen: Default::default() }])
         })
+    }
+
+    async fn works(&self) -> Answer {
+        match self.whose().await {
+            Ok(account) => Answer::Works { note: format!("Stripe knows the account {}.", account.reference), account: Some(account) },
+            Err(answer) => answer,
+        }
     }
 }
 
@@ -697,7 +763,7 @@ mod tests {
     #[tokio::test]
     async fn a_dispute_says_until_when_it_can_be_answered() {
         let files = Files::Folder(std::env::temp_dir());
-        let stripe = Stripe { keys: Keys::default(), http: reqwest::Client::new(), host: HOST.into(), files: &files };
+        let stripe = Stripe { keys: Keys::default(), http: reqwest::Client::new(), host: HOST.into(), files: &files, team: false };
         let object = |status: &str, due_by: Value| json!({ "id": "du_1", "payment_intent": "pi_1", "amount": 1000, "reason": "general", "status": status, "evidence_details": { "due_by": due_by, "submission_count": 0 } });
         for kind in ["charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed"] {
             for (due_by, day) in [(json!(1_682_294_399), DateTime::from_timestamp(1_682_294_399, 0)), (json!(0), None), (Value::Null, None)] {

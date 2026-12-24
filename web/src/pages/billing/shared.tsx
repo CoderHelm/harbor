@@ -5,7 +5,7 @@ import { choose, useClub } from "../../club";
 import { local, money } from "../../format";
 import { useKept } from "../../kept";
 import { useSession } from "../../session";
-import { Button, type Column, Dialog, Empty, Failed, List, Loading, Page } from "../../ui";
+import { Button, type Column, Dialog, Empty, Failed, List, Loading, Page, Problem } from "../../ui";
 import { right } from "../settings/rights";
 import "../billing.css";
 
@@ -76,4 +76,6 @@ export const sums = (all: Sum[]) => all.map((s) => money(s.amount_minor, s.curre
 
 export const how: Record<string, string> = { card: "Card", bank: "Bank account", cash: "Cash", check: "Check", wire: "Wire", invoice: "Sent an invoice", none: "No way to pay" };
 export const paymentWord: Record<string, string> = { sent: "Being charged", unknown: "No answer yet", pending: "On its way", paid: "Paid", declined: "Refused", missed: "Never charged" };
+/** How a payment stands. One that was not taken after all is not paid, whatever it was before. */
+export const standing = (p: { state: string; not_taken: boolean }) => p.not_taken || ["declined", "unknown"].includes(p.state) ? <Problem>{p.not_taken ? "Not taken" : paymentWord[p.state]}</Problem> : paymentWord[p.state] ?? p.state;
 export const NothingHere = () => <Empty title="Nothing matches">Try other words, or look at all of them.</Empty>;

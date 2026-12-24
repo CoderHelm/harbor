@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::files::Files;
+use crate::hosted::teams::paying::NO_KEYS;
 
 /// The name of each setting, with the words for it.
 pub type Fields = &'static [(&'static str, &'static str)];
@@ -36,6 +37,7 @@ pub fn refused(app: &App, provider: &str) -> Option<&'static str> {
     match (&app.team, provider) {
         // Its people are being invented, in a database that nobody is in yet.
         (Some(team), PRETEND) if team.invents() => None,
+        (Some(team), _) if team.tries_payments() => None,
         (Some(_), _) => Some(NOT_YET),
         (None, PRETEND) => None,
         (None, _) => app.place.is_some().then_some(ONLY_PRETEND),
@@ -67,7 +69,20 @@ pub struct Ask {
     pub key_name: String,
     #[serde(default)]
     pub settings: Value,
+    /// The team it is from, on a server with many. Written by the server and never by whoever asks.
+    #[serde(default)]
+    pub team: Option<Uuid>,
+    /// The account that is claimed for this team. Its keys have to lead there and nowhere else.
+    #[serde(default)]
+    pub claimed: Option<Account>,
     pub what: What,
+}
+
+/// An account at a provider, by the provider's own name for it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Account {
+    pub reference: String,
+    pub live: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -97,6 +112,8 @@ pub enum What {
     Cancel(Charge),
     /// Which ways to pay the provider holds for some payers. Charges nothing.
     Look(Look),
+    /// Whether the payment with a number that a person found is the one Harbor means. Charges nothing.
+    ByNumber(ByNumber),
     /// Whether the keys and the account work. Charges nothing.
     Works,
     /// A charge by whoever holds a card to the reader at the desk.
@@ -129,6 +146,15 @@ pub struct Charge {
 pub struct AtDesk {
     pub device: String,
     pub charge: Charge,
+}
+
+/// A payment as Harbor asked for it, and the number a person found for it at the provider.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ByNumber {
+    pub reference: Uuid,
+    pub number: String,
+    pub amount_minor: i64,
+    pub currency: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -219,6 +245,9 @@ pub enum Answer {
     Held(Vec<Held>),
     Works {
         note: String,
+        /// The account that the keys belong to.
+        #[serde(default)]
+        account: Option<Account>,
     },
     PageNow(PageNow),
     /// The question itself could not be asked, such as with a key that is wrong. Nothing was done.
@@ -320,6 +349,9 @@ pub struct Seen {
     pub at: Option<DateTime<Utc>>,
     /// Taken without the payer being there. None when the notice does not say.
     pub on_file: Option<bool>,
+    /// It does not say which account it is about.
+    #[serde(default)]
+    pub no_account: bool,
 }
 
 /// In the code of a payment that was allowed and then could not be collected, after the bank's own code if there is one.
@@ -340,6 +372,9 @@ pub enum About {
     },
     Dispute {
         payment_ref: String,
+        /// Harbor's own reference for that payment, when the provider says it.
+        #[serde(default)]
+        reference: Option<Uuid>,
         provider_ref: String,
         amount_minor: i64,
         /// `open`, `won` or `lost`. `back` when the money came back and the bank can still object,
@@ -356,6 +391,8 @@ pub enum About {
     /// The payer or the bank questions a payment, and no money has left yet.
     Warned {
         payment_ref: String,
+        #[serde(default)]
+        reference: Option<Uuid>,
         /// `inquiry`, `fraud_report`, or `incoming` for a dispute or return that is on its way.
         kind: String,
         code: Option<String>,
@@ -426,6 +463,9 @@ pub struct PayoutLine {
     /// The payment that was refunded or disputed, when the provider says so.
     #[serde(default)]
     pub payment_ref: Option<String>,
+    /// Harbor's own reference for the payment, when the provider says it.
+    #[serde(default)]
+    pub reference: Option<Uuid>,
     /// What it added to the payout before fees. Negative for a refund.
     pub gross_minor: i64,
     pub fee_minor: i64,
@@ -468,6 +508,10 @@ pub(crate) trait Provider {
     async fn find_refund(&self, _: &Refund) -> Answer {
         only_by_sending()
     }
+    /// Says that a payment with this number is the one Harbor means, or that it is not known.
+    async fn by_number(&self, _: &ByNumber) -> Answer {
+        cannot()
+    }
     async fn cancel(&self, _: &Charge) -> Answer {
         cannot()
     }
@@ -498,6 +542,7 @@ pub(crate) trait Provider {
             What::PayPageClose(p) => self.pay_page_close(p).await,
             What::Payouts { since, until } => self.payouts(*since, *until).await,
             What::Cancel(c) => self.cancel(c).await,
+            What::ByNumber(n) => self.by_number(n).await,
             What::Look(l) => self.look(l).await,
             What::Works => self.works().await,
             What::DeskCharge(d) => self.desk_charge(d).await,
@@ -552,9 +597,14 @@ impl What {
         match self {
             What::Charge(c) | What::ChargeState(c) => Moves::Charge(c),
             What::Refund(r) | What::RefundState(r) => Moves::Refund(r),
-            What::FindCharge(_) | What::FindRefund(_) | What::Cancel(_) | What::Look(_) | What::Works | What::Payouts { .. } | What::Notice { .. } => {
-                Moves::Nothing
-            }
+            What::FindCharge(_)
+            | What::FindRefund(_)
+            | What::ByNumber(_)
+            | What::Cancel(_)
+            | What::Look(_)
+            | What::Works
+            | What::Payouts { .. }
+            | What::Notice { .. } => Moves::Nothing,
             // Only the person in front of the page or the reader pays there. A reader is asked once, minutes after the checks at most.
             What::StorePage(_) | What::PayPage(_) | What::PayPageState(_) | What::PayPageClose(_) | What::DeskCharge(_) | What::DeskState(_) => Moves::Nothing,
         }
@@ -638,7 +688,7 @@ fn in_time(what: &What) -> What {
 ///
 /// A question that is refused, such as for want of a key, leaves the money where it may be.
 /// An error means that nothing was sent this time.
-pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask, gate: &Gate<'_>) -> anyhow::Result<Answer> {
+pub async fn answer(files: &Files, keys: Option<&Keys>, ask: &Ask, gate: &Gate<'_>) -> anyhow::Result<Answer> {
     asked(files, keys, &Ask { what: in_time(&ask.what), ..ask.clone() }, gate).await
 }
 
@@ -796,14 +846,14 @@ pub(super) async fn stop(files: &Files, of: Uuid) -> anyhow::Result<bool> {
 }
 
 /// Asks once. The second part says that somebody had stopped it, so that it was only looked for.
-async fn through(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask, gate: &Gate<'_>) -> anyhow::Result<(Answer, bool)> {
+async fn through(files: &Files, keys: Option<&Keys>, ask: &Ask, gate: &Gate<'_>) -> anyhow::Result<(Answer, bool)> {
     let Some(of) = ask.what.can_move() else { return Ok((read(files, keys, ask).await, false)) };
     let stopped = gate.is_stopped(&ask.what, of).await?;
     let said = if stopped { read(files, keys, &Ask { what: ask.what.clone().only_find(), ..ask.clone() }).await } else { read(files, keys, ask).await };
     Ok((said, stopped))
 }
 
-async fn read(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
+async fn read(files: &Files, keys: Option<&Keys>, ask: &Ask) -> Answer {
     let said = once(files, keys, ask).await;
     let young = match &ask.what {
         What::FindCharge(c) => Utc::now() - c.asked_at < MAY_ARRIVE,
@@ -841,7 +891,7 @@ pub async fn over(files: &Files, ask: &Ask, said: &Answer) -> anyhow::Result<()>
     }
 }
 
-async fn asked(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask, gate: &Gate<'_>) -> anyhow::Result<Answer> {
+async fn asked(files: &Files, keys: Option<&Keys>, ask: &Ask, gate: &Gate<'_>) -> anyhow::Result<Answer> {
     let (first, stopped) = through(files, keys, ask, gate).await?;
     if stopped || !matches!(first, Answer::Unknown { .. }) || !ask.what.moves_money() || ask.provider == PRETEND {
         return Ok(first);
@@ -870,31 +920,53 @@ async fn asked(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask, gate: &Ga
 }
 
 /// Each provider is boxed, so that what waits for an answer is no larger for having several.
-async fn once(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
-    let with_keys = |name: &str| keys.get(name).filter(|k| !k.api_key.is_empty()).cloned();
+async fn once(files: &Files, keys: Option<&Keys>, ask: &Ask) -> Answer {
+    let keys = keys.filter(|k| !k.api_key.is_empty()).cloned();
+    // A team is asked for only at the account that is claimed for it. Its keys are tried before there is a claim.
+    let own = |account: &Account| ask.team.is_none() || matches!(ask.what, What::Works) || ask.claimed.as_ref() == Some(account);
     match ask.provider.as_str() {
         "demo" => {
             let key = ask.settings.get(PRETEND_KEY).and_then(Value::as_str).unwrap_or_default();
             Box::pin(demo::Demo { files, key }.ask(&ask.what)).await
         }
-        "adyen" => match (with_keys(&ask.key_name).or_else(|| pretend_keys(&ask.settings)), adyen::Place::read(&ask.settings)) {
-            (Some(keys), Some(place)) => Box::pin(adyen::Adyen { keys, http: http(), place }.ask(&ask.what)).await,
-            (None, _) => no_keys(&ask.key_name),
+        "adyen" => match (keys.or_else(|| pretend_keys(ask)), adyen::Place::read(&ask.settings)) {
+            (Some(_), Some(place)) if !own(&place.account()) => not_claimed(),
+            (Some(keys), Some(place)) => Box::pin(adyen::Adyen { keys, http: http(), place, team: ask.team }.ask(&ask.what)).await,
+            (None, _) => no_keys(ask),
             (_, None) => Answer::Refused { why: "The merchant account is missing, or the prefix of the live address is not right.".into() },
         },
-        "stripe" => match with_keys(&ask.key_name).or_else(|| pretend_keys(&ask.settings)) {
+        "stripe" => match keys.or_else(|| pretend_keys(ask)) {
             Some(keys) => {
-                let host = pretend_host(&ask.settings).unwrap_or_else(|| stripe::HOST.into());
-                Box::pin(stripe::Stripe { keys, http: http(), host, files }.ask(&ask.what)).await
+                let stripe = stripe::Stripe {
+                    keys,
+                    http: http(),
+                    host: pretend_host(&ask.settings).unwrap_or_else(|| stripe::HOST.into()),
+                    files,
+                    team: ask.team.is_some(),
+                };
+                if ask.team.is_some() && !matches!(ask.what, What::Works) {
+                    match stripe.whose().await {
+                        Ok(account) if own(&account) => {}
+                        Ok(_) => return not_claimed(),
+                        // Nothing was asked for yet, so nothing can have been done.
+                        Err(Answer::Unknown { why }) if !ask.what.only_asks() && !matches!(ask.what, What::Notice { .. }) => return Answer::Refused { why },
+                        Err(answer) => return answer,
+                    }
+                }
+                Box::pin(stripe.ask(&ask.what)).await
             }
-            None => no_keys(&ask.key_name),
+            None => no_keys(ask),
         },
         other => Answer::Refused { why: format!("There is no payment provider called {other}.") },
     }
 }
 
-fn no_keys(name: &str) -> Answer {
-    Answer::Refused { why: format!("No keys are stored under the name {name}.") }
+fn not_claimed() -> Answer {
+    Answer::Refused { why: "These keys belong to another account than the one that was tried. Try the connection again.".into() }
+}
+
+fn no_keys(ask: &Ask) -> Answer {
+    Answer::Refused { why: if ask.team.is_some() { NO_KEYS.into() } else { format!("No keys are stored under the name {}.", ask.key_name) } }
 }
 
 /// The keys on this machine: a file named by HARBOR_PAYMENT_KEYS, in the same shape as the secret on AWS.
@@ -936,9 +1008,10 @@ fn pretend_host(settings: &Value) -> Option<String> {
     text(settings, "/test_host").filter(|h| cfg!(debug_assertions) && h.starts_with("http://127.0.0.1:"))
 }
 
-fn pretend_keys(settings: &Value) -> Option<Keys> {
-    pretend_host(settings)?;
-    serde_json::from_value(settings.get("test_keys")?.clone()).ok()
+/// The keys of a team are never in its settings, not even in a test.
+fn pretend_keys(ask: &Ask) -> Option<Keys> {
+    pretend_host(&ask.settings).filter(|_| ask.team.is_none())?;
+    serde_json::from_value(ask.settings.get("test_keys")?.clone()).ok()
 }
 
 /// Whether an address belongs to a payment provider. Nothing else is ever called with a key.

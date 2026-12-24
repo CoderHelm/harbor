@@ -20,6 +20,7 @@ pub mod keeper;
 pub mod making;
 pub mod operator;
 pub mod own;
+pub mod paying;
 #[cfg(feature = "aws")]
 pub mod pools;
 
@@ -58,6 +59,7 @@ pub struct Team {
     sign_in: Install,
     /// Only while Harbor fills a new database with invented people, before the team has it.
     invents: bool,
+    paying: Arc<paying::Paying>,
 }
 
 impl Team {
@@ -125,6 +127,11 @@ pub struct Parts {
     pub sign_up: bool,
     /// Where the terms are that somebody who makes a team agrees to.
     pub terms: Option<String>,
+    /// The folder with the payment keys of teams, one file for each provider account in a folder for each team.
+    /// None where a function outside the network holds them.
+    pub payment_keys: Option<std::path::PathBuf>,
+    /// Whether payments of teams are tried out. A built release never does, whatever this says.
+    pub try_payments: bool,
 }
 
 struct Open {
@@ -223,7 +230,7 @@ impl Teams {
         let Some(database) = row.database else { return Ok(None) };
         let origin = self.parts.base.of(&row.address);
         let sign_in = row.sign_in.map(|s| s.0).unwrap_or_default();
-        Ok(Some(Arc::new(Team { id: row.id, name: row.name, address: row.address, origin, database, sign_in, invents: false })))
+        Ok(Some(Arc::new(Team { id: row.id, name: row.name, address: row.address, origin, database, sign_in, invents: false, paying: self.paying() })))
     }
 
     /// Harbor for one team: its database, its files, its sign-in, its secrets.

@@ -199,6 +199,9 @@ impl App {
 
     /// Billing runs nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, and card readers.
     async fn follow(&self) -> Result<()> {
+        if let Err(e) = Box::pin(billing::put_back::look(self)).await {
+            tracing::error!(error = %e, "could not see whether this database is the one that asked for the last payment");
+        }
         if let Err(e) = Box::pin(billing::runs::carry_on(self)).await {
             tracing::error!(error = %e, "billing runs could not be carried on");
         }
@@ -422,6 +425,10 @@ fn api() -> OpenApiRouter<App> {
         .merge(schedule::routes())
         .routes(routes!(billing::overview::read))
         .routes(routes!(billing::overview::clubs))
+        .routes(routes!(billing::put_back::read))
+        .routes(routes!(billing::put_back::go_on))
+        .routes(routes!(billing::put_back::list_asks))
+        .routes(routes!(billing::put_back::looked_up))
         .routes(routes!(billing::runs::list, billing::runs::create))
         .routes(routes!(billing::runs::read, billing::runs::act))
         .routes(routes!(billing::runs::items))

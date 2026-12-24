@@ -432,6 +432,8 @@ fn teams_of(app: App, store: &Store, base: &str, terms: Option<String>) -> anyho
         jobs: true,
         sign_up: terms.is_some(),
         terms,
+        payment_keys: Some(std::env::var_os("HARBOR_TEAM_PAYMENT_KEYS").map_or_else(|| folder.join("payments"), Into::into)),
+        try_payments: false,
     }))
 }
 

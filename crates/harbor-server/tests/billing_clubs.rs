@@ -49,6 +49,7 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
         kind: "payment".into(),
         provider_ref: Some("demo_nobody".into()),
         payment_ref: None,
+        reference: None,
         gross_minor: 700,
         fee_minor: 0,
     };

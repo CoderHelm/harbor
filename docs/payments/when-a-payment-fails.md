@@ -84,8 +84,8 @@ When payment after payment meets the same trouble, Harbor stops the run and says
 If the provider never says what became of a payment, Harbor does not guess. The payer stands under **Needs attention**: after 20 hours for a card or account stored at Adyen, and after two days otherwise. Nothing else is charged to them until this is settled.
 
 1. Sign in at the provider and open its list of payments. The note on the payment says which reference to look for.
-2. **It is there.** Press **What became of it** and enter the provider's number for it. Harbor waits for the provider's notice.
-3. **It is not there.** Press **What became of it** and let go of it. Look twice before you do: if it was paid after all, the member can be charged again. The provider's notice can still come after that. Then the payment counts, and it is listed once more.
+2. **It is there.** Press **Enter result** and enter the provider's number for it. Harbor waits for the provider's notice.
+3. **It is not there.** Press **Enter result** and let go of it. Look twice before you do: if it was paid after all, the member can be charged again. The provider's notice can still come after that. Then the payment counts, and it is listed once more.
 
 **A refund without an answer** is listed once in the same way. Harbor never sends it a second time and does not let staff give the same money back again. If it is not at the provider, give the money back there.
 

@@ -116,7 +116,7 @@ aws rds create-db-instance --db-cluster-identifier harbor-hosted-back \
 
 Then use the address of the new cluster in `--from`, and delete the cluster afterwards. A server whose name does not begin like this one's is refused. The team must have had the same database at that second, so this reaches back to its last restore and not further.
 
-A copy has to be made and put back within the 15 minutes a function has. How large a team that allows has not been measured. Before payments are switched on, a restore also needs a way to compare what was charged since with the provider.
+A copy has to be made and put back within the 15 minutes a function has. How large a team that allows has not been measured. A team that was put back takes no payments until somebody there has looked at what was asked for since and says so. [Billing](10-billing.md#a-database-that-was-restored) says how.
 
 ## Taking everything out
 

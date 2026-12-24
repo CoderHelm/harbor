@@ -13,12 +13,13 @@ use uuid::Uuid;
 
 use super::invoices::hold;
 use super::payments::{self, Pay, Payment, fresh, provider_account, question, send_saved};
-use super::provider::{AtDesk, Charge, What};
+use super::provider::{Account, AtDesk, Charge, What};
 use super::settings;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change};
 use crate::error::{Error, Problem, Result};
+use crate::hosted::teams::paying::{NOT_TRIED, TAKEN_READER};
 
 /// The question about a payment at a reader.
 pub(crate) async fn at(tx: &mut PgConnection, terminal: Uuid, pay: &Pay) -> Result<AtDesk> {
@@ -97,6 +98,14 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     .fetch_optional(&mut **tx)
     .await?;
     let terminal = terminal.ok_or_else(|| Error::conflict("This reader has been added already."))?;
+    if let Some(team) = &app.team {
+        let claim: Option<sqlx::types::Json<Account>> =
+            sqlx::query_scalar("SELECT claim FROM billing.provider_account WHERE id = $1").bind(account.id).fetch_one(&mut **tx).await?;
+        let live = claim.ok_or_else(|| Error::conflict(NOT_TRIED))?.live;
+        if !team.claim(&account.provider, "reader", &Account { reference: device.into(), live }, account.id).await? {
+            return Err(Error::conflict(TAKEN_READER));
+        }
+    }
     audit(tx, &caller.actor(), "terminal.added", ("terminal", terminal.id), None, None, Some(json!({ "name": name, "club_id": id }))).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &terminal)?;
     change.finish(&app, answer).await
@@ -107,15 +116,20 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
 pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<StatusCode> {
     caller.need_any(&["settings.manage"])?;
     let mut tx = app.pool.begin().await?;
-    let ended: Option<(Uuid, String)> =
-        sqlx::query_as("UPDATE billing.terminal SET ended_at = now() WHERE id = $1 AND ended_at IS NULL RETURNING club_id, name")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let (club, name) = ended.ok_or_else(|| Error::not_found("card reader"))?;
+    let ended: Option<(Uuid, String, String, bool)> = sqlx::query_as(
+        "UPDATE billing.terminal t SET ended_at = now() WHERE id = $1 AND ended_at IS NULL RETURNING club_id, name, device,
+             EXISTS (SELECT 1 FROM billing.terminal o WHERE o.device = t.device AND o.id <> t.id AND o.ended_at IS NULL)",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (club, name, device, used_elsewhere) = ended.ok_or_else(|| Error::not_found("card reader"))?;
     caller.need_of("settings.manage", club, "card reader")?;
     audit(&mut tx, &caller.actor(), "terminal.removed", ("terminal", id), None, None, Some(json!({ "name": name, "club_id": club }))).await?;
     tx.commit().await?;
+    if let Some(team) = app.team.as_ref().filter(|_| !used_elsewhere) {
+        team.release_reader("adyen", &device).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -24,7 +24,7 @@ fn no(payment: Uuid, code: &str) -> About {
 
 fn returned(payment: Uuid, code: &str) -> About {
     let About::Dispute { payment_ref, provider_ref, amount_minor, reason, .. } = dispute(payment, PRICE, "lost") else { unreachable!() };
-    About::Dispute { payment_ref, provider_ref, amount_minor, state: "lost".into(), reason, code: Some(code.into()), answer_by: None }
+    About::Dispute { reference: None, payment_ref, provider_ref, amount_minor, state: "lost".into(), reason, code: Some(code.into()), answer_by: None }
 }
 
 /// Lets days go by for every open debt, and does the daily work twice.
@@ -367,7 +367,13 @@ async fn nothing_is_charged_by_itself_from_the_moment_a_payment_is_questioned(po
         let w = billing_help::club(app(pool.clone()), &format!("club{n}"), &["good"]).await;
         w.billed().await;
         let payment = w.last(0).await.0;
-        let warned = About::Warned { payment_ref: format!("demo_{}", payment.simple()), kind: "inquiry".into(), code: Some("28".into()), answer_by: None };
+        let warned = About::Warned {
+            payment_ref: format!("demo_{}", payment.simple()),
+            reference: None,
+            kind: "inquiry".into(),
+            code: Some("28".into()),
+            answer_by: None,
+        };
         assert_eq!(w.notice(warned, "asked").await, StatusCode::OK);
         let steps: Vec<&str> = match state {
             "warned" => vec![],
@@ -392,7 +398,7 @@ async fn nothing_is_charged_by_itself_from_the_moment_a_payment_is_questioned(po
 /// A dispute that can be answered until `days` from now, if the provider says so.
 fn until(payment: Uuid, state: &str, days: Option<i64>) -> About {
     let About::Dispute { payment_ref, provider_ref, amount_minor, state, reason, code, .. } = dispute(payment, PRICE, state) else { unreachable!() };
-    About::Dispute { payment_ref, provider_ref, amount_minor, state, reason, code, answer_by: days.map(in_days) }
+    About::Dispute { reference: None, payment_ref, provider_ref, amount_minor, state, reason, code, answer_by: days.map(in_days) }
 }
 
 /// Whole seconds, as providers write it.
@@ -464,8 +470,13 @@ async fn the_day_of_a_question_holds_for_the_dispute_that_follows_unless_it_is_o
     w.billed().await;
     for (n, asked, known) in [(0, 2, Some(2)), (1, -1, None)] {
         let payment = w.last(n).await.0;
-        let ask =
-            |days: i64| About::Warned { payment_ref: format!("demo_{}", payment.simple()), kind: "inquiry".into(), code: None, answer_by: Some(in_days(days)) };
+        let ask = |days: i64| About::Warned {
+            reference: None,
+            payment_ref: format!("demo_{}", payment.simple()),
+            kind: "inquiry".into(),
+            code: None,
+            answer_by: Some(in_days(days)),
+        };
         assert_eq!(w.notice(ask(8), &format!("asked {n}")).await, StatusCode::OK);
         assert_eq!(answer(&w, payment).await.0, Some(8));
         assert_eq!(w.notice(ask(asked), &format!("changed {n}")).await, StatusCode::OK);
@@ -850,6 +861,7 @@ fn payout(lines: &[(&str, String, i64)]) -> About {
         .iter()
         .enumerate()
         .map(|(n, (kind, provider_ref, gross_minor))| PayoutLine {
+            reference: None,
             line_ref: n.to_string(),
             kind: (*kind).into(),
             provider_ref: Some(provider_ref.clone()),
@@ -907,6 +919,7 @@ async fn a_dispute_about_an_old_payment_takes_the_payer_first(pool: PgPool) {
     .await
     .unwrap();
     let about = About::Dispute {
+        reference: None,
         payment_ref: "old_1".into(),
         provider_ref: "dp_old".into(),
         amount_minor: PRICE,
@@ -925,9 +938,10 @@ fn news(payment: Uuid, what: &str, by_our_name: bool) -> About {
     let provider_ref = format!("demo_{}", payment.simple());
     let payment_ref = if by_our_name { payment.to_string() } else { provider_ref.clone() };
     match what {
-        "warned" => About::Warned { payment_ref, kind: "inquiry".into(), code: None, answer_by: None },
+        "warned" => About::Warned { payment_ref, reference: None, kind: "inquiry".into(), code: None, answer_by: None },
         "not collected" => About::Dispute {
             payment_ref,
+            reference: None,
             provider_ref: format!("capture:{provider_ref}"),
             amount_minor: PRICE,
             state: "open".into(),
@@ -937,7 +951,7 @@ fn news(payment: Uuid, what: &str, by_our_name: bool) -> About {
         },
         _ => {
             let About::Dispute { provider_ref, amount_minor, state, reason, code, answer_by, .. } = dispute(payment, PRICE, "open") else { unreachable!() };
-            About::Dispute { payment_ref, provider_ref, amount_minor, state, reason, code, answer_by }
+            About::Dispute { reference: None, payment_ref, provider_ref, amount_minor, state, reason, code, answer_by }
         }
     }
 }
@@ -1050,6 +1064,7 @@ async fn the_daily_work_hears_what_was_left_waiting_and_counts_it_once(pool: PgP
     // This one names only the dispute it goes on with.
     let dispute_ref = format!("dp_{}", w.last(1).await.0.simple());
     let won = About::Dispute {
+        reference: None,
         payment_ref: dispute_ref.clone(),
         provider_ref: dispute_ref,
         amount_minor: PRICE,
@@ -1101,8 +1116,15 @@ async fn a_debit_that_was_not_collected_is_not_paid_because_it_had_been_allowed(
     }
     // The money itself is no older news: it stands in a payout, for a person to look at.
     let provider_ref = format!("demo_{}", all[0].simple());
-    let line =
-        PayoutLine { line_ref: "1".into(), kind: "payment".into(), provider_ref: Some(provider_ref), payment_ref: None, gross_minor: PRICE, fee_minor: 0 };
+    let line = PayoutLine {
+        line_ref: "1".into(),
+        kind: "payment".into(),
+        provider_ref: Some(provider_ref),
+        payment_ref: None,
+        reference: None,
+        gross_minor: PRICE,
+        fee_minor: 0,
+    };
     let payout =
         Payout { provider_ref: "po_1".into(), arrived_on: chrono::Utc::now().date_naive(), net_minor: PRICE, currency: "USD".into(), lines: vec![line] };
     assert_eq!(w.notice(About::Payouts(vec![payout]), "payout").await, StatusCode::OK);

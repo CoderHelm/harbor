@@ -5,7 +5,6 @@ mod adyen_help;
 mod billing_help;
 mod common;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -2250,7 +2249,7 @@ async fn a_charge_that_waits_is_not_sent_once_cards_of_another_system_arrive(poo
     let c = FirstCards::new(pool).await;
     let key = c.is_asked_for().await;
     c.cards_arrive().await;
-    payments::tell(&c.queue.files, &HashMap::new(), &key).await.unwrap();
+    payments::tell(&c.queue.files, None, &key).await.unwrap();
     assert!(c.m.fake.taken().is_empty());
 }
 
@@ -2261,7 +2260,7 @@ async fn a_charge_is_not_repeated_once_cards_of_another_system_arrive(pool: PgPo
     let wait = Arc::new((Notify::new(), Notify::new()));
     c.m.fake.books.lock().unwrap().wait = Some(wait.clone());
     let files = c.queue.files.clone();
-    let asking = tokio::spawn(async move { payments::tell(&files, &HashMap::new(), &key).await.unwrap() });
+    let asking = tokio::spawn(async move { payments::tell(&files, None, &key).await.unwrap() });
     wait.0.notified().await;
     c.cards_arrive().await;
     c.m.fake.books.lock().unwrap().mute = true;
@@ -2288,7 +2287,7 @@ async fn a_club_that_harbor_charges_goes_on_when_cards_of_another_system_arrive(
     let key = c.is_asked_for().await;
     c.cards_arrive().await;
     for _ in 0..2 {
-        payments::tell(&c.queue.files, &HashMap::new(), &key).await.unwrap();
+        payments::tell(&c.queue.files, None, &key).await.unwrap();
     }
     assert_eq!(c.m.fake.taken().len(), 1);
 }

@@ -4,8 +4,6 @@
 mod billing_help;
 mod common;
 
-use std::collections::HashMap;
-
 use axum::http::StatusCode;
 use billing_help::{dispute, month, paid, send, world};
 use common::{actor, app, folder, with_key, with_person};
@@ -497,6 +495,7 @@ async fn payouts_are_matched_and_what_does_not_match_is_listed(pool: PgPool) {
         kind: "payment".into(),
         provider_ref,
         payment_ref: None,
+        reference: None,
         gross_minor,
         fee_minor: 345,
     };
@@ -930,7 +929,8 @@ async fn a_charge_asks_again_whether_it_may_be_sent(pool: PgPool) {
     // The question of the last one arrives between two rounds. That of the other never left.
     may_be_charged(&w.pool, false).await;
     let ask = asks.pop().unwrap();
-    let said = provider::answer(&app.files, &HashMap::new(), &ask, &provider::Gate::open()).await.unwrap();
+    let said = provider::answer(&app.files, None, &ask, &provider::Gate::open()).await.unwrap();
+    assert!(matches!(said, provider::Answer::Charge(provider::Outcome::Paid { .. })), "the pretend provider was asked, and took it");
     payments::heard(&app, &payments::Heard { ask, said }).await.unwrap();
     for _ in 0..2 {
         payments::loose_ends(&app, w.club, None).await.unwrap();
@@ -978,6 +978,7 @@ async fn a_payout_heard_of_before_its_payments_is_matched_when_they_are(pool: Pg
         kind: "payment".into(),
         provider_ref: Some(format!("demo_{}", ids[n].simple())),
         payment_ref: None,
+        reference: None,
         gross_minor,
         fee_minor: 0,
     };
@@ -1051,6 +1052,7 @@ async fn a_payout_and_a_notice_match_in_either_order(pool: PgPool) {
                 kind: kind.into(),
                 provider_ref: Some(provider_ref),
                 payment_ref: None,
+                reference: None,
                 gross_minor,
                 fee_minor: 0,
             };
@@ -1108,6 +1110,7 @@ async fn the_regular_work_looks_again_and_leaves_what_a_person_settled(pool: PgP
         kind: "payment".into(),
         provider_ref: Some(provider_ref),
         payment_ref: None,
+        reference: None,
         gross_minor: PRICE,
         fee_minor: 0,
     };
@@ -1149,6 +1152,7 @@ async fn a_payout_heard_of_before_a_refund_or_a_dispute_is_matched_when_they_are
         kind: kind.into(),
         provider_ref: Some(provider_ref),
         payment_ref: None,
+        reference: None,
         gross_minor: -PRICE,
         fee_minor: 0,
     };
@@ -1177,6 +1181,7 @@ async fn a_payout_alone_tells_what_did_not_come(pool: PgPool) {
         let (refund, refund_ref): (Uuid, String) =
             sqlx::query_as("SELECT id, provider_ref FROM billing.refund WHERE payment_id = $1").bind(ids[1].0).fetch_one(&w.pool).await.unwrap();
         let line = |line_ref: &str, kind: &str, provider_ref: &str, gross_minor| PayoutLine {
+            reference: None,
             line_ref: line_ref.into(),
             kind: kind.into(),
             provider_ref: Some(provider_ref.into()),
@@ -1195,6 +1200,7 @@ async fn a_payout_alone_tells_what_did_not_come(pool: PgPool) {
         let payout = Payout { provider_ref: format!("po_{notice}"), arrived_on: month().0, net_minor: PRICE, currency: "USD".into(), lines };
         let notices = async || {
             let not_come = About::Dispute {
+                reference: None,
                 payment_ref: refs[0].clone(),
                 provider_ref: not_collected.clone(),
                 amount_minor: PRICE,
@@ -1246,6 +1252,7 @@ async fn money_that_comes_after_all_counts_once(pool: PgPool) {
         let (payment, _, payment_ref) = w.last(0).await;
         let payment_ref = payment_ref.unwrap();
         let line = |kind: &str, provider_ref: String, gross_minor| PayoutLine {
+            reference: None,
             line_ref: kind.into(),
             kind: kind.into(),
             provider_ref: Some(provider_ref),

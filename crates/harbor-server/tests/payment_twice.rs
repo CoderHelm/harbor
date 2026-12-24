@@ -5,7 +5,6 @@ mod adyen_help;
 mod billing_help;
 mod common;
 
-use std::collections::HashMap;
 use std::time::Duration;
 
 use adyen_help::{ACCOUNT, files, item, moved};
@@ -157,9 +156,17 @@ async fn a_question_that_is_refused_never_says_that_nothing_was_taken() {
     let new = Charge { asked_at: chrono::Utc::now(), ..old.clone() };
     for provider in ["stripe", "adyen"] {
         for (what, unknown) in [(What::ChargeState(new.clone()), true), (What::Charge(old.clone()), true), (What::Charge(new.clone()), false)] {
-            let ask =
-                Ask { id: Uuid::now_v7(), provider_account: Uuid::now_v7(), provider: provider.into(), key_name: "missing".into(), settings: json!({}), what };
-            let said = answer(&files, &HashMap::new(), &ask, &Gate::open()).await.unwrap();
+            let ask = Ask {
+                id: Uuid::now_v7(),
+                provider_account: Uuid::now_v7(),
+                provider: provider.into(),
+                key_name: "missing".into(),
+                settings: json!({}),
+                team: None,
+                claimed: None,
+                what,
+            };
+            let said = answer(&files, None, &ask, &Gate::open()).await.unwrap();
             assert_eq!(matches!(said, Answer::Unknown { .. }), unknown, "{provider}");
             assert_eq!(matches!(said, Answer::Refused { .. }), !unknown, "{provider}");
         }

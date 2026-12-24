@@ -39,7 +39,7 @@ export function done(e: Entry): string | undefined {
     case "team.opened": return "Opened this organization again";
     case "team.invented": return "Asked for invented people";
     case "team.emptied": return "Took the invented people out";
-    case "team.restored": return "Put this organization back to an earlier day";
+    case "team.restored": return "Restored this organization to an earlier time";
     case "key.made": return `Added the API key ${name}`;
     case "key.revoked": return `Turned off the API key ${name}`;
   }

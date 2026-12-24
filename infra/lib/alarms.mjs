@@ -23,6 +23,7 @@ export const QUEUES = {
   Hosted: { name: "hosted", late: 1800, what: "Making organizations or copies" },
   Mail: { name: "mail", late: 900, what: "Emails with sign-in links and invitations" },
   Payments: { name: "payments", late: 900, what: "Charges and refunds on their way to the payment provider" },
+  TeamPayments: { name: "team-payments", late: 900, what: "Charges and refunds of the teams on their way to the payment provider" },
   DirectoryRequests: { name: "directory-requests", late: 300, what: "Questions to the directory staff sign in with" },
 };
 
@@ -32,6 +33,7 @@ export const FUNCTIONS = {
   Worker: { name: "worker", what: "Imports, exports, billing runs or the hourly work stop before they are done" },
   Directory: { name: "directory", what: "Staff may not be able to sign in, and invitations are not sent" },
   Teller: { name: "payments", what: "Charges and refunds do not reach the payment provider" },
+  TeamTeller: { name: "team-payments", what: "Charges and refunds of the teams do not reach the payment provider" },
   Relay: { name: "relay", what: "Your other software is not told about changes" },
   Updater: { name: "updater", what: "Harbor cannot look for updates or start one" },
   Mailer: { name: "mailer", what: "Emails with sign-in links and invitations are not sent" },

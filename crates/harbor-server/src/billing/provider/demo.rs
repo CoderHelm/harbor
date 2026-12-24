@@ -128,6 +128,7 @@ impl Demo<'_> {
                     kind: kind.into(),
                     provider_ref: Some(kept.provider_ref),
                     payment_ref: None,
+                    reference: None,
                     gross_minor: sign * kept.amount_minor,
                     fee_minor: fee,
                 });

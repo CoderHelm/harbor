@@ -38,8 +38,9 @@ const manyOnly = { Condition: "HoldsMany" };
 const oneOnly = { Condition: "HoldsOne" };
 const makesDatabases = { Condition: "MakesDatabases" };
 /** What a team keeps in the bucket, each under the team's own name. The program has the same list. */
-const TEAM_KINDS = ["imports", "exports", "jobs", "moves", "photos", "images", "events", "directory/requests", "directory/answers", "directory/public"];
+const TEAM_KINDS = ["imports", "exports", "jobs", "moves", "photos", "images", "events", "directory/requests", "directory/answers", "directory/public", "payments/asks", "payments/answers", "payments/begun", "payments/asking", "payments/stopped", "asked"];
 const clubOnly = { Condition: "IsForAClub" };
+const teamsPay = { Condition: "TeamsPay" };
 
 export function template({ version, files, source, helper, updater, mailer }) {
   const out = {};
@@ -79,7 +80,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     // An upload needs a signed address that only a signed in person is given. This only lets a page use one.
     CorsConfiguration: { CorsRules: [{ AllowedMethods: ["PUT"], AllowedOrigins: ["https://*"], AllowedHeaders: ["content-type"], MaxAge: 3000 }] },
     NotificationConfiguration: {
-      QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["updates/requests/", "UpdateRequests"], ["directory/requests/", "DirectoryRequests"], ["hosted/", "Hosted", "MakesDatabases"], ["mail/requests/", "Mail", "HoldsMany"], ["payments/asks/", "Payments", "IsForAClub"]].map(([prefix, queue, only]) => {
+      QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["updates/requests/", "UpdateRequests"], ["directory/requests/", "DirectoryRequests"], ["hosted/", "Hosted", "MakesDatabases"], ["mail/requests/", "Mail", "HoldsMany"], ["payments/asks/", "Payments", "IsForAClub"], ["payments/asks/", "TeamPayments", "TeamsPay"]].map(([prefix, queue, only]) => {
         const one = { Event: "s3:ObjectCreated:*", Queue: att(queue), Filter: { S3Key: { Rules: [{ Name: "prefix", Value: prefix }] } } };
         // S3 tries the queue at once, so its policy has to be there. A thing that is not in every
         // install cannot be in DependsOn, and naming it here does the same.
@@ -110,6 +111,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   queue("Hosted", "hosted", 960, 3, makesDatabases);
   queue("Mail", "mail", 180, 5, manyOnly);
   queue("Payments", "payments", 360, 5, clubOnly);
+  queue("TeamPayments", "team-payments", 360, 5, teamsPay);
   queue("DirectoryRequests", "directory-requests", 180, 3);
   add("Alerts", "AWS::SNS::Topic", { TopicName: sub(`${NAME}-alerts`), Subscription: [{ Protocol: "email", Endpoint: ref("AdminEmail") }], Tags: tags });
   add("Bus", "AWS::Events::EventBus", { Name: sub(NAME), Tags: tags });
@@ -205,7 +207,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   // The door's own name, which AWS gives behind the id of a zone.
   const doorName = { "Fn::Select": [1, { "Fn::Split": [":", { "Fn::Select": [0, att("TeamDoor", "DnsEntries")] }] }] };
   const python = (code, environment) => ({ Runtime: "python3.13", Handler: "index.handler", Code: { ZipFile: code }, Environment: { Variables: environment } });
-  const database = (user) => ({ AWS_ENDPOINT_URL_STS: when("HoldsMany", { "Fn::Sub": ["https://${Door}", { Door: doorName }] }), HARBOR_VERSION: version, HARBOR_DB_HOST: att("Database", "Endpoint.Address"), HARBOR_DB_USER: user, HARBOR_DB_CA: "/var/task/rds.pem" });
+  const database = (user) => ({ AWS_ENDPOINT_URL_STS: when("HoldsMany", { "Fn::Sub": ["https://${Door}", { Door: doorName }] }), HARBOR_VERSION: version, HARBOR_FROM_SNAPSHOT: ref("RestoreFromSnapshot"), HARBOR_DB_HOST: att("Database", "Endpoint.Address"), HARBOR_DB_USER: user, HARBOR_DB_CA: "/var/task/rds.pem" });
   const connect = (user) => allow("rds-db:connect", { "Fn::Sub": [arn("rds-db", `dbuser:\${Cluster}/${user}`), { Cluster: att("Database", "DBClusterResourceId") }] });
   // On a server with many teams the functions' own roles reach no team's files. For those they put on
   // the credentials of the team, which name its own places and no other.
@@ -216,8 +218,10 @@ export function template({ version, files, source, helper, updater, mailer }) {
     AssumeRolePolicyDocument: policy({ Effect: "Allow", Principal: { AWS: ["Api", "Worker", "Keeper", "Migrate", "Operator"].map((f) => att(`${f}Role`)) }, Action: "sts:AssumeRole" }),
     Policies: [{ PolicyName: "own", PolicyDocument: policy(
       allow(["s3:GetObject", "s3:DeleteObject"], TEAM_KINDS.map((k) => s3("files", `/${k}/*`))),
-      // Only the directory function writes answers.
-      allow("s3:PutObject", TEAM_KINDS.filter((k) => !["directory/answers", "directory/public"].includes(k)).map((k) => s3("files", `/${k}/*`))),
+      // Only the directory and payments functions write answers.
+      allow("s3:PutObject", TEAM_KINDS.filter((k) => !["directory/answers", "directory/public", "payments/answers", "payments/asking"].includes(k)).map((k) => s3("files", `/${k}/*`))),
+      // Which files are there is told only of what was asked of a payment provider.
+      { ...allow("s3:ListBucket", s3("files")), Condition: { StringLike: { "s3:prefix": "payments/*" } } },
     ) }],
   }, manyOnly);
   // Without this, S3 says "not allowed" about a file that is not there, instead of "not there".
@@ -261,6 +265,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   const looksAfter = [canTellMissing, allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/jobs/*")), allow("s3:PutObject", s3("files", "/mail/requests/*"))];
   // One side writes that a payment is stopped and reads whether it is being asked for, and the function that asks does the reverse.
   const stops = [allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/stopped/*")), allow("s3:GetObject", ["asking", "asks", "answers"].map((p) => s3("files", `/payments/${p}/*`)))];
+  // What was asked of a payment provider last. It outlives the database, so nothing here is ever removed by itself.
+  const marks = allow(["s3:GetObject", "s3:PutObject"], s3("files", "/asked/*"));
   // The books of the pretend payment provider. In a demo the copies keep them, and there is no other provider.
   const pretends = allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/demo/*"));
   fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], inDemo: keeps, forMany: [...asATeam, ...looksAfter], DependsOn: ["Release", "BucketDoor"] });
@@ -288,7 +294,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends],
     statements: [connect("harbor_app"), canTellMissing],
-    forOne: [allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "images"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/imports/images/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
+    forOne: [allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "images"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/imports/images/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))), marks,
       allow("s3:GetObject", s3("files", "/directory/public.json")), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/directory/answers/*"), s3("files", "/payments/answers/*")]), ...stops],
     forMany: [...asATeam, allow("s3:PutObject", [s3("files", "/hosted/*"), s3("files", "/mail/requests/*")])],
   });
@@ -326,7 +332,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   fn("Worker", "worker", {
     ...rust("worker", database("harbor_app")), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration", inDemo: [pretends],
     statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/jobs/*"))],
-    forOne: [allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")), allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*")), ...stops],
+    forOne: [allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")), marks, allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*")), ...stops],
     forMany: asATeam,
   });
   // Reached only with a sign-in to this AWS account that may invoke it. There is no address for it.
@@ -349,16 +355,30 @@ export function template({ version, files, source, helper, updater, mailer }) {
     Name: { "Fn::Join": ["-", [sub(`${NAME}-payments`), { "Fn::Select": [0, { "Fn::Split": ["-", { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] }] }] }]] }, Description: "Keys of the payment providers Harbor charges through. The Harbor docs show the shape.", SecretString: "{}", Tags: tags,
   }, { ...clubOnly, DeletionPolicy: "Delete", UpdateReplacePolicy: "Retain" });
   // Somebody may stand at a card reader for some minutes.
+  const asks = (from) => [
+    inQueue(from), canTellMissing,
+    allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/asks/*")), allow("s3:GetObject", [s3("files", "/asked/gone.json"), s3("files", "/asked/*/gone.json")]),
+    // What it wrote down before it asked, so that a question that comes twice is known as one.
+    allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/begun/*")), allow("s3:GetObject", s3("files", "/payments/stopped/*")),
+    allow(["s3:PutObject", "s3:DeleteObject"], s3("files", "/payments/asking/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),
+  ];
   fn("Teller", "payments", {
     ...rust("payments", { HARBOR_PAYMENT_SECRET: ref("PaymentKeys") }), ...clubOnly, Timeout: 240, MemorySize: 256, DependsOn: "Release",
-    statements: [
-      inQueue("Payments"), canTellMissing, allow("secretsmanager:GetSecretValue", ref("PaymentKeys")), pretends,
-      allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/asks/*")),
-      // What it wrote down before it asked, so that a question that comes twice is known as one.
-      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/begun/*")), allow("s3:GetObject", s3("files", "/payments/stopped/*")),
-      allow(["s3:PutObject", "s3:DeleteObject"], s3("files", "/payments/asking/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),
-    ],
+    statements: [...asks("Payments"), allow("secretsmanager:GetSecretValue", ref("PaymentKeys")), pretends],
   });
+  // The same for a server with many teams. No install makes it: TeamsPay is never true. Each team's keys are secrets of
+  // their own, `<name>/<team>/<provider account>`, read only with credentials that name the secrets of that one team.
+  // Before anything makes it, the boundary has to allow putting on that role, and throwing keys away with a team.
+  const TEAM_KEYS = iam(`role/${NAME}-team-keys`), TEAM_SECRETS = `${NAME}-payments-teams`;
+  fn("TeamTeller", "team-payments", {
+    ...rust("payments", { HARBOR_TEAM_KEYS: sub(TEAM_KEYS), HARBOR_TEAM_SECRETS: sub(TEAM_SECRETS) }), ...teamsPay, Timeout: 240, MemorySize: 256, DependsOn: "Release",
+    statements: [...asks("TeamPayments"), allow("sts:AssumeRole", TEAM_KEYS)],
+  });
+  add("TeamKeysRole", "AWS::IAM::Role", {
+    RoleName: sub(`${NAME}-team-keys`), PermissionsBoundary: boundary, Tags: tags, Description: "Put on for one team at a time, always with a policy that names only its payment keys.",
+    AssumeRolePolicyDocument: policy({ Effect: "Allow", Principal: { AWS: att("TeamTellerRole") }, Action: "sts:AssumeRole" }),
+    Policies: [{ PolicyName: "own", PolicyDocument: policy(allow("secretsmanager:GetSecretValue", arn("secretsmanager", `secret:${TEAM_SECRETS}/*`))) }],
+  }, teamsPay);
   fn("Updater", "updater", {
     ...python(updater, {
       NAME: sub(NAME), STACK: ref("AWS::StackId"), VERSION: version, FILES: sub(bucketName("files")), RELEASE: sub(bucketName("release")), DEPLOY_ROLE: when("UpdatesItself", att("DeployRole"), ""),
@@ -380,6 +400,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   feed("WorkerFeed", "Worker", "Jobs", 1, when("HoldsMany", 20, 5));
   feed("RelayFeed", "Relay", "Events", 10, 10);
   feed("TellerFeed", "Teller", "Payments", 1, 10, clubOnly);
+  feed("TeamTellerFeed", "TeamTeller", "TeamPayments", 1, 10, teamsPay);
   // One at a time each, because someone is waiting for the answer.
   feed("DirectoryFeed", "Directory", "DirectoryRequests", 1, 10);
   feed("UpdaterFeed", "Updater", "UpdateRequests", 1, 2);
