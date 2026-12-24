@@ -20,7 +20,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use chrono::{NaiveDateTime, TimeDelta};
+use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
 use tokio::process::Child;
 use tokio::sync::{Mutex as Turn, Notify, Semaphore, mpsc, oneshot, watch};
@@ -29,6 +29,8 @@ use crate::world::{Clock, program, setting};
 
 const BUCKET: &str = "files";
 const EDGE: &str = "edge";
+/// Where a person's word stands that a payment must not be asked for any more.
+const MARKS: &str = "/payments/stopped/";
 /// How long a message stays hidden after a function failed on it. In a real install it is minutes.
 const AGAIN: Duration = Duration::from_secs(2);
 
@@ -43,6 +45,14 @@ pub enum Post {
     Late(Duration),
     /// The bucket never told the queue.
     Lost,
+    /// Nobody gets it before `Cloud::arrives`, as when it lies in the holding queue. No story waits for it.
+    Kept,
+}
+
+/// A file, and since when the bucket has it.
+struct Stored {
+    bytes: Bytes,
+    at: DateTime<Utc>,
 }
 
 struct Event {
@@ -80,8 +90,12 @@ pub struct Cloud {
     pub door: String,
     inside: String,
     clock: Clock,
-    files: Mutex<BTreeMap<String, Bytes>>,
+    files: Mutex<BTreeMap<String, Stored>>,
+    /// The bucket answers nothing about files whose names begin like this.
+    broken: Mutex<&'static str>,
     secret: Mutex<String>,
+    /// The only way out to Stripe, which leads to the stand-in.
+    proxy: Mutex<Option<String>>,
     functions: HashMap<&'static str, Function>,
     post: Mutex<HashMap<&'static str, VecDeque<Post>>>,
     /// How to stop each function that runs, by the name it signs its requests with.
@@ -89,6 +103,8 @@ pub struct Cloud {
     /// Where files are that the next functions do not save, because they stop right there, and how many more of them.
     falls: Mutex<(&'static str, usize)>,
     fell: AtomicUsize,
+    /// How often the messages that were kept until then were handed over.
+    arrives: watch::Sender<u32>,
     /// Messages a function failed on are not handed over again for now.
     kept_away: watch::Sender<bool>,
     /// Messages every try failed on, with the last reason. A real install raises an alarm.
@@ -128,11 +144,11 @@ fn there_already() -> Response {
 }
 
 /// Whether a file was stored. The bucket's lock is held throughout, so of several at once one is the first.
-fn stored(files: &mut BTreeMap<String, Bytes>, key: &str, file: Bytes, only_new: bool) -> bool {
+fn stored(files: &mut BTreeMap<String, Stored>, key: &str, file: Bytes, at: DateTime<Utc>, only_new: bool) -> bool {
     if only_new && files.contains_key(key) {
         return false;
     }
-    files.insert(key.into(), file);
+    files.insert(key.into(), Stored { bytes: file, at });
     true
 }
 
@@ -185,7 +201,7 @@ async fn never_began(body: Bytes) -> StatusCode {
 /// Every answer says the story's time, because a function takes the time from the service when the two differ.
 async fn services(State(cloud): State<Arc<Cloud>>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
     let Ok(now) = cloud.clock.now() else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
-    if method == Method::PUT && cloud.falls_here(uri.path(), &headers) {
+    if cloud.falls_here(&method, uri.path(), &headers) {
         return std::future::pending().await;
     }
     let mut said = service(&cloud, method, uri, headers, body);
@@ -203,6 +219,12 @@ fn service(cloud: &Arc<Cloud>, method: Method, uri: Uri, headers: HeaderMap, bod
     }
     let path = uri.path().trim_start_matches('/');
     let Some(key) = path.strip_prefix(BUCKET).map(|k| k.trim_start_matches('/').to_string()) else { return StatusCode::NOT_IMPLEMENTED.into_response() };
+    let asked = uri.query().unwrap_or_default();
+    let prefix = asked.split('&').find_map(|p| p.strip_prefix("prefix=")).unwrap_or_default().replace("%2F", "/").replace("%2f", "/");
+    let broken = *hold(&cloud.broken);
+    if !broken.is_empty() && (key.starts_with(broken) || prefix.starts_with(broken)) {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     if method == Method::PUT {
         let only_new = headers.get("if-none-match").is_some_and(|v| v == "*") && !cloud.overwrites;
         if !cloud.put(key, whole(&headers, body), only_new) {
@@ -214,19 +236,20 @@ fn service(cloud: &Arc<Cloud>, method: Method, uri: Uri, headers: HeaderMap, bod
         hold(&cloud.files).remove(&key);
         return StatusCode::NO_CONTENT.into_response();
     }
-    if method != Method::GET {
+    if method != Method::GET && method != Method::HEAD {
         return StatusCode::NOT_IMPLEMENTED.into_response();
     }
     if !key.is_empty() {
-        let file = hold(&cloud.files).get(&key).cloned();
-        return file.map_or_else(not_there, |f| ([("etag", "\"0\"")], f).into_response());
+        let file = hold(&cloud.files).get(&key).map(|f| (f.bytes.clone(), f.at));
+        // Nothing is said beside a no to somebody who only asks whether a file is there.
+        let Some((bytes, at)) = file else { return if method == Method::HEAD { StatusCode::NOT_FOUND.into_response() } else { not_there() } };
+        let since = [("etag", "\"0\"".to_string()), ("last-modified", at.format("%a, %d %b %Y %H:%M:%S GMT").to_string())];
+        return if method == Method::HEAD { since.into_response() } else { (since, bytes).into_response() };
     }
-    let asked = uri.query().unwrap_or_default();
-    let prefix = asked.split('&').find_map(|p| p.strip_prefix("prefix=")).unwrap_or_default().replace("%2F", "/").replace("%2f", "/");
     let found: String = hold(&cloud.files)
         .iter()
         .filter(|(k, _)| k.starts_with(&prefix))
-        .map(|(k, f)| format!("<Contents><Key>{k}</Key><Size>{}</Size></Contents>", f.len()))
+        .map(|(k, f)| format!("<Contents><Key>{k}</Key><Size>{}</Size></Contents>", f.bytes.len()))
         .collect();
     let said = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ListBucketResult><Name>{BUCKET}</Name><Prefix>{prefix}</Prefix><IsTruncated>false</IsTruncated>{found}</ListBucketResult>"
@@ -320,11 +343,14 @@ impl Cloud {
             clock: Clock::open()?,
             files: Mutex::default(),
             secret: Mutex::new(keys.to_string()),
+            proxy: Mutex::default(),
             functions,
             post: Mutex::default(),
             fallible: Mutex::default(),
             falls: Mutex::default(),
             fell: AtomicUsize::new(0),
+            broken: Mutex::default(),
+            arrives: watch::Sender::new(0),
             kept_away: watch::Sender::new(false),
             holding: Mutex::default(),
             under_way: AtomicUsize::new(0),
@@ -338,6 +364,11 @@ impl Cloud {
             tokio::spawn(async move { axum::serve(listener, app).await });
         }
         Ok(cloud)
+    }
+
+    /// Functions that start from now on reach Stripe through this.
+    pub(crate) fn goes_out_by(&self, proxy: &str) {
+        *hold(&self.proxy) = Some(proxy.into());
     }
 
     fn number(&self) -> String {
@@ -354,13 +385,25 @@ impl Cloud {
 
     /// Stores a file and tells its queue. One that may only be new is left alone when there is one already.
     fn put(self: &Arc<Self>, key: String, file: Bytes, only_new: bool) -> bool {
-        if !stored(&mut hold(&self.files), &key, file, only_new) {
+        let Ok(at) = self.clock.now() else { return false };
+        if !stored(&mut hold(&self.files), &key, file, at, only_new) {
             return false;
         }
         if let Some((name, tries, role)) = queue(&key) {
             let how = hold(&self.post).get_mut(name).and_then(VecDeque::pop_front);
             if how == Some(Post::Lost) {
                 eprintln!("nobody was told of {key}");
+                return true;
+            }
+            if how == Some(Post::Kept) {
+                let (cloud, mut arrives) = (self.clone(), self.arrives.subscribe());
+                let before = *arrives.borrow();
+                tokio::spawn(async move {
+                    let _ = arrives.wait_for(|n| *n > before).await;
+                    cloud.under_way.fetch_add(1, Ordering::SeqCst);
+                    cloud.work(&key, tries, role).await;
+                    cloud.under_way.fetch_sub(1, Ordering::SeqCst);
+                });
                 return true;
             }
             let both = how == Some(Post::Twice);
@@ -398,7 +441,7 @@ impl Cloud {
                 Ok(_) => return,
                 Err(e) => why = format!("{key}: {e:#}"),
             }
-            let job = hold(&self.files).get(key).filter(|_| key.starts_with("jobs/")).map(|f| String::from_utf8_lossy(f).into_owned());
+            let job = hold(&self.files).get(key).filter(|_| key.starts_with("jobs/")).map(|f| String::from_utf8_lossy(&f.bytes).into_owned());
             eprintln!("a function failed on {why} {}", job.unwrap_or_default());
             if *self.kept_away.borrow() {
                 self.under_way.fetch_sub(1, Ordering::SeqCst);
@@ -438,6 +481,9 @@ impl Cloud {
             .stdout(Stdio::null());
         for (name, value) in &self.functions[role].env {
             c.env(name, value);
+        }
+        if let Some(proxy) = &*hold(&self.proxy) {
+            c.env("HTTPS_PROXY", proxy).env("NO_PROXY", "127.0.0.1,localhost").env("SSL_CERT_FILE", setting("PROOF_CA")?);
         }
         Ok(Running { child: c.spawn().with_context(|| format!("the function {role} did not start"))?, events, falls })
     }
@@ -496,8 +542,30 @@ impl Cloud {
         *hold(&self.falls) = ("/payments/asks/", 1);
     }
 
+    /// Stops the function that asks the provider, once it has written that it asks and before it looks whether it still
+    /// may. Nobody gets its message until `hand_on`.
+    pub fn stop_between_its_marks(&self) {
+        *hold(&self.falls) = (MARKS, 1);
+        self.kept_away.send_replace(true);
+    }
+
     pub fn hand_on(&self) {
         self.kept_away.send_replace(false);
+    }
+
+    /// The messages that were kept so far come now.
+    pub fn arrives(&self) {
+        self.arrives.send_modify(|n| *n += 1);
+    }
+
+    /// The bucket answers nothing any more about files whose names begin like this, and with an empty name it is whole again.
+    pub fn breaks(&self, names: &'static str) {
+        *hold(&self.broken) = names;
+    }
+
+    /// The names of the files that begin like this.
+    pub fn files(&self, names: &str) -> Vec<String> {
+        hold(&self.files).keys().filter(|k| k.starts_with(names)).cloned().collect()
     }
 
     /// How often a function was stopped right before it saved a file.
@@ -507,10 +575,15 @@ impl Cloud {
 
     /// Answers that were saved and not read yet.
     pub fn answers_saved(&self) -> usize {
-        hold(&self.files).keys().filter(|k| k.starts_with("payments/answers/")).count()
+        self.files("payments/answers/").len()
     }
 
-    fn falls_here(&self, path: &str, headers: &HeaderMap) -> bool {
+    fn falls_here(&self, method: &Method, path: &str, headers: &HeaderMap) -> bool {
+        // A function falls at what it wants to save. Only between its two marks it falls at what it wants to read.
+        let place = hold(&self.falls).0;
+        if method != if place == MARKS { Method::GET } else { Method::PUT } {
+            return false;
+        }
         let signed = headers.get("authorization").and_then(|a| a.to_str().ok()).unwrap_or_default();
         let name = signed.split_once("Credential=").and_then(|(_, rest)| rest.split('/').next()).unwrap_or_default();
         let Some(falls) = hold(&self.fallible).get(name).cloned() else { return false };
@@ -590,12 +663,12 @@ mod tests {
 
     #[test]
     fn a_file_that_may_only_be_new_is_stored_once() {
-        let mut files = BTreeMap::new();
-        assert!(stored(&mut files, "a", Bytes::from_static(b"1"), true));
-        assert!(!stored(&mut files, "a", Bytes::from_static(b"2"), true));
-        assert_eq!(files["a"], "1");
-        assert!(stored(&mut files, "a", Bytes::from_static(b"3"), false));
-        assert_eq!(files["a"], "3");
+        let (mut files, now) = (BTreeMap::new(), Utc::now());
+        assert!(stored(&mut files, "a", Bytes::from_static(b"1"), now, true));
+        assert!(!stored(&mut files, "a", Bytes::from_static(b"2"), now, true));
+        assert_eq!(files["a"].bytes, "1");
+        assert!(stored(&mut files, "a", Bytes::from_static(b"3"), now, false));
+        assert_eq!(files["a"].bytes, "3");
         assert_eq!(there_already().status(), StatusCode::PRECONDITION_FAILED);
     }
 

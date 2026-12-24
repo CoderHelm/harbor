@@ -201,6 +201,10 @@ pub enum Event {
         payment: String,
         reason: String,
     },
+    /// The card holder told the bank that a payment was fraud. No money moves with that, and no dispute may ever follow.
+    FraudReported {
+        payment: String,
+    },
     /// Nobody defended the dispute in time.
     DisputeLost {
         payment: String,
@@ -225,19 +229,29 @@ pub enum Event {
     RefundReturned {
         refund: String,
     },
-    /// The bank or the card scheme refuses a refund that went out.
+    /// The bank or the card scheme refuses a refund that went out. A notice can be lost.
     RefundFails {
         refund: String,
+        told: bool,
     },
-    /// Nobody processed a refund within 30 days. A club hears of it by a notice only when it asked for those.
+    /// Nobody processed a refund within 30 days, so the club has the amount again for now. The payer has the money all the
+    /// same. A club hears of it by a notice only when it asked for those.
     RefundNotCleared {
         refund: String,
         told: bool,
+    },
+    /// Such a refund is processed after all and booked once more. No notice tells of it.
+    RefundClearedLate {
+        refund: String,
     },
     /// The money of a payment did not come within 30 days, and goes out of the next payout. The same is true of its notice.
     NotReceived {
         payment: String,
         told: bool,
+    },
+    /// Such money comes after all and is booked once more. No notice tells of it.
+    ReceivedLate {
+        payment: String,
     },
     /// Whether notices about a dispute name the payment in `originalReference`, which a
     /// merchant has to switch on for some of them.
@@ -802,6 +816,11 @@ impl Bank {
         Ok(())
     }
 
+    fn given(&self, refund: &str) -> Result<(Charge, Refund), String> {
+        let r = self.book.refunds.iter().find(|r| r.psp == refund && r.state == Back::Given).ok_or("this refund was not given")?;
+        Ok((self.book.charges[self.charge_at(&r.payment)?].clone(), r.clone()))
+    }
+
     /// A refund did not reach the payer, and the club has the money again.
     fn refund_is_back(&mut self, refund: &str, kind: &str, word: Option<&str>, now: DateTime<Utc>) -> Result<(), String> {
         let n = self.book.refunds.iter().position(|r| r.psp == refund && r.state == Back::Given).ok_or("this refund was not given")?;
@@ -1017,6 +1036,14 @@ impl Bank {
                 self.moved(&c, "", "Settled", c.amount, now);
                 self.tell(&c, "AUTHORISATION", &c.psp, About { original: "", reference: &c.reference, amount: c.amount, success: true, reason: "" }, now);
             }
+            Event::FraudReported { payment } => {
+                let (c, psp) = (self.book.charges[self.charge_at(&payment)?].clone(), self.number());
+                if c.state != State::Taken {
+                    return Err(format!("{payment} was not taken"));
+                }
+                let about = About { original: &payment, reference: &c.reference, amount: c.amount, success: true, reason: "Card Not Present Fraud" };
+                self.tell(&c, FRAUD, &psp, about, now);
+            }
             Event::DisputeLost { payment } => self.dispute(&payment, "DISPUTE_DEFENSE_PERIOD_ENDED", true, "", now)?,
             Event::DisputeWon { payment } => self.dispute(&payment, "CHARGEBACK_REVERSED", false, "", now)?,
             Event::SecondChargeback { payment } => self.dispute(&payment, "SECOND_CHARGEBACK", true, "", now)?,
@@ -1063,8 +1090,28 @@ impl Bank {
                 }
             }
             Event::RefundReturned { refund } => self.refund_is_back(&refund, "RefundedReversed", Some("REFUNDED_REVERSED"), now)?,
-            Event::RefundFails { refund } => self.refund_is_back(&refund, "RefundFailed", Some("REFUND_FAILED"), now)?,
-            Event::RefundNotCleared { refund, told } => self.refund_is_back(&refund, "RefundNotCleared", told.then_some("REFUND_NOT_CLEARED"), now)?,
+            Event::RefundFails { refund, told } => self.refund_is_back(&refund, "RefundFailed", told.then_some("REFUND_FAILED"), now)?,
+            Event::RefundNotCleared { refund, told } => {
+                let (c, r) = self.given(&refund)?;
+                self.moved(&c, &r.psp, "RefundNotCleared", r.amount, now);
+                if told {
+                    let about = About { original: &r.payment, reference: &r.reference, amount: r.amount, success: true, reason: "" };
+                    self.tell(&c, "REFUND_NOT_CLEARED", &r.psp, about, now);
+                }
+            }
+            Event::RefundClearedLate { refund } => {
+                let (c, r) = self.given(&refund)?;
+                self.moved(&c, &r.psp, "Refunded", -r.amount, now);
+            }
+            Event::ReceivedLate { payment } => {
+                let n = self.charge_at(&payment)?;
+                if self.book.charges[n].state != State::CaptureFailed {
+                    return Err(format!("the money of {payment} is not missing"));
+                }
+                self.book.charges[n].state = State::Taken;
+                let c = self.book.charges[n].clone();
+                self.moved(&c, "", "Settled", c.amount, now);
+            }
         }
         Ok(())
     }
@@ -1072,6 +1119,9 @@ impl Bank {
 
 /// The notice about a stored method that was deleted.
 const GONE: &str = "recurring.token.disabled";
+
+/// The notice that passes on what a card holder told the bank.
+const FRAUD: &str = "NOTIFICATION_OF_FRAUD";
 
 /// Signs an item over its eight fields, as the documentation describes.
 pub fn sign(n: &Notice, key: &[u8]) -> String {
@@ -1109,6 +1159,10 @@ pub fn letter(n: &Notice, key: &[u8]) -> Value {
         more["tokenization.storedPaymentMethodId"] = token.as_str().into();
         more["tokenization.shopperReference"] = n.shopper.as_str().into();
         more["tokenization.store.operationType"] = "created".into();
+    }
+    if n.event == FRAUD {
+        more["nofReasonCode"] = "6".into();
+        more["nofSchemeCode"] = n.method.as_str().into();
     }
     if let Some(page) = &n.page {
         more["shopperInteraction"] = "Ecommerce".into();
@@ -1292,6 +1346,21 @@ mod tests {
         b.happen(back(), now + TimeDelta::days(50)).unwrap();
         assert!(b.book.disputes[0].withdrawn);
         assert_eq!(b.outbox.iter().map(|n| n.event.as_str()).collect::<Vec<_>>(), ["AUTHORISATION", "CHARGEBACK"]);
+    }
+
+    #[test]
+    fn a_report_of_fraud_moves_no_money_and_names_the_payment() {
+        let (mut b, now) = (bank(), Utc::now());
+        b.pay("k", "a", &ask("CARD", "R1"), now);
+        let (psp, moves) = (b.book.charges[0].psp.clone(), b.book.moves.len());
+        b.happen(Event::FraudReported { payment: psp.clone() }, now).unwrap();
+        assert_eq!((b.book.disputes.len(), b.book.moves.len()), (0, moves));
+        let said = letter(b.outbox.last().unwrap(), b"key");
+        let item = |at: &str| text(&said, &format!("/notificationItems/0/NotificationRequestItem{at}"));
+        assert_eq!(item("/eventCode"), "NOTIFICATION_OF_FRAUD");
+        assert_eq!(item("/originalReference"), psp);
+        assert_ne!(item("/pspReference"), psp, "the report has a reference of its own");
+        assert_eq!(item("/additionalData/nofReasonCode"), "6");
     }
 
     #[test]

@@ -66,9 +66,17 @@ async fn once_let_go(s: &Shared, said: (u16, Value)) -> Response {
     answer(said)
 }
 
+/// Keeps the answer to a charge back for as long as a story wants all of them to wait.
+async fn once_answers_go(s: &Shared) {
+    while s.bank().answers_wait {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 async fn pay(State(s): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let who = head(&headers, "x-api-key");
     let Some(said) = s.bank_for(&who).map(|mut b| b.pay(&who, &head(&headers, "idempotency-key"), &body, Utc::now())) else { return signed_out() };
+    once_answers_go(&s).await;
     match said {
         Some(said) => once_let_go(&s, said).await,
         None => (StatusCode::BAD_GATEWAY, "").into_response(),
@@ -165,9 +173,7 @@ async fn stripe_charge(State(s): State<Shared>, headers: HeaderMap, Form(form): 
     let Some(said) = s.bank_for(&who).map(|mut b| b.stripe_charge(&who, &head(&headers, "idempotency-key"), &form, Utc::now())) else {
         return signed_out();
     };
-    while s.bank().answers_wait {
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    once_answers_go(&s).await;
     or_lost(said)
 }
 

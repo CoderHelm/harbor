@@ -384,7 +384,11 @@ impl Books {
         for m in self.provider.moves.iter().filter(|m| m.batch.is_some()) {
             // A payment can come in, go back and come in again, so all of one payment with one amount count together.
             let same: Vec<_> = self.provider.moves.iter().filter(|o| o.batch.is_some() && o.psp == m.psp && o.amount == m.amount).collect();
-            let named = |l: &PaidOut| l.provider_ref == m.psp || same.iter().any(|o| !o.by.is_empty() && l.provider_ref == o.by);
+            // Money of a payment that goes back without a number of its own is named by Harbor after the payment.
+            let back = matches!(m.kind.as_str(), "SettledReversed" | "CaptureFailed");
+            let after = format!("capture:{}", m.psp);
+            let named =
+                |l: &PaidOut| l.provider_ref == m.psp || back && l.provider_ref == after || same.iter().any(|o| !o.by.is_empty() && l.provider_ref == o.by);
             let lines: Vec<&PaidOut> = self.paid_out.iter().filter(|l| l.amount == m.amount && named(l)).collect();
             if lines.len() != same.len() {
                 say(6, format!("{} {} of {} was paid out {} times, and Harbor has it {} times", m.kind, m.psp, money(m.amount), same.len(), lines.len()));
@@ -394,13 +398,21 @@ impl Books {
             if fee != theirs {
                 say(6, format!("the fee for {} was {}, and Harbor says {}", m.psp, money(fee), money(theirs)));
             }
+            // A refund nobody processed within 30 days is booked back, and once more when it is processed. The payer has it all
+            // the while, so only the first line has a place. The others have no fee, which tells them from the payment.
+            let late = self.provider.moves.iter().any(|o| o.psp == m.psp && o.kind == "RefundNotCleared");
+            let own = || lines.iter().filter(|l| !late || l.fee == m.fee);
+            let nowhere = if late && own().any(|l| l.problem.is_none()) { None } else { own().find_map(|l| l.problem.as_ref()) };
             let plain = m.kind == "Settled" && self.payments.iter().any(|p| p.psp.as_ref() == Some(&m.psp) && p.state == "paid" && p.taken == Some(m.amount));
-            if let (true, Some(why)) = (plain, lines.iter().find_map(|l| l.problem.as_ref())) {
+            if let (true, Some(why)) = (plain, nowhere) {
                 say(6, format!("Harbor cannot place its own payment {} in a payout: {why}", m.psp));
+            }
+            if let (true, Some(why)) = (back && self.payments.iter().any(|p| p.psp.as_ref() == Some(&m.psp)), nowhere) {
+                say(6, format!("Harbor cannot place what it lost of its own payment {} in a payout: {why}", m.psp));
             }
             let given = self.provider.refunds.iter().find(|r| m.kind == "Refunded" && r.psp == m.by && r.state == Back::Given);
             let done = given.is_some_and(|r| self.refunds.iter().any(|h| h.id == r.reference && h.state == "done"));
-            if let (true, Some(why)) = (done, lines.iter().find_map(|l| l.problem.as_ref())) {
+            if let (true, Some(why)) = (done, nowhere) {
                 say(6, format!("Harbor cannot place its own refund {} in a payout: {why}", m.by));
             }
         }
@@ -760,6 +772,32 @@ mod tests {
         b.provider.moves.push(won);
         b.paid_out[1] = PaidOut { provider_ref: "DIS1".into(), fee: 0, ..b.paid_out[0].clone() };
         assert_eq!(b.broken(), []);
+        b.paid_out[1].problem = Some("again".into());
+        assert_eq!(rules(&b), [6], "both of them are its own");
+        // What the provider never got goes out of a payout under the number of the payment.
+        let mut b = good();
+        let of = |kind: &str, amount| crate::bank::Move { psp: "PSP1".into(), by: String::new(), kind: kind.into(), amount, fee: 0, at, batch: Some(1) };
+        b.provider.moves = vec![of("SettledReversed", -12_900)];
+        let line = |name: &str, problem: Option<&str>| PaidOut { provider_ref: name.into(), amount: -12_900, fee: 0, problem: problem.map(Into::into) };
+        b.paid_out = vec![line("capture:PSP1", None)];
+        assert!(!rules(&b).contains(&6), "Harbor names it after the payment: {:?}", b.broken());
+        for wrong in
+            [vec![], vec![line("capture:PSP2", None)], vec![line("capture:PSP1", Some("unknown"))], vec![line("capture:PSP1", None), line("PSP1", None)]]
+        {
+            b.paid_out = wrong;
+            assert!(rules(&b).contains(&6), "{:?}", b.paid_out);
+        }
+        // A refund nobody processed is booked back and then once more. One of the two has a place.
+        let mut b = good();
+        b.provider.refunds.push(refund(Back::Given));
+        b.refunds.push(GivenBack { id: "ref1".into(), state: "done".into(), amount: 12_900 });
+        let of = |kind: &str, amount| crate::bank::Move { psp: "PSP1".into(), by: "R1".into(), kind: kind.into(), amount, fee: 0, at, batch: Some(1) };
+        let line = |amount, problem: Option<&str>| PaidOut { provider_ref: "R1".into(), amount, fee: 0, problem: problem.map(Into::into) };
+        b.provider.moves = vec![of("Refunded", -12_900), of("RefundNotCleared", 12_900), of("Refunded", -12_900)];
+        b.paid_out = vec![line(-12_900, None), line(12_900, Some("unknown")), line(-12_900, Some("again"))];
+        assert!(!rules(&b).contains(&6), "one of them has a place: {:?}", b.broken());
+        b.paid_out[0].problem = Some("unknown".into());
+        assert!(rules(&b).contains(&6), "neither of them has a place");
     }
 
     #[test]
