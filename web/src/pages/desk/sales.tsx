@@ -81,8 +81,8 @@ function Return({ sale, club, onClose }: { sale: Schemas["Sale"]; club: Schemas[
   const its = useWay(club.id, sale.payments.filter((p) => p.payer_id).map((p) => ({ person_id: p.payer_id!, name: p.payer ?? "" })));
   // The part of a line that is left takes what rounding left over, so nothing is given back twice.
   const worth = (l: Schemas["SaleLine"]) => {
-    const all = l.unit_minor * l.quantity - l.off_minor + l.tax_minor, part = (n: number) => Math.floor((all * n) / l.quantity);
-    return part(l.returned + (back[l.id] ?? 0)) - part(l.returned);
+    const n = back[l.id] ?? 0, part = (of: number) => Math.floor((of * (l.returned + n)) / l.quantity) - Math.floor((of * l.returned) / l.quantity);
+    return l.unit_minor * n - part(l.off_minor) + part(l.tax_minor);
   };
   const total = sale.lines.reduce((sum, l) => sum + worth(l), 0);
   // The way it was paid, as far as that goes, first to last.
