@@ -55,7 +55,7 @@ A program that watches Harbor for you can ask two addresses, without signing in:
 
 ## The first request after a quiet time
 
-When nobody has asked for a while, AWS puts the function away, and the next request starts it again. Harbor does little at that moment: it reads its settings and connects at the first question to the database. How long this takes on AWS has not been measured yet. The log of `api` says it for your install, as `Init Duration`:
+When nobody has asked for a while, AWS puts the function away, and the next request starts it again. Harbor does little at that moment: it reads its settings and connects at the first question to the database. The log of `api` says how long that takes at your install, as `Init Duration`:
 
 ```sh
 aws logs filter-log-events --log-group-name /aws/lambda/harbor-<name>-api --filter-pattern '"Init Duration"' --query 'events[].message' --output text
