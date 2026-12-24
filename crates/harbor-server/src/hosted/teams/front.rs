@@ -565,7 +565,8 @@ mod tests {
 
     #[test]
     fn every_area_of_the_api_is_open_or_closed_on_purpose() {
-        for path in crate::app::openapi().paths.paths.keys() {
+        // What is outside /v1 is closed before its area is looked at.
+        for path in crate::app::openapi().paths.paths.keys().filter(|p| p.starts_with("/v1/")) {
             let area = path.trim_start_matches("/v1/").split('/').next().unwrap();
             assert!(
                 OPEN.contains(&area) != CLOSED.contains(&area),
