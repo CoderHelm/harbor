@@ -14,7 +14,7 @@ const whys: Record<string, string> = { declined: "Card declined", expired: "Card
 // The question is whom to go after first, and what is in the way.
 const all: Col<Debt>[] = [
   { key: "club", name: "Club", width: 165, sort: "club", cell: (r) => r.club, phone: "below" },
-  { key: "owes", name: "Owes", width: 120, right: true, sort: "owes", sum: "owes_minor", cell: (r) => r.currency && money(r.owes_minor, r.currency), phone: "right" },
+  { key: "owes", name: "Owes", width: 145, right: true, sort: "owes", sum: "owes_minor", cell: (r) => r.currency && money(r.owes_minor, r.currency), phone: "right" },
   { key: "late_days", name: "Days late", width: 100, right: true, sort: "late_days", cell: (r) => (r.late_days ? count(r.late_days) : null), phone: "below", small: (r) => (r.late_days ? `${many(r.late_days, "day")} late` : null) },
   { key: "why", name: "Why", width: 165, sort: "why", cell: (r) => (r.why ? whys[r.why] ?? r.why : r.late_days ? null : "Not due yet") },
   { key: "card", name: "Payment method", width: 170, off: true, cell: (r) => r.card },
