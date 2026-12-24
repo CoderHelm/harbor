@@ -25,10 +25,10 @@ const FOUND: &str = "updates/install.json";
 const LOOK: &str = "updates/requests/look.json";
 /// The function looks every hour. After this long it is not looking any more.
 const STALE: TimeDelta = TimeDelta::hours(3);
+const HOUR: TimeDelta = TimeDelta::hours(1);
 
-/// Every step, in the order to do them.
-const STEPS: [&str; 12] =
-    ["password", "address", "administrator", "sign_in", "alarms", "backups", "club", "plans", "data", "payments", "test_payment", "website"];
+/// Every step, in the order to do them: the AWS account, the people, the club.
+const STEPS: [&str; 11] = ["address", "alarms", "backups", "password", "administrator", "sign_in", "club", "plans", "data", "payments", "test_payment"];
 
 /// These stay on the first page until they are done, also when they are left for later.
 const STAY: [&str; 2] = ["administrator", "alarms"];
@@ -49,6 +49,10 @@ pub struct SetupStep {
     pub takes: Option<String>,
     /// What to do when it does not come.
     pub otherwise: Option<String>,
+    /// Whether it has waited longer than it usually takes.
+    pub late: bool,
+    /// What has to be put in somewhere else, letter by letter.
+    pub copy: Vec<SetupCopy>,
     /// Who can do it.
     pub who: String,
     /// Whether you may do it yourself.
@@ -57,6 +61,12 @@ pub struct SetupStep {
     pub later: Option<SetupLater>,
     /// Whether the first page still speaks of it.
     pub on_today: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SetupCopy {
+    pub name: String,
+    pub value: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -84,10 +94,12 @@ struct Seen {
     mend: Option<String>,
     takes: Option<&'static str>,
     otherwise: Option<&'static str>,
+    late: bool,
+    copy: Vec<SetupCopy>,
 }
 
 fn seen(state: &'static str, found: impl Into<String>, mend: impl Into<String>) -> Seen {
-    Seen { state, part: None, found: found.into(), mend: Some(mend.into()).filter(|m| !m.is_empty()), takes: None, otherwise: None }
+    Seen { state, part: None, found: found.into(), mend: Some(mend.into()).filter(|m| !m.is_empty()), takes: None, otherwise: None, late: false, copy: vec![] }
 }
 
 impl Seen {
@@ -101,6 +113,16 @@ impl Seen {
 
     fn otherwise(self, otherwise: &'static str) -> Self {
         Self { otherwise: Some(otherwise), ..self }
+    }
+
+    /// Late when it has been so since before the time it usually takes.
+    fn since(self, since: Option<DateTime<Utc>>, usually: TimeDelta) -> Self {
+        Self { late: since.is_some_and(|at| at < Utc::now() - usually), ..self }
+    }
+
+    fn copy(mut self, name: &str, value: Option<&String>) -> Self {
+        self.copy.extend(value.map(|v| SetupCopy { name: name.into(), value: v.clone() }));
+        self
     }
 }
 
@@ -122,12 +144,17 @@ struct Address {
     answers: bool,
     certificate_until: Option<DateTime<Utc>>,
     problem: Option<String>,
+    /// Where the record of the address has to point, when somebody else keeps the domain.
+    target: Option<String>,
+    since: Option<DateTime<Utc>>,
 }
 
 #[derive(Default, Deserialize)]
 struct Alarms {
     confirmed: Option<i64>,
     waiting: Option<i64>,
+    topic: Option<String>,
+    since: Option<DateTime<Utc>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -135,6 +162,7 @@ struct Backups {
     newest: Option<DateTime<Utc>>,
     days: Option<i64>,
     problem: Option<String>,
+    since: Option<DateTime<Utc>>,
 }
 
 fn day(at: DateTime<Utc>) -> String {
@@ -156,23 +184,23 @@ fn address(a: &Address, now: DateTime<Utc>) -> Seen {
     }
     let why = a.problem.clone().unwrap_or_default();
     let low = why.to_lowercase();
+    let record = |s: Seen| match &a.target {
+        Some(_) => s.copy("Name", Some(host)).copy("Value", a.target.as_ref()),
+        None => s,
+    };
     if ["not known", "nodename", "name resolution", "no address"].iter().any(|w| low.contains(w)) {
-        return seen(
-            "wrong",
-            format!("The internet does not know {host} yet."),
-            format!(
-                "Where your domain is managed, add a CNAME record for {host}. Its value is HostnameTarget, under Outputs of the stack."
-            ),
-        )
-        .takes("That depends on where your domain is managed. Harbor looks again every hour, and whenever you press Check again.")
+        let (state, how) = match a.target {
+            Some(_) => ("todo", "Add this CNAME record where your domain is managed."),
+            None => ("waiting", "AWS writes the record for you. Look whether the stack in CloudFormation is complete."),
+        };
+        return record(seen(state, format!("The internet does not know {host} yet."), how))
+        .since(a.since, HOUR)
+        .takes("Usually a few minutes. Some providers need up to a day.")
         .otherwise("Compare the name and the value of the record letter by letter. Some providers add your domain to the name by themselves, and then it is there twice.");
     }
     if low.contains("certificate") {
-        return seen(
-            "wrong",
-            format!("{host} answers with a certificate for another name."),
-            "Look where the record of your address points. It has to be HostnameTarget, under Outputs of the stack.",
-        );
+        let how = if a.target.is_some() { "Point the CNAME record of your address here." } else { "Look whether the stack in CloudFormation is complete." };
+        return record(seen("wrong", format!("{host} answers with a certificate for another name."), how));
     }
     seen(
         "wrong",
@@ -182,6 +210,7 @@ fn address(a: &Address, now: DateTime<Utc>) -> Seen {
 }
 
 fn alarms(a: &Alarms) -> Seen {
+    let topic = a.topic.as_ref();
     match (a.confirmed, a.waiting) {
         (Some(n), _) if n > 0 => seen("done", if n == 1 { "Alarms reach one address.".into() } else { format!("Alarms reach {n} addresses.") }, ""),
         (Some(_), Some(w)) if w > 0 => seen(
@@ -189,15 +218,16 @@ fn alarms(a: &Alarms) -> Seen {
             "AWS waits for somebody to confirm the email address. Until then no alarm reaches anybody.",
             "Open the email \"AWS Notification - Subscription Confirmation\" and follow its link.",
         )
-        .takes("AWS keeps the link good for two days, and then forgets the address.")
-        .otherwise(
-            "Look in the spam folder. After two days, open the topic whose name ends in alerts in Amazon SNS and create a new subscription of the kind Email.",
-        ),
+        .since(a.since, HOUR)
+        .takes("The email comes within minutes. Its link is good for two days, and then AWS forgets the address.")
+        .otherwise("Look in the spam folder. After two days, open this topic in Amazon SNS and create a new subscription with the protocol Email.")
+        .copy("Topic", topic),
         (Some(_), _) => seen(
             "wrong",
             "No email address gets the alarms.",
-            "In Amazon SNS, open the topic whose name ends in alerts and create a subscription of the kind Email. Then follow the link in the email.",
-        ),
+            "Open this topic in Amazon SNS and create a subscription with the protocol Email. Then follow the link in the email.",
+        )
+        .copy("Topic", topic),
         _ => seen(
             "unknown",
             "Harbor could not ask AWS whether alarms reach anybody.",
@@ -211,6 +241,7 @@ fn backups(b: &Backups, now: DateTime<Utc>) -> Seen {
     match b.newest {
         _ if b.problem.is_some() || b.days.is_none() => seen("unknown", "Harbor could not ask AWS about the backups.", look),
         None => seen("waiting", "AWS has not reported a backup yet.", "There is nothing to do. AWS backs the database up all the time, by itself.")
+            .since(b.since, HOUR)
             .takes("Usually minutes. AWS keeps the newest point to go back to about five minutes old.")
             .otherwise(look),
         Some(at) if at < now - TimeDelta::days(1) => seen("wrong", format!("The newest backup is from {}.", day(at)), look),
@@ -219,14 +250,13 @@ fn backups(b: &Backups, now: DateTime<Utc>) -> Seen {
 }
 
 fn not_known(what: &str) -> Seen {
-    seen("unknown", format!("Harbor has not looked at {what} lately."), "Press Check again.")
-        .takes("Harbor asks AWS every hour. When you press the button, this page waits up to two minutes for the answer.")
+    seen("unknown", format!("Harbor has not looked at {what} lately."), "Harbor asks AWS now. The answer is here within two minutes.")
         .otherwise("Open the function whose name ends in updater in AWS Lambda, and read its latest log.")
 }
 
 async fn administrators(db: &mut PgConnection) -> Result<Seen> {
-    let all: Vec<(String, bool, Option<String>)> = sqlx::query_as(
-        "SELECT u.name, u.last_sign_in_at IS NOT NULL, u.problem FROM platform.administrator a JOIN platform.staff_user u ON u.id = a.id WHERE NOT u.support ORDER BY u.created_at",
+    let all: Vec<(String, bool, Option<String>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT u.name, u.last_sign_in_at IS NOT NULL, u.problem, u.created_at FROM platform.administrator a JOIN platform.staff_user u ON u.id = a.id WHERE NOT u.support ORDER BY u.created_at",
     )
     .fetch_all(db)
     .await?;
@@ -237,12 +267,15 @@ async fn administrators(db: &mut PgConnection) -> Result<Seen> {
     }
     let lost = "Invite one more. If you lose your password and your phone, somebody else has to let you back in.";
     Ok(match all.iter().find(|a| !a.1) {
-        Some((name, _, Some(problem))) => {
+        Some((name, _, Some(problem), _)) => {
             seen("wrong", format!("The account of {name} was not made. {problem}"), "Open Users and send the invitation again.").part("users")
         }
-        Some((name, _, None)) => seen("waiting", format!("{name} has not signed in yet."), "Ask for the invitation to be opened. It went out by email.")
-            .part("users")
-            .otherwise("Look in the spam folder together, then send it again under Users."),
+        Some((name, _, None, invited)) => {
+            seen("waiting", format!("{name} has not signed in yet."), "Ask for the invitation to be opened. It went out by email.")
+                .part("users")
+                .since(Some(*invited), TimeDelta::days(1))
+                .otherwise("Look in the spam folder together, then send it again under Users.")
+        }
         None => seen("todo", "You are the only administrator.", lost),
     })
 }
@@ -328,7 +361,7 @@ fn club(clubs: &[ClubNow]) -> Seen {
             if clubs.len() == 1 { format!("{} has its opening hours.", clubs[0].name) } else { format!("{} clubs have their opening hours.", clubs.len()) },
             "",
         ),
-        none => seen("todo", format!("No opening hours yet: {}.", some(none)), "Write them once. Your website and app read them from here.").part("hours"),
+        none => seen("todo", format!("No opening hours yet: {}.", some(none)), "Write them once, for every day of the week.").part("hours"),
     }
 }
 
@@ -393,7 +426,9 @@ async fn payments(app: &App, db: &mut PgConnection, clubs: &[ClubNow]) -> Result
         return Ok(seen("not_yet", why, ""));
     }
     let last: Option<(Option<String>,)> = sqlx::query_as(
-        "SELECT a.answer FROM billing.provider_ask a JOIN billing.provider_account p ON p.id = a.provider_account_id WHERE p.state = 'on' AND a.answered_at IS NOT NULL ORDER BY a.answered_at DESC LIMIT 1",
+        "SELECT a.answer FROM billing.provider_account p CROSS JOIN LATERAL
+           (SELECT answer, answered_at FROM billing.provider_ask WHERE provider_account_id = p.id AND answered_at IS NOT NULL ORDER BY answered_at DESC LIMIT 1) a
+         WHERE p.state = 'on' ORDER BY a.answered_at DESC LIMIT 1",
     )
     .fetch_optional(db)
     .await?;
@@ -425,20 +460,25 @@ async fn test_payment(app: &App, db: &mut PgConnection) -> Result<Seen> {
     if let Some(why) = refused(app, PRETEND) {
         return Ok(seen("not_yet", why, ""));
     }
-    let from = "FROM billing.payment p JOIN billing.provider_account a ON a.id = p.provider_account_id WHERE a.state = 'on'";
-    let paid: Option<(String, bool)> = sqlx::query_as(crate::db::fixed(format!(
-        "SELECT a.provider, EXISTS (SELECT 1 FROM billing.refund r WHERE r.payment_id = p.id AND r.state = 'done') {from} AND p.state = 'paid' ORDER BY a.provider = '{PRETEND}', 2 DESC LIMIT 1"
+    // Payments of the old system came in with their old dates, and prove nothing about this provider.
+    let taken = "p.club_id = a.club_id AND p.created_at >= a.created_at AND p.provider_account_id = a.id AND p.cause <> 'history'";
+    let paid: Option<String> = sqlx::query_scalar(crate::db::fixed(format!(
+        "SELECT a.provider FROM billing.provider_account a WHERE a.state = 'on' AND EXISTS (SELECT 1 FROM billing.payment p WHERE {taken} AND p.state = 'paid')
+         ORDER BY a.provider = '{PRETEND}' LIMIT 1"
     )))
     .fetch_optional(&mut *db)
     .await?;
-    if let Some((provider, back)) = paid {
+    if let Some(provider) = paid {
         let with = if provider == PRETEND { " It was not real money." } else { "" };
-        return Ok(seen("done", format!("A payment went through{}.{with}", if back { " and was given back" } else { "" }), ""));
+        return Ok(seen("done", format!("A payment went through.{with}"), ""));
     }
-    let last: Option<(String, Option<String>)> =
-        sqlx::query_as(crate::db::fixed(format!("SELECT p.state, coalesce(p.decline_text, p.look) {from} ORDER BY p.created_at DESC, p.id DESC LIMIT 1")))
-            .fetch_optional(db)
-            .await?;
+    let last: Option<(String, Option<String>)> = sqlx::query_as(crate::db::fixed(format!(
+        "SELECT l.state, l.why FROM billing.provider_account a CROSS JOIN LATERAL
+           (SELECT p.state, coalesce(p.decline_text, p.look) AS why, p.created_at FROM billing.payment p WHERE {taken} ORDER BY p.created_at DESC LIMIT 1) l
+         WHERE a.state = 'on' ORDER BY l.created_at DESC LIMIT 1"
+    )))
+    .fetch_optional(db)
+    .await?;
     let how = "Sell a membership to somebody made up, store a card and charge it. Then give the money back. Use a test account of the provider.";
     Ok(match last {
         None => seen("todo", "No payment was taken through a provider yet.", how),
@@ -451,20 +491,6 @@ async fn test_payment(app: &App, db: &mut PgConnection) -> Result<Seen> {
         Some(_) => seen("waiting", "A payment is on its way.", "Open Payments to follow it.")
             .part("payments")
             .takes("A card takes seconds, and a bank payment takes days."),
-    })
-}
-
-async fn website(db: &mut PgConnection) -> Result<Seen> {
-    let sql = format!(
-        "{NOW} SELECT (SELECT count(*) FROM now WHERE kind = 'page'), (SELECT count(*) FROM catalog.draft d JOIN catalog.item i ON i.id = d.item_id WHERE i.kind = 'page' AND NOT d.retires)"
-    );
-    let (live, drafts): (i64, i64) = sqlx::query_as(crate::db::fixed(sql)).fetch_one(db).await?;
-    let how = "Write and publish the first page. Your website and app read it from Harbor once your developer has connected them.";
-    Ok(match (live, drafts) {
-        (0, 0) => seen("todo", "No page is published yet.", how),
-        (0, _) => seen("waiting", "A page is written and not published yet.", "Open it and publish it."),
-        (1, _) => seen("done", "One page is published.", ""),
-        (n, _) => seen("done", format!("{n} pages are published."), ""),
     })
 }
 
@@ -492,8 +518,7 @@ fn who(step: &str) -> (&'static str, Option<&'static str>) {
         "plans" => ("Somebody who writes plans, and somebody else who approves them", Some("content.write")),
         "data" => ("An administrator, with the files of your old system", Some("imports.run")),
         "payments" => ("An administrator. The keys need an administrator of the AWS account", Some("settings.manage")),
-        "test_payment" => ("Somebody who takes payments", Some("billing.write")),
-        _ => ("Somebody who writes pages", Some("content.write")),
+        _ => ("Somebody who takes payments", Some("billing.write")),
     }
 }
 
@@ -545,8 +570,7 @@ async fn look(app: &App, caller: &Caller, me: Uuid) -> Result<Setup> {
             "plans" => plans(db, &open).await?,
             "data" => data(db).await?,
             "payments" => payments(app, db, &open).await?,
-            "test_payment" => test_payment(app, db).await?,
-            _ => website(db).await?,
+            _ => test_payment(app, db).await?,
         };
         let (who, needs) = who(code);
         let settled = matches!(s.state, "done" | "not_yet");
@@ -559,6 +583,8 @@ async fn look(app: &App, caller: &Caller, me: Uuid) -> Result<Setup> {
             mend: s.mend,
             takes: s.takes.map(Into::into),
             otherwise: s.otherwise.map(Into::into),
+            late: s.late && !settled,
+            copy: s.copy,
             who: who.into(),
             may: needs.is_none_or(|p| caller.need(p).is_ok()),
             on_today: !settled && (later.is_none() || STAY.contains(&code)),
