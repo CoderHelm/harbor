@@ -47,7 +47,7 @@ export function home({ file, code }) {
   <div><p class="lead">One system for every club you run. Harbor is open source and runs in your own AWS account.</p>${go}</div>
 </div></section>
 <div class="stage">
-  <div class="wrap">${screen("week", "The schedule of one club for a week, with the time, the coach and the number of people booked for each class", { wide: "(max-width: 1408px) calc(100vw - 64px), 1344px", first: true })}</div>
+  <div class="wrap">${screen("week", "The calendar of one club for a week, with the time, the coach and the number of people booked for each class", { wide: "(max-width: 1408px) calc(100vw - 64px), 1344px", first: true })}</div>
 </div>
 
 <section class="part"><div class="wrap members">
@@ -73,7 +73,7 @@ export function home({ file, code }) {
 
 <section class="part"><div class="wrap">
   <div class="across">
-    <h2>Every class, coach and room in one schedule</h2>
+    <h2>Every class, coach and room in one calendar</h2>
     <p>See bookings, waitlists and classes without a coach, by day or by week. When a coach is away, Harbor lists who is free and qualified to take the class.</p>
   </div>
   ${screen("day", "The classes of a day, and beside them one class with its coach, its room and the people booked, each with a button to check them in", { phone: "day-list-phone", wide: "(max-width: 1408px) calc(100vw - 64px), 1344px" })}
