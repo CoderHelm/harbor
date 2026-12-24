@@ -5,7 +5,7 @@
 .beside { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; }
 .copy { display: flex; gap: 10px; } .copy input { flex: 1; min-width: 0; }
 .numbered { list-style: decimal; padding-left: 20px; display: grid; gap: 6px; margin: 16px 0; }
-.ticks { min-width: 0; margin: 0; padding: 0; border: 0; } .ticks legend { padding: 0 0 4px; color: var(--ink); font-weight: 600; }
+.right-group { min-width: 0; margin: 0; padding: 0; border: 0; } .right-group legend { padding: 0 0 4px; color: var(--ink); font-weight: 600; }
 .rights { display: grid; gap: 20px; } .rights legend { width: 100%; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: .875rem; font-weight: 600; }
 /* What a role can do: an area in each row */
 .one-role, .areas { max-width: 1240px; } .section > header + .areas { margin-top: 0; } p + .section:has(> .areas) { margin-top: 24px; }

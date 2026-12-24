@@ -84,8 +84,6 @@ pub const WHO: &[(&[&str], &[&str])] = &[
         &[
             "readOverview",
             "listPlans",
-            "pagePlans",
-            "markPlans",
             "findPlan",
             "findPeople",
             "pagePeople",

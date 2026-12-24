@@ -58,7 +58,7 @@ export const Beside = ({ children, action }: { children: ReactNode; action?: Rea
 /** Which clubs: all of them, or some by name. */
 export function ClubPicker({ clubs, at, onChange, all = true, error }: { clubs: Club[]; at: Clubs; onChange: (at: string[] | null) => void; all?: boolean; error?: string }) {
   return (
-    <fieldset className="ticks">
+    <fieldset className="right-group">
       <legend>Clubs</legend>
       {all && <Tick label="All clubs" checked={!at} onChange={(e) => onChange(e.target.checked ? null : [])} />}
       {at && clubs.map((c) => <Tick key={c.id} label={c.name} checked={at.includes(c.id)} onChange={(e) => onChange(e.target.checked ? [...at, c.id] : at.filter((x) => x !== c.id))} />)}
@@ -146,7 +146,7 @@ export function RightsPicker({ every, chosen, onChange, session, forKey }: { eve
   return (
     <div className="rights">
       {grouped(every, forKey).map((g) => (
-        <fieldset key={g.group} className="ticks">
+        <fieldset key={g.group} className="right-group">
           <legend>{g.group}</legend>
           {g.items.map(([p, words]) => (
             <Tick key={p} label={<span>{words}{!has(p) && <small>You cannot give this, because you do not have it</small>}{marked(p) && <small>Sensitive. {kept(p) ? "Only someone who may do everything can give this to a key" : "Give it only to a program that has to have it"}</small>}</span>} disabled={!free(p) && !chosen.includes(p)} checked={chosen.includes(p)}
