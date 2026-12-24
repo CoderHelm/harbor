@@ -46,7 +46,7 @@ The credential has to have access to every merchant account you name. Leave out 
    ```
 
    On your own machine, put the same in a file and name it in `HARBOR_PAYMENT_KEYS`.
-2. In **Billing**, **Setup**, **Payment provider**, add Adyen. Type the name you chose, the merchant account, and which ways to pay it takes. Do it once more if bank debits have an account of their own.
+2. In **Settings**, **Billing setup**, **Payment provider**, add Adyen. Type the name you chose, the merchant account, and which ways to pay it takes. Do it once more if bank debits have an account of their own.
 3. Press **Try the connection**. Harbor asks Adyen for the stored methods of a payer who does not exist. That charges nothing, and shows that the key, the role and the merchant account fit together.
 4. In Adyen, send both webhooks to the address the settings page shows: `https://<your address>/v1/payments/notices/<id>`. Each merchant account has its own.
 
@@ -92,7 +92,7 @@ Use your test account, a test club and people who do not exist. Adyen lists [its
 4. Refund part of it, and see it change from sent to done.
 5. Charge a card that is refused, and see the debt open.
 6. Work out a run for the test club, start it with two people, stop it, and go on.
-7. When a batch has been settled, see the payout under **Billing**, **Matching**.
+7. When a batch has been settled, see the payout under **Billing**, **Payouts**.
 
 ### What to find out before a release
 
