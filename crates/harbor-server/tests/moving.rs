@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{actor, app, day, folder, with_key};
+use common::{actor, app, day, folder, with_key, with_person};
 use harbor::app::Job;
 use harbor::imports::{Import, preview_folder, reconcile_folder, run_folder};
 use harbor::{demo, export};
@@ -260,7 +260,12 @@ async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: 
     let of = |n: usize| (problems[n]["their_file"].as_str().unwrap(), problems[n]["their_line"].as_i64().unwrap(), problems[n]["severity"].as_str().unwrap());
     assert_eq!(of(0), ("members 05.csv", 3, "refused"));
     assert!(problems.as_array().unwrap().iter().any(|p| p["their_line"] == 4 && p["message"].as_str().unwrap().starts_with("Left out")));
-    assert_eq!(boss.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 202);
+    // It is the first of a new club, so a person has to look at what the program sent.
+    let load = format!("/v1/imports/{id}/load");
+    assert_eq!(boss.send("POST", &load, Some(json!({}))).await.status, 403);
+    let sum = boss.get(&format!("/v1/imports/{id}")).await.body["files_sum"].clone();
+    let person = with_person(&app, &["imports.run"]).await;
+    assert_eq!(person.send("POST", &load, Some(json!({ "files_sum": sum }))).await.status, 202);
     app.run(Job::Load(id), None).await.unwrap();
     let done = boss.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!((&done["state"], &done["source"], &done["reconcile"]["agrees"]), (&json!("done"), &json!("tidewater-old"), &json!(true)), "{done}");

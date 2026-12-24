@@ -39,7 +39,7 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `schedule.read` | See the schedule |
 | `schedule.write` | Change the schedule |
 | `bookings.write` | Book, cancel and check in |
-| `imports.run` | Move data in |
+| `imports.run` | Move data in. What changes what somebody pays at a club that Harbor charges is loaded by a person |
 | `export.read` | Take a copy of everything |
 | `audit.read` | See activity |
 | `staff.manage` | See staff and roles |

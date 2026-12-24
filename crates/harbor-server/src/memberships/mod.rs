@@ -17,7 +17,7 @@ pub mod reading;
 pub mod settle;
 mod store;
 mod terms;
-mod words;
+pub(crate) mod words;
 
 pub(crate) use store::today_in;
 

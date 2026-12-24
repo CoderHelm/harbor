@@ -40,6 +40,7 @@ Harbor holds it, changes nothing and tells you, when
 - a file is missing, or much smaller than the time before. You choose how much
 - it has a heading or a status word that nobody has seen before
 - it comes from another system than it says
+- it changes what somebody pays at a club that Harbor charges. A club counts as Harbor's until its present system is said to charge there, so the first import of a new club is loaded by a person
 
 Open it, see why, and load it or leave it. When no delivery comes in twice the expected time, Harbor warns you, and every page goes on showing how old the data is.
 

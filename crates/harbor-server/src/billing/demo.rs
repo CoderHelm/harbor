@@ -30,6 +30,15 @@ pub async fn fill(app: &App) -> Result<()> {
         let club = settings::club(&mut tx, id).await?;
         decide(&mut tx, &club, n).await?;
         let (this, _) = month_of(club.today);
+        if n == 0 {
+            // As if this month had not been billed by the old system.
+            sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE club_id = $1 AND billed_through = $3")
+                .bind(id)
+                .bind(this - Days::new(1))
+                .bind(this + Months::new(1) - Days::new(1))
+                .execute(&mut *tx)
+                .await?;
+        }
         // The second club is still charged by the system it comes from.
         if n != 1 {
             sqlx::query("UPDATE platform.run_by r SET runner = 'here', charge_from = $2::date::timestamp AT TIME ZONE c.time_zone, version = r.version + 1 FROM platform.club c WHERE c.id = $1 AND r.club_id = c.id AND r.area = 'payments'")
@@ -39,13 +48,6 @@ pub async fn fill(app: &App) -> Result<()> {
                 .await?;
         }
         if n == 0 {
-            // As if this month had not been billed by the old system.
-            sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE club_id = $1 AND billed_through = $3")
-                .bind(id)
-                .bind(this - Days::new(1))
-                .bind(this + Months::new(1) - Days::new(1))
-                .execute(&mut *tx)
-                .await?;
             behave(&mut tx, id).await?;
             company(&mut tx, &club).await?;
         }

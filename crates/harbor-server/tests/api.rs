@@ -161,7 +161,7 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
     // They hold ways to pay, so a program may bring them and only a person loads them.
     assert_eq!(me.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 403);
     let person = with_person(&app, ALL).await.with("idempotency-key", "load");
-    assert_eq!(person.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 202);
+    assert_eq!(person.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({ "files_sum": ready["files_sum"] }))).await.status, 202);
     app.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
     let done = me.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!((done["state"].as_str(), done["reconcile"]["agrees"].as_bool()), (Some("done"), Some(true)));

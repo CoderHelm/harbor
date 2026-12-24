@@ -1,6 +1,6 @@
 //! Exports that arrive again and again. A delivery that looks odd waits for a person and changes nothing.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -88,6 +88,11 @@ async fn odd(db: &mut PgConnection, batch: Uuid) -> Result<Vec<String>> {
     .await?;
     let (source, feed): (String, String) = (row.get("source"), row.get("feed"));
     let mut why = Vec::new();
+    let found: Vec<Counts> = row.get::<Option<Value>, _>("preview").map(serde_json::from_value).transpose()?.unwrap_or_default();
+    let clubs: BTreeSet<&str> = found.iter().flat_map(|c| &c.needs_person).map(String::as_str).collect();
+    if !clubs.is_empty() {
+        why.push(imports::program::why(clubs.into_iter()));
+    }
     if source != feed {
         why.push(format!("These files are from {source}, not from {feed}."));
     }
@@ -146,7 +151,7 @@ pub async fn arrived(app: &App, batch: Uuid) -> Result<()> {
         return Ok(());
     }
     tx.commit().await?;
-    match imports::begin_load(&mut *app.pool.acquire().await?, batch, &LoadChoice::default()).await {
+    match imports::begin_load(&mut *app.pool.acquire().await?, batch, &LoadChoice::default(), None).await {
         Ok(()) => app.start(Job::Load(batch)).await,
         // Another load of this source is still running. The next look for deliveries tries again.
         Err(Error::Told(_)) => Ok(()),
