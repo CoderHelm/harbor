@@ -266,7 +266,7 @@ fn split(key: &str, by: &str) -> String {
 }
 
 fn part(of: i64, all: i64) -> Option<f64> {
-    (all > 0).then(|| of as f64 / all as f64)
+    (all > 0).then_some(of as f64 / all as f64)
 }
 
 /// What a row is ordered by. What it does not have stands at the end, whichever way it is ordered.
