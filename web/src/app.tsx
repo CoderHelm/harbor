@@ -5,6 +5,8 @@ import { areasFor, homeOf, placeOf, places } from "./areas";
 import { KnownClubs, useClubList } from "./club";
 import { Blank, Frame } from "./frame";
 import { HOSTED, HOSTING } from "./hosting";
+import { Sign } from "./pages/desk/sign";
+import { Stop } from "./pages/desk/stop";
 import { PayLink } from "./pages/pay-link";
 import { WhoCharges } from "./pages/who-charges";
 import { Asleep, DEMO, DemoBar, Welcome } from "./pages/demo";
@@ -23,6 +25,8 @@ export function App() {
   if (HOSTING && !HOSTED) return <NoTeam />;
   if (pathname === "/sign-in") return DEMO ? <Welcome /> : <SignIn />;
   if (pathname === "/pay") return <PayLink />;
+  if (pathname === "/sign") return <Sign />;
+  if (pathname === "/stop") return <Stop />;
   return <SignedIn />;
 }
 

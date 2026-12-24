@@ -8,7 +8,8 @@ import { Say } from "../adult";
 import { inWords } from "../schedule/data";
 import { clockOf } from "../schedule/plan";
 import { NextClasses } from "./classes";
-import { clockThere, dayThere, Face, todayThere, useChange } from "./common";
+import { LastEntries } from "./last-entries";
+import { clockThere, Face, useChange } from "./common";
 import { DeskPayment } from "./pay";
 import { Reasons } from "./reasons";
 import { isOver, isQuestion, longWhy, shortWhy } from "./why";
@@ -80,7 +81,6 @@ function MemberNow({ card, answer, club, point, stray, onAssigned, onRead, onOpe
   const joins = <Key k="R" kind={refused && isOver(reason) ? "main" : undefined} onClick={() => onOpen("join")}>{reason === "ended" ? "Renew" : refused && isOver(reason) ? "Sell a membership" : "New membership"}</Key>;
   const failed = write.error && !asking ? write.error : takeBack.error ?? assign.error ?? back.error ?? attend.error ?? done.error;
   const about = [card.goes_by && `Goes by ${card.goes_by}`, plan ?? (isOver(reason) && "No membership"), card.age != null && card.age < 18 && `${card.age} years old`, card.home_club !== club.name && card.home_club, card.joined_on && `member since ${month(card.joined_on, true)}`].filter(Boolean).join(", ");
-  const there = card.last_in && dayThere(card.last_in, club.time_zone);
   return (
     <article className="desk-person" aria-label={name}>
       <header>
@@ -101,7 +101,7 @@ function MemberNow({ card, answer, club, point, stray, onAssigned, onRead, onOpe
           {owing && pays}
           {refused && isOver(reason) && sells && joins}
           {refused && reason === "frozen" && sells && <Key k="F" kind="main" onClick={() => onOpen("unfreeze")}>End the freeze</Key>}
-          {refused && reason !== "blocked" && reason !== "closed" && (overrules ? <Key k="L" onClick={() => setAsking("in")}>Let in anyway</Key> : <span className="quiet">Ask a manager to let them in anyway.</span>)}
+          {refused && reason !== "blocked" && reason !== "closed" && (overrules ? <Key k="L" onClick={() => setAsking("in")}>Let in anyway</Key> : <span className="quiet">A manager can let them in.</span>)}
           {inside && first && books && <Key k="C" kind="main" busy={attend.busy} onClick={() => attend.go(first)}>Check in to {first.name}</Key>}
         </div>
       )}
@@ -113,7 +113,6 @@ function MemberNow({ card, answer, club, point, stray, onAssigned, onRead, onOpe
         ["To sign", !papers && card.todos.some((t) => t.code === "sign") && <>{card.todos.filter((t) => t.code === "sign").map((t) => t.text).join(" ")} {settle.sign(false)}</>],
         ["To pay", debt && !owing && (debt.overdue_since ? `${sum}, due since ${date(debt.overdue_since)}` : sum)],
         ["Booked today", card.classes.length ? card.classes.map((c) => `${c.name}, ${clockOf(c.starts_local)}${c.state === "waiting" ? ", wait list" : ""}`).join("; ") : "Nothing"],
-        ["Last visit", there ? (there === todayThere(club.time_zone) ? `Today, ${clockThere(card.last_in!, club.time_zone)}` : date(there)) : "First visit"],
         ["From the desk", <>{card.loans.map((l) => <span key={l.id} className="desk-note">{l.item} <TextButton disabled={back.busy} onClick={() => back.go(l)}>Give back</TextButton></span>)}<TextButton onClick={() => setAsking("lend")}>Lend</TextButton></>],
         ["This month", `${many(card.visits_this_month, "visit")}, ${many(card.guests_left, "guest")} left`],
         ["Phone", card.phone && phone(card.phone)],
@@ -121,6 +120,7 @@ function MemberNow({ card, answer, club, point, stray, onAssigned, onRead, onOpe
         ["Family", card.household.length > 0 && <>{card.household.map((h) => <TextButton key={h.person_id} className="desk-kin" onClick={() => onRead(h.person_id)}>{h.name}{h.inside ? ", here today" : h.allowed ? "" : `, ${shortWhy(h.reason).toLowerCase()}`}</TextButton>)}</>],
       ]} />
       <NextClasses club={club} card={card} most={4} onFresh={reread} />
+      <LastEntries key={entry?.id} id={id} last={entry?.id} />
       <footer className="desk-more">
         <Key k={selling || (allowed && !entry) ? undefined : "Enter"} kind={inside && !(first && books) ? "main" : undefined} onClick={onNext}>Next in line</Key>
         {debt && !owing && pays}

@@ -23,7 +23,9 @@ You see at once whether somebody may come in, and the visit is written down.
 | **Check first** | Something has to be settled: a paper to sign, a bill that is not paid or a plan for other hours. The blue button settles it, such as **Sign here** or **Charge** with the name of the card. |
 | **No entry** | No plan opens this club now, or somebody at the club blocked the person. The reason is there, and the button that solves it, such as **Renew** or **End the freeze**. |
 
-To let somebody in although Harbor says no, press **Let in anyway** and choose the reason. Your name stays with it. It takes the right to make exceptions. Without it the desk says to ask a manager.
+To let somebody in although Harbor says no, press **Let in anyway** and choose the reason. Your name stays with it. It takes the right to make exceptions. Without it the desk says that a manager can let them in.
+
+Under the classes stand the **Last entries** of this person: when, through which door or at which desk, and why not when they were not let in.
 
 ## When there is a line
 
