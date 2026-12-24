@@ -62,7 +62,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
       )}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={6} /> : !rows.length ? (
         narrowed ? <Empty title="Nothing matches" action={text || state ? <Button onClick={() => { setText(""); setState(""); }}>Show all</Button> : undefined}>{club && !text && !state ? "Nothing here is for the club chosen above." : "Try another word or status."}</Empty>
-          : <Empty title={`No ${kind.plural.toLowerCase()} yet`} action={add}>{kind.about}</Empty>
+          : <Empty title={`No ${(kind.section === "rules" ? kind.name : kind.plural).toLowerCase()} yet`} action={add}>{kind.about}</Empty>
       ) : (
         <div className={pictures ? "with-pictures" : undefined}>
           <List

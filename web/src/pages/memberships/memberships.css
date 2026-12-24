@@ -27,3 +27,4 @@ form:has(.outcome) > footer > .link { flex: 0 1 auto; align-self: center; margin
   .compare tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); } .compare thead tr { border-color: var(--ink); }
   .compare :is(th, td) { width: auto; min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; } .compare tr > :first-child { grid-column: 1 / -1; width: auto; } .compare thead tr > :first-child { display: none; }
 }
+.answers { display: inline-flex; flex-wrap: wrap; justify-content: end; gap: 4px 16px; }

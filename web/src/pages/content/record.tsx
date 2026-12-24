@@ -8,7 +8,7 @@ import { useSession } from "../../session";
 import { type Action, Button, Empty, Failed, LinkButton, List, Loading, Menu, Now, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
 import { committed, usePlans } from "../memberships/data";
 import { type Change, clubNames, draftWord, inside, type Item, type Kind, listed, type Money, pageOf, price, useAddress, useKinds, useTop, type Version, words } from "./data";
-import { IntoRelease, New, Note, Publish, Sure } from "./dialogs";
+import { Counted, IntoRelease, New, Note, Publish, Sure } from "./dialogs";
 import { Form } from "./fields";
 import { Preview } from "./preview";
 import { act, type Clash, useDraft } from "./saving";
@@ -116,6 +116,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
       {waiting && (
         <Now label="Review" title={`${draft.asked?.by.name ?? "Somebody"} asks for a review`} action={item.may.not_approve ? undefined : <><Button onClick={() => setOpen("back")}>Send back</Button><Button kind="main" busy={approve.isPending} onClick={() => approve.mutate()}>Approve</Button></>}>
           {draft.asked?.note && <p className="their-words">{draft.asked.note}</p>}
+          {kind.section === "rules" && <Counted item={item} />}
           {item.may.not_approve && <p>{item.may.not_approve}</p>}
           {approve.error && <p className="wrong" role="alert">{approve.error.message}</p>}
         </Now>
@@ -148,7 +149,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
             {!phone && !kind.ended && <aside aria-label="Preview">{preview}</aside>}
           </div>
         )}
-      {open === "send" && <Note title="Send for review" label="What should they know?" hint="Somebody who did not write any of it has to approve it." button="Send" onClose={close} run={async (note) => { fresh(await act.ask(item.id, draft!.version, note)); toast("Sent for review."); }} />}
+      {open === "send" && <Note title="Send for review" label="What should they know?" hint="Somebody who did not write any of it has to approve it." button="Send" onClose={close} run={async (note) => { fresh(await act.ask(item.id, draft!.version, note)); toast("Sent for review."); }}>{kind.section === "rules" && <Counted item={item} />}</Note>}
       {open === "back" && <Note title="Send back" label="What has to change?" needed="Say what has to change." button="Send back" onClose={close} run={async (note) => { fresh(await act.answer(item.id, draft!.version, false, note)); toast("Sent back."); }} />}
       {open === "publish" && draft && <Publish item={item} onClose={close} onDone={(next) => { fresh(next); toast(next.later.length ? `Set for ${date(next.later.at(-1)!.starts_on ?? "")}.` : draft.retires ? "Not offered any more." : "Published."); }} />}
       {open === "release" && draft && <IntoRelease item={item} onClose={close} onDone={fresh} />}

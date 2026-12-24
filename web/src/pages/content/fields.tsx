@@ -46,7 +46,7 @@ function Group({ label, hint, error, optional, children }: { label: string; hint
 function OneField(one: One) {
   const { field: f, value, set, error, currency, epoch } = one;
   const text = typeof value === "string" ? value : "";
-  const optional = !f.required && !f.help?.startsWith("Leave");
+  const optional = !f.required && !/leave it empty/i.test(f.help ?? "");
   const around = { label: f.label, hint: f.help ?? undefined, error, optional };
   const typed = useRef<HTMLSpanElement>(null);
   switch (f.type) {
@@ -81,7 +81,7 @@ function OneField(one: One) {
       return <Labelled {...around}>{(its) => <span className="with-unit before"><span aria-hidden="true">/</span><input {...its} value={text} autoCapitalize="none" spellCheck={false} onChange={(e) => set(slug(e.target.value))} /></span>}</Labelled>;
     case "choice":
       return f.options!.length <= 4
-        ? <Group {...around} optional={false}>{({ labelledBy }) => <div className="tick-list">{f.options!.map((o) => <label key={o.value} className="tick"><input type="radio" name={labelledBy} checked={value === o.value} onChange={() => set(o.value)} />{o.label}</label>)}</div>}</Group>
+        ? <Group {...around} optional={false}>{({ labelledBy }) => <div className="tick-list">{f.options!.map((o) => <label key={o.value} className="tick"><input type="radio" name={labelledBy} checked={(value ?? f.start) === o.value} onChange={() => set(o.value)} />{o.label}</label>)}</div>}</Group>
         : <Choose {...around} value={text} onChange={(e) => set(e.target.value)}><option value="">Choose one</option>{f.options!.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</Choose>;
     case "choices": {
       const chosen = (value as string[] | undefined) ?? [];

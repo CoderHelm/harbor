@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useSearchParams } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { useClub } from "../../club";
-import { date, local, many, money } from "../../format";
+import { date, dayOf, local, many, money } from "../../format";
 import { Button, Empty, Failed, Field, Filters, List, Loading, Page, TextButton } from "../../ui";
 import { Ask, useSave, wrongIn } from "./saving";
 
@@ -54,12 +54,12 @@ export function Exceptions() {
           columns={[
             { name: "Change", cell: (e) => <>{e.title}<small>{e.broken.map(local).join(" ")}</small></> },
             { name: "Against the rules", cell: (e) => over(e) },
-            { name: "Asked by", cell: (e) => <>{e.asked_by}<small>{date(e.asked_at.slice(0, 10))}. {e.reason}</small></> },
+            { name: "Asked by", cell: (e) => <>{e.asked_by}<small>{date(dayOf(e.asked_at))}. {e.reason}</small></> },
             { name: "State", cell: (e) => <>{states[e.state]}{e.answered_by && <small>{e.answered_by}{e.note && `: ${e.note}`}</small>}</> },
-            { name: "Answer", quiet: true, right: true, phone: true, cell: (e) => e.yours_to_answer && <>
-              <TextButton aria-label={`Approve ${e.title} for ${e.person ?? "nobody"}`} onClick={() => setAnswering({ exception: e, approved: true })}>Approve</TextButton>{" "}
+            { name: "Answer", quiet: true, right: true, phone: true, cell: (e) => e.yours_to_answer && <span className="answers">
+              <TextButton aria-label={`Approve ${e.title} for ${e.person ?? "nobody"}`} onClick={() => setAnswering({ exception: e, approved: true })}>Approve</TextButton>
               <TextButton aria-label={`Refuse ${e.title} for ${e.person ?? "nobody"}`} onClick={() => setAnswering({ exception: e, approved: false })}>Refuse</TextButton>
-            </> },
+            </span> },
           ]}
           more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => q.fetchNextPage() } : undefined}
         />

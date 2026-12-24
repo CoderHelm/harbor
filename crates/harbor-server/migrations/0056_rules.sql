@@ -110,7 +110,7 @@ UPDATE catalog.draft d SET version = d.version + 1, updated_at = now(),
 INSERT INTO catalog.kind (code, sort, needs_review, definition) VALUES
 ('plan_change', 112, true, $j${
   "name": "Rule for changing plan", "plural": "Changing plan", "section": "rules", "public": true, "sold": false, "title_from": "name", "summary_from": ["begins", "times_a_year", "clubs"],
-  "about": "When somebody may go from one plan to another.",
+  "about": "When somebody may go from one plan to another. Without a rule it can be any day.",
   "fields": [
     { "name": "name", "label": "Name", "type": "text", "required": true },
     { "name": "products", "label": "From", "type": "links", "to": ["plan"], "help": "Leave it empty for every plan. A rule for one plan goes before one for all." },
