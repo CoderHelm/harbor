@@ -327,7 +327,7 @@ DECLARE e privacy.erasure; ids uuid[]; words text[]; names text[]; h record; n b
 BEGIN
   SELECT * INTO e FROM privacy.erasure WHERE id = this FOR UPDATE;
   IF e.id IS NULL OR e.agreed_at IS NULL OR e.stopped_at IS NOT NULL OR e.done_at IS NOT NULL THEN
-    RAISE EXCEPTION 'nobody agreed to this, or it is done' USING ERRCODE = 'HB020';
+    RAISE EXCEPTION 'nobody agreed to this, or it is done' USING ERRCODE = 'HB040';
   END IF;
   ids := privacy.ids_of(e.person_id);
   PERFORM 1 FROM billing.account WHERE person_id = ANY (ids) ORDER BY id FOR UPDATE;
@@ -340,7 +340,7 @@ BEGIN
   END IF;
   SELECT code INTO stop FROM privacy.stops(ids) LIMIT 1;
   IF stop IS NOT NULL AND NOT e.again THEN
-    RAISE EXCEPTION 'something stands against it: %', stop USING ERRCODE = 'HB020', DETAIL = stop;
+    RAISE EXCEPTION 'something stands against it: %', stop USING ERRCODE = 'HB040', DETAIL = stop;
   END IF;
   SELECT coalesce(array_agg(DISTINCT w), '{}') INTO words FROM (
       SELECT unnest(ARRAY[value, line1]) AS w FROM people.person_contact WHERE person_id = ANY (ids)
@@ -429,7 +429,7 @@ DECLARE e privacy.erasure; h record; ids uuid[];
 BEGIN
   SELECT * INTO e FROM privacy.erasure WHERE id = this FOR UPDATE;
   IF e.done_at IS NULL OR e.books_done_at IS NOT NULL THEN
-    RAISE EXCEPTION 'this person is not erased, or their books are done' USING ERRCODE = 'HB020';
+    RAISE EXCEPTION 'this person is not erased, or their books are done' USING ERRCODE = 'HB040';
   END IF;
   ids := privacy.ids_of(e.person_id);
   UPDATE privacy.erasure SET done_in = pg_current_xact_id(), books_done_at = now() WHERE id = this;
