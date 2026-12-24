@@ -220,7 +220,7 @@ function bulk(action: string, said: Record<string, unknown>, may: Set<string> | 
 export function answer(method: string, address: string, body: string | null, role: Role = "regional-manager"): Said {
   const url = new URL(address, "http://x"), q = url.searchParams, path = url.pathname.replace("/v1/", ""), who = roles[role], may = who.at && new Set(who.at);
   const seen = clubs.filter((c) => !may || may.has(c.id)), sent = () => JSON.parse(body ?? "{}") as Record<string, unknown>, desk = role === "front-desk";
-  if (path === "session") return ok({ id: `staff-${role}`, kind: "staff", name: who.name, email: `${who.name.split(" ")[0]!.toLowerCase()}@example.com`, expires_at: null, idle_minutes: null, proved_until: null, team: null, way: null, website: false, permissions: Object.fromEntries(who.permissions.map((p) => [p, who.at])) });
+  if (path === "session") return ok({ id: `staff-${role}`, kind: "staff", name: who.name, email: `${who.name.split(" ")[0]!.toLowerCase()}@example.com`, expires_at: null, idle_minutes: null, proved_until: null, team: null, way: null, permissions: Object.fromEntries(who.permissions.map((p) => [p, who.at])) });
   if (path === "clubs") return ok(seen.map(({ region: _, ...c }) => c));
   if (path === "regions") return ok(regionRows.map((r) => ({ ...r, clubs: r.clubs.filter((c) => !may || may.has(c)) })).filter((r) => r.clubs.length));
   if (path === "views") return ok(method === "POST" ? { id: "v-new", mine: true, ...sent() } : []);

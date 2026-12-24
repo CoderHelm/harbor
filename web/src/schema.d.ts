@@ -6679,8 +6679,8 @@ export interface components {
             summary: string[];
             title: string;
             /**
-             * @description `starts` or `goes` for a published version, `ends` for the last day of a price, an offer or
-             *     news, and `planned` for a release that is not published yet.
+             * @description `starts` or `goes` for a published version, `ends` for the last day of a price or
+             *     an offer, and `planned` for a release that is not published yet.
              */
             what: string;
         };
@@ -6749,7 +6749,7 @@ export interface components {
             unit?: string | null;
         };
         /** @enum {string} */
-        ContentFieldType: "text" | "long_text" | "rich" | "number" | "percent" | "money" | "date" | "time" | "choice" | "choices" | "yes_no" | "words" | "link" | "links" | "clubs" | "image" | "images" | "lines" | "slug";
+        ContentFieldType: "text" | "long_text" | "rich" | "number" | "percent" | "money" | "date" | "time" | "choice" | "choices" | "yes_no" | "words" | "link" | "links" | "clubs" | "image" | "images" | "lines";
         /** @description Something found by the check, on the record to open to put it right. */
         ContentFound: {
             /** @description `needs_approval`, `not_finished`, `no_price`, `no_account`, `not_published`, `not_allowed`, `twice`, `changed`, `in_use` or `later`. */
@@ -22875,12 +22875,10 @@ export interface operations {
     listPublished: {
         parameters: {
             query?: {
-                /** @description Such as `plan`, `page` or `news`. */
+                /** @description Such as `plan` or `club_details`. */
                 kind?: string;
                 /** @description Ask about one club to get its prices. */
                 club_id?: string;
-                /** @description The web address of a page. */
-                path?: string;
                 after?: string;
                 limit?: number;
             };
