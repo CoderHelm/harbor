@@ -38,7 +38,7 @@ test("signing in keeps one cookie, and nothing comes from elsewhere", async ({ b
   expect(now.hosts).toEqual([]);
   expect(now.cookies).toHaveLength(1);
   const cookie = (await context.cookies())[0]!;
-  expect([cookie.httpOnly, cookie.sameSite]).toEqual([true, "Lax"]);
+  expect([cookie.httpOnly, cookie.sameSite]).toEqual([true, "Strict"]);
   // The club last chosen, how they like to sign in, and when the page was last used. No more.
   for (const key of now.local) expect(["harbor-club", "harbor-club-last", "harbor-way", "harbor-used", "harbor-theme"]).toContain(key);
   expect([now.databases, now.caches, now.workers]).toEqual([0, 0, 0]);

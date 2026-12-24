@@ -54,6 +54,8 @@ test("a request is written down, given to someone and answered", async ({ page }
   await dialog.getByLabel("Request").selectOption({ label: "Copy of their data" });
   await dialog.getByLabel("In their words").fill("Please send me what you have about me.");
   await dialog.getByRole("checkbox", { name: "Stop news and offers now" }).check();
+  await expect(dialog.getByText("Find them, or write who they are.")).toHaveCount(0);
+  const today = await dialog.getByLabel("Received on").inputValue();
   await look(page, "new-request");
   await dialog.getByRole("button", { name: "Add request" }).click();
   const row = page.getByRole("table", { name: "Privacy requests" }).getByRole("row", { name: new RegExp(`Saltmarsh${mark}`) });
@@ -65,7 +67,7 @@ test("a request is written down, given to someone and answered", async ({ page }
   await look(page, "one-request");
   await panel.getByRole("button", { name: "Edit details" }).click();
   await dialog.getByLabel("How it was checked").fill("Showed an ID at the desk");
-  await dialog.getByLabel("Identity checked on").fill(new Date().toISOString().slice(0, 10));
+  await dialog.getByLabel("Identity checked on").fill(today);
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await expect(panel.getByText(/Showed an ID at the desk/)).toBeVisible();
   await panel.getByRole("button", { name: "Record the answer" }).click();

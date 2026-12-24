@@ -25,6 +25,24 @@ const POINTS_ONLY: &[(&str, &str, &str)] = &[
     ("privacy.consent", "given_by_id", "the guardian who agreed for a child, by id only"),
 ];
 
+/// Two records become one by changing every column that points at a person, so the program has to be allowed to.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_program_may_move_what_follows_a_merge(pool: PgPool) {
+    let mut tx = pool.begin().await.unwrap();
+    // It is gone again with the transaction.
+    sqlx::raw_sql("CREATE ROLE harbor_rights NOLOGIN").execute(&mut *tx).await.unwrap();
+    sqlx::raw_sql(AssertSqlSafe(include_str!("../src/grants.sql").replace("harbor_app", "harbor_rights"))).execute(&mut *tx).await.unwrap();
+    let cannot: Vec<String> = sqlx::query_scalar(
+        "SELECT k.conrelid::regclass || '.' || a.attname FROM pg_constraint k JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
+         WHERE k.contype = 'f' AND k.confrelid = 'people.person'::regclass AND cardinality(k.conkey) = 1 AND k.conrelid <> 'people.person_merge'::regclass
+           AND NOT has_column_privilege('harbor_rights', k.conrelid, a.attnum, 'UPDATE') ORDER BY 1",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    assert!(cannot.is_empty(), "{cannot:?} cannot follow a person whose two records become one: add them to src/grants.sql");
+}
+
 /// A table or a column that is new belongs in crates/harbor-server/src/privacy/held, in the list of its part.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn every_table_and_column_is_in_the_list(pool: PgPool) {

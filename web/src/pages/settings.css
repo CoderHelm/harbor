@@ -34,3 +34,4 @@
   .matrix.two-wide tbody th { min-width: 112px; } .matrix.two-wide thead th { min-width: 56px; }
   .actions.end { flex-flow: column-reverse; align-items: stretch; } .ticks .tick { min-height: 44px; }
 }
+.after-facts { margin-top: 24px; }

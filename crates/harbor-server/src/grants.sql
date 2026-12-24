@@ -37,5 +37,8 @@ GRANT INSERT ON privacy.print_key TO harbor_app;
 GRANT EXECUTE ON FUNCTION privacy.erase, privacy.finish_books, privacy.after_papers, privacy.clear, privacy.forget_health TO harbor_app;
 GRANT INSERT, UPDATE ON privacy.request, privacy.limit_on, privacy.breach TO harbor_app;
 GRANT INSERT ON privacy.wording, privacy.consent, privacy.notice TO harbor_app;
+-- these follow a person whose two records become one
+GRANT UPDATE (person_id) ON privacy.erasure TO harbor_app;
+GRANT UPDATE (person_id, given_by_id) ON privacy.consent, messages.consent TO harbor_app;
 GRANT INSERT (id, kind, before, went) ON privacy.sweep TO harbor_app;
 GRANT UPDATE ON privacy.period, privacy.setting TO harbor_app;

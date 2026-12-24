@@ -57,7 +57,7 @@ export function NewRequest({ person, onClose }: { person?: Someone; onClose: () 
   return (
     <Dialog title="Add a privacy request" wide onClose={onClose}>
       <form onSubmit={submit} noValidate>
-        {!person && (unknown ? <Field label="Who is asking" name="asker" hint="Such as a name and an email address" error={add.wrong("asker")} autoComplete="off" /> : <PersonField label="Who is asking" value={who} onChange={setWho} error={add.wrong("asker") ?? add.wrong("person_id")} />)}
+        {!person && (unknown ? <Field label="Who is asking" name="asker" hint="Such as a name and an email address" error={add.wrong("asker")} autoComplete="off" /> : <PersonField label="Who is asking" value={who} onChange={setWho} error={who ? undefined : add.wrong("asker") ?? add.wrong("person_id")} />)}
         {!person && <Tick label="They are not in Harbor" checked={unknown} onChange={(e) => setUnknown(e.target.checked)} />}
         <Choose label="Request" name="kind" defaultValue="" error={add.wrong("kind")}><option value="" disabled>Choose one</option>{Object.entries(kinds).map(([k, w]) => <option key={k} value={k}>{w}</option>)}</Choose>
         <Area label="In their words" name="what" error={add.wrong("what")} />
@@ -83,7 +83,7 @@ function OneRequest({ of: r, onClose }: { of: Ask; onClose: () => void }) {
         ["Assigned to", r.handled_by ?? "No one yet"], ["Status", r.state !== "open" && states[r.state]], ["Answer", r.answer && <span key="a" className="said">{r.answer}</span>], ["Answered", r.answered_on && date(r.answered_on)],
       ]} />
       {r.runs_there && <p className="hint">Your current system still runs this person. Do the same there too. The due date does not move.</p>}
-      {r.state === "open" && <div className="actions"><Button kind="main" onClick={() => setDoing("answer")}>Record the answer</Button><Button onClick={() => setDoing("details")}>Edit details</Button>{r.kind !== "complaint" && !r.longer_told_on && r.due_on && !r.late && <Button onClick={() => setDoing("longer")}>Extend</Button>}</div>}
+      {r.state === "open" && <div className="actions after-facts"><Button kind="main" onClick={() => setDoing("answer")}>Record the answer</Button><Button onClick={() => setDoing("details")}>Edit details</Button>{r.kind !== "complaint" && !r.longer_told_on && r.due_on && !r.late && <Button onClick={() => setDoing("longer")}>Extend</Button>}</div>}
       {doing === "details" && <Details of={r} onClose={close} />}
       {doing === "longer" && <Extend of={r} onClose={close} />}
       {doing === "answer" && <Answer of={r} onClose={close} />}
