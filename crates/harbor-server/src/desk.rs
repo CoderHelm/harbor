@@ -712,6 +712,13 @@ pub async fn entries(State(app): State<App>, caller: Caller, Query(q): Query<Ent
     let clubs = caller.clubs("desk.use")?;
     let limit = q.limit.unwrap_or(30).clamp(1, 200);
     let mut db = app.pool.acquire().await?;
+    let club = match q.club_id {
+        Some(id) => {
+            caller.need_at("desk.use", id)?;
+            Some(Club::read(&mut db, id).await?)
+        }
+        None => None,
+    };
     let mut entries: Vec<EntryRow> = sqlx::query_as(crate::db::fixed(format!(
         "{ENTRY} WHERE ($1::uuid IS NULL OR e.club_id = $1) AND ($2::uuid IS NULL OR e.person_id = $2) AND ($3::boolean IS NULL OR e.let_in = $3)
            AND ($4::uuid IS NULL OR (e.happened_at, e.id) < (SELECT happened_at, id FROM access.entry WHERE id = $4)) AND ($5::uuid[] IS NULL OR e.club_id = ANY($5))
@@ -727,13 +734,11 @@ pub async fn entries(State(app): State<App>, caller: Caller, Query(q): Query<Ent
     .await?;
     let next = (entries.len() as i64 > limit).then(|| entries[limit as usize - 1].id);
     entries.truncate(limit as usize);
-    let in_today = match q.club_id.filter(|_| q.after.is_none()) {
+    let in_today = match club.filter(|_| q.after.is_none()) {
         None => None,
-        Some(id) => {
-            caller.need_at("desk.use", id)?;
-            let club = Club::read(&mut db, id).await?;
+        Some(club) => {
             let (n,): (i64,) = sqlx::query_as("SELECT count(DISTINCT coalesce(person_id, guest_pass_id)) FROM access.entry e WHERE club_id = $1 AND let_in AND happened_at >= $2 AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)")
-                .bind(id)
+                .bind(club.id)
                 .bind(day_start(&club, club.today()))
                 .fetch_one(&mut *db)
                 .await?;

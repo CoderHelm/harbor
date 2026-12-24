@@ -178,7 +178,7 @@ test("somebody without a card is found by name and let in with the keyboard alon
   await page.keyboard.press("Enter");
   const now = personAt(nameOf(child));
   await expect(now.getByText("Check first")).toBeVisible();
-  // Signing is what puts it right, so that is the one black button, and the paper is named once.
+  // Signing is what puts it right, so that is the one main button, and the paper is named once.
   await expect(now.locator(".button.main")).toHaveText([/^Sign here/]);
   await expect(now.getByRole("button", { name: "Send by email" })).toBeVisible();
   await expect(now.getByText(/is not signed\./)).toHaveCount(1);
@@ -230,7 +230,7 @@ test("forty in line are grouped by what is in the way", async () => {
   await page.unroute("**/v1/desk/floor?*");
 });
 
-test("the one black button is what puts it right, and there is none when nothing here does", async () => {
+test("the one main button is what puts it right, and there is none when nothing here does", async () => {
   const id = member.person_id, card = await get<Card & { todos: unknown[]; payers: object[] }>(`/v1/desk/people/${id}?club_id=${club}`);
   const cases = [
     ["desk-owes", "owes", "A bill has not been paid. 129.00 USD is owed.", "Check first", [/^Charge Visa 4417, \$129\.00/]],
@@ -314,9 +314,22 @@ test("a new member is asked for once, on one page, and is not taken for somebody
   await form.getByLabel("First name").fill("Wilhelmina");
   await form.getByLabel("Last name").fill("Ashdown");
   await expect(here).toHaveCount(0);
+  // The same phone number is the same person until somebody says otherwise.
+  const { phone } = await get<{ phone: string }>(`/v1/desk/people/${member.person_id}?club_id=${club}`);
+  await form.getByLabel("Phone").fill(phone);
+  await expect(form.getByRole("region").filter({ hasText: "has this phone number already" })).toBeVisible();
+  const heard = changes();
+  await form.getByRole("button", { name: "Add as a second person" }).click();
+  await expect(page.getByRole("dialog", { name: "Add Wilhelmina Ashdown as a second person?" })).toBeVisible();
+  expect(heard.made).toEqual([]);
+  heard.stop();
+  await axe();
+  await pictures("desk-second-person");
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await form.getByLabel("Phone").fill("");
   await form.getByRole("button", { name: "Add Wilhelmina" }).click();
   await form.getByRole("radio").first().check();
-  await expect(form.getByText("First payment")).toBeVisible();
+  await expect(form.getByRole("region", { name: "First bill" })).toBeVisible();
   await axe();
   await pictures("desk-new-plan");
   await form.getByRole("button", { name: "Start the membership" }).click();
@@ -356,10 +369,24 @@ test("a class is booked for whoever stands there, and the basket stays with one 
     if (await anyway.isVisible()) await anyway.getByRole("button", { name: /Close|Cancel/ }).last().click();
   }
   await scan("0850001000061");
-  await expect(page.getByRole("region", { name: "Basket" }).getByText("Swim goggles")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Basket" }).getByText("Swim goggles", { exact: true })).toBeVisible();
+  // Somebody else is scanned, and the sale stays. Enter does nothing to it either.
+  const basket = page.getByRole("region", { name: "Basket" });
   await scan(await codeOf(child));
-  await expect(personAt(nameOf(child))).toBeVisible();
-  await expect(page.getByRole("region", { name: "Basket" })).toHaveCount(0);
+  await expect(page.getByText(new RegExp(`^${nameOf(child)}(:| is checked in)`))).toBeVisible();
+  await expect(personAt(nameOf(member))).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(basket).toBeVisible();
+  await page.getByRole("button", { name: "Next in line" }).click();
+  const leaving = page.getByRole("dialog", { name: "Leave this sale?" });
+  await axe();
+  await pictures("desk-leave-sale");
+  await leaving.getByRole("button", { name: "Keep selling" }).click();
+  await expect(basket).toBeVisible();
+  await page.keyboard.press("Escape");
+  await leaving.getByRole("button", { name: "Leave the sale" }).click();
+  await expect(basket).toHaveCount(0);
+  await expect(field()).toBeFocused();
 });
 
 test("scanned items are sold for cash, and one comes back", async () => {
@@ -367,7 +394,7 @@ test("scanned items are sold for cash, and one comes back", async () => {
   await scan("0850001000061");
   await scan("0850001000061");
   const basket = page.getByRole("region", { name: "Basket" });
-  await expect(basket.getByText("Swim goggles")).toBeVisible();
+  await expect(basket.getByText("Swim goggles", { exact: true })).toBeVisible();
   await expect(basket.getByText("$52.26", { exact: true })).toBeVisible();
   await axe();
   await pictures("desk-sell");
@@ -399,6 +426,117 @@ test("scanned items are sold for cash, and one comes back", async () => {
   await page.getByRole("button", { name: /^Receipt \d+$/ }).click();
   await expect(page.getByRole("heading", { name: /^Sale \d+$/ })).toBeVisible();
   await axe();
+});
+
+/** Different people of the demo who are refused for this reason at this club, read from the search of the desk. */
+async function refused(reason: string, most: number) {
+  const out = new Map<string, string>();
+  for (const a of "abcdefghijklmnoprstvwz") {
+    for (const b of "aeiou") {
+      const { people } = await get<{ people: { person_id: string; name: string; reason: string }[] }>(`/v1/desk/find?club_id=${club}&text=${a}${b}`);
+      for (const p of people) if (p.reason === reason) out.set(p.person_id, p.name);
+      if (out.size >= most) return [...out].slice(0, most).map(([id, name]) => ({ id, name }));
+    }
+  }
+  return [...out].map(([id, name]) => ({ id, name }));
+}
+
+test("a whole morning at the desk, from the first scan to a line of ten", async () => {
+  test.setTimeout(240_000);
+  await openDesk();
+  const next = page.getByRole("dialog"), basket = page.getByRole("region", { name: "Basket" });
+  const code = async (id: string) => (await get<{ code: string }>(`/v1/people/${id}/entry-code`)).code;
+
+  // A member comes in.
+  await scan(await codeOf(member));
+  await expect(page.getByText(/^(Already c|C)hecked in, /)).toBeVisible();
+
+  // The next one owes something, pays it in cash and comes in.
+  const [owes] = await refused("owes", 1);
+  expect(owes, "the demo has somebody at this club with a bill that is due").toBeTruthy();
+  await scan(await code(owes!.id));
+  const debtor = personAt(owes!.name);
+  await expect(debtor.getByText("Check first")).toBeVisible();
+  await debtor.locator(".button.main").click();
+  const other = next.getByRole("radio", { name: "Other way" });
+  if (await other.isVisible()) await other.check();
+  await next.getByRole("radio", { name: "Cash" }).check();
+  const take = next.getByRole("button", { name: /^Take / }), sum = (await take.textContent())!.replace("Take ", "");
+  await take.dblclick();
+  await expect(page.getByText(`${sum} taken. Receipt`)).toHaveCount(1);
+  await expect(debtor.getByText("Check first")).toHaveCount(0);
+  const paid = await get<{ payers: { owes_minor: number }[] }>(`/v1/desk/people/${owes!.id}?club_id=${club}`);
+  expect(Math.max(...paid.payers.map((p) => p.owes_minor))).toBe(0);
+
+  // A waiver is missing. The parent is on the way.
+  await scan(await codeOf(child));
+  await page.keyboard.press("l");
+  await next.getByRole("radio").first().check();
+  await next.getByRole("button", { name: "Let in" }).click();
+  await expect(personAt(nameOf(child)).getByText("Let in", { exact: true })).toBeVisible();
+
+  // Somebody new joins, and freezes before the first month is over.
+  await page.getByRole("button", { name: "New member" }).click();
+  const form = page.getByRole("article", { name: "New member" });
+  await form.getByLabel("First name").fill("Ottilie");
+  await form.getByLabel("Last name").fill("Langmere");
+  await form.getByRole("button", { name: "Add Ottilie" }).click();
+  await form.getByRole("radio").first().check();
+  const bill = form.getByRole("region", { name: "First bill" });
+  await expect(bill).toBeVisible();
+  const parts = (await bill.locator("dd").allTextContents()).map((t) => Math.round(Number(t.replace(/[^0-9.]/g, "")) * 100));
+  expect(parts.slice(0, -1).reduce((a, b) => a + b, 0), "the lines add up to the sum").toBe(parts.at(-1));
+  await form.getByRole("button", { name: "Start the membership" }).click();
+  const fresh = personAt("Ottilie Langmere");
+  await expect(fresh).toBeVisible();
+
+  // Two things from the shelf, for cash.
+  await scan("0850001000061");
+  await scan("0850001000061");
+  await expect(basket.getByRole("button", { name: /^Take / })).toHaveCount(1);
+  await expect(page.locator(".desk-now .button.main").first()).not.toHaveCSS("background-color", await basket.getByRole("button", { name: /^Take / }).evaluate((e) => getComputedStyle(e).backgroundColor));
+  await basket.getByRole("button", { name: /^Take / }).click();
+  await next.getByRole("radio", { name: "Cash" }).check();
+  await next.getByRole("button", { name: /^Take / }).dblclick();
+  await expect(basket).toHaveCount(0);
+  await expect(fresh).toBeVisible();
+
+  // A freeze is a reason and a press, and says until when.
+  await fresh.getByRole("button", { name: "Freeze" }).click();
+  await next.getByRole("group", { name: "Reason" }).getByRole("radio").first().check();
+  await expect(next.getByRole("button", { name: /^Freeze to / })).toBeVisible();
+  await next.getByRole("button", { name: "Cancel" }).click();
+
+  // A guest looks around.
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Add a guest" }).click();
+  await next.getByLabel("Name", { exact: true }).fill("Bram Okafor");
+  await next.getByLabel("Reason for an extra guest").fill("Looking around");
+  await next.getByRole("button", { name: "Add guest" }).click();
+  await personAt("Bram Okafor").getByRole("button", { name: "Check in" }).click();
+  await expect(cameIn().getByText("Bram Okafor")).toBeVisible();
+
+  // Ten are refused at once. Enter goes from one to the next, each once, and takes nothing from anybody.
+  await page.keyboard.press("Escape");
+  const ten = [...(await refused("no_membership", 10)), ...(await refused("ended", 10))].slice(0, 10);
+  expect(ten).toHaveLength(10);
+  for (const p of ten) await scan(await code(p.id));
+  for (const p of ten) await expect(line().getByRole("button", { name: new RegExp(p.name) }).first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(field()).toBeFocused();
+  await axe();
+  await pictures("desk-line-of-ten", page, large);
+  const heard = changes(), seen = new Set<string>();
+  const { waiting } = await get<{ waiting: unknown[] }>(`/v1/desk/floor?club_id=${club}`);
+  for (let n = 0; n < waiting.length; n++) {
+    await Promise.all([page.waitForResponse((r) => r.url().includes("/v1/desk/waiting/take") && r.ok()), page.keyboard.press("Enter")]);
+    await expect.poll(async () => { const name = await page.locator("article.desk-person").getAttribute("aria-label", { timeout: 5_000 }).catch(() => null); return name !== null && !seen.has(name); }).toBe(true);
+    seen.add((await page.locator("article.desk-person").getAttribute("aria-label"))!);
+  }
+  for (const p of ten) expect(seen).toContain(p.name);
+  expect(heard.made.filter((p) => !p.startsWith("/v1/desk/waiting/"))).toEqual([]);
+  heard.stop();
+  await page.keyboard.press("Escape");
 });
 
 test("a drawer that does not add up asks what happened", async () => {
