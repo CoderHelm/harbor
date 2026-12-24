@@ -32,13 +32,13 @@ pub(crate) const MERCHANT: &str = "TidewaterCards";
 /// The other account the club has at the provider. Harbor is not connected to it.
 const ELSEWHERE: &str = "TidewaterSwimming";
 /// The account of another company there, and the one with real money when the key alone says which it is.
-const OTHERS: &str = "QuayCards";
+pub(crate) const OTHERS: &str = "QuayCards";
 const REAL: &str = "TidewaterReal";
 /// The file with the keys.
 const KEYS: &str = "keys.json";
 pub const KEY: &str = "harbor-key";
 /// The key of another company, and the one that is good where money is real.
-const OTHER_KEY: &str = "other-key";
+pub(crate) const OTHER_KEY: &str = "other-key";
 const REAL_KEY: &str = "real-key";
 pub(crate) const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
 pub const PRICE: i64 = 12_900;
@@ -878,7 +878,7 @@ impl World {
         self.provider_part_at(Account::First)
     }
 
-    fn provider_part_at(&self, account: Account) -> Value {
+    pub(crate) fn provider_part_at(&self, account: Account) -> Value {
         let (merchant, key_name) = match account {
             Account::First => (MERCHANT, "proof"),
             Account::OtherMerchant => (ELSEWHERE, "proof"),
@@ -1161,6 +1161,17 @@ impl World {
     /// Charges the stored method for a bill, as staff do with one press.
     pub async fn charge(&self, n: usize, amount: i64, invoice: Option<&str>) -> Result<Reply> {
         self.at_the_desk("/v1/payments", json!({ "account_id": self.account(n), "amount_minor": amount, "how": "stored", "invoice_id": invoice })).await
+    }
+
+    /// The same, and only the answer to whoever pressed the button is waited for.
+    pub async fn press_to_charge(&self, n: usize, amount: i64, invoice: Option<&str>) -> Result<Reply> {
+        let what = json!({ "account_id": self.account(n), "amount_minor": amount, "how": "stored", "invoice_id": invoice });
+        self.send(FINANCE, "POST", "/v1/payments", &[Self::fresh_key()], Some(what)).await
+    }
+
+    /// How many requests to charge each card came to the provider, repeated ones as well.
+    pub async fn requests_to_charge(&self) -> Result<HashMap<String, u32>> {
+        Ok(self.http.get(format!("{}/bank/asked", self.provider.url)).send().await?.json().await?)
     }
 
     /// The same under this key, with more in the request or something else than usual.
@@ -1668,6 +1679,23 @@ impl World {
             ensure!(waited < 1500 && state["state"] != "failed", "the run did not finish: {state}");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+    }
+
+    /// Waits until a run has made a payment of every bill, whether or not anybody answered.
+    pub async fn asked_all(&mut self, run: &str) -> Result<()> {
+        for _ in 0..600 {
+            let (left,): (i64,) = sqlx::query_as(
+                "SELECT count(*) FROM billing.run_item i WHERE i.run_id = $1::uuid AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.run_item_id = i.id)",
+            )
+            .bind(run)
+            .fetch_one(&self.pool)
+            .await?;
+            if left == 0 {
+                return self.month_is_billed();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!("one slow answer keeps a run from asking for the others: {}", self.get(&format!("/v1/billing/runs/{run}")).await?)
     }
 
     pub(crate) fn month_is_billed(&mut self) -> Result<()> {

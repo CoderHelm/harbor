@@ -1,0 +1,305 @@
+//! Several clubs at one Harbor, each with bills, a provider and a currency of its own, and people who pay at more than
+//! one with the same card. The other stories know one club, so what has to hold is counted here by itself: every bill
+//! is taken once, from the right card, in its own currency.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+
+use crate::bank::{Back, Event, State, Stored};
+use crate::world::{Account, FINANCE, MERCHANT, Member, OTHER_KEY, OTHERS, World, list, number, shopper, string, token};
+
+/// The first club is there already, and bills everybody a month in dollars.
+pub const FIRST: usize = 0;
+
+/// Another club, by its name and currency.
+pub struct Club {
+    pub name: &'static str,
+    pub currency: &'static str,
+    /// Its key opens nothing at the provider until `key_is_right`.
+    pub wrong_key: bool,
+}
+
+impl Club {
+    pub fn new(name: &'static str, currency: &'static str) -> Self {
+        Self { name, currency, wrong_key: false }
+    }
+
+    pub fn with_a_wrong_key(self) -> Self {
+        Self { wrong_key: true, ..self }
+    }
+}
+
+/// A month that somebody pays at a club. The amount is in the smallest unit of the currency.
+#[derive(Clone, Debug)]
+pub struct Month {
+    pub person: usize,
+    pub club: usize,
+    pub currency: &'static str,
+    pub amount: i64,
+    account: String,
+    shopper: String,
+}
+
+impl Month {
+    pub fn new(person: usize, club: usize, currency: &'static str, amount: i64) -> Self {
+        Self { person, club, currency, amount, account: String::new(), shopper: shopper(person) }
+    }
+}
+
+pub struct Places {
+    pub w: World,
+    clubs: Vec<String>,
+    accounts_there: Vec<String>,
+    pub months: Vec<Month>,
+}
+
+fn written(minor: i64, currency: &str) -> String {
+    if currency == "JPY" { minor.to_string() } else { format!("{}.{:02}", minor / 100, minor % 100) }
+}
+
+impl Places {
+    /// Everybody has a card and a membership at the first club, and these other clubs and memberships.
+    pub async fn open(people: usize, others: &[Club], more: Vec<Month>) -> Result<Self> {
+        let w = World::open(vec![Member::card(); people]).await?;
+        let mut files = w.own_files();
+        for (name, text) in &mut files {
+            for (n, c) in others.iter().enumerate() {
+                match *name {
+                    "clubs.csv" => *text += &format!("C{},{},America/New_York,{},US\n", n + 2, c.name, c.currency),
+                    "payment_methods.csv" => {
+                        for m in more.iter().filter(|m| m.club == n + 1) {
+                            let (p, merchant) = (m.person, if c.wrong_key { OTHERS } else { MERCHANT });
+                            *text += &format!("T{p}-{n},P{p},C{},adyen,{},{},card,Ending 100{p},100{p},true,{merchant}\n", n + 2, token(p), shopper(p));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for (n, m) in more.iter().enumerate() {
+                match *name {
+                    "memberships.csv" => {
+                        let price = written(m.amount, m.currency);
+                        *text += &format!("X{n},L1,C{},P{},active,2030-08-01,2031-02-28,{price},{}\n", m.club + 1, m.person, m.currency);
+                    }
+                    "membership_people.csv" => *text += &format!("XP{n},X{n},P{}\n", m.person),
+                    _ => {}
+                }
+            }
+        }
+        w.bring(files).await.context("bringing the other clubs in")?;
+        sqlx::query("DELETE FROM platform.run_by").execute(&w.pool).await.context("making the clubs Harbor's own")?;
+
+        let mut p = Self { clubs: vec![w.club.clone()], accounts_there: vec![w.provider_account.clone()], months: Vec::new(), w };
+        for c in others {
+            let (id,): (String,) = sqlx::query_as("SELECT id::text FROM platform.club WHERE name = $1").bind(c.name).fetch_one(&p.w.pool).await?;
+            let part = p.w.provider_part_at(if c.wrong_key { Account::OtherCompany } else { Account::First });
+            let set = p.w.post_as(FINANCE, &format!("/v1/clubs/{id}/billing"), part).await?.done()?;
+            let on = list(&set["providers"]).iter().find(|a| a["state"] == "on").map(|a| string(a, "/id"));
+            p.accounts_there.push(on.context("no provider is on")?);
+            p.clubs.push(id);
+        }
+        let first = (0..people).map(|n| Month::new(n, FIRST, "USD", crate::world::PRICE));
+        for mut m in first.chain(more).collect::<Vec<_>>() {
+            let found: (String,) = sqlx::query_as(
+                "SELECT a.id::text FROM billing.account a JOIN people.person p ON p.id = a.person_id WHERE p.first_name = $1 AND a.club_id = $2::uuid AND a.currency = $3",
+            )
+            .bind(format!("Ada{}", m.person))
+            .bind(&p.clubs[m.club])
+            .bind(m.currency)
+            .fetch_one(&p.w.pool)
+            .await
+            .with_context(|| format!("there is no account for {m:?}"))?;
+            m.account = found.0;
+            p.months.push(m);
+        }
+        Ok(p)
+    }
+
+    /// Somebody types their card into the page for a month that no card came with.
+    pub async fn card_for(&mut self, month: usize) -> Result<()> {
+        let (account, n) = (self.months[month].account.clone(), self.months[month].person);
+        self.w.open_page(&account, "card").await?;
+        self.w.bank(Event::StoredOnPage { token: format!("PAGE{month}"), method: "visa".into(), last_four: format!("300{n}") }).await?;
+        self.w.deliver().await?;
+        let now = self.w.get(&format!("/v1/billing/accounts/{account}")).await?;
+        ensure!(now["way_to_pay"] == "chosen", "the card they typed in is not what pays: {now}");
+        // Harbor calls a payer who has no name at the provider yet by its own number.
+        self.months[month].shopper = account;
+        Ok(())
+    }
+
+    pub async fn preview(&self, club: usize) -> Result<String> {
+        let what = json!({ "club_id": self.clubs[club], "month": self.w.today()? });
+        let run = string(&self.w.post("/v1/billing/runs", what).await?.done()?, "/id");
+        self.w.run_in(&run, &["ready"]).await?;
+        Ok(run)
+    }
+
+    /// Starts the runs of all clubs in the same moment.
+    pub async fn all_start(&self, runs: &[String]) -> Result<()> {
+        let start = |run: &String| {
+            let run = run.clone();
+            async move { self.w.act(&run, json!({ "action": "start" })).await }
+        };
+        futures(runs.iter().map(start).collect()).await
+    }
+
+    /// Waits until these runs have asked for all they can. Two minutes are far more than they need.
+    pub async fn finish(&self, runs: &[String]) -> Result<()> {
+        for _ in 0..1200 {
+            let (left,): (i64,) = sqlx::query_as(
+                "SELECT count(*) FROM billing.run_item i LEFT JOIN billing.payment p ON p.run_item_id = i.id
+                 WHERE i.run_id = ANY($1::uuid[]) AND (i.state IN ('new', 'invoiced') OR p.state = 'sent')",
+            )
+            .bind(runs)
+            .fetch_one(&self.w.pool)
+            .await?;
+            if left == 0 {
+                return self.w.deliver().await.map(drop);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!("a run waits for ever: {}", self.runs(runs).await?)
+    }
+
+    pub async fn runs(&self, runs: &[String]) -> Result<Value> {
+        let mut out = Vec::new();
+        for run in runs {
+            out.push(self.w.get(&format!("/v1/billing/runs/{run}")).await?);
+        }
+        Ok(out.into())
+    }
+
+    /// The key of the club with the wrong one opens an account at last, in which the cards are known.
+    pub async fn key_is_right(&self) -> Result<()> {
+        self.w.bank(Event::Company { key: OTHER_KEY.into(), merchant: OTHERS.into() }).await?;
+        for m in self.months.iter().filter(|m| m.club != FIRST) {
+            let (n, merchant) = (m.person, OTHERS.to_string());
+            self.w.bank(Event::Store(Stored { merchant, shopper: shopper(n), token: token(n), method: "visa".into(), last_four: format!("100{n}") })).await?;
+        }
+        Ok(())
+    }
+
+    /// The first payment of a month, by Harbor's number.
+    pub async fn payment_of(&self, month: usize) -> Result<Value> {
+        let page = self.w.get(&format!("/v1/payments?account_id={}&limit=200", self.months[month].account)).await?;
+        list(&page["payments"]).last().cloned().with_context(|| format!("nothing was asked for {:?}", self.months[month]))
+    }
+
+    /// Every month of these clubs was taken once, in full and in its currency, and nothing else was taken from anybody.
+    /// Whoever is with another club was asked for nothing, and is on no list as somebody whose card was refused.
+    pub async fn each_was_taken_once(&self, clubs: &[usize]) -> Result<()> {
+        let book = self.w.book().await?;
+        ensure!(book.misuse.is_empty(), "the provider was asked for what nobody may ask: {:?}", book.misuse);
+        let mut whose: BTreeMap<String, Vec<(i64, String, State, String)>> = BTreeMap::new();
+        for c in &book.charges {
+            let payment = self.w.get(&format!("/v1/payments/{}", c.reference)).await.context("the provider has a charge that Harbor does not know")?;
+            let harbor_says = (number(&payment, "/taken_minor"), string(&payment, "/currency"));
+            ensure!(harbor_says == (c.amount, c.currency.clone()), "Harbor says {harbor_says:?} was taken, and the provider says {c:?}");
+            whose.entry(string(&payment, "/account_id")).or_default().push((c.amount, c.currency.clone(), c.state, c.shopper.clone()));
+        }
+        for m in &self.months {
+            let taken = whose.remove(&m.account).unwrap_or_default();
+            let account = self.w.get(&format!("/v1/billing/accounts/{}", m.account)).await?;
+            ensure!(account["currency"] == m.currency, "a bill in {} is kept in another currency: {account}", m.currency);
+            if clubs.contains(&m.club) {
+                let once = [(m.amount, m.currency.to_string(), State::Taken, m.shopper.clone())];
+                ensure!(taken == once, "NOT TAKEN ONCE: {m:?} is {taken:?} at the provider");
+                ensure!(number(&account, "/owes_minor") == 0, "{m:?} was paid, and Harbor says they owe something: {account}");
+            } else {
+                ensure!(taken.is_empty(), "{m:?} was taken by a club that has no key: {taken:?}");
+                let owed = self.w.get(&format!("/v1/billing/failures?club_id={}&held=true", self.clubs[m.club])).await?;
+                ensure!(list(&owed).is_empty(), "somebody counts as refused, and it was the key of the club: {owed}");
+            }
+        }
+        ensure!(whose.is_empty(), "money was taken from accounts that owe nothing: {whose:?}");
+        Ok(())
+    }
+
+    /// Every sum of a run is of one currency, and holds nothing of another.
+    pub async fn no_sum_is_mixed(&self, run: &str, club: usize) -> Result<()> {
+        let all = self.w.get(&format!("/v1/billing/runs/{run}")).await?;
+        let mut by: BTreeMap<&str, i64> = BTreeMap::new();
+        for m in self.months.iter().filter(|m| m.club == club) {
+            *by.entry(m.currency).or_default() += m.amount;
+        }
+        let (currency, total) = (string(&all, "/currency"), number(&all, "/total_minor"));
+        let own = by.get(currency.as_str()).copied().unwrap_or_default();
+        ensure!(total == own, "ONE SUM OVER TWO CURRENCIES: the run says {total} {currency}, and its bills are {by:?}");
+        Ok(())
+    }
+
+    /// What was paid out, taken together from the pages of all clubs, is what moved at the provider, each in its currency.
+    pub async fn payouts_are_right(&self) -> Result<()> {
+        let book = self.w.book().await?;
+        let mut there: Vec<(String, i64, String)> = Vec::new();
+        for m in book.moves.iter().filter(|m| m.batch.is_some()) {
+            let c = book.charges.iter().find(|c| c.psp == m.psp).context("the provider paid out a charge it does not have")?;
+            there.push((if m.by.is_empty() { m.psp.clone() } else { m.by.clone() }, m.amount, c.currency.clone()));
+        }
+        let mut here = Vec::new();
+        for club in &self.clubs {
+            let page = self.w.get(&format!("/v1/billing/matching?club_id={club}")).await?;
+            for payout in list(&page["payouts"]) {
+                let lines = self.w.get(&format!("/v1/billing/payouts/{}", string(payout, "/id"))).await?;
+                let mut net = 0;
+                for l in list(&lines) {
+                    ensure!(l["problem"].is_null(), "Harbor cannot place a line of a payout: {l}");
+                    ensure!(l["currency"] == payout["currency"], "a line is in another currency than its payout: {l} in {payout}");
+                    net += number(l, "/gross_minor") - number(l, "/fee_minor");
+                    here.push((string(l, "/provider_ref"), number(l, "/gross_minor"), string(l, "/currency")));
+                }
+                ensure!(net == number(payout, "/net_minor"), "the lines of a payout come to {net}: {payout}");
+            }
+        }
+        there.sort();
+        here.sort();
+        ensure!(here == there, "the payouts hold {here:?}, and the provider paid out {there:?}");
+        Ok(())
+    }
+
+    /// Gives a payment back in full, and it leaves in the currency it came in.
+    pub async fn give_back(&self, month: usize) -> Result<()> {
+        let (payment, m) = (string(&self.payment_of(month).await?, "/id"), &self.months[month]);
+        let what = json!({ "reason": "Asked at the desk", "owes_less": true });
+        self.w.post_as(FINANCE, &format!("/v1/payments/{payment}/refunds"), what).await?.done()?;
+        self.w.deliver().await?;
+        let book = self.w.book().await?;
+        let there = book.charges.iter().find(|c| c.reference == payment).context("the payment is not at the provider")?;
+        let back: Vec<_> = book.refunds.iter().filter(|r| r.payment == there.psp).map(|r| (r.amount, r.state)).collect();
+        ensure!(back == [(m.amount, Back::Given)], "{m:?} was given back as {back:?}");
+        let said = self.w.get(&format!("/v1/payments/{payment}")).await?;
+        let known: Vec<_> = list(&said["refunds"]).iter().map(|r| (number(r, "/amount_minor"), string(r, "/state"))).collect();
+        ensure!(known == [(m.amount, "done".to_string())], "Harbor says the refund of {m:?} is {known:?}");
+        Ok(())
+    }
+
+    /// The power goes, Harbor starts again, and nights pass in which nobody does anything. Nothing more is taken.
+    pub async fn proven(mut self, clubs: &[usize]) -> Result<()> {
+        self.each_was_taken_once(clubs).await?;
+        self.w.power_cut().await?;
+        self.w.start().await?;
+        self.w.days(3).await?;
+        self.each_was_taken_once(clubs).await
+    }
+}
+
+/// Does all of them at once, and fails with the first that failed.
+async fn futures<F: Future<Output = Result<()>>>(all: Vec<F>) -> Result<()> {
+    let mut all: Vec<_> = all.into_iter().map(|f| Some(Box::pin(f))).collect();
+    std::future::poll_fn(|cx| {
+        for slot in &mut all {
+            if let Some(f) = slot
+                && let std::task::Poll::Ready(done) = f.as_mut().poll(cx)
+            {
+                *slot = None;
+                done?;
+            }
+        }
+        if all.iter().all(Option::is_none) { std::task::Poll::Ready(Ok(())) } else { std::task::Poll::Pending }
+    })
+    .await
+}

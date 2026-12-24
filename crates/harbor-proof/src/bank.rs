@@ -160,6 +160,13 @@ pub enum Event {
     AnswersWait {
         on: bool,
     },
+    /// Every charge of this method is made at once and answered after so many seconds, which is never when there are none.
+    /// Only the next one is slow when it says `once`.
+    Slow {
+        token: String,
+        seconds: Option<u64>,
+        once: bool,
+    },
     /// Every key is refused until this is taken back.
     KeysRefused(bool),
     /// Another company at the provider, or the same one where money is real. It has a key and a merchant account
@@ -356,6 +363,9 @@ pub struct Bank {
     /// The methods nobody hears anything about, and whether the next request still arrives.
     silent: HashMap<String, bool>,
     pub answers_wait: bool,
+    slow: HashMap<String, (Option<u64>, bool)>,
+    /// How many requests to charge each method came, repeated ones as well.
+    pub asked: HashMap<String, u32>,
     pub(crate) readers: Readers,
     companies: Vec<Company>,
     /// The company that is asking, of which 0 is the first.
@@ -393,6 +403,8 @@ impl Default for Bank {
             lost: HashSet::new(),
             silent: HashMap::new(),
             answers_wait: false,
+            slow: HashMap::new(),
+            asked: HashMap::new(),
             readers: Readers::default(),
             companies: Vec::new(),
             asker: 0,
@@ -575,7 +587,9 @@ impl Bank {
     pub fn report(&self, merchant: &str, batch: u32) -> Option<String> {
         let rows: Vec<&Move> = self.book.moves.iter().filter(|m| m.batch == Some(batch)).collect();
         let day = rows.last()?.at.format("%Y-%m-%d %H:%M:%S");
-        let money = |minor: i64| format!("{}.{:02}", minor / 100, minor % 100);
+        let first = &rows.first()?.psp;
+        let currency = &self.book.charges.iter().find(|c| c.psp == *first)?.currency;
+        let money = |minor: i64| if currency == "JPY" { minor.to_string() } else { format!("{}.{:02}", minor / 100, minor % 100) };
         // A column holds either what left or what came.
         let sides = |minor: i64| if minor < 0 { (money(-minor), String::new()) } else { (String::new(), money(minor)) };
         let mut out = String::from(
@@ -600,7 +614,7 @@ impl Bank {
             );
         }
         let (net_debit, net_credit) = sides(-whole);
-        out += &format!("Tidewater,{merchant},,,,{day},UTC,MerchantPayout,\"TX{batch} batch {batch}\",,,,,USD,{net_debit},{net_credit},,{batch}\n");
+        out += &format!("Tidewater,{merchant},,,,{day},UTC,MerchantPayout,\"TX{batch} batch {batch}\",,,,,{currency},{net_debit},{net_credit},,{batch}\n");
         Some(out)
     }
 
@@ -628,6 +642,16 @@ impl Bank {
     /// Whether nobody hears what became of the charges of this payer, or of anybody when none is named.
     pub(crate) fn silent_about(&self, shopper: Option<&String>) -> bool {
         self.stored.iter().any(|s| self.silent.contains_key(&s.token) && shopper.is_none_or(|x| *x == s.shopper))
+    }
+
+    /// How long the answer to this request takes. None is one that nobody ever hears.
+    pub fn takes(&mut self, token: &str) -> Option<u64> {
+        *self.asked.entry(token.into()).or_default() += 1;
+        let (seconds, once) = self.slow.get(token).copied().unwrap_or((Some(0), false));
+        if once {
+            self.slow.remove(token);
+        }
+        seconds
     }
 
     /// `POST /payments` with a stored method.
@@ -845,33 +869,37 @@ impl Bank {
         }
     }
 
+    /// Each currency is paid out by itself, with a report of its own.
     fn pay_out(&mut self, now: DateTime<Utc>) -> Result<(), String> {
-        let mut open: Vec<&mut Move> = self.book.moves.iter_mut().filter(|m| m.batch.is_none()).collect();
-        let Some(first) = open.first().map(|m| m.psp.clone()) else { return Err("nothing moved since the last payout".into()) };
-        self.batches += 1;
-        for m in &mut open {
-            m.batch = Some(self.batches);
+        let mut paid_out = 0;
+        while let Some(first) = self.book.moves.iter().find(|m| m.batch.is_none()).map(|m| m.psp.clone()) {
+            let c = self.book.charges[self.charge_at(&first)?].clone();
+            let same: HashSet<&str> = self.book.charges.iter().filter(|o| o.currency == c.currency).map(|o| o.psp.as_str()).collect();
+            self.batches += 1;
+            for m in self.book.moves.iter_mut().filter(|m| m.batch.is_none() && same.contains(m.psp.as_str())) {
+                m.batch = Some(self.batches);
+            }
+            paid_out += 1;
+            let file = format!("settlement_detail_report_batch_{}.csv", self.batches);
+            let url = format!("{}/reports/download/MerchantAccount/{}/{file}", self.address, c.merchant);
+            self.outbox.push(Notice {
+                merchant: c.merchant,
+                event: "REPORT_AVAILABLE".into(),
+                psp: file,
+                original: String::new(),
+                reference: String::new(),
+                amount: 0,
+                currency: c.currency,
+                success: true,
+                method: String::new(),
+                reason: url,
+                shopper: String::new(),
+                stored: None,
+                page: None,
+                at: now,
+            });
         }
-        let c = self.book.charges[self.charge_at(&first)?].clone();
-        let file = format!("settlement_detail_report_batch_{}.csv", self.batches);
-        let url = format!("{}/reports/download/MerchantAccount/{}/{file}", self.address, c.merchant);
-        self.outbox.push(Notice {
-            merchant: c.merchant,
-            event: "REPORT_AVAILABLE".into(),
-            psp: file,
-            original: String::new(),
-            reference: String::new(),
-            amount: 0,
-            currency: c.currency,
-            success: true,
-            method: String::new(),
-            reason: url,
-            shopper: String::new(),
-            stored: None,
-            page: None,
-            at: now,
-        });
-        Ok(())
+        if paid_out == 0 { Err("nothing moved since the last payout".into()) } else { Ok(()) }
     }
 
     /// `POST /sessions` for a page at the provider that stores a method and takes nothing.
@@ -950,6 +978,9 @@ impl Bank {
             Event::StoredOnPage { token, method, last_four } => self.stored_on_page(token, method, last_four, now)?,
             Event::Next { token, what } => self.next.entry(token).or_default().extend(what),
             Event::AnswersWait { on } => self.answers_wait = on,
+            Event::Slow { token, seconds, once } => {
+                self.slow.insert(token, (seconds, once));
+            }
             Event::ChargesLost { token, lost: true } => {
                 self.lost.insert(token);
             }

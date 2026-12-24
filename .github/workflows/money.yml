@@ -51,7 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         path: [server, aws]
-        name: [payments, waiting, beside, companies, links, letting_go, crossed, settlement, one_bill, billed_again]
+        name: [payments, waiting, beside, companies, links, letting_go, crossed, settlement, one_bill, billed_again, places]
         include:
           - name: payments
             parts: functions stories teams
@@ -69,6 +69,8 @@ jobs:
             parts: crossed
           - name: settlement
             parts: settlement
+          - name: places
+            parts: places slow
           # Nothing waits on its way to a provider where the server asks by itself.
           - path: aws
             name: stopped

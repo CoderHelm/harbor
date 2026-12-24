@@ -11,7 +11,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cargo=${CARGO:-cargo}
 story=${1:-}
-parts=${PROOF_PARTS:-functions stories readers months companies waiting changed crossed worlds beside companies_beside people links letting_go left_out settlement stopped one_bill steps billed_again teams updated}
+parts=${PROOF_PARTS:-functions stories readers months companies waiting changed crossed places slow worlds beside companies_beside people links letting_go left_out settlement stopped one_bill steps billed_again teams updated}
 target=${PROOF_TARGET:-$root/target}
 mkdir -p "$target"
 work=$(mktemp -d "$target/proof.XXXXXX")
@@ -132,6 +132,8 @@ prove companies "$@"
 prove waiting "$@"
 prove changed "$@"
 prove crossed "$@"
+prove places "$@"
+prove slow "$@"
 prove settlement "$@"
 # Only told when it is named. tally.py says why.
 prove files "$@"

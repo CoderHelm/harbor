@@ -313,7 +313,9 @@ impl World {
     pub async fn goes_on_loading(&self, path: &str) -> Result<()> {
         match self.cloud() {
             Some(cloud) => cloud.hand_on(),
-            None => drop(sqlx::raw_sql("DROP FUNCTION public.no_room CASCADE").execute(&self.pool).await?),
+            None => {
+                sqlx::raw_sql("DROP FUNCTION public.no_room CASCADE").execute(&self.pool).await?;
+            }
         }
         self.is_loaded(FINANCE, path).await?;
         self.quiet().await

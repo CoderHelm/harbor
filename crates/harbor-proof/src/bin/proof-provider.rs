@@ -73,9 +73,20 @@ async fn once_answers_go(s: &Shared) {
     }
 }
 
+/// Lets the seconds go by that the provider takes to answer. The charge is made already.
+async fn once_ready(takes: Option<u64>) {
+    match takes {
+        Some(seconds) => tokio::time::sleep(Duration::from_secs(seconds)).await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn pay(State(s): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let who = head(&headers, "x-api-key");
-    let Some(said) = s.bank_for(&who).map(|mut b| b.pay(&who, &head(&headers, "idempotency-key"), &body, Utc::now())) else { return signed_out() };
+    let token = body.pointer("/paymentMethod/storedPaymentMethodId").and_then(Value::as_str).unwrap_or_default();
+    let said = s.bank_for(&who).map(|mut b| (b.takes(token), b.pay(&who, &head(&headers, "idempotency-key"), &body, Utc::now())));
+    let Some((takes, said)) = said else { return signed_out() };
+    once_ready(takes).await;
     once_answers_go(&s).await;
     match said {
         Some(said) => once_let_go(&s, said).await,
@@ -170,9 +181,10 @@ fn or_lost(said: bank::Said) -> Response {
 
 async fn stripe_charge(State(s): State<Shared>, headers: HeaderMap, Form(form): Form<stripe::Form>) -> Response {
     let Some(who) = bearer(&headers) else { return signed_out() };
-    let Some(said) = s.bank_for(&who).map(|mut b| b.stripe_charge(&who, &head(&headers, "idempotency-key"), &form, Utc::now())) else {
-        return signed_out();
-    };
+    let token = form.get("payment_method").cloned().unwrap_or_default();
+    let said = s.bank_for(&who).map(|mut b| (b.takes(&token), b.stripe_charge(&who, &head(&headers, "idempotency-key"), &form, Utc::now())));
+    let Some((takes, said)) = said else { return signed_out() };
+    once_ready(takes).await;
     once_answers_go(&s).await;
     or_lost(said)
 }
@@ -228,6 +240,11 @@ async fn book(State(s): State<Shared>) -> Response {
 
 async fn answers_ready(State(s): State<Shared>) -> Response {
     Json(s.bank().answers_ready()).into_response()
+}
+
+/// How many requests to charge each method came.
+async fn asked(State(s): State<Shared>) -> Response {
+    Json(s.bank().asked.clone()).into_response()
 }
 
 async fn questions(State(s): State<Shared>, Path(device): Path<String>) -> Response {
@@ -384,6 +401,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/balance_transactions", get(stripe_nothing))
         .route("/bank/proxy", get(move || async move { Json(proxy) }))
         .route("/bank/book", get(book))
+        .route("/bank/asked", get(asked))
         .route("/bank/questions/{device}", get(questions))
         .route("/bank/answers", get(answers_ready))
         .route("/bank/happen", post(happen))

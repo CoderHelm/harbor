@@ -15,6 +15,7 @@ pub mod link;
 pub mod old;
 pub mod page;
 pub mod person;
+pub mod places;
 pub mod plain;
 pub mod random;
 pub mod reader;
