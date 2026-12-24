@@ -9537,6 +9537,372 @@
         }
       }
     },
+    "/v1/money": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "What became of what was owed, and where the money is, for some days of the clubs you may see.",
+        "operationId": "readMoney",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Left out it is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "description": "Amounts are never added across currencies. Left out it is the one most of these clubs use.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "description": "The books as they stood at the end of this day.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Money"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/money/by/{what}": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "The same numbers told apart. What a row does not have is not known for it: a bill has no way of paying.",
+        "operationId": "readMoneyBy",
+        "parameters": [
+          {
+            "name": "what",
+            "in": "path",
+            "description": "`club`, `plan`, `way` or `provider`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Left out it is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "description": "Amounts are never added across currencies. Left out it is the one most of these clubs use.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "description": "The books as they stood at the end of this day.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MoneyBy"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/money/lines": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "The rows a number is made of, the newest first. They come to the number, to the cent.",
+        "operationId": "listMoneyLines",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Left out it is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "description": "Amounts are never added across currencies. Left out it is the one most of these clubs use.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "description": "The books as they stood at the end of this day.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "number",
+            "in": "query",
+            "description": "The name of a number on `/v1/money`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "way",
+            "in": "query",
+            "description": "Only one way of paying.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "plan_id",
+            "in": "query",
+            "description": "Only one plan, for `plan_billed` and `plan_credited`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "`next` of the page you have.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoneyLines"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/money/not-paid": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Why payments did not go through in some days, and how much of it was paid later.",
+        "operationId": "readNotPaid",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Left out it is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "description": "Amounts are never added across currencies. Left out it is the one most of these clubs use.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "description": "The books as they stood at the end of this day.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoneyNotPaid"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/moves": {
       "get": {
         "tags": [
@@ -12676,6 +13042,46 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/payments/{id}/why": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Why this was charged: what it was for, and what is different from the month before.",
+        "operationId": "explainPayment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Charge"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -18239,6 +18645,37 @@
           "credit"
         ]
       },
+      "Before": {
+        "type": "object",
+        "required": [
+          "month",
+          "billed_minor",
+          "difference_minor",
+          "causes"
+        ],
+        "properties": {
+          "billed_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "causes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillChange"
+            },
+            "description": "They come to the difference. Besides the kinds of a billing run there are `tax`, and `only_last_month` for what\nwas on the bill before and belongs to no month."
+          },
+          "difference_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "month": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of that month."
+          }
+        }
+      },
       "Begin": {
         "type": "object",
         "required": [
@@ -18870,6 +19307,46 @@
           }
         }
       },
+      "BillsPaid": {
+        "type": "object",
+        "description": "The bills made out in these days, and what was paid on them until `as_of`, whenever that was.",
+        "required": [
+          "to_pay_minor",
+          "paid_minor",
+          "open_minor",
+          "before_to_pay_minor",
+          "before_paid_minor",
+          "before_as_of"
+        ],
+        "properties": {
+          "before_as_of": {
+            "type": "string",
+            "format": "date"
+          },
+          "before_paid_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "before_to_pay_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The bills of the time before, the same number of days after its end."
+          },
+          "open_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "paid_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "to_pay_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What they came to, less credit notes and what was written off."
+          }
+        }
+      },
       "Block": {
         "type": "object",
         "required": [
@@ -19285,6 +19762,79 @@
           },
           "was": {
             "type": "string"
+          }
+        }
+      },
+      "Charge": {
+        "type": "object",
+        "description": "A charge with its reason.",
+        "required": [
+          "payment_id",
+          "on",
+          "amount_minor",
+          "currency",
+          "state",
+          "way",
+          "before_elsewhere",
+          "sentence"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "before": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Before",
+                "description": "The bill of the month before. Left out when Harbor made none, or the charge was not for a monthly bill."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "before_elsewhere": {
+            "type": "boolean",
+            "description": "Set when the month before was billed by the system the club used before."
+          },
+          "billed_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What the bill came to, with tax. More than the charge when part of it was paid with account credit."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "on": {
+            "type": "string",
+            "format": "date",
+            "description": "The club's day."
+          },
+          "payment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sentence": {
+            "type": "string",
+            "description": "All of it in one or two sentences, without names."
+          },
+          "state": {
+            "type": "string"
+          },
+          "way": {
+            "type": "string",
+            "description": "The card or bank account, or `cash`, `check` or `wire`."
+          },
+          "what": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it was for, such as a month or the first line of an invoice."
           }
         }
       },
@@ -27759,6 +28309,349 @@
           }
         }
       },
+      "Money": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "before_from",
+          "before_to",
+          "as_of",
+          "currency",
+          "currencies",
+          "clubs",
+          "whole",
+          "owed",
+          "held",
+          "beside",
+          "in_disputes_minor",
+          "bills"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day whose entries are in it."
+          },
+          "before_from": {
+            "type": "string",
+            "format": "date",
+            "description": "The time before that it is compared with: whole months with whole months, otherwise as many days."
+          },
+          "before_to": {
+            "type": "string",
+            "format": "date"
+          },
+          "beside": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoneyPart"
+            }
+          },
+          "bills": {
+            "$ref": "#/components/schemas/BillsPaid"
+          },
+          "clubs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currencies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every currency these clubs use."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "held": {
+            "$ref": "#/components/schemas/MoneyHalf",
+            "description": "Taken and not in the bank."
+          },
+          "in_disputes_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Held back by the provider while disputes are open, on the last day."
+          },
+          "owed": {
+            "$ref": "#/components/schemas/MoneyHalf"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "whole": {
+            "type": "boolean",
+            "description": "False when you see only some of the clubs of this organization."
+          }
+        }
+      },
+      "MoneyBy": {
+        "type": "object",
+        "required": [
+          "parts"
+        ],
+        "properties": {
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the club, plan or provider account, or the way of paying. Empty for what has none."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoneyPart"
+            }
+          }
+        }
+      },
+      "MoneyHalf": {
+        "type": "object",
+        "description": "Start and parts come to the end, to the cent.",
+        "required": [
+          "start_minor",
+          "end_minor",
+          "before_start_minor",
+          "parts",
+          "other_minor"
+        ],
+        "properties": {
+          "before_start_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "end_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "other_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries that belong to no number. Zero, unless something is wrong."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoneyPart"
+            }
+          },
+          "start_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MoneyLine": {
+        "type": "object",
+        "required": [
+          "id",
+          "day",
+          "club_id",
+          "club",
+          "kind",
+          "amount_minor"
+        ],
+        "properties": {
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "What was posted, such as `payment` or `refund`."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "source_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The bill, payment, refund, dispute, payout or other record behind it."
+          },
+          "way": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "MoneyLines": {
+        "type": "object",
+        "required": [
+          "rows",
+          "lines",
+          "amount_minor",
+          "currency"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of all rows, not only of these."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoneyLine"
+            }
+          }
+        }
+      },
+      "MoneyNotPaid": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "before_from",
+          "before_to",
+          "as_of",
+          "currency",
+          "total",
+          "before",
+          "why",
+          "never_sent"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date"
+          },
+          "before": {
+            "$ref": "#/components/schemas/NotPaid"
+          },
+          "before_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "before_to": {
+            "type": "string",
+            "format": "date"
+          },
+          "complete_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Declines that were paid later are known since this day. Before it, those are missing here."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "never_sent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payments of these days that never reached the provider. They are in none of the sums."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "total": {
+            "$ref": "#/components/schemas/NotPaid"
+          },
+          "why": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotPaidWhy"
+            }
+          }
+        }
+      },
+      "MoneyPart": {
+        "type": "object",
+        "required": [
+          "number",
+          "amount_minor",
+          "lines",
+          "before_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Raises what is owed or held when above zero."
+          },
+          "before_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lines": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "number": {
+            "type": "string",
+            "description": "Which number it is, such as `billed` or `collected`. Ask for its lines by this name."
+          }
+        }
+      },
       "MoneyProof": {
         "type": "object",
         "required": [
@@ -30128,6 +31021,64 @@
             "description": "`nobody_said` when the memberships came from another system and no move is planned, or\n`not_confirmed` when Harbor took over and nobody confirmed that the other system stopped."
           }
         }
+      },
+      "NotPaid": {
+        "type": "object",
+        "description": "Declined payments of some days. A bill that was tried three times is three tries and one bill.",
+        "required": [
+          "tries",
+          "bills",
+          "bills_minor",
+          "saved",
+          "saved_minor"
+        ],
+        "properties": {
+          "bills": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bills_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the first try of each bill asked for."
+          },
+          "saved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bills whose money came later and stayed, until `as_of`."
+          },
+          "saved_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tries": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "NotPaidWhy": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/NotPaid"
+          },
+          {
+            "type": "object",
+            "required": [
+              "cause",
+              "before"
+            ],
+            "properties": {
+              "before": {
+                "$ref": "#/components/schemas/NotPaid"
+              },
+              "cause": {
+                "type": "string",
+                "description": "Why the first try did not work, such as `no_money`, `expired` or `unknown`."
+              }
+            }
+          }
+        ]
       },
       "Note": {
         "type": "object",

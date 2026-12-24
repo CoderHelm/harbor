@@ -238,6 +238,7 @@ export const REFERENCE = [
     { slug: "payments", name: "Payments", object: "Payment", about: "Money that came in, and what was given back.", routes: [
       ["findPayments", "List payments", "Lists payments, newest first."],
       ["readPayment", "Get a payment", "Returns one payment, with what it paid for and what was refunded."],
+      ["explainPayment", "Get the reason for a payment", "Says in a sentence what was charged and what is different from the month before, with causes that come to the difference."],
       ["takePayment", "Create a payment", "Takes a payment. A payment method on file is charged, and the answer says how that went. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`."],
       ["refundPayment", "Refund a payment", "Refunds a payment or a part of it, the way it was paid."],
       ["askAboutPayment", "Refresh a payment", "Asks the provider again what became of a payment and its refunds."],
@@ -279,6 +280,12 @@ export const REFERENCE = [
     ] },
   ] },
   { name: "Finance", resources: [
+    { slug: "money", name: "Money", object: "Money", about: "The money of one club or of many, for any days. Every number is a sum of lines in the books, and opens to them.", routes: [
+      ["readMoney", "Get the money of some days", "Returns what became of what was owed, and where the money is. Each half begins with a sum, and its parts come to the sum it ends with. Amounts are never added across currencies."],
+      ["readMoneyBy", "Get the money by club, plan or way of paying", "Returns the same numbers told apart by club, plan, way of paying or provider account."],
+      ["listMoneyLines", "List the lines of a number", "Lists the rows one number is made of, the newest first. They come to the number to the cent."],
+      ["readNotPaid", "Get declined payments", "Returns why payments were declined, and how much of it was paid later."],
+    ] },
     { slug: "payouts", name: "Payouts and deposits", object: "Matching", about: "What reached the bank, matched with the payments it is made of.", routes: [
       ["readMatching", "Get what is not matched", "Returns payouts, deposits and whatever does not match."],
       ["readPayout", "Get a payout", "Returns every line of a payout."],

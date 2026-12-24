@@ -2957,6 +2957,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/money": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What became of what was owed, and where the money is, for some days of the clubs you may see. */
+        get: operations["readMoney"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/money/by/{what}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The same numbers told apart. What a row does not have is not known for it: a bill has no way of paying. */
+        get: operations["readMoneyBy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/money/lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The rows a number is made of, the newest first. They come to the number, to the cent. */
+        get: operations["listMoneyLines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/money/not-paid": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Why payments did not go through in some days, and how much of it was paid later. */
+        get: operations["readNotPaid"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/moves": {
         parameters: {
             query?: never;
@@ -3960,6 +4028,23 @@ export interface paths {
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["refundPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/{id}/why": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Why this was charged: what it was for, and what is different from the month before. */
+        get: operations["explainPayment"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5694,6 +5779,22 @@ export interface components {
          * @enum {string}
          */
         BalanceMeans: "owed" | "credit";
+        Before: {
+            /** Format: int64 */
+            billed_minor: number;
+            /**
+             * @description They come to the difference. Besides the kinds of a billing run there are `tax`, and `only_last_month` for what
+             *     was on the bill before and belongs to no month.
+             */
+            causes: components["schemas"]["BillChange"][];
+            /** Format: int64 */
+            difference_minor: number;
+            /**
+             * Format: date
+             * @description The first day of that month.
+             */
+            month: string;
+        };
         Begin: {
             /** @description The address Harbor is open at, such as https://harbor.example.com */
             address: string;
@@ -5888,6 +5989,27 @@ export interface components {
             tax_categories: components["schemas"]["TaxCategory"][];
             tax_rates: components["schemas"]["TaxRate"][];
         };
+        /** @description The bills made out in these days, and what was paid on them until `as_of`, whenever that was. */
+        BillsPaid: {
+            /** Format: date */
+            before_as_of: string;
+            /** Format: int64 */
+            before_paid_minor: number;
+            /**
+             * Format: int64
+             * @description The bills of the time before, the same number of days after its end.
+             */
+            before_to_pay_minor: number;
+            /** Format: int64 */
+            open_minor: number;
+            /** Format: int64 */
+            paid_minor: number;
+            /**
+             * Format: int64
+             * @description What they came to, less credit notes and what was written off.
+             */
+            to_pay_minor: number;
+        };
         Block: {
             by: string;
             /** @description None is every club. */
@@ -6038,6 +6160,34 @@ export interface components {
             field: string;
             now: string;
             was: string;
+        };
+        /** @description A charge with its reason. */
+        Charge: {
+            /** Format: int64 */
+            amount_minor: number;
+            before?: components["schemas"]["Before"] | null;
+            /** @description Set when the month before was billed by the system the club used before. */
+            before_elsewhere: boolean;
+            /**
+             * Format: int64
+             * @description What the bill came to, with tax. More than the charge when part of it was paid with account credit.
+             */
+            billed_minor?: number | null;
+            currency: string;
+            /**
+             * Format: date
+             * @description The club's day.
+             */
+            on: string;
+            /** Format: uuid */
+            payment_id: string;
+            /** @description All of it in one or two sentences, without names. */
+            sentence: string;
+            state: string;
+            /** @description The card or bank account, or `cash`, `check` or `wire`. */
+            way: string;
+            /** @description What it was for, such as a month or the first line of an invoice. */
+            what?: string | null;
         };
         /** @description What staff choose from when they change a membership. */
         Choices: {
@@ -8849,6 +8999,137 @@ export interface components {
             plan: string;
             state: string;
         };
+        Money: {
+            /**
+             * Format: date
+             * @description The last day whose entries are in it.
+             */
+            as_of: string;
+            /**
+             * Format: date
+             * @description The time before that it is compared with: whole months with whole months, otherwise as many days.
+             */
+            before_from: string;
+            /** Format: date */
+            before_to: string;
+            beside: components["schemas"]["MoneyPart"][];
+            bills: components["schemas"]["BillsPaid"];
+            /** Format: int64 */
+            clubs: number;
+            /** @description Every currency these clubs use. */
+            currencies: string[];
+            currency: string;
+            /** Format: date */
+            from: string;
+            /** @description Taken and not in the bank. */
+            held: components["schemas"]["MoneyHalf"];
+            /**
+             * Format: int64
+             * @description Held back by the provider while disputes are open, on the last day.
+             */
+            in_disputes_minor: number;
+            owed: components["schemas"]["MoneyHalf"];
+            /** Format: date */
+            to: string;
+            /** @description False when you see only some of the clubs of this organization. */
+            whole: boolean;
+        };
+        MoneyBy: {
+            /** @description The id of the club, plan or provider account, or the way of paying. Empty for what has none. */
+            key?: string | null;
+            name?: string | null;
+            parts: components["schemas"]["MoneyPart"][];
+        };
+        /** @description Start and parts come to the end, to the cent. */
+        MoneyHalf: {
+            /** Format: int64 */
+            before_start_minor: number;
+            /** Format: int64 */
+            end_minor: number;
+            /**
+             * Format: int64
+             * @description Entries that belong to no number. Zero, unless something is wrong.
+             */
+            other_minor: number;
+            parts: components["schemas"]["MoneyPart"][];
+            /** Format: int64 */
+            start_minor: number;
+        };
+        MoneyLine: {
+            /** Format: uuid */
+            account_id?: string | null;
+            /** Format: int64 */
+            amount_minor: number;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date */
+            day: string;
+            /** Format: uuid */
+            id: string;
+            /** @description What was posted, such as `payment` or `refund`. */
+            kind: string;
+            payer?: string | null;
+            /** Format: uuid */
+            payment_id?: string | null;
+            /**
+             * Format: uuid
+             * @description The bill, payment, refund, dispute, payout or other record behind it.
+             */
+            source_id?: string | null;
+            way?: string | null;
+        };
+        MoneyLines: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            /**
+             * Format: int64
+             * @description Of all rows, not only of these.
+             */
+            lines: number;
+            next?: string | null;
+            rows: components["schemas"]["MoneyLine"][];
+        };
+        MoneyNotPaid: {
+            /** Format: date */
+            as_of: string;
+            before: components["schemas"]["NotPaid"];
+            /** Format: date */
+            before_from: string;
+            /** Format: date */
+            before_to: string;
+            /**
+             * Format: date
+             * @description Declines that were paid later are known since this day. Before it, those are missing here.
+             */
+            complete_since?: string | null;
+            currency: string;
+            /** Format: date */
+            from: string;
+            /**
+             * Format: int64
+             * @description Payments of these days that never reached the provider. They are in none of the sums.
+             */
+            never_sent: number;
+            /** Format: date */
+            to: string;
+            total: components["schemas"]["NotPaid"];
+            why: components["schemas"]["NotPaidWhy"][];
+        };
+        MoneyPart: {
+            /**
+             * Format: int64
+             * @description Raises what is owed or held when above zero.
+             */
+            amount_minor: number;
+            /** Format: int64 */
+            before_minor: number;
+            /** Format: int64 */
+            lines: number;
+            /** @description Which number it is, such as `billed` or `collected`. Ask for its lines by this name. */
+            number: string;
+        };
         MoneyProof: {
             club: string;
             currency: string;
@@ -9678,6 +9959,30 @@ export interface components {
              *     `not_confirmed` when Harbor took over and nobody confirmed that the other system stopped.
              */
             why: string;
+        };
+        /** @description Declined payments of some days. A bill that was tried three times is three tries and one bill. */
+        NotPaid: {
+            /** Format: int64 */
+            bills: number;
+            /**
+             * Format: int64
+             * @description What the first try of each bill asked for.
+             */
+            bills_minor: number;
+            /**
+             * Format: int64
+             * @description Bills whose money came later and stayed, until `as_of`.
+             */
+            saved: number;
+            /** Format: int64 */
+            saved_minor: number;
+            /** Format: int64 */
+            tries: number;
+        };
+        NotPaidWhy: components["schemas"]["NotPaid"] & {
+            before: components["schemas"]["NotPaid"];
+            /** @description Why the first try did not work, such as `no_money`, `expired` or `unknown`. */
+            cause: string;
         };
         Note: {
             author?: string | null;
@@ -19188,6 +19493,162 @@ export interface operations {
             };
         };
     };
+    readMoney: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Left out it is every club you may see. */
+                scope?: string;
+                from: string;
+                to: string;
+                /** @description Amounts are never added across currencies. Left out it is the one most of these clubs use. */
+                currency?: string;
+                /** @description The books as they stood at the end of this day. */
+                as_of?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Money"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMoneyBy: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Left out it is every club you may see. */
+                scope?: string;
+                from: string;
+                to: string;
+                /** @description Amounts are never added across currencies. Left out it is the one most of these clubs use. */
+                currency?: string;
+                /** @description The books as they stood at the end of this day. */
+                as_of?: string;
+            };
+            header?: never;
+            path: {
+                /** @description `club`, `plan`, `way` or `provider` */
+                what: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoneyBy"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMoneyLines: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Left out it is every club you may see. */
+                scope?: string;
+                from: string;
+                to: string;
+                /** @description Amounts are never added across currencies. Left out it is the one most of these clubs use. */
+                currency?: string;
+                /** @description The books as they stood at the end of this day. */
+                as_of?: string;
+                /** @description The name of a number on `/v1/money`. */
+                number: string;
+                /** @description Only one way of paying. */
+                way?: string;
+                /** @description Only one plan, for `plan_billed` and `plan_credited`. */
+                plan_id?: string;
+                /** @description `next` of the page you have. */
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoneyLines"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readNotPaid: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Left out it is every club you may see. */
+                scope?: string;
+                from: string;
+                to: string;
+                /** @description Amounts are never added across currencies. Left out it is the one most of these clubs use. */
+                currency?: string;
+                /** @description The books as they stood at the end of this day. */
+                as_of?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoneyNotPaid"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listMoves: {
         parameters: {
             query?: never;
@@ -21186,6 +21647,35 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    explainPayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Charge"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

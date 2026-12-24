@@ -18,7 +18,7 @@ How Harbor bills members, takes payments and proves that the money adds up.
 
 ## The ledger
 
-Every amount is a whole number in the smallest unit of its currency. Debits are above zero and credits below. A balance is always the sum of its lines and is never stored.
+Every amount is a whole number in the smallest unit of its currency. Debits are above zero and credits below. What a payer owes is always the sum of the lines and is never stored. The sums over many clubs are kept ready, see [the money of many clubs](#the-money-of-many-clubs).
 
 The accounts are rows. A club can rename one, give it the number it has in the accounting system, and add income accounts. Which account a plan's income goes to, and how the plan is taxed, is set for each plan at each club. Tax categories and their rates are rows too, and a rate has a first day, so a new one is entered before it begins.
 
@@ -38,6 +38,29 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 | A payment is disputed | `disputes` | `clearing` |
 
 **Billing** then **Settings** shows each account with its balance. The journal by account and day can be taken out as CSV, from the screen or `GET /v1/billing/journal.csv`.
+
+## The money of many clubs
+
+`GET /v1/money` tells what became of the money in some days, for one club or for all that the caller may see. It has two halves, and each adds up: what it begins with and its parts come to what it ends with.
+
+| Half | Begins and ends with | Parts |
+| --- | --- | --- |
+| `owed` | What payers owe | Billed, credit notes, sold on account at a desk, paid with money, with credit and with gift cards, owed again, written off, brought over |
+| `held` | Money that was taken and is not in the bank | Collected, given back, taken and won back in disputes, reached the bank, fees, differences |
+
+Every part opens to its rows with `GET /v1/money/lines`, and `GET /v1/money/by/{what}` tells the parts apart by club, plan, way of paying or provider account. Amounts are never added across currencies. Someone who may see some clubs gets the sums of these, and `whole` is false.
+
+`bills` is another question: how much of the bills made in these days is paid by now, whenever the money came. `GET /v1/money/not-paid` says why payments were declined and how much of that was paid later.
+
+With `as_of` the answer is what the books said at the end of that day.
+
+Which entries belong to which number is written once, in `billing/money.rs`. An entry of a kind that is not there makes a test fail. On a running server it still adds up, as `other_minor`, and is logged.
+
+The sums are kept by day and by month. Whoever posts a line only adds a row beside them, so posting never waits for a sum, and a reader adds up both. Every night the sums are held against the lines they are made of and put right. If one was wrong, that is logged with `alarm = "money_sums"`.
+
+`GET /v1/payments/{id}/why` says in a sentence what a charge was for and what is different from the month before. The causes are the ones the billing run wrote down when it billed, and they come to the difference.
+
+The payment providers' side of this, such as fees and payouts, has been tried with the practice provider and not yet with a real account at Stripe or Adyen.
 
 ## Payers
 
