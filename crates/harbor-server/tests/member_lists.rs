@@ -21,6 +21,18 @@ async fn filled(pool: &PgPool) -> (App, Browser) {
     (app, boss)
 }
 
+/// Every other open bill has been due for a while.
+async fn some_late(pool: &PgPool) {
+    sqlx::raw_sql(
+        "SET session_replication_role = replica;
+         UPDATE billing.invoice SET due_on = due_on - 40, issued_on = issued_on - 40 WHERE id IN (SELECT id FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM billing.invoice_standing WHERE open_minor > 0) x WHERE n % 2 = 0);
+         SET session_replication_role = origin; SELECT billing.keep_owing(array_agg(id)) FROM billing.account; SELECT billing.unpaid_again(array_agg(id)) FROM people.person;",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 async fn page(who: &Browser, list: &str, query: &str) -> Value {
     let r = who.get(&format!("/v1/{list}/page?{query}")).await;
     assert_eq!(r.status, 200, "{list} {query}: {}", r.body);
@@ -130,15 +142,7 @@ async fn members_are_found_as_the_tables_say(pool: PgPool) {
 async fn who_owes_is_said_with_why_and_the_sum_is_that_of_the_rows(pool: PgPool) {
     let (_, boss) = filled(&pool).await;
     let club = busiest(&pool).await;
-    // Every other bill has been open for a while.
-    sqlx::raw_sql(
-        "SET session_replication_role = replica;
-         UPDATE billing.invoice SET due_on = due_on - 40, issued_on = issued_on - 40 WHERE id IN (SELECT id FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM billing.invoice_standing WHERE open_minor > 0) x WHERE n % 2 = 0);
-         SET session_replication_role = origin; SELECT billing.keep_owing(array_agg(id)) FROM billing.account; SELECT billing.unpaid_again(array_agg(id)) FROM people.person;",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    some_late(&pool).await;
     let every = OWES.replace("CLUB", "true");
     let want = asked(&pool, &format!("SELECT person_id FROM {every} x GROUP BY 1 ORDER BY sum(owes) DESC, 1 DESC")).await;
     assert!(want.len() > 20);
@@ -631,6 +635,7 @@ async fn prices_say_which_clubs_have_none(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
     let (app, boss) = filled(&pool).await;
+    some_late(&pool).await;
     // One club bills in another currency, and owes more than all others in its numbers.
     let other: Uuid = sqlx::query_scalar(
         "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES (gen_random_uuid(), 'Tidewater Quay', 'Europe/London', 'GBP', 'GB') RETURNING id",
