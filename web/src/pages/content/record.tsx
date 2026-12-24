@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { Navigate, Link, useLocation, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { placeOf } from "../../areas";
 import { useClub } from "../../club";
@@ -32,6 +32,8 @@ export function Entry() {
   if (!item && error instanceof Failure && [400, 404].includes(error.status)) return <Page title="Not found"><Empty title="There is no such record" action={<LinkButton to="/plans">Go to what you sell</LinkButton>} /></Page>;
   if ((!item || !kind) && error) return <Page title={placeOf(pathname)?.name ?? "Products"}><Failed error={error} again={() => { void d.again(); void kinds.refetch(); }} /></Page>;
   if (!item || !kind) return <Page title={"\u00a0"}><Loading rows={8} /></Page>;
+  // An address from before its kind moved leads to where it is now.
+  if (!pathname.startsWith(`${pageOf(kind)}/`)) return <Navigate to={`${pageOf(kind)}/${kind.code}/${id}${view && `/${view}`}`} replace />;
   return <Opened item={item} kind={kind} d={d} view={view} />;
 }
 
