@@ -29,7 +29,7 @@ export function Pop({ at, end, onClose, children, className = "", ...rest }: HTM
   return <div {...rest} ref={box} popover="manual" className={`pop ${className}`}>{children}</div>;
 }
 
-export type Action = { name: string; do?: () => void; to?: string; /** Starts a new group. */ line?: boolean; /** For a menu that chooses one of several. */ on?: boolean };
+export type Action = { name: string; do?: () => void; to?: string; /** Starts a new group. */ line?: boolean; /** For a menu that chooses one of several. */ on?: boolean; /** A second line. */ note?: string };
 
 /** A button with a menu. Arrows move, typing jumps, Escape goes back to the button. `look` is the class of the button, and `label` its name when `words` are not enough. */
 export function Menu({ label, words, look = "button plain", items, end = true }: { label?: string; words: ReactNode; look?: string; items: Action[]; end?: boolean }) {
@@ -66,7 +66,7 @@ export function Menu({ label, words, look = "button plain", items, end = true }:
         <Pop at={wrap} end={end} id={id} role="menu" aria-label={label ?? (typeof words === "string" ? words : undefined)} className="menu" onClose={() => setOpen(false)} onKeyDown={press}>
           {items.map((i) => {
             const said = { role: i.on === undefined ? "menuitem" : "menuitemradio", "aria-checked": i.on, tabIndex: -1 };
-            const inside = <>{i.name}{i.on && <Icon name="check" size={16} />}</>;
+            const inside = <>{i.note ? <span>{i.name}<small>{i.note}</small></span> : i.name}{i.on && <Icon name="check" size={16} />}</>;
             return (
               <Fragment key={i.name}>
                 {i.line && <hr />}
