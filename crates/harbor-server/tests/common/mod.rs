@@ -4,6 +4,7 @@ pub mod club;
 pub mod provider;
 pub mod shape;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -34,6 +35,30 @@ pub fn app(pool: PgPool) -> App {
         place: None,
         team: None,
     }
+}
+
+/// Harbor as a club runs it. The program works in the database as a user of its own, with the rights in src/grants.sql and
+/// no more, and a test sets things up as the owner. So a right that is missing turns a test red here, and not at a club.
+pub async fn program(app: &App) -> App {
+    // The program of a team or of the demo has its own user already.
+    if app.team.is_some() || app.place.is_some() {
+        return app.clone();
+    }
+    static KNOWN: tokio::sync::Mutex<BTreeSet<String>> = tokio::sync::Mutex::const_new(BTreeSet::new());
+    let owner = app.pool.connect_options();
+    let mut known = KNOWN.lock().await;
+    if known.insert(owner.get_database().unwrap().to_string()) {
+        // Every test has a database of its own, and all of them share the users of the server.
+        let role = "DO $$ BEGIN CREATE ROLE harbor_app NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$";
+        sqlx::raw_sql(role).execute(&app.pool).await.unwrap();
+        harbor::db::grant(&app.pool).await.unwrap();
+    }
+    drop(known);
+    // Closed with this copy of the program, so that the database can be removed after the test.
+    let pool = harbor::db::options(5)
+        .after_connect(|db, _| Box::pin(async move { sqlx::query("SET ROLE harbor_app").execute(db).await.map(drop) }))
+        .connect_lazy_with(owner.as_ref().clone());
+    App { pool, ..app.clone() }
 }
 
 pub fn actor() -> Value {
@@ -103,7 +128,7 @@ impl Client {
             Some(b) => r.header("content-type", "application/json").body(Body::from(b.to_string())),
             None => r.body(Body::empty()),
         };
-        let reply = router(self.app.clone()).oneshot(r.unwrap()).await.unwrap();
+        let reply = router(program(&self.app).await).oneshot(r.unwrap()).await.unwrap();
         let (parts, body) = reply.into_parts();
         let bytes = body.collect().await.unwrap().to_bytes().to_vec();
         Reply { status: parts.status, headers: parts.headers, body: serde_json::from_slice(&bytes).unwrap_or(Value::Null), bytes }

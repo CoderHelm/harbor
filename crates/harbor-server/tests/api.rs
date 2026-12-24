@@ -150,7 +150,7 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
 
     assert_eq!(me.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 409);
     assert_eq!(me.send("POST", &format!("/v1/imports/{id}/check"), None).await.status, 202);
-    app.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&app).await.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
     let ready = me.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!((ready["state"].as_str(), ready["source"].as_str()), (Some("ready"), Some("tidewater-old")));
     let problems = me.get(&format!("/v1/imports/{id}/problems")).await.body;
@@ -162,13 +162,13 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
     assert_eq!(me.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 403);
     let person = with_person(&app, ALL).await.with("idempotency-key", "load");
     assert_eq!(person.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 202);
-    app.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&app).await.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
     let done = me.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!((done["state"].as_str(), done["reconcile"]["agrees"].as_bool()), (Some("done"), Some(true)));
 
     let out = me.send("POST", "/v1/exports", None).await.body;
     let out = out["id"].as_str().unwrap();
-    app.run(Job::Export(out.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&app).await.run(Job::Export(out.parse().unwrap()), None).await.unwrap();
     let ready = me.get(&format!("/v1/exports/{out}")).await.body;
     let zip = me.get(ready["url"].as_str().unwrap()).await;
     let mut files = Default::default();
@@ -206,7 +206,7 @@ async fn files_that_are_not_an_import_say_so(pool: PgPool) {
     let id = started["id"].as_str().unwrap();
     app.files.put(&format!("imports/{id}/0"), b"nope".to_vec()).await.unwrap();
     me.send("POST", &format!("/v1/imports/{id}/check"), None).await;
-    app.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&app).await.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
     let failed = me.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!(
         (failed["state"].as_str(), failed["failure"].as_str()),

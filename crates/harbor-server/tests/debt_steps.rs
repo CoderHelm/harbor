@@ -41,7 +41,7 @@ async fn save(w: &World, steps: Vec<Value>) {
 /// The daily work, twice, since what follows a try waits for its answer.
 async fn night(w: &World) {
     for _ in 0..2 {
-        debts::daily(&w.app, w.club).await.unwrap();
+        debts::daily(&crate::common::program(&w.app).await, w.club).await.unwrap();
     }
 }
 
