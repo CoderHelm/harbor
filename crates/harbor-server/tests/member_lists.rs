@@ -423,7 +423,7 @@ async fn every_standing_finds_whom_the_tables_say(pool: PgPool) {
         ("pending", format!("{HAS} m.state = 'pending')")),
         ("ended", format!("{HAS} m.state = 'ended')")),
         ("none", format!("NOT {HAS} true)")),
-        ("ending_soon", pays("m.state = 'active' AND m.ends_on BETWEEN current_date AND current_date + 30")),
+        ("ending_soon", pays("m.state = 'active' AND m.ends_on BETWEEN platform.today(NULL) AND platform.today(NULL) + 30")),
         ("nobody_covered", pays("m.state IN ('active', 'frozen') AND NOT EXISTS (SELECT 1 FROM memberships.membership_person WHERE membership_id = m.id)")),
         (
             "no_payment_method",

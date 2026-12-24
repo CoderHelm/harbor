@@ -113,8 +113,8 @@ pub enum Holds {
 pub struct Field {
     name: &'static str,
     holds: Holds,
-    /// For an id or a word, a condition where `{}` is the list of values. For a word, `{at}` is the clubs that were asked for,
-    /// or those the caller looks after, and null for every club. Otherwise the value itself.
+    /// For an id or a word, a condition where `{}` is the list of values. `{at}` is the clubs that were asked for, or those
+    /// the caller looks after, and null for every club. Otherwise the value itself.
     is: &'static str,
     /// Holds when there is nothing.
     empty: &'static str,
@@ -437,7 +437,7 @@ impl List {
         let clubs = at.as_ref().or(mine.as_ref());
         // Hours are read on the clock most of these clubs go by. Today is the day all of them have reached, as in `platform.today`.
         let (zone, today): (String, NaiveDate) = sqlx::query_as(
-            "SELECT coalesce(mode() WITHIN GROUP (ORDER BY time_zone), 'UTC'), coalesce(min((now() AT TIME ZONE time_zone)::date), current_date)
+            "SELECT coalesce(mode() WITHIN GROUP (ORDER BY time_zone), 'UTC'), coalesce(min((now() AT TIME ZONE time_zone)::date), platform.today(NULL))
              FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1)",
         )
         .bind(clubs)

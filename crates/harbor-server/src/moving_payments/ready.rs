@@ -20,7 +20,7 @@ use crate::auth::Caller;
 use crate::billing::invoices::reason;
 use crate::billing::ledger::PAYER;
 use crate::change::{Answer, audit, begin_change};
-use crate::db::fixed;
+use crate::db::{fixed, one_moment};
 use crate::error::{Error, Problem, Result};
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -365,7 +365,7 @@ async fn of_turn(db: &mut PgConnection, club: Uuid, turn: Option<Uuid>) -> Resul
 #[utoipa::path(get, path = "/v1/clubs/{id}/moving/ready", operation_id = "readPaymentsReady", tag = "Moving payments", params(("id" = Uuid, Path), ReadyFind), responses((status = 200, body = PaymentsReady)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<ReadyFind>) -> Result<Json<PaymentsReady>> {
     caller.need_at("billing.read", id)?;
-    let mut db = app.pool.acquire().await?;
+    let mut db = one_moment(&app.pool).await?;
     let payers = of_turn(&mut db, id, q.turn).await?;
     Ok(Json(payments_ready(&mut db, id, payers.as_deref()).await?))
 }
@@ -396,7 +396,7 @@ pub struct OpenFind {
 #[utoipa::path(get, path = "/v1/clubs/{id}/moving/open", operation_id = "listOpenPayments", tag = "Moving payments", params(("id" = Uuid, Path), OpenFind), responses((status = 200, body = [Open])))]
 pub async fn open(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<OpenFind>) -> Result<Json<Vec<Open>>> {
     caller.need_at("billing.read", id)?;
-    let mut db = app.pool.acquire().await?;
+    let mut db = one_moment(&app.pool).await?;
     let payers = of_turn(&mut db, id, q.turn).await?;
     let (_, found) = look(&mut db, id, payers.as_deref()).await?;
     let taken = accepted(&mut db, id, payers.as_deref()).await?;

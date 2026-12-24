@@ -41,6 +41,16 @@ pub(crate) fn young_enough(about: &PoolConnectionMetadata) -> bool {
     CHANGED.read().unwrap_or_else(PoisonError::into_inner).is_none_or(|at| about.age < at.elapsed())
 }
 
+/// How long one question of a function on AWS may take, by its `HARBOR_ROLE`. A request for a page ends after 29 seconds, and
+/// without this the database would go on with its question long after nobody waits for the answer.
+pub fn within(role: &str, options: PgConnectOptions) -> PgConnectOptions {
+    match role {
+        // Imports, exports, billing runs and the regular work, changes of the database, and what looks after copies and teams.
+        "worker" | "migrate" | "keeper" | "operator" => options,
+        _ => options.options([("statement_timeout", "25s")]),
+    }
+}
+
 /// For questions over a great many rows. They are too short to be worth compiling, and a sort of 100,000 rows should not go to the disk.
 pub const FOR_LISTS: [(&str, &str); 2] = [("jit", "off"), ("work_mem", "16MB")];
 
@@ -88,6 +98,13 @@ pub(crate) async fn grant_to(pool: &PgPool, user: &str) -> anyhow::Result<()> {
 /// The day it is at a club, by its own clock. Without one it is the earliest day at any club.
 pub async fn today(db: &mut PgConnection, club: Option<Uuid>) -> sqlx::Result<NaiveDate> {
     sqlx::query_scalar("SELECT platform.today($1)").bind(club).fetch_one(db).await
+}
+
+/// What is read in it is from one moment, however many reads it takes and whatever others change meanwhile.
+pub async fn one_moment(pool: &PgPool) -> sqlx::Result<sqlx::PgTransaction<'static>> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    Ok(tx)
 }
 
 /// The advisory lock that keeps two loads from one source apart.

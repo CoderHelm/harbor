@@ -178,8 +178,40 @@ test("what a list is filtered by is seen in it", async ({ page }) => {
   await page.goto("/members");
   await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Missing" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Something missing" }).click();
+  await page.getByRole("button", { name: "Views" }).click();
+  await page.getByRole("option", { name: "Something missing" }).click();
   await expect(page.getByRole("columnheader", { name: "Missing" })).toBeVisible();
+});
+
+test("four views stand in the line, and the others are found by name", async ({ page }) => {
+  await world(page);
+  await page.goto("/owed");
+  const line = page.getByRole("navigation", { name: "Views" }), views = line.getByRole("button");
+  await expect(line.getByRole("link")).toHaveText(["All", "Card declined", "No payment method", "To decide"]);
+  await views.click();
+  await page.getByRole("combobox", { name: "Find a view" }).fill("call");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/filter=person$/);
+  // The button says where one is, also on the page of another kind.
+  await expect(views).toHaveText("Views, now To call");
+  await expect(views).toHaveAttribute("aria-current", "page");
+  await expect(line.getByRole("link")).toHaveText(["All", "Card declined", "No payment method", "To decide"]);
+  await page.goto("/members");
+  await expect(line.getByRole("link")).toHaveText(["All", "Owing", "Frozen", "Leaving soon"]);
+});
+
+test("everybody has a status, and what somebody owes has a column only where one asks", async ({ page }) => {
+  await world(page);
+  await page.goto("/members");
+  const rows = page.locator(".row:not(.wait)");
+  await expect(rows.first()).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Owes" })).toHaveCount(0);
+  await expect(rows.locator(".quiet", { hasText: /^Active$/ }).first()).toBeVisible();
+  for (const at of ["/members?view=owing", "/members?own=1&where=owes:over:5000", "/members?sort=-owes"]) {
+    await page.goto(at);
+    await expect(page.getByRole("columnheader", { name: "Owes" })).toBeVisible();
+    await expect(rows.locator(".late", { hasText: /^Owes$/ }).first()).toBeVisible();
+  }
 });
 
 test("the panel says what is owed at which club, and takes the payment", async ({ page }) => {
@@ -214,6 +246,7 @@ test("a product, its price and its clubs are columns, and each kind is a view", 
   await page.goto("/plans/pack");
   await expect(page).toHaveURL(/\/plans\?view=pack$/);
   await expect(page.getByRole("button", { name: "New session pack" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Views" }).getByRole("link")).toHaveText(["Plans", "Session packs", "Services", "All"]);
   for (const [path, heads] of [["/plans", ["Name", "Price", "Clubs", "Members", "Billed a month"]], ["/plans?view=all", ["Name", "Type", "Price", "Clubs", "Last change"]], ["/prices/all", ["Product", "Price", "Clubs", "Status"]]] as const) {
     await page.goto(path);
     await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
@@ -259,7 +292,7 @@ test("prices are one row a product, and the clubs without one are named", async 
   await world(page);
   await page.goto("/prices");
   for (const name of ["Product", "Lowest", "Highest", "Prices", "Clubs", "Clubs without a price", "Next change"]) await expect(page.getByRole("columnheader", { name, exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Without a price", exact: true }).click();
+  await page.getByRole("link", { name: "Without a price", exact: true }).click();
   const first = page.locator(".row:not(.wait)").first();
   await expect(first.locator(".problem")).toBeVisible();
   // The view says it already, so no filter stands there, and its column is in sight beside the panel.
@@ -304,7 +337,7 @@ test("the panel of a club shows its whole week, and sets hours where there are n
   for (const day of ["Monday", "Sunday"]) await expect(panel.getByText(day, { exact: true }).first()).toBeVisible();
   await expect(panel.getByText("New Year's Day")).toBeVisible();
   await expect(panel.getByRole("link", { name: "Edit hours" })).toBeVisible();
-  await page.getByRole("button", { name: "Not set", exact: true }).click();
+  await page.getByRole("link", { name: "Not set", exact: true }).click();
   await row(page, 1).locator(".lead a").click();
   await panel.getByRole("button", { name: "Set hours" }).click();
   await expect(page.getByRole("dialog", { name: "New club hours" })).toBeVisible();

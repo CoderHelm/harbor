@@ -55,7 +55,7 @@ pub async fn change(w: &World, n: usize, on: NaiveDate, what: What) -> Uuid {
 /// As soon as an answer of a provider is written down, this table can no longer be read.
 pub async fn away_after_the_answer(pool: &PgPool, table: &str) {
     let sql = format!(
-        "CREATE FUNCTION public.away() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN ALTER TABLE billing.{table} RENAME TO away; RETURN NULL; END $$;
+        "CREATE FUNCTION public.away() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN ALTER TABLE billing.{table} RENAME TO away; RETURN NULL; END $$;
          CREATE TRIGGER away AFTER UPDATE ON billing.provider_ask FOR EACH ROW EXECUTE FUNCTION public.away()"
     );
     sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(pool).await.unwrap();
@@ -178,7 +178,7 @@ impl World {
     pub async fn looked_at(&self, month: NaiveDate, compare: bool) -> Uuid {
         let run = self.done("POST", "/v1/billing/runs", json!({ "club_id": self.club, "month": month, "compare": compare })).await;
         let id = run["id"].as_str().unwrap().parse().unwrap();
-        harbor::billing::runs::preview(&self.app, id).await.unwrap();
+        harbor::billing::runs::preview(&crate::common::program(&self.app).await, id).await.unwrap();
         id
     }
 
@@ -197,7 +197,7 @@ impl World {
     /// Bills the month from the preview to the end.
     pub async fn billed(&self) -> Uuid {
         let id = self.started().await;
-        assert!(harbor::billing::runs::bill(&self.app, id, None).await.unwrap());
+        assert!(harbor::billing::runs::bill(&crate::common::program(&self.app).await, id, None).await.unwrap());
         id
     }
 
@@ -311,7 +311,7 @@ impl World {
             .header("x-demo-signature", signature)
             .body(axum::body::Body::from(body))
             .unwrap();
-        harbor::app::router(self.app.clone()).oneshot(r).await.unwrap().status()
+        harbor::app::router(crate::common::program(&self.app).await).oneshot(r).await.unwrap().status()
     }
 
     /// The payment an account made last, as (id, state, the provider's reference).

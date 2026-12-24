@@ -340,4 +340,4 @@ CREATE TRIGGER plan_changed_after AFTER UPDATE ON memberships.membership FOR EAC
 CREATE TRIGGER plan_changed AFTER INSERT OR UPDATE OR DELETE ON memberships.membership_price_line FOR EACH ROW EXECUTE FUNCTION catalog.plan_changed();
 CREATE TRIGGER plan_changed AFTER UPDATE ON catalog.plan FOR EACH ROW WHEN (OLD.billing_cadence <> NEW.billing_cadence) EXECUTE FUNCTION catalog.plan_changed();
 
-SELECT catalog.keep_plan_counts(current_date);
+SELECT catalog.keep_plan_counts(platform.today(NULL));

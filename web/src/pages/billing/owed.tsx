@@ -1,6 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect, useReducer, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import api, { ask, read, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { count, date, many, money } from "../../format";
@@ -15,7 +15,7 @@ import { Contact, type Person } from "../lists/shared";
 type Row = { id: string; its: Schemas["Debt"] };
 
 /** What waits for somebody at the club. The list of who owes has no conditions for these. */
-export const besides = [["person", "To call"], ["decide", "To decide"], ["promised", "Promised"], ["blocked", "Blocked"], ["write_off", "Write offs"], ["all", "With companies"]].map(([filter, name]) => ({ to: `/owed?filter=${filter}`, name: name! }));
+export const besides = [["decide", "To decide"], ["person", "To call"], ["promised", "Promised"], ["blocked", "Blocked"], ["write_off", "Write offs"], ["all", "With companies"]].map(([filter, name]) => ({ to: `/owed?filter=${filter}`, name: name!, later: filter !== "decide" }));
 
 const columns: Col<Row>[] = [
   { key: "club", name: "Club", width: 215, cell: ({ its: d }) => d.club, phone: "below" },
@@ -57,11 +57,10 @@ const who = (q: Schemas["DebtPage"]) => [(q.people || !q.companies) && many(q.pe
 export function Collecting({ filter, views }: { filter: string; views: View[] }) {
   const { id: club, clubs } = useClub(), [params, setParams] = useSearchParams(), search = params.get("search") ?? "";
   const line = (
-    <ViewLine>
-      {[...views.map((v, n) => ({ name: v.name, to: n ? `/owed?view=${v.id}` : "/owed" })), ...besides].map((v) => <Link key={v.to} to={v.to} aria-current={v.to.endsWith(`filter=${filter}`) ? "page" : undefined}>{v.name}</Link>)}
-    </ViewLine>
+    <ViewLine views={[...views.map((v, n) => ({ ...v, to: n ? `/owed?view=${v.id}` : "/owed" })), ...besides].map((v) => ({ key: v.to, name: v.name, to: v.to, later: v.later, on: v.to.endsWith(`filter=${filter}`) }))} />
   );
-  const its = columns.filter((c) => c.key !== "club" || (!club && clubs.length !== 1)), layout = useLayout("debts", its);
+  // Whoever has to be called has no day on which Harbor goes on.
+  const its = columns.filter((c) => (c.key !== "club" || (!club && clubs.length !== 1)) && (c.key !== "on" || filter !== "person")), layout = useLayout("debts", its);
   const list = useDebts(filter, club, search, filter !== "decide");
   const [typed, setTyped] = useState(search), [open, setOpen] = useState<Row>();
   useEffect(() => {
