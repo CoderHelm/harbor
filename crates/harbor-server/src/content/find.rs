@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::State;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
-use harbor_core::content::{self, Values};
+use harbor_core::content::Values;
 use serde::Serialize;
 use sqlx::FromRow;
 use utoipa::ToSchema;
