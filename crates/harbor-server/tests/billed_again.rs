@@ -192,7 +192,7 @@ async fn sent(w: &World, who: &Client, files: &Folder) -> (Uuid, Value) {
 }
 
 async fn checked(w: &World, who: &Client, id: Uuid) -> Value {
-    w.app.run(Job::Check(id), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Check(id), None).await.unwrap();
     let ready = who.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!(ready["state"], "ready", "{ready}");
     ready["preview"].as_array().unwrap().iter().find(|c| c["file"] == "memberships").cloned().unwrap_or_default()
@@ -222,7 +222,7 @@ fn waiting(counts: &Value) -> Vec<(&str, Option<&str>, &str, i64)> {
 async fn loaded(w: &World, who: &Client, id: Uuid) -> Value {
     let r = send(who, "POST", &format!("/v1/imports/{id}/load"), json!({ "overwrite": true }), None).await;
     assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
-    w.app.run(Job::Load(id), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
     let done = who.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!((&done["state"], &done["reconcile"]["agrees"]), (&json!("done"), &json!(true)), "{done}");
     done["counts"].as_array().unwrap().iter().find(|c| c["file"] == "memberships").cloned().unwrap_or_default()
@@ -389,9 +389,9 @@ async fn a_new_club_stays_with_its_system_and_the_import_says_so(pool: PgPool) {
     // A run there bills nobody, and lists who is not charged with what it comes to.
     let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater b'").fetch_one(&w.pool).await.unwrap();
     let run: Uuid = w.done("POST", "/v1/billing/runs", json!({ "club_id": club, "month": month().0 })).await["id"].as_str().unwrap().parse().unwrap();
-    runs::preview(&w.app, run).await.unwrap();
+    runs::preview(&crate::common::program(&w.app).await, run).await.unwrap();
     w.say_start(run).await;
-    runs::bill(&w.app, run, None).await.unwrap();
+    runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap();
     let check = w.get(&format!("/v1/billing/runs/{run}/check")).await;
     let l = &check["listed"][0];
     assert_eq!((&l["payer"], &l["reason"], &l["amount_minor"]), (&json!("Ada0 Mossa"), &json!("other_system"), &json!(MONTH)), "{check}");
@@ -428,7 +428,7 @@ async fn a_load_between_working_out_and_charging(pool: PgPool) {
     load(&w, &files(&[row("Ma0", "")], &[]), true).await;
     w.say_start(run).await;
     load(&w, &files(&[row("Ma0", before() - Months::new(1))], &[]), true).await;
-    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
     load(&w, &files(&[row("Ma0", before())], &[]), true).await;
     assert_eq!(took(&w).await, MONTH);
 }
@@ -444,7 +444,7 @@ async fn a_load_beside_a_run_that_charges(pool: PgPool) {
             assert_eq!(run_folder(&w.app, f, "beside", true, &actor()).await.unwrap().state, "done");
         }
     };
-    let (billed, ()) = tokio::join!(runs::bill(&w.app, run, None), load_both);
+    let (billed, ()) = tokio::join!(async { runs::bill(&crate::common::program(&w.app).await, run, None).await }, load_both);
     assert!(billed.unwrap());
     assert_eq!(took(&w).await, 6 * MONTH);
 }
@@ -504,7 +504,7 @@ async fn bill(w: &World) {
     let version = w.get(&path).await["version"].as_i64();
     let r = send(&w.desk, "POST", &path, json!({ "action": "start" }), version).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

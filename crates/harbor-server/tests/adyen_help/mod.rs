@@ -488,7 +488,7 @@ impl Mover {
     pub async fn proved(&self) -> Vec<(String, i64)> {
         self.done("POST", &self.at("proving"), json!({ "action": "start" })).await;
         let run: Uuid = sqlx::query_scalar("SELECT id FROM billing.proof_run WHERE state = 'running'").fetch_one(&self.pool).await.unwrap();
-        assert!(proving::go_on(&self.app, run, None).await.unwrap());
+        assert!(proving::go_on(&crate::common::program(&self.app).await, run, None).await.unwrap());
         self.findings().await
     }
 
@@ -548,7 +548,7 @@ impl Mover {
             }
         }
         let turn: Uuid = self.leads("POST", &format!("{path}/turns"), body).await["id"].as_str().unwrap().parse().unwrap();
-        self.app.run(Job::Turn(turn), None).await.unwrap();
+        crate::common::program(&self.app).await.run(Job::Turn(turn), None).await.unwrap();
         let state: String = sqlx::query_scalar("SELECT state FROM platform.move_turn WHERE id = $1").bind(turn).fetch_one(&self.pool).await.unwrap();
         assert_eq!(state, "switched");
         format!("{path}/turns/{turn}")
@@ -578,7 +578,7 @@ impl Mover {
 
     pub async fn back(&self, turn: &str) {
         self.leads("POST", &format!("{turn}/back"), json!({ "reason": "The new reader does not work" })).await;
-        self.app.run(Job::Turn(turn.rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
+        crate::common::program(&self.app).await.run(Job::Turn(turn.rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
     }
 
     /// Bills this month in the two steps of a first run.
@@ -608,7 +608,7 @@ impl Mover {
     pub async fn looked(&self) -> Uuid {
         let run = self.done("POST", "/v1/billing/runs", json!({ "club_id": self.club, "month": month().0 })).await;
         let id = run["id"].as_str().unwrap().parse().unwrap();
-        runs::preview(&self.app, id).await.unwrap();
+        runs::preview(&crate::common::program(&self.app).await, id).await.unwrap();
         id
     }
 
@@ -620,7 +620,7 @@ impl Mover {
 
     /// Bills whatever a run has left to do.
     pub async fn bill(&self, run: Uuid) {
-        assert!(runs::bill(&self.app, run, None).await.unwrap());
+        assert!(runs::bill(&crate::common::program(&self.app).await, run, None).await.unwrap());
     }
 
     pub async fn notice(&self, items: &[Value]) -> StatusCode {
@@ -628,7 +628,7 @@ impl Mover {
         let items: Vec<Value> = items.iter().map(|i| json!({ "NotificationRequestItem": i })).collect();
         let body = json!({ "live": "false", "notificationItems": items }).to_string();
         let r = axum::http::Request::post(format!("/v1/payments/notices/{}", self.provider)).body(axum::body::Body::from(body)).unwrap();
-        harbor::app::router(self.app.clone()).oneshot(r).await.unwrap().status()
+        harbor::app::router(crate::common::program(&self.app).await).oneshot(r).await.unwrap().status()
     }
 
     /// A notice about a stored method, signed over the whole body as Adyen signs those.
@@ -642,7 +642,7 @@ impl Mover {
             .header("hmacsignature", signature)
             .body(axum::body::Body::from(body))
             .unwrap();
-        harbor::app::router(self.app.clone()).oneshot(r).await.unwrap().status()
+        harbor::app::router(crate::common::program(&self.app).await).oneshot(r).await.unwrap().status()
     }
 
     pub async fn number(&self, sql: &'static str) -> i64 {

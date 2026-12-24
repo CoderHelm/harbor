@@ -40,7 +40,7 @@ async fn next_month(w: &World) -> Value {
     let run = w.looked_at(month().0 + Months::new(1), false).await;
     let seen = w.get(&format!("/v1/billing/runs/{run}")).await;
     w.say_start(run).await;
-    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
     w.sound().await;
     seen
 }
@@ -139,15 +139,15 @@ async fn killed_at_any_step_every_correction_is_made_once(pool: PgPool) {
         let (w, owed) = changed(app.clone(), &format!("c{n}x")).await;
         let run = w.started().await;
         // The worker does this on a thread of the usual size.
-        assert!(size_of_val(&runs::bill(&app, run, None)) < 16 * 1024);
-        let finished = stops::run(n, runs::bill(&app, run, None)).await;
+        assert!(size_of_val(&runs::bill(&crate::common::program(&app).await, run, None)) < 16 * 1024);
+        let finished = stops::run(n, runs::bill(&crate::common::program(&app).await, run, None)).await;
         if finished.is_none() {
             steps += 1;
-            if stops::run(1 + n % 5, runs::bill(&app, run, None)).await.is_none() {
-                assert!(runs::bill(&app, run, None).await.unwrap());
+            if stops::run(1 + n % 5, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none() {
+                assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
             }
         }
-        payments::loose_ends(&app, w.club, None).await.unwrap();
+        payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
         w.sound().await;
         for (account, owed) in owed.iter().enumerate() {
             assert_eq!(paid_for(&w, account).await, *owed, "stop {n}: account {account}");
@@ -172,13 +172,13 @@ async fn workers_at_once_make_a_correction_once(pool: PgPool) {
     let workers: Vec<_> = (0..4)
         .map(|_| {
             let app = app.clone();
-            tokio::spawn(async move { runs::bill(&app, run, None).await })
+            tokio::spawn(async move { runs::bill(&crate::common::program(&app).await, run, None).await })
         })
         .collect();
     for worker in workers {
         assert!(worker.await.unwrap().unwrap());
     }
-    payments::loose_ends(&app, w.club, None).await.unwrap();
+    payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
     w.sound().await;
     assert_eq!(corrections(&w).await.len(), 4);
     for (account, owed) in owed.iter().enumerate() {
@@ -336,10 +336,10 @@ async fn whatever_changes_every_day_is_paid_once(pool: PgPool) {
             done[n][slot] = Some((did, change(&w, n, on(from), what).await));
         }
         let run = w.started().await;
-        if stops::run(1 + pick(60) as usize, runs::bill(&app, run, None)).await.is_none() {
-            assert!(runs::bill(&app, run, None).await.unwrap());
+        if stops::run(1 + pick(60) as usize, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none() {
+            assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
         }
-        payments::loose_ends(&app, w.club, None).await.unwrap();
+        payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
         for (n, slots) in done.iter().enumerate() {
             let mut at = PRICE;
             let mut owed = 0;
