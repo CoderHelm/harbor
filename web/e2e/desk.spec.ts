@@ -545,11 +545,17 @@ test("a whole morning at the desk, from the first scan to a line of ten", async 
   const heard = changes(), seen = new Set<string>();
   const { waiting } = await get<{ waiting: unknown[] }>(`/v1/desk/floor?club_id=${club}`);
   for (let n = 0; n < waiting.length; n++) {
-    await Promise.all([page.waitForResponse((r) => r.url().includes("/v1/desk/waiting/take") && r.ok()), page.keyboard.press("Enter")]);
-    await expect.poll(async () => { const name = await page.locator("article.desk-person").getAttribute("aria-label", { timeout: 5_000 }).catch(() => null); return name !== null && !seen.has(name); }).toBe(true);
-    seen.add((await page.locator("article.desk-person").getAttribute("aria-label"))!);
+    // Two people can have the same name, so they are told apart by who they are.
+    const [took, card] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes("/v1/desk/waiting/take") && r.ok()), page.waitForResponse((r) => r.url().includes("/v1/desk/people/") && r.ok()), page.keyboard.press("Enter"),
+    ]);
+    const { person } = (await took.json()) as { person: { person_id: string; name: string } };
+    expect(card.url()).toContain(person.person_id);
+    expect(seen).not.toContain(person.person_id);
+    await expect(personAt(person.name)).toBeVisible();
+    seen.add(person.person_id);
   }
-  for (const p of ten) expect(seen).toContain(p.name);
+  for (const p of ten) expect(seen).toContain(p.id);
   expect(heard.made.filter((p) => !p.startsWith("/v1/desk/waiting/"))).toEqual([]);
   heard.stop();
   await page.keyboard.press("Escape");

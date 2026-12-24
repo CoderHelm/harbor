@@ -229,6 +229,10 @@ async fn nobody_is_stopped_before_the_days_of_grace_are_over(pool: PgPool) {
     let said = card().await;
     assert_eq!((&said["decision"]["reason"], &said["payers"][0]["overdue_minor"]), (&json!("ok"), &json!(4_500)), "the last of three days, and it is shown");
     assert!(said["payers"][0]["overdue_since"].is_string());
+    // A club whose settings were opened and left as they are waits as long as one that never opened them.
+    let fresh = "INSERT INTO billing.club_settings (club_id) VALUES ($1)";
+    sqlx::query(fresh).bind(p.club).execute(db).await.unwrap();
+    assert_eq!(card().await["decision"]["reason"], "ok");
     for (days, reason) in [(2, "owes"), (3, "ok"), (0, "owes"), (10, "ok")] {
         sqlx::query(
             "INSERT INTO billing.club_settings (club_id, grace_days) VALUES ($1, $2) ON CONFLICT (club_id) DO UPDATE SET grace_days = excluded.grace_days",
@@ -243,6 +247,8 @@ async fn nobody_is_stopped_before_the_days_of_grace_are_over(pool: PgPool) {
     sqlx::query("DELETE FROM billing.club_settings WHERE club_id = $1").bind(p.club).execute(db).await.unwrap();
     bill(db, a, 1_000, -4).await;
     assert_eq!(card().await["decision"]["reason"], "owes", "the day after three days of grace");
+    sqlx::query(fresh).bind(p.club).execute(db).await.unwrap();
+    assert_eq!(card().await["decision"]["reason"], "owes", "the same with fresh settings");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

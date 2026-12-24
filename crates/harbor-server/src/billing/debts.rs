@@ -46,8 +46,9 @@ pub struct Overdue {
     pub since: Option<NaiveDate>,
 }
 
-/// Which of these payers of a club have something overdue. A payment on its way counts as paid, and nothing is overdue while a
-/// later day is agreed. Whoever still pays in another system is left out, because it may be paid there.
+/// Which of these payers of a club have something overdue. A payment on its way counts as paid, for the oldest first, and nothing
+/// is overdue while a later day is agreed, as with the steps. Whoever still pays in another system is left out, because it may be
+/// paid there.
 pub async fn overdue_of(db: &mut PgConnection, club: Uuid, accounts: &[Uuid], today: NaiveDate) -> Result<Vec<Overdue>> {
     if accounts.is_empty() {
         return Ok(Vec::new());

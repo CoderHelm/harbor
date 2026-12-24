@@ -165,7 +165,8 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
     .bind(club.id)
     .fetch_all(&mut *db)
     .await?;
-    let accounts: Vec<Uuid> = rows.iter().map(|r| r.1).collect();
+    // A club without a limit asks only about those whose steps came to the door.
+    let accounts: Vec<Uuid> = rows.iter().filter(|r| r.3 || limit.is_some()).map(|r| r.1).collect();
     let overdue: HashMap<Uuid, Overdue> = debts::overdue_of(&mut *db, club.id, &accounts, today).await?.into_iter().map(|l| (l.account_id, l)).collect();
     let mut most: HashMap<Uuid, i64> = HashMap::new();
     for (person, account, currency, asked) in rows {

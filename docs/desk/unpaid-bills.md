@@ -32,7 +32,7 @@ The desk never asks about:
 - a bill that is not due yet, or that is due today
 - a part of a payment plan that comes later
 - a payment that is on its way from the bank
-- a bill for which you agreed on a later day, until that day has passed
+- anything that is owed, while you agreed on a later day and that day has not passed. This is also true for a bill that comes in the meantime
 - somebody whose payments another system still takes, while you move to Harbor
 
 Each club has its own rule, and asks only about what is owed at that club. Somebody who owes at Tidewater South still comes in at Tidewater North, and the desk there does not see the debt.
