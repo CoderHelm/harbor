@@ -3,6 +3,7 @@
 //! A day is the club's own day. A number only counts clubs where the caller may see reports and read what it is made of.
 
 mod attendance;
+mod coaches;
 mod members;
 mod mend;
 mod numbers;
@@ -13,6 +14,7 @@ mod staying;
 mod sums;
 
 pub use attendance::*;
+pub use coaches::*;
 pub use members::*;
 pub use mend::mend;
 pub use numbers::{Also, NUMBERS, Number};
@@ -35,6 +37,11 @@ type Reach = Option<Vec<Uuid>>;
 /// The clubs somebody may see reports of, and read there what a report is made of.
 fn may(caller: &Caller, permission: &str) -> Result<Reach> {
     Ok(overlap(caller.clubs("reports.read")?, caller.clubs(permission)?))
+}
+
+/// The clubs somebody may see the hours of coaches at. Pay is worked out from them, so reports are enough, and so is planning the classes.
+fn hours(caller: &Caller) -> Result<Reach> {
+    caller.clubs_of(&["reports.read", "schedule.write"])
 }
 
 /// The numbers this caller may see somewhere, and where.

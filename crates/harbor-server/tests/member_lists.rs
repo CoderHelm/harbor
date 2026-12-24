@@ -243,7 +243,7 @@ async fn a_change_is_in_the_list_with_the_change(pool: PgPool) {
     let other =
         who(&format!("SELECT id FROM catalog.plan WHERE id <> (SELECT plan_id FROM memberships.membership WHERE id = '{payer}') ORDER BY id LIMIT 1")).await;
     let child = who("SELECT to_person_id FROM people.relationship WHERE 'sign_for' = ANY(rights) ORDER BY 1 LIMIT 1").await;
-    for sql in [
+    for (change, sql) in [
         format!("UPDATE memberships.membership SET state = 'frozen' WHERE id = '{payer}'"),
         format!("UPDATE memberships.membership SET plan_id = '{other}' WHERE id = '{payer}'"),
         format!("UPDATE memberships.membership_person SET ends_on = greatest(starts_on, current_date) WHERE membership_id = '{payer}'"),
@@ -255,9 +255,12 @@ async fn a_change_is_in_the_list_with_the_change(pool: PgPool) {
         format!("UPDATE billing.account SET collect = 'invoice', terms_days = 30 WHERE id = '{account}'"),
         format!("UPDATE people.person SET home_club_id = NULL, joined_on = NULL WHERE id = '{one}'"),
         "UPDATE people.company_employee SET left_on = greatest(added_on, current_date) WHERE id = (SELECT id FROM people.company_employee WHERE left_on IS NULL ORDER BY id LIMIT 1)".into(),
-    ] {
-        run(sql.clone()).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
-        assert_eq!(off(&pool).await, 0, "{sql}");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        run(sql).await.unwrap_or_else(|e| panic!("change {change}: {e}"));
+        assert_eq!(off(&pool).await, 0, "change {change}");
     }
     // Two become one, and the other one is gone from the list.
     run("INSERT INTO people.person (id, first_name, last_name) SELECT gen_random_uuid(), 'Wilhelmina', 'Twice' FROM generate_series(1, 2)".into())
@@ -340,7 +343,7 @@ async fn somebody_with_one_club_sees_its_members_and_what_they_owe_there(pool: P
     let greeter = Browser::staff(&app, "greeter@example.com", &[("Greeter", Some(vec![club]))]).await;
     assert_eq!(greeter.get("/v1/unpaid/page").await.status, 403);
     let plans = page(&greeter, "content", "where=kind:any:plan").await;
-    assert!(plans["rows"].as_array().unwrap().iter().all(|r| r["billed_minor"].is_null()), "{plans}");
+    assert!(plans["rows"].as_array().unwrap().iter().all(|r| r["billed_minor"].is_null()), "no amount without the billing");
     assert_eq!(greeter.get("/v1/content/page?sort=-billed").await.status, 422);
 }
 
@@ -510,7 +513,7 @@ async fn records_of_every_kind_are_found_by_what_they_say(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert!(price["name"].as_str().unwrap().starts_with(&product), "{price}");
+    assert!(price["name"].as_str().unwrap().starts_with(&product), "a price is called after its product");
     // At one club there is what is for that club or for every club.
     let here = page(&boss, "content", &format!("scope=club:{club}&limit=200&where=kind:any:price&where=state:any:live")).await;
     assert_eq!(
@@ -533,8 +536,11 @@ async fn records_of_every_kind_are_found_by_what_they_say(pool: PgPool) {
     let hours = page(&boss, "club-hours", "limit=200").await;
     assert_eq!(rows(&hours).len() as i64, number(&pool, "SELECT count(*) FROM platform.club WHERE state <> 'closed'").await);
     let set = rows(&page(&boss, "club-hours", "limit=200&where=set:is:yes").await);
-    assert!(!set.is_empty() && set.iter().all(|r| r["live"] == true && r["phone"].is_string()), "{set:?}");
-    assert!(set[0]["week"].as_array().unwrap().iter().all(|w| w["opens"].is_string() && !w["days"].as_array().unwrap().is_empty()), "{:?}", set[0]);
+    assert!(!set.is_empty() && set.iter().all(|r| r["live"] == true && r["phone"].is_string()), "hours that are set, each with a phone");
+    assert!(
+        set[0]["week"].as_array().unwrap().iter().all(|w| w["opens"].is_string() && !w["days"].as_array().unwrap().is_empty()),
+        "each line of a week has its days"
+    );
     let days: Vec<&str> = set[0]["ahead"].as_array().unwrap().iter().map(|d| d["on"].as_str().unwrap()).collect();
     assert!(days.is_sorted(), "{days:?}");
     assert_eq!(boss.get("/v1/club-hours/marks").await.status, 200);

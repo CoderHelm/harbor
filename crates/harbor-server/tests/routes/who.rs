@@ -385,7 +385,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
         ],
     ),
     // A report counts whole clubs. Whoever plans the classes sees who came to them, and nothing of memberships.
-    (&["Club manager", "Finance", "Schedule manager"], &["listReportNumbers", "readReportOverview", "listReportUnusual"]),
+    (&["Club manager", "Finance", "Schedule manager"], &["listReportNumbers", "readReportOverview", "listReportUnusual", "readReportCoaches"]),
     (&["Club manager", "Finance"], &["readReportMembers", "readReportStaying", "listReportRows"]),
     (&["Club manager", "Schedule manager"], &["readReportAttendance"]),
     (&["Club manager", "Front desk", "Member services", "Schedule manager", "Coach", "Read only"], &["takeCover", "readMyDay", "readScheduledSession"]),

@@ -367,16 +367,17 @@ struct KeyRow {
 
 pub async fn identify(app: &App, method: &Method, headers: &HeaderMap) -> Result<Caller> {
     if let Some(key) = headers.get("x-api-key").and_then(|v| v.to_str().ok()) {
+        let mut db = app.pool.acquire().await.map_err(Error::no_connection)?;
         let row: Option<KeyRow> = sqlx::query_as(
             "SELECT id, name, permissions, clubs, made_by, last_used_at IS NULL OR last_used_at < now() - interval '1 minute' AS note FROM platform.api_key
              WHERE key_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())",
         )
         .bind(hash(key))
-        .fetch_optional(&app.pool)
+        .fetch_optional(&mut *db)
         .await?;
         let KeyRow { id, name, permissions, clubs, made_by, note } = row.ok_or_else(Error::signed_out)?;
         if note {
-            sqlx::query("UPDATE platform.api_key SET last_used_at = now() WHERE id = $1").bind(id).execute(&app.pool).await?;
+            sqlx::query("UPDATE platform.api_key SET last_used_at = now() WHERE id = $1").bind(id).execute(&mut *db).await?;
         }
         let mut access = Access::default();
         access.role(false, &permissions, clubs.as_deref());
