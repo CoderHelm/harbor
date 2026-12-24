@@ -6,12 +6,13 @@ import { Failed, Icon, Loading } from "../../ui";
 import { sayTime } from "../schedule/plan";
 import { clockThere, Face } from "./common";
 import { shortWhy } from "./why";
+import { DESK_WINDOW } from "./window";
 
 type Waiting = Schemas["InLine"];
 /** With more than this at the desk, the same reasons stand together. */
 const MANY = 8;
 
-export const useFloor = (club: string) => useQuery({ queryKey: ["floor", club], refetchInterval: 5_000, queryFn: () => ask(api.GET("/v1/desk/floor", { params: { query: { club_id: club } } })) });
+export const useFloor = (club: string) => useQuery({ queryKey: ["floor", club], refetchInterval: 5_000, queryFn: () => ask(api.GET("/v1/desk/floor", { params: { query: { club_id: club, desk_id: DESK_WINDOW } } })) });
 
 /** Those of one reason together, the reason whose first person waits longest first. */
 function grouped(waiting: Waiting[]) {

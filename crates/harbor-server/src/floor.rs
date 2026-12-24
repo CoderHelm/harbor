@@ -8,10 +8,10 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::access::{AtClub, Club, at_desk, facts, rule};
+use crate::access::{Club, at_desk, facts, rule};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
@@ -39,7 +39,7 @@ pub struct InLine {
     pub since: DateTime<Utc>,
     /// Who at the desk is seeing to them now.
     pub taken_by: Option<String>,
-    /// It is the caller.
+    /// It is the desk that asks.
     pub mine: bool,
     /// The last time they were refused.
     #[serde(skip)]
@@ -81,12 +81,21 @@ pub struct Floor {
     pub card_lengths: Vec<i32>,
 }
 
-/// The session at a desk, so that two desks where the same person is signed in are two.
-fn holder(caller: &Caller) -> (Uuid, &str) {
-    match caller {
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AtDesk {
+    pub club_id: Uuid,
+    /// The number of this window, as in `TakeWaiting`.
+    pub desk_id: Option<Uuid>,
+}
+
+/// The desk that asks, and who stands there. One person can have two desks open at once.
+fn holder(caller: &Caller, desk: Option<Uuid>) -> (Uuid, &str) {
+    let (own, name) = match caller {
         Caller::Staff { session, name, .. } => (*session, name),
         Caller::Key { id, name, .. } => (*id, name),
-    }
+    };
+    (desk.unwrap_or(own), name)
 }
 
 /// Those at the desk of one club, in the order they are served.
@@ -114,13 +123,13 @@ async fn waiting(db: &mut PgConnection, club: Uuid, holder: Uuid) -> Result<Vec<
 }
 
 /// Who waits at the desk of a club, and who came in.
-#[utoipa::path(get, path = "/v1/desk/floor", operation_id = "readFloor", tag = "Front desk", params(AtClub), responses((status = 200, body = Floor)))]
-pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtClub>) -> Result<Json<Floor>> {
+#[utoipa::path(get, path = "/v1/desk/floor", operation_id = "readFloor", tag = "Front desk", params(AtDesk), responses((status = 200, body = Floor)))]
+pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtDesk>) -> Result<Json<Floor>> {
     caller.need_at("desk.use", q.club_id)?;
     let mut db = app.pool.acquire().await?;
     let club = Club::read(&mut db, q.club_id).await?;
     let start = day_start(&club, club.today());
-    let mut waiting = waiting(&mut db, club.id, holder(&caller).0).await?;
+    let mut waiting = waiting(&mut db, club.id, holder(&caller, q.desk_id).0).await?;
     // Whoever has paid or signed since they were refused is not shown with the old reason.
     let (now, ids) = (Utc::now(), waiting.iter().map(|w| w.person_id).collect::<Vec<_>>());
     let facts = facts(&mut db, &club, &ids, now).await?;
@@ -172,6 +181,8 @@ pub struct TakeWaiting {
     /// Take them although another desk has them.
     #[serde(default)]
     pub over: bool,
+    /// A number that one window of a desk made up for itself, so that the same person can stand at two desks. Without it the session or the key is the desk.
+    pub desk_id: Option<Uuid>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -184,6 +195,8 @@ pub struct TakenWaiting {
 pub struct LeaveWaiting {
     pub club_id: Uuid,
     pub person_id: Uuid,
+    /// The number of this window, as in `TakeWaiting`.
+    pub desk_id: Option<Uuid>,
 }
 
 /// The desks of a club take turns, so nobody is given to two of them.
@@ -212,7 +225,7 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/waiting/take");
     let tx = &mut change.tx;
     let club = Club::read(tx, body.club_id).await?;
-    let (me, name) = holder(&caller);
+    let (me, name) = holder(&caller, body.desk_id);
     one_desk(tx, club.id).await?;
     let line = waiting(tx, club.id, me).await?;
     let free = |w: &&InLine| w.mine || w.taken_by.is_none();
@@ -259,7 +272,7 @@ pub async fn leave(State(app): State<App>, caller: Caller, headers: HeaderMap, J
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/waiting/leave");
     let tx = &mut change.tx;
     one_desk(tx, body.club_id).await?;
-    give_up(tx, body.club_id, body.person_id, holder(&caller).0).await?;
+    give_up(tx, body.club_id, body.person_id, holder(&caller, body.desk_id).0).await?;
     change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 

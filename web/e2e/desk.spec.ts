@@ -223,13 +223,38 @@ test("who was scanned is in the line, also when the page is loaded again before 
     expect(await times(id), `${name} is written down once`).toBe(before[n]! + 1);
   }
   // Whoever stands at a desk that goes away is free for another one.
-  const held = async () => (await get<{ waiting: { person_id: string; mine: boolean }[] }>(`/v1/desk/floor?club_id=${club}`)).waiting.filter((w) => w.mine).map((w) => w.person_id);
+  const held = async () => (await get<{ waiting: { person_id: string; taken_by: string | null }[] }>(`/v1/desk/floor?club_id=${club}`)).waiting.filter((w) => w.taken_by).map((w) => w.person_id);
   await desk.getByRole("region", { name: "At the desk" }).getByRole("button", { name: new RegExp(two[0]!.name) }).first().click();
   await expect.poll(held).toEqual([two[0]!.id]);
   await desk.reload();
   await expect.poll(held).toEqual([]);
   await desk.close();
   far.stop();
+});
+
+test("one person with two windows is two desks", async () => {
+  const two = (await refused("ended", 14)).slice(-2), at = (p: { name: string }, on: Page) => on.getByRole("article", { name: p.name, exact: true });
+  const held = async () => (await get<{ waiting: { person_id: string; taken_by: string | null }[] }>(`/v1/desk/floor?club_id=${club}`)).waiting.filter((w) => w.taken_by).map((w) => w.person_id).sort();
+  const codes = await Promise.all(two.map(async (p) => (await get<{ code: string }>(`/v1/people/${p.id}/entry-code`)).code)), both = two.map((p) => p.id).sort();
+  await openDesk();
+  await scan(codes[0]!);
+  await expect(at(two[0]!, page)).toBeVisible();
+  await expect.poll(held).toEqual([two[0]!.id]);
+  // A window that is opened from another one starts with a copy of what that one has stored.
+  const [other] = await Promise.all([context.waitForEvent("page"), page.evaluate(() => void window.open("/desk"))]);
+  await expect(other.getByRole("combobox", { name: "Scan a card or type a name" })).toBeFocused();
+  await other.keyboard.type(codes[1]!);
+  await other.keyboard.press("Enter");
+  await expect(at(two[1]!, other)).toBeVisible();
+  await expect.poll(held).toEqual(both);
+  // Loading one again frees its own person, and never the one the other desk is with.
+  await other.reload();
+  await expect.poll(held).toEqual([two[0]!.id]);
+  await expect(other.getByRole("region", { name: "At the desk" }).getByText(/^With /)).toBeVisible();
+  await expect(at(two[0]!, page)).toBeVisible();
+  await other.close();
+  await page.reload();
+  await expect.poll(held).toEqual([]);
 });
 
 test("ten scanned one behind the other all arrive whole, also with slow answers and while something is filled in", async () => {
@@ -734,7 +759,7 @@ test("a whole morning at the desk, from the first scan to a line of ten", async 
   await page.keyboard.press("Escape");
   await expect(field()).toBeFocused();
   // Nobody who was passed over stays with this desk, or another one would leave them standing.
-  await expect.poll(async () => (await get<{ waiting: { mine: boolean }[] }>(`/v1/desk/floor?club_id=${club}`)).waiting.filter((w) => w.mine).length).toBe(0);
+  await expect.poll(async () => (await get<{ waiting: { taken_by: string | null }[] }>(`/v1/desk/floor?club_id=${club}`)).waiting.filter((w) => w.taken_by).length).toBe(0);
   await axe();
   await pictures("desk-line-of-ten", page, large);
   const heard = changes(), seen = new Set<string>();

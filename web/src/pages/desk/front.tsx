@@ -23,6 +23,7 @@ import { TakePhoto } from "./photo";
 import { type Line as Taken, oneMore, Sell } from "./sell";
 import { LastEntries } from "./last-entries";
 import { shortWhy } from "./why";
+import { DESK_WINDOW } from "./window";
 import "../desk.css";
 
 type Club = Schemas["Club"];
@@ -132,8 +133,8 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   /** Everybody this desk has taken. Whoever does not stand here any more is left, also when the answer to taking them came late. */
   const holds = useRef(new Set<string>()), here = useRef<string>(undefined), coming = useRef<string>(undefined);
   here.current = person;
-  const leave = useCallback((id: string) => { holds.current.delete(id); ask(api.POST("/v1/desk/waiting/leave", { keepalive: true, body: { club_id: club.id, person_id: id } })).then(refresh, () => undefined); }, [club.id, refresh]);
-  const take = useCallback((id: string, over: boolean) => ask(api.POST("/v1/desk/waiting/take", { body: { club_id: club.id, person_id: id, over } }))
+  const leave = useCallback((id: string) => { holds.current.delete(id); ask(api.POST("/v1/desk/waiting/leave", { keepalive: true, body: { club_id: club.id, person_id: id, desk_id: DESK_WINDOW } })).then(refresh, () => undefined); }, [club.id, refresh]);
+  const take = useCallback((id: string, over: boolean) => ask(api.POST("/v1/desk/waiting/take", { body: { club_id: club.id, person_id: id, over, desk_id: DESK_WINDOW } }))
     .then(() => { holds.current.add(id); if (here.current !== id && coming.current !== id) leave(id); else refresh(); }, refresh), [club.id, leave, refresh]);
   useEffect(() => { if (person && free) take(person, false); }, [person, free, take]);
   const mine = row?.mine === true;
@@ -148,6 +149,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     window.addEventListener("pagehide", all);
     return () => { window.removeEventListener("pagehide", all); all(); };
   }, [leave]);
+  // What is still with this window is from before it was loaded.
   const looked = useRef(false);
   useEffect(() => {
     if (looked.current || !floor.data) return;
@@ -155,7 +157,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     for (const w of floor.data.waiting) if (w.mine && w.person_id !== here.current) leave(w.person_id);
   }, [floor.data, leave]);
   const next = useKept(
-    (leaving: string | undefined, key) => ask(api.POST("/v1/desk/waiting/take", { headers: key, body: { club_id: club.id, leaving, over: false } })),
+    (leaving: string | undefined, key) => ask(api.POST("/v1/desk/waiting/take", { headers: key, body: { club_id: club.id, leaving, over: false, desk_id: DESK_WINDOW } })),
     ({ person: w }, leaving) => { if (leaving) holds.current.delete(leaving); if (w) { coming.current = w.person_id; holds.current.add(w.person_id); } if (w) read(w.person_id, w.name); else { clear(); refresh(); } },
     setError,
   );

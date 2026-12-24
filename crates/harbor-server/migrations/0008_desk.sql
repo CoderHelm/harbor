@@ -160,7 +160,7 @@ CREATE INDEX entry_guest ON access.entry (guest_pass_id) WHERE guest_pass_id IS 
 -- Who at the desk is seeing to somebody who was not let in, so two desks do not both take the same person.
 CREATE TABLE access.entry_taken (
   entry_id  uuid PRIMARY KEY REFERENCES access.entry (id),
-  -- the session at the desk, or the key
+  -- the window of the desk, or else the session or the key
   holder    uuid NOT NULL,
   name      text NOT NULL,
   until     timestamptz NOT NULL

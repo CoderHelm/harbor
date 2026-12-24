@@ -110,6 +110,30 @@ async fn two_desks_never_take_the_same_person(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn one_person_with_two_windows_is_two_desks(pool: PgPool) {
+    let p = place(pool).await;
+    let [una, dov, _] = line(&p).await;
+    let (left, right) = (Uuid::now_v7(), Uuid::now_v7());
+    let ask = |what: &str, desk: Uuid, person: Uuid| {
+        let path = format!("/v1/desk/waiting/{what}");
+        let body = json!({ "club_id": p.club, "person_id": person, "desk_id": desk });
+        async move { asks(&p.staff, &path, body).await.status.as_u16() }
+    };
+    let mine = async |desk: Uuid| {
+        let floor = p.staff.get(&format!("/v1/desk/floor?club_id={}&desk_id={desk}", p.club)).await.body;
+        floor["waiting"].as_array().unwrap().iter().filter(|w| w["mine"] == true).map(|w| w["person_id"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!((ask("take", left, una).await, ask("take", right, dov).await), (200, 200));
+    assert_eq!((mine(left).await, mine(right).await), (vec![json!(una)], vec![json!(dov)]));
+    // Neither takes or leaves the person of the other.
+    assert_eq!(ask("take", right, una).await, 409);
+    assert_eq!(ask("leave", right, una).await, 204);
+    assert_eq!(mine(left).await, [json!(una)]);
+    assert_eq!(ask("leave", left, una).await, 204);
+    assert_eq!((mine(left).await, mine(right).await), (vec![], vec![json!(dov)]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_was_lent_comes_back_once(pool: PgPool) {
     let p = place(pool).await;
     let lend = |item: &str| p.post("/v1/desk/loans", json!({ "club_id": p.club, "person_id": p.ada, "item": item }));
