@@ -31,6 +31,8 @@ New dates are **planned**. Only staff see them. To open them:
 3. Read the list. What needs a look, such as a class without a coach, comes first.
 4. Press **Publish**.
 
+To publish only some classes, open **List**, tick them and press **Publish** in the bar below.
+
 ![What becomes public, day by day, with the room and the coach of each class](../images/publish-light.webp)
 
 If you want each date to be open at once, tick **People can see and book each one at once** when you add the class.

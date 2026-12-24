@@ -7,17 +7,25 @@ also: timetable calendar class session move cancel drag week
 
 # Manage a day of classes
 
-**Calendar** opens on today. Each line is a class, with its coach, its room and how many places are taken.
+**Calendar** shows the classes on a scale of hours, with the coach, the room and how many places are taken.
 
 ![One day of classes: time, class, coach, room and places booked](../images/schedule-light.webp)
 
-- Press a day at the top for another one. **Show the week** shows seven days side by side.
-- Use the two menus to see one coach or one room.
-- A class without a coach says **Needs cover** in red. [Find cover](find-cover.md).
+| View | What it shows |
+| --- | --- |
+| **Day** | One day by room, by coach or by time. With more than one club also **By club**: how much is on in each hour and which club needs somebody |
+| **Week** | Seven days, with a line for each room or coach |
+| **Month** | How many classes each day has, how full they are and what needs somebody. Press a day to open it |
+| **List** | The classes of a week as a table to sort and tick |
+
+On a phone the calendar is a list of one day. Swipe for the next one.
+
+- **Class type**, **Status** and the search show only some of the classes.
+- A class without a coach is red. Press the red words at the top to [find cover](find-cover.md).
 
 ## Open a class
 
-Press **View**. The panel says who teaches, where, until when it is free to cancel, and who is booked and waiting.
+Press the class. The panel says who teaches, where, until when it is free to cancel, and who is booked and waiting.
 
 ![A class: coach, room, status, and the people who are booked with a button to check each one in](../images/class-light.webp)
 
@@ -28,7 +36,9 @@ Press **View**. The panel says who teaches, where, until when it is free to canc
 3. If it comes back every week, choose **Only this class** or **This one and all that follow**.
 4. Press **Save changes**.
 
-In the week you can also drag a class to another time. If people are booked, Harbor asks first.
+You can also drag a class to another time, room or coach. Harbor shows what changes before it saves.
+
+To change many at once, press **Choose several** in a day or week, or tick them in **List**. Then move, copy or cancel them, or give them another room or coach.
 
 ## Cancel a class
 

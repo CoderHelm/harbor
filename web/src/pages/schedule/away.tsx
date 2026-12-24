@@ -2,19 +2,19 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useState } from "react";
 import api, { once } from "../../api";
 import { count, many } from "../../format";
-import { Button, DateField, Empty, Failed, Field, Icon, Loading, Menu, Panel, PickerButton, Problem, Tick, toast } from "../../ui";
+import { Button, DateField, Dialog, Empty, Failed, Field, Icon, Loading, Menu, Panel, PickerField, Problem, Tick, toast } from "../../ui";
 import { ask, daySpan, fresh, longDay, loose, shortDay, useInstructors, useSetup, wrong } from "./data";
 import { dayOf, span } from "./plan";
 import { type Choice, nobody, others, type Row, suggested, useSettle, whyOf } from "./settle";
 import "./calendar/calendar.css";
 
-const words = (c: Choice) => (c.do === "assign" ? c.name : c.do === "ask" ? "Ask who is free" : c.do === "cancel" ? "Cancel the class" : "Leave without a coach");
+const words = (c: Choice) => (c.do === "assign" ? c.name : c.do === "ask" ? "Ask who is free" : c.do === "cancel" ? "Cancel the class" : "Leave it open");
 
 /** Somebody cannot teach: when, which classes that leaves, and what happens with each of them. */
 export function AwayPanel({ coach, day, onClose }: { coach: { id: string; name: string }; /** The first day to begin with. */ day: string; onClose: () => void }) {
   const client = useQueryClient(), coaches = useInstructors().data ?? [], setup = useSetup().data;
   const [first, setFirst] = useState<string | null>(day), [last, setLast] = useState<string | null>(day), [hours, setHours] = useState(false), [from, setFrom] = useState("09:00"), [to, setTo] = useState("17:00"), [reason, setReason] = useState("");
-  const [key] = useState(once), [left, setLeft] = useState<Row[]>(), [saving, setSaving] = useState(false), [error, setError] = useState<unknown>();
+  const [key] = useState(once), [left, setLeft] = useState<Row[]>(), [saving, setSaving] = useState(false), [error, setError] = useState<unknown>(), [other, setOther] = useState<Row>();
   const times = hours ? { from_time: from, to_time: to } : {}, good = Boolean(first && last && last >= first && (!hours || (from && to && (first !== last || from < to))));
   const q = useQuery({
     queryKey: ["schedule", "away", coach.id, first, last, hours && from, hours && to], enabled: good && !left && !saving, placeholderData: keepPreviousData,
@@ -50,7 +50,7 @@ export function AwayPanel({ coach, day, onClose }: { coach: { id: string; name: 
           <div className="two"><DateField label="First day" value={first} error={wrong(error, "first_day")} onChange={(d) => { setFirst(d); if (d && (!last || last < d)) setLast(d); }} /><DateField label="Last day" value={last} error={wrong(error, "last_day")} min={first ?? undefined} onChange={setLast} /></div>
           <Tick label="Only part of the time" checked={hours} onChange={(e) => setHours(e.target.checked)} />
           {hours && <div className="two"><Field label={first && first !== last ? `From, on ${shortDay(first)}` : "From"} type="time" step={900} value={from} error={wrong(error, "from_time")} onChange={(e) => setFrom(e.target.value)} /><Field label={last && first !== last ? `Until, on ${shortDay(last)}` : "Until"} type="time" step={900} value={to} error={wrong(error, "to_time")} onChange={(e) => setTo(e.target.value)} /></div>}
-          <Field label="Reason" optional hint="Seen by the coach and by those who may change the schedule." value={reason} error={wrong(error, "reason")} onChange={(e) => setReason(e.target.value)} />
+          <Field label="Reason" optional hint="Seen by the coach and the schedule team." value={reason} error={wrong(error, "reason")} onChange={(e) => setReason(e.target.value)} />
         </>}
         {q.error && !left ? <Failed error={q.error} again={() => q.refetch()} /> : good && !left && !q.data ? <Loading rows={4} /> : null}
       </div>
@@ -67,16 +67,17 @@ export function AwayPanel({ coach, day, onClose }: { coach: { id: string; name: 
               {r.can && <div className="away-choice">{fixed ? <b>{words(c)}</b> : <>
                 <Menu label={`What happens with ${r.name}: ${words(c)}`} words={<>{words(c)}<Icon name="down" size={16} /></>} look="button plain small" end={false} items={[
                   ...(r.only_ask ? [] : r.coaches.map((x) => ({ name: x.name, note: whyOf(x, r), on: c.do === "assign" && c.id === x.id, do: () => s.choose(r, { do: "assign", id: x.id, name: x.name }) }))),
+                  ...(r.only_ask ? [] : [{ name: "Another coach", do: () => setOther(r) }]),
                   ...(nobody(r) || r.cover_id ? [] : [{ name: "Ask who is free", note: "They see it under My day", line: true, on: c.do === "ask", do: () => s.choose(r, { do: "ask" }) }]),
-                  ...(r.only_ask ? [] : [{ name: "Cancel the class", on: c.do === "cancel", do: () => s.choose(r, { do: "cancel" }) }]), { name: "Leave without a coach", on: c.do === "leave", do: () => s.choose(r, { do: "leave" }) },
+                  ...(r.only_ask ? [] : [{ name: "Cancel the class", line: nobody(r) || Boolean(r.cover_id), on: c.do === "cancel", do: () => s.choose(r, { do: "cancel" }) }]), { name: "Leave it open", on: c.do === "leave", do: () => s.choose(r, { do: "leave" }) },
                 ]} />
-                {!r.only_ask && <PickerButton label={`Another coach for ${r.name}`} words="Others" look="button plain small" find={others(r, coaches, setup)} value={c.do === "assign" ? [c.id] : []} onChange={(_, found) => { if (found[0]) s.choose(r, { do: "assign", id: found[0].id, name: found[0].name }); }} />}
               </>}</div>}
               {why ? <Problem>{why}</Problem> : about ? <p>{whyOf(about, r)}</p> : nobody(r) && c.do === "leave" ? <p>Nobody qualified is free.</p> : null}
             </li>
           );
         })}</ul>
       </div>}
+      {other && <Dialog title={`A coach for ${other.name}`} onClose={() => setOther(undefined)}><PickerField label="Coach" empty="Choose a coach" find={others(other, coaches, setup)} value={[]} onChange={(_, found) => { if (found[0]) { s.choose(other, { do: "assign", id: found[0].id, name: found[0].name }); setOther(undefined); } }} /></Dialog>}
       {!left && good && (q.data?.elsewhere ?? 0) > 0 && <p className="cal-cover-says">{many(q.data!.elsewhere, "more class", "more classes")} at clubs you cannot see.</p>}
     </Panel>
   );

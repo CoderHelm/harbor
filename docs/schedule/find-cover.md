@@ -34,8 +34,8 @@ If the coach can teach after all, press **Not needed**.
 
 1. Open **Calendar**, choose **Day** and **By coach**, press the coach's name and choose **Mark as away**. The same button is on the coach's page.
 2. Choose the first and the last day. Tick **Only part of the time** to add hours.
-3. Look at the classes this leaves without a coach. Each has the coach who fits best beside it. Press the name to choose another coach, ask who is free, cancel the class or leave it without a coach.
-4. Untick **Tell the members booked or waiting** if nobody should get a message.
+3. Look at the classes this leaves without a coach. Each has the coach who fits best beside it. Press the name to choose **Another coach**, **Ask who is free**, **Cancel the class** or **Leave it open**.
+4. Untick **Tell the members booked or waiting** if nobody should get a message. The number counts only classes that get a coach or are cancelled.
 5. Press **Mark as away and settle**.
 
 A class that somebody else changed meanwhile stays in the list and says why. The absence itself is saved.

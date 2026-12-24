@@ -101,6 +101,12 @@ export function timetable(from: string, to: string): S["Timetable"] {
   };
 }
 
+/** The other clubs have a part of the same classes. */
+function of(id: string, from: string, to: string): S["Timetable"] {
+  const t = timetable(from, to), n = Number(id.slice(-12)) % 5;
+  return id === club ? t : { ...t, club_id: id, holds: [], sessions: t.sessions.filter((_, k) => k % 5 >= n) };
+}
+
 const detail = { roster: Array.from({ length: 9 }, (_, n) => ({ id: uid(15, n), person_id: uid(16, n), first_name: firsts[n * 2]!, last_name: lasts[n * 2 + 1]!, state: "booked", version: 1 })), waitlist: [], spots: [], picks_spot: false, club: "Tidewater Harbour", free_until: `${now}:00-05:00`, waitlist_until: `${now}:00-05:00` };
 const session = {
   id: uid(11, 1), name: "Grace Lin", email: "grace@example.com", kind: "staff",
@@ -111,6 +117,7 @@ const setup: S["ScheduleSetup"] = {
 };
 
 const local = (s: S["ClassSession"]) => Date.parse(`${s.starts_local}:00Z`) / 60_000;
+const places = ["Point", "Bay", "Pier", "Marsh", "Landing", "Quay", "Sound", "Inlet", "Wharf", "Cove", "Ridge", "Meadow", "Bridge", "Mill", "Grove", "Heights", "Village", "Square", "Common", "Garden"];
 const all = () => [...weeks.values()].flat();
 /** What an absence would leave, or what is open now, with the best three coaches for each, as the server would say it. */
 function uncovered(its: S["ClassSession"][], gone?: S["Instructor"]): S["Uncovered"][] {
@@ -151,6 +158,11 @@ function change(method: string, path: string, body: Record<string, unknown>): un
     });
     return { classes, done: classes.filter((c) => c.done).length, refused: classes.filter((c) => !c.done).length } satisfies S["SettledClasses"];
   }
+  if (path === "/v1/schedule/publish") {
+    const b = body as S["Publishing"], its = all().filter((x) => x.state === "planned" && x.starts_local > now && x.on_date >= b.from && x.on_date <= b.to && (!b.space_id || x.space_id === b.space_id) && (!b.group_id || x.group_id === b.group_id) && (!b.instructor_id || x.staff.some((w) => w.instructor_id === b.instructor_id)));
+    if (!b.dry_run) for (const x of its) x.state = "published";
+    return { items: its.map((x) => ({ session: { ...x }, concerns: x.staff.length ? [] : ["Nobody teaches it yet"] })), seen: String(its.length), published: !b.dry_run } satisfies S["PublishReview"];
+  }
   const gone = coaches.find((c) => path === `/v1/instructors/${c.id}/away`);
   if (gone) {
     const b = body as S["NewAway"], its = theirs(gone.id, b);
@@ -176,7 +188,7 @@ function change(method: string, path: string, body: Record<string, unknown>): un
 }
 
 /** Answers the app from here. Anything not invented is refused, so a page that asks for more is seen at once. */
-export async function openClub(page: Page) {
+export async function openClub(page: Page, clubs = 1) {
   await page.clock.setFixedTime(new Date(`${now}:00-05:00`));
   const missing: string[] = [], sent: { method: string; path: string; body: unknown }[] = [];
   weeks.clear();
@@ -185,10 +197,10 @@ export async function openClub(page: Page) {
     const one = path.match(/^\/v1\/schedule\/sessions\/([^/]+)$/)?.[1];
     const absent = coaches.find((c) => path === `/v1/instructors/${c.id}/away/preview`);
     const answer = path === "/v1/session" ? session
-      : path === "/v1/clubs" ? [{ id: club, name: "Tidewater Harbour", currency: "USD", state: "open", time_zone: zone }] satisfies S["Club"][]
+      : path === "/v1/clubs" ? [{ id: club, name: "Tidewater Harbour", currency: "USD", state: "open", time_zone: zone }, ...Array.from({ length: clubs - 1 }, (_, n) => ({ id: uid(20, n), name: `Tidewater ${places[n % places.length]}${n < places.length ? "" : ` ${Math.floor(n / places.length) + 1}`}`, currency: "USD", state: "open", time_zone: zone }))] satisfies S["Club"][]
         : path === "/v1/schedule/setup" ? setup
           : path === "/v1/instructors" ? coaches
-            : path === "/v1/schedule" ? timetable(q.get("from")!, q.get("to")!)
+            : path === "/v1/schedule" ? of(q.get("club_id")!, q.get("from")!, q.get("to")!)
               : path === "/v1/schedule/uncovered" ? { classes: uncovered(all().filter((s) => needs(s) && s.on_date >= q.get("from")! && s.on_date <= q.get("to")!).toSorted((a, b) => a.starts_local.localeCompare(b.starts_local))), total: 0 } satisfies S["UncoveredClasses"]
               : absent ? { instructor_id: absent.id, name: absent.name, elsewhere: 0, time_zone: zone, starts_at: "", ends_at: "", starts_local: "", ends_local: "", classes: uncovered(theirs(absent.id, { first_day: q.get("first_day")!, last_day: q.get("last_day")!, from_time: q.get("from_time"), to_time: q.get("to_time") }), absent) } satisfies S["AwayPreview"]
               : path === "/v1/regions" || path === "/v1/jobs" ? []

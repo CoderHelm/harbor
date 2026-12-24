@@ -287,12 +287,22 @@ test("a coach is marked as away, and each class is settled in the same step", as
   await expect(panel.getByRole("heading", { name: "3 classes need someone else" })).toBeVisible();
   expect(sent).toHaveLength(0);
   const choices = panel.getByRole("button", { name: /^What happens with/ });
+  // Somebody who is not among the suggested ones is found by name.
+  const before = await choices.first().textContent();
+  await choices.first().click();
+  await page.getByRole("menuitem", { name: "Another coach" }).click();
+  await page.getByRole("dialog").getByLabel("Coach").click();
+  await page.getByRole("option").last().click();
+  await expect(page.getByRole("dialog", { name: /^A coach for/ })).toBeHidden();
+  await expect(choices.first()).not.toHaveText(before!);
   await choices.nth(1).click();
   await page.getByRole("menuitemradio", { name: "Cancel the class" }).click();
   await expect(panel.getByRole("button", { name: /^Mark as away and settle/ })).toBeDisabled();
   await panel.getByLabel("Why classes are cancelled").fill("The coach is ill");
   await choices.nth(2).click();
-  await page.getByRole("menuitemradio", { name: "Leave without a coach" }).click();
+  await page.getByRole("menuitemradio", { name: "Leave it open" }).click();
+  // A class that is left open tells nobody.
+  await expect(panel.getByLabel("Tell the 17 members booked or waiting")).toBeChecked();
   await panel.getByRole("button", { name: "Mark as away and settle 2" }).click();
   await expect(page.getByText("Mira Birch is marked as away. 2 classes are settled.")).toBeVisible();
   expect(sent.map((s) => s.path.replace(/instructors\/[^/]+/, "instructors/x"))).toEqual(["/v1/instructors/x/away", "/v1/schedule/uncovered"]);
@@ -328,4 +338,77 @@ test("many classes go in parts, and a part without an answer goes again as the s
   expect(parts[2]).toEqual(parts[1]);
   expect(new Set(parts.map((p) => p.key)).size).toBe(3);
   expect(new Set(parts.flatMap((p) => p.ids)).size).toBe(120);
+});
+
+test("a month says of each day how much is on and what needs somebody", async ({ page }) => {
+  await page.setViewportSize(wide);
+  await openClub(page);
+  await page.goto("/schedule?view=month");
+  const day = page.getByRole("button", { name: /^Wednesday, January 13, 138 classes, 4 need cover, 1 no coach, 2 in a closed room$/ });
+  await expect(day).toBeVisible();
+  // Each day names the kinds in the same order.
+  const kinds = await page.locator(".cal-month [role=cell]").evaluateAll((all) => all.map((c) => [...c.querySelectorAll(".cal-month-line")].map((l) => l.children[1]!.textContent).join()));
+  expect(new Set(kinds).size).toBe(1);
+  await page.getByRole("button", { name: "Next month" }).click();
+  await expect(page.getByRole("heading", { name: "February 2027" })).toBeVisible();
+  await page.getByRole("button", { name: "Month before" }).click();
+  await day.click();
+  await expect(page.getByRole("heading", { name: "Wednesday, January 13" })).toBeVisible();
+});
+
+test("the list sorts, and what is chosen in it can be published and nothing else", async ({ page }) => {
+  await page.setViewportSize(wide);
+  const { sent } = (await openClub(page)) as unknown as { sent: Sent };
+  await page.goto("/schedule?view=list&show=planned");
+  await page.getByRole("button", { name: /^Class$/ }).click();
+  await expect(page).toHaveURL(/sort=name/);
+  const names = await page.locator("[data-row] .lead").allTextContents();
+  expect(names).toEqual(names.toSorted((a, b) => a.localeCompare(b)));
+  const rows = page.locator("[data-row]"), ids: string[] = [];
+  for (const n of [0, 3, 6]) { ids.push((await rows.nth(n).getAttribute("data-row"))!); await rows.nth(n).locator(".pick").click(); }
+  await page.getByRole("region", { name: "Chosen classes" }).getByRole("button", { name: "Publish" }).click();
+  const look = page.getByRole("dialog", { name: "Publish 3 classes" });
+  await look.getByRole("button", { name: "Publish 3 classes" }).click();
+  await expect(page.getByText("3 classes are public.")).toBeVisible();
+  // The parts that were sent hold the three and no other.
+  const left = await page.evaluate(() => fetch("/v1/schedule?club_id=00000000-0000-4000-8000-000000000001&from=2027-01-11&to=2027-01-17").then((r) => r.json()) as Promise<{ sessions: { id: string; state: string }[] }>);
+  expect(ids.every((id) => left.sessions.find((s) => s.id === id)?.state === "published")).toBe(true);
+  expect(left.sessions.filter((s) => s.state === "planned").length).toBe(49 - 3);
+  expect(sent.filter((s) => !s.body.dry_run).every((s) => s.body.seen)).toBe(true);
+});
+
+test("a day of 250 clubs asks only for the clubs in sight", async ({ page }) => {
+  await page.setViewportSize(wide);
+  await openClub(page, 250);
+  let asked = 0;
+  page.on("request", (r) => { if (/\/v1\/schedule\?.*from=2027-01-13&to=2027-01-13/.test(r.url())) asked++; });
+  await page.goto("/schedule?view=day&by=club");
+  await expect(page.locator(".cal-club").filter({ hasText: "Tidewater Bay" }).first()).toContainText("3 need cover");
+  expect(asked).toBeLessThan(40);
+  await page.getByLabel("Find a club").fill("grove 12");
+  await expect(page.locator(".cal-club:not(.heads)")).toHaveCount(1);
+  await page.getByRole("button", { name: "Tidewater Grove 12" }).click();
+  await expect(page).toHaveURL(/by=room/);
+});
+
+test("on a phone the filters lead to classes in a closed room", async ({ page }) => {
+  await start(page, "/schedule", { width: 390, height: 844 });
+  await page.getByRole("button", { name: "Filters" }).click();
+  await page.getByRole("button", { name: "2 classes in a closed room" }).click();
+  await expect(page).toHaveURL(/show=closed/);
+  await expect(page.locator(".cal-item")).toHaveCount(2);
+});
+
+test("the days of another week are never shown with these classes", async ({ page }) => {
+  await start(page, "/schedule");
+  let go = () => {};
+  const held = new Promise<void>((done) => { go = done; });
+  await page.route("**/v1/schedule?**from=2027-01-18**", async (route) => { await held; await route.fallback(); });
+  await page.getByRole("button", { name: "Next week" }).click();
+  await expect(page.getByRole("status", { name: "Loading" })).toBeVisible();
+  await expect(page.locator(".cal-shape")).toContainText("Mon 18");
+  await expect(page.locator(".cal-shape")).toContainText("Ride Studio 1");
+  await expect(page.locator("[data-id]")).toHaveCount(0);
+  go();
+  await expect(page.locator("[data-id]").first()).toBeVisible();
 });

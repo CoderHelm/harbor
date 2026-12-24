@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router";
 import { type Session, startOf } from "../plan";
 
-export const views = ["day", "week", "list"] as const;
+export const views = ["day", "week", "month", "list"] as const;
 export type View = (typeof views)[number];
-export const sides = ["room", "coach", "time"] as const;
-/** What the columns of a day and the rows of a week are. */
+export const sides = ["room", "coach", "time", "club"] as const;
+/** What the columns of a day and the rows of a week are. Many clubs only for one day. */
 export type Side = (typeof sides)[number];
 /** Pixels for a minute: an hour, half an hour, or a quarter to a line. */
 export const zooms = [1, 1.6, 2.6] as const;
@@ -29,7 +29,7 @@ export function has(s: Session, what: Trouble): boolean {
 }
 
 const KEPT = "harbor-calendar";
-const kept = ["view", "by", "zoom", "kind", "rows", "empty"];
+const kept = ["sort", "view", "by", "zoom", "kind", "rows", "empty"];
 const list = (text: string | null) => (text ? text.split(",") : []);
 const one = <T extends string, O extends T | undefined>(all: readonly T[], text: string | null, other: O): T | O => all.find((x) => x === text) ?? other;
 
@@ -53,7 +53,7 @@ export function useView(today: string) {
   }, { replace: true }), [setQuery]);
   return {
     day: query.get("day") ?? today, view: one(views, read("view"), "week"), by: one(sides, read("by"), "room"), zoom: Math.min(2, Math.max(0, Number(read("zoom") ?? 1) || 0)),
-    kinds: list(read("kind")), rooms: list(query.get("room")), coaches: list(query.get("coach")), shows: list(query.get("show")).filter((x): x is Trouble => x in troubles), search: query.get("q") ?? "",
+    kinds: list(read("kind")), rooms: list(query.get("room")), coaches: list(query.get("coach")), shows: list(query.get("show")).filter((x): x is Trouble => x in troubles), search: query.get("q") ?? "", sort: read("sort") || "when",
     lines: one(["one", "two"] as const, read("rows"), undefined), busyOnly: read("empty") === "no", free: query.get("free") ? Number(query.get("free")) : undefined, covers: query.get("cover") === "yes",
     crew: one(Object.keys(crews) as Crew[], query.get("who"), undefined),
     open: query.get("class") ?? undefined, set,
