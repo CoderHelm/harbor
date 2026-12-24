@@ -227,7 +227,7 @@ impl Life {
                     return Err(format!("It is already frozen {}.", range(f.from, f.to)));
                 }
                 let monthly = if let Some(day) = once_on {
-                    self.charges.push(Charge { on: *day, amount_minor: *fee_minor, what: "freeze".into(), change_id: c.id });
+                    self.charges.push(Charge { on: *day, amount_minor: *fee_minor, what: "freeze".into(), change_id: c.id, tax_category: None });
                     0
                 } else {
                     *fee_minor
@@ -244,7 +244,7 @@ impl Life {
             What::Cancel { .. } => self.end(on)?,
             What::BuyOut { asked_on, fee_minor } => {
                 self.end(on)?;
-                self.charges.push(Charge { on: *asked_on, amount_minor: *fee_minor, what: "buy_out".into(), change_id: c.id });
+                self.charges.push(Charge { on: *asked_on, amount_minor: *fee_minor, what: "buy_out".into(), change_id: c.id, tax_category: None });
             }
             What::CoolOff => {
                 self.void_from = Some(on);
@@ -277,6 +277,12 @@ impl Life {
                 }
                 if now.from == on && on > self.starts_on {
                     return Err(format!("Another change to its plan, club or payer takes effect on {on}."));
+                }
+                if *currency != now.currency && self.charges.iter().any(|c| c.what == "joining" && c.on >= on) {
+                    return Err(format!(
+                        "The fee on joining is in {}. Move it after its first day, or call it off and sell it at the other club.",
+                        now.currency
+                    ));
                 }
                 let moved = Term { from: on, club_id: *club_id, account_id: *account_id, currency: currency.clone(), ..now.clone() };
                 let same = moved.currency == now.currency && self.base_on(on).is_some_and(|p| p.amount_minor == *amount_minor);

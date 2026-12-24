@@ -171,6 +171,9 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
             say("not_finished", Some(&field), message);
         }
         if d.kind == "plan" {
+            for (field, message) in joining_fees(d, &clubs) {
+                say("not_finished", Some(field), message);
+            }
             let rows: Vec<Vec<Uuid>> = as_version(d, on).rows("at_clubs").map(content::clubs).collect();
             let all: Vec<Uuid> = rows.concat();
             if all.iter().collect::<BTreeSet<_>>().len() < all.len() {
@@ -234,7 +237,8 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
 fn currencies(kind: &Kind, d: &Stored, clubs: &[OpenClub]) -> Vec<(String, String)> {
     let own = d.clubs();
     let theirs: BTreeSet<&str> = clubs.iter().filter(|c| own.is_empty() || own.contains(&c.id)).map(|c| c.currency.as_str()).collect();
-    let amounts = kind.fields.iter().filter(|f| f.kind == FieldType::Money && content::shown(f, &d.body));
+    // The fee on joining may have another amount for each club, so [`joining_fees`] looks at that one.
+    let amounts = kind.fields.iter().filter(|f| f.kind == FieldType::Money && f.name != "joining_fee" && content::shown(f, &d.body));
     amounts
         .filter_map(|f| {
             let currency = d.body.get(&f.name)?["currency"].as_str()?;
@@ -242,6 +246,21 @@ fn currencies(kind: &Kind, d: &Stored, clubs: &[OpenClub]) -> Vec<(String, Strin
             wrong.then(|| (f.name.clone(), format!("{}: these clubs do not all use {currency}. Make one for each currency.", f.label)))
         })
         .collect()
+}
+
+/// A club where the fee on joining is in another currency would ask for nothing, so it needs an amount of its own.
+fn joining_fees(d: &Stored, clubs: &[OpenClub]) -> Vec<(&'static str, String)> {
+    let own = d.clubs();
+    let plan = as_version(d, NaiveDate::MAX);
+    let sold = clubs.iter().filter(|c| own.is_empty() || own.contains(&c.id));
+    sold.filter_map(|c| {
+        let line = plan.rows("at_clubs").find(|r| content::clubs(r).contains(&c.id)).and_then(|r| r.get("joining_fee"));
+        let field = if line.is_some() { "at_clubs" } else { "joining_fee" };
+        let currency = line.or(d.body.get("joining_fee"))?["currency"].as_str()?;
+        (currency != c.currency)
+            .then(|| (field, format!("Joining fee: {} uses {}. Write its amount under Other terms at some clubs, or 0 for none.", c.name, c.currency)))
+    })
+    .collect()
 }
 
 /// Two records that would answer the same question with different words.

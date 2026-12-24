@@ -51,6 +51,10 @@ pub struct Owed {
     pub gap: bool,
     /// Another club has not billed its days before these yet.
     waits: bool,
+    /// The tax category of a fee, when it is not taxed like the plan.
+    pub(super) tax_category: Option<String>,
+    /// The first days of the membership, when the fee on joining is billed with them. What becomes of them becomes of it.
+    pub(super) with: Option<Uuid>,
 }
 
 impl Owed {
@@ -121,7 +125,10 @@ pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Si
     let sql = format!(
         "SELECT m.id FROM memberships.membership m WHERE {AT_CLUB} AND m.starts_on <= $3 AND ($4::uuid[] IS NULL OR m.id = ANY($4)) AND NOT (m.state = 'ended' AND m.ends_on IS NULL)
            AND (m.ends_on IS NULL OR m.ends_on >= $2 OR EXISTS (SELECT 1 FROM memberships.membership_change c WHERE c.membership_id = m.id AND c.state <> 'undone' AND (c.details ->> 'what' = 'buy_out' OR c.details ? 'once_on')
-             AND NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = 'once:' || c.id)))
+             AND NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = 'once:' || c.id))
+           -- Somebody may have left before the first run, and owes the fee on joining all the same.
+           OR EXISTS (SELECT 1 FROM memberships.membership_start s WHERE s.membership_id = m.id AND s.life -> 'charges' <> '[]'
+             AND NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = 'once:' || m.id)))
          ORDER BY m.id"
     );
     let ids: Vec<Uuid> = sqlx::query_scalar(crate::db::fixed(sql)).bind(club).bind(floor).bind(last).bind(only).fetch_all(&mut *db).await?;
@@ -218,6 +225,8 @@ fn blank(k: &Known, names: &HashMap<Uuid, String>, what: For, cadence: Cadence, 
         plans: life.terms.iter().map(|t| (t.plan_id, t.plan.clone())).collect(),
         gap: false,
         waits: false,
+        tax_category: None,
+        with: None,
     }
 }
 
@@ -292,7 +301,13 @@ fn of(
     for l in once(life, from, last) {
         let Item::Once { change_id, .. } = l.item else { continue };
         if l.club_id == club && l.amount_minor != 0 && !done.contains(&once_key(change_id)) {
-            out.push(Owed { lines: vec![l.clone()], ..blank(k, names, For::Once(change_id), Cadence::Once, l.from, l.to) });
+            let begun = |o: &&Owed| o.membership_id == k.membership_id && o.what == For::Plan && o.from == l.from;
+            out.push(Owed {
+                lines: vec![l.clone()],
+                tax_category: life.charges.iter().find(|c| c.change_id == change_id).and_then(|c| c.tax_category.clone()),
+                with: out.iter().find(begun).filter(|_| change_id == k.membership_id).map(|o| o.id),
+                ..blank(k, names, For::Once(change_id), Cadence::Once, l.from, l.to)
+            });
         }
     }
 }
