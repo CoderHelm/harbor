@@ -60,5 +60,5 @@ Users, roles, keys, sign-in and updates are only for looking at in the demo. The
 ## Next steps
 
 - [Front desk basics](first-day.md), if you will work with Harbor
-- [How migration works](../how-a-move-goes.md), if you are thinking about changing systems
+- [How migration works](../moving/README.md), if you are thinking about changing systems
 - [Run Harbor locally](../try-it.md), to try it with your own files
