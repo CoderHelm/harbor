@@ -8,6 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::{Back, Event, Next};
 use harbor_proof::cloud::{Cloud, Post};
+use harbor_proof::page::{Habits, OnPage};
 use harbor_proof::person::Press;
 use harbor_proof::world::{Member, World};
 use serde_json::{Value, json};
@@ -609,7 +610,7 @@ enum Asked {
     Run,
     Retry,
     Installment,
-    /// Staff charge a bill, which is also how the first bill of a sale is paid at once.
+    /// Staff charge a bill. The first bill of a sale has no way of its own: it goes out in a run, or like this.
     Staff,
     /// Staff charge what somebody owes.
     StaffForDebt,
@@ -817,4 +818,86 @@ async fn staff_who_know_of_a_dispute_can_charge() -> Result<()> {
 #[tokio::test]
 async fn staff_who_know_of_a_report_of_fraud_can_charge() -> Result<()> {
     staff_charge_all_the_same(News::Fraud).await
+}
+
+/// A charge waits, and the payer wants to pay the same on a page. One of the two takes it, never both.
+#[tokio::test]
+async fn a_page_and_a_charge_that_waits_take_it_once() -> Result<()> {
+    let Some(mut x) = a_charge_waits().await? else { return Ok(()) };
+    let made = x.w.asks_for_link(0, "card", Habits::default()).await?;
+    if made.status < 300 {
+        let secret = made.body["url"].as_str().and_then(|u| u.split_once('#')).context("the link has no secret")?.1.to_string();
+        let now = x.w.open_link(&secret).await?;
+        if now["state"] == "ready" {
+            x.w.on_page(now["url"].as_str().unwrap_or_default(), OnPage::Pays).await?;
+            x.w.comes_back(&secret).await?;
+        }
+    } else {
+        ensure!(made.status == 409, "asking for a link was answered {}: {}", made.status, made.body);
+    }
+    x.question_comes().await?;
+    x.w.deliver().await?;
+    x.w.days(3).await?;
+    let locker = x.w.book().await?.charges.iter().filter(|c| c.amount == LOCKER).count();
+    ensure!(locker == 1, "the locker was paid {locker} times, by a page and by the charge that waited");
+    x.w.proven().await
+}
+
+/// The card is gone, which stops the charge. A person lets go of it, and the payer pays the same on a page. The question that comes after
+/// that takes nothing.
+#[tokio::test]
+async fn a_page_is_paid_once_after_its_charge_was_stopped() -> Result<()> {
+    let Some(mut x) = a_charge_waits().await? else { return Ok(()) };
+    x.w.card_is_gone(0).await?;
+    x.w.bar(0, "the card is gone")?;
+    x.w.minutes(TWO_DAYS + 2)?;
+    x.somebody_lets_go().await?;
+    let link = x.w.link_to_pay(0, "card", Habits::default()).await?;
+    let page = x.w.page_behind(&link).await?;
+    ensure!(x.w.on_page(&page, OnPage::Pays).await?, "the page takes no card");
+    x.w.comes_back(&link).await?;
+    x.w.deliver().await?;
+    x.question_comes().await?;
+    x.w.days(3).await?;
+    let locker = x.w.book().await?.charges.iter().filter(|c| c.amount == LOCKER).count();
+    ensure!(locker == 1, "the locker was paid {locker} times after its charge was stopped");
+    x.w.proven().await
+}
+
+/// A bank account that the payer saved on a page is charged by itself from then on. What the bank says about one debit
+/// stops the next one that waits.
+#[tokio::test]
+async fn a_dispute_stops_the_next_debit_of_an_account_saved_on_a_page() -> Result<()> {
+    if std::env::var("PROOF_PATH").is_err() {
+        eprintln!("this story is about the functions, and is run with PROOF_PATH=aws");
+        return Ok(());
+    }
+    let mut w = World::open(vec![Member::with_nothing()]).await?;
+    let cloud = w.cloud().context("the functions were not started")?;
+    w.open_page(w.account(0), "bank").await?;
+    let token = "SAVED0".to_string();
+    w.bank(Event::StoredOnPage { token: token.clone(), method: "ach".into(), last_four: "3000".into() }).await?;
+    w.deliver().await?;
+    let bill = w.rents_a_locker(0, LOCKER).await?;
+    w.charge(0, LOCKER, Some(&bill)).await?.done()?;
+    let debits = async |w: &World| Ok::<_, anyhow::Error>(w.book().await?.charges.into_iter().filter(|c| c.token == token).collect::<Vec<_>>());
+    let first = debits(&w).await?.pop().context("the saved account was not charged, so this story shows nothing")?.psp;
+    w.bank(Event::Settle { payment: first.clone() }).await?;
+    w.deliver().await?;
+    let run = w.preview().await?;
+    cloud.post("payments", &[Post::Kept]);
+    w.act(&run, json!({ "action": "start" })).await?;
+    until("the debit of the run", async || Ok(w.payments(0).await?.len() == 2)).await?;
+    w.until_quiet(Duration::from_secs(1)).await?;
+    ensure!(debits(&w).await?.len() == 1, "the debit of the run does not wait, so this story shows nothing");
+    w.bank(Event::Chargeback { payment: first, reason: "R10 Customer advises not authorized".into() }).await?;
+    w.deliver().await?;
+    cloud.arrives();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    w.quiet().await?;
+    ensure!(debits(&w).await?.len() == 1, "the account was debited although the bank had questioned the one before");
+    w.live_on(2, true).await?;
+    w.a_person_ends_the_others().await?;
+    ensure!(debits(&w).await?.len() == 1, "the account was debited by itself later, and nobody had decided");
+    w.proven().await
 }

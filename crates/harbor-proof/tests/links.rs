@@ -524,3 +524,24 @@ async fn a_page_is_paid_once_after_the_stored_card_is_gone() -> Result<()> {
     ensure!(w.times_taken().await? == 1, "the page was not paid once");
     w.proven().await
 }
+
+/// The page is open when the news comes, and then the bill is paid at the desk. The page takes nothing after that.
+#[tokio::test]
+async fn a_page_opened_before_a_report_of_fraud_takes_nothing_after_cash() -> Result<()> {
+    let mut w = World::open(vec![Member::card()]).await?;
+    w.bill().await?;
+    w.deliver().await?;
+    let payment = w.last_taken(0).await?;
+    w.rents_a_locker(0, 2_500).await?;
+    let link = w.link_to_pay(0, "card", OPEN).await?;
+    let page = w.page_behind(&link).await?;
+    w.bank(Event::FraudReported { payment }).await?;
+    w.deliver().await?;
+    ensure!(!w.cash(0, 2_500).await?, "cash was taken while a page was open");
+    w.half_hours(3).await?;
+    ensure!(w.cash(0, 2_500).await?, "nobody can take the money an hour and a half after the page was closed");
+    ensure!(!w.on_page(&page, OnPage::Pays).await?, "PAID TWICE: the page still took it after the desk did");
+    w.days(3).await?;
+    ensure!(w.times_taken().await? == 1, "more than the month was taken from a card");
+    w.proven().await
+}

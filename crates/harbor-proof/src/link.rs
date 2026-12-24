@@ -13,10 +13,15 @@ use crate::world::{Reply, World, list, string};
 impl World {
     /// Staff make a link for a member who owes something. Gives what follows the # in it.
     pub async fn link_to_pay(&mut self, n: usize, kind: &str, habits: Habits) -> Result<String> {
+        let made = self.asks_for_link(n, kind, habits).await?.done()?;
+        Ok(string(&made, "/url").split_once('#').context("the link has no secret")?.1.to_string())
+    }
+
+    /// The same, whatever the answer is.
+    pub async fn asks_for_link(&mut self, n: usize, kind: &str, habits: Habits) -> Result<Reply> {
         self.bank(Event::PageHabits(habits)).await?;
         self.pages = true;
-        let made = self.post(&format!("/v1/billing/accounts/{}/pay-link", self.account(n)), json!({ "kind": kind })).await?.done()?;
-        Ok(string(&made, "/url").split_once('#').context("the link has no secret")?.1.to_string())
+        self.post(&format!("/v1/billing/accounts/{}/pay-link", self.account(n)), json!({ "kind": kind })).await
     }
 
     /// The payer's browser asks. It has no session and no key.
