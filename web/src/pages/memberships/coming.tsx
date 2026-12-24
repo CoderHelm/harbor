@@ -4,7 +4,7 @@ import api, { ask } from "../../api";
 import { useClub } from "../../club";
 import { count, date, local } from "../../format";
 import { useMay } from "../../session";
-import { Button, Empty, Failed, List, Loading, Page, TextButton } from "../../ui";
+import { Button, Empty, Failed, Filters, List, Loading, Page, TextButton } from "../../ui";
 import { useTakeBack } from "./data";
 
 const kinds: Record<string, string> = {
@@ -27,7 +27,7 @@ export function Coming() {
   const rows = q.data?.pages.flatMap((p) => p.changes) ?? [];
   return (
     <Page title="Coming changes" about={q.data && total > 0 && `${count(total)} planned${club ? ` at ${clubs.find((c) => c.id === club)?.name}` : ""}. Each takes effect by itself on its day.`}>
-      {total > 0 && <div className="search"><select aria-label="Kind" value={kind} onChange={(e) => setQuery(e.target.value ? { kind: e.target.value } : {}, { replace: true })}><option value="">Any kind</option>{all.map((k) => <option key={k.kind} value={k.kind}>{kinds[k.kind] ?? k.kind}, {count(k.count)}</option>)}</select></div>}
+      {total > 0 && <Filters><select aria-label="Kind" value={kind} onChange={(e) => setQuery(e.target.value ? { kind: e.target.value } : {}, { replace: true })}><option value="">Any kind</option>{all.map((k) => <option key={k.kind} value={k.kind}>{kinds[k.kind] ?? k.kind}, {count(k.count)}</option>)}</select></Filters>}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? (kind ? <Empty title="Nothing of this kind is planned" action={<Button onClick={() => setQuery({}, { replace: true })}>Show all</Button>} /> : <Empty title="Nothing is planned">A freeze, a new plan or a last day that is still ahead shows here.</Empty>) : (
         <List
           label="Coming changes" first="Member" rows={rows} old={q.isPlaceholderData} id={(e) => e.id} name={(e) => e.person ?? "Nobody"} sub={(e) => (club ? e.plan : `${e.plan}, ${e.club}`)} to={(e) => `/members/${e.person_id}`}

@@ -41,6 +41,8 @@ pub struct Cover {
     pub asked_by_id: Option<Uuid>,
     pub asked_by: Option<String>,
     pub note: Option<String>,
+    /// Whoever asked chose to tell the coaches. When they did, whoever could not teach it hears who takes it.
+    pub told: bool,
     /// `open`, `taken` or `withdrawn`.
     pub state: String,
     pub taken_by: Option<String>,
@@ -54,7 +56,7 @@ pub struct Cover {
 /// The same tests as instructors::not_qualified, put as one question about everyone at the club.
 const COVER: &str = "SELECT r.id, r.session_id, coalesce(s.title, o.name, a.name) AS name, s.club_id, c.name AS club, sp.name AS space, s.starts_at,
      to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, s.on_date, (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes,
-     s.taken AS booked, asker.id AS asked_by_id, asker.name AS asked_by, r.note, r.state, taker.name AS taken_by, r.taken_at, r.created_at,
+     s.taken AS booked, asker.id AS asked_by_id, asker.name AS asked_by, r.note, r.told, r.state, taker.name AS taken_by, r.taken_at, r.created_at,
      CASE WHEN r.state = 'open' THEN coalesce((SELECT jsonb_agg(jsonb_build_object('id', i.id, 'name', i.name) ORDER BY i.name) FROM bookings.instructor i
        WHERE i.state = 'active' AND bookings.was_asked(r.id, s.club_id, i.id)
          AND NOT EXISTS (SELECT 1 FROM bookings.instructor_use u WHERE u.live AND u.instructor_id = i.id AND u.during && tstzrange(s.starts_at, s.ends_at))
@@ -99,6 +101,9 @@ pub struct AskCover {
     /// Who cannot teach it.
     pub instructor_id: Uuid,
     pub note: Option<String>,
+    /// Tell the coaches it is offered to. Nobody is told when it is left out.
+    #[serde(default)]
+    pub tell_coaches: bool,
 }
 
 /// Asks others to take a held session over from `who`, or to take one that nobody was on. Without names it is offered to
@@ -131,11 +136,12 @@ pub async fn ask_for(
         return Err(Error::conflict("Cover was already asked for."));
     }
     let made = Uuid::now_v7();
-    sqlx::query("INSERT INTO bookings.cover_request (id, session_id, staff_id, note) VALUES ($1, $2, $3, $4)")
+    sqlx::query("INSERT INTO bookings.cover_request (id, session_id, staff_id, note, told) VALUES ($1, $2, $3, $4, $5)")
         .bind(made)
         .bind(s.id)
         .bind(staff)
         .bind(note)
+        .bind(actor.tells)
         .execute(&mut *tx)
         .await?;
     sqlx::query("INSERT INTO bookings.cover_asked (request_id, instructor_id) SELECT DISTINCT $1::uuid, w FROM unnest($2::uuid[]) w")
@@ -146,13 +152,15 @@ pub async fn ask_for(
     sqlx::query("UPDATE bookings.session SET version = version + 1, updated_at = now() WHERE id = $1").bind(s.id).execute(&mut *tx).await?;
     let cover = one(tx, made).await?;
     let mut about = json!({ "name": s.name, "starts_local": s.starts_local, "instructor": cover.asked_by });
-    if let Some(part) = part_of {
-        about["part_of"] = json!(part);
-    }
-    audit(tx, actor, "cover.asked", ("session", s.id), None, None, Some(about)).await?;
     // Everyone it is offered to, by id, so a message can go to each of them.
     let offered: Vec<Uuid> = cover.candidates.iter().map(|c| c.id).collect();
-    event(tx, actor, "cover.asked", ("cover_request", made), 1, json!({ "club_id": s.club_id, "session_id": s.id, "offered_to": offered })).await?;
+    let mut data = json!({ "club_id": s.club_id, "session_id": s.id, "offered_to": offered });
+    if let Some(part) = part_of {
+        about["part_of"] = json!(part);
+        data["part_of"] = json!(part);
+    }
+    audit(tx, actor, "cover.asked", ("session", s.id), None, None, Some(about)).await?;
+    event(tx, actor, "cover.asked", ("cover_request", made), 1, data).await?;
     Ok(cover)
 }
 
@@ -168,6 +176,7 @@ pub async fn ask(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     if s.state == "cancelled" || s.starts_at <= Utc::now() {
         return Err(Error::conflict("This session is over or was cancelled."));
     }
+    let actor = By::telling(caller.actor(), body.tell_coaches);
     let cover = ask_for(tx, &actor, &s, Some(body.instructor_id), &[], optional(&body.note), None).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &cover)?;
     change.finish(&app, answer).await
@@ -234,11 +243,20 @@ pub async fn take(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         .collect();
     staff.insert(0, Assign { instructor_id: body.instructor_id, role: Some(if c.asked_by_id.is_some() { "cover" } else { "lead" }.into()), reason: None });
     let site = site(tx, club).await?;
-    sessions::alter(tx, &actor, &site, &s, &SessionChange { staff: Some(staff), ..Default::default() }, true).await?;
+    let now = sessions::alter(tx, &actor, &site, &s, &SessionChange { staff: Some(staff), ..Default::default() }, true).await?;
     let after = one(tx, id).await?;
     let about: Value = json!({ "name": s.name, "starts_local": s.starts_local, "instructor": after.taken_by, "instead_of": c.asked_by });
     audit(tx, &actor, "cover.taken", ("session", s.id), None, None, Some(about)).await?;
-    event(tx, &actor, "cover.taken", ("cover_request", id), 2, json!({ "club_id": club, "session_id": s.id, "instructor_id": body.instructor_id })).await?;
+    let coaches = By::telling(caller.actor(), c.told);
+    event(tx, &coaches, "cover.taken", ("cover_request", id), 2, json!({ "club_id": club, "session_id": s.id, "instructor_id": body.instructor_id })).await?;
+    let took_it: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bookings.instructor WHERE id = $1 AND staff_user_id = $2)")
+        .bind(body.instructor_id)
+        .bind(caller.id())
+        .fetch_one(&mut **tx)
+        .await?;
+    let instead: Vec<Uuid> = c.asked_by_id.into_iter().collect();
+    let data = json!({ "club_id": club, "session_id": s.id, "instructor_id": body.instructor_id, "instead_of": instead, "took_it": took_it });
+    event(tx, &coaches, "session.covered", ("session", s.id), now.version, data).await?;
     let answer = Answer::new(StatusCode::OK, 2, &after)?;
     change.finish(&app, answer).await
 }

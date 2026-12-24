@@ -480,6 +480,8 @@ pub struct SessionChange {
     pub staff: Option<Vec<Assign>>,
     /// Whether everyone booked is told of a new time, room or instructor. They are when it is left out.
     pub tell_members: Option<bool>,
+    /// Tell a coach who is new on it, and whoever it is taken from. Nobody is told when it is left out.
+    pub tell_coaches: Option<bool>,
 }
 
 /// The club and instructors a change to this session touches, locked in the agreed order.
@@ -616,6 +618,14 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
         event(tx, actor, "session.changed", ("session", id), after.version, json!({ "club_id": site.id, "changed": what })).await?;
         if before.state == "published" && before.starts_at > Utc::now() && c.tell_members.unwrap_or(true) {
             bookings::tell(tx, actor, id, "booking.session_changed", json!({ "changed": what })).await?;
+        }
+    }
+    if c.tell_coaches == Some(true) && after.starts_at > Utc::now() {
+        let (had, has): (Vec<Uuid>, Vec<Uuid>) = (kept.iter().map(|k| k.instructor_id).collect(), staff.iter().map(|a| a.instructor_id).collect());
+        let instead: Vec<&Uuid> = had.iter().filter(|w| !has.contains(w)).collect();
+        for who in has.iter().filter(|w| !had.contains(w)) {
+            let data = json!({ "club_id": site.id, "session_id": id, "instructor_id": who, "instead_of": instead });
+            event(tx, actor, "session.covered", ("session", id), after.version, data).await?;
         }
     }
     if capacity > before.capacity {

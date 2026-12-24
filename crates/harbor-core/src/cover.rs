@@ -29,6 +29,8 @@ pub struct Class {
     pub weekday: i32,
     /// Its start on the club's clock, in minutes after midnight.
     pub from_minute: i32,
+    /// Its end, counted from the same midnight.
+    pub to_minute: i32,
     /// Those who cannot take it, such as the one who is away.
     pub not: Vec<Uuid>,
 }
@@ -68,6 +70,7 @@ pub struct Coach {
     pub holds: Vec<Held>,
     pub hours: Vec<Hours>,
     pub filled: Vec<Filled>,
+    pub signs_in: bool,
 }
 
 /// Why a coach is suggested, or what speaks against it.
@@ -101,6 +104,8 @@ pub struct Suggested {
     /// How often they taught this activity at this club in the last 8 weeks.
     pub taught: i64,
     pub classes_that_day: i32,
+    /// Whether they can sign in to Harbor. Without that no message reaches them.
+    pub signs_in: bool,
 }
 
 /// The best few for one class, and how many more would do.
@@ -122,8 +127,31 @@ fn qualified(coach: &Coach, class: &Class) -> bool {
     })
 }
 
-fn free(filled: &[Filled], class: &Class) -> bool {
-    filled.iter().all(|f| {
+/// What fills the time of one coach, by the day it begins, so that a year of classes is not read again for each of them.
+#[derive(Default)]
+struct Diary {
+    days: HashMap<i64, Vec<Filled>>,
+    /// What lasts longer than a day.
+    long: Vec<Filled>,
+}
+
+fn day_of(moment: Moment) -> i64 {
+    moment.timestamp().div_euclid(86_400)
+}
+
+impl Diary {
+    fn add(&mut self, f: Filled) {
+        if f.to - f.from > Duration::days(1) { self.long.push(f) } else { self.days.entry(day_of(f.from)).or_default().push(f) }
+    }
+    /// Everything that could touch this time, or the way to it.
+    fn near(&self, from: Moment, to: Moment) -> impl Iterator<Item = &Filled> {
+        let days = day_of(from - ON_THE_WAY) - 1..=day_of(to + ON_THE_WAY);
+        self.long.iter().chain(days.filter_map(|d| self.days.get(&d)).flatten())
+    }
+}
+
+fn free(diary: &Diary, class: &Class) -> bool {
+    diary.near(class.starts, class.ends).all(|f| {
         let way = if f.club.is_some_and(|c| c != class.club) { ON_THE_WAY } else { Duration::zero() };
         f.to + way <= class.starts || f.from - way >= class.ends
     })
@@ -132,7 +160,14 @@ fn free(filled: &[Filled], class: &Class) -> bool {
 /// The best for each class, in the order the classes were given. Whoever comes first for one class counts as teaching it when
 /// the next is looked at, so nobody is put first for two classes at the same time.
 pub fn suggest(classes: &[Class], coaches: &[Coach], taught: &Taught, best: usize) -> Vec<Found> {
-    let mut filled: Vec<Vec<Filled>> = coaches.iter().map(|c| c.filled.clone()).collect();
+    let mut filled: Vec<Diary> = coaches
+        .iter()
+        .map(|c| {
+            let mut diary = Diary::default();
+            c.filled.iter().for_each(|f| diary.add(f.clone()));
+            diary
+        })
+        .collect();
     let mut out = Vec::with_capacity(classes.len());
     for class in classes {
         let not: HashSet<Uuid> = class.not.iter().copied().collect();
@@ -141,15 +176,15 @@ pub fn suggest(classes: &[Class], coaches: &[Coach], taught: &Taught, best: usiz
             if not.contains(&coach.id) || !qualified(coach, class) || !free(&filled[n], class) {
                 continue;
             }
-            let that_day: Vec<&Filled> = filled[n].iter().filter(|f| f.club.is_some() && f.from < class.day.1 && f.to > class.day.0).collect();
+            let that_day: Vec<&Filled> =
+                filled[n].near(class.day.0, class.day.1).filter(|f| f.club.is_some() && f.from < class.day.1 && f.to > class.day.0).collect();
             let minutes: i64 = that_day.iter().map(|f| (f.to - f.from).num_minutes()).sum();
             let Some((club_id, club)) = coach.clubs.iter().find(|c| c.0 == class.club).or(coach.clubs.first()).cloned() else { continue };
             let here = club_id == class.club;
             let there = that_day.iter().any(|f| f.club == Some(class.club));
             let times = taught.get(&(coach.id, class.activity, class.club)).copied().unwrap_or(0);
             let mut hours = coach.hours.iter().filter(|h| h.club == class.club).peekable();
-            let to_minute = class.from_minute + (class.ends - class.starts).num_minutes() as i32;
-            let within = hours.peek().is_some().then(|| hours.any(|h| h.weekday == class.weekday && h.from <= class.from_minute && h.to >= to_minute));
+            let within = hours.peek().is_some().then(|| hours.any(|h| h.weekday == class.weekday && h.from <= class.from_minute && h.to >= class.to_minute));
             let why = [
                 (here, Why::Here),
                 (times > 0, Why::TaughtBefore),
@@ -160,12 +195,13 @@ pub fn suggest(classes: &[Class], coaches: &[Coach], taught: &Taught, best: usiz
             ];
             let why = why.into_iter().filter(|w| w.0).map(|w| w.1).collect();
             let place = (within == Some(false), !here, std::cmp::Reverse(times), !there, minutes, coach.name.to_lowercase(), coach.id);
-            let suggested = Suggested { id: coach.id, name: coach.name.clone(), club_id, club, why, taught: times, classes_that_day: that_day.len() as i32 };
+            let classes_that_day = that_day.len() as i32;
+            let suggested = Suggested { id: coach.id, name: coach.name.clone(), club_id, club, why, taught: times, classes_that_day, signs_in: coach.signs_in };
             could.push((place, n, suggested));
         }
         could.sort_by(|a, b| a.0.cmp(&b.0));
         if let Some((_, n, _)) = could.first() {
-            filled[*n].push(Filled { from: class.starts, to: class.ends, club: Some(class.club) });
+            filled[*n].add(Filled { from: class.starts, to: class.ends, club: Some(class.club) });
         }
         let more = could.len().saturating_sub(best);
         out.push(Found { coaches: could.into_iter().take(best).map(|c| c.2).collect(), more });
@@ -199,6 +235,7 @@ mod tests {
             day: (at(0), at(24)),
             weekday: 1,
             from_minute: hour as i32 * 60,
+            to_minute: (hour as i32 + 1) * 60,
             not: vec![],
         }
     }
@@ -210,6 +247,7 @@ mod tests {
             holds: vec![Held { kind: id(60), level: 2, club: None, until: None }],
             hours: vec![],
             filled: vec![],
+            signs_in: false,
         }
     }
     fn names(classes: &[Class], coaches: &[Coach], taught: &Taught) -> Vec<Vec<String>> {
@@ -277,6 +315,20 @@ mod tests {
                     times.push((class.starts, class.ends));
                 }
             }
+        }
+
+        /// The diary leaves out nothing that is in the way, however long it is and whichever day it begins.
+        #[test]
+        fn a_diary_finds_all_that_is_in_the_way(filled in prop::collection::vec((-9000i64..9000, 1i64..6000, 0u128..3), 0..20), starts in 0i64..24) {
+            let minute = |n| at(0) + Duration::minutes(n);
+            let all: Vec<Filled> = filled.iter().map(|(from, long, club)| Filled { from: minute(*from), to: minute(from + long), club: (*club > 0).then(|| id(*club)) }).collect();
+            let mut diary = Diary::default();
+            all.iter().for_each(|f| diary.add(f.clone()));
+            let class = class(100, starts);
+            let way = |f: &Filled| if f.club.is_some_and(|c| c != class.club) { ON_THE_WAY } else { Duration::zero() };
+            prop_assert_eq!(free(&diary, &class), all.iter().all(|f| f.to + way(f) <= class.starts || f.from - way(f) >= class.ends));
+            let that_day = |f: &&Filled| f.from < class.day.1 && f.to > class.day.0;
+            prop_assert_eq!(diary.near(class.day.0, class.day.1).filter(that_day).count(), all.iter().filter(that_day).count());
         }
     }
 }

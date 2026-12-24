@@ -117,7 +117,7 @@ async fn the_preview_names_every_class_and_the_best_for_each(pool: PgPool) {
     let row = &seen["classes"][0];
     assert_eq!((&row["absent"][0]["name"], &row["uncovered"], &row["can"], &row["people"]), (&json!("Maya"), &json!(true), &json!(true), &json!(3)));
     assert_eq!(names(&row["coaches"]), ["Ines", "Abel"], "Omar teaches until half past, and the same club comes first");
-    assert_eq!(row["coaches"][0]["why"], json!(["here", "few_classes"]));
+    assert_eq!((&row["coaches"][0]["why"], &row["coaches"][0]["signs_in"]), (&json!(["here", "few_classes"]), &json!(false)));
     assert_eq!(names(&seen["classes"][1]["coaches"]), ["Omar"], "nobody else is qualified");
     assert_eq!(names(&seen["classes"][2]["coaches"])[0], "Abel", "nobody else is at home there only");
     assert_eq!(t.get(&format!("/v1/instructors/{}", t.coaches[0])).await["away"], json!([]), "nothing was saved");
@@ -161,7 +161,7 @@ async fn many_are_settled_at_once_and_each_whole_or_not_at_all(pool: PgPool) {
     .await;
     let done: Vec<bool> = said.iter().map(|c| c["done"].as_bool().unwrap()).collect();
     assert_eq!(done, [true, false, true, true, false], "{said:?}");
-    assert_eq!((&said[0]["coach"], &said[0]["told_members"], &said[0]["told_coaches"]), (&json!("Omar"), &json!(1), &json!(1)));
+    assert_eq!((&said[0]["coach"], &said[0]["told_members"], &said[0]["told_coaches"]), (&json!("Omar"), &json!(1), &json!(0)), "Omar and Maya cannot sign in");
     assert!(said[1]["why"].as_str().unwrap().starts_with("Omar is teaching Row"), "{}", said[1]);
     assert_eq!((&said[4]["field"], &said[4]["told_members"]), (&json!("reason"), &json!(0)));
 
@@ -170,13 +170,15 @@ async fn many_are_settled_at_once_and_each_whole_or_not_at_all(pool: PgPool) {
     assert_eq!(given["staff"].as_array().unwrap().len(), 1);
     assert_eq!((&still["staff"][0]["name"], &still["version"], &still["uncovered"]), (&json!("Maya"), &v[1], &json!(true)), "left as it was");
     assert_eq!((asked["staff"][0]["cover_id"].is_string(), &off["state"]), (true, &json!("cancelled")));
+    let part: Value =
+        sqlx::query_scalar("SELECT after -> 'part_of' FROM platform.audit_log WHERE action = 'cover.given'").fetch_one(&t.app.pool).await.unwrap();
     // Only the one that was ticked tells the people booked. The others say that nobody is told.
     assert_eq!(t.events("booking.session_changed").await.len(), 1);
     assert_eq!(t.events("booking.cancelled").await[0]["tell"], false);
     assert_eq!(t.events("cover.asked").await[0]["tell"], false);
     assert_eq!(
         t.events("session.covered").await,
-        [json!({ "club_id": t.club, "session_id": id(&all[0]), "instructor_id": omar, "instead_of": [t.coaches[0]] })]
+        [json!({ "club_id": t.club, "session_id": id(&all[0]), "instructor_id": omar, "instead_of": [t.coaches[0]], "part_of": part })]
     );
 
     // What was left undone is still work, and what was asked for is on the list with whoever was asked.
@@ -195,6 +197,16 @@ async fn many_are_settled_at_once_and_each_whole_or_not_at_all(pool: PgPool) {
     let undone = t.change("PATCH", &format!("/v1/schedule/sessions/{}", id(&all[0])), &given["version"], undo).await;
     assert_eq!((undone.status.as_u16(), &undone.body["uncovered"]), (200, &json!(true)), "{}", undone.body);
     assert_eq!(t.events("booking.session_changed").await.len(), 1);
+    assert_eq!(t.events("session.covered").await.len(), 1);
+    // The coaches hear of a change by hand when that is ticked, and only those it changes something for.
+    let back = json!({ "staff": [{ "instructor_id": omar, "role": "lead" }], "tell_members": false, "tell_coaches": true });
+    let back = t.change("PATCH", &format!("/v1/schedule/sessions/{}", id(&all[0])), &undone.body["version"], back).await;
+    assert_eq!(back.status, 200, "{}", back.body);
+    let told = t.events("session.covered").await;
+    assert_eq!(told[1], json!({ "club_id": t.club, "session_id": id(&all[0]), "instructor_id": omar, "instead_of": [t.coaches[0]] }));
+    let same = json!({ "note": "Bring a towel", "tell_coaches": true });
+    assert_eq!(t.change("PATCH", &format!("/v1/schedule/sessions/{}", id(&all[0])), &back.body["version"], same).await.status, 200);
+    assert_eq!(t.events("session.covered").await.len(), 2);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -282,11 +294,27 @@ async fn somebody_asked_by_name_may_take_it_and_nobody_else(pool: PgPool) {
     assert_eq!(stranger[0]["field"], "ask");
     assert_eq!(settle(&t, ask(json!([far]))).await[0]["done"], true);
     let open = t.get(&format!("/v1/cover?club_id={}", t.club)).await[0].clone();
-    assert_eq!((names(&open["candidates"]), &open["asked_by"]), (vec!["Abel"], &Value::Null));
+    assert_eq!((names(&open["candidates"]), &open["asked_by"], &open["told"]), (vec!["Abel"], &Value::Null, &json!(false)));
     let take = format!("/v1/cover/{}/take", id(&open));
     t.made(&take, json!({ "instructor_id": far })).await;
     let now = t.read(&s).await;
     assert_eq!((&now["staff"][0]["name"], &now["staff"][0]["role"], &now["uncovered"]), (&json!("Abel"), &json!("lead"), &json!(false)));
+    assert_eq!(t.events("cover.taken").await[0]["tell"], false, "whoever asked told nobody");
+
+    // The same by the button on one class, where telling is a choice too.
+    for (day, tells) in [(4, None), (5, Some(true))] {
+        let s = t.add(&at(day, "18:00"), json!({ "staff": by(&t.coaches[0]) })).await;
+        let mut ask = json!({ "instructor_id": t.coaches[0] });
+        if let Some(tells) = tells {
+            ask["tell_coaches"] = json!(tells);
+        }
+        let open = t.made(&format!("/v1/schedule/sessions/{}/cover", id(&s)), ask).await;
+        assert_eq!(open["told"], tells.is_some());
+        t.made(&format!("/v1/cover/{}/take", id(&open)), json!({ "instructor_id": t.coaches[1] })).await;
+        for kind in ["cover.asked", "cover.taken", "session.covered"] {
+            assert_eq!(t.events(kind).await.last().unwrap()["tell"] == false, tells.is_none(), "{kind}");
+        }
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -359,7 +387,7 @@ async fn a_weekly_class_made_during_an_absence_is_still_theirs(pool: PgPool) {
 }
 
 /// The classes of a big club: 180 coaches, 900 classes in a week, and coaches who also teach at a second club.
-async fn big(t: &Town) {
+async fn big(t: &Town, ahead: i64) {
     t.sql(&format!(
         "WITH q AS (INSERT INTO bookings.qualification_kind (id, name) SELECT gen_random_uuid(), 'Kind ' || n FROM generate_series(1, 6) n RETURNING id, name),
            a AS (INSERT INTO bookings.activity (id, group_id, kind, name, minutes, capacity, rule_id, qualification_id, qualification_level)
@@ -373,7 +401,7 @@ async fn big(t: &Town) {
            SELECT gen_random_uuid(), i.id, k.id, 1 FROM bookings.instructor i, bookings.qualification_kind k WHERE i.name LIKE 'Coach %' AND (right(i.name, 3)::int + right(k.name, 1)::int) % 3 = 0;
          INSERT INTO bookings.session (id, activity_id, club_id, starts_at, ends_at, on_date, capacity, waitlist_size, turnover_minutes, state, published_at)
            SELECT gen_random_uuid(), (SELECT id FROM bookings.activity WHERE name = 'Class ' || (1 + ((d + 56) * 7 + n) % 30)), '{club}', s, s + interval '1 hour', (s AT TIME ZONE 'America/New_York')::date, 20, 5, 0, 'published', now()
-           FROM generate_series(-56, 20) d, generate_series(0, 128) n,
+           FROM generate_series(-56, {ahead}) d, generate_series(0, 128) n,
              LATERAL (SELECT ((current_date + d) + make_interval(hours => 6 + n % 15)) AT TIME ZONE 'America/New_York' AS s) x;
          INSERT INTO bookings.session_staff (id, session_id, instructor_id, role)
            SELECT gen_random_uuid(), s.id, i.id, 'lead' FROM (SELECT id, on_date, row_number() OVER (PARTITION BY starts_at ORDER BY id) + 12 * extract(hour FROM starts_at)::int AS n FROM bookings.session) s
@@ -391,7 +419,7 @@ async fn big(t: &Town) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_big_club_does_not_wait_and_every_suggestion_can_be_taken(pool: PgPool) {
     let t = Town::new(pool).await;
-    big(&t).await;
+    big(&t, 20).await;
     let week = t.number("SELECT count(*) FROM bookings.session WHERE on_date BETWEEN current_date + 1 AND current_date + 7").await;
     assert!(week >= 900, "{week}");
     let who: String = sqlx::query_scalar("SELECT id::text FROM bookings.instructor WHERE name = 'Coach 074'").fetch_one(&t.app.pool).await.unwrap();
@@ -428,4 +456,149 @@ async fn a_big_club_does_not_wait_and_every_suggestion_can_be_taken(pool: PgPool
     println!("{} classes settled in {} ms", said.len(), began.elapsed().as_millis());
     let refused: Vec<&Value> = said.iter().filter(|c| c["done"] != true).collect();
     assert!(refused.is_empty(), "{refused:?}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn one_who_takes_a_class_and_one_who_gives_it_away_never_both_have_it(pool: PgPool) {
+    let t = Town::new(pool).await;
+    for round in 0..4 {
+        let s = t.add(&at(3 + round, "18:00"), json!({ "staff": by(&t.coaches[0]) })).await;
+        t.made(&away(&t, 0), days(3 + round, 3 + round)).await;
+        let ask = json!([{ "session_id": id(&s), "version": s["version"], "action": "ask" }]);
+        assert_eq!(settle(&t, ask).await[0]["done"], true);
+        let open = t.get(&format!("/v1/cover?club_id={}", t.club)).await[0].clone();
+        assert_eq!(names(&open["candidates"]), ["Ines", "Omar"]);
+        let (take, version) = (format!("/v1/cover/{}/take", id(&open)), t.read(&s).await["version"].clone());
+        let give = json!({ "classes": [{ "session_id": id(&s), "version": version, "action": "assign", "instructor_id": t.coaches[2] }] });
+        let (omar, ines, given) = futures_util::join!(
+            t.post(&take, json!({ "instructor_id": t.coaches[1] })),
+            t.post(&take, json!({ "instructor_id": t.coaches[2] })),
+            t.post(SETTLE, give)
+        );
+        let took = [omar.status == 200, ines.status == 200, given.body["classes"][0]["done"] == true];
+        assert_eq!(took.iter().filter(|w| **w).count(), 1, "{} {} {}", omar.body, ines.body, given.body);
+        let now = t.read(&s).await;
+        let who = if took[0] { "Omar" } else { "Ines" };
+        assert_eq!((names(&now["staff"]), &now["uncovered"]), (vec![who], &json!(false)));
+        if !took[2] {
+            assert_eq!(given.body["classes"][0]["why"], json!(format!("{who} teaches it now.")));
+        }
+        assert_eq!(t.number("SELECT count(*) FROM bookings.cover_request WHERE state = 'open'").await, 0);
+        assert_eq!(t.events("session.covered").await.len(), round as usize + 1);
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_is_away_too_is_not_suggested_and_cannot_be_given_the_class(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let s = t.add(&at(3, "18:00"), json!({ "staff": by(&t.coaches[0]) })).await;
+    t.made(&away(&t, 0), days(3, 3)).await;
+    assert_eq!(names(&list(&t).await[0]["coaches"]), ["Ines", "Omar"]);
+    // Ines falls ill while somebody still has the list with that name on the screen.
+    let ill = t.made(&away(&t, 2), json!({ "first_day": day(3), "last_day": day(3), "from_time": "18:30", "reason": "Flu" })).await;
+    assert_eq!(ill["uncovered"], 0);
+    let version = list(&t).await[0]["version"].clone();
+    let class = |what: Value| {
+        let mut c = json!({ "session_id": id(&s), "version": version });
+        c.as_object_mut().unwrap().extend(what.as_object().unwrap().clone());
+        json!([c])
+    };
+    for what in [json!({ "action": "assign", "instructor_id": t.coaches[2] }), json!({ "action": "ask", "ask": [t.coaches[1], t.coaches[2]] })] {
+        let said = settle(&t, class(what)).await[0].clone();
+        assert!(said["done"] == false && said["why"].as_str().unwrap().starts_with("Ines is away"), "{said}");
+        assert!(!said.to_string().contains("Flu"));
+    }
+    assert_eq!(names(&list(&t).await[0]["coaches"]), ["Omar"]);
+    assert_eq!(settle(&t, class(json!({ "action": "ask" }))).await[0]["done"], true);
+    let open = t.get(&format!("/v1/cover?club_id={}", t.club)).await[0].clone();
+    assert_eq!(names(&open["candidates"]), ["Omar"]);
+    // Asked first and ill after: they cannot take it any more.
+    t.made(&away(&t, 1), days(3, 3)).await;
+    let late = t.post(&format!("/v1/cover/{}/take", id(&open)), json!({ "instructor_id": t.coaches[1] })).await;
+    assert!(late.status == 409 && late.body["detail"].as_str().unwrap().starts_with("Omar is away"), "{}", late.body);
+    assert_eq!(names(&t.read(&s).await["staff"]), ["Maya"]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_class_at_another_club_counts_by_the_moment_and_not_by_the_clock(pool: PgPool) {
+    let t = Town::new(pool).await;
+    // Four in the afternoon in Denver is six in the evening in New York.
+    t.add(&at(3, "16:00"), json!({ "club_id": t.other, "staff": by(&t.coaches[1]) })).await;
+    t.add(&at(3, "18:00"), json!({ "club_id": t.other, "staff": by(&t.coaches[2]) })).await;
+    let s = t.add(&at(3, "18:30"), json!({ "staff": by(&t.coaches[0]) })).await;
+    t.made(&away(&t, 0), days(3, 3)).await;
+    let row = list(&t).await[0].clone();
+    assert_eq!((names(&row["coaches"]), &row["more"]), (vec![], &json!(0)), "Ines would have half an hour to get to Denver");
+    let give = |n: usize| json!([{ "session_id": id(&s), "version": s["version"], "action": "assign", "instructor_id": t.coaches[n] }]);
+    let said = settle(&t, give(1)).await[0].clone();
+    assert_eq!(said["done"], false);
+    let why = said["why"].as_str().unwrap();
+    assert!(why.starts_with("Omar is teaching Row at Tidewater Foundry, 18:00 to 19:00"), "{why}");
+    assert_eq!(settle(&t, give(2)).await[0]["done"], true, "a person may know better how long the way is");
+}
+
+/// The next days on which the clocks in New York go forward and back.
+fn changes() -> [i64; 2] {
+    let zone = harbor::schedule::time::zone("America/New_York").unwrap();
+    let long = |n: i64| {
+        let day = today() + Duration::days(n);
+        let (from, to) = harbor::schedule::time::span(zone, day, day);
+        (to - from).num_hours()
+    };
+    [23, 25].map(|hours| (2..370).find(|n| long(*n) == hours).unwrap())
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_absence_keeps_to_the_days_of_the_club_when_the_clocks_change(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let hours = [("00:00", "03:00"), ("08:00", "10:00")].map(|(from, to)| json!({ "club_id": t.club, "weekday": 7, "from": from, "to": to }));
+    let set = t.staff.send("PUT", &format!("/v1/instructors/{}/hours", t.coaches[1]), Some(json!({ "hours": hours }))).await;
+    assert_eq!(set.status, 200, "{}", set.body);
+    for n in changes() {
+        let maya = by(&t.coaches[0]);
+        t.add(&at(n - 1, "23:00"), json!({ "staff": maya })).await;
+        t.add(&at(n, "00:00"), json!({ "staff": maya })).await;
+        t.add(&at(n, "09:00"), json!({ "staff": maya })).await;
+        t.add(&at(n, "23:00"), json!({ "staff": maya })).await;
+        t.add(&at(n + 1, "00:00"), json!({ "staff": maya })).await;
+        let seen = t.get(&format!("{}/preview?first_day={}&last_day={}", away(&t, 0), day(n), day(n))).await;
+        assert_eq!((&seen["starts_local"], &seen["ends_local"]), (&json!(at(n, "00:00")), &json!(at(n + 1, "00:00"))));
+        let classes = seen["classes"].as_array().unwrap();
+        let starts: Vec<&str> = classes.iter().map(|c| &c["starts_local"].as_str().unwrap()[11..]).collect();
+        assert_eq!(starts, ["00:00", "09:00", "23:00"]);
+        let within = |c: &Value| {
+            let omar = c["coaches"].as_array().unwrap().iter().find(|c| c["name"] == "Omar").unwrap().clone();
+            let has = |w: &str| omar["why"].as_array().unwrap().iter().any(|x| x == w);
+            assert!(has("within_hours") != has("outside_hours"), "{omar}");
+            has("within_hours")
+        };
+        assert_eq!(classes.iter().map(within).collect::<Vec<_>>(), [true, true, false]);
+        assert_eq!(names(&classes[2]["coaches"]), ["Ines", "Omar"], "outside the hours set comes last and is not left out");
+        assert_eq!(t.made(&away(&t, 0), days(n, n)).await["uncovered"], 3);
+        // Two hours on the clock in the night of the change, which last one hour or three.
+        let night = t.add(&at(n, "01:00"), json!({ "minutes": if n == changes()[0] { 60 } else { 180 } })).await;
+        let now = t.get(&format!("{SETTLE}?club_id={}&from={}&to={}", t.club, day(n), day(n))).await;
+        let row = now["classes"].as_array().unwrap().iter().find(|c| c["session_id"] == night["id"]).unwrap().clone();
+        assert!(within(&row), "{row}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_year_away_at_a_big_club_is_looked_at_in_one_go(pool: PgPool) {
+    let t = Town::new(pool).await;
+    big(&t, 366).await;
+    let who: String = sqlx::query_scalar("SELECT id::text FROM bookings.instructor WHERE name = 'Coach 074'").fetch_one(&t.app.pool).await.unwrap();
+    let path = format!("/v1/instructors/{who}/away/preview?first_day={}&last_day={}", day(1), day(365));
+    let mut took: Vec<u128> = Vec::new();
+    let mut seen = Value::Null;
+    for _ in 0..4 {
+        let began = Instant::now();
+        seen = t.get(&path).await;
+        took.push(began.elapsed().as_millis());
+    }
+    let classes = seen["classes"].as_array().unwrap();
+    took.sort();
+    println!("preview of a year, {} classes: {} ms, {took:?}", classes.len(), took[1]);
+    assert!(classes.len() > 200, "{}", classes.len());
+    assert!(classes.iter().all(|c| c["coaches"][0].is_object()));
 }

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Duration, NaiveDate, Timelike, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use harbor_core::cover::{self as choose, Class, Coach, Filled, Found, Held, Suggested, Taught};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -34,6 +34,8 @@ pub struct Teaches {
     pub name: String,
     /// `lead`, `assistant` or `cover`.
     pub role: String,
+    /// Whether they can sign in to Harbor. Without that no message reaches them.
+    pub signs_in: bool,
 }
 
 /// A class that needs somebody else.
@@ -95,10 +97,20 @@ async fn own(db: &mut PgConnection, caller: &Caller) -> Result<Option<Uuid>> {
 }
 
 /// Splits those on a class into who is missing and who is there. `gone` counts as missing too.
-fn parted(s: &Session, gone: Option<Uuid>) -> (Vec<Teaches>, Vec<Teaches>) {
+fn parted(s: &Session, gone: Option<Uuid>, sign_in: &HashSet<Uuid>) -> (Vec<Teaches>, Vec<Teaches>) {
     let (absent, present): (Vec<_>, Vec<_>) = s.staff.iter().partition(|t| t.away || t.cover_id.is_some() || Some(t.instructor_id) == gone);
-    let plain = |all: Vec<&sessions::Teaching>| all.into_iter().map(|t| Teaches { id: t.instructor_id, name: t.name.clone(), role: t.role.clone() }).collect();
+    let plain = |all: Vec<&sessions::Teaching>| {
+        all.into_iter()
+            .map(|t| Teaches { id: t.instructor_id, name: t.name.clone(), role: t.role.clone(), signs_in: sign_in.contains(&t.instructor_id) })
+            .collect()
+    };
     (plain(absent), plain(present))
+}
+
+/// Those of them whom a message can reach.
+async fn reached(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashSet<Uuid>> {
+    let all: Vec<Uuid> = sqlx::query_scalar("SELECT w FROM unnest($1::uuid[]) w WHERE bookings.signs_in(w)").bind(ids).fetch_all(db).await?;
+    Ok(all.into_iter().collect())
 }
 
 #[derive(FromRow)]
@@ -134,11 +146,13 @@ async fn rows(db: &mut PgConnection, caller: &Caller, all: Vec<Session>, gone: O
     .fetch_all(&mut *db)
     .await?;
     let mut covers: HashMap<Uuid, Asked> = covers.into_iter().map(|c| (c.session_id, c)).collect();
+    let on: HashSet<Uuid> = all.iter().flat_map(|s| s.staff.iter().map(|t| t.instructor_id)).collect();
+    let sign_in = reached(db, &on.into_iter().collect::<Vec<_>>()).await?;
     let mut found = if find { suggestions(db, &sees(caller)?, &all, &sites).await? } else { Vec::new() }.into_iter();
     Ok(all
         .into_iter()
         .map(|s| {
-            let (absent, present) = parted(&s, gone);
+            let (absent, present) = parted(&s, gone, &sign_in);
             let writes = caller.need_at("schedule.write", s.club_id).is_ok();
             let mine = me.is_some_and(|me| s.staff.iter().any(|t| t.instructor_id == me));
             let problem = match kept.get(&s.id) {
@@ -193,6 +207,7 @@ struct CoachRow {
     clubs: Rows<Vec<Club>>,
     holds: Rows<Vec<Held>>,
     hours: Rows<Vec<choose::Hours>>,
+    signs_in: bool,
 }
 
 /// The best coaches for each of these classes. Whoever works at the club of a class is looked at, and whoever works at a club
@@ -212,7 +227,8 @@ async fn suggestions(db: &mut PgConnection, sees: &Option<Vec<Uuid>>, all: &[Ses
         .iter()
         .map(|s| {
             let zone = zones.get(&s.club_id).copied().unwrap_or(chrono_tz::UTC);
-            let begins = time::local(zone, s.starts_at).time();
+            let midnight = s.on_date.and_time(chrono::NaiveTime::MIN);
+            let minute = |t| (time::local(zone, t) - midnight).num_minutes() as i32;
             Class {
                 id: s.id,
                 club: s.club_id,
@@ -223,7 +239,8 @@ async fn suggestions(db: &mut PgConnection, sees: &Option<Vec<Uuid>>, all: &[Ses
                 date: s.on_date,
                 day: time::span(zone, s.on_date, s.on_date),
                 weekday: time::weekday(s.on_date),
-                from_minute: (begins.hour() * 60 + begins.minute()) as i32,
+                from_minute: minute(s.starts_at),
+                to_minute: minute(s.ends_at),
                 not: s.staff.iter().map(|t| t.instructor_id).collect(),
             }
         })
@@ -231,7 +248,7 @@ async fn suggestions(db: &mut PgConnection, sees: &Option<Vec<Uuid>>, all: &[Ses
     let coaches: Vec<CoachRow> = sqlx::query_as(
         "WITH near AS (SELECT unnest($1::uuid[]) AS club_id UNION SELECT b.club_id FROM bookings.instructor_club a
            JOIN bookings.instructor_club b ON b.instructor_id = a.instructor_id AND b.live WHERE a.club_id = ANY($1) AND a.live)
-         SELECT i.id, i.name,
+         SELECT i.id, i.name, bookings.signs_in(i.id) AS signs_in,
            (SELECT jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name) ORDER BY c.name, c.id) FROM bookings.instructor_club ic JOIN platform.club c ON c.id = ic.club_id
              WHERE ic.instructor_id = i.id AND ic.live AND ($2::uuid[] IS NULL OR c.id = ANY($2))) AS clubs,
            coalesce((SELECT jsonb_agg(jsonb_build_object('kind', q.qualification_id, 'level', q.level, 'club', q.club_id, 'until', q.expires_on))
@@ -278,6 +295,7 @@ async fn suggestions(db: &mut PgConnection, sees: &Option<Vec<Uuid>>, all: &[Ses
             clubs: c.clubs.0.into_iter().map(|c| (c.id, c.name)).collect(),
             holds: c.holds.0,
             hours: c.hours.0,
+            signs_in: c.signs_in,
             filled: busy.remove(&c.id).unwrap_or_default(),
             id: c.id,
             name: c.name,
@@ -436,7 +454,7 @@ pub struct Settle {
     /// Tell everyone booked or waiting. Nobody is told when it is left out.
     #[serde(default)]
     pub tell_members: bool,
-    /// Tell the coach who takes it, or those who are asked. Nobody is told when it is left out.
+    /// Tell the coach who takes it and whoever could not teach it, or those who are asked. Nobody is told when it is left out.
     #[serde(default)]
     pub tell_coaches: bool,
 }
@@ -465,7 +483,7 @@ pub struct SettledClass {
     pub version: Option<i32>,
     /// How many people booked or waiting are to be told.
     pub told_members: i32,
-    /// How many coaches are to be told.
+    /// How many coaches are to be told: who takes it and who could not teach it, or everybody asked. Whoever cannot sign in is not counted.
     pub told_coaches: i32,
 }
 
@@ -568,7 +586,7 @@ async fn settle_one(tx: &mut PgConnection, caller: &Caller, me: Option<Uuid>, c:
         return Err(if known { Error::forbidden("Your role does not let you change the schedule of this club.") } else { Error::not_found("session") });
     }
     (out.name, out.starts_local) = (Some(s.name.clone()), Some(s.starts_local.clone()));
-    let (absent, present) = parted(&s, mine.filter(|_| writes.is_err()));
+    let (absent, present) = parted(&s, mine.filter(|_| writes.is_err()), &HashSet::new());
     let asked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bookings.cover_request WHERE session_id = $1 AND state = 'open')")
         .bind(s.id)
         .fetch_one(&mut *tx)
@@ -599,7 +617,10 @@ async fn settle_one(tx: &mut PgConnection, caller: &Caller, me: Option<Uuid>, c:
                 return Err(Error::invalid("ask", "Nobody at this club who is qualified is free then."));
             }
             out.version = Some(s.version + 1);
-            out.told_coaches = if c.tell_coaches { cover.candidates.len() as i32 } else { 0 };
+            if c.tell_coaches {
+                let offered: Vec<Uuid> = cover.candidates.iter().map(|x| x.id).collect();
+                out.told_coaches = reached(tx, &offered).await?.len() as i32;
+            }
         }
         "assign" | "cancel" if writes.is_err() => {
             return Err(Error::forbidden("You may ask others to take your class. Giving it away or cancelling it takes a manager."));
@@ -636,11 +657,14 @@ async fn settle_one(tx: &mut PgConnection, caller: &Caller, me: Option<Uuid>, c:
                 "reason": optional(&c.reason), "part_of": part,
             });
             audit(tx, &coaches, "cover.given", ("session", s.id), None, None, Some(about)).await?;
-            let data = json!({ "club_id": s.club_id, "session_id": s.id, "instructor_id": id, "instead_of": instead });
+            let data = json!({ "club_id": s.club_id, "session_id": s.id, "instructor_id": id, "instead_of": &instead, "part_of": part });
             event(tx, &coaches, "session.covered", ("session", s.id), after.version, data).await?;
             (out.coach, out.version) = (coach, Some(after.version));
             out.told_members = if c.tell_members { people } else { 0 };
-            out.told_coaches = i32::from(c.tell_coaches);
+            if c.tell_coaches {
+                let both: Vec<Uuid> = instead.iter().copied().chain([id]).collect();
+                out.told_coaches = reached(tx, &both).await?.len() as i32;
+            }
         }
         "cancel" => {
             let reason = super::filled("reason", c.reason.as_deref().unwrap_or_default())?;

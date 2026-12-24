@@ -22,8 +22,14 @@ CREATE FUNCTION bookings.is_away(who uuid, class_starts timestamptz, class_ends 
     AND w.starts_at < class_ends AND w.ends_at > class_starts AND w.created_at <= class_starts)
 $$;
 
+CREATE FUNCTION bookings.signs_in(who uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM bookings.instructor i JOIN platform.staff_user u ON u.id = i.staff_user_id WHERE i.id = who AND u.disabled_at IS NULL)
+$$;
+
 -- Empty when nobody was on the class yet.
 ALTER TABLE bookings.cover_request ALTER COLUMN staff_id DROP NOT NULL;
+-- Whoever asked chose to tell those it is offered to.
+ALTER TABLE bookings.cover_request ADD COLUMN told boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX cover_request_once_without ON bookings.cover_request (session_id) WHERE state = 'open' AND staff_id IS NULL;
 
 -- Who was asked by name. No rows means everybody at the club who is qualified and free.
