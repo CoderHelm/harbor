@@ -109,6 +109,20 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
             program_id: None,
         })
         .collect();
+    // Whoever agreed looked at one record, and erasing cannot be undone.
+    let going: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT p.id, p.first_name || ' ' || p.last_name FROM privacy.erasure e JOIN people.person p ON p.id = e.person_id
+         WHERE e.person_id IN ($1, $2) AND e.done_at IS NULL AND e.stopped_at IS NULL ORDER BY p.id = $1 DESC",
+    )
+    .bind(keep.id)
+    .bind(other.id)
+    .fetch_all(&mut *db)
+    .await?;
+    stops.extend(going.into_iter().map(|(id, name)| MergeStop {
+        text: format!("One record of {name} is being erased. Stop that under Privacy first, so that the other record is not erased with it."),
+        person_id: Some(id),
+        program_id: None,
+    }));
     let twice = joining::look(db, keep.id, other.id).await?;
     stops.extend(twice.stops.into_iter().map(|(text, program)| MergeStop { text, person_id: None, program_id: Some(program) }));
     let papers = keeping::twice(db, keep.id, other.id).await?;

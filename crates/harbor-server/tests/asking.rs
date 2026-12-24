@@ -47,7 +47,7 @@ async fn an_answer_is_due_in_a_month(pool: PgPool) {
     }
 
     let ivy = admin(&p).await;
-    let today = common::day();
+    let today = p.one::<chrono::NaiveDate>("SELECT platform.today(NULL)").await;
     let day = |back: u64| (today - chrono::Days::new(back)).to_string();
     let ask =
         |kind: &str, back: u64| json!({ "person_id": p.ada, "kind": kind, "what": "Please send me everything", "came_by": "email", "came_in": day(back) });
@@ -129,9 +129,9 @@ async fn data_that_is_not_used_is_kept_and_not_used(pool: PgPool) {
 
     // They are told before it ends.
     let end = format!("/v1/limits/{}/end", id(&made.body));
-    let tomorrow = (common::day() + chrono::Days::new(2)).to_string();
+    let tomorrow = (p.one::<chrono::NaiveDate>("SELECT platform.today(NULL)").await + chrono::Days::new(2)).to_string();
     assert_eq!(ivy.post(&end, json!({ "told_on": tomorrow })).await.status, 422);
-    assert_eq!(ivy.post(&end, json!({ "told_on": common::day() })).await.status, 204);
+    assert_eq!(ivy.post(&end, json!({ "told_on": p.one::<chrono::NaiveDate>("SELECT platform.today(NULL)").await })).await.status, 204);
     assert_eq!(desk().await, "ok");
     happens(&p, "person.created", p.ada).await;
     assert_eq!(p.one::<i64>("SELECT count(*) FROM messages.message WHERE state = 'sent'").await, 1);
@@ -159,7 +159,7 @@ async fn no_to_news_holds_at_once(pool: PgPool) {
         assert_eq!(state, if turn == 0 { "sent" } else { "not_sent" });
         if turn == 0 {
             sql(&p, "UPDATE messages.message SET state = 'waiting', sent_at = NULL, due_at = now()").await;
-            let ask = json!({ "person_id": p.ada, "kind": "object", "what": "No more offers", "came_by": "phone", "came_in": common::day(), "no_news": true });
+            let ask = json!({ "person_id": p.ada, "kind": "object", "what": "No more offers", "came_by": "phone", "came_in": p.one::<chrono::NaiveDate>("SELECT platform.today(NULL)").await, "no_news": true });
             assert_eq!(ivy.post("/v1/privacy-requests", ask).await.status, 201);
             p.app.run(Job::Route, None).await.unwrap();
             assert_eq!(p.one::<String>("SELECT state FROM messages.message").await, "not_sent");
