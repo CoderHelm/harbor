@@ -12,7 +12,7 @@ Staff use this all day, often with someone standing in front of them. It should 
 
 ## Design system
 
-- **Frame.** A menu at the left with the areas and their pages, and one thin bar on top with the club somebody works in, the search, what waits for approval, and the account. The settings have a menu of their own, with a search. The menu can be folded, starts folded on a tablet, and is behind a button on a phone. It shows only what somebody may open. Every page is one line in `web/src/areas.tsx`; the menu, the search and the addresses all read it.
+- **Frame.** A menu at the left with the areas and their pages, and one thin bar on top with the club somebody works in, the search, what waits for approval, and the account. The settings have a menu of their own, with a search. The menu can be folded, starts folded on a tablet except in the settings, and is behind a button on a phone. It shows only what somebody may open. Every page is one line in `web/src/areas.tsx`; the menu, the search and the addresses all read it.
 - **Choosing.** Whatever can be long, such as clubs, coaches and classes, is found by typing. A list to pick from is only for a few things that never grow.
 - **Type.** One family, Inter. A page title is 20 pixels, a section title 14, text 14 with a mouse and 15 on a phone, and small text 13. Nothing is smaller, and nothing is bolder than 600. Digits have equal widths, so money, dates and counts line up.
 - **Color.** Neutral greys, defined once for light and once for dark in `web/src/styles.css`. Blue is for links and for the button that moves money or finishes a job. Red is for a problem, in words. There is no other color, and a status is always a word.

@@ -29,11 +29,12 @@ export function Frame({ session, above, alone, children }: { session: Session; a
   const [finding, setFinding] = useState(false);
   const size = useSyncExternalStore(sizes, sizeNow);
   const [chosen, setChosen] = useState(() => localStorage.getItem(FOLD));
-  const folded = size !== "small" && (chosen ? chosen === "yes" : size === "tight");
   const [open, setOpen] = useState(false);
   const top = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const areas = areasFor(session), here = placeOf(pathname);
+  // On a tablet the pages get the room. In the settings the menu is what people came for, so it stays open there.
+  const folded = size !== "small" && (chosen ? chosen === "yes" : size === "tight" && here?.area !== "Settings");
   useEffect(() => setOpen(false), [pathname]);
   // What lies above the frame is measured, since everything that stays in sight counts from below it.
   useLayoutEffect(() => {

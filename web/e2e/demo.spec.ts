@@ -267,7 +267,10 @@ test("every entry of the menu opens a page, whoever looks", async () => {
   await page.goto("/");
   const menu = page.getByRole("navigation", { name: "Menu" });
   const entries = async () => {
-    for (const area of await menu.getByRole("button", { expanded: false }).all()) await area.click();
+    // Each one that is opened is no longer among the closed ones.
+    const closed = menu.getByRole("button", { expanded: false });
+    for (let n = 0; n < 12 && (await closed.count()); n++) await closed.first().click();
+    await expect(closed).toHaveCount(0);
     return menu.getByRole("link").evaluateAll((all) => all.map((a) => new URL((a as HTMLAnchorElement).href).pathname));
   };
   let was = "Administrator";
