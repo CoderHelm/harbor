@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { ago, date, many } from "../format";
+import { useKept } from "../kept";
 import { everywhere, type Session, useSession } from "../session";
 import { Button, Columns, Empty, Facts, Failed, Icon, LinkButton, List, Loading, Now, Page, Problem, Section, TextButton } from "../ui";
 import { DEMO } from "./demo";
@@ -127,10 +128,10 @@ function One({ step: s, all, open, onOpen }: { step: Step; all: Schemas["Setup"]
 function Inside({ step: s, all, onOpen }: { step: Step; all: Schemas["Setup"]; onOpen: (code: string) => void }) {
   const client = useQueryClient();
   const go = goTo(s), read = known[s.code]?.read, { next } = all, fromAws = all.can_look && outside(s);
-  const leave = useMutation({
-    mutationFn: (later: boolean) => ask(api.PUT("/v1/setup/steps/{step}", { params: { path: { step: s.code } }, body: { later } })),
-    onSuccess: (now, later) => { client.setQueryData(["setup"], now); if (later && now.next) onOpen(now.next); },
-  });
+  const leave = useKept(
+    (later: boolean, key) => ask(api.PUT("/v1/setup/steps/{step}", { params: { path: { step: s.code } }, headers: key, body: { later } })),
+    (now, later) => { client.setQueryData(["setup"], now); if (later && now.next) onOpen(now.next); },
+  );
   const look = useMutation({
     mutationFn: async () => {
       if (!fromAws) return ask(api.GET("/v1/setup"));

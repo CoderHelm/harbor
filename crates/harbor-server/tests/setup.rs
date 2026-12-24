@@ -380,7 +380,8 @@ async fn a_step_that_is_left_goes_from_the_first_page_and_two_of_them_do_not(poo
 async fn how_many_steps_are_left_comes_with_who_is_signed_in(pool: PgPool) {
     let app = on_aws(pool.clone());
     let ada = administrator(&app, "Ada").await;
-    let desk = Browser::staff(&app, "cleo@example.com", &[("Club manager", None)]).await;
+    let cleo = Browser::staff(&app, "cleo@example.com", &[("Club manager", None)]).await;
+    let desk = Client::new(&app).with("cookie", &format!("harbor={}", cleo.token())).with("x-harbor-request", "1");
     let said = async |who: &Client| who.get("/v1/session").await.body["setup"].clone();
     // Nobody has looked yet, and asking who is signed in looks at nothing.
     assert_eq!(said(&ada).await, Value::Null);
