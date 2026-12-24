@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import api, { Failure, once, type Schemas } from "../../api";
+import api, { Failure, type Schemas } from "../../api";
 import { useZone } from "../../club";
 import { count, many } from "../../format";
 import { useMay } from "../../session";
@@ -68,7 +68,7 @@ function People({ s, own, over, zone }: { s: Detail; own?: boolean; over: boolea
     setFailed(undefined);
     const ids = new Set(who.map((p) => p.id));
     client.setQueryData<Detail>(key, (d) => d && { ...d, roster: d.roster.map((p) => (ids.has(p.id) ? { ...p, state } : p)) });
-    const send = (marks: { booking_id: string; state: string }[]) => ask(api.POST("/v1/schedule/sessions/{id}/attendance", { params: { path: { id: s.id } }, headers: once(), body: { marks } }));
+    const send = (marks: { booking_id: string; state: string }[]) => ask(api.POST("/v1/schedule/sessions/{id}/attendance", { params: { path: { id: s.id } }, body: { marks } }));
     try {
       await send(who.map((p) => ({ booking_id: p.id, state })));
       toast(who.length === 1 ? `${who[0]!.first_name} ${state === "attended" ? "is here" : state === "no_show" ? "did not come" : "is not checked in"}.` : `${many(who.length, "person", "people")} checked in.`, async () => { await send(who.map((p) => ({ booking_id: p.id, state: p.state }))); fresh(client); });
