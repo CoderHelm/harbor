@@ -432,6 +432,7 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(reports::report_attendance))
         .routes(routes!(reports::report_members))
         .routes(routes!(reports::report_staying))
+        .routes(routes!(reports::report_coaches))
         .routes(routes!(reports::report_rows))
         .routes(routes!(help::read, help::let_in, help::end))
 }
@@ -896,6 +897,12 @@ fn all(app: App, parts: parts::Shared) -> Router {
 
 /// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
 pub(crate) fn routes() -> Router<App> {
+    // Describing them all is slow, and each test asks for a router with every request.
+    static ONCE: std::sync::LazyLock<Router<App>> = std::sync::LazyLock::new(all_routes);
+    ONCE.clone()
+}
+
+fn all_routes() -> Router<App> {
     let (routes, spec) = described();
     let spec = developer::open::shown(spec);
     developer::pages(routes)

@@ -20,7 +20,7 @@ use crate::access::blocked;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit};
-use crate::db::fixed;
+use crate::db::{fixed, not_long};
 use crate::error::{Error, Problem, Result};
 use crate::people;
 
@@ -242,6 +242,13 @@ pub struct NewBooking {
     pub reason: Option<String>,
 }
 
+/// Whether somebody has the spot that is asked for. Whoever joins the waitlist gets one only later.
+async fn taken(tx: &mut PgConnection, s: &Session, wanted: Option<Uuid>) -> Result<bool> {
+    let Some(spot) = wanted.filter(|_| s.taken < s.capacity) else { return Ok(false) };
+    let sql = "SELECT EXISTS (SELECT 1 FROM bookings.booking WHERE session_id = $1 AND spot_id = $2 AND state <> 'cancelled')";
+    Ok(sqlx::query_scalar(sql).bind(s.id).bind(spot).fetch_one(tx).await?)
+}
+
 /// Gives the spot asked for, or the first free one.
 async fn spot(tx: &mut PgConnection, s: &Session, wanted: Option<Uuid>) -> Result<Option<Uuid>> {
     let Some(space) = s.space_id else { return Ok(None) };
@@ -289,8 +296,13 @@ async fn seat(tx: &mut PgConnection, booking: Uuid, s: &Session, cover: Option<C
     Ok(())
 }
 
-/// Books a place, or joins the waitlist. The caller holds the session.
-async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) -> Result<Uuid> {
+/// Whether nobody can get what is asked for, by the numbers of this session alone.
+fn gone(s: &Session, b: &NewBooking) -> bool {
+    s.taken >= s.capacity && (!b.or_wait || s.waiting >= s.waitlist_size)
+}
+
+/// Refuses somebody who may not have a place, or for whom none is left. Answers what covers them, and why staff let them in.
+async fn may(tx: &mut PgConnection, s: &Session, b: &NewBooking) -> Result<(Option<Cover>, Option<String>)> {
     let reason = optional(&b.reason);
     if let Some(holder) = b.booked_by_id {
         if reason.is_some() {
@@ -314,9 +326,8 @@ async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) ->
         let text = stop.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ");
         return Err(Error::invalid("person_id", text));
     }
-    let has_place = s.taken < s.capacity;
-    let terms = rules::terms(tx, s.activity_id, s.club_id).await?;
-    if !has_place {
+    if s.taken >= s.capacity {
+        let terms = rules::terms(tx, s.activity_id, s.club_id).await?;
         if !b.or_wait || s.waitlist_size == 0 {
             return Err(full(&format!("{} is full.", s.name)));
         }
@@ -327,6 +338,13 @@ async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) ->
             return Err(full(&format!("{} is full, and its waitlist has closed.", s.name)));
         }
     }
+    Ok((asked.cover, reason))
+}
+
+/// Books a place, or joins the waitlist. The caller holds the session.
+async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) -> Result<Uuid> {
+    let (cover, reason) = may(tx, s, b).await?;
+    let has_place = s.taken < s.capacity;
     let id = Uuid::now_v7();
     // Everyone starts out waiting. Whoever finds a place is seated in the same change.
     sqlx::query(
@@ -344,7 +362,7 @@ async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) ->
     .said()?;
     if has_place {
         // Someone let in without cover owes nothing from a pack.
-        seat(tx, id, s, asked.cover, b.spot_id).await?;
+        seat(tx, id, s, cover, b.spot_id).await?;
     }
     let kind = if has_place { "booking.made" } else { "booking.waiting" };
     event(tx, actor, kind, ("booking", id), 1, json!({ "session_id": s.id, "person_id": b.person_id })).await?;
@@ -358,11 +376,22 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     caller.need_any(&["bookings.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/bookings");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
-    caller.need_of("bookings.write", sessions::one(tx, body.session_id).await?.club_id, "session")?;
+    let now = sessions::one(tx, body.session_id).await?;
+    caller.need_of("bookings.write", now.club_id, "session")?;
     body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
     if let Some(holder) = body.booked_by_id {
         body.booked_by_id = Some(people::seen(tx, &caller, "bookings.write", holder).await?);
     }
+    // In a rush nearly everybody comes for what is gone already. They hear it at once, and only who may still get
+    // a place waits for the others.
+    if gone(&now, &body) || taken(tx, &now, body.spot_id).await? {
+        let now = sessions::changeable(tx, &actor, body.session_id).await?;
+        may(tx, &now, &body).await?;
+        if now.taken < now.capacity {
+            spot(tx, &now, body.spot_id).await?;
+        }
+    }
+    not_long(tx).await?;
     let s = sessions::held(tx, &actor, body.session_id).await?;
     let id = book(tx, &actor, &s, &body).await?;
     let made = place(tx, id).await?;

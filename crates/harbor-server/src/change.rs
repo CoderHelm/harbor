@@ -229,7 +229,7 @@ pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &im
 /// The same for a caller who is not staff, such as a member.
 pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
     let fingerprint = auth::hash(&format!("{route}\n{}", serde_json::to_string(request)?));
-    let mut tx = app.pool.begin().await?;
+    let mut tx = app.pool.begin().await.map_err(Error::no_connection)?;
     let Some(key) = sent_key(headers) else { return Ok(Begin::New(Change { tx, key: None })) };
     // The insert waits here while another request holds the same key.
     let fresh = sqlx::query(
