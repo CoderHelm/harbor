@@ -218,3 +218,5 @@ CREATE TABLE billing.debt_contact (
   CHECK (message_id IS NOT NULL OR note IS NOT NULL)
 );
 CREATE INDEX debt_contact_account ON billing.debt_contact (account_id, spoke_at DESC);
+
+CREATE INDEX payout_line_refund ON billing.payout_line (refund_id) WHERE refund_id IS NOT NULL;

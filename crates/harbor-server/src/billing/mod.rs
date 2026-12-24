@@ -13,6 +13,7 @@ pub mod failures;
 pub mod fees;
 pub mod invoices;
 pub mod ledger;
+pub mod life;
 pub mod matching;
 pub mod money;
 pub mod not_paid;
