@@ -144,7 +144,7 @@ for (const look of ["light", "dark"] as const) for (const width of [390, 1440]) 
   await page.emulateMedia({ colorScheme: look });
   await world(page, { at: "club-0-3" });
   await page.goto("/schedule");
-  await expect(page.getByRole("button", { name: "Search members, invoices, products" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Search members and pages" })).toBeVisible();
   await chooseCoach(page);
   await expect(page.locator(".finder [role=option]").first()).toBeVisible();
   await page.waitForTimeout(300);
