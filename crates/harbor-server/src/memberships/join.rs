@@ -20,7 +20,7 @@ use crate::auth::Caller;
 use crate::billing::ahead;
 use crate::billing::elsewhere::{self, Payer};
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct NewMembership {
@@ -222,7 +222,9 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, ask: &NewMem
 /// See what a membership would cost and mean. Nothing is saved.
 #[utoipa::path(post, path = "/v1/memberships/preview", operation_id = "previewMembership", tag = "Memberships", request_body = NewMembership,
     responses((status = 200, body = Quote), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<NewMembership>) -> Result<Json<Quote>> {
+pub async fn preview(State(app): State<App>, caller: Caller, body: Sent<NewMembership>) -> Result<Json<Quote>> {
+    caller.need_any(&["memberships.read"])?;
+    let Json(body) = body?;
     caller.need_at("memberships.read", body.club_id)?;
     let mut tx = app.pool.begin().await?;
     Ok(Json(prepare(&mut tx, &caller, "memberships.read", &body).await?.quote))
@@ -239,8 +241,10 @@ pub struct Joined {
 /// Sell a membership. Only a person can.
 #[utoipa::path(post, path = "/v1/memberships", operation_id = "joinMembership", tag = "Memberships", request_body = NewMembership,
     responses((status = 201, body = Joined), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewMembership>) -> Result<Answer> {
+pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewMembership>) -> Result<Answer> {
     caller.person()?;
+    caller.need_any(&["memberships.write"])?;
+    let Json(mut body) = body?;
     caller.need_at("memberships.write", body.club_id)?;
     body.reason = reason(&body.reason)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/memberships").await? {

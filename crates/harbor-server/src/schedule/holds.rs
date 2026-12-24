@@ -15,7 +15,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -60,8 +60,9 @@ async fn hold(tx: &mut PgConnection, site: &Site, space: Uuid, kind: &str, title
 /// Keep a space for upkeep, a rental or your own use.
 #[utoipa::path(post, path = "/v1/schedule/holds", operation_id = "addHold", tag = "Schedule", request_body = NewHold,
     responses((status = 201, body = RoomHold), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewHold>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewHold>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let title = filled("title", &body.title)?;
     within("minutes", body.minutes, 5, 60 * 24 * 60)?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/schedule/holds");
@@ -171,8 +172,9 @@ pub struct NewRental {
 /// Ask to rent a space. Nothing is kept until it is approved.
 #[utoipa::path(post, path = "/v1/rentals", operation_id = "askRental", tag = "Schedule", request_body = NewRental,
     responses((status = 201, body = Rental), (status = 422, body = Problem)))]
-pub async fn ask_rental(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewRental>) -> Result<Answer> {
+pub async fn ask_rental(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewRental>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
+    let Json(mut body) = body?;
     let purpose = filled("purpose", &body.purpose)?;
     within("minutes", body.minutes, 15, 1440)?;
     if let Some(n) = body.people {
@@ -225,8 +227,9 @@ pub struct RentalAnswer {
 /// Approve a request, which keeps the space, or decline it with a reason.
 #[utoipa::path(post, path = "/v1/rentals/{id}/answer", operation_id = "answerRental", tag = "Schedule", params(("id" = Uuid, Path)), request_body = RentalAnswer,
     responses((status = 200, body = Rental), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn answer_rental(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RentalAnswer>) -> Result<Answer> {
+pub async fn answer_rental(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<RentalAnswer>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let words = optional(&body.answer);
     match body.state.as_str() {
         "approved" | "withdrawn" => {}

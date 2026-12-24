@@ -20,7 +20,7 @@ use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, event};
 use crate::db::not_long;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewPayLink {
@@ -41,8 +41,9 @@ pub struct PayLinkMade {
 /// Make a link with which a payer pays what is due. It replaces the one made before, and works for 30 days.
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/pay-link", operation_id = "makePayLink", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewPayLink,
     responses((status = 201, body = PayLinkMade), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewPayLink>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewPayLink>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     if !["card", "bank"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose a card or a bank account."));
     }
@@ -530,9 +531,10 @@ async fn ask_reader(app: &App, id: Uuid) -> Result<Option<String>> {
 /// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.
 #[utoipa::path(post, path = "/v1/payments/{id}/let-go", operation_id = "letGoOfPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = LetGo,
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LetGo>) -> Result<Json<Payment>> {
+pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<LetGo>) -> Result<Json<Payment>> {
     caller.need_any(&["billing.refund"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut tx = app.pool.begin().await?;
     let (_, pay) = payments::held(&mut tx, id).await?;
     tx.commit().await?;
@@ -605,9 +607,10 @@ fn waits(pay: &Pay) -> bool {
 /// Say that a payment without an answer is there at the provider, with the provider's number for it. Harbor goes on waiting for the notice, keeps the payment on the list, and charges nothing else meanwhile. Without a number, take that back.
 #[utoipa::path(post, path = "/v1/payments/{id}/found", operation_id = "foundPaymentAtProvider", tag = "Billing", params(("id" = Uuid, Path)), request_body = FoundThere,
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn found(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<FoundThere>) -> Result<Json<Payment>> {
+pub async fn found(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<FoundThere>) -> Result<Json<Payment>> {
     caller.need_any(&["billing.refund"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut tx = app.pool.begin().await?;
     not_long(&mut tx).await?;
     let (payer, pay) = payments::held(&mut tx, id).await?;
@@ -665,8 +668,9 @@ pub struct PretendToPay {
 /// Finish the demo provider's pretend page for paying. It sends the same signed notice a real provider would.
 #[utoipa::path(post, path = "/v1/payments/{id}/pretend", operation_id = "pretendToPay", tag = "Billing", params(("id" = Uuid, Path)), request_body = PretendToPay,
     responses((status = 200, body = Payment), (status = 409, body = Problem)))]
-pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<PretendToPay>) -> Result<Json<Payment>> {
+pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<PretendToPay>) -> Result<Json<Payment>> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let mut db = app.pool.acquire().await?;
     let Payment { row, .. } = payments::one(&mut db, id).await?;
     caller.need_of("billing.write", row.club_id, "payment")?;

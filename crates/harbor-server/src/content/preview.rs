@@ -17,7 +17,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::catalog::{self, Policy, Price, Shelf, Version, Who};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -94,8 +94,9 @@ pub struct Preview {
 /// Drafts in the same release count too. Changes nothing.
 #[utoipa::path(post, path = "/v1/content/{id}/preview", operation_id = "previewContent", tag = "Content", params(("id" = Uuid, Path)), request_body = AskPreview,
     responses((status = 200, body = Preview), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(mut ask): Json<AskPreview>) -> Result<Json<Preview>> {
+pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, ask: Sent<AskPreview>) -> Result<Json<Preview>> {
     let allowed = drafts(&caller)?;
+    let Json(mut ask) = ask?;
     if !overlaps(&allowed, &[ask.club_id]) {
         return Err(Error::forbidden("Your role does not cover this club."));
     }

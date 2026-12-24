@@ -19,7 +19,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 const KEY: &str = "booking:";
 
@@ -262,9 +262,10 @@ pub struct BillFee {
 /// Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once. Only a person can.
 #[utoipa::path(post, path = "/v1/bookings/{id}/bill-fee", operation_id = "billBookingFee", tag = "Billing", params(("id" = Uuid, Path)), request_body = BillFee,
     responses((status = 201, body = Invoice), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<BillFee>) -> Result<Answer> {
+pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<BillFee>) -> Result<Answer> {
     caller.person()?;
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     if !body.not_charged_elsewhere {
         return Err(Error::invalid("not_charged_elsewhere", "Make sure first that the other system has not charged it."));
     }
@@ -311,9 +312,10 @@ pub struct WaivedFee {
 /// Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. Only a person can.
 #[utoipa::path(post, path = "/v1/bookings/{id}/waive-fee", operation_id = "waiveBookingFee", tag = "Billing", params(("id" = Uuid, Path)), request_body = WaiveFee,
     responses((status = 200, body = WaivedFee), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<WaiveFee>) -> Result<Answer> {
+pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<WaiveFee>) -> Result<Answer> {
     caller.person()?;
     caller.need_any(&["bookings.write"])?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/bookings/{id}/waive-fee"));
     let tx = &mut change.tx;

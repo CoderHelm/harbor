@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{self, Answer, Begin, Secret, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct ApiKey {
@@ -84,10 +84,11 @@ pub struct NewKey {
 /// Make a key. It is in this answer and nowhere else.
 #[utoipa::path(post, path = "/v1/keys", operation_id = "makeKey", tag = "Administration", request_body = NewKey,
     responses((status = 201, body = MadeKey), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn make(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewKey>) -> Result<Answer> {
+pub async fn make(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewKey>) -> Result<Answer> {
     caller.need("settings.manage")?;
     caller.person()?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let name = body.name.trim();
     if name.is_empty() || name.len() > 100 {
         return Err(Error::invalid("name", "Say what the key is for, in up to 100 characters."));

@@ -20,7 +20,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// Who pays, at which club.
 #[derive(FromRow, Clone)]
@@ -920,8 +920,9 @@ pub fn may_bill(caller: &Caller, payer: &Payer) -> Result<()> {
 
 /// Bill somebody for something that is not a membership. A key can bill only an account that Harbor does not charge by itself.
 #[utoipa::path(post, path = "/v1/invoices", operation_id = "createInvoice", tag = "Billing", request_body = NewInvoice, responses((status = 201, body = Invoice), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewInvoice>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewInvoice>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     if body.lines.is_empty() || body.lines.len() > 100 {
         return Err(Error::invalid("lines", "Add between 1 and 100 lines."));
     }
@@ -987,10 +988,11 @@ pub fn reason(text: &str) -> Result<&str> {
 /// Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. Only a person can.
 #[utoipa::path(post, path = "/v1/invoices/{id}/credit", operation_id = "creditInvoice", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewCredit,
     responses((status = 201, body = Invoice), (status = 422, body = Problem)))]
-pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewCredit>) -> Result<Answer> {
+pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewCredit>) -> Result<Answer> {
     caller.person()?;
     caller.need_any(&["billing.write"])?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/invoices/{id}/credit"));
     let tx = &mut change.tx;
@@ -1035,15 +1037,10 @@ pub struct NewInstallment {
 /// Let what is left on an invoice be paid in parts. Each part is charged on its day. Only a person can.
 #[utoipa::path(post, path = "/v1/invoices/{id}/installments", operation_id = "payInInstallments", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewInstallments,
     responses((status = 201, body = Invoice), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn installments(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<NewInstallments>,
-) -> Result<Answer> {
+pub async fn installments(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewInstallments>) -> Result<Answer> {
     caller.person()?;
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/invoices/{id}/installments"));
     let tx = &mut change.tx;
     let account: Option<Uuid> =
