@@ -526,10 +526,11 @@ async fn a_visitor_is_one_role_at_a_time_with_its_own_rights(pool: PgPool) {
     assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "as": "front-desk" })).await.status, 200);
     let new = a.send("POST", "/v1/people", json!({ "first_name": "Quillon", "last_name": "Zebedee", "home_club_id": harbour })).await;
     assert_eq!(new.status, 201, "{}", new.body);
-    let by: String = sqlx::query_scalar("SELECT actor->>'name' FROM platform.audit_log WHERE action = 'person.created' ORDER BY occurred_at DESC, id DESC LIMIT 1")
-        .fetch_one(&place.pool)
-        .await
-        .unwrap();
+    let by: String =
+        sqlx::query_scalar("SELECT actor->>'name' FROM platform.audit_log WHERE action = 'person.created' ORDER BY occurred_at DESC, id DESC LIMIT 1")
+            .fetch_one(&place.pool)
+            .await
+            .unwrap();
     assert_eq!(by, "Jo Ek");
     end(&main).await;
 }
