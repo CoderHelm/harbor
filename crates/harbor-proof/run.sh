@@ -11,7 +11,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cargo=${CARGO:-cargo}
 story=${1:-}
-parts=${PROOF_PARTS:-functions stories readers months companies waiting changed crossed worlds beside companies_beside people links letting_go left_out one_bill steps teams updated}
+parts=${PROOF_PARTS:-functions stories readers months companies waiting changed crossed worlds beside companies_beside people links letting_go left_out one_bill steps billed_again teams updated}
 target=${PROOF_TARGET:-$root/target}
 mkdir -p "$target"
 work=$(mktemp -d "$target/proof.XXXXXX")
@@ -130,9 +130,8 @@ prove companies "$@"
 prove waiting "$@"
 prove changed "$@"
 prove crossed "$@"
-# These two are only told when they are named. tally.py says why.
+# This one is only told when it is named. tally.py says why.
 prove settlement "$@"
-prove billed_again "$@"
 prove worlds "$@"
 prove beside "$@"
 prove companies_beside "$@"
@@ -142,6 +141,7 @@ prove letting_go "$@"
 prove left_out "$@"
 prove one_bill "$@"
 prove steps "$@"
+prove billed_again "$@"
 # Harbor tries again after two of its transactions waited for each other, so no story fails of it. The database says who they were.
 deadlocks=$(docker logs "$name" 2>&1 | grep -A 14 'deadlock detected' | head -n 200 || true)
 if [ -n "$deadlocks" ]; then printf '== transactions that waited for each other\n%s\n' "$deadlocks"; fi
