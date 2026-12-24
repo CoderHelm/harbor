@@ -435,19 +435,34 @@ async fn a_day_that_is_not_over_is_not_compared(pool: PgPool) {
     }
 }
 
-async fn sums(t: &Town) -> Vec<(String, NaiveDate, Uuid, i64, i64)> {
-    sqlx::query_as("SELECT number, on_date, club_id, value, things FROM platform.report_day ORDER BY 1, 2, 3").fetch_all(&t.app.pool).await.unwrap()
+type Sums = Vec<(String, NaiveDate, String, i64, Vec<i64>)>;
+
+/// Everything that is kept, for each club and split by class and hour.
+async fn sums(t: &Town) -> Sums {
+    sqlx::query_as(
+        "SELECT number, on_date, club_id::text, value, things || parts FROM platform.report_day
+         UNION ALL SELECT split, on_date, key, value, parts FROM platform.report_day_split ORDER BY 1, 2, 3",
+    )
+    .fetch_all(&t.app.pool)
+    .await
+    .unwrap()
 }
 
-/// Counts what is due and holds it against sums made from nothing. Answers whether something is other than before.
-async fn keeps_up(t: &Town, before: &mut Vec<(String, NaiveDate, Uuid, i64, i64)>) -> bool {
+/// Counts what is due, and then everything from nothing. Answers both.
+async fn kept_and_counted(t: &Town) -> (Sums, Sums) {
     assert_eq!(harbor::reports::keep(&t.app, Utc::now()).await.unwrap(), 0);
-    let now = sums(t).await;
-    t.sql("DELETE FROM platform.report_day").await.unwrap();
+    let kept = sums(t).await;
+    t.sql("DELETE FROM platform.report_day; DELETE FROM platform.report_day_split").await.unwrap();
     harbor::reports::keep(&t.app, Utc::now()).await.unwrap();
-    assert!(now == sums(t).await, "a change was not seen");
-    let other = now != *before;
-    *before = now;
+    (kept, sums(t).await)
+}
+
+/// Holds what is kept against sums made from nothing. Answers whether something is other than before.
+async fn keeps_up(t: &Town, before: &mut Sums) -> bool {
+    let (kept, counted) = kept_and_counted(t).await;
+    assert!(kept == counted, "a change was not seen");
+    let other = kept != *before;
+    *before = kept;
     other
 }
 
@@ -462,14 +477,16 @@ async fn a_kept_sum_follows_every_change(pool: PgPool) {
     assert!(!keeps_up(&t, &mut was).await);
     let changes = [
         ("somebody is marked later", format!("UPDATE bookings.booking SET state = 'attended' WHERE session_id = '{session}' AND state = 'booked'")),
+        ("the class has more places", format!("UPDATE bookings.session SET capacity = capacity + 5 WHERE id = '{session}'")),
+        ("it began at another hour", format!("UPDATE bookings.session SET starts_at = starts_at - interval '2 hours' WHERE id = '{session}'")),
         ("the class moves to another day", format!("UPDATE bookings.session SET on_date = on_date - 7 WHERE id = '{session}'")),
         ("the class was at the other club", format!("UPDATE bookings.session SET club_id = '{}' WHERE id = '{session}'", t.other)),
         ("the class is called off", format!("UPDATE bookings.session SET state = 'cancelled', cancel_reason = 'The room is closed' WHERE id = '{session}'")),
         ("a membership began earlier", format!("UPDATE memberships.membership SET starts_on = starts_on - 3 WHERE id = '{held}'")),
         ("the club has another clock", format!("UPDATE platform.club SET time_zone = 'Pacific/Auckland' WHERE id = '{}'", t.club)),
     ];
-    // Late in the evening in Denver, which is the next day in Auckland.
-    change(&t, held, 1, "cancel", "done", (ago(20), "23:30", "America/Denver"), json!({})).await;
+    // Late in the evening in New York, which is the next day in Auckland.
+    change(&t, held, 1, "cancel", "done", (ago(20), "23:30", "America/New_York"), json!({})).await;
     assert!(keeps_up(&t, &mut was).await, "somebody cancels");
     for (what, sql) in changes {
         t.sql(&sql).await.unwrap();
@@ -481,6 +498,14 @@ async fn a_kept_sum_follows_every_change(pool: PgPool) {
     assert!(keeps_up(&t, &mut was).await, "and counts where it began");
     t.sql(&format!("UPDATE memberships.membership SET void_from = starts_on, state = 'ended', ends_on = starts_on WHERE id = '{held}'")).await.unwrap();
     assert!(keeps_up(&t, &mut was).await, "it is taken back");
+    // This test sees it when nobody says that something changed.
+    t.sql(&format!(
+        "ALTER TABLE memberships.membership DISABLE TRIGGER report_changed; UPDATE memberships.membership SET void_from = NULL WHERE id = '{held}'"
+    ))
+    .await
+    .unwrap();
+    let (kept, counted) = kept_and_counted(&t).await;
+    assert_ne!(kept, counted);
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.report_day_changed").fetch_one(&t.app.pool).await.unwrap(), 0);
 }
 
@@ -587,6 +612,42 @@ async fn attendance_adds_up_however_it_is_split(pool: PgPool) {
     assert_eq!((one["total"]["came"].as_i64(), one["clubs"].as_i64(), &one["rows"][0]["id"]), (Some(3), Some(1), &json!(t.other)));
     let same = me.get(&format!("/v1/reports/attendance?days=7&to={}", ago(1))).await.body;
     assert_eq!((&same["from"], &same["total"]), (&json!(ago(7)), &total));
+    // The same from kept sums, where only the last days are counted.
+    let without = |mut r: Value| {
+        r.as_object_mut().unwrap().remove("as_of");
+        r
+    };
+    let mut counted = vec![];
+    for by in ["class", "coach", "room", "hour", "weekday", "club"] {
+        counted.push((by, without(ask(&format!("&by={by}")).await)));
+    }
+    let of_one = without(ask(&format!("&scope=club:{}", t.club)).await);
+    harbor::reports::keep(&t.app, Utc::now()).await.unwrap();
+    for (by, counted) in &counted {
+        assert_eq!(without(ask(&format!("&by={by}")).await), *counted, "{by} from kept sums");
+    }
+    assert_eq!(without(ask(&format!("&scope=club:{}", t.club)).await), of_one);
+    // They are really read: one that is put wrong shows, in the split it belongs to and nowhere else, and a new club, which had nothing then, does not undo them.
+    let wrong = async |sql: String| t.sql(&sql).await.unwrap();
+    wrong(format!("UPDATE platform.report_day_split SET value = value + 100 WHERE split = 'class' AND on_date = '{}'", ago(3))).await;
+    for (by, counted) in &counted {
+        assert_eq!(without(ask(&format!("&by={by}")).await) == *counted, *by != "class", "{by}");
+    }
+    wrong(format!("UPDATE platform.report_day SET value = value + 100 WHERE number = 'attendance' AND on_date = '{}'", ago(3))).await;
+    assert_eq!(ask("&by=club").await["total"]["came"], 114);
+    wrong(
+        "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES (gen_random_uuid(), 'Tidewater East', 'America/New_York', 'USD', 'US')"
+            .into(),
+    )
+    .await;
+    let more = ask("&by=club").await;
+    assert_eq!((&more["total"]["came"], &more["clubs"]), (&json!(114), &json!(3)));
+    // Too many to read one by one: what has a sum is answered, and the others say what to do.
+    wrong(format!("UPDATE platform.report_day SET parts[1] = 500000 WHERE number = 'attendance' AND on_date = '{}'", ago(3))).await;
+    for (by, status) in [("class", 200), ("hour", 200), ("weekday", 200), ("club", 200), ("room", 422), ("coach", 422)] {
+        assert_eq!(me.get(&format!("/v1/reports/attendance?{span}&by={by}")).await.status, status, "{by}");
+    }
+    t.sql("DELETE FROM platform.report_day; DELETE FROM platform.report_day_split").await.unwrap();
     let year = ask("&against=year").await;
     assert_eq!((&year["before_to"], &year["total"]["before"], year["clubs_compared"].as_i64()), (&json!(ago(365)), &json!(null), Some(0)));
 

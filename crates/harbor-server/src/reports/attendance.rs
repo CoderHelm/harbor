@@ -2,13 +2,15 @@ use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::extract::{Query, State};
-use chrono::{DateTime, Days, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Days, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::numbers::{ATTENDANCE, CLASSES, CLASSES_OF, CLASSES_ON, NOT_MARKED, Number, find};
 use super::overview::percent;
+use super::sums::{SPLIT, ready};
 use super::{Reach, moment, reaches, scope};
 use crate::app::App;
 use crate::auth::Caller;
@@ -17,6 +19,11 @@ use crate::error::{Error, Result};
 /// The longest span, 52 weeks. It never reaches into the year before it.
 const LONGEST: i64 = 364;
 const MOST_ROWS: usize = 500;
+/// The most classes that are read one by one for an answer, and for each coach, which takes longer. Four weeks at 250 clubs, and one.
+const MOST_READ: i64 = 400_000;
+const MOST_LED: i64 = 100_000;
+/// The most days of a club that are counted because their sums are not there yet.
+const MOST_COUNTED: usize = 14_000;
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -134,12 +141,10 @@ fn names(by: &str) -> Option<&'static str> {
 
 const WEEKDAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-#[derive(FromRow)]
+/// Classes added up, for a club, a day or whatever a row stands for.
+#[derive(FromRow, Default, Clone)]
 struct Group {
     key: Option<String>,
-    day: Option<NaiveDate>,
-    /// 1 for a row, 2 for a day, 3 for all of it.
-    part: i32,
     classes: i64,
     places: i64,
     booked: i64,
@@ -150,7 +155,6 @@ struct Group {
     now: i64,
     before: i64,
     comparable: bool,
-    clubs_compared: i64,
 }
 
 impl Group {
@@ -169,6 +173,85 @@ impl Group {
             percent: before.and_then(|b| percent(self.now, b)),
         }
     }
+
+    fn add(&mut self, other: &Group) {
+        self.classes += other.classes;
+        self.places += other.places;
+        self.booked += other.booked;
+        self.came += other.came;
+        self.no_shows += other.no_shows;
+        self.late_cancellations += other.late_cancellations;
+        self.not_marked += other.not_marked;
+        self.now += other.now;
+        self.before += other.before;
+        self.comparable |= other.comparable;
+    }
+}
+
+/// One club, one day, or all of it.
+#[derive(FromRow)]
+struct Whole {
+    #[sqlx(flatten)]
+    sums: Group,
+    club_id: Option<Uuid>,
+    day: Option<NaiveDate>,
+    clubs_compared: i64,
+    /// The classes of both spans.
+    read: i64,
+    /// The days on which a club had classes in only one of the spans.
+    alone_clubs: Vec<Uuid>,
+    alone_days: Vec<NaiveDate>,
+}
+
+/// How the clubs did on each day, from the sums that are kept and, for the days $2 that have none, from the classes.
+fn wholes(number: &Number) -> String {
+    format!(
+        "WITH k AS MATERIALIZED (SELECT club_id, on_date AS day, value, parts FROM platform.report_day
+             WHERE number = $6 AND on_date = ANY($5) AND club_id = ANY($1) AND things > 0
+             UNION ALL SELECT club_id, day, value, parts FROM ({}) c),
+           p AS MATERIALIZED (SELECT club_id, CASE WHEN day >= $3 THEN day ELSE day + $4::int END AS day, min(day) AS on_date, count(*) = 2 AS pair, sum(parts[1]) AS read,
+             coalesce(sum(parts[1]) FILTER (WHERE day >= $3), 0) AS classes, coalesce(sum(parts[2]) FILTER (WHERE day >= $3), 0) AS places,
+             coalesce(sum(parts[3]) FILTER (WHERE day >= $3), 0) AS booked, coalesce(sum(value) FILTER (WHERE day >= $3), 0) AS came,
+             coalesce(sum(parts[4]) FILTER (WHERE day >= $3), 0) AS no_shows, coalesce(sum(parts[5]) FILTER (WHERE day >= $3), 0) AS late_cancellations,
+             coalesce(sum(parts[6]) FILTER (WHERE day >= $3), 0) AS not_marked, coalesce(sum(value) FILTER (WHERE day < $3), 0) AS before
+             FROM k GROUP BY 1, 2)
+         SELECT NULL::text AS key, club_id, day, coalesce(sum(classes), 0)::bigint AS classes, coalesce(sum(places), 0)::bigint AS places, coalesce(sum(booked), 0)::bigint AS booked,
+           coalesce(sum(came), 0)::bigint AS came, coalesce(sum(no_shows), 0)::bigint AS no_shows, coalesce(sum(late_cancellations), 0)::bigint AS late_cancellations,
+           coalesce(sum(not_marked), 0)::bigint AS not_marked, coalesce(sum(came) FILTER (WHERE pair), 0)::bigint AS now, coalesce(sum(before) FILTER (WHERE pair), 0)::bigint AS before,
+           coalesce(bool_or(pair), false) AS comparable, coalesce(sum(read), 0)::bigint AS read,
+           CASE WHEN grouping(club_id, day) = 3 THEN (SELECT count(DISTINCT club_id) FROM p WHERE pair) ELSE 0 END AS clubs_compared,
+           CASE WHEN grouping(club_id, day) = 3 THEN ARRAY(SELECT club_id FROM p WHERE NOT pair ORDER BY club_id, on_date) ELSE '{{}}' END AS alone_clubs,
+           CASE WHEN grouping(club_id, day) = 3 THEN ARRAY(SELECT on_date FROM p WHERE NOT pair ORDER BY club_id, on_date) ELSE '{{}}' END AS alone_days
+         FROM p GROUP BY GROUPING SETS ((club_id), (day), ())",
+        number.summed()
+    )
+}
+
+/// The classes for each `key`. For the days $5 from what is kept for all clubs together, less the clubs $6 on the days $7, which have
+/// nothing to be compared with. For the days $2 from the classes of the clubs $1.
+fn split(key: &str, by: &str) -> String {
+    let more = match by {
+        "coach" => LED,
+        "hour" => "JOIN platform.club c ON c.id = s.club_id",
+        _ => "",
+    };
+    format!(
+        "WITH alone AS (SELECT * FROM unnest($6::uuid[], $7::date[]) z (club_id, day)),
+           x AS (SELECT key, on_date AS day, parts[1] AS classes, parts[2] AS places, parts[3] AS booked, value AS came, parts[4] AS no_shows, parts[5] AS late_cancellations,
+               parts[6] AS not_marked, parts[1] AS compared, value AS came_compared
+             FROM platform.report_day_split WHERE split = $4 AND on_date = ANY($5)
+             UNION ALL SELECT {key}, s.on_date, 0, 0, 0, 0, 0, 0, 0, -1, -s.came FROM {CLASSES} JOIN alone z ON z.club_id = s.club_id AND z.day = s.on_date {more}
+               WHERE s.on_date = ANY($5) AND {CLASSES_ON}
+             UNION ALL SELECT {key}, s.on_date, 1, s.capacity, s.taken, s.came, s.missed, s.cancelled_late, {NOT_MARKED}::int,
+               (z.day IS NULL)::int, CASE WHEN z.day IS NULL THEN s.came ELSE 0 END
+             FROM {CLASSES} LEFT JOIN alone z ON z.club_id = s.club_id AND z.day = s.on_date {more} WHERE {CLASSES_OF})
+         SELECT key, coalesce(sum(classes) FILTER (WHERE day >= $3), 0)::bigint AS classes, coalesce(sum(places) FILTER (WHERE day >= $3), 0)::bigint AS places,
+           coalesce(sum(booked) FILTER (WHERE day >= $3), 0)::bigint AS booked, coalesce(sum(came) FILTER (WHERE day >= $3), 0)::bigint AS came,
+           coalesce(sum(no_shows) FILTER (WHERE day >= $3), 0)::bigint AS no_shows, coalesce(sum(late_cancellations) FILTER (WHERE day >= $3), 0)::bigint AS late_cancellations,
+           coalesce(sum(not_marked) FILTER (WHERE day >= $3), 0)::bigint AS not_marked, coalesce(sum(came_compared) FILTER (WHERE day >= $3), 0)::bigint AS now,
+           coalesce(sum(came_compared) FILTER (WHERE day < $3), 0)::bigint AS before, coalesce(sum(compared), 0) > 0 AS comparable
+         FROM x GROUP BY key"
+    )
 }
 
 fn part(of: i64, all: i64) -> Option<f64> {
@@ -234,6 +317,7 @@ pub async fn report_attendance(State(app): State<App>, caller: Caller, Query(q):
         .bind(only)
         .fetch_all(&mut *tx)
         .await?;
+    let there = clubs.len();
     let clubs: Vec<(Uuid, NaiveDate)> = clubs.into_iter().filter(|(id, _)| sees(*id)).collect();
     let over = clubs.iter().map(|(_, today)| *today).min().unwrap_or_else(|| Utc::now().date_naive()) - Days::new(1);
     let to = q.to.unwrap_or(over);
@@ -262,29 +346,59 @@ pub async fn report_attendance(State(app): State<App>, caller: Caller, Query(q):
     let span: Vec<NaiveDate> = from.iter_days().take(length as usize).collect();
     let days: Vec<NaiveDate> = span.iter().copied().chain(span.iter().map(|d| *d - earlier)).collect();
 
-    let more = match by {
-        "coach" => LED,
-        "hour" => "JOIN platform.club c ON c.id = s.club_id",
-        _ => "",
-    };
-    let sql = format!(
-        "WITH x AS MATERIALIZED (SELECT {key} AS key, s.club_id, s.on_date >= $3 AS now, CASE WHEN s.on_date >= $3 THEN s.on_date ELSE s.on_date + $4::int END AS day,
-             s.capacity, s.taken, s.came, s.missed, s.cancelled_late, {} AS open
-           FROM {} {more} WHERE {}),
-         both_days AS (SELECT club_id, day FROM x GROUP BY 1, 2 HAVING bool_or(now) AND bool_or(NOT now))
-         SELECT x.key, x.day, grouping(x.key, x.day) AS part, count(*) FILTER (WHERE now) AS classes, coalesce(sum(capacity) FILTER (WHERE now), 0)::bigint AS places,
-           coalesce(sum(taken) FILTER (WHERE now), 0)::bigint AS booked, coalesce(sum(came) FILTER (WHERE now), 0)::bigint AS came,
-           coalesce(sum(missed) FILTER (WHERE now), 0)::bigint AS no_shows, coalesce(sum(cancelled_late) FILTER (WHERE now), 0)::bigint AS late_cancellations,
-           count(*) FILTER (WHERE now AND open) AS not_marked, coalesce(sum(came) FILTER (WHERE now AND b.day IS NOT NULL), 0)::bigint AS now,
-           coalesce(sum(came) FILTER (WHERE NOT now AND b.day IS NOT NULL), 0)::bigint AS before, count(b.day) > 0 AS comparable,
-           (SELECT count(DISTINCT club_id) FROM both_days) AS clubs_compared
-         FROM x LEFT JOIN both_days b ON b.club_id = x.club_id AND b.day = x.day GROUP BY GROUPING SETS ((x.key), (x.day), ())",
-        super::numbers::NOT_MARKED,
-        super::numbers::CLASSES,
-        super::numbers::CLASSES_OF,
-    );
     let ids: Vec<Uuid> = clubs.iter().map(|(id, _)| *id).collect();
-    let groups: Vec<Group> = sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(&ids).bind(&days).bind(from).bind(back as i32).fetch_all(&mut *tx).await?;
+    let number = find(ATTENDANCE).ok_or(Error::NotFound)?;
+    let kept = ready(&mut tx, number, &ids, &days).await?;
+    let counted: Vec<NaiveDate> = days.iter().copied().filter(|d| !kept.contains(d)).collect();
+    if counted.len() * ids.len() > MOST_COUNTED {
+        return Err(Error::invalid("days", "The sums of these days are not ready yet. Choose a shorter time or one club, or ask again in an hour."));
+    }
+    let wholes: Vec<Whole> = sqlx::query_as(sqlx::AssertSqlSafe(wholes(number)))
+        .bind(&ids)
+        .bind(&counted)
+        .bind(from)
+        .bind(back as i32)
+        .bind(&kept)
+        .bind(ATTENDANCE)
+        .fetch_all(&mut *tx)
+        .await?;
+    let mut total = ReportAttended::default();
+    let mut clubs_compared = 0;
+    let mut by_day: BTreeMap<NaiveDate, ReportAttendedDay> = span.iter().map(|d| (*d, ReportAttendedDay { day: *d, came: 0, now: 0, before: None })).collect();
+    let mut by_weekday: BTreeMap<u32, Group> = BTreeMap::new();
+    let mut groups = Vec::new();
+    let (mut read_all, mut alone) = (0, (vec![], vec![]));
+    for w in wholes {
+        match (w.club_id, w.day) {
+            (Some(club), _) if by == "club" => groups.push(Group { key: Some(club.to_string()), ..w.sums }),
+            (Some(_), _) => {}
+            (None, Some(day)) => {
+                let sums = w.sums.sums();
+                by_day.insert(day, ReportAttendedDay { day, came: sums.came, now: sums.now, before: sums.before });
+                by_weekday.entry(day.weekday().number_from_monday()).or_default().add(&w.sums);
+            }
+            (None, None) => (total, clubs_compared, read_all, alone) = (w.sums.sums(), w.clubs_compared, w.read, (w.alone_clubs, w.alone_days)),
+        }
+    }
+    if by == "weekday" {
+        groups.extend(by_weekday.into_iter().map(|(n, g)| Group { key: Some(n.to_string()), ..g }));
+    } else if by != "club" {
+        // What is kept is for all clubs together, so it serves only those who see them all.
+        let (from_sums, from_classes) = if SPLIT.contains(&by) && ids.len() == there && only.is_none() { (&kept[..], &counted) } else { (&[][..], &days) };
+        if from_sums.is_empty() && read_all > if by == "coach" { MOST_LED } else { MOST_READ } {
+            return Err(Error::invalid("scope", "These are too many classes to split this way. Choose one club or a shorter time."));
+        }
+        groups = sqlx::query_as(sqlx::AssertSqlSafe(split(key, by)))
+            .bind(&ids)
+            .bind(from_classes)
+            .bind(from)
+            .bind(by)
+            .bind(from_sums)
+            .bind(alone.0)
+            .bind(alone.1)
+            .fetch_all(&mut *tx)
+            .await?;
+    }
 
     let known: BTreeMap<String, (String, Option<String>)> = match names(by) {
         None => BTreeMap::new(),
@@ -296,29 +410,20 @@ pub async fn report_attendance(State(app): State<App>, caller: Caller, Query(q):
     };
     tx.commit().await?;
 
-    let mut total = ReportAttended::default();
-    let mut clubs_compared = 0;
-    let mut by_day: BTreeMap<NaiveDate, ReportAttendedDay> = span.iter().map(|d| (*d, ReportAttendedDay { day: *d, came: 0, now: 0, before: None })).collect();
-    let mut rows = Vec::new();
-    for g in groups {
-        let sums = g.sums();
-        match (g.part, g.day) {
-            (3, _) => (total, clubs_compared) = (sums, g.clubs_compared),
-            (2, Some(day)) => {
-                by_day.insert(day, ReportAttendedDay { day, came: sums.came, now: sums.now, before: sums.before });
-            }
-            _ => {
-                let (name, club_name) = match (&g.key, by) {
-                    (None, "coach") => ("No coach".into(), None),
-                    (None, _) => ("No room".into(), None),
-                    (Some(hour), "hour") => (format!("{hour}:00"), None),
-                    (Some(day), "weekday") => (day.parse().ok().and_then(|n: usize| WEEKDAYS.get(n.wrapping_sub(1))).copied().unwrap_or_default().into(), None),
-                    (Some(id), _) => known.get(id).cloned().unwrap_or_default(),
-                };
-                rows.push(ReportAttendedRow { id: g.key.unwrap_or_else(|| "none".into()), name, club_name, sums });
-            }
-        }
-    }
+    let mut rows: Vec<ReportAttendedRow> = groups
+        .into_iter()
+        .map(|g| {
+            let sums = g.sums();
+            let (name, club_name) = match (&g.key, by) {
+                (None, "coach") => ("No coach".into(), None),
+                (None, _) => ("No room".into(), None),
+                (Some(hour), "hour") => (format!("{hour}:00"), None),
+                (Some(day), "weekday") => (day.parse().ok().and_then(|n: usize| WEEKDAYS.get(n.wrapping_sub(1))).copied().unwrap_or_default().into(), None),
+                (Some(id), _) => known.get(id).cloned().unwrap_or_default(),
+            };
+            ReportAttendedRow { id: g.key.unwrap_or_else(|| "none".into()), name, club_name, sums }
+        })
+        .collect();
     let words: Vec<String> = q.search.unwrap_or_default().to_lowercase().split_whitespace().map(Into::into).collect();
     rows.retain(|r| {
         let its = format!("{} {}", r.name, r.club_name.as_deref().unwrap_or_default()).to_lowercase();
