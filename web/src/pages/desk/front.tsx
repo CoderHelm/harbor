@@ -136,6 +136,11 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     if (now && person !== id) safely(() => { read(id, name, came); }); else read(id, name, came);
   };
 
+  const guest = (g: Schemas["Guest"]) => {
+    const it: Answer = { kind: "guest", guest: g, again: false };
+    if (now) safely(() => show(it)); else show(it, true);
+  };
+
   const add = (item: Schemas["Shelf"]) => { setBasket((b) => oneMore(b, item)); setSelling(true); };
   const scan = useMutation({
     mutationFn: ({ value, key }: { value: string; key: Once }) => ask(api.POST("/v1/desk/scan", { headers: key, body: { club_id: club.id, point_id: point?.id, text: value } })),
@@ -167,7 +172,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const ready = Boolean(found.data) && !found.isPlaceholderData && typed === text.trim();
   const hits: Hit[] = typed.length > 1 && found.data ? [
     ...found.data.people.map((p) => personHit(p, typed, () => go(p.person_id, p.name))),
-    ...found.data.guests.map((g) => guestHit(g, () => safely(() => show({ kind: "guest", guest: g, again: false })))),
+    ...found.data.guests.map((g) => guestHit(g, () => guest(g))),
     ...found.data.items.map((i) => itemHit(i, () => { add(i); setText(""); })),
   ] : [];
   const [at, setAt] = useState(0);
@@ -214,7 +219,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
         selling={basket.length > 0} onNext={goNext} onDone={(answer) => { setNow(answer); refresh(); }} onClear={clear}
       />
     );
-    return <Ready club={club} onGuest={(guest) => safely(() => show({ kind: "guest", guest, again: false }))} onAddGuest={() => setPanel("guest")} onNext={floor.data?.waiting.length ? goNext : undefined} />;
+    return <Ready club={club} onGuest={guest} onAddGuest={() => setPanel("guest")} onNext={floor.data?.waiting.length ? goNext : undefined} />;
   };
   return (
     <div className="desk">
@@ -252,7 +257,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
         </div>
         <Sell club={club} point={point?.id} card={card ?? undefined} lines={basket} onChange={setBasket} onClose={() => setSelling(false)} onDrawer={() => setPanel("drawer")} onSold={() => { if (person) read(person); }} key={person ?? "nobody"} />
       </div>
-      {panel === "guest" && <GuestDialog club={club} host={card ? { id: card.person_id, name: `${card.first_name} ${card.last_name}` } : null} onClose={close} onDone={(guest) => { refresh(); show({ kind: "guest", guest, again: false }); }} />}
+      {panel === "guest" && <GuestDialog club={club} host={card ? { id: card.person_id, name: `${card.first_name} ${card.last_name}` } : null} onClose={close} onDone={(g) => { close(); refresh(); guest(g); }} />}
       {leaving && (
         <Dialog title="Leave this sale?" onClose={() => setLeaving(undefined)}>
           <p>{many(basket.reduce((n, l) => n + l.quantity, 0), "item")} not paid for.</p>

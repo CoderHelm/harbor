@@ -109,6 +109,7 @@ pub struct StockFilter {
 #[utoipa::path(get, path = "/v1/stock", operation_id = "listStock", tag = "Stock", params(StockFilter), responses((status = 200, body = Vec<Shelf>)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<StockFilter>) -> Result<Json<Vec<Shelf>>> {
     caller.need_at("desk.use", q.club_id)?;
+    crate::access::Club::read(&mut *app.pool.acquire().await?, q.club_id).await?;
     let search = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
     Ok(Json(
         sqlx::query_as(crate::db::fixed(format!(
@@ -313,6 +314,14 @@ pub struct Movement {
     responses((status = 200, body = Vec<Movement>)))]
 pub async fn movements(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<crate::access::AtClub>) -> Result<Json<Vec<Movement>>> {
     caller.need_at("desk.use", q.club_id)?;
+    let here: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM desk.item_club WHERE item_id = $1 AND club_id = $2)")
+        .bind(id)
+        .bind(q.club_id)
+        .fetch_one(&app.pool)
+        .await?;
+    if !here {
+        return Err(Error::not_found("item"));
+    }
     Ok(Json(
         sqlx::query_as(
             "SELECT m.id, m.kind, m.quantity, m.reason, m.sale_id, m.actor->>'name' AS by, m.created_at,

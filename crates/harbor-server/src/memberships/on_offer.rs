@@ -57,6 +57,7 @@ pub struct DeskPlans {
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<DeskPlanFind>) -> Result<Json<DeskPlans>> {
     caller.need_at("desk.use", q.club_id)?;
     let mut db = app.pool.acquire().await?;
+    crate::access::Club::read(&mut db, q.club_id).await?;
     let today = store::club_today(&mut db, q.club_id).await?;
     let mut plans: Vec<DeskPlan> = sqlx::query_as(
         "WITH sold AS (SELECT plan_id, count(*) AS n FROM memberships.membership WHERE club_id = $1 AND starts_on BETWEEN $2::date - 90 AND $2::date + 90 GROUP BY plan_id)

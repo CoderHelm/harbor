@@ -592,3 +592,43 @@ async fn the_desk_is_told_what_to_do(pool: PgPool) {
     assert_eq!((put(photo.clone()).await, put(b"<svg onload=alert(1)>".to_vec()).await), (204, 422));
     assert_eq!(p.staff.get(&format!("/v1/people/{}/photo", p.leo)).await.bytes, photo);
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nothing_is_said_about_what_is_not_there(pool: PgPool) {
+    let p = place(pool).await;
+    let none = Uuid::now_v7();
+    // A list of what belongs to something is not empty when that something is not there.
+    for path in [
+        format!("/v1/desk/people/{}?club_id={none}", p.ada),
+        format!("/v1/desk/people/{none}?club_id={}", p.club),
+        format!("/v1/desk/find?club_id={none}&text=ada"),
+        format!("/v1/desk/floor?club_id={none}"),
+        format!("/v1/desk/entries?club_id={none}"),
+        format!("/v1/desk/guests?club_id={none}"),
+        format!("/v1/desk/plans?club_id={none}"),
+        format!("/v1/desk/sales?club_id={none}"),
+        format!("/v1/desk/sales/{none}"),
+        format!("/v1/desk/drawers?club_id={none}"),
+        format!("/v1/desk/pay-methods?club_id={none}"),
+        format!("/v1/stock?club_id={none}"),
+        format!("/v1/stock/{none}/movements?club_id={}", p.club),
+        format!("/v1/access/rules?club_id={none}"),
+        format!("/v1/document-rules?club_id={none}"),
+        format!("/v1/documents/unsigned?club_id={none}"),
+        format!("/v1/document-templates/{none}"),
+        format!("/v1/document-templates/{none}/publish"),
+        format!("/v1/message-rules?club_id={none}"),
+        format!("/v1/people/{none}/cards"),
+        format!("/v1/people/{none}/entry-code"),
+        format!("/v1/webhooks/{none}"),
+        format!("/v1/webhooks/{none}/deliveries"),
+        format!("/v1/webhook-deliveries/{none}"),
+    ] {
+        let r = p.staff.get(&path).await;
+        assert_eq!(r.status, 404, "{path}: {}", r.body);
+    }
+    // An item of one club has no movements to show at the other.
+    let made = p.made("/v1/stock", json!({ "club_id": p.club, "name": "Lock", "price_minor": 900, "tax_rate": 0, "counted": true, "on_hand": 3 })).await;
+    let moved = async |club: Uuid| p.staff.get(&format!("/v1/stock/{}/movements?club_id={club}", id(&made))).await.status;
+    assert_eq!((moved(p.club).await, moved(p.other_club).await), (axum::http::StatusCode::OK, axum::http::StatusCode::NOT_FOUND));
+}

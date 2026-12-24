@@ -75,7 +75,9 @@ async fn methods_at(db: &mut PgConnection, club: Uuid) -> Result<Vec<PayMethod>>
 #[utoipa::path(get, path = "/v1/desk/pay-methods", operation_id = "listPayMethods", tag = "Desk sales", params(AtClub), responses((status = 200, body = Vec<PayMethod>)))]
 pub async fn methods(State(app): State<App>, caller: Caller, Query(q): Query<AtClub>) -> Result<Json<Vec<PayMethod>>> {
     caller.need_at("desk.use", q.club_id)?;
-    Ok(Json(methods_at(&mut *app.pool.acquire().await?, q.club_id).await?))
+    let mut db = app.pool.acquire().await?;
+    Club::read(&mut db, q.club_id).await?;
+    Ok(Json(methods_at(&mut db, q.club_id).await?))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -739,6 +741,10 @@ pub struct SaleFilter {
 #[utoipa::path(get, path = "/v1/desk/sales", operation_id = "listSales", tag = "Desk sales", params(SaleFilter), responses((status = 200, body = Vec<SaleHead>)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SaleFilter>) -> Result<Json<Vec<SaleHead>>> {
     let clubs = caller.clubs("desk.use")?;
+    if let Some(club) = q.club_id {
+        caller.need_at("desk.use", club)?;
+        Club::read(&mut *app.pool.acquire().await?, club).await?;
+    }
     Ok(Json(
         sqlx::query_as(crate::db::fixed(format!(
             "{HEAD} WHERE ($1::uuid IS NULL OR s.club_id = $1) AND ($2::uuid IS NULL OR s.person_id = $2) AND ($3::bigint IS NULL OR s.number = $3)
@@ -791,6 +797,7 @@ const DRAWER: &str = "SELECT d.id, d.point_id, p.name AS point, d.currency::text
 #[utoipa::path(get, path = "/v1/desk/drawers", operation_id = "listDrawers", tag = "Desk sales", params(AtClub), responses((status = 200, body = Vec<Drawer>)))]
 pub async fn drawers(State(app): State<App>, caller: Caller, Query(q): Query<AtClub>) -> Result<Json<Vec<Drawer>>> {
     caller.need_at("desk.use", q.club_id)?;
+    Club::read(&mut *app.pool.acquire().await?, q.club_id).await?;
     Ok(Json(
         sqlx::query_as(crate::db::fixed(format!("{DRAWER} WHERE d.club_id = $1 ORDER BY d.closed_at DESC NULLS FIRST, d.id DESC LIMIT 20")))
             .bind(q.club_id)
