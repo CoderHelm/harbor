@@ -5877,7 +5877,7 @@ export interface components {
             amount_minor: number;
             /**
              * @description `started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,
-             *     `leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed.
+             *     `joining` for the fee on joining, `leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed.
              */
             kind: string;
             /**
@@ -8637,6 +8637,15 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        JoiningFee: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            /** @description Set when somebody chose to sell it without the fee. */
+            left_out: boolean;
+            /** @description The name of the payer. They pay all of it, also when a company pays a part of the price. */
+            paid_by: string;
+        };
         JournalRow: {
             code: string;
             /** Format: int64 */
@@ -9787,6 +9796,8 @@ export interface components {
              * @description Who holds it.
              */
             holder_id: string;
+            /** @description Sells it without the fee on joining, and why. Only a person with `memberships.except` may. */
+            leave_out_joining_fee?: string | null;
             /**
              * Format: uuid
              * @description Who pays. They need not be covered.
@@ -11397,6 +11408,7 @@ export interface components {
             first_minor: number;
             /** Format: date */
             first_until?: string | null;
+            joining_fee?: components["schemas"]["JoiningFee"] | null;
             /**
              * Format: int64
              * @description The plan's own price, to see a price set by hand against.

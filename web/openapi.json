@@ -18726,7 +18726,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,\n`leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed."
+            "description": "`started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,\n`joining` for the fee on joining, `leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed."
           },
           "membership_id": {
             "type": [
@@ -26962,6 +26962,32 @@
           }
         }
       },
+      "JoiningFee": {
+        "type": "object",
+        "required": [
+          "amount_minor",
+          "currency",
+          "paid_by",
+          "left_out"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "left_out": {
+            "type": "boolean",
+            "description": "Set when somebody chose to sell it without the fee."
+          },
+          "paid_by": {
+            "type": "string",
+            "description": "The name of the payer. They pay all of it, also when a company pays a part of the price."
+          }
+        }
+      },
       "JournalRow": {
         "type": "object",
         "required": [
@@ -30312,6 +30338,13 @@
                 "type": "string",
                 "format": "uuid",
                 "description": "Who holds it."
+              },
+              "leave_out_joining_fee": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Sells it without the fee on joining, and why. Only a person with `memberships.except` may."
               },
               "payer_id": {
                 "type": "string",
@@ -35230,6 +35263,17 @@
               "null"
             ],
             "format": "date"
+          },
+          "joining_fee": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JoiningFee",
+                "description": "What the plan asks for once, on the first bill. It is a part of `outlook.next_payment` too, unless it is left out."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "list_minor": {
             "type": [
