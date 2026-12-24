@@ -484,7 +484,11 @@ fn any_sequence_of_changes_keeps_its_promises() {
     for seed in first..first + seeds {
         let _said = Said(seed);
         let mut dice = Dice(seed.wrapping_mul(7_919));
-        let start = life("2030-01-15", 10_000);
+        let mut start = life("2030-01-15", 10_000);
+        start.charges.push(Charge { on: start.starts_on, amount_minor: 5_000, what: "joining".into(), change_id: id(999), tax_category: None });
+        let joining_fees = |l: &Life| {
+            once(l, d("2030-01-01"), d("2040-01-01")).into_iter().filter(|x| matches!(&x.item, Item::Once { what, .. } if what == "joining")).count()
+        };
         let mut made: Vec<Change> = Vec::new();
         for number in 0..14 {
             // Undoing one is trying again without it. A refusal leaves everything as it was.
@@ -507,6 +511,8 @@ fn any_sequence_of_changes_keeps_its_promises() {
         idle += built.idle.len() as u64;
         let l = &built.life;
 
+        // Whatever comes later, the fee on joining is owed once, unless it was called off.
+        assert_eq!(joining_fees(l), usize::from(l.void_from.is_none()), "seed {seed}");
         never_two("freezes", seed, l.freezes.iter().map(|f| (f.from, f.to)).collect());
         never_two("prices", seed, l.prices.iter().map(|p| (p.from, p.to)).collect());
         never_two("prices for a while", seed, l.extras.iter().map(|p| (p.from, p.to)).collect());
