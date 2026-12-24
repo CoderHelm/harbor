@@ -672,3 +672,98 @@ async fn attendance_adds_up_however_it_is_split(pool: PgPool) {
     let behind = format!("/v1/reports/rows/page?number=attendance&from={}&day={}&by=coach&key={}", ago(7), ago(1), t.coaches[0]);
     assert_eq!(reads.get(&behind).await.status, 403);
 }
+
+/// A membership that began on a day and, with `ended`, had its last day on another.
+async fn held(t: &Town, at_club: Uuid, began: i64, ended: Option<i64>) -> Uuid {
+    let id = membership(t, at_club, began).await;
+    if let Some(days_ago) = ended {
+        let state = if days_ago > 0 { "ended" } else { "active" };
+        sqlx::query("UPDATE memberships.membership SET ends_on = $2, state = $3 WHERE id = $1")
+            .bind(id)
+            .bind(ago(days_ago))
+            .bind(state)
+            .execute(&t.app.pool)
+            .await
+            .unwrap();
+    }
+    id
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn members_at_the_end_are_those_before_and_who_came_less_who_left(pool: PgPool) {
+    let t = Town::new(pool).await;
+    long_open(&t).await;
+    let family = Uuid::now_v7();
+    t.sql(&format!("INSERT INTO catalog.plan (id, name, billing_cadence) VALUES ('{family}', 'Family', 'monthly')")).await.unwrap();
+    // The span is 28 days, up to yesterday.
+    let stays = held(&t, t.club, 100, None).await;
+    held(&t, t.club, 5, None).await;
+    held(&t, t.club, 100, Some(3)).await;
+    held(&t, t.club, 4, Some(2)).await;
+    let moves = held(&t, t.other, 100, None).await;
+    let void = held(&t, t.club, 5, None).await;
+    held(&t, t.club, -1, None).await;
+    held(&t, t.club, 100, Some(-10)).await;
+    let rests = held(&t, t.club, 100, None).await;
+    // Of the span before: one that began then, and one that ended then.
+    held(&t, t.club, 30, None).await;
+    held(&t, t.club, 100, Some(40)).await;
+    t.sql(&format!("UPDATE memberships.membership SET void_from = starts_on WHERE id = '{void}'")).await.unwrap();
+    t.sql(&format!("INSERT INTO memberships.membership_freeze (id, membership_id, starts_on) VALUES (gen_random_uuid(), '{rests}', '{}')", ago(2)))
+        .await
+        .unwrap();
+    change(&t, moves, 1, "transfer_club", "done", (ago(6), "10:00", "America/New_York"), json!({ "from_club": t.club })).await;
+    // It was a family plan until ten days ago. A change that is only planned moves nobody.
+    change(&t, stays, 1, "change_plan", "done", (ago(10), "10:00", "America/New_York"), json!({ "from_plan": family })).await;
+    change(&t, rests, 1, "change_plan", "scheduled", (ago(-10), "10:00", "America/New_York"), json!({ "from_plan": t.plan })).await;
+
+    let me = with_key(&t.app, ALL).await;
+    let all = me.get("/v1/reports/members?by=club").await.body;
+    assert_eq!((all["from"].clone(), all["to"].clone(), all["before_to"].clone()), (json!(ago(28)), json!(ago(1)), json!(ago(29))));
+    let plain = |s: &Value| ["began", "joined", "left", "moved", "members", "frozen", "leaving"].map(|k| s[k].as_i64().unwrap());
+    assert_eq!(plain(&all["total"]), [6, 2, 2, 0, 6, 1, 1]);
+    // The other club had no members before, so it stands in no comparison.
+    assert_eq!((all["clubs"].as_i64(), all["clubs_compared"].as_i64()), (Some(2), Some(1)));
+    let against = |s: &Value| ["members", "joined", "left"].map(|k| (s["against"][k]["now"].as_i64().unwrap(), s["against"][k]["before"].as_i64().unwrap()));
+    assert_eq!(against(&all["total"]), [(5, 6), (2, 1), (2, 1)]);
+    let row =
+        |r: &Value, id: Uuid| r["rows"].as_array().unwrap().iter().find(|r| r["id"] == json!(id)).unwrap_or_else(|| panic!("no {id} in {r}"))["sums"].clone();
+    assert_eq!(plain(&row(&all, t.club)), [6, 2, 2, -1, 5, 1, 1]);
+    assert_eq!((plain(&row(&all, t.other)), row(&all, t.other)["against"].clone()), ([0, 0, 0, 1, 1, 0, 0], Value::Null));
+
+    let plans = me.get("/v1/reports/members").await.body;
+    assert_eq!(plans["total"], all["total"]);
+    assert_eq!(plain(&row(&plans, t.plan)), [5, 2, 2, 1, 6, 1, 1]);
+    assert_eq!(plain(&row(&plans, family)), [1, 0, 0, -1, 0, 0, 0]);
+    assert_eq!(against(&row(&plans, family))[0], (0, 1));
+
+    // Every day follows from the one before, at one club and at both.
+    for (scope, moved) in [(String::new(), 0), (format!("&scope=club:{}", t.club), -1), (format!("&scope=club:{}", t.other), 1)] {
+        for span in ["", "&days=6", "&days=300", "&against=year"] {
+            let one = me.get(&format!("/v1/reports/members?by=club{scope}{span}")).await.body;
+            let mut on = one["total"]["began"].as_i64().unwrap();
+            for d in one["days"].as_array().unwrap() {
+                on += d["joined"].as_i64().unwrap() - d["left"].as_i64().unwrap() + d["moved"].as_i64().unwrap();
+                assert_eq!(d["members"].as_i64(), Some(on), "{scope}{span} {d}");
+            }
+            assert_eq!(one["total"]["members"].as_i64(), Some(on));
+            let days_moved: i64 = one["days"].as_array().unwrap().iter().map(|d| d["moved"].as_i64().unwrap()).sum();
+            assert_eq!(days_moved, moved, "{scope}{span}");
+        }
+    }
+    let found = me.get("/v1/reports/members?search=fam&sort=name").await.body;
+    assert_eq!((found["rows"].as_array().unwrap().len(), &found["total"]), (1, &all["total"]));
+
+    // Who may see one club gets that one, and no other by its id.
+    Browser::staff(&t.app, "grace@example.com", &[]).await;
+    t.sql("INSERT INTO platform.role (id, name, permissions) VALUES (gen_random_uuid(), 'Members', '{memberships.read}')").await.unwrap();
+    let one = Browser::staff(&t.app, "ada@example.com", &[("Members", Some(vec![t.other]))]).await;
+    let seen = one.get("/v1/reports/members?by=club").await.body;
+    assert_eq!((seen["clubs"].as_i64(), plain(&seen["total"])), (Some(1), [0, 0, 0, 1, 1, 0, 0]));
+    for (query, field) in
+        [(format!("scope=club:{}", t.club), "scope"), ("by=age".into(), "by"), ("sort=price".into(), "sort"), (format!("to={}", today()), "to")]
+    {
+        let r = one.get(&format!("/v1/reports/members?{query}")).await;
+        assert_eq!((r.status.as_u16(), &r.body["field"]), (422, &json!(field)), "{query}");
+    }
+}
