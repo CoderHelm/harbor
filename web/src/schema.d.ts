@@ -1503,7 +1503,7 @@ export interface paths {
         };
         get: operations["listCompanies"];
         put?: never;
-        /** Add a company. */
+        /** Add a company. Only a person can. */
         post: operations["addCompany"];
         delete?: never;
         options?: never;
@@ -1524,7 +1524,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change a company's name or who to talk to there. */
+        /** Change a company's name or who to talk to there. Only a person can. */
         patch: operations["changeCompany"];
         trace?: never;
     };
@@ -1574,7 +1574,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Put people on a company's list. Those with an email Harbor knows are matched to their record. */
+        /** Put people on a company's list. Those with an email Harbor knows are matched to their record. Only a person can. */
         post: operations["addEmployees"];
         delete?: never;
         options?: never;

@@ -5059,7 +5059,7 @@
         "tags": [
           "Companies"
         ],
-        "summary": "Add a company.",
+        "summary": "Add a company. Only a person can.",
         "operationId": "addCompany",
         "requestBody": {
           "content": {
@@ -5135,7 +5135,7 @@
         "tags": [
           "Companies"
         ],
-        "summary": "Change a company's name or who to talk to there.",
+        "summary": "Change a company's name or who to talk to there. Only a person can.",
         "operationId": "changeCompany",
         "parameters": [
           {
@@ -5320,7 +5320,7 @@
         "tags": [
           "Companies"
         ],
-        "summary": "Put people on a company's list. Those with an email Harbor knows are matched to their record.",
+        "summary": "Put people on a company's list. Those with an email Harbor knows are matched to their record. Only a person can.",
         "operationId": "addEmployees",
         "parameters": [
           {
