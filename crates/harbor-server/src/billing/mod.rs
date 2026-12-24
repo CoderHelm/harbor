@@ -65,6 +65,7 @@ pub async fn daily(app: &App) {
             ("debts", debts::daily(app, club).await),
             ("payments that hang", failures::daily(app, club).await),
             ("payouts", matching::ask_payouts(app, club).await),
+            ("payments that are not in the bank", overview::check_banked(app, club).await),
         ] {
             if let Err(e) = done {
                 tracing::error!(%club, what, error = %e, "part of the daily billing work failed");

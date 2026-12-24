@@ -16,6 +16,7 @@ A list with `/page` in its address takes the same questions, whatever is in it.
 | Plans | `/v1/plans/page` |
 | Staff | `/v1/staff/page` |
 | Coaches | `/v1/instructors/page` |
+| Billing of each club | `/v1/billing/clubs/page` |
 
 | Parameter | What it does | Example |
 | --- | --- | --- |
@@ -118,6 +119,19 @@ A price is the one of the club in `scope`. Without `scope` it is the one that co
 | **`runs_out`** | `from`, `to`, `empty`: the first day one of their qualifications ends |
 | **`next_week`** | `over`, `under`: classes in the next seven days |
 | `signs_in` | `is`: has an account of their own |
+
+### Billing of each club
+
+Without `sort`, the clubs where something waits for somebody come first.
+
+| Field | Operators |
+| --- | --- |
+| **`name`** | Only to sort by |
+| **`waits`** | `over`, `under`, `empty`: everything that waits for somebody |
+| **`to_match`** | `over`, `under`, `empty`: payout lines and deposits that do not match, and payments that no payout has named in time |
+| **`to_deposit`** | `over`, `under`, `empty`: cash, checks and wires that are in no deposit |
+| **`last_payout`** | `from`, `to`, `empty` |
+| **`missing`** | `any`, `none`, `empty`: `provider`, `address` |
 
 ## Move through the pages
 

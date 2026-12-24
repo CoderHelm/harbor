@@ -453,6 +453,8 @@ fn api() -> OpenApiRouter<App> {
         .merge(schedule::routes())
         .routes(routes!(billing::overview::read))
         .routes(routes!(billing::overview::clubs))
+        .routes(routes!(billing::overview::page))
+        .routes(routes!(billing::overview::marks))
         .routes(routes!(billing::runs::list, billing::runs::create))
         .routes(routes!(billing::runs::read, billing::runs::act))
         .routes(routes!(billing::runs::items))
