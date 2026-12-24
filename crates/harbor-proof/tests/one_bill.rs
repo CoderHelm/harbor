@@ -325,3 +325,36 @@ async fn two_things_of_one_price_are_both_paid() -> Result<()> {
     w.days(2).await?;
     w.proven().await
 }
+
+/// Two at the desk take the same part of one bill, a moment apart. The bill stays open, so nothing else stops the second.
+/// Only who says that it is meant takes it again, and the same part of another bill needs no question. It waits for the
+/// change that asks this for a named bill as well.
+#[tokio::test]
+async fn a_part_of_one_bill_is_not_taken_twice_unless_it_is_meant() -> Result<()> {
+    const PART: i64 = 700;
+    for first_in_cash in [false, true] {
+        let mut w = a_member().await?;
+        let locker = w.rents_a_locker(0, LOCKER).await?;
+        let other = w.rents_a_locker(0, LOCKER).await?;
+        if first_in_cash {
+            w.cash_all_the_same(0, PART, &locker).await?;
+        } else {
+            w.charge(0, PART, Some(&locker)).await?.done()?;
+        }
+        w.deliver().await?;
+        let by_card = w.times_taken().await?;
+        for how in ["stored", "cash", "check", "wire"] {
+            let said = w.charge_also(0, PART, &key(), json!({ "how": how, "reference": "1044", "invoice_id": locker })).await?;
+            let right = said.status == 422 && said.body["field"] == "again";
+            ensure!(right, "the same part a second time by {how}, the first in cash: {first_in_cash}, was answered {}: {}", said.status, said.body);
+        }
+        ensure!(w.times_taken().await? == by_card, "the card was charged although nobody said that it is meant");
+        w.charge(0, PART, Some(&other)).await?.done()?;
+        w.charge_also(0, PART, &key(), json!({ "again": true, "invoice_id": locker })).await?.done()?;
+        w.deliver().await?;
+        ensure!(w.times_taken().await? == by_card + 2, "the part of the other bill, and the one that was meant, were not taken once each");
+        ensure!(w.owes(0).await? == 2 * LOCKER - 3 * PART, "three parts were paid, and Harbor says that {} is owed", w.owes(0).await?);
+        w.proven().await?;
+    }
+    Ok(())
+}
