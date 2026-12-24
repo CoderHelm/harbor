@@ -38,14 +38,17 @@ use crate::schedule::outside::Ref;
 mod changed;
 pub(crate) mod program;
 pub mod twice;
+mod whose;
 
-use twice::Listed;
+use twice::{Listed, Refusal};
 
 /// The most a folder may hold, unpacked.
 pub const MAX_BYTES: usize = 150 * 1024 * 1024;
 const CHUNK: usize = 500;
 /// How many problems are kept for one import. The counts are always complete.
 const MAX_PROBLEMS: usize = 10_000;
+/// How many refused rows are listed. With more than that, no club goes on.
+const MAX_REFUSED: usize = 100_000;
 
 // ------------------------------------------------------------ reading folders
 
@@ -379,10 +382,12 @@ struct Around {
 const ASKED: [&str; 3] = ["plans", "memberships", "price_changes"];
 
 /// About prices for a time that the files no longer have, so there is no line to name.
-fn gone_prices(severity: &str, all: impl IntoIterator<Item = (String, String)>) -> Vec<Value> {
+fn gone_prices(severity: &str, all: impl IntoIterator<Item = (String, String, Option<&'static str>)>) -> Vec<Value> {
     let mut all: Vec<_> = all.into_iter().collect();
     all.sort();
-    all.into_iter().map(|(id, message)| json!({ "severity": severity, "file": "price_changes", "old_id": id, "message": message })).collect()
+    all.into_iter()
+        .map(|(id, message, kind)| json!({ "severity": severity, "file": "price_changes", "old_id": id, "message": message, "kind": kind, "value": kind.map(|_| &id) }))
+        .collect()
 }
 
 /// What a load would do. Writes nothing.
@@ -420,9 +425,9 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
                         told.push(json!({ "severity": "warning", "file": file.spec.name, "line": row.line, "old_id": row.id, "message": message }));
                     }
                     match found.refused.remove(&row.id) {
-                        Some((column, message)) => {
+                        Some(Refusal { column, message, kind }) => {
                             counts.refused += 1;
-                            refused.push(json!({ "severity": "refused", "file": file.spec.name, "line": row.line, "old_id": row.id, "column": column, "message": message }));
+                            refused.push(json!({ "severity": "refused", "file": file.spec.name, "line": row.line, "old_id": row.id, "column": column, "message": message, "kind": kind, "value": row.id }));
                         }
                         None => counts.add(what),
                     }
@@ -435,8 +440,8 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
             if file.spec.name == "price_changes" {
                 let (_, mut found) = around.listed.look_at_gone(db, checked, None, links).await?;
                 counts.waiting.append(&mut found.waiting);
-                refused.extend(gone_prices("refused", found.refused.into_iter().map(|(id, (_, message))| (id, message))));
-                told.extend(gone_prices("warning", found.told));
+                refused.extend(gone_prices("refused", found.refused.into_iter().map(|(id, r)| (id, r.message, Some(r.kind)))));
+                told.extend(gone_prices("warning", found.told.into_iter().map(|(id, message)| (id, message, None))));
             }
         }
         out.push(counts);
@@ -791,6 +796,8 @@ struct Refused {
     id: String,
     column: Option<&'static str>,
     message: String,
+    /// The same sentence for every row that waits for this, when `message` names somebody.
+    kind: Option<&'static str>,
 }
 
 /// Loads one chunk in one transaction, together with the count of what was done.
@@ -870,7 +877,7 @@ async fn load_chunk(
         };
         match w.resolve(row, target, links) {
             Ok(values) => ready.push((what, Ready { row, target, fingerprint, values })),
-            Err((column, message)) => refused.push(Refused { line: row.line, id: row.id.clone(), column: Some(column), message }),
+            Err((column, message)) => refused.push(Refused { line: row.line, id: row.id.clone(), column: Some(column), message, kind: None }),
         }
     }
     ready.retain(|(what, r)| {
@@ -880,7 +887,7 @@ async fn load_chunk(
             let message = format!(
                 "A {what} was added in Harbor and may be this one. Under Changed in Harbor, write this number beside it, or say that it is only in Harbor."
             );
-            refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("id"), message });
+            refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("id"), message, kind: None });
         }
         !ask
     });
@@ -900,8 +907,8 @@ async fn load_chunk(
         let mut found = around.listed.look_at(db, w.source, Some(w.batch), links, w.spec.name, &rows).await?;
         counts.waiting.append(&mut found.waiting);
         ready.retain_mut(|(_, r)| {
-            if let Some((column, message)) = found.refused.remove(&r.row.id) {
-                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some(column), message });
+            if let Some(Refusal { column, message, kind }) = found.refused.remove(&r.row.id) {
+                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some(column), message, kind: Some(kind) });
                 return false;
             }
             if let Some(message) = found.told.remove(&r.row.id) {
@@ -924,7 +931,7 @@ async fn load_chunk(
             let held = of(r).is_some_and(|m| changed.contains(&m));
             if held {
                 let message = "This membership was changed in Harbor since. Make this change there.".into();
-                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("membership_id"), message });
+                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("membership_id"), message, kind: None });
             }
             !held
         });
@@ -944,7 +951,7 @@ async fn load_chunk(
             let same = r.values["currency"].as_str() == Some(theirs);
             if !same {
                 let message = format!("This membership is paid in {theirs}.");
-                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("currency"), message });
+                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("currency"), message, kind: None });
             }
             same
         });
@@ -978,7 +985,7 @@ async fn load_chunk(
                     Err(e) => {
                         alone.rollback().await?;
                         let Some(message) = refusal(&e) else { return Err(e.into()) };
-                        refused.push(Refused { line: one[0].row.line, id: one[0].row.id.clone(), column: None, message });
+                        refused.push(Refused { line: one[0].row.line, id: one[0].row.id.clone(), column: None, message, kind: None });
                         written.push(false);
                     }
                 }
@@ -1037,7 +1044,7 @@ async fn write_classes(db: &mut PgConnection, w: &Writing<'_>, ready: &mut [Read
     }
     for n in left {
         let row = ready[n].row;
-        refused.push(Refused { line: row.line, id: row.id.clone(), column: None, message: why.remove(&n).unwrap_or_default() });
+        refused.push(Refused { line: row.line, id: row.id.clone(), column: None, message: why.remove(&n).unwrap_or_default(), kind: None });
     }
     Ok(written)
 }
@@ -1048,10 +1055,10 @@ async fn write_classes(db: &mut PgConnection, w: &Writing<'_>, ready: &mut [Read
 async fn save_problems(db: &mut PgConnection, batch: Uuid, problems: &[Value]) -> Result<()> {
     for chunk in problems.chunks(1_000) {
         sqlx::query(
-            "INSERT INTO platform.import_problem (batch_id, severity, file, line, source_key, column_name, message, their_file, their_line)
-             SELECT $1, severity, file, line, old_id, \"column\", message, their_file, their_line
-             FROM ROWS FROM (jsonb_to_recordset($2) AS (severity text, file text, line bigint, old_id text, \"column\" text, message text, their_file text, their_line bigint))
-               WITH ORDINALITY r(severity, file, line, old_id, \"column\", message, their_file, their_line, place)
+            "INSERT INTO platform.import_problem (batch_id, severity, file, line, source_key, column_name, message, their_file, their_line, kind, value)
+             SELECT $1, severity, file, line, old_id, \"column\", message, their_file, their_line, kind, value
+             FROM ROWS FROM (jsonb_to_recordset($2) AS (severity text, file text, line bigint, old_id text, \"column\" text, message text, their_file text, their_line bigint, kind text, value text))
+               WITH ORDINALITY r(severity, file, line, old_id, \"column\", message, their_file, their_line, kind, value, place)
              WHERE NOT EXISTS (SELECT 1 FROM platform.import_problem p WHERE p.batch_id = $1 AND (p.file, p.severity, p.source_key, p.message) = (r.file, r.severity, r.old_id, r.message))
              ORDER BY r.place",
         )
@@ -1176,13 +1183,14 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     // Refusals first, so the limit never hides one behind a warning.
     let mut problems: Vec<_> = checked.problems.iter().collect();
     problems.sort_by_key(|p| p.severity == Severity::Warning);
+    let refused = problems.partition_point(|p| p.severity == Severity::Refused);
     let mut problems = problems
         .into_iter()
-        .take(MAX_PROBLEMS)
+        .take(refused.clamp(MAX_PROBLEMS, MAX_REFUSED))
         .map(|p| Ok(origin.mark(serde_json::to_value(p)?)))
         .collect::<std::result::Result<Vec<_>, serde_json::Error>>()?;
-    problems.extend(twice.into_iter().take(MAX_PROBLEMS - problems.len()).map(|p| origin.mark(p)));
-    let told = origin.told.iter().take(MAX_PROBLEMS - problems.len());
+    problems.extend(twice.into_iter().take(MAX_PROBLEMS.saturating_sub(problems.len())).map(|p| origin.mark(p)));
+    let told = origin.told.iter().take(MAX_PROBLEMS.saturating_sub(problems.len()));
     problems.extend(
         told.map(|((file, line), why)| json!({ "severity": "warning", "file": file, "line": line, "message": why, "their_file": file, "their_line": line })),
     );
@@ -1190,13 +1198,14 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     let total: usize = checked.files.iter().map(|f| f.rows.len()).sum();
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'ready', source = $2, preview = $3, rows_total = $4, rows_done = 0, counts = '[]', reconcile = NULL,
-           failure = NULL, files_sum = $5, updated_at = now() WHERE id = $1 AND state = 'checking'",
+           files_sum = $5, more_refused = $6, failure = NULL, updated_at = now() WHERE id = $1 AND state = 'checking'",
     )
     .bind(batch)
     .bind(&checked.source)
     .bind(json!(preview))
     .bind(total as i32)
     .bind(&files_sum)
+    .bind(refused > MAX_REFUSED)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1347,7 +1356,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             save_problems(&mut tx, batch, &told).await?;
             let refused: Vec<Value> = refused
                 .into_iter()
-                .map(|r| json!({ "severity": "refused", "file": file.spec.name, "line": r.line, "old_id": r.id, "column": r.column, "message": r.message }))
+                .map(|r| json!({ "severity": "refused", "file": file.spec.name, "line": r.line, "old_id": r.id, "column": r.column, "message": r.message, "kind": r.kind, "value": r.kind.map(|_| &r.id) }))
                 .map(|p| origin.mark(p))
                 .collect();
             save_problems(&mut tx, batch, &refused).await?;
@@ -1381,8 +1390,8 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             if file.spec.name == "price_changes" {
                 let (keys, mut found) = around.listed.look_at_gone(&mut tx, &checked, Some(batch), &links).await?;
                 stay = keys;
-                let mut told = gone_prices("refused", found.refused.into_iter().map(|(id, (_, message))| (id, message)));
-                told.extend(gone_prices("warning", found.told));
+                let mut told = gone_prices("refused", found.refused.into_iter().map(|(id, r)| (id, r.message, Some(r.kind))));
+                told.extend(gone_prices("warning", found.told.into_iter().map(|(id, message)| (id, message, None))));
                 save_problems(&mut tx, batch, &told).await?;
                 if let Some(c) = all.iter_mut().find(|c| c.file == file.spec.name) {
                     c.waiting.append(&mut found.waiting);
@@ -1407,6 +1416,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         .bind(twice::AGREED)
         .execute(&mut *tx)
         .await?;
+    Box::pin(whose::note(&mut tx, batch, &checked)).await?;
     let proof = reconcile(&mut tx, &checked, &around.reach).await?;
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'done', counts = $2, reconcile = $3, failure = NULL, finished_at = now(), updated_at = now() WHERE id = $1",

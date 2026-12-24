@@ -199,10 +199,25 @@ pub(super) struct Listed {
     pub names: HashMap<(&'static str, String), String>,
 }
 
+/// Why a row stays out.
+#[derive(Clone)]
+pub(super) struct Refusal {
+    pub column: &'static str,
+    pub message: String,
+    /// The same for every row with this reason, without names and numbers.
+    pub kind: &'static str,
+}
+
+const BILLED: &str = "Harbor billed further than the row says, and would bill those days again. If days were given back, give the member a credit in Harbor.";
+const NO_LAST_DAY: &str = "The row has no last billed day, and Harbor would bill days that may be paid. Write the last day that was billed, or the day before the membership began when none was.";
+const MAY_BE_ANOTHER: &str =
+    "The person has a membership of this plan already. Say on the import whether it is the same one or a second one. Until then it stays out.";
+const NEW: &str = "Harbor would charge for a new membership. Say on the import that it should. Until then it stays out.";
+
 /// What is wrong with some rows, by their numbers.
 #[derive(Default)]
 pub(super) struct Found {
-    pub refused: HashMap<String, (&'static str, String)>,
+    pub refused: HashMap<String, Refusal>,
     /// The last billed day to write, where the row names an earlier one and a person said it is the same membership.
     pub billed: HashMap<String, NaiveDate>,
     pub waiting: Vec<Arrival>,
@@ -461,7 +476,7 @@ impl Listed {
                     "The membership of {} is billed up to {known}, and the row says {says}. Harbor would bill those days again. If days were given back, give the member a credit in Harbor.",
                     payer.as_deref().unwrap_or("a company")
                 );
-                found.refused.insert(number, ("billed_through", message));
+                found.refused.insert(number, Refusal { column: "billed_through", message, kind: BILLED });
             }
         }
 
@@ -494,7 +509,7 @@ impl Listed {
                     self.name("people", &b.payer),
                     b.starts
                 );
-                found.refused.insert(number.clone(), ("billed_through", message));
+                found.refused.insert(number.clone(), Refusal { column: "billed_through", message, kind: NO_LAST_DAY });
             }
             found.billed.extend(says.filter(|_| raised).map(|s| (number.clone(), s)));
         }
@@ -546,7 +561,7 @@ impl Listed {
             if !d.changed.is_empty() {
                 message = format!("Somebody answered for this before it changed: {}. {message}", in_words(&d.changed));
             }
-            found.refused.insert(d.number.clone(), ("id", message));
+            found.refused.insert(d.number.clone(), Refusal { column: "id", message, kind: if d.other.is_some() { MAY_BE_ANOTHER } else { NEW } });
             found.waiting.push(d);
         }
         // In the order of the file.

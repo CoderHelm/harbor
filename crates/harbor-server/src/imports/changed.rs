@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::Links;
-use super::twice::{Arrival, ArrivalChange, ArrivalNumbers, ArrivalPrice, Found, LaterPrice, Listed, in_words};
+use super::twice::{Arrival, ArrivalChange, ArrivalNumbers, ArrivalPrice, Found, LaterPrice, Listed, Refusal, in_words};
 use crate::error::Result;
 use crate::memberships::words::amount;
 
@@ -44,6 +44,9 @@ struct Stands {
     new_cadence: Option<String>,
     new_plan_kept: bool,
 }
+
+const CADENCE: &str = "This changes how often memberships would be charged. Say on the import that it should. Until then the plan stays as it is.";
+const CHANGE: &str = "This changes what Harbor charges for a membership. Say on the import that it should. Until then it stays as it is.";
 
 /// The club, the payer and the plan of a row, where they are in Harbor.
 type Places = (Option<Uuid>, Option<Uuid>, Option<Uuid>);
@@ -124,7 +127,7 @@ impl Listed {
                     let who = many(n);
                     let message =
                         format!("This changes how often {who} would be charged. Say on this import that it should. Until then the plan stays as it is.");
-                    found.refused.insert(row.into(), ("billing_cadence", message));
+                    found.refused.insert(row.into(), Refusal { column: "billing_cadence", message, kind: CADENCE });
                 }
                 Ok(found)
             }
@@ -198,7 +201,7 @@ impl Listed {
         if !d.changed.is_empty() {
             message = format!("Somebody answered for this before it changed: {}. {message}", in_words(&d.changed));
         }
-        found.refused.extend(rows.iter().map(|r| (r.to_string(), (column(&d), message.clone()))));
+        found.refused.extend(rows.iter().map(|r| (r.to_string(), Refusal { column: column(&d), message: message.clone(), kind: CHANGE })));
         found.waiting.push(d);
     }
 
