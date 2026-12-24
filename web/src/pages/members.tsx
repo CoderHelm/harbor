@@ -41,7 +41,7 @@ export function Members() {
   const rows = people.data?.pages.flatMap((p) => p.people) ?? [];
   const total = people.data?.pages[0]?.count ?? 0;
   const address = (value: string) => { const q = new URLSearchParams(query); if (value) q.set("standing", value); else q.delete("standing"); return `/members${q.size ? `?${q}` : ""}`; };
-  const about = at ? everyone && `${everyone} people belong to ${at.name}.` : totals && `${count(totals.people)} people in ${many(working.clubs.length, "club")}.`;
+  const about = at ? everyone && `${everyone} people belong to ${at.name}.` : totals && `${count(totals.people)} people${working.clubs.length > 1 ? ` in ${many(working.clubs.length, "club")}` : ""}.`;
   const nobody = !rows.length && !search && !standing && !club;
   return (
     <Page title="Members" about={!nobody && about} actions={<>{!nobody && sells && <LinkButton to="/members/join">Sell a membership</LinkButton>}{writes && <Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}</>}>

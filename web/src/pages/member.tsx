@@ -15,8 +15,11 @@ import { Merge } from "./memberships/merge";
 import { wrongIn } from "./memberships/saving";
 import { RunBy } from "./moving/run-by";
 import { MemberBookings } from "./schedule/member";
+import { Needs } from "./settings/entry";
 
 type Person = Schemas["Person"];
+/** What the views of a member need beside the right to see members. */
+const needs: Record<string, string[]> = { bookings: ["schedule.read"], payments: ["accounts.read"], history: ["memberships.read"], merge: ["people.write"] };
 const list = new Intl.ListFormat(undefined, { type: "conjunction" });
 
 export function Member() {
@@ -40,6 +43,7 @@ export function Member() {
     ...(everywhere(session, "people.write") ? [{ name: "Make two records one", line: true, to: `/members/${id}/merge` }] : []),
     ...(writes ? [{ name: "Block", do: () => setDoing("block") }] : []),
   ];
+  if (session && needs[view] && !may(session, needs[view])) return <Needs session={session} any={needs[view]}>{null}</Needs>;
   if (view === "merge") return <Merge person={p.id} name={name} />;
   return (
     <Page title={name} initials={name} about={about} actions={<>{more.length > 0 && <Menu words="More" items={more} />}{writes && <Button onClick={() => setDoing("edit")}>Edit details</Button>}</>}>

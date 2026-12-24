@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Response } from "@playwright/test";
 import { signIn, test } from "./sign-in";
 
 const roles = ["Club manager", "Front desk", "Member services", "Finance", "Schedule manager", "Coach", "Content editor", "Content approver", "Read only"];
@@ -24,12 +24,14 @@ async function entries(page: Page) {
   return [...new Set(all)].filter((to) => to !== "/settings");
 }
 
-/** What a page asks the server for when it opens, and how it was answered. */
+/** What a page reads from the server when it opens, and everything it asked for that was refused. */
 async function reads(page: Page, to: string) {
-  const heard = new Map<string, number>();
-  const hear = (r: { status: () => number; url: () => string; request: () => { method: () => string } }) => {
-    const at = new URL(r.url());
-    if (at.pathname.startsWith("/v1/") && r.request().method() === "GET") heard.set(at.pathname + at.search, r.status());
+  const gets = new Set<string>(), refused: string[] = [];
+  const hear = (r: Response) => {
+    const at = new URL(r.url()), path = at.pathname + at.search, method = r.request().method();
+    if (!at.pathname.startsWith("/v1/")) return;
+    if (method === "GET") gets.add(path);
+    if (r.status() === 403) refused.push(`${method} ${path}`);
   };
   page.on("response", hear);
   await page.goto(to);
@@ -37,15 +39,28 @@ async function reads(page: Page, to: string) {
   await expect(page.locator(".loading"), to).toHaveCount(0);
   await page.waitForLoadState("networkidle");
   page.off("response", hear);
-  return heard;
+  return { gets, refused };
+}
+
+const barred = (page: Page) => page.getByRole("heading", { name: "You cannot see this page" });
+
+/** Somebody who pays for a membership of their own and owes for it, so every page about a member has something to show. */
+async function payer(page: Page) {
+  const { people } = await (await page.request.get("/v1/people?standing=owes&limit=50")).json() as { people: { id: string }[] };
+  for (const { id } of people) {
+    const p = await (await page.request.get(`/v1/people/${id}`)).json() as { memberships: { id: string; state: string; payer_id: string }[] };
+    const held = p.memberships.find((m) => m.state === "active" && m.payer_id === id);
+    if (held) return { id, membership: held.id };
+  }
+  throw new Error("Nobody owes for a membership of their own");
 }
 
 test("the menu shows a role what the server lets it read, and nothing else", async ({ browser, page }) => {
   test.setTimeout(900_000);
   await signIn(page);
-  const every = await entries(page), frame = await reads(page, "/account");
+  const every = await entries(page), frame = (await reads(page, "/account")).gets, member = await payer(page);
   const asks = new Map<string, string[]>();
-  for (const to of every) asks.set(to, [...(await reads(page, to)).keys()].filter((path) => !frame.has(path)));
+  for (const to of every) asks.set(to, [...(await reads(page, to)).gets].filter((path) => !frame.has(path)));
 
   const known = (await (await page.request.get("/v1/roles")).json()).roles as { id: string; name: string }[];
   for (const role of roles) {
@@ -59,9 +74,27 @@ test("the menu shows a role what the server lets it read, and nothing else", asy
     await signIn(theirs, email, role);
     const shown = await entries(theirs);
     for (const to of shown) {
-      const refused = [...(await reads(theirs, to))].filter(([, status]) => status === 403).map(([path]) => path);
-      expect.soft(refused, `${role}: ${to} is in the menu`).toEqual([]);
+      expect.soft((await reads(theirs, to)).refused, `${role}: ${to} is in the menu`).toEqual([]);
+      expect.soft(await barred(theirs).count(), `${role}: ${to} is in the menu, and does not open`).toBe(0);
     }
+    for (const to of Object.keys(open).filter((to) => !shown.includes(to))) expect.soft((await reads(theirs, to)).refused, `${role}: ${to} by its address`).toEqual([]);
+
+    // One link of each kind on the pages of a member opens, and no page asks for what the role may not see.
+    const links = new Map<string, string>();
+    for (const view of ["", "/household", "/bookings", "/payments", "/history"]) {
+      const to = `/members/${member.id}${view}`;
+      expect.soft((await reads(theirs, to)).refused, `${role}: ${to}`).toEqual([]);
+      if (await barred(theirs).count()) continue;
+      for (const at of await theirs.locator('main a[href^="/"]').evaluateAll((all) => all.map((a) => a.getAttribute("href")!))) links.set(at.replace(/[0-9a-f-]{36}/g, "id"), at);
+    }
+    for (const to of links.values()) {
+      expect.soft((await reads(theirs, to)).refused, `${role}: ${to} is a link on a member`).toEqual([]);
+      expect.soft(await barred(theirs).count(), `${role}: ${to} is a link on a member, and does not open`).toBe(0);
+    }
+    const share = `/billing/share/${member.membership}`, money = ["Club manager", "Front desk", "Member services", "Finance", "Read only"].includes(role);
+    expect.soft((await reads(theirs, share)).refused, `${role}: ${share}`).toEqual([]);
+    await expect.soft(money ? theirs.getByRole("heading", { level: 1, name: "Who pays" }) : barred(theirs), `${role}: ${share}`).toBeVisible();
+    await expect.soft(theirs.getByRole("button", { name: "Add a payer" }), `${role}: ${share}`).toHaveCount(["Club manager", "Member services", "Finance"].includes(role) ? 1 : 0);
     for (const to of every.filter((to) => !shown.includes(to) && !open[to])) {
       const answers = await Promise.all(asks.get(to)!.map(async (path) => (await theirs.request.get(path)).status()));
       expect.soft(answers, `${role}: ${to} is not in the menu, and the server would show it`).toContain(403);
