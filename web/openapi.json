@@ -41503,6 +41503,79 @@
         ]
       }
     },
+    "/v1/stock/products": {
+      "get": {
+        "tags": [
+          "Stock"
+        ],
+        "summary": "What the items of a club can be sold as.",
+        "operationId": "listShopProducts",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ShopProduct"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/stock/{id}": {
       "put": {
         "tags": [
@@ -45239,9 +45312,30 @@
               "by_change",
               "odd",
               "by_line",
-              "corrections"
+              "corrections",
+              "booking_changes"
             ],
             "properties": {
+              "booking_changes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/BookingChange"
+                },
+                "description": "Products that are booked in another way than by the run before. Whoever approves the run, or starts it when nobody has to approve it, confirms them once."
+              },
+              "bookings_confirmed_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "bookings_confirmed_by": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "by_change": {
                 "type": "array",
                 "items": {
@@ -45305,7 +45399,7 @@
           "accounts",
           "tax_categories",
           "tax_rates",
-          "plans",
+          "products",
           "steps",
           "providers",
           "provider_kinds"
@@ -45327,10 +45421,10 @@
           "currency": {
             "type": "string"
           },
-          "plans": {
+          "products": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PlanAccounting"
+              "$ref": "#/components/schemas/ProductAccount"
             }
           },
           "provider_kinds": {
@@ -45453,6 +45547,76 @@
             "format": "int64"
           },
           "problem": {
+            "type": "string"
+          }
+        }
+      },
+      "BookedFrom": {
+        "type": "string",
+        "description": "Who said how a product is booked.",
+        "enum": [
+          "club",
+          "product",
+          "default"
+        ]
+      },
+      "BookingChange": {
+        "type": "object",
+        "description": "A product whose income goes to another account from this run on, or that is taxed in another way.",
+        "required": [
+          "product_id",
+          "product",
+          "ledger_code",
+          "account",
+          "was_ledger_code",
+          "was_account",
+          "tax_category",
+          "tax",
+          "was_tax_category",
+          "was_tax",
+          "tax_difference_minor",
+          "more_minor"
+        ],
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "ledger_code": {
+            "type": "string"
+          },
+          "more_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How much more the payers pay in this run because of it. Nothing where prices include tax."
+          },
+          "product": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tax": {
+            "type": "string"
+          },
+          "tax_category": {
+            "type": "string"
+          },
+          "tax_difference_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How much more tax there is in this run because of it. Below zero when it is less."
+          },
+          "was_account": {
+            "type": "string"
+          },
+          "was_ledger_code": {
+            "type": "string"
+          },
+          "was_tax": {
+            "type": "string"
+          },
+          "was_tax_category": {
             "type": "string"
           }
         }
@@ -47835,6 +47999,13 @@
             "items": {
               "$ref": "#/components/schemas/ContentPick"
             }
+          },
+          "options_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The list of the organization that the options are, `income_accounts` or `tax_categories`."
           },
           "private": {
             "type": "boolean",
@@ -54771,7 +54942,6 @@
           "name",
           "barcodes",
           "price_minor",
-          "tax_rate",
           "counted"
         ],
         "properties": {
@@ -54816,10 +54986,13 @@
             "type": "integer",
             "format": "int64"
           },
-          "tax_rate": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Hundredths of a percent, added to the price."
+          "product_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The published product it is sold as at this club, which says its account and tax. A new item needs one. Leave it out to keep what there is."
           }
         }
       },
@@ -65539,30 +65712,6 @@
           }
         }
       },
-      "PlanAccounting": {
-        "type": "object",
-        "required": [
-          "plan_id",
-          "plan",
-          "ledger_code",
-          "tax_category"
-        ],
-        "properties": {
-          "ledger_code": {
-            "type": "string"
-          },
-          "plan": {
-            "type": "string"
-          },
-          "plan_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "tax_category": {
-            "type": "string"
-          }
-        }
-      },
       "Planned": {
         "type": "object",
         "required": [
@@ -65796,6 +65945,47 @@
           "type": {
             "type": "string",
             "description": "A stable name for the kind of problem."
+          }
+        }
+      },
+      "ProductAccount": {
+        "type": "object",
+        "description": "Where the income of something the club sells goes, and how it is taxed.",
+        "required": [
+          "product_id",
+          "product",
+          "kind",
+          "ledger_code",
+          "tax_category",
+          "from"
+        ],
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/BookedFrom"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`plan`, `pack`, `service`, `fee` or `retail`."
+          },
+          "ledger_code": {
+            "type": "string"
+          },
+          "not_yet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What somebody has to choose first, in words."
+          },
+          "product": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tax_category": {
+            "type": "string"
           }
         }
       },
@@ -69429,6 +69619,10 @@
             "type": "string",
             "description": "`approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`. Only a person can approve, start or resume."
           },
+          "confirm_bookings": {
+            "type": "boolean",
+            "description": "With `approve`, or with `start` when nobody has to approve the run: you looked at `booking_changes` and they are right."
+          },
           "first": {
             "type": [
               "integer",
@@ -71137,6 +71331,14 @@
           "credit_prefix": {
             "type": "string"
           },
+          "default_chosen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When somebody chose the usual account and tax. Until then nobody has decided how this club is taxed."
+          },
           "default_ledger_code": {
             "type": "string"
           },
@@ -71146,6 +71348,14 @@
           "fee_ledger_code": {
             "type": "string",
             "description": "The income account for fees for late cancels and no shows."
+          },
+          "fee_product_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The published fee they are sold as, whose account and tax go before these two."
           },
           "fee_tax": {
             "type": [
@@ -71236,6 +71446,13 @@
               "string",
               "null"
             ]
+          },
+          "fee_product_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of a published fee, or an empty text for none."
           },
           "fee_tax": {
             "type": [
@@ -71414,29 +71631,33 @@
           },
           {
             "type": "object",
-            "description": "Where a plan's income goes and how it is taxed.",
+            "description": "Where the income of a product goes and how it is taxed at this club. Leave both out to go by what the product says.",
             "required": [
-              "plan"
+              "product"
             ],
             "properties": {
-              "plan": {
+              "product": {
                 "type": "object",
-                "description": "Where a plan's income goes and how it is taxed.",
+                "description": "Where the income of a product goes and how it is taxed at this club. Leave both out to go by what the product says.",
                 "required": [
-                  "plan_id",
-                  "ledger_code",
-                  "tax_category"
+                  "product_id"
                 ],
                 "properties": {
                   "ledger_code": {
-                    "type": "string"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
-                  "plan_id": {
+                  "product_id": {
                     "type": "string",
                     "format": "uuid"
                   },
                   "tax_category": {
-                    "type": "string"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               }
@@ -71927,7 +72148,7 @@
           "barcodes",
           "price_minor",
           "currency",
-          "tax_rate",
+          "tax_ppm",
           "counted",
           "on_hand",
           "version",
@@ -71971,6 +72192,13 @@
           "name": {
             "type": "string"
           },
+          "not_yet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What has to be chosen before it can be sold."
+          },
           "on_hand": {
             "type": "integer",
             "format": "int32"
@@ -71979,19 +72207,63 @@
             "type": "integer",
             "format": "int64"
           },
+          "product": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The published product it is sold as at this club, which says its account and tax."
+          },
           "sold_lately": {
             "type": "integer",
             "format": "int64",
             "description": "How many were sold at this club in the last 30 days. Only in the list of what a club sells."
           },
-          "tax_rate": {
+          "tax_ppm": {
             "type": "integer",
-            "format": "int32",
-            "description": "Hundredths of a percent, added to the price."
+            "format": "int64",
+            "description": "Millionths, added to the price. 88750 is 8.875 percent."
           },
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "ShopProduct": {
+        "type": "object",
+        "description": "A published product that items can be sold as.",
+        "required": [
+          "id",
+          "name",
+          "tax_ppm"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "not_yet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What has to be chosen before anything can be sold as this."
+          },
+          "tax_ppm": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Millionths, added to the price."
           }
         }
       },

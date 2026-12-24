@@ -7939,6 +7939,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/stock/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the items of a club can be sold as. */
+        get: operations["listShopProducts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/stock/{id}": {
         parameters: {
             query?: never;
@@ -8994,6 +9011,11 @@ export interface components {
             sums: components["schemas"]["Sums"];
         };
         BillingRun: components["schemas"]["RunRow"] & {
+            /** @description Products that are booked in another way than by the run before. Whoever approves the run, or starts it when nobody has to approve it, confirms them once. */
+            booking_changes: components["schemas"]["BookingChange"][];
+            /** Format: date-time */
+            bookings_confirmed_at?: string | null;
+            bookings_confirmed_by?: string | null;
             /** @description Why it is not what it was last month. These come to the whole difference without tax. */
             by_change: components["schemas"]["Tally"][];
             /** @description How it will be collected: `card`, `bank`, `invoice` or `none`. */
@@ -9019,7 +9041,7 @@ export interface components {
             /** Format: uuid */
             club_id: string;
             currency: string;
-            plans: components["schemas"]["PlanAccounting"][];
+            products: components["schemas"]["ProductAccount"][];
             /** @description The providers a club can choose from. */
             provider_kinds: components["schemas"]["ProviderKind"][];
             providers: components["schemas"]["ProviderAccount"][];
@@ -9057,6 +9079,35 @@ export interface components {
             /** Format: int64 */
             count: number;
             problem: string;
+        };
+        /**
+         * @description Who said how a product is booked.
+         * @enum {string}
+         */
+        BookedFrom: "club" | "product" | "default";
+        /** @description A product whose income goes to another account from this run on, or that is taxed in another way. */
+        BookingChange: {
+            account: string;
+            ledger_code: string;
+            /**
+             * Format: int64
+             * @description How much more the payers pay in this run because of it. Nothing where prices include tax.
+             */
+            more_minor: number;
+            product: string;
+            /** Format: uuid */
+            product_id: string;
+            tax: string;
+            tax_category: string;
+            /**
+             * Format: int64
+             * @description How much more tax there is in this run because of it. Below zero when it is less.
+             */
+            tax_difference_minor: number;
+            was_account: string;
+            was_ledger_code: string;
+            was_tax: string;
+            was_tax_category: string;
         };
         /** @description A fee for a late cancel or a no show that something is still to be done about. */
         BookingFee: {
@@ -9873,6 +9924,8 @@ export interface components {
             min?: number | null;
             name: string;
             options?: components["schemas"]["ContentPick"][];
+            /** @description The list of the organization that the options are, `income_accounts` or `tax_categories`. */
+            options_from?: string | null;
             /** @description For staff only, so left out of public answers. */
             private?: boolean;
             required?: boolean;
@@ -12217,10 +12270,10 @@ export interface components {
             /** Format: int64 */
             price_minor: number;
             /**
-             * Format: int32
-             * @description Hundredths of a percent, added to the price.
+             * Format: uuid
+             * @description The published product it is sold as at this club, which says its account and tax. A new item needs one. Leave it out to keep what there is.
              */
-            tax_rate: number;
+            product_id?: string | null;
         };
         JoinAsk: {
             /** @description The children it also covers. Each one a child the member may pay for. */
@@ -15891,13 +15944,6 @@ export interface components {
         PlanAccessChange: {
             stretches: components["schemas"]["Stretch"][];
         };
-        PlanAccounting: {
-            ledger_code: string;
-            plan: string;
-            /** Format: uuid */
-            plan_id: string;
-            tax_category: string;
-        };
         Planned: {
             /** Format: date */
             from: string;
@@ -15978,6 +16024,19 @@ export interface components {
             status: number;
             /** @description A stable name for the kind of problem. */
             type: string;
+        };
+        /** @description Where the income of something the club sells goes, and how it is taxed. */
+        ProductAccount: {
+            from: components["schemas"]["BookedFrom"];
+            /** @description `plan`, `pack`, `service`, `fee` or `retail`. */
+            kind: string;
+            ledger_code: string;
+            /** @description What somebody has to choose first, in words. */
+            not_yet?: string | null;
+            product: string;
+            /** Format: uuid */
+            product_id: string;
+            tax_category: string;
         };
         Profile: {
             /** @description Whether they count as an adult today: by the birth date, else by what staff said, else by the rest of the record. */
@@ -17266,6 +17325,8 @@ export interface components {
         RunAction: {
             /** @description `approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`. Only a person can approve, start or resume. */
             action: string;
+            /** @description With `approve`, or with `start` when nobody has to approve the run: you looked at `booking_changes` and they are right. */
+            confirm_bookings?: boolean;
             /**
              * Format: int64
              * @description With `start`: bill only about this many payers first, and then pause. Payers who share a bill stay together.
@@ -17839,10 +17900,20 @@ export interface components {
             /** @description Somebody else than the person who worked a run out has to approve it before it starts. */
             approve_runs: boolean;
             credit_prefix: string;
+            /**
+             * Format: date-time
+             * @description When somebody chose the usual account and tax. Until then nobody has decided how this club is taxed.
+             */
+            default_chosen_at?: string | null;
             default_ledger_code: string;
             default_tax: string;
             /** @description The income account for fees for late cancels and no shows. */
             fee_ledger_code: string;
+            /**
+             * Format: uuid
+             * @description The published fee they are sold as, whose account and tax go before these two.
+             */
+            fee_product_id?: string | null;
             /** @description How those fees are taxed. The usual tax when empty. */
             fee_tax?: string | null;
             /** Format: int32 */
@@ -17868,6 +17939,8 @@ export interface components {
             default_ledger_code?: string | null;
             default_tax?: string | null;
             fee_ledger_code?: string | null;
+            /** @description The id of a published fee, or an empty text for none. */
+            fee_product_id?: string | null;
             fee_tax?: string | null;
             /** Format: int32 */
             grace_days?: number | null;
@@ -17912,12 +17985,12 @@ export interface components {
                 id: string;
             };
         } | {
-            /** @description Where a plan's income goes and how it is taxed. */
-            plan: {
-                ledger_code: string;
+            /** @description Where the income of a product goes and how it is taxed at this club. Leave both out to go by what the product says. */
+            product: {
+                ledger_code?: string | null;
                 /** Format: uuid */
-                plan_id: string;
-                tax_category: string;
+                product_id: string;
+                tax_category?: string | null;
             };
         } | {
             /** @description Every debt step, in place of the ones there are. What was done about a debt is not done again. */
@@ -18091,22 +18164,43 @@ export interface components {
             /** Format: int32 */
             low_at?: number | null;
             name: string;
+            /** @description What has to be chosen before it can be sold. */
+            not_yet?: string | null;
             /** Format: int32 */
             on_hand: number;
             /** Format: int64 */
             price_minor: number;
+            product?: string | null;
+            /**
+             * Format: uuid
+             * @description The published product it is sold as at this club, which says its account and tax.
+             */
+            product_id?: string | null;
             /**
              * Format: int64
              * @description How many were sold at this club in the last 30 days. Only in the list of what a club sells.
              */
             sold_lately: number;
             /**
-             * Format: int32
-             * @description Hundredths of a percent, added to the price.
+             * Format: int64
+             * @description Millionths, added to the price. 88750 is 8.875 percent.
              */
-            tax_rate: number;
+            tax_ppm: number;
             /** Format: int32 */
             version: number;
+        };
+        /** @description A published product that items can be sold as. */
+        ShopProduct: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description What has to be chosen before anything can be sold as this. */
+            not_yet?: string | null;
+            /**
+             * Format: int64
+             * @description Millionths, added to the price.
+             */
+            tax_ppm: number;
         };
         Side: {
             address?: string | null;
@@ -47352,6 +47446,55 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listShopProducts: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopProduct"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
