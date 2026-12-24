@@ -94,7 +94,7 @@ Each club has one answer for each kind of data: **there**, the system it comes f
 
 ### Following
 
-A followed system sends deliveries: everything, or only what changed. They come through the page, the API, `harbor import deliver`, or the club's own bucket under `incoming/<source>/<any name>/`, with `ready.json` written last. A delivery is loaded without a person when nothing is odd about it. It is held, and changes nothing, when it is older than the newest one here, when a file is missing or shrank more than the club allows, when it has a heading or a word nobody has settled, or when it says it is from another system. Silence for twice the expected time is an event and a warning.
+A followed system sends deliveries: everything, or only what changed. They come through the page, the API, `harbor import deliver`, or the club's own bucket under `incoming/<source>/<any name>/`, with `ready.json` written last. A delivery is loaded without a person when nothing is odd about it. It is held, and changes nothing, when it is older than the newest one here, when a file is missing or shrank more than the club allows, when it has a heading or a word nobody has settled, when it says it is from another system, or when it [changes what somebody pays](#what-a-program-may-load) at a club that Harbor charges. Silence for twice the expected time is an event and a warning.
 
 Only a complete delivery can show that something is gone. It is marked then, and never erased. A free period, a price for a time or a freeze that is gone stops counting, because it would go on changing what a member is billed.
 
@@ -137,7 +137,23 @@ At a club that Harbor bills, a file cannot make days billable again:
 - A new membership that costs something waits until a person who signed in says that Harbor charges for it. The import lists each with its name and price.
 - When it covers somebody on the same plan and the same days as one with another number, both numbers are shown. The person says whether it is the same membership, which then takes the new number, or a second one. Two children on one bill are two people.
 
+An answer holds for what was shown. When the next file names another price, plan, payer, day or person for that number, the row waits again and says what changed.
+
 Who charges a club is changed by a person and never by a load. The one exception is a club where nobody has said it yet and Harbor has nothing to charge: its old system goes on until the switch, and the import says so. So its first files load without a last billed day. Before Harbor may charge anybody there, every paid membership without a last billed day is listed by name, and a person says who billed it and up to when.
+
+### What a program may load
+
+A key or a regular delivery can send any files. It cannot load them by itself when a row would change what somebody pays at a club that Harbor may charge: plans, memberships, who is covered, freezes, prices, balances and ways to pay. A club that is not in Harbor yet, or where nobody said who charges, counts as Harbor's.
+
+- Such a load is refused as a whole, before its first row. A key gets `403`, and a delivery waits with the reason.
+- A person looks at it and loads it. That holds for the files as they were checked: Harbor keeps a sum over them, and a load of anything else is refused. The person stands in the activity list for what came in.
+- Harbor looks again inside the transaction that writes, so a switch in between is seen.
+- A key never replaces what staff changed in Harbor.
+- At a club that its old system charges, deliveries go on without a person.
+
+The database keeps the last rule by itself too: where Harbor may charge, no program can move a last billed day back.
+
+### Order and speed
 
 - Files load in the order of their links: clubs, people, then everything that points at them.
 - Rows are written in batches. Each batch is one transaction together with the record of what was loaded, so a stopped load carries on from where it was.
