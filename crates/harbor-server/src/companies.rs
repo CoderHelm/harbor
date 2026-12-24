@@ -35,7 +35,7 @@ pub struct CompanyRow {
 }
 
 /// Who sees what a company pays for its people: whoever changes memberships, and whoever sees the billing.
-const SEEN_BY: &[&str] = &["memberships.write", "billing.read"];
+pub(crate) const SEEN_BY: &[&str] = &["memberships.write", "billing.read"];
 
 /// `$1` holds the clubs whose people and memberships are counted. A company itself has no club.
 const ROWS: &str = "SELECT c.id, c.version, c.name, c.contact_name, c.contact_email,
