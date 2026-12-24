@@ -342,7 +342,7 @@ test("a club manager marks a coach as away, and every class of that day is settl
   await panel.getByLabel("Why classes are cancelled").fill("The coach is ill");
   await choices.first().click();
   await page.getByRole("menu").getByRole("menuitemradio").first().click();
-  const taker = (await choices.first().textContent())!.trim();
+  const taker = (await choices.first().textContent())!.split("What happens with")[0]!.trim();
   await works("coach-away");
   await panel.getByRole("button", { name: /^Mark as away and settle/ }).click();
   await expect(page.getByText(/^Priya Santoro is marked as away\./)).toBeVisible();

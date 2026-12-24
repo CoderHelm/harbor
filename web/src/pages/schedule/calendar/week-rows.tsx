@@ -86,10 +86,11 @@ const OneRow = memo(function OneRow({ r, n, top, height, at, days, today, kinds,
         <div key={days[i]!.day} role="cell" className={days[i]!.day === today ? "now-day" : undefined}>
           {d.map((s) => {
             const over = isPast(s, at), wrong = over || s.state === "cancelled" ? null : wrongWith(s), full = s.taken >= s.capacity ? "cal-count full" : "cal-count", waits = s.state !== "cancelled" && s.waiting > 0;
+            const word = <em>{wrong === "Needs cover" ? <Word long={wrong} short="Cover" /> : wrong === "Room closed" ? <Word long={wrong} short="Closed" /> : wrong}</em>;
             return (
               <button key={s.id} type="button" data-id={s.id} data-of={r.key} tabIndex={stop === s.id ? 0 : -1} aria-pressed={chosen?.has(s.id) || undefined} aria-description={said(s, kinds)} aria-current={open === s.id || undefined} className={`cal-entry kind-${kinds.get(s.group_id)?.color ?? 0} ${s.state}${over ? " past" : ""}${wrong ? " needs" : ""}`}>
-                <span className="cal-at">{brief(s.starts_local)}</span><b>{s.name}</b>{tight ? null : wrong ? <em>{wrong === "Needs cover" ? <Word long={wrong} short="Cover" /> : wrong === "Room closed" ? <Word long={wrong} short="Closed" /> : wrong}</em> : <span className={full}>{waits ? <Word long={`${s.waiting} waiting`} short={`${s.waiting} wait`} /> : people(s)}</span>}
-                {roomy && <small>{tight && wrong ? <em>{wrong}</em> : <span>{by === "room" ? coachOf(s) || (s.needs_coach ? "No coach" : "") : s.space ?? "No room"}</span>}{tight ? <span className={full}>{waits ? `${s.waiting} waiting` : people(s)}</span> : <span>{wrong ? people(s) : s.state === "planned" ? "Not published" : ""}</span>}</small>}
+                <span className="cal-at">{brief(s.starts_local)}</span><b>{s.name}</b>{tight ? null : wrong ? word : <span className={full}>{waits ? <Word long={`${s.waiting} waiting`} short={`${s.waiting} wait`} /> : people(s)}</span>}
+                {roomy && <small>{tight && wrong ? word : <span>{by === "room" ? coachOf(s) || (s.needs_coach ? "No coach" : "") : s.space ?? "No room"}</span>}{tight ? <span className={full}>{waits ? `${s.waiting} waiting` : people(s)}</span> : <span>{wrong ? people(s) : s.state === "planned" ? "Not published" : ""}</span>}</small>}
               </button>
             );
           })}

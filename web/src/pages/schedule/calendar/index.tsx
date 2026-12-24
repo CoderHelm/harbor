@@ -1,9 +1,10 @@
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { choose, useToday } from "../../../club";
+import { choose, useEvery, useToday } from "../../../club";
 import { count, many } from "../../../format";
 import { useMay } from "../../../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, Icon, IconButton, Menu, Page, Segments, useKeys } from "../../../ui";
 import { AwayPanel } from "../away";
+import { useScope } from "../../../scope";
 import { ColumnsButton } from "../../../ui/table";
 import { ClassForm, type Start } from "../class-form";
 import { dayName, daySpan, longDay, shortDay, spanKey, useLists, useNarrow, useOneClub, useSpan } from "../data";
@@ -60,6 +61,8 @@ export function Calendar() {
   // The panel takes room from the calendar, and the class it is about stays in sight.
   useEffect(() => { const n = requestAnimationFrame(() => requestAnimationFrame(() => root.current?.querySelector(".cal-entry[aria-current], .cal-block[aria-current], .cal-bar[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" }))); return () => cancelAnimationFrame(n); }, [v.open]);
   const inWeek = view === "week" || (view === "list" && !phone), before = view === "month" ? "Month before" : inWeek ? "Week before" : "Day before", after = view === "month" ? "Next month" : inWeek ? "Next week" : "Next day";
+  const scope = useScope(), toClub = (x: string) => { choose(x); set({ by: "room", q: undefined }); };
+  useEvery(view === "day" && v.by === "club", toClub);
   // Beside an open panel the tools stay in one row.
   useEffect(() => { const el = root.current!, watch = new ResizeObserver(() => setSlim(el.clientWidth < 1000)); watch.observe(el); return () => watch.disconnect(); }, []);
   const byId = useCallback((x: string) => table.get(x), [table]);
@@ -154,7 +157,7 @@ export function Calendar() {
   let body: ReactNode;
   const again = () => { void span.refetch(); lists.again(); month.again(); };
   if (lists.error ?? (view === "month" ? month.error : span.error)) body = <Failed error={lists.error ?? month.error ?? span.error} again={again} />;
-  else if (view === "day" && v.by === "club") body = <ClubDay label={`${title}, by club`} day={day} clubs={clubs} v={v} onClub={(x) => { choose(x); set({ by: "room", q: undefined }); }} />;
+  else if (view === "day" && v.by === "club") body = <ClubDay label={`${title}, by club`} day={day} clubs={scope.kind === "club" ? clubs : scope.clubs} v={v} onClub={toClub} />;
   else if (view === "month" && lists.ready) body = <Month label={title} day={day} weeks={month.weeks} sessions={ofMonth} now={now} kinds={kinds} onDay={(d) => set({ view: "day", day: d })} />;
   // The classes of another week are never shown under these days.
   else if (!span.data || span.isPlaceholderData || !lists.ready) body = <Shape names={v.by === "room" && view !== "list" ? rooms.map((r) => r.name) : []} heads={view === "day" || phone ? [""] : days.map((d) => `${dayName(d, true)} ${Number(d.slice(8))}`)} />;

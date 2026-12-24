@@ -89,10 +89,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.addInitScript((id) => localStorage.setItem("harbor-club", id), club);
       await page.goto(typeof where === "string" ? where : await where(get, club, page));
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-      await expect(page.locator(".loading, .cal-shape")).toHaveCount(0);
+      await expect(page.locator(".loading, .cal-shape, .bone")).toHaveCount(0);
       await open?.(page);
       if (open) await expect(page.locator("dialog[open]")).toBeVisible();
-      await expect(page.locator(".loading, .cal-shape")).toHaveCount(0);
+      await expect(page.locator(".loading, .cal-shape, .bone")).toHaveCount(0);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
         // A phone opens the page at its own width, and that is when the current page is brought into sight.
@@ -100,7 +100,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         if (anew) {
           await page.reload();
           await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-          await expect(page.locator(".loading, .cal-shape")).toHaveCount(0);
+          await expect(page.locator(".loading, .cal-shape, .bone")).toHaveCount(0);
         }
         await page.screenshot({ path: `shots/${name.replaceAll(" ", "-")}-${width}-${colorScheme}.png`, fullPage: !open && name !== "schedule class" });
         // Soft, so every width is looked at. The test still fails.

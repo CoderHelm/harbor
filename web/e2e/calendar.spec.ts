@@ -269,11 +269,17 @@ test("a week of nine hundred classes opens and scrolls without a wait", async ({
 
 test("the name of a class is whole in the week, however wide the screen is", async ({ page }) => {
   await start(page, "/schedule");
-  for (const width of [1280, 1440, 1728, 2560]) {
+  for (const width of [1024, 1280, 1440, 1728, 2560]) {
     await page.setViewportSize({ width, height: 1050 });
     const cut = () => page.locator(".cal-entry:not(.cancelled) b").evaluateAll((all) => [...new Set(all.filter((b) => b.scrollWidth > b.clientWidth && b.textContent!.length < 13).map((b) => b.textContent))]);
     await expect.poll(cut, `${width} wide`).toEqual([]);
   }
+  // A small laptop has all seven days too.
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await expect.poll(() => page.locator(".cal-week").evaluate((e) => e.scrollWidth - e.clientWidth), "days out of sight").toBe(0);
+  const over = await page.locator(".cal-entry small > em").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().left - e.closest(".cal-entry")!.querySelector(".cal-at")!.getBoundingClientRect().right));
+  expect(over.length).toBeGreaterThan(0);
+  expect(Math.min(...over)).toBeGreaterThanOrEqual(0);
 });
 
 test("a day of coaches starts with those who teach, and grey hours have a name", async ({ page }) => {
@@ -432,6 +438,24 @@ test("a day of 250 clubs asks only for the clubs in sight", async ({ page }) => 
   await expect(page.locator(".cal-club").filter({ hasText: "Tidewater Bay" }).first()).toContainText("3 need cover");
   expect(asked).toBeLessThan(40);
   await expect(page.getByText("EmptyFull")).toBeVisible();
+  // The switch says what the list covers, and the chosen club is kept for the other views.
+  const at = page.getByRole("button", { name: /^Shown: / });
+  await expect(at).toHaveAccessibleName(/All 250 clubs/);
+  await page.getByRole("button", { name: "Tidewater Pier", exact: true }).click();
+  await expect(at).toHaveAccessibleName(/Tidewater Pier/);
+  await page.getByRole("radio", { name: "By club" }).click();
+  await expect(at).toHaveAccessibleName(/All 250 clubs/);
+  await expect(page.locator(".cal-club").filter({ hasText: "Tidewater Harbour" })).toBeVisible();
+  await page.getByRole("radio", { name: "By coach" }).click();
+  await expect(at).toHaveAccessibleName(/Tidewater Pier/);
+  await page.getByRole("radio", { name: "By club" }).click();
+  // One chosen in the switch is opened as well.
+  await at.click();
+  await page.keyboard.type("Tidewater Quay");
+  await page.getByRole("option", { name: /^Tidewater Quay(?! \d)/ }).first().click();
+  await expect(at).toHaveAccessibleName(/Tidewater Quay/);
+  await expect(page).toHaveURL(/by=room/);
+  await page.getByRole("radio", { name: "By club" }).click();
   await page.getByLabel("Find a club").fill("grove 12");
   await expect(page.locator(".cal-club:not(.heads)")).toHaveCount(1);
   await page.getByRole("button", { name: "Tidewater Grove 12" }).click();
