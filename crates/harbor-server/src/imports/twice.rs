@@ -65,11 +65,11 @@ pub struct Arrival {
     pub differs: Vec<ArrivalChange>,
     /// What Harbor charges for it now. Missing for a new one.
     #[serde(default)]
-    pub was: Option<Paid>,
+    pub was: Option<ArrivalPrice>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
-pub struct Paid {
+pub struct ArrivalPrice {
     pub amount_minor: i64,
     pub currency: String,
     /// `monthly`, `yearly` or `once`.

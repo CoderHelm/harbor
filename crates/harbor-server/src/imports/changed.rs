@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::Links;
-use super::twice::{Arrival, ArrivalChange, ArrivalNumbers, Found, LaterPrice, Listed, Paid, in_words};
+use super::twice::{Arrival, ArrivalChange, ArrivalNumbers, ArrivalPrice, Found, LaterPrice, Listed, in_words};
 use crate::error::Result;
 use crate::memberships::words::amount;
 
@@ -348,7 +348,7 @@ impl Listed {
         }
         d.membership_id = Some(s.id);
         d.later_prices = later;
-        d.was = Some(Paid { amount_minor: s.amount, currency: s.currency.clone(), cadence: s.cadence.clone() });
+        d.was = Some(ArrivalPrice { amount_minor: s.amount, currency: s.currency.clone(), cadence: s.cadence.clone() });
 
         let later = |list: &[LaterPrice], currency: &str| match list {
             [] => "none".to_string(),
