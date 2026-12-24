@@ -11349,9 +11349,14 @@ export interface components {
         ReportRow: {
             /** Format: int64 */
             booked?: number | null;
+            /** @description `staff` sold it, a website or another system did with an API `key`, or it is from an `import`. */
+            came_by?: string | null;
             /** Format: uuid */
             club_id: string;
             club_name: string;
+            currency?: string | null;
+            /** @description How often that is billed, such as `monthly`. */
+            every?: string | null;
             /**
              * Format: uuid
              * @description The membership or the session.
@@ -11376,8 +11381,20 @@ export interface components {
             places?: number | null;
             /** @description The plan of a membership. */
             plan?: string | null;
+            /**
+             * Format: int64
+             * @description What the membership costs, without what holds only for a while.
+             */
+            price_minor?: number | null;
+            /** @description Who sold it, or the name of the key that did. */
+            sold_by?: string | null;
             /** @description When a class began, as the club's clock shows it. */
             starts_local?: string | null;
+            /**
+             * Format: date
+             * @description The first day of a membership.
+             */
+            starts_on?: string | null;
             /** @description It was cancelled, and that was taken back later. */
             taken_back?: boolean | null;
             /**

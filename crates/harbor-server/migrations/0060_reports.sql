@@ -39,3 +39,6 @@ CREATE INDEX membership_began ON memberships.membership (starts_on) WHERE void_f
 CREATE INDEX membership_began_at ON memberships.membership (club_id, starts_on) WHERE void_from IS NULL;
 CREATE INDEX membership_change_leaving ON memberships.membership_change (made_at) WHERE kind IN ('cancel', 'buy_out', 'cool_off');
 CREATE INDEX membership_change_moved ON memberships.membership_change (membership_id, number) WHERE kind = 'transfer_club' AND state = 'done';
+
+-- The classes of a few weeks at every club, without reading the years before.
+CREATE INDEX session_day ON bookings.session (on_date, club_id) WHERE state = 'published';

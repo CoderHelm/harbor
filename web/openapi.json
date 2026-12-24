@@ -35301,12 +35301,32 @@
             ],
             "format": "int64"
           },
+          "came_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`staff` sold it, a website or another system did with an API `key`, or it is from an `import`."
+          },
           "club_id": {
             "type": "string",
             "format": "uuid"
           },
           "club_name": {
             "type": "string"
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "every": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How often that is billed, such as `monthly`."
           },
           "id": {
             "type": "string",
@@ -35367,12 +35387,35 @@
             ],
             "description": "The plan of a membership."
           },
+          "price_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What the membership costs, without what holds only for a while."
+          },
+          "sold_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who sold it, or the name of the key that did."
+          },
           "starts_local": {
             "type": [
               "string",
               "null"
             ],
             "description": "When a class began, as the club's clock shows it."
+          },
+          "starts_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first day of a membership."
           },
           "taken_back": {
             "type": [

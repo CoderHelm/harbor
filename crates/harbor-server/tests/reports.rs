@@ -229,6 +229,18 @@ async fn who_joined_counts_where_it_began(pool: PgPool) {
     let back = membership(&t, t.club, 1).await;
     t.sql(&format!("UPDATE memberships.membership SET state = 'ended', ends_on = starts_on, void_from = starts_on WHERE id = '{back}'")).await.unwrap();
 
+    // How it came, who sold it, and its price without the first cheap month and without a rise that lies ahead.
+    t.sql(&format!(
+        "INSERT INTO memberships.membership_start (membership_id, how, life, reason, made_by) VALUES ('{moved}', 'joined', '{{}}', 'Asked at the desk', '{{\"kind\": \"staff\", \"name\": \"Kai Lund\"}}');
+         INSERT INTO memberships.membership_price_line (id, membership_id, amount_minor, currency, reason, for_a_while, starts_on, ends_on) VALUES
+           (gen_random_uuid(), '{moved}', 100, 'USD', 'promotion', true, '{0}', '{1}'), (gen_random_uuid(), '{moved}', 8900, 'USD', 'list_price', false, '{0}', '{1}'),
+           (gen_random_uuid(), '{moved}', 9900, 'USD', 'list_price', false, '{2}', NULL)",
+        ago(1),
+        ago(-30),
+        ago(-31)
+    ))
+    .await
+    .unwrap();
     let me = with_key(&t.app, ALL).await;
     let report = me.get(&format!("/v1/reports/overview?day={}", ago(1))).await.body;
     let all = figure(&report, "joined");
@@ -239,7 +251,9 @@ async fn who_joined_counts_where_it_began(pool: PgPool) {
     assert_eq!(figure(club(&report, t.other), "joined")["value"], 0);
     let rows = me.get(&format!("/v1/reports/rows/page?number=joined&day={}&scope=club:{}", ago(1), t.club)).await.body;
     assert_eq!(rows["total"], json!({ "count": 4, "exact": true, "value": 4 }));
-    assert!(rows["rows"].as_array().unwrap().iter().any(|r| r["id"] == json!(moved)));
+    let sold = rows["rows"].as_array().unwrap().iter().find(|r| r["id"] == json!(moved)).unwrap();
+    assert_eq!((&sold["price_minor"], &sold["currency"], &sold["every"]), (&json!(8900), &json!("USD"), &json!("monthly")));
+    assert_eq!((&sold["sold_by"], &sold["came_by"], &sold["starts_on"]), (&json!("Kai Lund"), &json!("staff"), &json!(ago(1))));
     assert!(rows["rows"].as_array().unwrap().iter().all(|r| r["plan"] == "One Club" && r["name"] == "Ada Moss 1"));
 }
 
