@@ -487,6 +487,7 @@ export const REFERENCE = [
       ["listRoles", "List roles", "Lists the roles."],
       ["addRole", "Create a role", "Creates a role."],
       ["changeRole", "Update a role", "Changes a role. It holds for everyone who has it from their next request on."],
+      ["changeRoleDirectory", "Require the directory for a role", "Sets whether a role counts only for people who signed in with the company directory."],
       ["removeRole", "Delete a role", "Deletes a role that is not in use."],
     ] },
     { slug: "api-keys", name: "API keys", object: "ApiKey", about: "What other programs sign in with.", routes: [
@@ -503,6 +504,10 @@ export const REFERENCE = [
       ["removeProvider", "Delete a sign-in provider", "Deletes a provider and its secret."],
       ["addGroupRule", "Give a directory group a role", "Gives everyone in a directory group a role."],
       ["removeGroupRule", "Remove a group's role"],
+      ["inviteToDirectory", "Invite staff to a provider", "Lets staff who have only a password come in with a company directory, with the account they have."],
+      ["readSignInRule", "Get who can sign in", "Returns whether staff need the company directory, who the emergency administrator is, and who could not sign in with the directory."],
+      ["saveSignInRule", "Update who can sign in", "Sets whether staff need the company directory, and names the emergency administrator."],
+      ["readEmergencyNotices", "Mark emergency notices as read", "Marks what you were told about the emergency administrator as read, up to the notice you name."],
       ["readSignInSettings", "Get sign-in settings", "Returns the rules of signing in."],
       ["saveSignInSettings", "Update sign-in settings", "Changes the rules of signing in."],
     ] },

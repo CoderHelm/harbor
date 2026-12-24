@@ -100,7 +100,9 @@ export const places: Place[] = [
     : { area: "Settings", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
 ];
 
+/** All that the emergency administrator can use. */
+const inAnEmergency = ["/settings/sign-in", "/settings/staff", "/settings/roles", "/activity"];
 /** The areas and pages somebody may use. */
-export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && may(session, p.needs)) })).filter((a) => a.pages.length > 0);
+export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && may(session, p.needs) && (!session?.emergency || inAnEmergency.includes(p.to))) })).filter((a) => a.pages.length > 0);
 /** The page an address belongs to. */
 export const placeOf = (path: string) => places.find((p) => p.to === path || (p.to !== "/" && path.startsWith(`${p.to}/`)));

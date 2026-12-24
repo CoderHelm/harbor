@@ -328,7 +328,9 @@ async fn approvers(db: &mut PgConnection) -> Result<Vec<Approver>> {
            SELECT i.staff_user_id, g.role_id, g.clubs FROM platform.staff_identity i JOIN platform.sign_in_provider p ON p.id = i.provider_id AND p.on_at IS NOT NULL
            JOIN platform.group_rule g ON g.provider_id = p.id AND g.group_value = ANY(i.groups))
          SELECT u.id, u.name, h.clubs FROM held h JOIN platform.role r ON r.id = h.role_id JOIN platform.staff_user u ON u.id = h.staff_user_id
-         WHERE u.disabled_at IS NULL AND (r.everything OR 'content.publish' = ANY(r.permissions)) ORDER BY lower(u.name), u.id",
+         WHERE u.disabled_at IS NULL AND (NOT r.needs_directory OR EXISTS (SELECT 1 FROM platform.staff_identity i
+           JOIN platform.sign_in_provider p ON p.id = i.provider_id AND p.on_at IS NOT NULL WHERE i.staff_user_id = u.id))
+           AND (r.everything OR 'content.publish' = ANY(r.permissions)) ORDER BY lower(u.name), u.id",
     )
     .fetch_all(db)
     .await?)

@@ -9,9 +9,12 @@ import { type Session, useSession } from "../../session";
 import { Button, Choose, Dialog, Failed, Field, LinkButton, List, Loading, Page, Section, Empty, toast } from "../../ui";
 import { canGive, Changes, RightsPicker, type Role, useClubs, useRoles, useStaff } from "./parts";
 import { clubNames, grouped, right, why } from "./rights";
+import { NeedsDirectory } from "./rule";
 
 const people = (r: Role) => `${many(r.people, "person", "people")}${r.groups ? ` and ${many(r.groups, "group")}` : ""}`;
-const everywhere = (s?: Session) => s?.permissions["staff.manage"] === null;
+const everywhere = (s?: Session) => s?.permissions["staff.manage"] === null && !s.emergency;
+/** The emergency administrator can only take the need for the directory away. */
+const setsDirectory = (s: Session | undefined, r: Role, every: string[]) => (s?.emergency ? r.needs_directory : everywhere(s) && canGive(s, r, every));
 const Yes = () => <svg className="yes" width="18" height="18" viewBox="0 0 18 18" role="img" aria-label="Yes"><path d="M3.500 9.500l3.600 3.600L14.500 5" fill="none" stroke="currentColor" strokeWidth="2.200" /></svg>;
 
 /** Every right in its group, with columns that say who has it. */
@@ -59,7 +62,7 @@ export function Roles() {
           {everywhere(session.data) && all.filter((r) => r.offered.length > 0 && canGive(session.data, r, roles.data.permissions)).map((r) => <Offer key={r.id} role={r} />)}
           <div className="all-roles">
             <Matrix label="What each role can do" every={roles.data.permissions} cells={(p) => all.map((r) => r.everything || r.permissions.includes(p))}
-              head={all.map((r) => <th key={r.id} scope="col"><Link to={`/settings/roles/${r.id}`}>{r.name}</Link><small>{people(r)}</small></th>)} />
+              head={all.map((r) => <th key={r.id} scope="col"><Link to={`/settings/roles/${r.id}`}>{r.name}</Link><small>{people(r)}{r.needs_directory && ", directory only"}</small></th>)} />
           </div>
           <div className="each-role"><List label="Roles" rows={all} id={(r) => r.id} to={(r) => `/settings/roles/${r.id}`} name={(r) => r.name} sub={(r) => r.about} columns={[{ name: "Has it", phone: true, right: true, cell: people }]} /></div>
         </>
@@ -89,6 +92,7 @@ function Fixed({ role, every, session }: { role: Role; every: string[]; session?
     <Page title={role.name} about={role.about} actions={copy(role, session)}>
       <p>{role.everything ? "This role can do everything at every club, and Harbor always keeps it." : "You can see this role and not change it, because it can do more than you can or reaches every club."}</p>
       <Matrix plain label={`What ${role.name} can do`} every={every} head={<th scope="col">{role.name}</th>} cells={(p) => [role.everything || role.permissions.includes(p)]} />
+      <div className="narrow last"><NeedsDirectory key={role.version} role={role} may={setsDirectory(session, role, every)} /></div>
     </Page>
   );
 }
@@ -127,6 +131,7 @@ function Edit({ role, from, every, session }: { role?: Role; from?: Role; every:
         {save.error && !wrong("name") && !wrong("about") && <Failed error={save.error} />}
         <div className="actions end"><LinkButton to="/settings/roles">Cancel</LinkButton><Button type="submit" kind="main" busy={save.isPending}>{role ? "Save role" : "Add role"}</Button></div>
       </form>
+      {role && <div className="narrow last"><NeedsDirectory key={role.version} role={role} may={setsDirectory(session, role, every)} /></div>}
       {role && <div className="narrow last"><Section title="Delete this role">{holders ? <p>First give {role.people + role.groups === 1 ? "whoever has it" : "everyone who has it"} another role.</p> : <p><Button onClick={() => { remove.reset(); setRemoving(true); }}>Delete role</Button></p>}</Section></div>}
       {removing && (
         <Dialog title={`Delete ${role!.name}?`} onClose={() => setRemoving(false)}>

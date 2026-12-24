@@ -145,6 +145,8 @@ pub async fn audit_log(State(app): State<App>, caller: Caller, Query(q): Query<A
     // Someone at some clubs sees what was done to people there. The rest reaches every club.
     let mine = caller.clubs("audit.read")?;
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    // The emergency administrator sees no members and no money, so nothing that was done to them either.
+    let only = caller.in_an_emergency().then_some(crate::sign_in_rule::EMERGENCY_SUBJECTS);
     if let Some(after) = q.after {
         let known: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM platform.audit_log WHERE id = $1").bind(after).fetch_optional(&app.pool).await?;
         known.ok_or_else(|| Error::invalid("after", "Start from the first page again."))?;
@@ -159,6 +161,7 @@ pub async fn audit_log(State(app): State<App>, caller: Caller, Query(q): Query<A
            (SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id) AS person_name, a.before, a.after
          FROM platform.audit_log a
          WHERE ($1::uuid IS NULL OR a.person_id = $1) AND ($4::uuid[] IS NULL OR people.at_clubs(a.person_id, $4))
+           AND ($5::text[] IS NULL OR (a.subject_type = ANY($5) AND a.person_id IS NULL))
            AND ($2::uuid IS NULL OR (a.occurred_at, a.id) < (SELECT occurred_at, id FROM platform.audit_log WHERE id = $2))
          ORDER BY a.occurred_at DESC, a.id DESC LIMIT $3",
     )
@@ -166,6 +169,7 @@ pub async fn audit_log(State(app): State<App>, caller: Caller, Query(q): Query<A
     .bind(q.after)
     .bind(limit + 1)
     .bind(mine)
+    .bind(only)
     .fetch_all(&app.pool)
     .await?;
     let more = entries.len() as i64 > limit;

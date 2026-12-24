@@ -41,6 +41,10 @@ An update of Harbor never gives a role more than it had. When a new permission w
 
 A change to a role works from the next click of everybody who has it.
 
+## Ask for the company directory
+
+Open the role and tick **Needs the company directory**. It then counts only for people who signed in with your company's directory. [Signing in](../sign-in.md#for-one-role) says what the others see.
+
 ## Check a person's permissions
 
 Press **Check a person** on **Roles**. Choose the person and a club, and Harbor says what they can do there and which role lets them.

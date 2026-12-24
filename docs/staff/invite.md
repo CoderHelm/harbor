@@ -30,5 +30,6 @@ If they signed in with your company's directory and are removed there, they are 
 | --- | --- |
 | Someone with that email is already here. Give them roles in the list. | Open them under **Users**. |
 | That way to sign in is for addresses at your company's domain. | Use the work email, or choose a password. |
+| Staff sign in with the company directory only. Choose that. | Choose the directory. [Signing in](../sign-in.md#require-the-company-directory) says how this is set. |
 | You cannot take away your own access. Ask another administrator. | Harbor keeps you from locking yourself out. |
 | This needs a sign in from the last ten minutes. | Sign in once more, and go on where you were. |
