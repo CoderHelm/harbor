@@ -14759,7 +14759,7 @@
           {
             "name": "kind",
             "in": "query",
-            "description": "Such as `plan`, `page` or `news`.",
+            "description": "Such as `plan` or `club_details`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -14773,15 +14773,6 @@
             "schema": {
               "type": "string",
               "format": "uuid"
-            }
-          },
-          {
-            "name": "path",
-            "in": "query",
-            "description": "The web address of a page.",
-            "required": false,
-            "schema": {
-              "type": "string"
             }
           },
           {
@@ -21511,7 +21502,7 @@
           },
           "what": {
             "type": "string",
-            "description": "`starts` or `goes` for a published version, `ends` for the last day of a price, an offer or\nnews, and `planned` for a release that is not published yet."
+            "description": "`starts` or `goes` for a published version, `ends` for the last day of a price or\nan offer, and `planned` for a release that is not published yet."
           }
         }
       },
@@ -21778,8 +21769,7 @@
           "clubs",
           "image",
           "images",
-          "lines",
-          "slug"
+          "lines"
         ]
       },
       "ContentFound": {

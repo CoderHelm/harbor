@@ -30,11 +30,11 @@ export const useItems = (kind: string | undefined, on = true) =>
 
 /** The kinds with a page of their own. The others share the page of their section. */
 const own: Record<string, string> = { price: "/prices", offer: "/discounts", account_map: "/settings/tax-codes", message: "/settings/messages", club_details: "/settings/club-hours" };
-const pages: Record<string, string> = { sell: "/plans", rules: "/rules", paperwork: "/paperwork", say: "/website" };
+const pages: Record<string, string> = { sell: "/plans", rules: "/rules", paperwork: "/paperwork" };
 /** New plan, and Add what it lets you do. */
 export const newOne = (kind: Kind) => (kind.code === "account_map" ? "New code" : `${kind.name.startsWith("What") ? "Add" : "New"} ${kind.name.toLowerCase()}`);
 /** The page a kind is listed on. A new kind finds its place by its section. */
-export const pageOf = (kind: Kind) => own[kind.code] ?? pages[kind.section] ?? "/website";
+export const pageOf = (kind: Kind) => own[kind.code] ?? pages[kind.section] ?? "/plans";
 
 /** Where a record is opened. */
 export function useAddress() {

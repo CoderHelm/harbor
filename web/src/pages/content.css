@@ -7,7 +7,7 @@
 .write { display: grid; gap: 18px; } .section > header + .write { margin-top: 20px; }
 .label { color: var(--ink); font-weight: 600; } .label small { display: inline; }
 .tick-list { display: grid; } .tick-list.across { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); } .deeper { padding-left: 28px; }
-.with-unit { display: flex; align-items: center; gap: 10px; color: var(--mute); } .with-unit > input:not([type="checkbox"], [type="radio"]) { width: 96px; } .with-unit.before { gap: 6px; } .with-unit.before > input:not([type="checkbox"], [type="radio"]) { flex: 1; width: auto; }
+.with-unit { display: flex; align-items: center; gap: 10px; color: var(--mute); } .with-unit > input:not([type="checkbox"], [type="radio"]) { width: 96px; }
 .field > input.few:not([type="checkbox"], [type="radio"]) { width: 150px; }
 .picture img { display: block; width: 100%; max-width: 320px; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 8px; } .picture p { display: flex; gap: 20px; margin-top: 8px; }
 .picked li, .around > li { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); } .picked a, .around a { font-weight: 600; color: var(--ink); } .around .next { margin-top: 6px; color: var(--ink); } :is(.picked, .around) a:hover { text-decoration: underline; text-underline-offset: 3px; } .picked + span { margin-top: 6px; }

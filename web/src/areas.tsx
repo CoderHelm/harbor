@@ -4,7 +4,7 @@ import { Activity } from "./pages/activity";
 import { PretendPage, PretendToPay, Stored } from "./pages/billing/account";
 import { Calendar, OneRelease, Releases, Reviews } from "./pages/content/going";
 import { Images } from "./pages/content/images";
-import { ClubHours, Discounts, Messages, Paperwork, Prices, Rules, Sell, TaxCodes, Website } from "./pages/content/lists";
+import { ClubHours, Discounts, Messages, Paperwork, Prices, Rules, Sell, TaxCodes } from "./pages/content/lists";
 import { Entry } from "./pages/content/record";
 import { InvoicePage, Invoices } from "./pages/billing/invoices";
 import { Matching, PayoutPage } from "./pages/billing/matching";
@@ -54,8 +54,6 @@ export type Place = {
   needs: string[];
   /** In the menu only for people who may do any of these. The others reach it by a link. */
   menu?: string[];
-  /** Part of the website, which an organization turns on. */
-  website?: boolean;
   /** Pages below it, such as ":id". A page with views of its own ends in "/*". */
   inner?: Record<string, ComponentType>;
   /** Fills the screen, without the frame. */
@@ -93,7 +91,6 @@ export const places: Place[] = [
   { area: "Products", name: "Approvals", to: "/changes", page: Reviews, needs: ["content.read"], inner: { releases: Releases, "releases/:id": OneRelease, calendar: Calendar }, also: "review approve publish release calendar changes yes second person", linked: true },
   { area: "Settings", part: "Organization", name: "Clubs", to: "/settings/clubs", page: Clubs, needs: ["settings.manage"], inner: { new: NewClub }, also: "locations sites time zone currency" },
   { area: "Settings", part: "Organization", name: "Club hours", to: "/settings/club-hours", page: ClubHours, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": ClubHours, ":kind/:id/*": Entry }, also: "opening hours holidays closed address contact" },
-  { area: "Settings", part: "Organization", name: "Website and news", to: "/website", page: Website, needs: ["content.read"], website: true, inner: { ":kind": Website, ":kind/:id/*": Entry }, also: "pages content cms" },
   { area: "Settings", part: "Organization", name: "Images", to: "/images", page: Images, needs: ["content.read"], also: "photos pictures media library" },
   ...(HOSTED ? [{ area: "Settings" as const, part: "Organization" as const, name: "Your organization", to: "/settings/team", page: YourTeam, needs: ["settings.manage"], also: "address delete close leave" }] : []),
   // Whoever runs a server with many teams updates it, and may be let in to help.
@@ -113,8 +110,6 @@ export const places: Place[] = [
 ];
 
 /** The areas and pages somebody may use. */
-export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && !p.linked && may(session, p.needs) && may(session, p.menu) && !(p.website && websiteOff(session))) })).filter((a) => a.pages.length > 0);
-/** Off until an organization turns it on. Its pages can still be opened by their address. */
-const websiteOff = (session?: Session) => (session as { website?: boolean } | undefined)?.website !== true;
+export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && !p.linked && may(session, p.needs) && may(session, p.menu)) })).filter((a) => a.pages.length > 0);
 /** The page an address belongs to. */
 export const placeOf = (path: string) => places.find((p) => p.to === path || (p.to !== "/" && path.startsWith(`${p.to}/`)));

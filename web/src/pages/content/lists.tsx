@@ -13,7 +13,7 @@ import "../content.css";
 const states: [value: string, name: string][] = [["", "Any status"], ["live", "Live"], ["draft", "Has a draft"], ["asked", "Waits for review"], ["approved", "Approved"], ["next", "Starts later"], ["gone", "Not offered any more"]];
 
 /** The records of every kind that belongs on this page, one view for each kind. An address from before a kind moved leads to where it is now. */
-function Lists({ page, title, about }: { page: string; title: string; about?: string }) {
+function Lists({ page, title }: { page: string; title: string }) {
   const { kind: code } = useParams();
   const kinds = useKinds();
   const here = (kinds.data ?? []).filter((k) => pageOf(k) === page);
@@ -23,10 +23,10 @@ function Lists({ page, title, about }: { page: string; title: string; about?: st
   const moved = !kind && kinds.data.find((k) => k.code === code);
   if (moved) return <Navigate to={pageOf(moved)} replace />;
   if (!kind) return <Page title="Not found"><Empty title="There is nothing at this address" /></Page>;
-  return <Kinds key={kind.code} {...{ page, title, about, here, kind }} />;
+  return <Kinds key={kind.code} {...{ page, title, here, kind }} />;
 }
 
-function Kinds({ page, title, about, here, kind }: { page: string; title: string; about?: string; here: Kind[]; kind: Kind }) {
+function Kinds({ page, title, here, kind }: { page: string; title: string; here: Kind[]; kind: Kind }) {
   const { id: club } = useClub();
   const [text, setText] = useState("");
   const [state, setState] = useState("");
@@ -52,7 +52,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
   ];
   const narrowed = search || state || club;
   return (
-    <Page title={title} about={about ?? kind.about} actions={(rows.length > 0 || narrowed) && add}>
+    <Page title={title} about={kind.about} actions={(rows.length > 0 || narrowed) && add}>
       {here.length > 1 && <Views label={title} items={here.map((k, n) => ({ to: n ? `${page}/${k.code}` : page, name: k.plural, on: k === kind }))} />}
       {(rows.length > 7 || text || state) && (
         <Search label={`Search ${kind.plural.toLowerCase()}`} hint={`Search ${kind.plural.toLowerCase()}`} value={text} onChange={setText}>
@@ -84,4 +84,3 @@ export const Messages = () => <Lists page="/settings/messages" title="Automatic 
 export const ClubHours = () => <Lists page="/settings/club-hours" title="Club hours" />;
 export const Rules = () => <Lists page="/rules" title="Policies" />;
 export const Paperwork = () => <Lists page="/paperwork" title="Paperwork" />;
-export const Website = () => <Lists page="/website" title="Website and news" about="What people read on your website and in your app." />;
