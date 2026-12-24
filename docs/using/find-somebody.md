@@ -21,9 +21,13 @@ The search shows eight people at most. When it says that there are more, add ano
 
 ## Browse the member list
 
-Open **Members**. The tabs above the list are the ones asked for most: who owes money, who is frozen and who leaves soon. Use the menus beside the search to choose a club or another status.
+Open **Members**. Above the list are the views asked for most: who owes money, who is frozen, who leaves soon and who has something missing. Press **Filter** to choose a club, a product, a status or an amount. Several filters count together. What people owe is shown to whoever sees the billing of the whole club.
 
-![The members page with tabs for everybody, owing, frozen and leaving soon](../images/members-light.webp)
+- Press a row to see the person beside the list. The arrow keys go on to the next one. Enter opens the whole page.
+- Press the head of a column to sort by it. The button for columns at the right shows others, such as the age or the company.
+- **Save as a view** keeps your filters under a name, and you can share it.
+
+![The members page with views for everybody, owing, frozen and leaving soon](../images/members-light.webp)
 
 ## If a member is not found
 

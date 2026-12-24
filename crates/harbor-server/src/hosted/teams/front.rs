@@ -122,6 +122,7 @@ pub const OPEN: &[&str] = &[
     "team-members",
     "teams",
     "terminals",
+    "unpaid",
     "unsubscribe",
     "webhook-deliveries",
     "webhooks",

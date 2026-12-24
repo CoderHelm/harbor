@@ -48,7 +48,7 @@ Open the person, press **Add a note** and then **Save note**. Your name and the 
 
 ## Limits of the Front desk role
 
-With the role Front desk you can [sell a membership](../memberships/sell.md) at the price of the plan and [freeze](../memberships/freeze.md) one as the terms allow. If somebody wants another plan or price, or wants to leave, ask a colleague with the role Member services or Club manager. When Harbor does not let somebody in, only a colleague who may [make exceptions](../staff/roles.md) can let them in anyway. Buttons you may not use are not shown.
+With the role Front desk you can [sell a membership](../memberships/sell.md) at the price of the plan and [freeze](../memberships/freeze.md) one as the terms allow. If somebody wants another plan or price, or wants to leave, ask a colleague with the role Member services or Club manager. When Harbor does not let somebody in, only a colleague who may [make exceptions](../staff/roles.md) can let them in anyway. You see what one member owes, their bills and their payments, and not the money of the whole club. Buttons you may not use are not shown.
 
 Your administrator can give a role more. [Roles and permissions](../staff/roles.md) has the list.
 

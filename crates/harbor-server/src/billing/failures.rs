@@ -315,9 +315,18 @@ pub struct FailureFind {
 
 /// Payments that did not work or came back, and what follows from each. The latest 500, with
 /// the soonest deadline first. One the provider had time to collect and did not is due from the end of that time.
+/// With a payment or the account of one member it takes `accounts.read`, otherwise `billing.read`.
 #[utoipa::path(get, path = "/v1/billing/failures", operation_id = "listPaymentFailures", tag = "Billing", params(FailureFind), responses((status = 200, body = Vec<Failure>)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<FailureFind>) -> Result<Json<Vec<Failure>>> {
-    let clubs = caller.clubs("billing.read")?;
+    let account = match (q.account_id, q.payment_id) {
+        (None, Some(payment)) => sqlx::query_scalar("SELECT account_id FROM billing.payment WHERE id = $1").bind(payment).fetch_optional(&app.pool).await?,
+        (account, _) => account,
+    };
+    let right = match account {
+        Some(account) => super::accounts::shown_by(&mut *app.pool.acquire().await?, account).await?,
+        None => "billing.read",
+    };
+    let clubs = caller.clubs(right)?;
     let sql = format!(
         "SELECT f.payment_id, p.club_id, f.account_id, a.person_id, {PAYER} AS payer, m.label AS method, p.amount_minor, p.currency::text AS currency, f.kind, f.code, f.cause, f.next, f.answer_by,
            f.updated_at AS happened_at, f.lifted_at IS NULL AND f.next IN ('person', 'stop') AS held, p.how,

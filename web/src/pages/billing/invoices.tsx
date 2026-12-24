@@ -5,8 +5,9 @@ import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { choose, useClub, useOnly, useToday } from "../../club";
 import { date, dayOf, many, money } from "../../format";
 import { addMonths } from "../../ui/dates";
-import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, List, Loading, Menu, MoneyField, Page, Problem, Search, Section, Sum, toast, Views } from "../../ui";
-import { TakePayment } from "./payment";
+import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, List, Loading, Menu, MoneyField, Page, Problem, Search, Section, Sum, TextButton, toast, Views } from "../../ui";
+import { useMay } from "../../session";
+import { PaymentPanel, TakePayment } from "./payment";
 import { how, NothingHere, sums, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Invoice = Schemas["Invoice"];
@@ -51,10 +52,10 @@ export function InvoicePage() {
   const [asking, setAsking] = useState<"pay" | "credit" | "parts">();
   const q = useQuery({ queryKey: ["billing", "invoice", id], queryFn: () => ask(api.GET("/v1/invoices/{id}", { params: { path: { id } } })) });
   const account = useQuery({ queryKey: ["billing", "account", q.data?.account_id], enabled: Boolean(q.data), queryFn: () => ask(api.GET("/v1/billing/accounts/{id}", { params: { path: { id: q.data!.account_id } } })) });
-  const go = useNavigate();
-  useOnly(q.data?.club_id ?? "", (id) => { choose(id); go("/invoices"); });
-  const writes = useCan(q.data?.club_id ?? "")("billing.write"), today = useToday(q.data?.club_id);
-  if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such invoice" action={<LinkButton to="/invoices">Go to invoices</LinkButton>} /></Page>;
+  const go = useNavigate(), list = useMay("billing.read"), [payment, setPayment] = useState<string>();
+  useOnly(q.data?.club_id ?? "", (id) => { choose(id); go(list ? "/invoices" : "/members"); });
+  const can = useCan(q.data?.club_id ?? ""), writes = can("billing.write"), today = useToday(q.data?.club_id);
+  if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such invoice" action={<LinkButton to={list ? "/invoices" : "/members"}>{list ? "Go to invoices" : "Go to members"}</LinkButton>} /></Page>;
   if (q.error) return <Page title="Invoice"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Invoice"><Loading rows={8} /></Page>;
   const i = q.data, bill = i.kind === "invoice", open = bill && i.open_minor > 0;
@@ -74,7 +75,7 @@ export function InvoicePage() {
         <Section title="What was paid">
           <Facts rows={[
             ["For", payer],
-            ...i.settlements.map((s): [string, ReactNode] => [date(dayOf(s.created_at)), <>{money(s.amount_minor, i.currency)}<small>{s.kind === "payment" && s.source_id ? <Link className="link" to={`/payments?open=${s.source_id}`}>{s.label ?? how[s.how ?? ""] ?? "Payment"}</Link> : settledBy[s.kind] ?? s.kind}</small></>]),
+            ...i.settlements.map((s): [string, ReactNode] => [date(dayOf(s.created_at)), <>{money(s.amount_minor, i.currency)}<small>{s.kind === "payment" && s.source_id ? (can("billing.read") ? <Link className="link" to={`/payments?open=${s.source_id}`}>{s.label ?? how[s.how ?? ""] ?? "Payment"}</Link> : <TextButton onClick={() => setPayment(s.source_id!)}>{s.label ?? how[s.how ?? ""] ?? "Payment"}</TextButton>) : settledBy[s.kind] ?? s.kind}</small></>]),
             ...i.credit_notes.map((c): [string, ReactNode] => [date(c.issued_on), <><Link className="link" to={`/invoices/${c.id}`}>{c.number}</Link>, {money(c.total_minor, i.currency)}<small>{c.reason}</small></>]),
           ]} />
           {kept > 0 && <p className="quiet">{money(kept, i.currency)} was paid and then taken off, and went to the account as credit, which pays the next bills. A refund of the payment uses up that credit first.</p>}
@@ -82,6 +83,7 @@ export function InvoicePage() {
       )}
       <Paper invoice={i} />
       {asking === "pay" && account.data && <TakePayment account={account.data} invoice={i} amount={i.open_minor} onClose={() => setAsking(undefined)} />}
+      {payment && <PaymentPanel key={payment} id={payment} onClose={() => setPayment(undefined)} />}
       {asking === "credit" && <Credit invoice={i} onClose={() => setAsking(undefined)} />}
       {asking === "parts" && <Parts invoice={i} onClose={() => setAsking(undefined)} />}
     </Page>

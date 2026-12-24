@@ -58,6 +58,8 @@ pub struct ItemRow {
     pub draft: Option<Status>,
     /// The standing prices of something that is sold.
     pub prices: Vec<AmountAt>,
+    /// How often it is paid, for a plan and for the price of one: `monthly`, `yearly` or `once`.
+    pub cadence: Option<String>,
     pub updated_at: DateTime<Utc>,
     pub updated_by: Option<String>,
 }
@@ -122,6 +124,8 @@ pub async fn list_items(State(app): State<App>, caller: Caller, Query(q): Query<
         sqlx::query_as::<_, Stored>(STORED).fetch_all(&mut *db).await?.into_iter().map(|d| (d.item_id, d.status())).collect();
     let prices = catalog::in_effect(&mut db, &["price"], None, on).await?;
     let known = names(&mut db, &rows.iter().flat_map(|r| ids_in(&r.body)).collect::<Vec<_>>()).await?;
+    let paid = |r: &Row| r.body.get("billing_cadence").and_then(Value::as_str).map(str::to_string);
+    let cadences: std::collections::HashMap<Uuid, String> = rows.iter().filter_map(|r| Some((r.id, paid(r)?))).collect();
     let search = q.search.as_deref().unwrap_or_default().trim().to_lowercase();
     let mut counts = std::collections::BTreeMap::new();
     let mut items = Vec::new();
@@ -165,6 +169,11 @@ pub async fn list_items(State(app): State<App>, caller: Caller, Query(q): Query<
                 prices.iter().filter(|p| p.runs(on) && overlaps(&allowed, &p.clubs) && p.ids("product").contains(&r.id)).filter_map(price).collect()
             } else {
                 Vec::new()
+            },
+            cadence: if r.kind == "price" {
+                r.body.get("product").and_then(Value::as_str).and_then(|p| cadences.get(&p.parse().ok()?).cloned())
+            } else {
+                cadences.get(&r.id).cloned()
             },
             updated_at: r.updated_at,
             updated_by: r.updated_by,

@@ -1,0 +1,238 @@
+import { expect as soon, type Page, test } from "@playwright/test";
+import { problems } from "../readable";
+import { world } from "./open";
+
+// The app with an organization of 250 clubs and a million members. The answers are invented, so only the pages are tried here.
+test.setTimeout(150_000);
+const expect = soon.configure({ timeout: 30_000 });
+const grid = (page: Page) => page.getByRole("grid");
+const row = (page: Page, n: number) => page.locator(`[aria-rowindex="${n + 1}"]`);
+const panel = (page: Page) => page.locator("#beside .panel");
+
+test("the keys walk through the list and the panel follows", async ({ page }) => {
+  await world(page);
+  await page.goto("/members");
+  const names = page.locator(".row .lead a");
+  await expect(names.first()).toBeVisible();
+  await page.keyboard.press("/");
+  await expect(page.getByRole("searchbox", { name: "Search people" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(grid(page)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Space");
+  await expect(panel(page).getByRole("heading").first()).toHaveText((await names.nth(0).textContent())!);
+  await page.keyboard.press("ArrowDown");
+  await expect(panel(page).getByRole("heading").first()).toHaveText((await names.nth(1).textContent())!);
+  await expect(grid(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/members\/p\d+$/);
+});
+
+test("rows are chosen one by one, by a range and all that match", async ({ page }) => {
+  await world(page);
+  await page.goto("/owed?view=late");
+  await expect(row(page, 1).locator("input")).toBeVisible();
+  await row(page, 1).locator(".pick").click();
+  await row(page, 5).locator(".pick").click({ modifiers: ["Shift"] });
+  await expect(page.getByText("5 chosen")).toBeVisible();
+  await page.getByRole("button", { name: /^Choose all/ }).click();
+  await page.getByRole("button", { name: "Send a reminder" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Send a reminder" });
+  await expect(dialog.getByRole("button", { name: /^Send to [\d,]+$/ })).toBeEnabled();
+  // The button, the list and the sum speak of the same people, and whoever is left out can be looked at.
+  const n = (await dialog.getByRole("button", { name: /^Send to/ }).textContent())!.replace("Send to ", "");
+  await dialog.getByRole("button", { name: `Show all ${n}` }).click();
+  await expect(dialog.getByRole("region", { name: "The people" }).locator("li")).toHaveCount(200);
+  await dialog.getByRole("button", { name: /Reminded in the last 3 days/ }).click();
+  await expect(dialog.getByRole("list", { name: "Left out" }).locator(".who-of li")).not.toHaveCount(0);
+  await expect(dialog.getByText("No email, and no phone")).toBeVisible();
+});
+
+test("a press after a lost answer reminds nobody twice", async ({ page }) => {
+  await world(page);
+  const keys: (string | undefined)[] = [];
+  await page.route("**/v1/bulk/unpaid.remind", async (r) => {
+    if (r.request().postDataJSON().dry_run) return r.fallback();
+    keys.push(r.request().headers()["idempotency-key"]);
+    return keys.length === 1 ? r.abort() : r.fulfill({ status: 202, contentType: "application/json", body: "{}" });
+  });
+  await page.goto("/owed?view=late");
+  await row(page, 1).locator(".pick").click();
+  await row(page, 5).locator(".pick").click({ modifiers: ["Shift"] });
+  await page.getByRole("button", { name: "Send a reminder" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Send a reminder" }), send = dialog.getByRole("button", { name: /^Send to/ });
+  await send.click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await send.click();
+  await expect(dialog).toHaveCount(0);
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(keys[1]).toBe(keys[0]);
+});
+
+test("a million rows scroll to the last, and a letter is found", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/members");
+  await expect(page.getByText("About 1,000,000 people")).toBeVisible();
+  await grid(page).focus();
+  await page.keyboard.press("End");
+  await expect(row(page, 1_000_000).locator(".lead a")).toContainText("Ziegler");
+  await page.getByRole("button", { name: "Go to" }).click();
+  await page.getByRole("button", { name: "M", exact: true }).click();
+  await expect(page.locator(".row.hand .lead a")).toContainText(/ M\w+/);
+  expect(await page.locator(".row").count()).toBeLessThan(120);
+});
+
+test("a server that cannot do things to many shows no button for it", async ({ page }) => {
+  await world(page);
+  for (const missing of ["**/v1/bulk", "**/v1/views?*"]) await page.route(missing, (r) => r.fulfill({ status: 404, contentType: "application/json", body: "{}" }));
+  await page.goto("/owed?own=1&search=mateo");
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await expect(page.locator(".pick")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save as a view" })).toHaveCount(0);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Print these rows" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(0);
+});
+
+const seen: [string, string, ((page: Page) => Promise<unknown>)?][] = [
+  ["members", "/members"], ["members with a panel", "/members?own=1&search=mateo+abara+north+shore", (p) => p.locator(".row .lead a").first().click()], ["unpaid", "/owed"],
+  ["unpaid with a panel", "/owed?own=1&search=mateo+abara+north+shore", async (p) => { await p.locator(".row .lead a").first().click(); await p.getByRole("button", { name: "Take payment" }).waitFor(); }], ["who to call", "/owed?filter=person"],
+];
+for (const [name, path, go] of seen) for (const colorScheme of ["light", "dark"] as const) test(`${name} can be read by everybody, ${colorScheme}`, async ({ page }) => {
+  await page.emulateMedia({ colorScheme });
+  await world(page);
+  await page.goto(path);
+  await expect(page.locator(".wait, .shape")).toHaveCount(0);
+  await go?.(page);
+  await page.waitForTimeout(300);
+  expect(await problems(page)).toEqual([]);
+});
+
+for (const path of ["/members", "/owed", "/owed?filter=person"]) test(`nothing moves while ${path} is on its way`, async ({ page }) => {
+  await page.addInitScript(() => { const w = window as unknown as { moved: number }; w.moved = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) w.moved += (e as unknown as { value: number }).value; }).observe({ type: "layout-shift", buffered: true }); });
+  await world(page, { hold: 1500 });
+  await page.goto(path);
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(1800);
+  expect(await page.evaluate(() => (window as unknown as { moved: number }).moved)).toBeLessThan(0.02);
+});
+
+test("a page that was seen comes back at once", async ({ page }) => {
+  await world(page, { hold: 1500 });
+  await page.goto("/members");
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible({ timeout: 20_000 });
+  await page.locator(".side").getByRole("button", { name: "Billing" }).click();
+  await page.locator(".side").getByRole("link", { name: "Unpaid" }).click();
+  await expect(page.getByRole("heading", { name: "Unpaid" })).toBeVisible();
+  const took = await page.evaluate(() => new Promise<number>((done) => {
+    const from = performance.now(), look = () => (document.querySelector('[role="grid"][aria-label="Members"] .row:not(.wait)') ? done(performance.now() - from) : requestAnimationFrame(look));
+    history.back();
+    look();
+  }));
+  expect(took).toBeLessThan(100);
+});
+
+test("the search of the top bar has a name on a phone too", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await world(page);
+  await page.goto("/members");
+  await expect(page.getByRole("button", { name: "Search members and pages" })).toBeVisible();
+  await expect(grid(page)).toBeVisible();
+  expect(await problems(page)).toEqual([]);
+});
+
+test("links from before and from the overview open the same people", async ({ page }) => {
+  await world(page);
+  for (const [from, to] of [["/members?standing=owes", /\/members\?view=owing$/], ["/members?standing=endless_freeze", /where=needs:any:no_end$/], ["/members?search=mateo%20abara", /own=1&search=mateo\+abara$/], ["/members?club=club-0-3", /\/members$/], ["/owed?filter=declined", /\/owed\?view=refused$/]] as const) {
+    await page.goto(from);
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    await expect(page).toHaveURL(to);
+  }
+  await expect(page.getByRole("button", { name: "Shown: Tidewater North Shore. Change" })).toBeVisible();
+});
+
+test("a row is one line, with the club in a column of its own", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await world(page);
+  for (const path of ["/members", "/owed", "/owed?filter=person"]) {
+    await page.goto(path);
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Club" })).toBeVisible();
+    const rows = await page.locator(".row:not(.wait)").evaluateAll((all) => all.map((r) => [r.getBoundingClientRect().height, ...[...r.querySelectorAll("[role=gridcell]")].map((c) => (c.scrollHeight > r.clientHeight ? 1 : 0))]));
+    expect(rows.length).toBeGreaterThanOrEqual(20);
+    // Nothing that has to be read out is cut off.
+    expect(await page.locator(".row:not(.wait) [role=gridcell]").evaluateAll((all) => all.filter((c) => /^[+$]/.test(c.textContent!) && c.scrollWidth > c.clientWidth).length)).toBe(0);
+    expect(await page.locator(".table-head span span").evaluateAll((all) => all.filter((c) => c.scrollWidth > c.clientWidth).map((c) => c.textContent))).toEqual([]);
+    for (const [high, ...more] of rows) expect([high, ...more.filter(Boolean)]).toEqual([36]);
+  }
+});
+
+test("what a list is filtered by is seen in it", async ({ page }) => {
+  await world(page);
+  await page.goto("/members");
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Missing" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Views" }).click();
+  await page.getByRole("option", { name: "Something missing" }).click();
+  await expect(page.getByRole("columnheader", { name: "Missing" })).toBeVisible();
+});
+
+test("four views stand in the line, and the others are found by name", async ({ page }) => {
+  await world(page);
+  await page.goto("/owed");
+  const line = page.getByRole("navigation", { name: "Views" }), views = line.getByRole("button");
+  await expect(line.getByRole("link")).toHaveText(["All", "Card declined", "No payment method", "To decide"]);
+  await views.click();
+  await page.getByRole("combobox", { name: "Find a view" }).fill("call");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/filter=person$/);
+  // The button says where one is, also on the page of another kind.
+  await expect(views).toHaveText("Views, now To call");
+  await expect(views).toHaveAttribute("aria-current", "page");
+  await expect(line.getByRole("link")).toHaveText(["All", "Card declined", "No payment method", "To decide"]);
+  await page.goto("/members");
+  await expect(line.getByRole("link")).toHaveText(["All", "Owing", "Frozen", "Leaving soon"]);
+});
+
+test("everybody has a status, and what somebody owes has a column only where one asks", async ({ page }) => {
+  await world(page);
+  await page.goto("/members");
+  const rows = page.locator(".row:not(.wait)");
+  await expect(rows.first()).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Owes" })).toHaveCount(0);
+  await expect(rows.locator(".quiet", { hasText: /^Active$/ }).first()).toBeVisible();
+  for (const at of ["/members?view=owing", "/members?own=1&where=owes:over:5000", "/members?sort=-owes"]) {
+    await page.goto(at);
+    await expect(page.getByRole("columnheader", { name: "Owes" })).toBeVisible();
+    await expect(rows.locator(".late", { hasText: /^Owes$/ }).first()).toBeVisible();
+  }
+});
+
+test("the panel says what is owed at which club, and takes the payment", async ({ page }) => {
+  await world(page);
+  await page.goto("/owed?own=1&search=mateo+abara+north+shore");
+  const pages = await page.evaluate(() => history.length);
+  await page.locator(".row .lead a").first().click();
+  await expect(panel(page).getByText(/^Owes \$/)).toBeVisible();
+  await expect(panel(page).getByText("Ask for a card")).toHaveCount(1);
+  // Back leaves the list, and does not go to a page nobody saw.
+  expect(await page.evaluate(() => history.length)).toBe(pages);
+  await panel(page).getByRole("button", { name: "Take payment" }).click();
+  await expect(page.getByRole("dialog", { name: "Take payment" })).toBeVisible();
+});
+
+test("those to call come by the hundreds as one looks further", async ({ page }) => {
+  await world(page);
+  await page.goto("/owed?filter=person");
+  await expect(page.getByRole("status").filter({ hasText: /^[\d,]+ people$/ })).toBeVisible();
+  await page.locator(".row .lead a").first().click();
+  await expect(panel(page).locator('a[href^="tel:"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+  await grid(page).focus();
+  await page.keyboard.press("End");
+  await expect(page.locator(".row:not(.wait)").last()).toBeVisible();
+  await expect(page.locator(".row.wait")).toHaveCount(0);
+});

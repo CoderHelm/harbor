@@ -51,6 +51,8 @@ pub mod outside;
 pub mod overview;
 pub mod pdf;
 pub mod people;
+pub mod people_find;
+pub mod plan_find;
 pub mod plans;
 pub mod providers;
 pub mod ready;

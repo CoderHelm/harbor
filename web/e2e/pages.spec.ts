@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
+import { problems } from "./readable";
 import { test } from "./sign-in";
 
 test.describe.configure({ mode: "parallel" });
@@ -47,7 +47,7 @@ const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> 
     await expect(page.getByRole("option", { name: /^All \d+ clubs$/ })).toBeVisible();
   }],
   searching: ["/members", async (page) => {
-    await page.getByRole("button", { name: "Search members, invoices, products" }).click();
+    await page.getByRole("button", { name: "Search members and pages" }).click();
     await page.keyboard.type("Almeida");
     await expect(page.getByRole("listbox", { name: "Results" }).getByRole("option").first()).toContainText("Almeida");
   }],
@@ -110,8 +110,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
         expect.soft(await page.evaluate(broken), `broken words at ${width}`).toEqual([]);
         if (width === 1024) continue;
-        const { violations } = await new AxeBuilder({ page }).analyze();
-        expect.soft(violations.map((v) => `${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+        expect.soft((await problems(page)).map((v) => `${width}: ${v}`)).toEqual([]);
       }
     });
   }

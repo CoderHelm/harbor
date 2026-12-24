@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect as soon, type Page, test } from "@playwright/test";
+import { problems } from "../readable";
 import { world } from "./open";
 
 // The frame and the class form with an organization of 250 clubs. The answers are invented, so only the pages are tried here.
@@ -144,10 +144,9 @@ for (const look of ["light", "dark"] as const) for (const width of [390, 1440]) 
   await page.emulateMedia({ colorScheme: look });
   await world(page, { at: "club-0-3" });
   await page.goto("/schedule");
-  await expect(page.getByRole("button", { name: "Search members, invoices, products" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Search members and pages" })).toBeVisible();
   await chooseCoach(page);
   await expect(page.locator(".finder [role=option]").first()).toBeVisible();
   await page.waitForTimeout(300);
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")}`)).toEqual([]);
+  expect(await problems(page)).toEqual([]);
 });

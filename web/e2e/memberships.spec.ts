@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
+import { problems } from "./readable";
 import { test } from "./sign-in";
 
 type Row = { id: string; first_name: string; last_name: string };
@@ -8,9 +8,7 @@ async function accessible(page: Page) {
   // Right after going somewhere there is nothing on the page yet.
   await expect(page.locator("main h1").first()).toBeVisible();
   await expect(page.locator(".loading")).toHaveCount(0);
-  // A list is paler while it is read again.
-  await expect(page.locator('.old, .outcome[aria-busy="true"]')).toHaveCount(0);
-  expect.soft((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+  expect.soft(await problems(page)).toEqual([]);
 }
 
 /** Adds something, or fails with what Harbor answered. */

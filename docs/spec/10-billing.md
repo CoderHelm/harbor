@@ -269,7 +269,7 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 - From the step `block` on, the door answers `owes` and the desk says "Check first" with the sum. Staff let the person in with a reason, which is logged as `door.opened_by_hand`. A door without staff stays closed and sends the person to the desk. A club without that step does not ask, also for debts that reached it before.
 - Paying ends the debt and what the door asks at once.
 - A debt is written off only when somebody other than the person who asked approves it.
-- **Who owes is one number.** Today, Members and Owed count the same people: everybody with an account that has something unpaid, at the club it is owed to. What is not due yet counts too, and account credit does not, because it pays what is owed as soon as it is given. Somebody who owes at two clubs is one person with two lines. Companies are counted beside the people.
+- **Who owes is one number.** Today, Members and Owed count the same people: everybody with an account that has something unpaid, at the club it is owed to. What is not due yet counts too, and account credit does not, because it pays what is owed as soon as it is given. Somebody who owes at two clubs is one person with two lines. Companies are counted beside the people. The database keeps one row for each of them, written together with what changed it, so that the list is as fast with sixty thousand as with ten. It is only for lists and counts. What is charged, held back or written to somebody is asked of the ledger itself. Once a day every row is compared with the ledger, and one that differs is put right and written to the log as an error.
 - Owed also lists whoever is not being collected from yet, and says why: the day it is due, a payment on its way, a billing run that is not finished, the day the steps begin, or that Harbor may not charge them. The other views, such as Refused, hold only what is being collected.
 - An unpaid bill is not added to the next billing run. The steps collect it.
 
@@ -287,8 +287,9 @@ A card or bank payment that no payout has named is listed once it has waited lon
 
 | Permission | Allows |
 | --- | --- |
-| `billing.read` | Seeing invoices, payments, runs, debts and the journal |
-| `billing.write` | Billing, charging, taking payments, small refunds, matching |
+| `accounts.read` | Seeing the balance, bills, payments and agreements of one member. A list counts as one member only when it is asked for one account, which the server holds to |
+| `billing.read` | Seeing the lists of invoices, payments and debts, the runs, payouts, settings and the journal, and what companies owe. It includes `accounts.read` |
+| `billing.write` | Billing, charging, taking payments, small refunds. What is about the whole club, such as working out a run and matching, also takes `billing.read` from a person |
 | `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. A key gives back only with this one, and only up to the limit. Taking on a risk before a switch, settling it, deciding about a failed payment and letting go of a payment page |
 | `settings.manage` | Changing accounts, tax, debt steps and providers. The provider only by a person |
 

@@ -72,6 +72,12 @@ export function useList<T extends { id: string }>(name: string, question: Questi
   const before = client.getQueryData<Answer<T>>(["list", name, params, "first"]);
   if (before && !kept.has(key)) kept.set(key, top(before));
   useEffect(() => { if (on) void start(); }, [start, on]);
+  // Something was changed elsewhere, such as a payment taken in the panel. The first page comes again, and the rest when it is looked at.
+  useEffect(() => client.getQueryCache().subscribe((e) => {
+    if (!on || e.type !== "updated" || e.action.type !== "invalidate" || JSON.stringify(e.query.queryKey) !== JSON.stringify(["list", name, params, "first"])) return;
+    for (const k of kept.keys()) if (k !== key) kept.delete(k);
+    void get("first", {}, top);
+  }), [client, get, kept, key, name, on, params]);
 
   if (kept.has(key)) shown.current = key;
   const list = kept.get(shown.current);

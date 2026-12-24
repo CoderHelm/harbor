@@ -1,24 +1,37 @@
 //! One way to ask for a long list: where, what to look for, which rows, in what order, and a page at a time.
+//!
+//! No question is kept prepared. The database would soon plan it once for all values, and the right plan depends on them.
+
+use std::collections::BTreeMap;
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use serde::Serialize;
+use sqlx::postgres::PgRow;
 use sqlx::{Encode, FromRow, PgConnection, PgPool, Postgres, QueryBuilder, Type};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth;
+use crate::billing::invoices::Sum;
 use crate::error::{Error, Result};
 use crate::people::like;
 
+pub(crate) const GUESS: &str = "EXPLAIN (FORMAT JSON) SELECT 1";
+/// So many rows are quickly sorted.
+pub(crate) const FEW: i64 = 150_000;
 /// Up to here a list is counted. Above it the number is the database's estimate.
 const COUNTED: i64 = 10_000;
 /// How long counting may take, in milliseconds.
 const COUNTS_FOR: i32 = 150;
+/// The same for adding up money, which has no estimate to take its place.
+const SUMS_FOR: i32 = 2_000;
 const MARKS: i64 = 100;
+/// The marks of a list that is too long to walk are taken from about this many of its rows.
+const SAMPLED: i64 = 20_000;
 /// The most rows a picker gives.
 const PICKED: i64 = 50;
 const IDS: usize = 100;
@@ -86,8 +99,12 @@ pub enum Holds {
     Id,
     OneOf(&'static [&'static str]),
     Number,
+    /// An amount, which can only be compared in one currency.
+    Money,
     Day,
     Moment,
+    /// Whole years. The value is the day of birth.
+    Age,
     Yes,
     /// Only to sort by.
     Text,
@@ -103,11 +120,15 @@ pub struct Field {
     empty: &'static str,
     /// What to sort by. Never null, so that a place in the list can be found through an index.
     sort: &'static [&'static str],
+    /// Tables that are only read when this field is asked for or sorted by.
+    join: &'static str,
+    /// Holds for every row that has more than the smallest value. The others are left alone as long as they can be.
+    some: &'static str,
 }
 
 impl Field {
     pub const fn new(name: &'static str, holds: Holds) -> Self {
-        Self { name, holds, is: "", empty: "", sort: &[] }
+        Self { name, holds, is: "", empty: "", sort: &[], join: "", some: "" }
     }
     pub const fn is(mut self, sql: &'static str) -> Self {
         self.is = sql;
@@ -121,20 +142,31 @@ impl Field {
         self.sort = sql;
         self
     }
+    pub const fn join(mut self, sql: &'static str) -> Self {
+        self.join = sql;
+        self
+    }
+    pub const fn some(mut self, sql: &'static str) -> Self {
+        self.some = sql;
+        self
+    }
 
     fn type_name(&self) -> &'static str {
         match self.holds {
-            Holds::Number => "bigint",
-            Holds::Day => "date",
+            Holds::Number | Holds::Money => "bigint",
+            Holds::Day | Holds::Age => "date",
             Holds::Moment => "timestamptz",
             _ => "text",
         }
     }
 }
 
-/// A list as its module describes it. The row is called `r` and has an `id`.
+/// A list as its module describes it. The row is called `r` and has an `id`. In all of its parts `{at}` is the clubs that
+/// were asked for, or those the caller looks after, and null for every club. `{currency}` is the one amounts are in, or null.
+/// `{today}` is the day at these clubs.
 pub struct List {
     pub name: &'static str,
+    /// `{sample}` stands after a table that can be read in part to tell about where things lie.
     pub from: &'static str,
     /// Whether the caller looks after the row, where `{}` is the clubs they look after.
     pub mine: &'static str,
@@ -142,9 +174,13 @@ pub struct List {
     pub at: &'static str,
     /// Whether the row holds the word `{}`.
     pub search: &'static str,
+    /// The same for a word of one or two letters, where `{}` is what a name begins with.
+    pub short: &'static str,
     pub fields: &'static [Field],
     /// The order when none is asked for.
     pub usual: &'static str,
+    /// What is added up over the whole list, by currency: a name, and a question for currency and amount where `{from}` is where the rows come from.
+    pub sums: &'static [(&'static str, &'static str)],
 }
 
 enum Test {
@@ -155,12 +191,15 @@ enum Test {
     Day(&'static str, &'static str, NaiveDate),
     Moment(&'static str, &'static str, NaiveDate),
     Yes(&'static str, bool),
+    Some(&'static str),
 }
 
 struct By {
     sql: &'static str,
     type_name: &'static str,
     down: bool,
+    /// Whether it is shown as an age.
+    age: bool,
 }
 
 /// The line just below one row.
@@ -174,6 +213,9 @@ struct Line {
 struct Key {
     id: Uuid,
     keys: Vec<String>,
+    /// How many there are, when that was asked.
+    #[sqlx(default)]
+    many: Option<i64>,
 }
 
 impl From<Key> for Line {
@@ -187,10 +229,19 @@ pub struct Asked {
     list: &'static List,
     mine: Option<Vec<Uuid>>,
     at: Option<Vec<Uuid>>,
-    words: Vec<String>,
+    /// Whether its rows are found first and sorted then. Going through the whole list in its order until a page is full is
+    /// quicker when many fit, and very slow when those that fit all lie at its end.
+    few: bool,
+    /// Each word, and whether it is a short one.
+    words: Vec<(String, bool)>,
     tests: Vec<Test>,
     order: Vec<By>,
+    joins: Vec<&'static str>,
+    /// Holds for the rows that come first in this order, when the others all have the same value.
+    first: &'static str,
+    currency: Option<String>,
     zone: String,
+    today: NaiveDate,
     after: Option<Line>,
     before: Option<Line>,
     until: Option<Line>,
@@ -215,6 +266,10 @@ pub struct ListPlace {
     pub prev: Option<String>,
     /// How many match. Only on the first page.
     pub total: Option<ListTotal>,
+    /// Sums over everything that matches, by currency. Only on the first page of a list that has them, and only when they
+    /// could be added up in time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sums: Option<BTreeMap<String, Vec<Sum>>>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -232,18 +287,6 @@ pub struct ListMarks {
     pub marks: Vec<ListMark>,
     /// Whether the positions were counted.
     pub exact: bool,
-}
-
-/// Writes a condition, with the value in each place that is kept for it.
-fn fill<T>(q: &mut QueryBuilder<Postgres>, sql: &str, value: &T)
-where
-    T: Clone + for<'q> Encode<'q, Postgres> + Type<Postgres>,
-{
-    let mut parts = sql.split("{}");
-    q.push(parts.next().unwrap_or_default());
-    for part in parts {
-        q.push_bind(value.clone()).push(part);
-    }
 }
 
 fn yes_or_no(value: &str) -> Result<bool> {
@@ -281,7 +324,7 @@ impl List {
         fields.iter().chain([&ID]).find(|f| f.name == name)
     }
 
-    fn test(&self, text: &str) -> Result<Test> {
+    fn test(&self, text: &str, today: NaiveDate) -> Result<(Vec<Test>, &'static str)> {
         let mut parts = text.splitn(3, ':');
         let (Some(name), Some(how), Some(value)) = (parts.next(), parts.next(), parts.next()) else {
             return Err(Error::invalid("where", format!("Write {text} as field:operator:value.")));
@@ -292,13 +335,19 @@ impl List {
             Error::invalid("where", format!("{name} is not a field to filter by. Use one of {}.", all.join(", ")))
         })?;
         if how == "empty" && !field.empty.is_empty() {
-            return Ok(Test::Yes(field.empty, yes_or_no(value)?));
+            let empty = yes_or_no(value)?;
+            let test = if empty || field.some.is_empty() { Test::Yes(field.empty, empty) } else { Test::Some(field.some) };
+            return Ok((vec![test], field.join));
         }
         let wrong = || Error::invalid("where", format!("{name} cannot be asked with {how}."));
         if field.is.is_empty() {
             return Err(wrong());
         }
-        Ok(match (&field.holds, how) {
+        let mut tests = Vec::new();
+        if matches!(field.holds, Holds::Day | Holds::Age) && !field.some.is_empty() {
+            tests.push(Test::Some(field.some));
+        }
+        let test = match (&field.holds, how) {
             (Holds::Id, "any" | "none") => {
                 let ids = values(value).iter().map(|v| v.parse()).collect::<std::result::Result<Vec<Uuid>, _>>();
                 Test::Ids(field.is, ids.map_err(|_| Error::invalid("where", format!("{name} is asked for by id.")))?, how == "any")
@@ -310,9 +359,18 @@ impl List {
                 }
                 Test::Words(field.is, words, how == "any")
             }
-            (Holds::Number, "over" | "under") => {
+            (Holds::Number | Holds::Money, "over" | "under") => {
                 let number = value.parse().map_err(|_| Error::invalid("where", format!("{value} is not a whole number.")))?;
+                if how == "over" && number >= 0 && !field.some.is_empty() {
+                    tests.push(Test::Some(field.some));
+                }
                 Test::Number(field.is, if how == "over" { ">" } else { "<" }, number)
+            }
+            (Holds::Age, "over" | "under") => {
+                let years =
+                    value.parse::<i32>().ok().filter(|y| (0..200).contains(y)).ok_or_else(|| Error::invalid("where", format!("{value} is not an age.")))?;
+                // Whoever is over 17 has had their 18th birthday.
+                if how == "over" { Test::Day(field.is, "<=", years_before(today, years + 1)) } else { Test::Day(field.is, ">", years_before(today, years)) }
             }
             (Holds::Day, "from") => Test::Day(field.is, ">=", day(value)?),
             (Holds::Day, "to") => Test::Day(field.is, "<=", day(value)?),
@@ -323,11 +381,35 @@ impl List {
             }
             (Holds::Yes, "is") => Test::Yes(field.is, yes_or_no(value)?),
             _ => return Err(wrong()),
-        })
+        };
+        tests.push(test);
+        Ok((tests, field.join))
     }
 
-    fn order(&self, sort: &str) -> Result<Vec<By>> {
-        let mut order = Vec::new();
+    /// Whether it lies in a table that can be read in the order of the list. Otherwise all its rows are worked out first.
+    fn walks(&self) -> bool {
+        self.from.contains("{sample}")
+    }
+
+    fn has_money(&self) -> bool {
+        self.fields.iter().any(|f| matches!(f.holds, Holds::Money))
+    }
+
+    /// A word as a pattern. A phone number is found however it is written.
+    fn word(&self, word: &str) -> (String, bool) {
+        if self.short.is_empty() {
+            return (like(word), false);
+        }
+        let digits: String = word.chars().filter(char::is_ascii_digit).collect();
+        if digits.len() > 2 && word.chars().all(|c| c.is_ascii_digit() || "+-().".contains(c)) {
+            return (like(&digits), false);
+        }
+        let short = word.chars().count() < 3;
+        (if short { like(word)[1..].to_string() } else { like(word) }, short)
+    }
+
+    fn order(&self, sort: &str) -> Result<(Vec<By>, Vec<&'static str>, &'static str)> {
+        let (mut order, mut joins, mut first) = (Vec::new(), Vec::new(), "");
         let names: Vec<&str> = sort.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
         if names.is_empty() || names.len() > 2 {
             return Err(Error::invalid("sort", "Sort by one field or two."));
@@ -338,17 +420,44 @@ impl List {
                 let all: Vec<&str> = self.fields.iter().filter(|f| !f.sort.is_empty()).map(|f| f.name).collect();
                 Error::invalid("sort", format!("{name} is not a field to sort by. Use one of {}.", all.join(", ")))
             })?;
-            order.extend(field.sort.iter().map(|sql| By { sql, type_name: field.type_name(), down }));
+            if down && order.is_empty() {
+                first = field.some;
+            }
+            let age = matches!(field.holds, Holds::Age);
+            // The youngest was born last.
+            order.extend(field.sort.iter().map(|sql| By { sql, type_name: field.type_name(), down: down != age, age }));
+            joins.push(field.join);
         }
-        Ok(order)
+        Ok((order, joins, first))
     }
 
     /// Reads a question about this list. `mine` is the clubs the caller may see it for.
     pub async fn read(&'static self, db: &mut PgConnection, ask: &Ask, mine: Option<Vec<Uuid>>) -> Result<Asked> {
         let at = scope(db, ask.scope.as_deref(), mine.as_deref()).await?;
-        let tests = ask.filters.iter().map(|w| self.test(w)).collect::<Result<Vec<_>>>()?;
+        let clubs = at.as_ref().or(mine.as_ref());
+        // Hours are read on the clock most of these clubs go by. Today is the day all of them have reached, as in `platform.today`.
+        let (zone, today): (String, NaiveDate) = sqlx::query_as(
+            "SELECT coalesce(mode() WITHIN GROUP (ORDER BY time_zone), 'UTC'), coalesce(min((now() AT TIME ZONE time_zone)::date), platform.today(NULL))
+             FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1)",
+        )
+        .bind(clubs)
+        .fetch_one(&mut *db)
+        .await?;
+        let (money, filters): (Vec<&String>, Vec<&String>) = ask.filters.iter().partition(|w| self.has_money() && w.starts_with("currency:"));
         let sort = ask.sort.as_deref().unwrap_or(self.usual);
-        let order = self.order(sort)?;
+        let (order, mut joins, first) = self.order(sort)?;
+        let mut tests = Vec::new();
+        for filter in &filters {
+            let (more, join) = self.test(filter, today)?;
+            tests.extend(more);
+            joins.push(join);
+        }
+        joins.sort_unstable();
+        joins.dedup();
+        let compares = filters
+            .iter()
+            .any(|w| self.field(w.split(':').next().unwrap_or_default()).is_some_and(|f| matches!(f.holds, Holds::Money)) && !w.contains(":empty:"));
+        let currency = if self.has_money() { currency(db, &money, clubs, compares).await? } else { None };
         if [&ask.after, &ask.before, &ask.starts].iter().filter(|p| p.is_some()).count() > 1 {
             return Err(Error::invalid("after", "Send one of after, before and starts."));
         }
@@ -364,25 +473,54 @@ impl List {
             }
         };
         let (after, before, until) = (line("after", &ask.after)?, line("before", &ask.before)?, line("until", &ask.until)?);
-        // Days are read on the clock most of these clubs go by.
-        let zone: Option<String> = if tests.iter().any(|t| matches!(t, Test::Moment(..))) || (ask.starts.is_some() && order[0].type_name == "timestamptz") {
-            sqlx::query_scalar("SELECT time_zone FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1) GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1")
-                .bind(at.as_ref().or(mine.as_ref()))
-                .fetch_optional(db)
-                .await?
-        } else {
-            None
-        };
-        let starts = ask.starts.as_deref().map(|v| start(&order[0], v)).transpose()?;
-        let words = ask.search.as_deref().unwrap_or_default().to_lowercase().split_whitespace().take(WORDS).map(like).collect();
+        let starts = ask.starts.as_deref().map(|v| start(&order[0], v, today)).transpose()?;
+        let words = ask.search.as_deref().unwrap_or_default().to_lowercase().split_whitespace().take(WORDS).map(|w| self.word(w)).collect();
         let limit = ask.limit.unwrap_or(50).clamp(1, 200);
-        Ok(Asked { list: self, mine, at, words, tests, order, zone: zone.unwrap_or_else(|| "UTC".into()), after, before, until, starts, limit, print })
+        let mut asked =
+            Asked { list: self, mine, at, words, tests, order, joins, first, currency, zone, today, after, before, until, starts, limit, print, few: false };
+        if !asked.words.is_empty() || !asked.tests.is_empty() || !self.walks() {
+            let mut q = QueryBuilder::new(GUESS);
+            asked.rows(&mut q);
+            asked.few = about(&mut *db, q).await? < FEW;
+        }
+        Ok(asked)
+    }
+}
+
+/// The same day this many years earlier. Who was born on February 29 has their birthday on March 1.
+fn years_before(day: NaiveDate, years: i32) -> NaiveDate {
+    let year = day.year() - years;
+    day.with_year(year).or_else(|| NaiveDate::from_ymd_opt(year, 2, 28)).unwrap_or(day)
+}
+
+/// The currency amounts are compared in: the one that was asked for, or the only one these clubs have.
+async fn currency(db: &mut PgConnection, asked: &[&String], clubs: Option<&Vec<Uuid>>, needed: bool) -> Result<Option<String>> {
+    let there: Vec<String> = sqlx::query_scalar("SELECT DISTINCT currency::text FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1) ORDER BY 1")
+        .bind(clubs)
+        .fetch_all(db)
+        .await?;
+    let one = |text: &str| {
+        Error::invalid("where", format!("{text} Write one of {}, such as currency:any:{}.", there.join(", "), there.first().map_or("USD", String::as_str)))
+    };
+    match asked {
+        [] if there.len() > 1 && needed => Err(one("Amounts can only be compared in one currency.")),
+        [] => Ok(there.into_iter().next().filter(|_| needed)),
+        [text] => {
+            let code = text.strip_prefix("currency:any:").map(str::to_uppercase).unwrap_or_default();
+            if code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase()) { Ok(Some(code)) } else { Err(one("Ask for one currency.")) }
+        }
+        _ => Err(one("Ask for one currency.")),
     }
 }
 
 /// The value a page starts from, as text the database can read.
-fn start(by: &By, value: &str) -> Result<String> {
+fn start(by: &By, value: &str, today: NaiveDate) -> Result<String> {
     let wrong = |what: &str| Error::invalid("starts", format!("{value} is not {what}."));
+    if by.age {
+        let years = value.parse::<i32>().ok().filter(|y| (0..200).contains(y)).ok_or_else(|| wrong("an age"))?;
+        let day = if by.down { Some(years_before(today, years)) } else { years_before(today, years + 1).succ_opt() };
+        return Ok(day.unwrap_or(today).to_string());
+    }
     match by.type_name {
         "bigint" => value.parse::<i64>().map(|n| n.to_string()).map_err(|_| wrong("a whole number")),
         "date" | "timestamptz" => value.parse::<NaiveDate>().map(|d| d.to_string()).map_err(|_| wrong("a day like 2030-01-31")),
@@ -390,7 +528,45 @@ fn start(by: &By, value: &str) -> Result<String> {
     }
 }
 
+/// About how many rows a question finds, as the database guesses it. It begins with `GUESS`.
+pub(crate) async fn about(db: &mut PgConnection, mut q: QueryBuilder<Postgres>) -> Result<i64> {
+    let plan: serde_json::Value = q.build_query_scalar().persistent(false).fetch_one(db).await?;
+    Ok(plan[0]["Plan"]["Plan Rows"].as_f64().unwrap_or_default() as i64)
+}
+
+fn took_too_long(e: &sqlx::Error) -> bool {
+    e.as_database_error().and_then(|d| d.code()).as_deref() == Some("57014")
+}
+
 impl Asked {
+    /// The clubs that were asked for, or those the caller looks after. None is every club.
+    pub fn clubs(&self) -> Option<&Vec<Uuid>> {
+        self.at.as_ref().or(self.mine.as_ref())
+    }
+
+    /// The currency amounts are in, when there is one for all of them.
+    pub fn currency(&self) -> Option<&str> {
+        self.currency.as_deref()
+    }
+
+    pub fn today(&self) -> NaiveDate {
+        self.today
+    }
+
+    /// The first rows, without a word about the rest. One more than the limit says that there are others.
+    pub async fn top(&self, pool: &PgPool) -> Result<Vec<Uuid>> {
+        let rows = self.take(&mut *pool.acquire().await?, self.keys(), false, self.limit + 1).await?;
+        Ok(rows.iter().map(|r| r.id).collect())
+    }
+
+    /// What a page says about its rows, in their order.
+    pub async fn read<T: for<'r> FromRow<'r, PgRow> + Send + Unpin>(&self, pool: &PgPool, columns: &str, ids: &[Uuid]) -> Result<Vec<T>> {
+        let mut q = QueryBuilder::new(format!("SELECT {columns} FROM "));
+        self.part(&mut q, &self.list.from.replace("{sample}", ""), None::<&i64>);
+        q.push(" WHERE r.id = ANY(").push_bind(ids.to_vec()).push(") ORDER BY array_position(").push_bind(ids.to_vec()).push(", r.id)");
+        Ok(q.build_query_as().persistent(false).fetch_all(pool).await?)
+    }
+
     fn cursor(&self, line: &Line) -> Result<String> {
         Ok(BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(&(&self.print, &line.keys, line.id))?))
     }
@@ -399,43 +575,61 @@ impl Asked {
         format!("ARRAY[{}]", self.order.iter().map(|b| format!("({})::text", b.sql)).collect::<Vec<_>>().join(", "))
     }
 
-    /// The same as `fill`, with the clubs in each place that is kept for them.
-    fn fill_at<T>(&self, q: &mut QueryBuilder<Postgres>, sql: &str, value: &T)
+    /// Writes a part of the question that names clubs or a currency, with `value` in each place that is kept for it.
+    fn part<T>(&self, q: &mut QueryBuilder<Postgres>, sql: &str, value: Option<&T>)
     where
         T: Clone + for<'q> Encode<'q, Postgres> + Type<Postgres>,
     {
-        for (n, part) in sql.split("{at}").enumerate() {
-            if n > 0 {
-                q.push_bind(self.at.clone().or_else(|| self.mine.clone()));
+        let mut rest = sql;
+        while let Some(from) = rest.find('{') {
+            let to = from + rest[from..].find('}').unwrap_or(0);
+            q.push(&rest[..from]);
+            match (&rest[from..=to], value) {
+                ("{at}", _) => drop(q.push_bind(self.clubs().cloned())),
+                ("{currency}", _) => drop(q.push_bind(self.currency.clone())),
+                ("{today}", _) => drop(q.push_bind(self.today)),
+                ("{}", Some(value)) => drop(q.push_bind(value.clone())),
+                (other, _) => drop(q.push(other)),
             }
-            fill(q, part, value);
+            rest = &rest[to + 1..];
         }
+        q.push(rest);
     }
 
     /// The tables, and what a row has to be.
     fn rows(&self, q: &mut QueryBuilder<Postgres>) {
-        q.push(" FROM ").push(self.list.from).push(" WHERE true");
+        self.some_rows(q, "");
+    }
+
+    fn some_rows(&self, q: &mut QueryBuilder<Postgres>, sample: &str) {
+        q.push(" FROM ");
+        self.part(q, &self.list.from.replace("{sample}", sample), None::<&i64>);
+        for join in &self.joins {
+            q.push(" ");
+            self.part(q, join, None::<&i64>);
+        }
+        q.push(" WHERE true");
         for (sql, clubs) in [(self.list.mine, &self.mine), (self.list.at, &self.at)] {
             if let Some(clubs) = clubs {
                 q.push(" AND (");
-                fill(q, sql, clubs);
+                self.part(q, sql, Some(clubs));
                 q.push(")");
             }
         }
-        for word in &self.words {
+        for (word, short) in &self.words {
             q.push(" AND (");
-            fill(q, self.list.search, word);
+            self.part(q, if *short { self.list.short } else { self.list.search }, Some(word));
             q.push(")");
         }
         for test in &self.tests {
             q.push(" AND (");
             match test {
                 Test::Ids(sql, ids, any) => {
-                    self.fill_at(q, sql, ids);
+                    self.part(q, sql, Some(ids));
                     q.push(if *any { "" } else { ") IS NOT TRUE AND (true" });
                 }
                 Test::Words(sql, words, any) => {
-                    self.fill_at(q, sql, words);
+                    self.part(q, sql, Some(words));
                     q.push(if *any { "" } else { ") IS NOT TRUE AND (true" });
                 }
                 Test::Number(sql, how, n) => {
@@ -447,8 +641,10 @@ impl Asked {
                 Test::Moment(sql, how, d) => {
                     q.push(sql).push(") ").push(how).push(" (").push_bind(*d).push("::timestamp AT TIME ZONE ").push_bind(self.zone.clone());
                 }
+                Test::Some(sql) => self.part(q, sql, None::<&i64>),
                 Test::Yes(sql, yes) => {
-                    q.push(sql).push(if *yes { ") IS TRUE AND (true" } else { ") IS NOT TRUE AND (true" });
+                    self.part(q, sql, None::<&i64>);
+                    q.push(if *yes { ") IS TRUE AND (true" } else { ") IS NOT TRUE AND (true" });
                 }
             }
             q.push(")");
@@ -508,14 +704,34 @@ impl Asked {
     }
 
     fn keys(&self) -> QueryBuilder<Postgres> {
-        let mut q = QueryBuilder::new(format!("SELECT r.id, {} AS keys", self.keys_sql()));
+        self.keys_and("")
+    }
+
+    /// With one more column over all rows when they are found first.
+    fn keys_and(&self, more: &str) -> QueryBuilder<Postgres> {
+        let mut q = if self.few {
+            let columns: String = self.columns().iter().enumerate().map(|(n, (sql, _))| format!(", {sql} AS k{n}")).collect();
+            QueryBuilder::new(format!("SELECT id, keys{more} FROM (SELECT r.id, {} AS keys{columns}", self.keys_sql()))
+        } else {
+            QueryBuilder::new(format!("SELECT r.id, {} AS keys", self.keys_sql()))
+        };
         self.rows(&mut q);
         q
     }
 
-    async fn take(&self, db: &mut PgConnection, mut q: QueryBuilder<Postgres>, up: bool, many: i64) -> Result<Vec<Line>> {
-        q.push(" ORDER BY ").push(self.order_by(up)).push(" LIMIT ").push_bind(many);
-        Ok(q.build_query_as::<Key>().fetch_all(db).await?.into_iter().map(Line::from).collect())
+    async fn take(&self, db: &mut PgConnection, q: QueryBuilder<Postgres>, up: bool, many: i64) -> Result<Vec<Line>> {
+        Ok(self.take_keys(db, q, up, many).await?.into_iter().map(Line::from).collect())
+    }
+
+    async fn take_keys(&self, db: &mut PgConnection, mut q: QueryBuilder<Postgres>, up: bool, many: i64) -> Result<Vec<Key>> {
+        if self.few {
+            let order: Vec<_> = self.columns().iter().enumerate().map(|(n, c)| format!("k{n}{}", if c.1 != up { " DESC" } else { "" })).collect();
+            q.push(" OFFSET 0) x ORDER BY ").push(order.join(", "));
+        } else {
+            q.push(" ORDER BY ").push(self.order_by(up));
+        }
+        q.push(" LIMIT ").push_bind(many);
+        Ok(q.build_query_as().persistent(false).fetch_all(db).await?)
     }
 
     /// The line above the first row that holds this value or a later one.
@@ -542,36 +758,81 @@ impl Asked {
 
     /// The ids of one page in their order, and where it lies in the list.
     pub async fn page(&self, pool: &PgPool) -> Result<(Vec<Uuid>, ListPlace)> {
-        let mut db = pool.acquire().await?;
         let limit = self.limit as usize;
         if let Some(line) = &self.before {
             let mut q = self.keys();
             self.past(&mut q, line, true);
-            let mut rows = self.take(&mut db, q, true, self.limit + 1).await?;
+            let mut rows = self.take(&mut *pool.acquire().await?, q, true, self.limit + 1).await?;
             let prev = rows.get(limit).map(|l| self.cursor(l)).transpose()?;
             rows.truncate(limit);
-            return Ok((rows.iter().rev().map(|r| r.id).collect(), ListPlace { next: Some(self.cursor(line)?), prev, total: None }));
+            return Ok((rows.iter().rev().map(|r| r.id).collect(), ListPlace { next: Some(self.cursor(line)?), prev, total: None, sums: None }));
         }
-        let line = match &self.starts {
-            Some(value) => self.above(&mut db, value).await?,
-            None => self.after.clone(),
-        };
-        let mut q = self.keys();
-        if let Some(line) = &line {
-            self.past(&mut q, line, false);
-        }
-        let mut rows = self.take(&mut db, q, false, self.limit + 1).await?;
-        drop(db);
+        // Where all rows are found first, they are counted on the way.
+        let top = self.after.is_none() && self.starts.is_none();
+        let counts = self.few && self.first.is_empty() && top;
+        let ((line, mut rows, counted), total, sums) = tokio::try_join!(
+            async {
+                let mut db = pool.acquire().await?;
+                if counts {
+                    let found = self.take_keys(&mut db, self.keys_and(", count(*) OVER () AS many"), false, self.limit + 1).await?;
+                    let many = found.first().and_then(|k| k.many);
+                    return Ok::<_, Error>((None, found.into_iter().map(Line::from).collect(), many));
+                }
+                let line = match &self.starts {
+                    Some(value) => self.above(&mut db, value).await?,
+                    None => self.after.clone(),
+                };
+                let below = |first: bool| {
+                    let mut q = self.keys();
+                    if first {
+                        q.push(" AND ").push(self.first);
+                    }
+                    if let Some(line) = &line {
+                        self.past(&mut q, line, false);
+                    }
+                    q
+                };
+                let mut rows = if self.first.is_empty() { Vec::new() } else { self.take(&mut db, below(true), false, self.limit + 1).await? };
+                if rows.len() <= limit {
+                    rows = self.take(&mut db, below(false), false, self.limit + 1).await?;
+                }
+                Ok((line, rows, None))
+            },
+            async { if top && !counts { Ok(Some(self.total(pool).await?)) } else { Ok(None) } },
+            async { if top { self.sums(pool).await } else { Ok(None) } },
+        )?;
         let more = rows.len() > limit;
         rows.truncate(limit);
         let next = rows.last().filter(|_| more).map(|l| self.cursor(l)).transpose()?;
-        let total = match (&line, &self.starts) {
-            (None, None) if !more => Some(ListTotal { count: rows.len() as i64, exact: true }),
-            (None, None) => Some(self.total(pool).await?),
-            _ => None,
+        let total = match (top, counted) {
+            (true, _) if !more => Some(ListTotal { count: rows.len() as i64, exact: true }),
+            (true, Some(count)) => Some(ListTotal { count, exact: true }),
+            _ => total,
         };
         let prev = line.as_ref().map(|l| self.cursor(l)).transpose()?;
-        Ok((rows.iter().map(|r| r.id).collect(), ListPlace { next, prev, total }))
+        Ok((rows.iter().map(|r| r.id).collect(), ListPlace { next, prev, total, sums }))
+    }
+
+    async fn sums(&self, pool: &PgPool) -> Result<Option<BTreeMap<String, Vec<Sum>>>> {
+        if self.list.sums.is_empty() {
+            return Ok(None);
+        }
+        let mut tx = pool.begin().await?;
+        sqlx::query(crate::db::fixed(format!("SET LOCAL statement_timeout = {SUMS_FOR}"))).execute(&mut *tx).await?;
+        let mut all = BTreeMap::new();
+        for (name, sql) in self.list.sums {
+            let (before, after) = sql.split_once("{from}").unwrap_or((sql, ""));
+            let mut q = QueryBuilder::new("");
+            self.part(&mut q, before, None::<&i64>);
+            self.rows(&mut q);
+            self.part(&mut q, after, None::<&i64>);
+            match q.build_query_as::<(String, i64)>().persistent(false).fetch_all(&mut *tx).await {
+                Ok(sums) => all.insert(name.to_string(), sums.into_iter().map(|(currency, amount_minor)| Sum { currency, amount_minor }).collect()),
+                Err(e) if took_too_long(&e) => return Ok(None),
+                Err(e) => return Err(e.into()),
+            };
+        }
+        Ok(Some(all))
     }
 
     async fn total(&self, pool: &PgPool) -> Result<ListTotal> {
@@ -580,22 +841,35 @@ impl Asked {
         let mut q = QueryBuilder::new("SELECT count(*) FROM (SELECT 1");
         self.rows(&mut q);
         q.push(" LIMIT ").push_bind(COUNTED + 1).push(") x");
-        let least = match q.build_query_scalar::<i64>().fetch_one(&mut *tx).await {
+        let least = match q.build_query_scalar::<i64>().persistent(false).fetch_one(&mut *tx).await {
             Ok(count) if count <= COUNTED => return Ok(ListTotal { count, exact: true }),
             Ok(count) => count,
-            Err(e) if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("57014") => 0,
+            Err(e) if took_too_long(&e) => 0,
             Err(e) => return Err(e.into()),
         };
         tx.rollback().await?;
-        let mut q = QueryBuilder::new("EXPLAIN (FORMAT JSON) SELECT 1");
+        let mut q = QueryBuilder::new(GUESS);
         self.rows(&mut q);
-        let plan: serde_json::Value = q.build_query_scalar().fetch_one(pool).await?;
-        let about = plan[0]["Plan"]["Plan Rows"].as_f64().unwrap_or_default() as i64;
-        Ok(ListTotal { count: about.max(least), exact: false })
+        Ok(ListTotal { count: about(&mut *pool.acquire().await?, q).await?.max(least), exact: false })
+    }
+
+    /// What is shown for a value that was sorted by.
+    fn shown(&self, key: Option<&String>) -> String {
+        let key = key.map(String::as_str).unwrap_or_default();
+        if !self.order[0].age {
+            return key.into();
+        }
+        key.parse::<NaiveDate>().ok().and_then(|born| self.today.years_since(born)).map_or(String::new(), |years| years.to_string())
     }
 
     /// About a hundred places, spread evenly over the list or over a part of it.
     pub async fn marks(&self, pool: &PgPool) -> Result<ListMarks> {
+        // A long list is not walked for this. Some of its rows tell about where the others lie.
+        let about = if self.list.walks() && !self.few && self.after.is_none() && self.until.is_none() {
+            Some(self.total(pool).await?).filter(|t| !t.exact).map(|t| t.count.max(1))
+        } else {
+            None
+        };
         let mut db = pool.acquire().await?;
         let part = |q: &mut QueryBuilder<Postgres>| {
             if let Some(line) = &self.after {
@@ -605,26 +879,32 @@ impl Asked {
                 self.past(q, line, true);
             }
         };
-        let mut q = self.keys();
-        part(&mut q);
-        let first = self.take(&mut db, q, false, 1).await?;
-        let top_of_it = self.after.as_ref().map(|l| self.cursor(l)).transpose()?;
-        let mut marks: Vec<ListMark> =
-            first.iter().map(|l| ListMark { position: 0, value: l.keys.first().cloned().unwrap_or_default(), after: top_of_it.clone() }).collect();
+        let mut first = None;
+        if about.is_some() {
+            first = self.take(&mut db, self.keys(), false, 1).await?.pop().and_then(|l| l.keys.into_iter().next());
+        }
         let top = format!("({})::text", self.order[0].sql);
         let mut q = QueryBuilder::new(format!(
-            "SELECT n, keys, id, below FROM (SELECT row_number() OVER w AS n, count(*) OVER () AS many, r.id, {} AS keys, lead({top}) OVER w AS below",
+            "SELECT n, keys, id, below, many FROM (SELECT row_number() OVER w AS n, count(*) OVER () AS many, r.id, {} AS keys, lead({top}) OVER w AS below",
             self.keys_sql()
         ));
-        self.rows(&mut q);
+        let sample = about.map(|count| format!("TABLESAMPLE SYSTEM ({:.3}) REPEATABLE (1)", (100.0 * SAMPLED as f64 / count as f64).clamp(0.1, 100.0)));
+        self.some_rows(&mut q, sample.as_deref().unwrap_or_default());
         part(&mut q);
-        q.push(" WINDOW w AS (ORDER BY ").push(self.order_by(false)).push(")) x WHERE below IS NOT NULL AND n % greatest(many / ").push_bind(MARKS);
+        q.push(" WINDOW w AS (ORDER BY ").push(self.order_by(false)).push(")) x WHERE n = 1 OR n % greatest(many / ").push_bind(MARKS);
         q.push(", 1) = 0 ORDER BY n");
-        let rows: Vec<(i64, Vec<String>, Uuid, String)> = q.build_query_as().fetch_all(&mut *db).await?;
-        for (position, keys, id, value) in rows {
-            marks.push(ListMark { position, value, after: Some(self.cursor(&Line { keys, id })?) });
+        let rows: Vec<(i64, Vec<String>, Uuid, Option<String>, i64)> = q.build_query_as().persistent(false).fetch_all(&mut *db).await?;
+        if about.is_none() {
+            first = rows.first().and_then(|r| r.1.first().cloned());
         }
-        Ok(ListMarks { marks, exact: true })
+        let top_of_it = self.after.as_ref().map(|l| self.cursor(l)).transpose()?;
+        let mut marks: Vec<ListMark> = first.iter().map(|value| ListMark { position: 0, value: self.shown(Some(value)), after: top_of_it.clone() }).collect();
+        for (n, keys, id, value, many) in rows {
+            let Some(value) = value.filter(|_| n % (many / MARKS).max(1) == 0) else { continue };
+            let position = about.map_or(n, |count| (n as f64 * count as f64 / many as f64) as i64);
+            marks.push(ListMark { position, value: self.shown(Some(&value)), after: Some(self.cursor(&Line { keys, id })?) });
+        }
+        Ok(ListMarks { marks, exact: about.is_none() })
     }
 }
 
@@ -646,6 +926,12 @@ pub struct Seek {
 impl Seek {
     pub fn limit(&self) -> i64 {
         if self.ids.is_some() { IDS as i64 } else { self.limit.unwrap_or(20).clamp(1, PICKED) }
+    }
+
+    /// The same as a question to a list.
+    pub fn ask(&self) -> Result<Ask> {
+        let ids = self.ids()?.map(|ids| format!("id:any:{}", ids.iter().map(Uuid::to_string).collect::<Vec<_>>().join(",")));
+        Ok(Ask { scope: self.scope.clone(), search: self.search.clone(), filters: ids.into_iter().collect(), limit: Some(self.limit()), ..Ask::default() })
     }
 
     pub fn ids(&self) -> Result<Option<Vec<Uuid>>> {

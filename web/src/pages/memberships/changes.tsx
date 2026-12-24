@@ -1,4 +1,4 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask } from "../../api";
 import { useClub } from "../../club";
@@ -289,9 +289,8 @@ export function EndExtra({ held, onClose }: Its) {
 
 /** Agreements this person may use, through their own job or that of somebody at home. */
 export function useAgreements(person: string, plan: string, day: string) {
-  const mine = useQuery({ queryKey: ["companies", "of", person], queryFn: () => ask(api.GET("/v1/companies", { params: { query: { person_id: person } } })), enabled: person !== "" }).data ?? [];
-  const full = useQueries({ queries: mine.map((c) => ({ queryKey: ["companies", c.id], queryFn: () => ask(api.GET("/v1/companies/{id}", { params: { path: { id: c.id } } })) })) });
-  return full.flatMap((q) => (q.data ? q.data.agreements_list.filter((a) => (!a.plan_id || a.plan_id === plan) && a.starts_on <= day && (!a.ends_on || a.ends_on >= day)).map((a) => ({ id: a.id, name: `${q.data.name}, ${a.name}`, percent: a.basis_points / 100 })) : []));
+  const all = useQuery({ queryKey: ["companies", "of", person], queryFn: () => ask(api.GET("/v1/people/{id}/company-agreements", { params: { path: { id: person } } })), enabled: person !== "" }).data ?? [];
+  return all.filter((a) => (!a.plan_id || a.plan_id === plan) && a.starts_on <= day && (!a.ends_on || a.ends_on >= day)).map((a) => ({ id: a.id, name: `${a.company}, ${a.name}`, percent: a.basis_points / 100 }));
 }
 
 export function CompanyPays({ held, onClose }: Its) {

@@ -8,7 +8,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::App;
-use crate::auth::Caller;
+use crate::auth::{Caller, overlap};
 use crate::error::{Error, Result};
 use crate::moving_payments::nobody::{self, NobodyCharges};
 
@@ -29,8 +29,9 @@ pub struct ClubStanding {
     pub name: String,
     pub active: i64,
     pub frozen: i64,
-    /// What the live memberships, frozen ones too, come to in a month. A yearly price counts for a twelfth.
-    pub monthly_minor: i64,
+    /// What the live memberships, frozen ones too, come to in a month. A yearly price counts for a twelfth. Empty for whoever does not
+    /// see the billing of the club.
+    pub monthly_minor: Option<i64>,
     pub currency: String,
 }
 
@@ -56,7 +57,7 @@ pub struct Overview {
     pub months: Vec<Month>,
     /// Only what needs someone. Empty when all is well.
     pub attention: Vec<Attention>,
-    /// Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well.
+    /// Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well, and for whoever does not see their billing.
     pub nobody_charges: Vec<NobodyCharges>,
 }
 
@@ -71,6 +72,7 @@ pub struct Stand {
 #[utoipa::path(get, path = "/v1/overview", operation_id = "readOverview", tag = "Overview", params(Stand), responses((status = 200, body = Overview)))]
 pub async fn overview(State(app): State<App>, caller: Caller, Query(q): Query<Stand>) -> Result<Json<Overview>> {
     let mine = caller.clubs("people.read")?;
+    let bills = overlap(mine.clone(), caller.clubs_or_none("billing.read"));
     let totals: Totals = sqlx::query_as(
         "SELECT (SELECT count(*) FROM people.person p WHERE status = 'active' AND people.at_clubs(p.id, $1)) AS people,
            (SELECT count(*) FROM people.household h WHERE $1::uuid[] IS NULL OR EXISTS (SELECT 1 FROM people.household_member hm WHERE hm.household_id = h.id AND people.at_clubs(hm.person_id, $1))) AS households,
@@ -84,13 +86,14 @@ pub async fn overview(State(app): State<App>, caller: Caller, Query(q): Query<St
     .await?;
     let clubs = sqlx::query_as(
         "SELECT c.id, c.name, count(m.id) FILTER (WHERE m.state = 'active') AS active, count(m.id) FILTER (WHERE m.state = 'frozen') AS frozen,
-           coalesce(sum(CASE p.billing_cadence WHEN 'yearly' THEN round(l.amount / 12.0) ELSE l.amount END) FILTER (WHERE m.state IN ('active', 'frozen') AND p.billing_cadence <> 'once'), 0)::bigint AS monthly_minor, c.currency::text AS currency
+           CASE WHEN $2::uuid[] IS NULL OR c.id = ANY($2) THEN coalesce(sum(CASE p.billing_cadence WHEN 'yearly' THEN round(l.amount / 12.0) ELSE l.amount END) FILTER (WHERE m.state IN ('active', 'frozen') AND p.billing_cadence <> 'once'), 0)::bigint END AS monthly_minor, c.currency::text AS currency
          FROM platform.club c LEFT JOIN memberships.membership m ON m.club_id = c.id LEFT JOIN catalog.plan p ON p.id = m.plan_id
          LEFT JOIN LATERAL (SELECT sum(amount_minor) AS amount FROM memberships.membership_price_line
            WHERE membership_id = m.id AND currency = c.currency AND starts_on <= platform.today(c.id) AND (ends_on IS NULL OR ends_on >= platform.today(c.id))) l ON true
          WHERE c.state <> 'closed' AND ($1::uuid[] IS NULL OR c.id = ANY($1)) GROUP BY c.id ORDER BY active DESC, c.name",
     )
     .bind(&mine)
+    .bind(&bills)
     .fetch_all(&app.pool)
     .await?;
     let months = sqlx::query_as(
@@ -99,9 +102,9 @@ pub async fn overview(State(app): State<App>, caller: Caller, Query(q): Query<St
            (SELECT count(*) FROM memberships.membership WHERE state = 'ended' AND ends_on >= month AND ends_on < month + interval '1 month' AND ($1::uuid[] IS NULL OR club_id = ANY($1))) AS ended
          FROM generate_series(date_trunc('month', current_date) - interval '11 months', date_trunc('month', current_date), interval '1 month') month ORDER BY month",
     ).bind(&mine).fetch_all(&app.pool).await?;
-    let counts = crate::people::count_each(&app.pool, q.club_id, &mine).await?;
+    let counts = crate::people::count_each(&app.pool, q.club_id, &mine, &bills).await?;
     let attention = counts.into_iter().filter(|c| c.1 > 0).map(|(code, count)| Attention { code, count }).collect();
-    let nobody_charges = nobody::found(&mut *app.pool.acquire().await?, mine.as_deref()).await?;
+    let nobody_charges = nobody::found(&mut *app.pool.acquire().await?, bills.as_deref()).await?;
     Ok(Json(Overview { totals, clubs, months, attention, nobody_charges }))
 }
 
