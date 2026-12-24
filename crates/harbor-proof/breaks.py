@@ -8,7 +8,8 @@ stories beside each of them turn red.
 
 A break with `program = "before"` is one of the program from before the update that tests/updated.rs
 tells of, and Harbor as it is now runs beside it unbroken. One with `bucket` takes nothing away from
-Harbor: the stand-in for the bucket does not keep what Harbor relies on.
+Harbor: the stand-in for the bucket does not keep what Harbor relies on. `says` is one pattern for all
+stories of a break, or one for each of them under its name.
 """
 
 import argparse
@@ -63,9 +64,18 @@ def program_before(folder):
     return folder
 
 
+def home(story):
+    """The file in tests/ that tells this story, or None."""
+    return next((t.stem for t in sorted((HERE / "tests").glob("*.rs")) if f"async fn {story}(" in t.read_text()), None)
+
+
+def reason_wanted(b, story):
+    return b["says"] if isinstance(b["says"], str) else b["says"].get(story)
+
+
 def tell(harbor, story, on, before=None, bucket=None):
     """Runs one story with this Harbor, and gives whether it passed and what it printed."""
-    env = {**os.environ, "PROOF_HARBOR": str(harbor), "PROOF_PLACES": "12"}
+    env = {**os.environ, "PROOF_HARBOR": str(harbor), "PROOF_PLACES": "12", "PROOF_PARTS": home(story)}
     env.pop("PROOF_PATH", None)
     env.pop("PROOF_BEFORE", None)
     env.pop("PROOF_BUCKET", None)
@@ -82,10 +92,11 @@ def tell(harbor, story, on, before=None, bucket=None):
     return ended[0] == "ok", done.stdout
 
 
-def why(said):
-    """The part of a run that says what went wrong."""
+def why(said, story):
+    """What this story says went wrong. A run can tell others too, whose names go on after this one."""
     part = said.partition("\nfailures:\n")[2].partition("\nfailures:\n")[0]
-    return part.strip()
+    own = part.partition(f"---- {story} stdout ----\n")[2]
+    return re.split(r"^---- \S+ stdout ----$", own, maxsplit=1, flags=re.M)[0].strip()
 
 
 def main():
@@ -111,8 +122,9 @@ def show(folder):
         except ValueError as e:
             lost.append(f"{b['name']}: {e}")
     for story in {s for b in breaks for s in b["stories"]}:
-        if not any(f"async fn {story}(" in t.read_text() for t in (HERE / "tests").glob("*.rs")):
+        if home(story) is None:
             lost.append(f"there is no story {story}")
+    lost += [f"{b['name']}: nothing says why {s} turns red" for b in breaks for s in b["stories"] if not reason_wanted(b, s)]
     if lost:
         print("\n".join(lost))
         return 1
@@ -147,7 +159,7 @@ def show(folder):
             note("nothing taken away", story, {True: "green", False: "RED ALREADY", None: "DID NOT RUN"}[passed], passed is True)
             if not passed:
                 red_already.add(story)
-                print(why(said) or said[-3000:], flush=True)
+                print(why(said, story) or said[-3000:], flush=True)
         for b in mine:
             of_before = b.get("program") == "before"
             root = older if of_before else copy
@@ -173,8 +185,8 @@ def show(folder):
                 elif passed:
                     note(b["name"], story, "STAYED GREEN", False)
                 else:
-                    reason = why(said)
-                    fits = re.search(b["says"], reason) is not None
+                    reason = why(said, story)
+                    fits = re.search(reason_wanted(b, story), reason) is not None
                     note(b["name"], story, "red" if fits else "RED FOR ANOTHER REASON", fits)
                     print(reason[-3000:], flush=True)
             for path, text in before.items():

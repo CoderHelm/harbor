@@ -805,3 +805,28 @@ says = "the bank debit was not collected, and the 129.00 are not owed again"
 file = "crates/harbor-server/src/billing/payments.rs"
 line = "if cancelled || never_collected(tx, id, provider_ref).await? {"
 instead = "if cancelled || (false && never_collected(tx, id, provider_ref).await?) {"
+
+[[break]]
+name = "a load that goes on carries on where it was saved"
+on = "server"
+stories = ["a_load_goes_on_after_the_power_was_cut_anywhere"]
+says = "LEFT OUT|PAID TOO MUCH|LOADED TWICE"
+[[break.change]]
+file = "crates/harbor-server/src/imports.rs"
+line = '    let mut done = done as usize;'
+instead = '    let mut done = done as usize + CHUNK;'
+
+# Either one alone keeps them apart, so both have to go.
+[[break]]
+name = "two loads from one system never run together"
+on = "server"
+stories = ["two_people_load_while_a_run_goes_on"]
+says = "LOADED TWICE|PAID TOO MUCH"
+[[break.change]]
+file = "crates/harbor-server/src/imports.rs"
+line = '    if let Some((name,)) = busy {'
+instead = '    if let Some((name,)) = busy.filter(|_| false) {'
+[[break.change]]
+file = "crates/harbor-server/src/imports.rs"
+line = '    while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)").bind(key).fetch_one(&mut lock).await? {'
+instead = '    while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1) OR true").bind(key).fetch_one(&mut lock).await? {'
