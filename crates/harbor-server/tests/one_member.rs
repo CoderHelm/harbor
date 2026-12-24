@@ -24,6 +24,15 @@ async fn status(who: &Browser, path: &str) -> u16 {
     who.get(path).await.status.as_u16()
 }
 
+/// Every amount of money in an answer, by its name.
+fn amounts(answer: &Value) -> Vec<String> {
+    match answer {
+        Value::Object(o) => o.iter().flat_map(|(k, v)| if k.ends_with("_minor") && !v.is_null() { vec![format!("{k}: {v}")] } else { amounts(v) }).collect(),
+        Value::Array(all) => all.iter().flat_map(amounts).collect(),
+        _ => vec![],
+    }
+}
+
 /// Two members were billed. The card of the second was declined, so they owe the month.
 async fn billed(pool: PgPool) -> World {
     let w = world(app(pool), &["good", "declined"]).await;
@@ -133,6 +142,20 @@ async fn who_plans_the_schedule_sees_no_money(pool: PgPool) {
     let today = finance.get("/v1/overview").await.body;
     assert_eq!(today["clubs"][0]["monthly_minor"], json!(25_800), "{today}");
     assert!(today["attention"].as_array().unwrap().contains(&json!({ "code": "owes", "count": 1 })), "{today}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_overview_has_no_money_of_a_club_for_who_does_not_see_its_billing(pool: PgPool) {
+    let w = billed(pool).await;
+    assert!(!amounts(&as_role(&w, "Finance").await.get("/v1/overview").await.body).is_empty());
+    for role in ["Front desk", "Member services", "Schedule manager", "Read only"] {
+        let them = as_role(&w, role).await;
+        for path in ["/v1/overview".to_string(), format!("/v1/overview?club_id={}", w.club), "/v1/clubs".into(), "/v1/people".into()] {
+            let r = them.get(&path).await;
+            assert_eq!((r.status.as_u16(), amounts(&r.body)), (200, vec![]), "{role} {path}");
+        }
+    }
+    assert_eq!(status(&as_role(&w, "Coach").await, "/v1/overview").await, 403);
 }
 
 /// The page with a day of their own is for coaches only.

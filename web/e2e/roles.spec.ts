@@ -4,11 +4,20 @@ import { signIn, test } from "./sign-in";
 const roles = ["Club manager", "Front desk", "Member services", "Finance", "Schedule manager", "Coach", "Content editor", "Content approver", "Read only"];
 /** Pages somebody does not find in the menu although all they read is open to them, and why. */
 const open: Record<string, string> = {
-  "/": "It is about how the clubs stand. Whoever looks after members opens Harbor with them, and what it says about money is left out by the server.",
-  "/settings/clubs": "It lists the names of the clubs, which everybody who works at one reads for the choice at the top. The page is for adding clubs, and that is refused.",
-  "/weekly": "Everything on it is for changing the usual week. What comes of it is in the calendar.",
-  "/schedule-setup": "Everything on it is for changing how classes are booked.",
+  "/": "It is about how the clubs stand, and who looks after members starts with them instead. Without billing.read the server leaves out what the memberships of a club are worth, which clubs nobody charges, and how many people owe or have no way to pay.",
+  "/settings/clubs": "It lists the names of the clubs, which everybody who works at one reads for the choice at the top. The page is for adding clubs, and that is refused. Nothing is left out: a club has a name, a time zone and a currency there, and nothing about its billing.",
+  "/weekly": "Everything on it is for changing the usual week. What comes of it is in the calendar. Nothing is left out: it has no money in it.",
+  "/schedule-setup": "Everything on it is for changing how classes are booked. Nothing is left out: the only amounts are the fees for cancelling late and not coming, which members are told too.",
 };
+
+/** Roles that see no money of a whole club. */
+const without = ["Front desk", "Member services", "Schedule manager", "Coach"];
+
+/** Every amount in an answer but the fee of a booking, by where it stands. */
+function amounts(value: unknown, at = ""): string[] {
+  if (!value || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, its]) => (key.endsWith("_minor") && key !== "fee_minor" && its !== null ? [`${at}${key}: ${JSON.stringify(its)}`] : amounts(its, `${at}${key}.`)));
+}
 
 /** Every address in the menu, with the settings. */
 async function entries(page: Page) {
@@ -92,6 +101,10 @@ test("the menu shows a role what the server lets it read, and nothing else", asy
     }
     for (const to of Object.keys(open).filter((to) => !shown.includes(to))) expect.soft((await reads(theirs, to)).refused, `${role}: ${to} by its address`).toEqual([]);
 
+    if (without.includes(role)) for (const path of new Set(["/v1/clubs", ...Object.keys(open).flatMap((to) => asks.get(to) ?? [])])) {
+      const answer = await theirs.request.get(path);
+      if (answer.ok()) expect.soft(amounts(await answer.json()), `${role}: ${path}`).toEqual([]);
+    }
     for (const to of ["/settings/clubs", "/settings/clubs/new"]) {
       await reads(theirs, to);
       await expect.soft(barred(theirs), `${role}: ${to}`).toBeVisible();
