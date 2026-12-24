@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { goTo } from "./sign-in";
 
 /** `harbor serve --demo`, beside the install the other tests use. */
 const baseURL = process.env.HARBOR_DEMO_URL ?? "http://127.0.0.1:4617";
@@ -69,9 +70,9 @@ test("two visitors work apart, and each sees what this is", async ({ browser }) 
 });
 
 test("the schedule opens on a club with classes, whatever day it is", async () => {
-  await page.getByRole("navigation", { name: "Areas" }).getByRole("link", { name: "Schedule" }).click();
-  // The bar at the top is the one place that says the club, and this page shows one club only.
-  const at = page.getByRole("button", { name: /^Club: / });
+  await goTo(page, "Calendar", "Calendar");
+  // The top is the one place that says the club, and this page shows one club only.
+  const at = page.getByRole("button", { name: /^Shown: / });
   await expect(at).toHaveAccessibleName(/Tidewater Harbour/);
   const days = page.getByRole("navigation", { name: "Days" }).getByRole("listitem").getByRole("link");
   await expect(days).toHaveCount(7);
@@ -92,13 +93,13 @@ test("the schedule opens on a club with classes, whatever day it is", async () =
   }
   // Elsewhere all clubs can be chosen again, and the schedule stays with the one used last.
   await at.click();
-  await expect(page.getByRole("listbox", { name: "Club" }).getByRole("option", { name: "All clubs" })).toHaveCount(0);
+  await expect(page.getByRole("option", { name: "All 4 clubs" })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await page.getByRole("navigation", { name: "Areas" }).getByRole("link", { name: "Members" }).click();
+  await goTo(page, "Members", "Members");
   await at.click();
-  await page.getByRole("listbox", { name: "Club" }).getByRole("option", { name: "All clubs" }).click();
-  await expect(at).toHaveAccessibleName(/All clubs/);
-  await page.getByRole("navigation", { name: "Areas" }).getByRole("link", { name: "Schedule" }).click();
+  await page.getByRole("option", { name: "All 4 clubs" }).click();
+  await expect(at).toHaveAccessibleName(/All 4 clubs/);
+  await goTo(page, "Calendar", "Calendar");
   await expect(at).toHaveAccessibleName(/Tidewater Foundry/);
 });
 
@@ -193,7 +194,7 @@ test("what the invented clubs sell and say is there with its pictures", async ()
 });
 
 test("who comes in can be looked at, and the page says it cannot be changed", async () => {
-  for (const [name, path, title] of [["users", "/settings/staff", "Users"], ["roles", "/settings/roles", "Roles"], ["sign-in", "/settings/sign-in", "Sign-in"], ["keys", "/settings/keys", "API keys"], ["updates", "/updates", "Updates"]] as const) {
+  for (const [name, path, title] of [["users", "/settings/staff", "Staff"], ["roles", "/settings/roles", "Roles"], ["sign-in", "/settings/sign-in", "Sign in"], ["keys", "/settings/keys", "API keys"], ["updates", "/updates", "Updates"]] as const) {
     await page.goto(path);
     await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
     await expect(page.getByText("View only on this page")).toBeVisible();
@@ -259,6 +260,42 @@ test("a visitor can take every role, and each opens on its own first page", asyn
   await expect(page.getByRole("menuitemradio")).toHaveCount(roles.length);
   await works("roles");
   await page.keyboard.press("Escape");
+});
+
+test("every entry of the menu opens a page, whoever looks", async () => {
+  test.setTimeout(400_000);
+  await page.goto("/");
+  const menu = page.getByRole("navigation", { name: "Menu" });
+  const entries = async () => {
+    for (const area of await menu.getByRole("button", { expanded: false }).all()) await area.click();
+    return menu.getByRole("link").evaluateAll((all) => all.map((a) => new URL((a as HTMLAnchorElement).href).pathname));
+  };
+  let was = "Administrator";
+  for (const [job, , first] of roles) {
+    await become(was, job);
+    was = job;
+    await page.goto(first);
+    await expect(menu.getByRole("link").first()).toBeVisible();
+    const all = new Set(await entries());
+    if (all.has("/settings")) {
+      await page.goto("/settings");
+      await expect(menu.getByRole("searchbox", { name: "Find a setting" })).toBeVisible();
+      for (const to of await entries()) all.add(to);
+    }
+    for (const to of all) {
+      const refused: string[] = [];
+      const hear = (r: { status: () => number; url: () => string }) => { if ([403, 404, 500].includes(r.status()) && !/\/v1\/(regions|jobs)$/.test(new URL(r.url()).pathname)) refused.push(`${r.status()} ${new URL(r.url()).pathname}`); };
+      page.on("response", hear);
+      await page.goto(to);
+      await expect(page.getByRole("heading", { level: 1 }), `${job}: ${to}`).toBeVisible();
+      await expect(page.locator(".loading"), `${job}: ${to}`).toHaveCount(0);
+      expect.soft(await page.locator("main .failed").count(), `${job}: ${to} says it failed`).toBe(0);
+      await expect.soft(page.getByRole("heading", { name: /^(Not found|There is nothing at this address|You cannot see this page)/ }), `${job}: ${to}`).toHaveCount(0);
+      expect.soft(refused, `${job}: ${to}`).toEqual([]);
+      page.off("response", hear);
+    }
+  }
+  await become(was, "Administrator").catch(() => undefined);
 });
 
 test("a change of role keeps the page if the new role may see it, and a link can name the role", async () => {
