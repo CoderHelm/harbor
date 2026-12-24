@@ -16,11 +16,11 @@ Open [demo.harborforclubs.com](https://demo.harborforclubs.com) and press **Admi
 
 Your copy is deleted after three hours. The bar at the top says when. Do not type or upload real people.
 
-## 2. Open the Today page
+## 2. Open the overview
 
-**Overview** says what needs somebody, such as people who owe money. Press **View** beside a line to see who is behind it.
+**Overview** shows how yesterday went at each club. Below the numbers it says what needs somebody, such as people who owe money. Press a line to see who is behind it.
 
-![The Today page with five things that need attention, each with a link to the people](../images/today-light.webp)
+![The overview with the numbers of a day, what needs attention and the four clubs](../images/today-light.webp)
 
 ## 3. Find a member
 

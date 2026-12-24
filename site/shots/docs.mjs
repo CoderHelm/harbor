@@ -63,7 +63,8 @@ const loaded = async () => { const all = await get("/v1/imports"); return (Array
 
 /** The page to open, what to do there, and what to show: a part, or the page to a height. */
 const SHOTS = {
-  today: { at: "/", high: 480 },
+  today: { at: "/", high: 620 },
+  attendance: { at: "/reports/attendance", high: 720 },
   "set-up": { at: "/set-up", high: 900 },
   /** This one is a page of the website, from `npm run dev` beside it. */
   "install-page": { at: `${process.env.HARBOR_SITE ?? "http://127.0.0.1:4720"}/install/`, high: 900, wide: 1100 },
