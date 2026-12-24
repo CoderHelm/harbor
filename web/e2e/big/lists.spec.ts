@@ -371,3 +371,29 @@ test("the panel of a club shows its whole week, and sets hours where there are n
   await panel.getByRole("button", { name: "Set hours" }).click();
   await expect(page.getByRole("dialog", { name: "New club hours" })).toBeVisible();
 });
+
+for (const width of [1440, 900]) test(`the columns of a list are chosen in short rows, ${width} wide`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await world(page);
+  await page.goto("/members");
+  await page.getByRole("button", { name: "Columns" }).click();
+  const rows = page.getByRole("dialog", { name: "Columns" }).getByRole("listitem");
+  await expect(rows.first()).toBeVisible();
+  const seen = await rows.evaluateAll((all) => all.map((li) => {
+    const middle = (e: Element) => { const box = e.getBoundingClientRect(); return box.top + box.height / 2; };
+    return { name: li.textContent, high: li.getBoundingClientRect().height, off: Math.max(...[...li.querySelectorAll("button")].map((b) => Math.abs(middle(b) - middle(li.querySelector("label")!)))) };
+  }));
+  expect(seen.length).toBeGreaterThan(5);
+  for (const li of seen) {
+    expect(li.high, `the height of ${li.name}`).toBeLessThanOrEqual(40);
+    expect(li.off, `the buttons beside ${li.name}`).toBeLessThanOrEqual(2);
+  }
+});
+
+test("a phone, which shows a list without columns, offers none to choose", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await world(page);
+  await page.goto("/members");
+  await expect(row(page, 1).locator(".lead a")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Columns" })).toBeHidden();
+});

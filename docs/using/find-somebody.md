@@ -25,7 +25,6 @@ Open **Members**. Above the list are the views asked for most: who owes money, w
 
 - Press a row to see the person beside the list. The arrow keys go on to the next one. Enter opens the whole page.
 - Press the head of a column to sort by it. The button for columns at the right shows others, such as the age or the company.
-- **Save as a view** keeps your filters under a name, and you can share it.
 
 ![The members page with views for everybody, owing, frozen and leaving soon](../images/members-light.webp)
 
