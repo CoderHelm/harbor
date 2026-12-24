@@ -33,7 +33,7 @@ export function Coming() {
           label="Coming changes" first="Member" rows={rows} old={q.isPlaceholderData} id={(e) => e.id} name={(e) => e.person ?? "Nobody"} sub={(e) => (club ? e.plan : `${e.plan}, ${e.club}`)} to={(e) => `/members/${e.person_id}`}
           columns={[
             { name: "Change", cell: (e) => <>{e.title}<small>{local(e.text)}</small>{e.why_not && <small>Will not happen. {local(e.why_not)}</small>}</> },
-            { name: "On", phone: true, cell: (e) => <>{date(e.on)}<small className="only-small">{e.title}</small></> },
+            { name: "On", phone: true, cell: (e) => <><span className="whole-name">{date(e.on)}</span><small className="only-small">{e.title}</small></> },
             { name: "By", cell: (e) => <>{e.by}<small>{e.reason}</small></> },
             { name: "Undo", quiet: true, right: true, cell: (e) => writes && e.can_undo && <TextButton aria-label={`Undo ${e.title} for ${e.person ?? "nobody"}`} onClick={() => takeBack(e)}>Undo</TextButton> },
           ]}

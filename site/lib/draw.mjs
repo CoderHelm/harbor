@@ -4,7 +4,7 @@
  */
 import { esc } from "./html.mjs";
 
-const FONT = "Figtree, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif";
+const FONT = "Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif";
 const COLORS = {
   light: { plate: "#f4f4f5", card: "#fff", edge: "#d4d4d8", region: "#e6e6ea", ink: "#0a0a0a", quiet: "#5a5a63", line: "#71717a", blue: "#0058d6", tint: "#ebf2fd", before: "#d4d4d9", on: "#fff" },
   dark: { plate: "#1b1b1d", card: "#0f0f10", edge: "#3f3f45", region: "#29292c", ink: "#fafafa", quiet: "#a7a7b1", line: "#8e8e98", blue: "#6ea8ff", tint: "#131c2b", before: "#47474e", on: "#0a0a0a" },

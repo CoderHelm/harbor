@@ -52,6 +52,21 @@ pub async fn change(w: &World, n: usize, on: NaiveDate, what: What) -> Uuid {
     id
 }
 
+/// As soon as an answer of a provider is written down, this table can no longer be read.
+pub async fn away_after_the_answer(pool: &PgPool, table: &str) {
+    let sql = format!(
+        "CREATE FUNCTION public.away() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN ALTER TABLE billing.{table} RENAME TO away; RETURN NULL; END $$;
+         CREATE TRIGGER away AFTER UPDATE ON billing.provider_ask FOR EACH ROW EXECUTE FUNCTION public.away()"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(pool).await.unwrap();
+}
+
+/// It can be read again. Fails when it never was away.
+pub async fn back_again(pool: &PgPool, table: &str) {
+    let sql = format!("DROP TRIGGER away ON billing.provider_ask; ALTER TABLE billing.away RENAME TO {table}");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(pool).await.unwrap();
+}
+
 pub fn days_in_month() -> i64 {
     (month().1 - month().0).num_days() + 1
 }
@@ -238,7 +253,8 @@ impl World {
         assert_eq!(
             self.number(
                 "SELECT count(*) FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id WHERE m.club_id = $1 AND d.billed_by = 'harbor'
-                   AND d.amount_minor <> (SELECT coalesce(sum(l.net_minor), 0) FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.billed_days_id = d.id AND i.kind = 'invoice')"
+                   AND d.amount_minor <> (SELECT coalesce(sum(l.net_minor + CASE WHEN d.prices_include_tax THEN l.tax_minor ELSE 0 END), 0) FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
+                     WHERE l.billed_days_id = d.id AND i.kind = 'invoice')"
             )
             .await,
             0,

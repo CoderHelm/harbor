@@ -39,7 +39,7 @@ pub struct Facts {
     pub closed: bool,
     /// Why somebody at the club stopped them from coming in.
     pub blocked: Option<String>,
-    /// What is owed, in words, when the club wants the desk to speak about it first.
+    /// What is overdue, in words, when the club wants the desk to speak about it first.
     pub owes: Option<String>,
     /// Papers that must be signed before coming in.
     pub unsigned: Vec<String>,

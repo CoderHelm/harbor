@@ -66,7 +66,7 @@ const SHOTS = {
   search: { at: "/", go: async (p) => { await p.keyboard.press("ControlOrMeta+k"); await box(p).getByRole("combobox").or(box(p).getByRole("searchbox")).first().fill(family.last_name); }, show: box },
   members: { at: "/members", high: 620 },
   member: { at: `/members/${family.id}`, high: 640 },
-  desk: { at: "/desk", go: async (p) => { await p.keyboard.type(`${single.first_name} ${single.last_name}`); await p.locator(".desk [role=option]").first().waitFor(); await p.keyboard.press("Enter"); }, show: (p) => p.locator(".desk"), high: 640 },
+  desk: { at: "/desk", go: async (p) => { await p.getByRole("combobox").first().fill(`${single.first_name} ${single.last_name}`); await p.locator(".desk [role=option]").first().waitFor(); await p.keyboard.press("Enter"); await p.locator(".desk-person").waitFor(); }, show: (p) => p.locator(".desk"), high: 780 },
   household: { at: `/members/${family.id}/household`, high: 540 },
   edit: { at: `/members/${single.id}`, go: (p) => button(p, "Edit details").click(), show: box },
   sell: { at: `/members/join?person=${gone.id}`, go: async (p) => { await p.getByRole("radio", { name: /^One Club/ }).check(); await p.getByLabel(/^Why they join/).fill("Came for a visit"); }, high: 770 },

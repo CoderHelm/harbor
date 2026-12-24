@@ -5,9 +5,9 @@ who: Any role that can edit members
 also: ban refuse stop suspend door access behavior
 ---
 
-# Block somebody
+# Block a person
 
-The person cannot do what you ticked until the block ends or somebody lifts it, and staff who open the page see why.
+A blocked person cannot do what you ticked until the block ends or is lifted, and everyone who opens their page sees why.
 
 1. Open the person and choose **More**, **Block**.
 2. Tick what to stop: coming in, booking, buying or signing in online.

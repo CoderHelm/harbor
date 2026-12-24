@@ -10,10 +10,15 @@ export function Pop({ at, end, onClose, children, className = "", ...rest }: HTM
   useLayoutEffect(() => {
     const pop = box.current!;
     pop.showPopover();
+    let over: boolean | undefined;
     const place = () => {
       const a = at.current?.getBoundingClientRect(), p = pop.getBoundingClientRect();
       if (!a) return;
-      const over = a.bottom + 4 + p.height > window.innerHeight - 8 && a.top - 4 - p.height > 8;
+      const below = window.innerHeight - a.bottom - 12, above = a.top - 12;
+      // A list grows and shrinks while one types, so it keeps the side it opened on.
+      over ??= (pop.classList.contains("finder") ? 400 : p.height) > below && above > below;
+      pop.style.setProperty("--room", `${Math.max(120, over ? above : below)}px`);
+      pop.classList.toggle("above", over);
       pop.style.top = `${over ? a.top - 4 - p.height : a.bottom + 4}px`;
       pop.style.left = `${Math.max(8, Math.min(end ? a.right - p.width : a.left, window.innerWidth - p.width - 8))}px`;
     };
@@ -29,7 +34,7 @@ export function Pop({ at, end, onClose, children, className = "", ...rest }: HTM
   return <div {...rest} ref={box} popover="manual" className={`pop ${className}`}>{children}</div>;
 }
 
-export type Action = { name: string; do?: () => void; to?: string; /** Starts a new group. */ line?: boolean; /** For a menu that chooses one of several. */ on?: boolean };
+export type Action = { name: string; do?: () => void; to?: string; /** Starts a new group. */ line?: boolean; /** For a menu that chooses one of several. */ on?: boolean; /** A second line. */ note?: string };
 
 /** A button with a menu. Arrows move, typing jumps, Escape goes back to the button. `look` is the class of the button, and `label` its name when `words` are not enough. */
 export function Menu({ label, words, look = "button plain", items, end = true }: { label?: string; words: ReactNode; look?: string; items: Action[]; end?: boolean }) {
@@ -66,7 +71,7 @@ export function Menu({ label, words, look = "button plain", items, end = true }:
         <Pop at={wrap} end={end} id={id} role="menu" aria-label={label ?? (typeof words === "string" ? words : undefined)} className="menu" onClose={() => setOpen(false)} onKeyDown={press}>
           {items.map((i) => {
             const said = { role: i.on === undefined ? "menuitem" : "menuitemradio", "aria-checked": i.on, tabIndex: -1 };
-            const inside = <>{i.name}{i.on && <Icon name="check" size={16} />}</>;
+            const inside = <>{i.note ? <span>{i.name}<small>{i.note}</small></span> : i.name}{i.on && <Icon name="check" size={16} />}</>;
             return (
               <Fragment key={i.name}>
                 {i.line && <hr />}

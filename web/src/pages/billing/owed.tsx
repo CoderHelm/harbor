@@ -11,7 +11,7 @@ import { TakePayment } from "./payment";
 import { NothingHere, sums, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Debt = Schemas["Debt"];
-const next: Record<string, string> = { retry: "Try again", message: "Send a message", block: "Ask first at the door", person: "Call" };
+const next: Record<string, string> = { retry: "Try again", message: "Send a message", block: "Check first at the door", person: "Call" };
 const views: [string, string][] = [["", "Everyone"], ["person", "To call"], ["decide", "To decide"], ["promised", "Promised"], ["declined", "Refused"], ["no_method", "No way to pay"], ["blocked", "Asked at the door"], ["write_off", "Write offs"]];
 
 /** Who owes, the ones a person has to deal with first. */

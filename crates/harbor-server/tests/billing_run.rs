@@ -5,7 +5,7 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{World, club, membership, month, send, world};
+use billing_help::{World, club, membership, month, on, send, world};
 use common::{app, with_key, with_person};
 use harbor::billing::{debts, payments, runs, stops};
 use serde_json::json;
@@ -550,6 +550,8 @@ async fn a_run_waits_for_somebody_else_to_approve_it(pool: PgPool) {
     assert_eq!(send(&w.desk, "POST", &path, approve.clone(), r_version(&w, &path).await).await.status, StatusCode::FORBIDDEN, "not by whoever worked it out");
     let clerk = with_person(&w.app, &["billing.read", "billing.write"]).await;
     assert_eq!(send(&clerk, "POST", &path, approve.clone(), r_version(&w, &path).await).await.status, StatusCode::FORBIDDEN);
+    let (run, me) = (w.get(&path).await, w.desk.get("/v1/session").await.body);
+    assert_eq!((&run["worked_out_by"], &run["worked_out_by_id"]), (&me["name"], &me["id"]));
     // The database holds it too.
     assert!(sqlx::query("UPDATE billing.run SET state = 'running'").execute(&w.pool).await.is_err());
     let finance = with_person(&w.app, billing_help::EVERYTHING).await;
@@ -578,4 +580,59 @@ async fn a_small_group_goes_first_and_the_rest_waits(pool: PgPool) {
     let done = w.get(&path).await;
     assert_eq!((w.provider_took().await, done["state"].as_str(), done["left_over"].as_i64()), (PRICE * 6, Some("done"), Some(0)));
     w.sound().await;
+}
+
+/// Somebody who joins in the middle of a month is told days, tax and a sum, and the bill has the same three.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_days_and_the_tax_said_are_the_ones_billed(pool: PgPool) {
+    let app = app(pool);
+    let (first, last) = month();
+    let joined = on(20);
+    for (name, included) in [("a", true), ("b", false)] {
+        let w = club(app.clone(), name, &["good"]).await;
+        w.set(json!({ "tax_category": { "code": "sales", "name": "Sales tax" } })).await;
+        w.set(json!({ "tax_rate": { "category": "sales", "name": "State", "rate_ppm": 80_000, "starts_on": "2020-01-01" } })).await;
+        sqlx::query("UPDATE billing.club_settings SET default_tax = 'sales', prices_include_tax = $2 WHERE club_id = $1")
+            .bind(w.club)
+            .bind(included)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        let m = membership(&w, 0).await;
+        sqlx::query("UPDATE memberships.membership SET starts_on = $2, billed_through = NULL WHERE id = $1")
+            .bind(m)
+            .bind(joined)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        let said = {
+            let mut db = w.pool.acquire().await.unwrap();
+            let known = harbor::memberships::known(&mut db, &[m]).await.unwrap().remove(0);
+            harbor::billing::ahead::of(&mut db, &known).await.unwrap().next.unwrap()
+        };
+        w.billed().await;
+        let (from, to): (chrono::NaiveDate, chrono::NaiveDate) =
+            sqlx::query_as("SELECT first_day, last_day FROM billing.billed_days WHERE membership_id = $1 AND billed_by = 'harbor'")
+                .bind(m)
+                .fetch_one(&w.pool)
+                .await
+                .unwrap();
+        let (net, tax, total): (i64, i64, i64) =
+            sqlx::query_as("SELECT net_minor, tax_minor, total_minor FROM billing.invoice WHERE club_id = $1").bind(w.club).fetch_one(&w.pool).await.unwrap();
+        // Both ends count: the 20th to the 31st are twelve days.
+        assert_eq!((from, to), (joined, last));
+        assert_eq!(said.parts[0].days, Some((to - from).num_days() + 1), "{said:?}");
+        assert_eq!(said.parts[0].of_days, Some((last - first).num_days() + 1), "{said:?}");
+        assert!(tax > 0);
+        assert_eq!(said.amount_minor, total, "{said:?}");
+        assert_eq!(said.parts.iter().map(|p| p.amount_minor).sum::<i64>(), total, "{said:?}");
+        if included {
+            assert_eq!((said.parts.len(), said.parts[0].amount_minor, said.tax_included_minor), (1, total, Some(tax)), "{said:?}");
+        } else {
+            assert_eq!((said.parts[0].amount_minor, said.parts[1].text.as_str(), said.parts[1].amount_minor), (net, "Tax", tax), "{said:?}");
+            assert_eq!(said.tax_included_minor, None);
+        }
+        assert_eq!(w.provider_took().await, total);
+        w.sound().await;
+    }
 }

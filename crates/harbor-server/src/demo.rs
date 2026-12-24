@@ -118,6 +118,7 @@ pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Res
     }
     Box::pin(demo_desk::front_desk(app)).await?;
     Box::pin(billing::demo::fill(app)).await?;
+    demo_desk::asks_about_bills(&app.pool).await?;
     Box::pin(schedule::demo::seed(app)).await?;
     if staff {
         Box::pin(developer::demo::add(&app.pool)).await?;

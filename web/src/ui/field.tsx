@@ -1,7 +1,18 @@
-import { type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes, useEffect, useId, useState } from "react";
+import { type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes, useEffect, useId, useRef, useState } from "react";
 import { decimals, plainMoney, readMoney } from "../format";
 
 type Around = { label: ReactNode; hint?: ReactNode; error?: string; optional?: boolean; /** The label is said and not shown. */ quiet?: boolean };
+
+/** For a form: goes to the first field that is wrong, each time the answer to a save says so. */
+export function useFirstWrong(error: unknown) {
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    const first = error ? form.current?.querySelector(".wrong") : undefined;
+    first?.scrollIntoView({ block: "center" });
+    first?.parentElement?.querySelector<HTMLElement>(":is(input, select, textarea):enabled")?.focus({ preventScroll: true });
+  }, [error]);
+  return form;
+}
 
 /** The label above, help or what is wrong below. Hands the ids to the field between them. */
 export function Labelled({ label, hint, error, optional, quiet, children }: Around & { children: (its: { id: string; "aria-invalid"?: true; "aria-describedby"?: string }) => ReactNode }) {

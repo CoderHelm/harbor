@@ -1,6 +1,6 @@
 -- Papers and messages each have one home: documents and messages. What was written about them as content stays
 -- as it is and can still be read. Nothing of it is deleted, and nobody adds to it.
-ALTER TABLE catalog.kind ADD COLUMN ended boolean NOT NULL DEFAULT false;
+ALTER TABLE catalog.kind ADD COLUMN IF NOT EXISTS ended boolean NOT NULL DEFAULT false;
 UPDATE catalog.kind SET ended = true WHERE code IN ('document', 'form', 'requirement', 'message');
 
 -- A draft of such a kind would keep a release from going out. The draft is kept.

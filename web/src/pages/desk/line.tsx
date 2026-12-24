@@ -1,0 +1,69 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import api, { ask, type Schemas } from "../../api";
+import { count } from "../../format";
+import { Failed, Icon, Loading } from "../../ui";
+import { sayTime } from "../schedule/plan";
+import { clockThere, Face } from "./common";
+import { shortWhy } from "./why";
+
+type Waiting = Schemas["InLine"];
+/** With more than this at the desk, the same reasons stand together. */
+const MANY = 8;
+
+export const useFloor = (club: string) => useQuery({ queryKey: ["floor", club], refetchInterval: 5_000, queryFn: () => ask(api.GET("/v1/desk/floor", { params: { query: { club_id: club } } })) });
+
+/** Those of one reason together, the reason whose first person waits longest first. */
+function grouped(waiting: Waiting[]) {
+  const by = new Map<string, Waiting[]>();
+  for (const w of waiting) by.set(shortWhy(w.reason), [...(by.get(shortWhy(w.reason)) ?? []), w]);
+  return [...by];
+}
+
+const said = (e: Schemas["CameIn"]) => [
+  e.times > 1 && "Again", e.how === "guest" && "Guest", e.note ? `Let in: ${e.note}` : e.class && `${e.class}, ${sayTime(e.class_starts_local!.slice(11))}`,
+].filter(Boolean).join(", ");
+
+/** Left on the desk: who was refused and waits, and who came in. */
+export function Line({ club, open, folds, onOpen }: { club: Schemas["Club"]; open?: string; /** Something is open, so on a phone the lists are one line to press. */ folds: boolean; onOpen: (id: string, name: string, came?: Schemas["CameIn"]) => void }) {
+  const floor = useFloor(club.id);
+  const [shown, setShown] = useState(false);
+  const waiting = floor.data?.waiting ?? [], came = floor.data?.came_in ?? [];
+  const row = (w: Waiting, says: boolean) => (
+    <li key={w.person_id}>
+      <button type="button" className="line-row" aria-current={w.person_id === open || undefined} onClick={() => onOpen(w.person_id, w.name)}>
+        <Face id={w.person_id} name={w.name} photo={w.photo} />
+        <span><strong>{w.name}</strong>{w.taken_by && !w.mine ? <small>With {w.taken_by.split(" ")[0]}</small> : says && <small className={w.reason === "ok" ? undefined : "problem"}>{shortWhy(w.reason)}</small>}</span>
+        <time>{clockThere(w.since, club.time_zone)}</time>
+      </button>
+    </li>
+  );
+  return (
+    <aside className={folds && !shown ? "desk-line folded" : "desk-line"} aria-label="People">
+      {folds && <button type="button" className="line-fold" aria-expanded={shown} onClick={() => setShown(!shown)}><span>At the desk {count(waiting.length)}, came in {count(floor.data?.in_today ?? 0)}</span><Icon name="down" size={16} /></button>}
+      <section aria-label="At the desk">
+        <h2>At the desk<span>{waiting.length > 0 && count(waiting.length)}</span></h2>
+        {floor.error && !floor.data && <Failed error={floor.error} again={() => floor.refetch()} />}
+        {!floor.data && !floor.error && <Loading rows={3} />}
+        {floor.data && !waiting.length && <p className="quiet">Nobody is waiting.</p>}
+        <div className="desk-scroll">
+          {waiting.length > MANY
+            ? grouped(waiting).map(([why, all]) => <div key={why} className="line-group"><h3>{why}<span>{all.length}</span></h3><ul>{all.map((w) => row(w, false))}</ul></div>)
+            : waiting.length > 0 && <ul>{waiting.map((w) => row(w, true))}</ul>}
+        </div>
+      </section>
+      <section aria-label="Came in">
+        <h2>Came in<span>{floor.data && floor.data.in_today > 0 && `${count(floor.data.in_today)} today`}</span></h2>
+        {floor.data && !came.length && <p className="quiet">Nobody yet today.</p>}
+        <div className="desk-scroll">
+          {came.length > 0 && (
+            <ul>{came.map((e) => {
+              const inside = <><Icon name="check" size={16} /><span><span className="name">{e.name}</span>{said(e) && <small>{said(e)}</small>}</span><time>{clockThere(e.happened_at, club.time_zone)}</time></>;
+              return <li key={e.entry_id}>{e.person_id ? <button type="button" className="line-row in" aria-current={e.person_id === open || undefined} onClick={() => onOpen(e.person_id!, e.name ?? "", e)}>{inside}</button> : <div className="line-row in">{inside}</div>}</li>;
+            })}</ul>
+          )}
+        </div>
+      </section>
+    </aside>
+  );
+}

@@ -13,6 +13,9 @@ pub const HELD: &[Held] = &[
     held("access.entry_undone", "Visits that were taken back", Visits)
         .see("entry_id IN (SELECT id FROM access.entry WHERE person_id = ANY($1))")
         .staff("actor"),
+    held("access.entry_taken", "Who at the desk was helping them", Visits)
+        .see("entry_id IN (SELECT id FROM access.entry WHERE person_id = ANY($1))")
+        .staff("name"),
     held("access.entry_credential", "Cards and codes that open a door", Visits).of("person_id = ANY($1)").goes().them("value").plain("kind ended_why"),
     held("access.guest_pass", "Guests they brought", Visits)
         .of("host_person_id = ANY($1)")
@@ -27,6 +30,7 @@ pub const HELD: &[Held] = &[
         .staff("actor")
         .plain("kind"),
     held("desk.sale_line", "Each thing they bought", Money).see(SALE).plain("name off_reason"),
+    held("desk.loan", "Things they borrowed at the desk", Visits).of("person_id = ANY($1)").goes().free("item").staff("lent_by returned_by"),
     held("desk.sale_payment", "How it was paid", Money).see(SALE).plain("method reference"),
     held("desk.stock_movement", "Things that left the shelf", Club).staff("actor").plain("kind reason"),
     held("desk.balance_payment", "A payment on account at the desk", Club),

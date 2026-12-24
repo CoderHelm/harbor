@@ -26,7 +26,7 @@ use crate::db;
 use crate::directory::{Accounts, Directory, Keep, Kept};
 use crate::error::Error;
 use crate::events;
-use crate::files::{Files, KEPT, TEAM_KINDS};
+use crate::files::{Files, KEPT, OUTBOX, TEAM_KINDS};
 use crate::hosted::front::{self, Demo};
 use crate::hosted::teams::address::Base;
 use crate::hosted::teams::front::Hostname;
@@ -123,7 +123,7 @@ fn only_its_own(bucket: &str, kept: &str, team: uuid::Uuid) -> Value {
     // The directory function writes the answers, and nobody else may answer for it. Each place stands here
     // once, because AWS takes no policy of more than 2,048 characters.
     let (answers, its): (Vec<&str>, Vec<&str>) =
-        TEAM_KINDS.iter().copied().filter(|k| *k != KEPT).partition(|k| matches!(*k, "directory/answers" | "directory/public"));
+        TEAM_KINDS.iter().copied().filter(|k| ![KEPT, OUTBOX].contains(k)).partition(|k| matches!(*k, "directory/answers" | "directory/public"));
     let places = |kinds: Vec<&str>| kinds.into_iter().map(place).collect::<Vec<_>>();
     json!({ "Version": "2012-10-17", "Statement": [
         { "Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": places(answers) },
@@ -736,8 +736,8 @@ mod tests {
         let (bucket, kept) = ("h".repeat(50), "k".repeat(50));
         let policy = only_its_own(&bucket, &kept, team);
         let places = |n: usize| policy["Statement"][n]["Resource"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect::<Vec<_>>();
-        assert_eq!((places(0).len(), places(1).len()), (2, TEAM_KINDS.len() - 3));
-        assert!(!places(1).iter().any(|p| p.contains("answers") || p.contains("public")));
+        assert_eq!((places(0).len(), places(1).len()), (2, TEAM_KINDS.len() - 4));
+        assert!(!places(1).iter().any(|p| p.contains("answers") || p.contains("public") || p.contains(OUTBOX)));
         assert!(places(0).iter().all(|p| p.contains("answers") || p.contains("public")) && !policy["Statement"][0]["Action"].to_string().contains("Put"));
         for place in places(0).into_iter().chain(places(1)) {
             assert!(place.contains(&format!("/{team}")) && place.starts_with(&format!("arn:aws:s3:::{bucket}/")), "{place}");

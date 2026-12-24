@@ -3,11 +3,12 @@ import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { count, date, many, money, month } from "../../format";
+import { useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
 import { feeWords, SettleFee, settles } from "./account";
 import { Comparisons } from "./compare";
 import { runWord } from "./runs";
-import { how, NothingHere, signed, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { how, NothingHere, rightsOf, signed, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Run = Schemas["BillingRun"];
 type Item = Schemas["RunItem"];
@@ -52,42 +53,65 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
   const pick = (name: string, value: string) => setParams(params.get(name) === value ? {} : { [name]: value }, { replace: true, preventScrollReset: true });
   const opens = (name: string, value: string, words: ReactNode) => <button type="button" className="link" aria-pressed={params.get(name) === value} onClick={() => { pick(name, value); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }}>{words}</button>;
   const c = r.currency, can = useCan(r.club_id), waits = r.needs_approval && !r.approved_by && r.state === "ready";
-  const next = waits ? "approve it" : { ready: "start billing", running: "pause it", paused: "go on billing" }[r.state];
+  const next = { ready: "start billing", running: "pause it", paused: "go on billing" }[r.state];
   return (
     <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${said(r)}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} />}>
       {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}</p></Now>}
-      {r.kind === "bill" && next && <WhoCan to={next} needs={waits ? ["billing.write", "billing.refund"] : ["billing.write"]} club={r.club_id} />}
+      {r.kind === "bill" && next && !waits && <WhoCan to={next} needs={["billing.write"]} club={r.club_id} />}
       {["running", "paused"].includes(r.state) && <Progress run={r} />}
-      {waits && <Now title="Somebody else has to approve this run"><p>Whoever worked it out cannot approve it.</p></Now>}
+      {waits && <Waits run={r} />}
       {r.state === "done" && <Check run={r} />}
       {r.kind === "compare" && <Comparisons run={r} />}
-      <Section title="Why it changed">
-        <div className="half"><Sum
-          lines={[["Last month before tax", money(r.previous_minor, c)], ...r.by_change.map((x): [ReactNode, ReactNode] => [opens("change", x.key, change[x.key]?.(x.count) ?? x.key), signed(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]}
-          total={["This month", money(r.total_minor, c)]}
-        /></div>
-      </Section>
-      {r.corrections.count > 0 && (
-        <Section title="Corrections of days billed before">
-          <Facts rows={[
-            ["Memberships", opens("line", "Corrections", count(r.corrections.count))],
-            ["Bills go up by", r.corrections.more_minor !== 0 && money(r.corrections.more_minor, c)],
-            ["Bills go down by", r.corrections.less_minor !== 0 && money(-r.corrections.less_minor, c)],
-            ["Goes back as credit", r.corrections.to_credit_minor !== 0 && money(r.corrections.to_credit_minor, c)],
-          ]} />
-        </Section>
-      )}
-      {r.odd.length > 0 && (
-        <Section title="People to look at">
-          <List label="People to look at" rows={r.odd} id={(o) => o.key} name={(o) => odd[o.key] ?? o.key} open={(o) => { pick("odd", o.key); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }} columns={[
-            { name: "Payers", right: true, phone: true, cell: (o) => count(o.count) }, { name: "Amount", right: true, cell: (o) => money(o.amount_minor, c) },
-          ]} />
-        </Section>
-      )}
-      <Section title="How it is paid"><div className="half"><Sum lines={r.by_how.map((x) => [opens("how", x.key, <>{how[x.key] ?? x.key}, {many(x.count, "payer")}</>), money(x.amount_minor, c)])} total={["Total", money(r.total_minor, c)]} /></div></Section>
-      <Section title="What it is for"><div className="half"><Sum lines={[...r.by_line.map((x): [ReactNode, ReactNode] => [opens("line", x.key, x.key), money(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]} total={["Total", money(r.total_minor, c)]} /></div></Section>
+      <div className="halves">
+        <div>
+          <Section title="Why it changed">
+            <Sum
+              lines={[["Last month before tax", money(r.previous_minor, c)], ...r.by_change.map((x): [ReactNode, ReactNode] => [opens("change", x.key, change[x.key]?.(x.count) ?? x.key), signed(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]}
+              total={["This month", money(r.total_minor, c)]}
+            />
+          </Section>
+          {r.corrections.count > 0 && (
+            <Section title="Corrections of days billed before">
+              <Facts rows={[
+                ["Memberships", opens("line", "Corrections", count(r.corrections.count))],
+                ["Bills go up by", r.corrections.more_minor !== 0 && money(r.corrections.more_minor, c)],
+                ["Bills go down by", r.corrections.less_minor !== 0 && money(-r.corrections.less_minor, c)],
+                ["Goes back as credit", r.corrections.to_credit_minor !== 0 && money(r.corrections.to_credit_minor, c)],
+              ]} />
+            </Section>
+          )}
+          {r.odd.length > 0 && (
+            <Section title="People to look at">
+              <List label="People to look at" rows={r.odd} id={(o) => o.key} name={(o) => odd[o.key] ?? o.key} open={(o) => { pick("odd", o.key); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }} columns={[
+                { name: "Payers", right: true, phone: true, cell: (o) => count(o.count) }, { name: "Amount", right: true, cell: (o) => money(o.amount_minor, c) },
+              ]} />
+            </Section>
+          )}
+        </div>
+        <div>
+          <Section title="How it is paid"><Sum lines={r.by_how.map((x) => [opens("how", x.key, <>{how[x.key] ?? x.key}, {many(x.count, "payer")}</>), money(x.amount_minor, c)])} total={["Total", money(r.total_minor, c)]} /></Section>
+          <Section title="What it is for"><Sum lines={[...r.by_line.map((x): [ReactNode, ReactNode] => [opens("line", x.key, x.key), money(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]} total={["Total", money(r.total_minor, c)]} /></Section>
+        </div>
+      </div>
       <Payers run={r} />
     </Page>
+  );
+}
+
+const approving = ["billing.write", "billing.refund"];
+
+/** Whether whoever is signed in may approve a run. Nobody approves what they worked out. */
+function useApproves(r: Run) {
+  const own = useSession().data?.id === r.worked_out_by_id;
+  return { own, may: approving.every(useCan(r.club_id)) && !own };
+}
+
+function Waits({ run: r }: { run: Run }) {
+  const { own, may } = useApproves(r);
+  return (
+    <Now title={may ? "This run waits for your approval" : "Somebody else has to approve this run"}>
+      <p>{own ? "You" : r.worked_out_by ?? "Harbor"} worked it out. {may ? "You can approve it." : `To approve it, ask somebody ${own ? "else " : ""}whose role has ${rightsOf(approving)}.`}</p>
+    </Now>
   );
 }
 
@@ -98,7 +122,7 @@ function Actions({ run: r, named }: { run: Run; named: string }) {
     (now) => { setAsking(undefined); toast({ running: "Billing has started.", paused: "Paused. Nobody new is billed.", dropped: "Dropped. Nobody was billed.", ready: "Approved." }[now.state] ?? "Done."); },
   );
   const does = (action: string) => () => { if (!act.isPending) act.mutate({ action }); };
-  const waits = r.needs_approval && !r.approved_by, approves = useCan(r.club_id)("billing.refund");
+  const waits = r.needs_approval && !r.approved_by, approves = useApproves(r).may;
   return (
     <>
       {act.error && !asking && <Wrong error={act.error} />}

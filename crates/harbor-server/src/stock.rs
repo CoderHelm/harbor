@@ -34,6 +34,11 @@ pub struct Shelf {
     pub on_hand: i32,
     pub low_at: Option<i32>,
     pub version: i32,
+    /// How many were sold at this club in the last 30 days. Only in the list of what a club sells.
+    #[sqlx(default)]
+    #[serde(default)]
+    #[schema(required = true)]
+    pub sold_lately: i64,
 }
 const SHELF: &str =
     "SELECT i.id, c.club_id, i.name, i.category, ARRAY(SELECT barcode FROM desk.item_barcode WHERE item_id = i.id ORDER BY barcode) AS barcodes,
@@ -105,13 +110,16 @@ pub struct StockFilter {
 #[utoipa::path(get, path = "/v1/stock", operation_id = "listStock", tag = "Stock", params(StockFilter), responses((status = 200, body = Vec<Shelf>)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<StockFilter>) -> Result<Json<Vec<Shelf>>> {
     caller.need_at("desk.use", q.club_id)?;
+    crate::access::Club::read(&mut *app.pool.acquire().await?, q.club_id).await?;
     let search = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
     Ok(Json(
         sqlx::query_as(crate::db::fixed(format!(
-            "{SHELF} WHERE c.club_id = $1 AND i.retired_at IS NULL
+            "WITH lately AS MATERIALIZED (SELECT l.item_id, sum(l.quantity) AS sold FROM desk.sale s JOIN desk.sale_line l ON l.sale_id = s.id
+               WHERE s.club_id = $1 AND s.kind = 'sale' AND s.created_at > now() - interval '30 days' GROUP BY l.item_id)
+             SELECT x.*, coalesce(n.sold, 0)::bigint AS sold_lately FROM ({SHELF} WHERE c.club_id = $1 AND i.retired_at IS NULL
                AND ($2::text IS NULL OR lower(i.name) LIKE $2 OR lower(i.category) LIKE $2 OR EXISTS (SELECT 1 FROM desk.item_barcode WHERE item_id = i.id AND lower(barcode) = $3))
                AND (NOT $4 OR (i.counted AND (c.on_hand < 0 OR c.on_hand <= c.low_at)))
-             ORDER BY i.category NULLS LAST, i.name, i.id LIMIT 1000"
+             ORDER BY i.category NULLS LAST, i.name, i.id LIMIT 1000) x LEFT JOIN lately n ON n.item_id = x.id ORDER BY x.category NULLS LAST, x.name, x.id"
         )))
         .bind(q.club_id)
         .bind(search.as_deref().map(like))
@@ -307,6 +315,14 @@ pub struct Movement {
     responses((status = 200, body = Vec<Movement>)))]
 pub async fn movements(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<crate::access::AtClub>) -> Result<Json<Vec<Movement>>> {
     caller.need_at("desk.use", q.club_id)?;
+    let here: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM desk.item_club WHERE item_id = $1 AND club_id = $2)")
+        .bind(id)
+        .bind(q.club_id)
+        .fetch_one(&app.pool)
+        .await?;
+    if !here {
+        return Err(Error::not_found("item"));
+    }
     Ok(Json(
         sqlx::query_as(
             "SELECT m.id, m.kind, m.quantity, m.reason, m.sale_id, m.actor->>'name' AS by, m.created_at,

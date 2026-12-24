@@ -1,13 +1,13 @@
 ---
-menu: Words Harbor uses
+menu: Glossary
 description: What Harbor means by member, payer, household, freeze, cover, planned and published.
 order: 40
 also: glossary terms meaning definition dictionary
 ---
 
-# The words Harbor uses
+# Glossary
 
-Look a word up here when a page or a screen uses it in a way you do not know.
+The words that Harbor's screens and these pages use, and what each one means.
 
 ## People
 
@@ -48,7 +48,7 @@ Look a word up here when a page or a screen uses it in a way you do not know.
 
 | Word | What it means |
 | --- | --- |
-| Ask first | Something has to be settled before somebody comes in. Staff may let them in with a reason |
+| Check first | Something has to be settled before somebody comes in. Staff may let them in with a reason |
 | Entry | One time that somebody came in or was turned away |
 | Guest | Somebody a member brings, on a pass for one day |
 | Drawer | The cash of one desk, from opening it to counting it |

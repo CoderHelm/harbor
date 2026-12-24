@@ -19,4 +19,4 @@ A part counts for each bill that begins between its days. If it begins in the mi
 
 **Change** and **End** beside a payer work the same way. Every change stands at the end of the page, with the name of who made it.
 
-A company that pays a percent does so by an agreement. See [Companies that pay a part](../members/companies.md).
+A company that pays a percent does so by an agreement. See [Company memberships](../members/companies.md).

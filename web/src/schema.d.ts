@@ -2436,7 +2436,7 @@ export interface paths {
         get: operations["listSales"];
         put?: never;
         /**
-         * Sell what is in the cart.
+         * Sell what is in the cart. Only a person can put it on an account.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sell"];
@@ -2473,7 +2473,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take items back and give the money back. Never more than was sold.
+         * Take items back and give the money back. Never more than was sold. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["returnSale"];
@@ -5579,7 +5579,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it. */
+        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it. */
         post: operations["letGoOfPayment"];
         delete?: never;
         options?: never;
@@ -7704,6 +7704,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/desk/floor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readFloor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/waiting/take": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["takeWaiting"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/waiting/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["leaveWaiting"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/loans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["lendItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/loans/{id}/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["takeLoanBack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/charges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["chargeAtDesk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listDeskPlans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -8883,7 +8995,7 @@ export interface components {
             id: string;
             /**
              * Format: int64
-             * @description What live monthly memberships are worth each month.
+             * @description What the live memberships, frozen ones too, come to in a month. A yearly price counts for a twelfth.
              */
             monthly_minor: number;
             name: string;
@@ -9888,11 +10000,16 @@ export interface components {
             todos: components["schemas"]["Todo"][];
             /** Format: int64 */
             visits_this_month: number;
+            phone?: string | null;
+            loans: components["schemas"]["Loan"][];
+            classes: components["schemas"]["TodayClass"][];
         };
         DeskFound: {
             guests: components["schemas"]["Guest"][];
             items: components["schemas"]["Shelf"][];
             people: components["schemas"]["FoundPerson"][];
+            total: number;
+            more: boolean;
         };
         /** @description Money taken at the desk and not in the bank yet. */
         DeskMoney: {
@@ -10668,6 +10785,12 @@ export interface components {
             photo?: number | null;
             plan?: string | null;
             state?: string | null;
+            allowed: boolean;
+            reason: string;
+            words: string;
+            matched: string;
+            same: boolean;
+            here_today: boolean;
         };
         FoundThere: {
             /** @description The provider's own number for the payment. None when it turned out to be another one. */
@@ -14316,6 +14439,11 @@ export interface components {
             owes_minor: number;
             /** Format: uuid */
             person_id: string;
+            /** Format: uuid */
+            method_id?: string | null;
+            method?: string | null;
+            declined_on?: string | null;
+            declined_why?: string | null;
         };
         /** @description Whether Harbor can collect from one payer after the switch. */
         PayerReady: {
@@ -15808,6 +15936,10 @@ export interface components {
             total_minor: number;
             /** Format: int32 */
             version: number;
+            /** @description Whoever worked it out, or made the key that did. They cannot approve it. */
+            worked_out_by?: string | null;
+            /** Format: uuid */
+            worked_out_by_id?: string | null;
         };
         Sale: components["schemas"]["SaleHead"] & {
             lines: components["schemas"]["SaleLine"][];
@@ -16403,6 +16535,7 @@ export interface components {
             tax_rate: number;
             /** Format: int32 */
             version: number;
+            sold_lately: number;
         };
         Side: {
             address?: string | null;
@@ -17747,6 +17880,104 @@ export interface components {
             /** @description Sent back to say that the payer agreed to these words and no others. */
             version: string;
         };
+        InLine: {
+            /** Format: uuid */
+            person_id: string;
+            name: string;
+            photo?: number | null;
+            reason: string;
+            words: string;
+            since: string;
+            taken_by?: string | null;
+            mine: boolean;
+        };
+        CameIn: {
+            /** Format: uuid */
+            entry_id: string;
+            happened_at: string;
+            /** Format: uuid */
+            person_id?: string | null;
+            name?: string | null;
+            photo?: number | null;
+            how: string;
+            note?: string | null;
+            class?: string | null;
+            class_starts_local?: string | null;
+            fresh: boolean;
+            times: number;
+        };
+        Floor: {
+            waiting: components["schemas"]["InLine"][];
+            came_in: components["schemas"]["CameIn"][];
+            in_today: number;
+        };
+        TakeWaiting: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            person_id?: string | null;
+            /** Format: uuid */
+            leaving?: string | null;
+            over?: boolean;
+        };
+        TakenWaiting: {
+            person?: null | components["schemas"]["InLine"];
+        };
+        LeaveWaiting: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            person_id: string;
+        };
+        Loan: {
+            /** Format: uuid */
+            id: string;
+            item: string;
+            lent_at: string;
+        };
+        NewLoan: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            person_id: string;
+            item: string;
+        };
+        TodayClass: {
+            /** Format: uuid */
+            booking_id: string;
+            /** Format: uuid */
+            session_id: string;
+            name: string;
+            space?: string | null;
+            starts_local: string;
+            state: string;
+        };
+        NewDeskCharge: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            person_id: string;
+            /** Format: uuid */
+            method_id: string;
+            amount_minor: number;
+            owed_minor: number;
+            again?: boolean;
+        };
+        DeskPlan: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            cadence: string;
+            commitment_months?: number | null;
+            people_covered: number;
+            price_minor?: number | null;
+            currency: string;
+            sold_lately: number;
+        };
+        DeskPlans: {
+            plans: components["schemas"]["DeskPlan"][];
+            total: number;
+        };
     };
     responses: never;
     parameters: never;
@@ -18993,6 +19224,8 @@ export interface operations {
                 person_id?: string;
                 /** @description The id of the last entry you have. */
                 after?: string;
+                /** @description `false` leaves out who signed in and out. */
+                sign_ins?: boolean;
                 limit?: number;
             };
             header?: never;
@@ -44950,6 +45183,165 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readFloor: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Floor"];
+                };
+            };
+        };
+    };
+    takeWaiting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakeWaiting"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TakenWaiting"];
+                };
+            };
+        };
+    };
+    leaveWaiting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveWaiting"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    lendItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewLoan"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Loan"];
+                };
+            };
+        };
+    };
+    takeLoanBack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    chargeAtDesk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDeskCharge"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
+                };
+            };
+        };
+    };
+    listDeskPlans: {
+        parameters: {
+            query: {
+                club_id: string;
+                text?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskPlans"];
                 };
             };
         };

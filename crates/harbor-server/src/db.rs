@@ -1,15 +1,39 @@
+use std::sync::{PoisonError, RwLock};
+use std::time::Instant;
+
 use anyhow::Context;
 use chrono::NaiveDate;
 use sqlx::migrate::Migrator;
+use sqlx::pool::PoolConnectionMetadata;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{Connection, PgConnection, PgPool};
 use uuid::Uuid;
 
 pub static MIGRATIONS: Migrator = sqlx::migrate!();
 
 pub fn options(connections: u32) -> PgPoolOptions {
     // Long enough for a database that was asleep to wake.
-    PgPoolOptions::new().max_connections(connections).acquire_timeout(std::time::Duration::from_secs(25))
+    PgPoolOptions::new().max_connections(connections).acquire_timeout(std::time::Duration::from_secs(25)).before_acquire(|_, about| {
+        let young = young_enough(&about);
+        Box::pin(async move { Ok(young) })
+    })
+}
+
+/// When a statement was last found to be older than a change of the database.
+static CHANGED: RwLock<Option<Instant>> = RwLock::new(None);
+
+/// A connection keeps how it reads a table. After an update has changed the table, it answers with this error until it is closed.
+pub(crate) fn old_plan(e: &sqlx::Error) -> bool {
+    let old = e.as_database_error().is_some_and(|d| d.code().as_deref() == Some("0A000") && d.message().starts_with("cached plan"));
+    if old {
+        *CHANGED.write().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+    old
+}
+
+/// Whether a connection was made after that. One that was not is closed, and a new one takes its place.
+pub(crate) fn young_enough(about: &PoolConnectionMetadata) -> bool {
+    CHANGED.read().unwrap_or_else(PoisonError::into_inner).is_none_or(|at| about.age < at.elapsed())
 }
 
 pub async fn connect(options: PgConnectOptions, connections: u32) -> anyhow::Result<PgPool> {
@@ -25,6 +49,10 @@ pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
 pub(crate) async fn apply(changes: &Migrator, pool: &PgPool) -> anyhow::Result<()> {
     let mut changes = Migrator::with_migrations(changes.iter().cloned().collect());
     changes.set_ignore_missing(true).run(pool).await.context("the database changes could not be applied")?;
+    // The database charges none of them until they are read, and the daily work reads them as well.
+    if let Err(e) = crate::billing::failures::read_earlier(pool).await {
+        tracing::error!(error = %e, "the earlier payments that failed could not be read");
+    }
     crate::privacy::held::write_down(pool).await
 }
 
@@ -59,6 +87,13 @@ pub fn lock_key(name: &str) -> i64 {
     use sha2::{Digest, Sha256};
     let hash = Sha256::digest(name.as_bytes());
     i64::from_be_bytes([hash[0], hash[1], hash[2], hash[3], hash[4], hash[5], hash[6], hash[7]])
+}
+
+/// Frees a lock that belongs to a connection, and closes the connection. Closing alone frees it only a moment later,
+/// and whoever tries for it in between is told that somebody is still at it. If the connection is gone, so is its lock.
+pub(crate) async fn let_go(mut held_by: PgConnection, key: i64) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut held_by).await?;
+    held_by.close().await
 }
 
 /// SQL put together from text written in this program, such as a table name from its own list.

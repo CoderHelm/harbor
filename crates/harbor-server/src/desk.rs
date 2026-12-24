@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::access::{AtClub, Club, Found, at_desk, facts, may_enter, rule, who};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::debts;
 use crate::change::{self, Answer, audit, begin_change, event};
 use crate::documents;
 use crate::error::{Error, Problem, Result};
@@ -56,6 +57,41 @@ pub struct Payer {
     pub person_id: Uuid,
     pub name: String,
     pub owes_minor: i64,
+    /// The part of it that should have been paid by yesterday. What is on its way or has a later day is not in it.
+    #[sqlx(default)]
+    pub overdue_minor: i64,
+    /// The day the oldest of it was due.
+    #[sqlx(default)]
+    pub overdue_since: Option<NaiveDate>,
+    #[serde(skip)]
+    account_id: Option<Uuid>,
+    /// The card or bank account on file that is charged first. Empty when there is none that still works.
+    pub method_id: Option<Uuid>,
+    pub method: Option<String>,
+    /// Set when the last payment asked of them was declined.
+    pub declined_on: Option<NaiveDate>,
+    pub declined_why: Option<String>,
+}
+
+/// Something of the club they still have.
+#[derive(Serialize, Deserialize, FromRow, ToSchema)]
+pub struct Loan {
+    pub id: Uuid,
+    pub item: String,
+    pub lent_at: DateTime<Utc>,
+}
+
+/// A class they are booked into today at this club.
+#[derive(Serialize, Deserialize, FromRow, ToSchema)]
+pub struct TodayClass {
+    pub booking_id: Uuid,
+    pub session_id: Uuid,
+    pub name: String,
+    pub space: Option<String>,
+    /// The start as the clock of the club shows it, such as `2030-01-31T18:00`.
+    pub starts_local: String,
+    /// `booked`, `waiting` or `attended`.
+    pub state: String,
 }
 
 /// Everything the desk needs about one person.
@@ -79,6 +115,9 @@ pub struct DeskCard {
     pub visits_this_month: i64,
     /// Guests they may still bring this month.
     pub guests_left: i64,
+    pub phone: Option<String>,
+    pub loans: Vec<Loan>,
+    pub classes: Vec<TodayClass>,
 }
 
 #[derive(Serialize, Deserialize, FromRow, Clone, ToSchema)]
@@ -166,17 +205,31 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         .collect();
     let decision = decide(person);
 
-    let payers: Vec<Payer> = sqlx::query_as(
-        "SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, coalesce((SELECT sum(l.amount_minor) FROM billing.account a
-             JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE a.person_id = p.id AND a.club_id = $2 AND a.currency = $3), 0)::bigint AS owes_minor
-         FROM people.person p WHERE p.id IN (SELECT unnest(ids) FROM (SELECT desk.payers($1, $4) AS ids) x) ORDER BY (p.id = $1) DESC, p.id",
+    let mut payers: Vec<Payer> = sqlx::query_as(
+        "SELECT p.id AS person_id, own.id AS account_id, p.first_name || ' ' || p.last_name AS name, coalesce((SELECT sum(l.amount_minor) FROM billing.account a
+             JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE a.person_id = p.id AND a.club_id = $2 AND a.currency = $3), 0)::bigint AS owes_minor,
+           w.id AS method_id, w.label AS method, t.on_day AS declined_on, t.why AS declined_why
+         FROM people.person p LEFT JOIN billing.account own ON own.person_id = p.id AND own.club_id = $2 AND own.currency = $3
+         LEFT JOIN LATERAL (SELECT pm.id, coalesce(pm.label, CASE pm.kind WHEN 'card' THEN 'the card on file' ELSE 'the bank account on file' END) AS label
+           FROM billing.payment_method pm WHERE pm.account_id = own.id AND pm.is_default AND pm.ended_at IS NULL AND (pm.expires_on IS NULL OR pm.expires_on >= $4)) w ON true
+         LEFT JOIN LATERAL (SELECT x.* FROM (SELECT (y.created_at AT TIME ZONE $5)::date AS on_day, y.decline_text AS why, y.state FROM billing.payment y WHERE y.account_id = own.id
+           ORDER BY y.created_at DESC LIMIT 1) x WHERE x.state = 'declined') t ON true
+         WHERE p.id IN (SELECT unnest(ids) FROM (SELECT desk.payers($1, $4) AS ids) x) ORDER BY (p.id = $1) DESC, p.id",
     )
     .bind(person)
     .bind(club.id)
     .bind(&club.currency)
     .bind(today)
+    .bind(&club.time_zone)
     .fetch_all(&mut *db)
     .await?;
+
+    let accounts: Vec<Uuid> = payers.iter().filter(|p| p.owes_minor > 0).filter_map(|p| p.account_id).collect();
+    for l in debts::overdue_of(&mut *db, club.id, &accounts, today).await? {
+        if let Some(p) = payers.iter_mut().find(|p| p.account_id == Some(l.account_id)) {
+            (p.overdue_minor, p.overdue_since) = (l.minor, l.since);
+        }
+    }
 
     let todos = todos(&mut *db, person, club, today, &who.first_name, who.birth_date, &payers, &decision).await?;
     let month = today.with_day(1).unwrap_or(today);
@@ -192,7 +245,35 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     .fetch_one(&mut *db)
     .await?;
     let guests_left = (i64::from(rule(&mut *db, club.id).await?.guest_passes_month) - guests_this_month(&mut *db, person, today).await?).max(0);
+    let phone = sqlx::query_scalar(
+        "SELECT value FROM people.person_contact WHERE person_id = $1 AND kind = 'phone' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1",
+    )
+    .bind(person)
+    .fetch_optional(&mut *db)
+    .await?;
+    let loans = sqlx::query_as("SELECT id, item, lent_at FROM desk.loan WHERE person_id = $1 AND club_id = $2 AND returned_at IS NULL ORDER BY lent_at, id")
+        .bind(person)
+        .bind(club.id)
+        .fetch_all(&mut *db)
+        .await?;
+    let classes = sqlx::query_as(
+        "SELECT b.id AS booking_id, b.session_id, coalesce(s.title, o.name, a.name) AS name, sp.name AS space, to_char(s.starts_at AT TIME ZONE $3, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, b.state
+         FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.space sp ON sp.id = s.space_id
+         LEFT JOIN bookings.offering o ON o.id = s.offering_id WHERE b.person_id = $1 AND s.club_id = $2 AND s.state = 'published' AND b.state IN ('booked', 'waiting', 'attended')
+           AND s.starts_at >= $4 AND s.starts_at < $5 AND s.ends_at > $6 ORDER BY s.starts_at, b.id",
+    )
+    .bind(person)
+    .bind(club.id)
+    .bind(&club.time_zone)
+    .bind(day_start(club, today))
+    .bind(day_start(club, today.succ_opt().unwrap_or(today)))
+    .bind(now)
+    .fetch_all(&mut *db)
+    .await?;
     Ok(DeskCard {
+        phone,
+        loans,
+        classes,
         person_id: person,
         age: who.birth_date.and_then(|b| age(b, today)),
         first_name: who.first_name,
@@ -212,7 +293,7 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
 }
 
 /// The moment a day began at the club.
-fn day_start(club: &Club, day: NaiveDate) -> DateTime<Utc> {
+pub fn day_start(club: &Club, day: NaiveDate) -> DateTime<Utc> {
     let zone: chrono_tz::Tz = club.time_zone.parse().unwrap_or(chrono_tz::UTC);
     // Where clocks skip midnight, the day starts at one.
     let start = |hour| day.and_hms_opt(hour, 0, 0).and_then(|t| t.and_local_timezone(zone).earliest());
@@ -472,6 +553,9 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     change.finish(&app, answer).await
 }
 
+/// Of people with the same few letters no more are looked at than this.
+const COUNTED: i64 = 1_000;
+
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct FindAtDesk {
@@ -483,16 +567,41 @@ pub struct FindAtDesk {
 pub struct FoundPerson {
     pub person_id: Uuid,
     pub name: String,
+    /// Left out for whoever may not see the person outside the desk.
     pub birth_date: Option<NaiveDate>,
+    /// What the text was found in: `name`, `phone`, `email` or `number`.
+    pub matched: String,
+    /// The text is their whole phone number or email address, so they are most likely the same person.
+    pub same: bool,
+    /// They came in at this club today.
+    pub here_today: bool,
     pub plan: Option<String>,
     pub state: Option<String>,
     pub home_club: Option<String>,
     pub photo: Option<i32>,
+    /// Whether they may come in now, and why or why not, as in `EntryDecision`.
+    #[sqlx(default)]
+    pub allowed: bool,
+    #[sqlx(default)]
+    pub reason: String,
+    #[sqlx(default)]
+    pub words: String,
+    #[serde(skip)]
+    #[schema(ignore)]
+    total: i64,
+    #[serde(skip)]
+    #[schema(ignore)]
+    more: bool,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct DeskFound {
+    /// The first eight: those who came in today, then members of this club, then the others.
     pub people: Vec<FoundPerson>,
+    /// How many people match.
+    pub total: i64,
+    /// More match than that, and nobody counted on.
+    pub more: bool,
     pub guests: Vec<Guest>,
     pub items: Vec<Shelf>,
 }
@@ -505,40 +614,71 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<FindAt
     let mut db = app.pool.acquire().await?;
     let club = Club::read(&mut db, q.club_id).await?;
     if text.chars().count() < 2 {
-        return Ok(Json(DeskFound { people: vec![], guests: vec![], items: vec![] }));
+        return Ok(Json(DeskFound { people: vec![], total: 0, more: false, guests: vec![], items: vec![] }));
     }
     let digits: String = text.chars().filter(char::is_ascii_digit).collect();
     let phone = (digits.len() >= 4 && text.chars().all(|c| c.is_ascii_digit() || " +-().".contains(c))).then(|| like(&digits));
     let desks = caller.clubs("desk.use")?;
-    let known = caller.clubs("people.read").unwrap_or_else(|_| desks.clone());
-    // Those of this club first, then those whose name starts with what was typed.
-    let people = sqlx::query_as(
-        "WITH hit AS (
-           SELECT id FROM people.person WHERE lower(first_name || ' ' || last_name || ' ' || coalesce(preferred_name, '')) LIKE $1
-           UNION SELECT person_id FROM people.person_contact WHERE ended_at IS NULL AND (value LIKE $1 OR (kind = 'phone' AND value LIKE $2))
+    let reads = caller.clubs("people.read").ok();
+    let known = reads.clone().unwrap_or_else(|| desks.clone());
+    // Two letters are in half of all names, so they count where a name begins.
+    let begins = like(&text).trim_start_matches('%').to_string();
+    let inside = if text.chars().count() < 3 { format!("% {begins}") } else { like(&text) };
+    let mut people: Vec<FoundPerson> = sqlx::query_as(
+        "WITH named AS NOT MATERIALIZED (SELECT id, home_club_id, lower(first_name || ' ' || last_name || ' ' || coalesce(preferred_name, '')) AS name FROM people.person),
+         today AS (SELECT DISTINCT person_id AS id FROM access.entry e WHERE club_id = $4 AND happened_at >= $8 AND let_in AND person_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)),
+         hit AS (
+           SELECT n.id FROM today JOIN named n USING (id) WHERE n.name LIKE $1 OR n.name LIKE $5
+           UNION (SELECT id FROM named WHERE home_club_id = $4 AND (name LIKE $1 OR name LIKE $5) LIMIT $9)
+           UNION (SELECT person_id FROM people.person_contact WHERE ended_at IS NULL AND (value LIKE $10 OR (kind = 'phone' AND value LIKE $2)) LIMIT $9)
            UNION SELECT person_id FROM people.person_external_ref WHERE lower(value) = $3
-           LIMIT CASE WHEN $6::uuid[] IS NULL THEN 400 ELSE 4000 END),
+           UNION (SELECT id FROM named WHERE name LIKE $1 OR name LIKE $5 LIMIT $9)),
+         seen AS (SELECT p.*, p.id IN (SELECT id FROM today) AS here_today FROM people.person p JOIN hit ON hit.id = p.id
+           WHERE $6::uuid[] IS NULL OR (p.home_club_id = $4 AND $4 = ANY($6)) OR access.at_desk(p.id, $6, $7)),
          page AS (
-           SELECT p.* FROM people.person p JOIN hit ON hit.id = p.id WHERE access.at_desk(p.id, $6, $7)
-           ORDER BY (p.status = 'active') DESC, (p.home_club_id = $4) IS TRUE DESC, (lower(p.first_name) LIKE $5 OR lower(p.last_name) LIKE $5) DESC,
-             lower(p.last_name), lower(p.first_name), p.id LIMIT 8)
-         SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, p.birth_date, m.plan, m.state, c.name AS home_club, ph.version AS photo
-         FROM page p LEFT JOIN platform.club c ON c.id = p.home_club_id LEFT JOIN people.person_photo ph ON ph.person_id = p.id
+           SELECT s.*, count(*) OVER () AS total, row_number() OVER (ORDER BY here_today DESC, (status = 'active' AND home_club_id = $4) IS TRUE DESC, (status = 'active') DESC,
+             (lower(first_name) LIKE $5 OR lower(last_name) LIKE $5) DESC, lower(last_name), lower(first_name), id) AS place
+           FROM seen s ORDER BY place LIMIT 10)
+         SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, p.here_today, p.total, (SELECT count(*) FROM hit) >= $9 AS more,
+           CASE WHEN $11 AND people.at_clubs(p.id, $12) THEN p.birth_date END AS birth_date,
+           CASE WHEN n.name LIKE $1 OR n.name LIKE $5 THEN 'name'
+             ELSE coalesce((SELECT t.kind FROM people.person_contact t WHERE t.person_id = p.id AND t.ended_at IS NULL AND t.kind IN ('phone', 'email')
+               AND (t.value LIKE $10 OR (t.kind = 'phone' AND t.value LIKE $2)) LIMIT 1), 'number') END AS matched,
+           EXISTS (SELECT 1 FROM people.person_contact t WHERE t.person_id = p.id AND t.ended_at IS NULL
+             AND ((t.kind = 'email' AND lower(t.value) = $3) OR (t.kind = 'phone' AND t.value LIKE $13))) AS same,
+           m.plan, m.state, c.name AS home_club, ph.version AS photo
+         FROM page p JOIN named n ON n.id = p.id LEFT JOIN platform.club c ON c.id = p.home_club_id LEFT JOIN people.person_photo ph ON ph.person_id = p.id
          LEFT JOIN LATERAL (SELECT pl.name AS plan, ms.state FROM memberships.membership_person mp JOIN memberships.membership ms ON ms.id = mp.membership_id
            JOIN catalog.plan pl ON pl.id = ms.plan_id WHERE mp.person_id = p.id
            ORDER BY array_position(ARRAY['active', 'frozen', 'pending', 'ended'], ms.state), ms.starts_on DESC LIMIT 1) m ON true
-         ORDER BY (p.status = 'active') DESC, (p.home_club_id = $4) IS TRUE DESC, (lower(p.first_name) LIKE $5 OR lower(p.last_name) LIKE $5) DESC,
-           lower(p.last_name), lower(p.first_name), p.id",
+         ORDER BY p.place",
     )
-    .bind(like(&text))
-    .bind(phone)
+    .bind(&inside)
+    .bind(&phone)
     .bind(&text)
     .bind(club.id)
-    .bind(like(&text).trim_start_matches('%'))
+    .bind(&begins)
     .bind(known)
     .bind(desks)
+    .bind(day_start(&club, club.today()))
+    .bind(COUNTED)
+    .bind((text.chars().count() > 2).then(|| like(&text)))
+    .bind(reads.is_some())
+    .bind(reads.flatten())
+    // Typed with or without the country, and long enough to be a whole number.
+    .bind(phone.is_some().then_some(&digits).filter(|d| d.len() >= 9).map(|d| format!("%{d}")))
     .fetch_all(&mut *db)
     .await?;
+    let (total, more) = people.first().map_or((0, false), |p| (p.total, p.more));
+    let (now, ids) = (Utc::now(), people.iter().map(|p| p.person_id).collect::<Vec<_>>());
+    let facts = facts(&mut db, &club, &ids, now).await?;
+    for p in &mut people {
+        if let Some(f) = facts.get(&p.person_id) {
+            let d = harbor_core::access::decide(f, club.clock(now));
+            (p.allowed, p.reason, p.words) = (d.allowed, d.reason, d.words);
+        }
+    }
     let guests = sqlx::query_as(crate::db::fixed(format!(
         "{GUEST} WHERE g.club_id = $1 AND g.valid_on = $2 AND g.cancelled_at IS NULL AND lower(g.name) LIKE $3 ORDER BY g.id LIMIT 4"
     )))
@@ -548,7 +688,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<FindAt
     .fetch_all(&mut *db)
     .await?;
     let items = stock::matching(&mut db, club.id, &like(&text), 4).await?;
-    Ok(Json(DeskFound { people, guests, items }))
+    Ok(Json(DeskFound { people, total, more, guests, items }))
 }
 
 /// One person as the desk sees them: what this club needs to serve them, and nothing of another club. Nothing is written in the entry log.
@@ -588,6 +728,13 @@ pub async fn entries(State(app): State<App>, caller: Caller, Query(q): Query<Ent
     let clubs = caller.clubs("desk.use")?;
     let limit = q.limit.unwrap_or(30).clamp(1, 200);
     let mut db = app.pool.acquire().await?;
+    let club = match q.club_id {
+        Some(id) => {
+            caller.need_at("desk.use", id)?;
+            Some(Club::read(&mut db, id).await?)
+        }
+        None => None,
+    };
     let mut entries: Vec<EntryRow> = sqlx::query_as(crate::db::fixed(format!(
         "{ENTRY} WHERE ($1::uuid IS NULL OR e.club_id = $1) AND ($2::uuid IS NULL OR e.person_id = $2) AND ($3::boolean IS NULL OR e.let_in = $3)
            AND ($4::uuid IS NULL OR (e.happened_at, e.id) < (SELECT happened_at, id FROM access.entry WHERE id = $4)) AND ($5::uuid[] IS NULL OR e.club_id = ANY($5))
@@ -603,13 +750,11 @@ pub async fn entries(State(app): State<App>, caller: Caller, Query(q): Query<Ent
     .await?;
     let next = (entries.len() as i64 > limit).then(|| entries[limit as usize - 1].id);
     entries.truncate(limit as usize);
-    let in_today = match q.club_id.filter(|_| q.after.is_none()) {
+    let in_today = match club.filter(|_| q.after.is_none()) {
         None => None,
-        Some(id) => {
-            caller.need_at("desk.use", id)?;
-            let club = Club::read(&mut db, id).await?;
+        Some(club) => {
             let (n,): (i64,) = sqlx::query_as("SELECT count(DISTINCT coalesce(person_id, guest_pass_id)) FROM access.entry e WHERE club_id = $1 AND let_in AND happened_at >= $2 AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)")
-                .bind(id)
+                .bind(club.id)
                 .bind(day_start(&club, club.today()))
                 .fetch_one(&mut *db)
                 .await?;

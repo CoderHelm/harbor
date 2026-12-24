@@ -44,6 +44,7 @@ pub(crate) const TEAM_KINDS: &[&str] = &[
     "photos",
     "images",
     "documents",
+    OUTBOX,
     "events",
     "outgoing",
     "sent",
@@ -53,6 +54,8 @@ pub(crate) const TEAM_KINDS: &[&str] = &[
     KEPT,
 ];
 pub(crate) const KEPT: &str = "kept";
+/// Email that a server without a way to send it keeps as files. On AWS nothing writes there.
+pub(crate) const OUTBOX: &str = "outbox";
 
 /// Where a browser sends a file.
 pub enum Upload {
@@ -221,6 +224,33 @@ impl Files {
         }
     }
 
+    /// Stores a file unless there is one already, and says whether it did. Of several at once, one does.
+    pub async fn put_new(&self, key: &str, bytes: Vec<u8>) -> anyhow::Result<bool> {
+        match self {
+            Files::Within { files, place, kinds } => Box::pin(files.put_new(&Self::within(place, kinds, key)?, bytes)).await,
+            Files::Folder(folder) => {
+                let path = Self::path(folder, key)?;
+                let parent = path.parent().context("not a file key")?.to_path_buf();
+                tokio::fs::create_dir_all(&parent).await?;
+                // Written whole under a name of its own first, so that nobody reads half of it.
+                let whole = parent.join(format!(".{}", uuid::Uuid::now_v7()));
+                tokio::fs::write(&whole, bytes).await.context("could not store a file")?;
+                let linked = tokio::fs::hard_link(&whole, &path).await;
+                tokio::fs::remove_file(&whole).await?;
+                match linked {
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+                    linked => linked.map(|()| true).context("could not store a file"),
+                }
+            }
+            #[cfg(feature = "aws")]
+            Files::Bucket { client, bucket, .. } => match client.put_object().bucket(bucket).key(key).if_none_match("*").body(bytes.into()).send().await {
+                Ok(_) => Ok(true),
+                Err(e) if e.code() == Some("PreconditionFailed") => Ok(false),
+                Err(e) => Err(e).context("could not store a file"),
+            },
+        }
+    }
+
     /// The file, or nothing when it was never stored.
     pub async fn get(&self, key: &str) -> anyhow::Result<Option<Vec<u8>>> {
         match self {
@@ -353,6 +383,21 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn of_many_at_once_one_stores_a_new_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let files = Files::Folder(folder.path().into());
+        let mut all = tokio::task::JoinSet::new();
+        for n in 0..20_u8 {
+            let files = files.clone();
+            all.spawn(async move { files.put_new("payments/begun/1.json", vec![n; 1000]).await.unwrap() });
+        }
+        assert_eq!(all.join_all().await.into_iter().filter(|first| *first).count(), 1);
+        let kept = files.get("payments/begun/1.json").await.unwrap().unwrap();
+        assert!(kept.len() == 1000 && kept.iter().all(|b| *b == kept[0]));
+        assert_eq!(files.list("payments").await.unwrap(), ["payments/begun/1.json"]);
+    }
 
     #[tokio::test]
     async fn a_place_reaches_only_its_own_files() {

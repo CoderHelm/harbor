@@ -6,6 +6,7 @@ import { ago, date, dayOf, money } from "../../format";
 import { useEverywhere } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, SidePanel, TextButton, Tick, toast, Views } from "../../ui";
 import { sayTime } from "../schedule/plan";
+import { ChooseClub } from "../choose-club";
 import { useChange, useOneClub, usePoints } from "./common";
 
 type Club = Schemas["Club"];
@@ -20,7 +21,7 @@ export function Access() {
   return (
     <Page title="Access" about="Who can come in, and the desks, doors and machines that check them in.">
       <Views label="Access" items={[{ to: "/access", name: "Rules", end: true }, { to: "/access/doors", name: "Desks and doors" }, { to: "/access/machines", name: "Machines" }]} />
-      {view === "machines" ? <Machines club={club} /> : !club ? <Empty title="Choose a club at the top">Each club has its own rules and doors.</Empty> : view === "doors" ? <Doors club={club} /> : view ? <Empty title="There is nothing at this address" /> : <><Rules key={club.id} club={club} /><Plans /></>}
+      {view === "machines" ? <Machines club={club} /> : !club ? <ChooseClub>Each club has its own rules and doors.</ChooseClub> : view === "doors" ? <Doors club={club} /> : view ? <Empty title="There is nothing at this address" /> : <><Rules key={club.id} club={club} /><Plans /></>}
     </Page>
   );
 }
@@ -33,7 +34,7 @@ function Rules({ club }: { club: Club }) {
     <Section title={club.name} aside={r && <TextButton onClick={() => setEditing(true)}>Change</TextButton>}>
       {rules.error ? <Failed error={rules.error} again={() => rules.refetch()} /> : !r ? <Loading rows={4} /> : (
         <Facts rows={[
-          ["Unpaid balances", r.owes_limit_minor == null ? "The desk asks only when a bill stays unpaid" : r.owes_limit_minor === 0 ? "The desk asks about any unpaid balance" : `The desk asks when more than ${money(r.owes_limit_minor, club.currency)} is owed`],
+          ["Overdue bills", r.owes_limit_minor == null ? "The desk asks only when a bill stays unpaid" : r.owes_limit_minor === 0 ? "The desk asks once the days of grace are over" : `The desk asks when more than ${money(r.owes_limit_minor, club.currency)} is overdue`],
           ["Guests", r.guest_passes_month ? `${r.guest_passes_month} per member each month` : "None"],
           ["Code on a phone", `Changes every ${r.code_seconds} seconds`],
           ["Offline", `Doors keep working for ${r.allow_list_hours} hours`],
@@ -57,8 +58,8 @@ function RulesDialog({ rule, club, onClose }: { rule: Schemas["EntryRule"]; club
   return (
     <Dialog title={`Rules at ${club.name}`} onClose={onClose}>
       <form onSubmit={submit} noValidate>
-        <Tick label="Ask about any unpaid balance at the door" checked={stops} onChange={(e) => setStops(e.target.checked)} />
-        {stops && <MoneyField label="Only when they owe more than" currency={club.currency} value={limit} onChange={setLimit} />}
+        <Tick label="Ask about overdue bills at the door" checked={stops} onChange={(e) => setStops(e.target.checked)} />
+        {stops && <MoneyField label="Only when more than this is overdue" currency={club.currency} value={limit} onChange={setLimit} />}
         <Field label="Guests per member each month" name="guest_passes_month" inputMode="numeric" defaultValue={rule.guest_passes_month} error={save.wrong("guest_passes_month")} />
         <div className="two"><Field label="Seconds before the code changes" name="code_seconds" inputMode="numeric" defaultValue={rule.code_seconds} error={save.wrong("code_seconds")} hint="10 to 300" /><Field label="Hours doors keep working offline" name="allow_list_hours" inputMode="numeric" defaultValue={rule.allow_list_hours} error={save.wrong("allow_list_hours")} hint="1 to 168" /></div>
         {save.error && !fields.some(save.wrong) && <Failed error={save.error} />}
@@ -159,7 +160,7 @@ function Machines({ club }: { club?: Club }) {
     <>
       <Section title="Machines" aside={club && <TextButton onClick={() => setAdding(true)}>Add a machine</TextButton>}>
         {machines.error ? <Failed error={machines.error} again={() => machines.refetch()} /> : !machines.data ? <Loading /> : !machines.data.length ? <Empty title="No machines yet">A desk with a keyboard scanner does not need one. Add one for a door, or for a desk that has to work offline.</Empty> : (
-          <List label="Machines" rows={machines.data} id={(x) => x.id} name={(x) => x.name} sub={(x) => `${x.point}, ${x.club}`} open={(x) => setOpen(x.id)} current={open} columns={[
+          <List headed label="Machines" rows={machines.data} id={(x) => x.id} name={(x) => x.name} sub={(x) => `${x.point}, ${x.club}`} open={(x) => setOpen(x.id)} current={open} columns={[
             { name: "Kind", cell: (x) => x.kind_name }, { name: "Last seen", cell: (x) => (x.last_seen_at ? ago(x.last_seen_at) : <span className="quiet">Never</span>) }, { name: "Status", phone: true, cell: stateOf },
           ]} />
         )}

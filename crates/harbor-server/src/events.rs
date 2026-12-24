@@ -124,6 +124,8 @@ pub const MADE: &[&str] = &[
     "letter.filed",
     "letter_rule.added",
     "letter_rule.ended",
+    "loan.given",
+    "loan.returned",
     "machine.added",
     "machine.code_made",
     "machine.devices_changed",

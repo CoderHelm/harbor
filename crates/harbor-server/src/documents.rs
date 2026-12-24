@@ -335,6 +335,7 @@ pub struct PublishEffect {
 #[utoipa::path(get, path = "/v1/document-templates/{id}/publish", operation_id = "previewPublish", tag = "Documents", params(("id" = Uuid, Path)), responses((status = 200, body = PublishEffect)))]
 pub async fn publish_effect(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<PublishEffect>> {
     caller.need("documents.read")?;
+    read_template(&mut *app.pool.acquire().await?, id, false).await?;
     let sign_again = sqlx::query_scalar(
         "SELECT count(DISTINCT d.person_id) FROM documents.document d JOIN documents.template_version v ON v.id = d.template_version_id
          JOIN people.person p ON p.id = d.person_id AND p.status = 'active'

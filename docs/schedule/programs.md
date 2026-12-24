@@ -12,7 +12,7 @@ A program has one sign up for all its dates. Programs run in a season, such as a
 
 ![Programs of a season, each with its ages, its day and time, and how many places are taken](../images/programs-light.webp)
 
-## Enroll somebody
+## Enroll a member
 
 1. Open **Schedule**, **Programs** and open the program.
 2. Press **Enroll someone** and find the person.
@@ -31,7 +31,7 @@ The price of a program is written down with it. Take the payment outside Harbor.
 
 To run last season again, make the new season from it. Harbor copies the programs and shows what it will make before it does.
 
-## What can go wrong
+## Troubleshooting
 
 | What it says | What to do |
 | --- | --- |

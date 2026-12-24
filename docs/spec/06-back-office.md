@@ -13,10 +13,10 @@ Staff use this all day, often with someone standing in front of them. It should 
 ## Design system
 
 - **Frame.** A black bar with the areas, and a white one below it with the pages of the open area and the club somebody works in. On a phone the areas are behind a menu button. Every page is one line in `web/src/areas.tsx`; the bars, the menu, the search and the addresses all read it.
-- **Type.** One family, Figtree. A page title is 36 pixels, a section title 21, text 15 and small text 14. Nothing is smaller. Digits have equal widths, so money, dates and counts line up.
+- **Type.** One family, Inter. A page title is 28 pixels, a section title 17, text 14 with a mouse and 15 on a phone, and small text 13. Nothing is smaller, and nothing is bolder than 600. Digits have equal widths, so money, dates and counts line up.
 - **Color.** Neutral greys, defined once for light and once for dark in `web/src/styles.css`. Blue is for links and for the button that moves money or finishes a job. Red is for a problem, in words. Green is only the answer at the front desk. There is no other color, and a status is always a word.
 - **Rows.** A list is plain rows: a bold first line, a quiet second one, a thin line between. Facts are a label and a value. A box with a border is only for one thing that needs doing now.
-- **Space.** 1280 pixels wide at most. Space and a black line separate sections, not boxes.
+- **Space.** 1728 pixels wide at most, and the page uses them. Space and a black line separate sections, not boxes.
 - **Buttons.** One black button on a page, for its main action.
 - **Motion.** Almost none, and none when the reader asks for less.
 - **Words.** Short and plain, in sentence case. A button says what happens. An error says what to do next.

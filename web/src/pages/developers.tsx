@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import api, { Failure, type Schemas, ask, once, sure } from "../api";
 import { useClub } from "../club";
-import { Area, Button, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Section, Tick, toast } from "../ui";
+import { Area, Button, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Section, Tick, toast, useFirstWrong } from "../ui";
 import "./developers.css";
 
 type App = Schemas["RegisteredApp"];
@@ -49,12 +49,12 @@ export function DeveloperApp() {
   const { id } = useParams();
   const apps = useApps();
   const app = apps.data?.find((a) => a.id === id);
-  if (id === "new") return <Page title="Add a website or app"><Form /></Page>;
+  if (id === "new") return <Page title="Add a website or app"><div className="developer"><Form /></div></Page>;
   if (apps.error) return <Page title="Website or app"><Failed error={apps.error} again={() => apps.refetch()} /></Page>;
   if (!apps.data) return <Page title="Website or app"><Loading rows={5} /></Page>;
   if (!app) return <Page title="Not found"><Empty title="This one is gone" action={<LinkButton to="/developers">See the others</LinkButton>} /></Page>;
   // A new version is a new form, so what is typed always starts from what is saved.
-  return <Page title={app.name} about={app.signed_in === 1 ? "1 member is signed in." : `${app.signed_in || "No"} members are signed in.`}><Key app={app} /><Form key={app.version} app={app} /></Page>;
+  return <Page title={app.name} about={app.signed_in === 1 ? "1 member is signed in." : `${app.signed_in || "No"} members are signed in.`}><div className="developer"><Key app={app} /><Form key={app.version} app={app} /></div></Page>;
 }
 
 function Key({ app }: { app: App }) {
@@ -94,17 +94,18 @@ function Form({ app }: { app?: App }) {
     },
   });
   const wrong = save.error instanceof Failure ? save.error : undefined;
+  const form = useFirstWrong(save.error);
   const at = (field: string) => (wrong?.field === field ? wrong.message : undefined);
   const flip = (list: string[], one: string) => (list.includes(one) ? list.filter((x) => x !== one) : [...list, one]);
   const submit = (e: FormEvent) => { e.preventDefault(); save.mutate(); };
   return (
-    <form className="developer" onSubmit={submit}>
+    <form noValidate ref={form} onSubmit={submit}>
       <Section title="Website">
         <Field label="Name" hint="Members see it when they sign in." required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} error={at("name")} />
-        <Area label="Addresses of the site" optional hint="One on each line, such as https://www.example.com. Nothing after the host." spellCheck={false} value={origins} onChange={(e) => setOrigins(e.target.value)} error={at("origins")} />
+        <Area label="Addresses of the site" optional hint="One on each line, such as https://www.example.com. Nothing after the host." rows={4} spellCheck={false} value={origins} onChange={(e) => setOrigins(e.target.value)} error={at("origins")} />
       </Section>
       <Section title="Members signing in">
-        <Area label="Pages they come back to" optional hint="One on each line, such as https://www.example.com/account. They have to be the same letter by letter." spellCheck={false} value={redirects} onChange={(e) => setRedirects(e.target.value)} error={at("redirects")} />
+        <Area label="Pages they come back to" optional hint="One on each line, such as https://www.example.com/account. They have to be the same letter by letter." rows={4} spellCheck={false} value={redirects} onChange={(e) => setRedirects(e.target.value)} error={at("redirects")} />
         <fieldset aria-describedby={at("scopes") ? "scopes-wrong" : undefined}>
           <legend>What it may ask members for</legend>
           {scopes.map(([scope, words]) => <Tick key={scope} label={words} checked={may.includes(scope)} onChange={() => setMay(flip(may, scope))} />)}
@@ -144,7 +145,7 @@ function End({ app, onClose }: { app: App; onClose: () => void }) {
     <Dialog title={`Switch ${app.name} off?`} onClose={onClose}>
       <p>Its key stops working now, the site shows no classes or prices, and {app.signed_in === 1 ? "1 member is" : `${app.signed_in} members are`} signed out. It cannot be switched on again.</p>
       {end.error && <Failed error={end.error} />}
-      <div className="actions"><Button onClick={onClose}>Keep it</Button><Button kind="main" busy={end.isPending} onClick={() => end.mutate()}>Switch it off</Button></div>
+      <footer><Button onClick={onClose}>Keep it</Button><Button kind="main" busy={end.isPending} onClick={() => end.mutate()}>Switch it off</Button></footer>
     </Dialog>
   );
 }

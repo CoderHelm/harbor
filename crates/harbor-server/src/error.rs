@@ -82,6 +82,17 @@ impl Error {
     }
 }
 
+impl Error {
+    /// A statement was older than a change of the database. Its transaction was not saved, and another connection can do it.
+    pub(crate) fn old_plan(&self) -> bool {
+        matches!(self, Error::Broken(e) if e.chain().any(|e| e.downcast_ref::<sqlx::Error>().is_some_and(crate::db::old_plan)))
+    }
+}
+
+/// Marks the answer to a request that another connection may do.
+#[derive(Clone, Copy)]
+pub(crate) struct OldPlan;
+
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -143,6 +154,7 @@ impl From<Error> for anyhow::Error {
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
+        let old = self.old_plan();
         let problem = match self {
             Error::Told(p) => *p,
             Error::Broken(e) => {
@@ -151,6 +163,10 @@ impl IntoResponse for Error {
             }
         };
         let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        (status, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response()
+        let mut answer = (status, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response();
+        if old {
+            answer.extensions_mut().insert(OldPlan);
+        }
+        answer
     }
 }

@@ -12,7 +12,7 @@ If you want your club on our servers, [tell us on GitHub](https://github.com/Cod
 | Your address | A name under the server's | Any name you own |
 | To leave | Take your files and delete the organization | Take your files and uninstall |
 
-## Start
+## Create an organization
 
 1. Open the address in your invitation and type your email. We send you a link that signs you in.
 2. Give the name of your organization, an address for it, your country and your name.
@@ -52,9 +52,9 @@ Open the address without your organization's name in front, and type your email.
 
 The same, the other way around: make a copy in your own Harbor, start with hosted Harbor, and send it the zip. [Uninstall](uninstalling.md) the old one when you no longer need it.
 
-## What the copy holds
+## What a copy contains
 
-Clubs, people, families, plans, memberships, balances, notes, and classes with their bookings. [Taking your data out](taking-data-out.md) has the details.
+Clubs, people, families, plans, memberships, balances, notes, and classes with their bookings. [Export data](taking-data-out.md) has the details.
 
 It does not hold staff, roles, API keys, sign-in, courts, programs, or the list of who did what. Set those up again before you switch. Do not work in both at once: a change in one does not reach the other.
 

@@ -5,7 +5,7 @@ import api, { ask, Failure, once, type Schemas } from "../../api";
 import { useClub, useToday } from "../../club";
 import { date, local, many } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Effect, Failed, Field, Loading, toast } from "../../ui";
-import { type Item, type Kind, shown, useAddress, type Values } from "./data";
+import { type Item, type Kind, newOne, shown, useAddress, type Values } from "./data";
 import { Fields, slug } from "./fields";
 import { act, sent } from "./saving";
 
@@ -40,7 +40,7 @@ export function New({ kind, start = {}, goesWith, onClose, onMade }: { kind: Kin
   };
   const currency = clubs.find((c) => c.id === ((start.clubs as string[] | undefined)?.[0] ?? club))?.currency ?? clubs[0]?.currency ?? "USD";
   return (
-    <Dialog title={`New ${kind.name.toLowerCase()}`} onClose={onClose}>
+    <Dialog title={newOne(kind)} onClose={onClose}>
       <form onSubmit={submit}>
         <Fields fields={fields.map((f) => ({ ...f, help: f.help?.startsWith("Leave") ? null : f.help }))} values={values} currency={currency} epoch={0} wrong={missing} set={(f, v) => setValues((old) => { const next = { ...old }; if (v === undefined || v === "") delete next[f]; else next[f] = v; return next; })} />
         <Trouble error={make.error} />

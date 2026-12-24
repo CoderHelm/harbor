@@ -6,16 +6,18 @@
 .copy { display: flex; gap: 10px; } .copy input { flex: 1; min-width: 0; }
 .numbered { list-style: decimal; padding-left: 20px; display: grid; gap: 6px; margin: 16px 0; }
 .ticks { min-width: 0; margin: 0; padding: 0; border: 0; } .ticks legend { padding: 0 0 4px; color: var(--ink); font-weight: 600; } .ticks .tick { align-items: flex-start; padding: 9px 0; } .ticks input { margin-top: 2px; }
-.rights { display: grid; gap: 28px; } .rights legend { width: 100%; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 1.0625rem; font-weight: 700; }
+.rights { display: grid; gap: 20px; } .rights legend { width: 100%; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: .875rem; font-weight: 600; }
 .grants { display: grid; gap: 20px; justify-items: start; } .grant { display: grid; gap: 14px; justify-items: start; width: 100%; padding-bottom: 20px; border-bottom: 1px solid var(--line); } .grant > .field { width: 100%; max-width: 420px; }
-.pickers { max-width: 760px; margin-bottom: 28px; }
+.pickers { max-width: 860px; margin-bottom: 28px; }
 
 .matrix thead th { min-width: 104px; vertical-align: bottom; color: var(--ink); font-size: 1rem; font-weight: 600; white-space: normal; } .matrix thead small { font-weight: 400; white-space: nowrap; } .matrix thead a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .matrix thead td { border-bottom: 1px solid var(--ink); } .matrix tbody > tr > * { padding-block: 12px; } .matrix tbody th { min-width: 230px; color: var(--text); font-size: .9375rem; font-weight: 400; }
-.matrix tbody .group th { padding: 28px 0 10px; color: var(--ink); font-size: 1.0625rem; font-weight: 700; }
+.matrix tbody .group th { padding: 28px 0 10px; color: var(--ink); font-size: 1.0625rem; font-weight: 600; }
 .matrix .yes { display: block; margin-top: 2px; color: var(--blue); } .matrix .no { font-size: .875rem; color: var(--mute); }
 /* The rights stay in sight while the roles scroll past */
 .all-roles .matrix :is(tbody th[scope="row"], thead td) { position: sticky; left: 0; background: var(--page); }
+/* The last role that shows fades while more follow. The rights at the left never do */
+.scroll[data-before] { mask-image: none; } .scroll[data-after] { mask-image: linear-gradient(to left, transparent, #000 48px); }
 .each-role { display: none; } .two-wide { max-width: 860px; }
 
 .shut { width: 100vw; height: 100dvh; max-width: none; max-height: none; border: 0; border-radius: 0; background: var(--page); } .shut > div { display: grid; gap: 16px; width: min(440px, 100% - 40px); margin: 22vh auto 0; } .shut h1 { margin-bottom: 8px; }

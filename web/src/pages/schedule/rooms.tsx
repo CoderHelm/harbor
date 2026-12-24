@@ -48,7 +48,7 @@ export function Rooms() {
   const inside = span.data?.sessions.filter((s) => s.state !== "cancelled" && s.space_id) ?? [];
   if (lists.ready && !lists.spaces.length) return <Page title="Courts and pools"><Empty title="No rooms yet" action={writes && <LinkButton to="/schedule-setup/rooms">Add a room</LinkButton>}>Add the rooms, courts and pools of {club?.name}, and nothing can be planned twice in one place.</Empty></Page>;
   return (
-    <Page title={longDay(day)} about={span.data && `${many(inside.length, "class", "classes")} in ${many(new Set(inside.map((s) => s.space_id)).size, "room")}.`} actions={<>
+    <Page title={longDay(day)} about={span.data && `${many(inside.length, "class", "classes")} in ${many(new Set(inside.map((s) => s.space_id)).size, "room")}.`} actions={<><LinkButton to="/closures">Closures</LinkButton>
       <IconButton icon="back" label="Day before" onClick={() => set("day", shift(day, -1))} />
       <div className="day-choice"><DateField label={<span className="hidden">Day</span>} value={day} onChange={(d) => d && set("day", d)} /></div>
       <IconButton icon="next" label="Next day" onClick={() => set("day", shift(day, 1))} />

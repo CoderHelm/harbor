@@ -1,106 +1,156 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
-import api, { ask, type Schemas } from "../../api";
-import { date, many, month } from "../../format";
+import api, { ask, once, type Schemas } from "../../api";
+import { date, many, money, month, phone } from "../../format";
 import { useMay } from "../../session";
-import { Area, Button, Dialog, Failed, Field, LinkButton, PersonField, Problem, type Someone, TextButton, Tick } from "../../ui";
+import { Button, Dialog, Facts, Failed, Field, Icon, Menu, PersonField, type Someone, TextButton, Tick, toast } from "../../ui";
 import { Say } from "../adult";
 import { inWords } from "../schedule/data";
+import { clockOf } from "../schedule/plan";
+import { NextClasses } from "./classes";
 import { clockThere, dayThere, Face, todayThere, useChange } from "./common";
 import { DeskPayment } from "./pay";
+import { Reasons } from "./reasons";
+import { isOver, isQuestion, longWhy, shortWhy } from "./why";
 
-type Answer = Schemas["ScanAnswer"];
+/** What is known of the visit that is shown. */
+type Visit = Pick<Schemas["EntryRow"], "id" | "happened_at" | "let_in" | "overruled" | "note">;
+export type Answer = Omit<Schemas["ScanAnswer"], "entry"> & { entry?: Visit | null };
 type Card = Schemas["DeskCard"];
 type Club = Schemas["Club"];
-/** There is no plan at all, or none any more. */
-const none = (reason: string) => ["no_membership", "ended"].includes(reason);
-/** What someone at the desk can put right is a question. Everything else is a stop, for a manager or another day. */
-const isQuestion = (reason: string) => ["unsigned", "owes", "outside_hours"].includes(reason);
+/** What opens over the desk for whoever stands there. */
+export type Panel = "freeze" | "unfreeze" | "join" | "photo" | "guest";
+type Its = { answer: Answer; club: Club; point?: string; /** A card that was scanned and is nobody's yet. */ stray?: string; onAssigned: () => void; onRead: (id: string) => void; onOpen: (panel: Panel) => void; /** Something is in the basket, so Enter goes nowhere. */ selling?: boolean; onNext: () => void; onDone: (answer: Answer) => void; onClear: () => void; /** Another desk that has them. */ elsewhere?: string; onTakeOver: () => void };
 
-/** The person at the desk: may they come in, why, and what to do about it. */
-export function PersonNow({ answer, club, point, onRead, onSell, onDone, onClear }: { answer: Answer; club: Club; point?: string; onRead: (id: string) => void; onSell: (person: Someone) => void; onDone: (answer: Answer) => void; onClear: () => void }) {
-  return answer.guest ? <GuestNow guest={answer.guest} {...{ answer, club, point, onDone, onClear }} /> : answer.card ? <MemberNow card={answer.card} {...{ answer, club, point, onRead, onSell, onDone }} /> : null;
+const letIn: Record<string, string[]> = {
+  owes: ["Will pay today", "Their bank is looking into it", "Agreed with a manager"], unsigned: ["A parent is on the way", "Signs after the class"],
+  outside_hours: ["Early for a class", "Agreed with a manager"],
+};
+/** A visit is taken back for so long. The server has the last word. */
+const UNDO = 9 * 60_000;
+const turnedAway = ["Left without coming in", "Will come back another day", "Did not follow the house rules"];
+
+/** The person at the desk: may they come in, why, and the one button that settles it. */
+export function PersonNow(its: Its) {
+  const { answer } = its;
+  return answer.guest ? <GuestNow guest={answer.guest} {...its} /> : answer.card ? <MemberNow key={answer.card.person_id} card={answer.card} {...its} /> : null;
 }
 
-function MemberNow({ card, answer, club, point, onRead, onSell, onDone }: { card: Card; answer: Answer; club: Club; point?: string; onRead: (id: string) => void; onSell: (person: Someone) => void; onDone: (answer: Answer) => void }) {
-  const name = `${card.first_name} ${card.last_name}`, { allowed, reason, words, plan } = card.decision;
-  const entry = answer.entry, inside = Boolean(entry?.let_in);
-  const [asking, setAsking] = useState<"in" | "out">();
-  const settle = useSettle(card, club, point, onRead), sells = useMay("memberships.write");
-  const main = useRef<HTMLDivElement>(null);
-  const write = useChange((body: { let_in: boolean; note?: string }, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: point, person_id: card.person_id, ...body } })), {
-    done: (made) => { setAsking(undefined); onDone({ ...answer, entry: made, again: false }); },
+/** A button with the key that presses it. */
+const Key = ({ k, children, ...rest }: React.ComponentProps<typeof Button> & { k?: string }) => <Button {...rest} data-key={k}>{children}{k && <kbd aria-hidden="true">{k}</kbd>}</Button>;
+
+/** The question is answered in one or two words, large enough to read from a step away. */
+function verdict(card: Card, entry: Visit | null | undefined, again: boolean, zone: string): [word: string, why: string, look: "yes" | "no"] {
+  const { allowed, reason, plan, words } = card.decision, soon = card.classes.find((c) => c.state !== "waiting");
+  const at = entry && clockThere(entry.happened_at, zone);
+  if (entry?.let_in) return [entry.overruled ? "Let in" : again ? `Already checked in, ${at}` : `Checked in, ${at}`, entry.overruled ? entry.note ?? "" : soon ? `${soon.name} at ${clockOf(soon.starts_local)}${soon.space ? `, ${soon.space}` : ""}.` : "", "yes"];
+  if (allowed) return ["May come in", words === plan ? "" : inWords(words), "yes"];
+  return [isQuestion(reason) ? "Check first" : "No entry", longWhy(card), "no"];
+}
+
+function MemberNow({ card, answer, club, point, stray, onAssigned, onRead, onOpen, selling, onNext, onDone, elsewhere, onTakeOver }: Its & { card: Card }) {
+  const name = `${card.first_name} ${card.last_name}`, id = card.person_id, { allowed, reason, plan } = card.decision;
+  const entry = answer.entry, inside = Boolean(entry?.let_in), refused = !allowed && !inside;
+  const title = useRef<HTMLHeadingElement>(null);
+  const [asking, setAsking] = useState<"in" | "out" | "lend">();
+  const settle = useSettle(card, club, point, onRead);
+  const sells = useMay("memberships.sell", "memberships.write"), overrules = useMay("memberships.except"), books = useMay("bookings.write");
+  const reread = () => onRead(id);
+  const undo = async (e: Visit) => { await ask(api.POST("/v1/desk/entries/{id}/undo", { params: { path: { id: e.id } }, headers: once() })); onDone({ ...answer, entry: undefined, again: false }); };
+  const write = useChange((body: { let_in: boolean; note?: string }, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: point, person_id: id, ...body } })), {
+    done: (made) => {
+      setAsking(undefined);
+      onDone({ ...answer, entry: made, again: false });
+      toast(made.let_in ? `${name} is checked in.` : `${name} was turned away.`, () => undo(made));
+    },
   });
-  // Found by name and may come in: Enter is all that is left to press.
-  useEffect(() => { if (allowed && !entry) main.current?.querySelector("button")?.focus(); }, [allowed, entry, card.person_id]);
-  const [word, look] = inside && !allowed ? ["Let in", ""] : allowed ? ["Come in", "yes"] : isQuestion(reason) ? ["Ask first", ""] : ["Please wait", "no"];
-  const at = (moment: string) => clockThere(moment, club.time_zone);
-  // What stands in the way is said once, above the button that settles it, and not again among the things to do.
-  const waits = !allowed && !inside, papers = waits && reason === "unsigned" ? settle.papers : "", debt = waits && reason === "owes" && settle.debts.length === 1 ? settle.debts[0] : undefined;
-  const said = inside && allowed ? (answer.again ? `Already checked in at ${at(entry!.happened_at)}` : `Checked in at ${at(entry!.happened_at)}`) : inside ? entry!.note : allowed && words === plan ? "" : papers || inWords(debt && debt.about_id !== card.person_id ? debt.text : words);
+  const takeBack = useChange((e: Visit) => undo(e));
+  const assign = useChange((value: string, key) => ask(api.POST("/v1/people/{id}/cards", { params: { path: { id } }, headers: key, body: { value, kind: "card" } })), { fresh: ["cards"], done: () => { toast(`The card is ${card.first_name}'s now.`); onAssigned(); } });
+  const loan = useChange((item: string, key) => ask(api.POST("/v1/desk/loans", { headers: key, body: { club_id: club.id, person_id: id, item } })), { done: (l) => { setAsking(undefined); toast(`${l.item} went with ${card.first_name}.`); reread(); } });
+  const back = useChange((l: Schemas["Loan"], key) => ask(api.POST("/v1/desk/loans/{id}/return", { params: { path: { id: l.id } }, headers: key })), { done: (_, l) => { toast(`${l.item} is back.`); reread(); } });
+  const attend = useChange((c: Schemas["TodayClass"], key) => ask(api.POST("/v1/schedule/sessions/{id}/attendance", { params: { path: { id: c.session_id } }, headers: key, body: { marks: [{ booking_id: c.booking_id, state: "attended" }] } })), { fresh: ["schedule"], done: (_, c) => { toast(`${card.first_name} is checked in to ${c.name}.`); reread(); } });
+  const done = useChange((note: string, key) => ask(api.POST("/v1/desk/notes/{id}/done", { params: { path: { id: note } }, headers: key })), { done: reread });
+  // The name is said by a screen reader, and the letters press the buttons instead of filling the field.
+  useEffect(() => { title.current?.focus(); }, [id]);
+
+  const [word, why, look] = verdict(card, entry, answer.again, club.time_zone);
+  const debt = card.payers.find((p) => p.overdue_minor > 0) ?? card.payers.find((p) => p.owes_minor > 0), sum = debt && money(debt.overdue_minor || debt.owes_minor, club.currency);
+  const papers = refused && reason === "unsigned", owing = refused && reason === "owes" && debt, first = card.classes.find((c) => c.state === "booked");
+  const pays = debt && <Key k="P" kind={owing ? "main" : undefined} onClick={() => settle.pay(debt.person_id)}>{debt.method_id && !debt.declined_on ? `Charge ${debt.method}, ${sum}` : `Take ${sum}`}</Key>;
+  const joins = <Key k="R" kind={refused && isOver(reason) ? "main" : undefined} onClick={() => onOpen("join")}>{reason === "ended" ? "Renew" : refused && isOver(reason) ? "Sell a membership" : "New membership"}</Key>;
+  const failed = write.error && !asking ? write.error : takeBack.error ?? assign.error ?? back.error ?? attend.error ?? done.error;
+  const about = [card.goes_by && `Goes by ${card.goes_by}`, plan ?? (isOver(reason) && "No membership"), card.age != null && card.age < 18 && `${card.age} years old`, card.home_club !== club.name && card.home_club, card.joined_on && `member since ${month(card.joined_on, true)}`].filter(Boolean).join(", ");
+  const there = card.last_in && dayThere(card.last_in, club.time_zone);
   return (
-    <article aria-label={name}>
-      <div className="desk-person">
-        <Face id={card.person_id} name={name} photo={card.photo} large />
-        <div>
-          <h2 className="desk-name">{name}</h2>
-          <p className="desk-about">{[card.goes_by && `Goes by ${card.goes_by}`, plan ?? (reason === "ended" && "No membership"), card.age != null && card.age < 18 && `${card.age} years old`, card.home_club !== club.name && card.home_club].filter(Boolean).join(", ")}</p>
-          <p className={`desk-word ${look}`}>{word}</p>
-          {said && <p className="desk-why">{said}</p>}
-          <div className="actions" ref={main}>
-            {allowed && !entry && <Button kind="main" busy={write.busy} onClick={() => write.go({ let_in: true })}>Check in</Button>}
-            {papers && settle.sign(true)}
-            {debt && <Button kind="main" onClick={() => settle.pay(debt.about_id!)}>Take payment</Button>}
-            {waits && none(reason) && sells && <LinkButton kind="main" to={`/members/join?person=${card.person_id}`}>Sell a membership</LinkButton>}
-            {waits && reason !== "blocked" && <Button onClick={() => setAsking("in")}>Let in anyway</Button>}
-            {waits && !entry && <Button onClick={() => setAsking("out")}>Turn away</Button>}
-            <Button onClick={() => onSell({ id: card.person_id, name })}>Sell</Button>
-            <Link className="link" to={`/members/${card.person_id}`}>Open member</Link>
-          </div>
-          {papers && settle.told}
-          {write.error && !asking && <Failed error={write.error} />}
-        </div>
+    <article className="desk-person" aria-label={name}>
+      <header>
+        <div className="desk-face"><Face id={id} name={name} photo={card.photo} large />{!card.photo && <TextButton onClick={() => onOpen("photo")}>Take a photo</TextButton>}</div>
+        <div><h2 ref={title} tabIndex={-1}>{name}</h2><p>{about}</p></div>
+      </header>
+      {elsewhere && <p className="desk-with" role="status">With {elsewhere}.<Button small onClick={onTakeOver}>Take over</Button></p>}
+      {stray && <p className="desk-with" role="status">Card {stray} is nobody's yet.<Button small busy={assign.busy} onClick={() => assign.go(stray)}>Give it to {card.first_name}</Button></p>}
+      <div className={`verdict ${look}`} role="status">
+        <Icon name={look === "yes" ? "check" : "stop"} size={32} />
+        <div><strong>{word}</strong>{why && <span>{why}</span>}{owing && owing.declined_on && <span>{owing.method ?? "The last payment"} was declined on {date(owing.declined_on)}.</span>}</div>
+        {entry?.let_in && Date.now() - Date.parse(entry.happened_at) < UNDO && <TextButton disabled={takeBack.busy} onClick={() => takeBack.go(entry)}>Undo</TextButton>}
       </div>
-      <Todos card={card} settle={settle} said={papers ? "sign" : debt ? "owes" : undefined} onRead={onRead} />
-      {settle.dialogs}
-      {card.household.length > 0 && (
-        <section className="section"><header><h2>Household</h2></header>
-          <ul className="lines">
-            {card.household.map((h) => (
-              <li key={h.person_id}>
-                <Face id={h.person_id} name={h.name} photo={h.photo} />
-                <span><strong>{h.name}</strong><small>{h.inside ? "Checked in today" : h.allowed ? "May come in" : isQuestion(h.reason) ? "Ask first" : none(h.reason) ? "No membership" : <Problem>Please wait</Problem>}{h.age != null && h.age < 18 && `, ${h.age} years old`}</small></span>
-                <Button small onClick={() => onRead(h.person_id)}>Show</Button>
-              </li>
-            ))}
-          </ul>
-        </section>
+      {(refused || (allowed && !entry) || (inside && first)) && (
+        <div className="desk-acts">
+          {allowed && !entry && <Key k={selling ? undefined : "Enter"} kind="main" busy={write.busy} onClick={() => write.go({ let_in: true })}>Check in</Key>}
+          {papers && settle.sign(true)}
+          {owing && pays}
+          {refused && isOver(reason) && sells && joins}
+          {refused && reason === "frozen" && sells && <Key k="F" kind="main" onClick={() => onOpen("unfreeze")}>End the freeze</Key>}
+          {refused && reason !== "blocked" && reason !== "closed" && (overrules ? <Key k="L" onClick={() => setAsking("in")}>Let in anyway</Key> : <span className="quiet">Ask a manager to let them in anyway.</span>)}
+          {inside && first && books && <Key k="C" kind="main" busy={attend.busy} onClick={() => attend.go(first)}>Check in to {first.name}</Key>}
+        </div>
       )}
-      <p className="quiet desk-last">{[card.last_in ? `Last here ${dayThere(card.last_in, club.time_zone) === todayThere(club.time_zone) ? "today" : date(dayThere(card.last_in, club.time_zone))}` : "First visit", many(card.visits_this_month, "visit") + " this month", card.guests_left > 0 && `${many(card.guests_left, "guest")} left`, card.joined_on && `member since ${month(card.joined_on, true)}`].filter(Boolean).join(", ")}</p>
-      {asking && (
-        <Reason title={asking === "in" ? `Let ${card.first_name} in` : `Turn ${card.first_name} away`} does={asking === "in" ? "Let in" : "Turn away"} busy={write.busy} error={write.error} onClose={() => { setAsking(undefined); write.clear(); }} onDo={(note) => write.go({ let_in: asking === "in", note })}>
-          {asking === "in" && <p>{inWords(words)}</p>}
-        </Reason>
+      {settle.told}
+      {failed && <Failed error={failed} />}
+      {settle.dialogs}
+      <Facts rows={[
+        ["Note", card.todos.some((t) => t.code === "note") && <>{card.todos.filter((t) => t.code === "note").map((t) => <span key={t.about_id} className="desk-note">{t.text} <TextButton disabled={done.busy} onClick={() => done.go(t.about_id!)}>Done</TextButton></span>)}</>],
+        ["To sign", !papers && card.todos.some((t) => t.code === "sign") && <>{card.todos.filter((t) => t.code === "sign").map((t) => t.text).join(" ")} {settle.sign(false)}</>],
+        ["To pay", debt && !owing && (debt.overdue_since ? `${sum}, due since ${date(debt.overdue_since)}` : sum)],
+        ["Booked today", card.classes.length ? card.classes.map((c) => `${c.name}, ${clockOf(c.starts_local)}${c.state === "waiting" ? ", wait list" : ""}`).join("; ") : "Nothing"],
+        ["Last visit", there ? (there === todayThere(club.time_zone) ? `Today, ${clockThere(card.last_in!, club.time_zone)}` : date(there)) : "First visit"],
+        ["From the desk", <>{card.loans.map((l) => <span key={l.id} className="desk-note">{l.item} <TextButton disabled={back.busy} onClick={() => back.go(l)}>Give back</TextButton></span>)}<TextButton onClick={() => setAsking("lend")}>Lend</TextButton></>],
+        ["This month", `${many(card.visits_this_month, "visit")}, ${many(card.guests_left, "guest")} left`],
+        ["Phone", card.phone && phone(card.phone)],
+        ...card.todos.filter((t) => ["pay_expired", "ending", "birthday", "no_guardian"].includes(t.code)).map((t): [string, ReactNode] => [t.code === "pay_expired" ? "Card" : t.code === "ending" ? "Ends soon" : t.code === "birthday" ? "Birthday" : "Guardian", inWords(t.text)]),
+        ["Family", card.household.length > 0 && <>{card.household.map((h) => <TextButton key={h.person_id} className="desk-kin" onClick={() => onRead(h.person_id)}>{h.name}{h.inside ? ", here today" : h.allowed ? "" : `, ${shortWhy(h.reason).toLowerCase()}`}</TextButton>)}</>],
+      ]} />
+      <NextClasses club={club} card={card} most={4} onFresh={reread} />
+      <footer className="desk-more">
+        <Key k={selling || (allowed && !entry) ? undefined : "Enter"} kind={inside && !(first && books) ? "main" : undefined} onClick={onNext}>Next in line</Key>
+        {debt && !owing && pays}
+        {sells && !(refused && reason === "frozen") && !isOver(reason) && <Key k="F" onClick={() => onOpen("freeze")}>Freeze</Key>}
+        {sells && !(refused && isOver(reason)) && joins}
+        <Key k="G" onClick={() => onOpen("guest")}>Guest</Key>
+        <Menu words="More" items={[
+          { name: "Open the member page", to: `/members/${id}` }, { name: "Take a photo", do: () => onOpen("photo") },
+          ...(refused && !entry?.let_in ? [{ name: "Turn away", line: true, do: () => setAsking("out") }] : []),
+        ]} />
+      </footer>
+      {(asking === "in" || asking === "out") && (
+        <Reasons
+          title={asking === "in" ? `Let ${card.first_name} in` : `Turn ${card.first_name} away`} does={asking === "in" ? "Let in" : "Turn away"} choices={asking === "in" ? letIn[reason] ?? ["Agreed with a manager", "Only today"] : turnedAway}
+          busy={write.busy} error={write.error} onClose={() => { setAsking(undefined); write.clear(); }} onDo={(note) => write.go({ let_in: asking === "in", note })}
+        >{asking === "in" && <p>{why}</p>}</Reasons>
+      )}
+      {asking === "lend" && (
+        <Dialog title={`Lend to ${card.first_name}`} onClose={() => { setAsking(undefined); loan.clear(); }}>
+          <form noValidate onSubmit={(e: FormEvent<HTMLFormElement>) => { e.preventDefault(); loan.go(String(new FormData(e.currentTarget).get("item") ?? "")); }}>
+            <Field label="What they take along" name="item" placeholder="Lock 14" maxLength={80} autoComplete="off" error={loan.wrong("item")} />
+            {loan.error && !loan.wrong("item") && <Failed error={loan.error} />}
+            <footer><Button onClick={() => setAsking(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={loan.busy}>Lend</Button></footer>
+          </form>
+        </Dialog>
       )}
     </article>
   );
 }
 
-function Reason({ title, does, busy, error, onDo, onClose, children }: { title: string; does: string; busy: boolean; error: unknown; onDo: (note: string) => void; onClose: () => void; children?: ReactNode }) {
-  const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); onDo(String(new FormData(e.currentTarget).get("note") ?? "").trim()); };
-  return (
-    <Dialog title={title} onClose={onClose}>
-      <form onSubmit={submit} noValidate>
-        {children}
-        <Area label="Reason" name="note" rows={2} hint="Saved in the entry log with your name." />
-        {Boolean(error) && <Failed error={error} />}
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={busy}>{does}</Button></footer>
-      </form>
-    </Dialog>
-  );
-}
-
-/** Signing and paying at the desk: the same buttons under the name, when they are what is in the way, and in the list below. */
+/** Signing and paying at the desk. */
 function useSettle(card: Card, club: Club, point: string | undefined, onRead: (id: string) => void) {
   const [paying, setPaying] = useState<string>(), [sent, setSent] = useState<string>();
   const writes = useMay("documents.write");
@@ -108,12 +158,11 @@ function useSettle(card: Card, club: Club, point: string | undefined, onRead: (i
     done: (made, asked) => { if (asked.at_desk && made.url) window.location.assign(made.url); else if (made.sent) setSent(made.signer); },
   });
   const unknown = Boolean(link.wrong("adult")), payer = card.payers.find((p) => p.person_id === paying);
+  const here = () => link.go({ at_desk: true, send: false }), send = () => link.go({ at_desk: false, send: true });
   return {
-    papers: card.todos.filter((t) => t.code === "sign").map((t) => t.text).join(" "),
-    debts: card.todos.filter((t) => t.code === "owes"),
     pay: setPaying,
-    sign: (first: boolean) => writes && <><Button kind={first ? "main" : undefined} small={!first} busy={link.busy} onClick={() => link.go({ at_desk: true, send: false })}>Sign here</Button><Button small={!first} busy={link.busy} onClick={() => link.go({ at_desk: false, send: true })}>Send by email</Button></>,
-    told: link.error && !unknown ? <small className="problem">{link.error.message}</small> : sent && <small role="status">Sent to {sent}.</small>,
+    sign: (first: boolean) => writes && (first ? <><Key k="S" kind="main" busy={link.busy} onClick={here}>Sign here</Key><Key k="M" busy={link.busy} onClick={send}>Send by email</Key></> : <TextButton disabled={link.busy} onClick={here}>Sign here</TextButton>),
+    told: link.error && !unknown ? <Failed error={link.error} /> : sent && <p role="status">Sent to {sent}.</p>,
     dialogs: <>
       {unknown && <Say person={{ id: card.person_id, first_name: card.first_name, adult: false }} onClose={link.clear} />}
       {payer && <DeskPayment club={club} point={point} payer={payer} onClose={() => setPaying(undefined)} onPaid={() => { setPaying(undefined); onRead(card.person_id); }} />}
@@ -121,46 +170,22 @@ function useSettle(card: Card, club: Club, point: string | undefined, onRead: (i
   };
 }
 
-/** What else to do while the person is here, each with the button that does it. */
-function Todos({ card, settle, said, onRead }: { card: Card; settle: ReturnType<typeof useSettle>; said?: string; onRead: (id: string) => void }) {
-  const done = useChange((id: string, key) => ask(api.POST("/v1/desk/notes/{id}/done", { params: { path: { id } }, headers: key })), { done: () => onRead(card.person_id) });
-  const left = card.todos.filter((t) => t.code !== said), birthday = left.find((t) => t.code === "birthday");
-  if (!left.length) return null;
-  return (
-    <section className="section desk-todos" aria-label="To do">
-      <ul className="lines">
-        {left.some((t) => t.code === "sign") && <li><span><strong>{settle.papers}</strong>{settle.told}</span>{settle.sign(false)}</li>}
-        {left.filter((t) => !["sign", "birthday"].includes(t.code)).map((t) => (
-          <li key={t.code + (t.about_id ?? "")}>
-            <span><strong>{inWords(t.text)}</strong></span>
-            {t.code === "note" && <Button small busy={done.busy} onClick={() => done.go(t.about_id!)}>Done</Button>}
-            {t.code === "owes" && <Button small onClick={() => settle.pay(t.about_id!)}>Take payment</Button>}
-          </li>
-        ))}
-        {birthday && <li><span><strong>{birthday.text}</strong></span></li>}
-      </ul>
-      {done.error && <Failed error={done.error} />}
-    </section>
-  );
-}
-
-function GuestNow({ guest: g, answer, club, point, onDone, onClear }: { guest: Schemas["Guest"]; answer: Answer; club: Club; point?: string; onDone: (answer: Answer) => void; onClear: () => void }) {
-  const main = useRef<HTMLDivElement>(null);
+function GuestNow({ guest: g, answer, club, point, selling, onNext, onDone, onClear }: Its & { guest: Schemas["Guest"] }) {
+  const title = useRef<HTMLHeadingElement>(null);
   const inside = answer.entry?.let_in, over = g.cancelled_at ?? (g.used_at && !answer.entry);
-  const letIn = useChange((_: null, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: point, guest_pass_id: g.id, let_in: true } })), { done: (entry) => onDone({ ...answer, entry }) });
+  const enter = useChange((_: null, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: point, guest_pass_id: g.id, let_in: true } })), { done: (entry) => { onDone({ ...answer, entry }); toast(`${g.name} is checked in.`); } });
   const cancel = useChange((_: null, key) => ask(api.POST("/v1/desk/guests/{id}/cancel", { params: { path: { id: g.id } }, headers: key })), { fresh: ["guests"], done: onClear });
-  useEffect(() => { main.current?.querySelector("button")?.focus(); }, [g.id]);
+  useEffect(() => { title.current?.focus(); }, [g.id]);
   return (
     <article className="desk-person" aria-label={g.name}>
-      <Face id={g.id} name={g.name} large />
-      <div>
-        <h2 className="desk-name">{g.name}</h2>
-        <p className="desk-about">{g.host ? `Guest of ${g.host}` : "Guest"}</p>
-        <p className={`desk-word ${over ? "no" : "yes"}`}>{over ? "Please wait" : "Come in"}</p>
-        <p className="desk-why">{inside ? `Checked in at ${clockThere(answer.entry!.happened_at, club.time_zone)}` : g.cancelled_at ? "This pass was cancelled." : g.used_at ? `This pass was used at ${clockThere(g.used_at, club.time_zone)}.` : answer.words}</p>
-        {!inside && !over && <div className="actions" ref={main}><Button kind="main" busy={letIn.busy} onClick={() => letIn.go(null)}>Check in</Button><TextButton onClick={() => cancel.go(null)}>Cancel the pass</TextButton></div>}
-        {(letIn.error ?? cancel.error) && <Failed error={letIn.error ?? cancel.error} />}
+      <header><Face id={g.id} name={g.name} large /><div><h2 ref={title} tabIndex={-1}>{g.name}</h2><p>{g.host ? `Guest of ${g.host}` : "Guest"}</p></div></header>
+      <div className={`verdict ${over ? "no" : "yes"}`} role="status">
+        <Icon name={over ? "stop" : "check"} size={32} />
+        <div><strong>{over ? "No entry" : inside ? `Checked in, ${clockThere(answer.entry!.happened_at, club.time_zone)}` : "May come in"}</strong><span>{g.cancelled_at ? "This pass was cancelled." : over ? `This pass was used at ${clockThere(g.used_at!, club.time_zone)}.` : answer.words}</span></div>
       </div>
+      {!inside && !over && <div className="desk-acts"><Key k={selling ? undefined : "Enter"} kind="main" busy={enter.busy} onClick={() => enter.go(null)}>Check in</Key><Button onClick={() => cancel.go(null)}>Cancel the pass</Button></div>}
+      {(enter.error ?? cancel.error) && <Failed error={enter.error ?? cancel.error} />}
+      <footer className="desk-more"><Key k={!selling && (inside || over) ? "Enter" : undefined} kind={inside ? "main" : undefined} onClick={onNext}>Next in line</Key></footer>
     </article>
   );
 }

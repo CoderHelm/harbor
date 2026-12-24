@@ -164,6 +164,7 @@ pub const HELD: &[Held] = &[
     held("billing.deposit", "Money brought to the bank", Club).staff("actor").plain("kind reference state difference_reason"),
     held("billing.invoice_counter", "The last number of a bill", Club).plain("kind"),
     held("billing.ledger_account", "The accounts of the ledger", Club).plain("code name kind"),
+    held("billing.pages_stopped", "Until when no page to pay on is opened", Club),
     held("billing.payout", "Payouts of the provider", Club).secret("provider_ref"),
     held("billing.proof_run", "A look at stored cards", Club).staff("started_by").plain("state failure"),
     held("billing.provider_account", "The club's account at a payment provider", Club).secret("key_name pretend_key").plain("provider name kinds settings state"),

@@ -181,6 +181,12 @@ impl Provider for Demo<'_> {
         }
         told(self.kept(CHARGES, c.reference).await.map(|kept| kept.as_ref().map_or(Answer::Charge(Outcome::Never), said)))
     }
+    async fn find_charge(&self, c: &Charge) -> Answer {
+        self.charge_state(c).await
+    }
+    async fn find_refund(&self, r: &Refund) -> Answer {
+        self.refund_state(r).await
+    }
     async fn refund(&self, r: &Refund) -> Answer {
         told(self.give_back(r).await)
     }

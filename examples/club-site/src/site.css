@@ -9,26 +9,26 @@
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; font: 400 15px/22px Figtree, system-ui, sans-serif; color: var(--text); background: var(--page); -webkit-font-smoothing: antialiased; }
+body { margin: 0; font: 400 15px/22px Inter, system-ui, sans-serif; color: var(--text); background: var(--page); -webkit-font-smoothing: antialiased; }
 a { color: var(--link); font-weight: 600; text-decoration: none; }
 a:hover { text-decoration: underline; }
 :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 
 .bar { background: #171717; }
-.bar > div { display: flex; align-items: center; gap: 32px; max-width: 1280px; min-height: 64px; margin: 0 auto; padding: 0 32px; }
+.bar > div { display: flex; align-items: center; gap: 32px; max-width: 1504px; min-height: 56px; margin: 0 auto; padding: 0 32px; }
 .bar a { color: #b9b9c1; font-weight: 500; line-height: 40px; }
 .bar a:hover, .bar [aria-current] { color: #fff; text-decoration: none; }
-.bar .name { color: #fff; font-size: 20px; font-weight: 700; }
+.bar .name { color: #fff; font-size: 18px; font-weight: 600; }
 .bar nav { display: flex; gap: 28px; }
 .bar .sign { margin-left: auto; --harbor-text: #fff; --harbor-main: #fff; --harbor-on-main: #000; --harbor-accent: #fff; }
 
-main { max-width: 1280px; margin: 0 auto; padding: 44px 32px 88px; }
-main > h1 { margin: 0; font-size: 36px; line-height: 42px; font-weight: 700; letter-spacing: -.022em; color: var(--ink); }
-main > h2 { margin: 44px 0 0; padding-bottom: 12px; border-bottom: 1px solid var(--ink); font-size: 21px; line-height: 28px; letter-spacing: -.012em; color: var(--ink); }
+main { max-width: 1504px; margin: 0 auto; padding: 44px 32px 88px; }
+main > h1 { margin: 0; font-size: 28px; line-height: 34px; font-weight: 600; letter-spacing: -.02em; color: var(--ink); }
+main > h2 { margin: 44px 0 0; padding-bottom: 12px; border-bottom: 1px solid var(--ink); font-size: 17px; line-height: 24px; font-weight: 600; letter-spacing: -.01em; color: var(--ink); }
 main > h2 + harbor-memberships { margin-top: 24px; }
-.lead { margin: 6px 0 28px; font-size: 17px; line-height: 26px; color: var(--quiet); }
+.lead { margin: 6px 0 28px; font-size: 15px; line-height: 22px; color: var(--quiet); }
 .ways { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
-.go, .own button { display: inline-flex; align-items: center; height: 40px; padding: 0 20px; border: 1px solid var(--main); border-radius: 20px; background: var(--main); color: var(--on-main); font: inherit; font-weight: 600; }
+.go, .own button { display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border: 1px solid var(--main); border-radius: 6px; background: var(--main); color: var(--on-main); font: inherit; font-weight: 600; }
 dl { margin: 0; }
 main > dl > div { display: grid; grid-template-columns: 160px 1fr; padding: 14px 0; border-bottom: 1px solid var(--line); }
 dt { color: var(--quiet); }
@@ -42,7 +42,7 @@ dd { margin: 0; }
   .bar > div { flex-wrap: wrap; gap: 0 20px; padding: 10px 20px; }
   .bar nav { order: 3; flex-basis: 100%; gap: 20px; }
   main { padding: 28px 20px 64px; }
-  main > h1 { font-size: 28px; line-height: 34px; }
+  main > h1 { font-size: 24px; line-height: 30px; }
   main > dl > div { grid-template-columns: 116px 1fr; }
   .own li { grid-template-columns: 1fr auto; }
   .own li span { grid-row: 1; }

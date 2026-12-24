@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::debts::{self, Overdue};
 use crate::change::{Answer, audit, begin_change, event, expected_version, refused};
 use crate::documents;
 use crate::error::{Error, Problem, Result};
@@ -52,7 +53,7 @@ impl Club {
 #[derive(Clone, Serialize, Deserialize, FromRow, ToSchema)]
 pub struct EntryRule {
     pub club_id: Uuid,
-    /// Owing more than this stops someone. Empty never does.
+    /// More than this overdue stops someone, once the club's days of grace are over. With 0 it is any sum. Empty never stops anyone.
     pub owes_limit_minor: Option<i64>,
     /// How long a code on a phone lasts.
     pub code_seconds: i32,
@@ -147,29 +148,35 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
     }
 
     // Their own account at this club, and the one that pays for a plan that covers them. What is owed elsewhere is not said here.
-    // It counts over the club's limit, or once the steps for a debt came to the door, for as long as the club has that step.
+    // Only what is late after the days of grace counts: over the club's limit, or any of it once the steps for a debt came to the
+    // door, for as long as the club has that step.
     let limit = rule(&mut *db, club.id).await?.owes_limit_minor;
-    let rows: Vec<(Uuid, i64, String, bool)> = sqlx::query_as(
-        "SELECT person_id, owed, currency, asked FROM (
-           SELECT who.person_id, sum(l.amount_minor)::bigint AS owed, min(l.currency)::text AS currency,
-             bool_or(a.blocked_since IS NOT NULL) AND EXISTS (SELECT 1 FROM billing.debt_step WHERE club_id = $3 AND action = 'block' AND ended_at IS NULL) AS asked
+    let rows: Vec<(Uuid, Uuid, String, bool)> = sqlx::query_as(
+        "SELECT who.person_id, who.account_id, min(l.currency)::text,
+             bool_or(a.blocked_since IS NOT NULL) AND EXISTS (SELECT 1 FROM billing.debt_step WHERE club_id = $2 AND action = 'block' AND ended_at IS NULL)
            FROM (
              SELECT person_id, id AS account_id FROM billing.account WHERE person_id = ANY($1)
              UNION SELECT mp.person_id, m.account_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
                WHERE mp.person_id = ANY($1) AND m.state <> 'ended') who
-           JOIN billing.account a ON a.id = who.account_id AND a.club_id = $3 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
-           GROUP BY who.person_id, who.account_id) o
-         WHERE owed > 0 AND (asked OR owed > $2::bigint) ORDER BY owed",
+           JOIN billing.account a ON a.id = who.account_id AND a.club_id = $2 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
+           GROUP BY who.person_id, who.account_id HAVING sum(l.amount_minor) > 0",
     )
     .bind(people)
-    .bind(limit)
     .bind(club.id)
     .fetch_all(&mut *db)
     .await?;
-    for (person, owed, currency, asked) in rows {
-        if let Some(f) = out.get_mut(&person) {
-            let why = if asked { "A bill has not been paid. " } else { "" };
-            f.owes = Some(format!("{why}{} {currency} is owed.", harbor_core::money::format(owed, &currency)));
+    // A club without a limit asks only about those whose steps came to the door.
+    let accounts: Vec<Uuid> = rows.iter().filter(|r| r.3 || limit.is_some()).map(|r| r.1).collect();
+    let overdue: HashMap<Uuid, Overdue> = debts::overdue_of(&mut *db, club.id, &accounts, today).await?.into_iter().map(|l| (l.account_id, l)).collect();
+    let mut most: HashMap<Uuid, i64> = HashMap::new();
+    for (person, account, currency, asked) in rows {
+        let Some(l) = overdue.get(&account).filter(|l| (asked && l.late_minor > 0) || limit.is_some_and(|m| l.late_minor > m)) else { continue };
+        if let Some(f) = out.get_mut(&person)
+            && most.get(&person).is_none_or(|m| l.minor > *m)
+        {
+            most.insert(person, l.minor);
+            let since = l.since.map(|d| format!(" since {d}")).unwrap_or_default();
+            f.owes = Some(format!("Overdue: {} {currency}{since}.", harbor_core::money::format(l.minor, &currency)));
         }
     }
     for (person, papers) in documents::needed(&mut *db, club, people, None, today).await? {

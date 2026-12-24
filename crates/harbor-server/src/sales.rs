@@ -75,7 +75,9 @@ async fn methods_at(db: &mut PgConnection, club: Uuid) -> Result<Vec<PayMethod>>
 #[utoipa::path(get, path = "/v1/desk/pay-methods", operation_id = "listPayMethods", tag = "Desk sales", params(AtClub), responses((status = 200, body = Vec<PayMethod>)))]
 pub async fn methods(State(app): State<App>, caller: Caller, Query(q): Query<AtClub>) -> Result<Json<Vec<PayMethod>>> {
     caller.need_at("desk.use", q.club_id)?;
-    Ok(Json(methods_at(&mut *app.pool.acquire().await?, q.club_id).await?))
+    let mut db = app.pool.acquire().await?;
+    Club::read(&mut db, q.club_id).await?;
+    Ok(Json(methods_at(&mut db, q.club_id).await?))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -394,11 +396,14 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
     Ok(out)
 }
 
-/// Sell what is in the cart.
+/// Sell what is in the cart. Only a person can put it on an account.
 #[utoipa::path(post, path = "/v1/desk/sales", operation_id = "sell", tag = "Desk sales", request_body = NewSale,
     responses((status = 201, body = Sale), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewSale>) -> Result<Answer> {
     caller.need_at("desk.use", body.club_id)?;
+    if body.payments.iter().any(|p| p.method == "on_account") {
+        caller.person()?;
+    }
     if body.lines.is_empty() || body.lines.len() > 200 {
         return Err(Error::invalid("lines", "Add something to the cart."));
     }
@@ -503,10 +508,11 @@ fn share(of: i64, back: i64, quantity: i64, already: i64) -> i64 {
     of * (already + back) / quantity - of * already / quantity
 }
 
-/// Take items back and give the money back. Never more than was sold.
+/// Take items back and give the money back. Never more than was sold. Only a person can.
 #[utoipa::path(post, path = "/v1/desk/sales/{id}/returns", operation_id = "returnSale", tag = "Desk sales", params(("id" = Uuid, Path)), request_body = NewReturn,
     responses((status = 201, body = Sale), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewReturn>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["desk.use"])?;
     let why = body.reason.trim().to_string();
     if why.is_empty() {
@@ -646,7 +652,7 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     let (payer, billing) = (invoices::hold(tx, account).await?, settings::club(tx, club.id).await?);
     payments::none_open_at_desk(tx, &payer).await?;
     payments::as_seen(tx, &payer, &Meant { amount, saw_owed: body.owed_minor, again: body.again }).await?;
-    payments::not_too_much(tx, &billing, &payer, amount, false, &actor).await?;
+    payments::not_too_much(tx, &billing, &payer, None, amount, false, &actor).await?;
     let sale = NewSaleRow {
         id: Uuid::now_v7(),
         club: &club,
@@ -673,6 +679,54 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     finish_sale(app, change, &caller, &sale, "payment.taken").await
 }
 
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct NewDeskCharge {
+    pub club_id: Uuid,
+    /// Who pays. They stand at the desk, or pay for whoever does.
+    pub person_id: Uuid,
+    /// The card or bank account on file that was named to them.
+    pub method_id: Uuid,
+    pub amount_minor: i64,
+    /// What they owed on the screen. When that has changed meanwhile, nothing is taken.
+    pub owed_minor: i64,
+    /// Take the same amount although it was taken from them in the last ten minutes.
+    #[serde(default)]
+    pub again: bool,
+}
+
+/// Charge the card or bank account on file for what somebody owes, while they stand at the desk. Never more than they owe,
+/// and only by a person who is signed in. What holds a charge back elsewhere holds it back here.
+#[utoipa::path(post, path = "/v1/desk/charges", operation_id = "chargeAtDesk", tag = "Desk sales", request_body = NewDeskCharge,
+    responses((status = 201, body = payments::Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn charge(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewDeskCharge>) -> Result<Answer> {
+    caller.person()?;
+    caller.need_at("desk.use", body.club_id)?;
+    let mut db = app.pool.acquire().await?;
+    let person = at_desk(&mut db, &caller, body.person_id).await.map_err(people::no_such("person_id"))?;
+    let club = Club::read(&mut db, body.club_id).await?;
+    let account: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.account WHERE person_id = $1 AND club_id = $2 AND currency = $3")
+        .bind(person)
+        .bind(club.id)
+        .bind(&club.currency)
+        .fetch_optional(&mut *db)
+        .await?;
+    drop(db);
+    let ask = payments::NewPayment {
+        account_id: account.ok_or_else(|| Error::invalid("person_id", "They have no account at this club."))?,
+        amount_minor: body.amount_minor,
+        how: "stored".into(),
+        method_id: Some(body.method_id),
+        invoice_id: None,
+        owed_minor: Some(body.owed_minor),
+        again: body.again,
+        reference: None,
+        received_on: None,
+        more_than_owed: false,
+        even_if_open: false,
+    };
+    payments::take_with(app, caller, headers, ask, "desk.use", "POST /v1/desk/charges").await
+}
+
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct SaleFilter {
@@ -687,6 +741,10 @@ pub struct SaleFilter {
 #[utoipa::path(get, path = "/v1/desk/sales", operation_id = "listSales", tag = "Desk sales", params(SaleFilter), responses((status = 200, body = Vec<SaleHead>)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SaleFilter>) -> Result<Json<Vec<SaleHead>>> {
     let clubs = caller.clubs("desk.use")?;
+    if let Some(club) = q.club_id {
+        caller.need_at("desk.use", club)?;
+        Club::read(&mut *app.pool.acquire().await?, club).await?;
+    }
     Ok(Json(
         sqlx::query_as(crate::db::fixed(format!(
             "{HEAD} WHERE ($1::uuid IS NULL OR s.club_id = $1) AND ($2::uuid IS NULL OR s.person_id = $2) AND ($3::bigint IS NULL OR s.number = $3)
@@ -739,6 +797,7 @@ const DRAWER: &str = "SELECT d.id, d.point_id, p.name AS point, d.currency::text
 #[utoipa::path(get, path = "/v1/desk/drawers", operation_id = "listDrawers", tag = "Desk sales", params(AtClub), responses((status = 200, body = Vec<Drawer>)))]
 pub async fn drawers(State(app): State<App>, caller: Caller, Query(q): Query<AtClub>) -> Result<Json<Vec<Drawer>>> {
     caller.need_at("desk.use", q.club_id)?;
+    Club::read(&mut *app.pool.acquire().await?, q.club_id).await?;
     Ok(Json(
         sqlx::query_as(crate::db::fixed(format!("{DRAWER} WHERE d.club_id = $1 ORDER BY d.closed_at DESC NULLS FIRST, d.id DESC LIMIT 20")))
             .bind(q.club_id)

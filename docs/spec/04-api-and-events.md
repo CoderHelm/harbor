@@ -55,6 +55,8 @@ Writing down an agreement with a company takes such a person, and so does making
 
 With `billing.write` a key sends bills, works out runs and takes payments, and gives nothing back. With `billing.refund` it gives back up to the club's limit, and no key goes above it. What a key does is in the audit log with its name and `made_by`, the person who made it.
 
+At the desk a key records what was sold and how it was paid. Taking items back and putting a sale on a member's account take a person, since both change what somebody owes or gets back.
+
 A machine beside a desk or a door has its own key. It can open only `/v1/machine`, for its own club, until it is switched off.
 
 In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
@@ -108,7 +110,7 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 
 A reader that keeps its own copy of members needs `person.merged`.
 
-### What a move tells
+### Events about migration
 
 | Event | Written when |
 | --- | --- |
@@ -119,7 +121,7 @@ A reader that keeps its own copy of members needs `person.merged`.
 | `move.switched`, `move.rehearsed`, `move.returned` | Harbor runs a club, some people or some classes, practised it, or gave them back |
 | `move.off_billing_confirmed` | Somebody confirmed that the old system bills these payers no more. Harbor may charge from here |
 
-### What the schedule tells
+### Events about the schedule
 
 | Event | Written when |
 | --- | --- |

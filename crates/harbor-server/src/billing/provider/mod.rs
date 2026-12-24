@@ -39,6 +39,9 @@ pub fn refused(app: &App, provider: &str) -> Option<&'static str> {
     }
 }
 
+/// The setting that holds the merchant accounts used before, with commas between them. Harbor writes it by itself.
+pub const EARLIER: &str = "/earlier_accounts";
+
 /// Where a question that brings a notice of the pretend provider has the key to check it with.
 pub const PRETEND_KEY: &str = "pretend_key";
 
@@ -70,8 +73,11 @@ pub enum What {
     Charge(Charge),
     /// What became of a charge nobody heard back about.
     ChargeState(Charge),
+    /// Looks for a charge without sending it, once it may no longer be taken.
+    FindCharge(Charge),
     Refund(Refund),
     RefundState(Refund),
+    FindRefund(Refund),
     /// The provider's own page for storing a way to pay.
     StorePage(StorePage),
     /// The provider's own page for paying one amount.
@@ -233,6 +239,29 @@ pub enum Answer {
     },
 }
 
+impl Answer {
+    /// Why nothing was done, when the provider or Harbor itself turned a question down.
+    pub fn turned_down(&self) -> Option<&str> {
+        match self {
+            Answer::Refused { why } | Answer::Refund(RefundOutcome::Failed { provider_ref: None, why }) => Some(why),
+            _ => None,
+        }
+    }
+
+    /// What an answer says when the same was asked before. That a repeat was turned down says nothing of the first time.
+    pub fn for_a_repeat(self) -> Answer {
+        match self.turned_down() {
+            Some(why) => Answer::Unknown { why: why.into() },
+            None => self,
+        }
+    }
+
+    /// Whether it leaves open what became of the money.
+    pub fn leaves_open(&self) -> bool {
+        matches!(self, Answer::Unknown { .. } | Answer::Refused { .. } | Answer::Charge(Outcome::Begun | Outcome::NotKnown))
+    }
+}
+
 /// What became of a charge.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -300,6 +329,9 @@ pub struct Seen {
     /// Taken without the payer being there. None when the notice does not say.
     pub on_file: Option<bool>,
 }
+
+/// In the code of a payment that was allowed and then could not be collected, after the bank's own code if there is one.
+pub const CAPTURE_FAILED: &str = "capture_failed";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -424,6 +456,14 @@ pub(crate) trait Provider {
     /// Checks the signature, then reads the notice. `Refused` when the signature is not right.
     async fn notice(&self, headers: &HashMap<String, String>, body: &[u8]) -> Answer;
 
+    /// Looks for a charge and never sends it.
+    async fn find_charge(&self, _: &Charge) -> Answer {
+        only_by_sending()
+    }
+    /// Looks for a refund and never sends it.
+    async fn find_refund(&self, _: &Refund) -> Answer {
+        only_by_sending()
+    }
     async fn cancel(&self, _: &Charge) -> Answer {
         cannot()
     }
@@ -448,8 +488,10 @@ pub(crate) trait Provider {
         match what {
             What::Charge(c) => self.charge(c).await,
             What::ChargeState(c) => self.charge_state(c).await,
+            What::FindCharge(c) => self.find_charge(c).await,
             What::Refund(r) => self.refund(r).await,
             What::RefundState(r) => self.refund_state(r).await,
+            What::FindRefund(r) => self.find_refund(r).await,
             What::StorePage(p) => self.store_page(p).await,
             What::PayPage(p) => self.pay_page(p).await,
             What::PayPageState(p) => self.pay_page_state(p).await,
@@ -472,6 +514,15 @@ pub(crate) trait Provider {
     }
 }
 
+fn only_by_sending() -> Answer {
+    Answer::Unknown { why: "This provider can only be asked by sending the same once more, so it was not asked.".into() }
+}
+
+/// Whether a provider can look for a charge without sending it. A person looks at the others.
+pub fn looks(provider: &str) -> bool {
+    matches!(provider, PRETEND | "stripe")
+}
+
 fn cannot() -> Answer {
     Answer::Refused { why: "This payment provider cannot do that.".into() }
 }
@@ -480,27 +531,90 @@ fn cannot() -> Answer {
 /// days, the soonest after one, and a charge sent then would be taken a second time.
 pub const KEYS_LAST: chrono::TimeDelta = chrono::TimeDelta::hours(20);
 
+/// For this long a question that was sent before can still arrive and move money.
+const MAY_ARRIVE: chrono::TimeDelta = chrono::TimeDelta::hours(24);
+
 /// For this long a payment can still be on its way to a card reader.
 pub const READER_HEARS: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 
 const DESK_WAITS: chrono::TimeDelta = chrono::TimeDelta::minutes(2);
 
+/// Money that a question can move.
+pub enum Moves<'a> {
+    Charge(&'a Charge),
+    Refund(&'a Refund),
+    Nothing,
+}
+
 impl What {
+    /// What can move because of this question, at any provider. Asking what became of something counts, since a provider
+    /// may only be able to say it when the same is sent once more.
+    pub fn moves(&self) -> Moves<'_> {
+        match self {
+            What::Charge(c) | What::ChargeState(c) => Moves::Charge(c),
+            What::Refund(r) | What::RefundState(r) => Moves::Refund(r),
+            What::FindCharge(_)
+            | What::FindRefund(_)
+            | What::Cancel(_)
+            | What::Look(_)
+            | What::Works
+            | What::Payouts { .. }
+            | What::Notice { .. }
+            | What::Forget(_) => Moves::Nothing,
+            // Only the person in front of the page or the reader pays there. A reader is asked once, minutes after the checks at most.
+            What::StorePage(_) | What::PayPage(_) | What::PayPageState(_) | What::PayPageClose(_) | What::DeskCharge(_) | What::DeskState(_) => Moves::Nothing,
+        }
+    }
+
+    /// The same question without anything that could move money.
+    pub fn only_find(self) -> What {
+        match self {
+            What::Charge(c) | What::ChargeState(c) => What::FindCharge(c),
+            What::Refund(r) | What::RefundState(r) => What::FindRefund(r),
+            other => other,
+        }
+    }
+
     /// Whether this asks what became of money that may have moved already.
     pub fn only_asks(&self) -> bool {
-        matches!(self, What::ChargeState(_) | What::RefundState(_) | What::DeskState(_) | What::PayPageState(_) | What::PayPageClose(_))
+        matches!(
+            self,
+            What::ChargeState(_)
+                | What::FindCharge(_)
+                | What::RefundState(_)
+                | What::FindRefund(_)
+                | What::DeskState(_)
+                | What::PayPageState(_)
+                | What::PayPageClose(_)
+        )
+    }
+
+    /// Whether this asks for money to move, for the first time as far as whoever asks knows.
+    pub fn moves_money(&self) -> bool {
+        matches!(self, What::Charge(_) | What::Refund(_) | What::DeskCharge(_))
+    }
+
+    /// The question to put when this one may have been put before.
+    pub fn once_more(&self) -> What {
+        match self {
+            What::Charge(c) => What::ChargeState(c.clone()),
+            What::Refund(r) => What::RefundState(r.clone()),
+            What::DeskCharge(d) => What::DeskState(d.clone()),
+            other => other.clone(),
+        }
     }
 }
 
 /// What to ask in place of a question that waited too long on its way.
 fn in_time(what: &What) -> What {
-    match what {
-        What::Charge(c) if Utc::now() - c.asked_at > KEYS_LAST => What::ChargeState(c.clone()),
-        What::Refund(r) if Utc::now() - r.asked_at > KEYS_LAST => What::RefundState(r.clone()),
+    let late = match what {
+        What::Charge(c) => Utc::now() - c.asked_at > KEYS_LAST,
+        What::Refund(r) => Utc::now() - r.asked_at > KEYS_LAST,
         // Nobody stands at a reader for long, so a late question must not start a payment there.
-        What::DeskCharge(d) if Utc::now() - d.charge.asked_at > DESK_WAITS => What::DeskState(d.clone()),
-        other => other.clone(),
-    }
+        What::DeskCharge(d) => Utc::now() - d.charge.asked_at > DESK_WAITS,
+        _ => false,
+    };
+    if late { what.once_more() } else { what.clone() }
 }
 
 /// Puts a question to its provider. An unclear answer to a charge or refund is followed up
@@ -509,29 +623,54 @@ fn in_time(what: &What) -> What {
 /// A question that is refused, such as for want of a key, leaves the money where it may be.
 pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
     let ask = &Ask { what: in_time(&ask.what), ..ask.clone() };
-    match asked(files, keys, ask).await {
-        Answer::Refused { why } if ask.what.only_asks() => Answer::Unknown { why },
-        other => other,
+    let said = asked(files, keys, ask).await;
+    let young = match &ask.what {
+        What::FindCharge(c) => Utc::now() - c.asked_at < MAY_ARRIVE,
+        What::FindRefund(r) => Utc::now() - r.asked_at < MAY_ARRIVE,
+        _ => false,
+    };
+    match said {
+        Answer::Charge(Outcome::Never) | Answer::Refund(RefundOutcome::Never) if young && ask.provider != PRETEND => {
+            Answer::Unknown { why: "The provider does not have it, and the first question may still arrive there.".into() }
+        }
+        said if ask.what.only_asks() => said.for_a_repeat(),
+        said => said,
+    }
+}
+
+/// Forgets where money was asked for, once it is certain how that ended and nobody asks again.
+pub async fn over(files: &Files, ask: &Ask, said: &Answer) -> anyhow::Result<()> {
+    let ended = matches!(
+        said,
+        Answer::Charge(Outcome::Paid { .. } | Outcome::Declined { .. })
+            | Answer::Refund(RefundOutcome::Done { .. } | RefundOutcome::Failed { provider_ref: Some(_), .. })
+    );
+    match &ask.what {
+        What::Charge(Charge { reference, .. })
+        | What::ChargeState(Charge { reference, .. })
+        | What::FindCharge(Charge { reference, .. })
+        | What::Refund(Refund { reference, .. })
+        | What::RefundState(Refund { reference, .. })
+        | What::FindRefund(Refund { reference, .. })
+            if ended && ask.provider == "stripe" =>
+        {
+            files.remove(&stripe::place(*reference)).await
+        }
+        _ => Ok(()),
     }
 }
 
 async fn asked(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
     let first = once(files, keys, ask).await;
-    let again = match (&first, &ask.what) {
-        (Answer::Unknown { .. }, What::Charge(c)) => What::ChargeState(c.clone()),
-        (Answer::Unknown { .. }, What::Refund(r)) => What::RefundState(r.clone()),
-        (Answer::Unknown { .. }, What::DeskCharge(d)) => What::DeskState(d.clone()),
-        _ => return first,
-    };
-    if ask.provider == "demo" {
+    if !matches!(first, Answer::Unknown { .. }) || !ask.what.moves_money() || ask.provider == PRETEND {
         return first;
     }
+    let again = ask.what.once_more();
     let mut last = first;
     for wait in [2, 6] {
         tokio::time::sleep(Duration::from_secs(wait)).await;
-        match once(files, keys, &Ask { what: again.clone(), ..ask.clone() }).await {
-            Answer::Unknown { why } | Answer::Refused { why } => last = Answer::Unknown { why },
-            Answer::Charge(Outcome::Begun) => last = Answer::Charge(Outcome::Begun),
+        match once(files, keys, &Ask { what: again.clone(), ..ask.clone() }).await.for_a_repeat() {
+            unclear @ (Answer::Unknown { .. } | Answer::Charge(Outcome::Begun)) => last = unclear,
             clear => return clear,
         }
     }
@@ -551,8 +690,11 @@ async fn once(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer 
             (None, _) => no_keys(&ask.key_name),
             (_, None) => Answer::Refused { why: "The merchant account is missing, or the prefix of the live address is not right.".into() },
         },
-        "stripe" => match with_keys(&ask.key_name) {
-            Some(keys) => Box::pin(stripe::Stripe { keys, http: http() }.ask(&ask.what)).await,
+        "stripe" => match with_keys(&ask.key_name).or_else(|| pretend_keys(&ask.settings)) {
+            Some(keys) => {
+                let host = pretend_host(&ask.settings).unwrap_or_else(|| stripe::HOST.into());
+                Box::pin(stripe::Stripe { keys, http: http(), host, files }.ask(&ask.what)).await
+            }
             None => no_keys(&ask.key_name),
         },
         other => Answer::Refused { why: format!("There is no payment provider called {other}.") },

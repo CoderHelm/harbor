@@ -52,7 +52,7 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `settings.manage` | See keys and sign-in |
 | `health.read` | See answers about health. Only an administrator can give it to a key |
 
-**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in, start an update, approve or start a billing run, approve a write off, change the payment provider, or change who pays for a membership. The reference says so at each of these routes.
+**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in, start an update, approve or start a billing run, approve a write off, change the payment provider, take back sold items, put a sale on an account, or change who pays for a membership. The reference says so at each of these routes.
 
 ## Repeat a request safely
 
@@ -71,7 +71,7 @@ curl -X POST $HARBOR/v1/bookings \
 - The same one with a different request is refused with `key_reused`.
 - **Where money moves it is not optional.** Taking a payment, selling or changing a membership and the like are refused without it, with `key_needed`.
 
-## Change only what you have read
+## Avoid overwriting changes
 
 A record has a `version`. Send the one you read in `If-Match`, and your change is made only if nobody was faster:
 
@@ -85,7 +85,7 @@ curl -X PATCH $HARBOR/v1/people/$PERSON \
 
 If somebody changed the record in between, the answer is `412` and nothing is written. Read it again and repeat your change. Fields you leave out stay as they are.
 
-## Read a long list
+## Page through a list
 
 Long lists come in pages. Send `next` from the answer as `after`, until `next` is `null`:
 
@@ -107,6 +107,6 @@ do {
 - A **time** is in UTC, such as `2030-01-15T14:00:00Z`. Classes also have `starts_local`, the time on the club's own clock.
 - An **id** is a UUID. A field without a value is `null`.
 
-## The description for programs
+## OpenAPI description
 
 A running Harbor describes its own API at `/v1/openapi.json`, for tools that make a client from it. The one for this version is [openapi.json](https://harborforclubs.com/openapi.json).

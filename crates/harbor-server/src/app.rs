@@ -24,7 +24,7 @@ use crate::hosted::Place;
 use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
-use crate::{access, desk, documents, keeping, machines, messages, privacy, routing, sales, seal, signing, stock, texts, webhooks};
+use crate::{access, desk, documents, floor, keeping, machines, messages, privacy, routing, sales, seal, signing, stock, texts, webhooks};
 use crate::{
     adults, billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people,
     plans, providers, schedule, staff, updates, web,
@@ -141,6 +141,7 @@ impl App {
 
     /// Asks the directory something. The answer is found under this id.
     pub async fn ask(&self, id: Uuid, question: Question) -> Result<()> {
+        change::something_left();
         let Some(directory) = self.directory.clone() else { return Ok(directory::send(&self.files, id, &question).await?) };
         if self.work == Work::Caller {
             return Ok(directory.act(&self.files, id, question).await?);
@@ -723,6 +724,13 @@ fn desk_routes() -> OpenApiRouter<App> {
         .routes(routes!(desk::guests, desk::add_guest))
         .routes(routes!(desk::cancel_guest))
         .routes(routes!(desk::note_done))
+        .routes(routes!(floor::floor))
+        .routes(routes!(memberships::on_offer::list))
+        .routes(routes!(floor::take))
+        .routes(routes!(floor::leave))
+        .routes(routes!(floor::lend))
+        .routes(routes!(floor::take_loan_back))
+        .routes(routes!(sales::charge))
         .routes(routes!(desk::photo, desk::set_photo))
 }
 
@@ -908,7 +916,10 @@ pub(crate) fn routes() -> Router<App> {
 
 /// The routes on one database, with what stands before each of them.
 pub(crate) fn on(routes: Router<App>, app: App) -> Router {
-    routes.route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key)).with_state(app)
+    routes
+        .route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key))
+        .route_layer(axum::middleware::from_fn(change::once_more))
+        .with_state(app)
 }
 
 /// What every answer carries, whoever gives it.

@@ -1833,6 +1833,15 @@
             }
           },
           {
+            "name": "sign_ins",
+            "in": "query",
+            "description": "`false` leaves out who signed in and out.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -12977,7 +12986,7 @@
         "tags": [
           "Desk sales"
         ],
-        "summary": "Sell what is in the cart.",
+        "summary": "Sell what is in the cart. Only a person can put it on an account.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "sell",
         "requestBody": {
@@ -13127,7 +13136,7 @@
         "tags": [
           "Desk sales"
         ],
-        "summary": "Take items back and give the money back. Never more than was sold.",
+        "summary": "Take items back and give the money back. Never more than was sold. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "returnSale",
         "parameters": [
@@ -19116,10 +19125,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "machine": []
           }
         ]
       }
@@ -19185,10 +19191,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "machine": []
           }
         ]
       }
@@ -19267,10 +19270,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "machine": []
           }
         ]
       }
@@ -19326,10 +19326,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "pairing_code": []
           }
         ]
       }
@@ -19388,10 +19385,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "machine": []
           }
         ]
       }
@@ -22237,10 +22231,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "sender_signature": []
           }
         ]
       }
@@ -28880,7 +28871,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.",
+        "summary": "Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.",
         "operationId": "letGoOfPayment",
         "parameters": [
           {
@@ -36787,10 +36778,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "signing_link": []
           }
         ]
       },
@@ -36886,10 +36874,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "signing_link": []
           }
         ]
       }
@@ -37648,10 +37633,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "signing_link": []
           }
         ]
       }
@@ -37727,10 +37709,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "signing_link": []
           }
         ]
       }
@@ -37812,10 +37791,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "signing_link": []
           }
         ]
       }
@@ -37913,10 +37889,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "signing_link": []
           }
         ]
       }
@@ -40234,6 +40207,217 @@
             "secret_key": []
           }
         ]
+      }
+    },
+    "/v1/desk/floor": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "operationId": "readFloor",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Floor"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/desk/waiting/take": {
+      "post": {
+        "tags": [
+          "Front desk"
+        ],
+        "operationId": "takeWaiting",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakenWaiting"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakeWaiting"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/desk/waiting/leave": {
+      "post": {
+        "tags": [
+          "Front desk"
+        ],
+        "operationId": "leaveWaiting",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "Done"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaveWaiting"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/desk/loans": {
+      "post": {
+        "tags": [
+          "Front desk"
+        ],
+        "operationId": "lendItem",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Loan"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewLoan"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/desk/loans/{id}/return": {
+      "post": {
+        "tags": [
+          "Front desk"
+        ],
+        "operationId": "takeLoanBack",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          }
+        }
+      }
+    },
+    "/v1/desk/charges": {
+      "post": {
+        "tags": [
+          "Front desk"
+        ],
+        "operationId": "chargeAtDesk",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDeskCharge"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/desk/plans": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "operationId": "listDeskPlans",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "text",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskPlans"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -43633,7 +43817,7 @@
           "monthly_minor": {
             "type": "integer",
             "format": "int64",
-            "description": "What live monthly memberships are worth each month."
+            "description": "What the live memberships, frozen ones too, come to in a month. A yearly price counts for a twelfth."
           },
           "name": {
             "type": "string"
@@ -46668,7 +46852,9 @@
           "household",
           "payers",
           "visits_this_month",
-          "guests_left"
+          "guests_left",
+          "loans",
+          "classes"
         ],
         "properties": {
           "age": {
@@ -46753,6 +46939,24 @@
           "visits_this_month": {
             "type": "integer",
             "format": "int64"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "loans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Loan"
+            }
+          },
+          "classes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TodayClass"
+            }
           }
         }
       },
@@ -46761,7 +46965,9 @@
         "required": [
           "people",
           "guests",
-          "items"
+          "items",
+          "total",
+          "more"
         ],
         "properties": {
           "guests": {
@@ -46781,6 +46987,12 @@
             "items": {
               "$ref": "#/components/schemas/FoundPerson"
             }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "more": {
+            "type": "boolean"
           }
         }
       },
@@ -48874,7 +49086,13 @@
         "type": "object",
         "required": [
           "person_id",
-          "name"
+          "name",
+          "allowed",
+          "reason",
+          "words",
+          "matched",
+          "same",
+          "here_today"
         ],
         "properties": {
           "birth_date": {
@@ -48915,6 +49133,24 @@
               "string",
               "null"
             ]
+          },
+          "allowed": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "words": {
+            "type": "string"
+          },
+          "matched": {
+            "type": "string"
+          },
+          "same": {
+            "type": "boolean"
+          },
+          "here_today": {
+            "type": "boolean"
           }
         }
       },
@@ -59802,6 +60038,31 @@
           "person_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "method_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "declined_on": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "declined_why": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -64359,6 +64620,20 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          },
+          "worked_out_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whoever worked it out, or made the key that did. They cannot approve it."
+          },
+          "worked_out_by_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -66254,7 +66529,8 @@
           "tax_rate",
           "counted",
           "on_hand",
-          "version"
+          "version",
+          "sold_lately"
         ],
         "properties": {
           "barcodes": {
@@ -66310,6 +66586,9 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          },
+          "sold_lately": {
+            "type": "integer"
           }
         }
       },
@@ -70269,9 +70548,382 @@
             "description": "Sent back to say that the payer agreed to these words and no others."
           }
         }
+      },
+      "InLine": {
+        "type": "object",
+        "required": [
+          "person_id",
+          "name",
+          "reason",
+          "words",
+          "since",
+          "mine"
+        ],
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "photo": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "words": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string"
+          },
+          "taken_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mine": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CameIn": {
+        "type": "object",
+        "required": [
+          "entry_id",
+          "happened_at",
+          "how",
+          "fresh",
+          "times"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "happened_at": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "photo": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "how": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "class": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "class_starts_local": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fresh": {
+            "type": "boolean"
+          },
+          "times": {
+            "type": "integer"
+          }
+        }
+      },
+      "Floor": {
+        "type": "object",
+        "required": [
+          "waiting",
+          "came_in",
+          "in_today"
+        ],
+        "properties": {
+          "waiting": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InLine"
+            }
+          },
+          "came_in": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CameIn"
+            }
+          },
+          "in_today": {
+            "type": "integer"
+          }
+        }
+      },
+      "TakeWaiting": {
+        "type": "object",
+        "required": [
+          "club_id"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "leaving": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "over": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TakenWaiting": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "person": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InLine"
+              }
+            ]
+          }
+        }
+      },
+      "LeaveWaiting": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "person_id"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "Loan": {
+        "type": "object",
+        "required": [
+          "id",
+          "item",
+          "lent_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "item": {
+            "type": "string"
+          },
+          "lent_at": {
+            "type": "string"
+          }
+        }
+      },
+      "NewLoan": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "person_id",
+          "item"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "item": {
+            "type": "string"
+          }
+        }
+      },
+      "TodayClass": {
+        "type": "object",
+        "required": [
+          "booking_id",
+          "session_id",
+          "name",
+          "starts_local",
+          "state"
+        ],
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "space": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "starts_local": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
+      "NewDeskCharge": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "person_id",
+          "method_id",
+          "amount_minor",
+          "owed_minor"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "method_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_minor": {
+            "type": "integer"
+          },
+          "owed_minor": {
+            "type": "integer"
+          },
+          "again": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DeskPlan": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "cadence",
+          "people_covered",
+          "currency",
+          "sold_lately"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "cadence": {
+            "type": "string"
+          },
+          "commitment_months": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "people_covered": {
+            "type": "integer"
+          },
+          "price_minor": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": "string"
+          },
+          "sold_lately": {
+            "type": "integer"
+          }
+        }
+      },
+      "DeskPlans": {
+        "type": "object",
+        "required": [
+          "plans",
+          "total"
+        ],
+        "properties": {
+          "plans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeskPlan"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
       }
     },
     "securitySchemes": {
+      "machine": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Harbor-Machine",
+        "description": "The key a machine got when it was paired."
+      },
       "member": {
         "type": "oauth2",
         "flows": {
@@ -70290,6 +70942,12 @@
         },
         "description": "A signed in member."
       },
+      "pairing_code": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Harbor-Pair",
+        "description": "The code that staff read out for a machine. It works once."
+      },
       "publishable_key": {
         "type": "apiKey",
         "in": "header",
@@ -70301,6 +70959,18 @@
         "in": "header",
         "name": "X-Api-Key",
         "description": "A secret key, for servers only. Never put it in a page or an app."
+      },
+      "sender_signature": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Harbor-Signature",
+        "description": "Signed with the secret of the sender."
+      },
+      "signing_link": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Harbor-Link",
+        "description": "The code from a link to sign."
       },
       "staff": {
         "type": "apiKey",

@@ -104,8 +104,10 @@ To let people in and to know who was in the building.
 | --- | --- | --- |
 | Each visit and each refusal at a door | `access.entry` | Stays without the person, for the numbers in reports |
 | Visits that were taken back | `access.entry_undone` | Stays. It hangs on a row that no longer names the person |
+| Who at the desk was helping them | `access.entry_taken` | Stays. It hangs on a row that no longer names the person |
 | Cards and codes that open a door | `access.entry_credential` | Deleted |
 | Guests they brought | `access.guest_pass` | Stays without the person, for the numbers in reports |
+| Things they borrowed at the desk | `desk.loan` | Deleted |
 
 ## Classes and bookings
 
