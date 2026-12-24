@@ -239,6 +239,7 @@ export const REFERENCE = [
       ["findPayments", "List payments", "Lists payments, newest first."],
       ["readPayment", "Get a payment", "Returns one payment, with what it paid for and what was refunded."],
       ["explainPayment", "Get the reason for a payment", "Says in a sentence what was charged and what is different from the month before, with causes that come to the difference."],
+      ["tracePayment", "Trace a payment", "Returns everything known about one payment: the bills and prices behind it, who asked for it, each question to the provider with its answer, refunds, disputes, the payout with its fee, and the entries in the books. What is not known yet is named under `missing`."],
       ["takePayment", "Create a payment", "Takes a payment. A payment method on file is charged, and the answer says how that went. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`."],
       ["refundPayment", "Refund a payment", "Refunds a payment or a part of it, the way it was paid."],
       ["askAboutPayment", "Refresh a payment", "Asks the provider again what became of a payment and its refunds."],
