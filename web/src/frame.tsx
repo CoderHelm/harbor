@@ -54,7 +54,7 @@ export function Frame({ session, above, alone, children }: { session: Session; a
           <header className="topbar">
             <button type="button" ref={button} className="icon-button only-small" aria-expanded={open} aria-controls="menu" aria-label={open ? "Close the menu" : "Menu"} onClick={() => setOpen(!open)}><Icon name={open ? "close" : "menu"} /></button>
             <ScopeSwitch />
-            <button type="button" className="find" onClick={() => setFinding(true)} aria-label="Search everything"><Icon name="search" size={16} /><span>Search members, invoices, products</span><kbd>{command} K</kbd></button>
+            <button type="button" className="find" onClick={() => setFinding(true)}><Icon name="search" size={16} /><span>Search members, invoices, products</span><kbd aria-hidden="true">{command} K</kbd></button>
             <div className="tools">
               <Approvals session={session} />
               <Jobs />
@@ -135,7 +135,7 @@ function ScopeSwitch() {
   const rows = useMemo(() => {
     const zone = (z: string) => z.split("/").at(-1)!.replaceAll("_", " ");
     const all: Found[] = [
-      { id: "all", name: "All clubs", detail: many(clubs.length, "club") },
+      { id: "all", name: clubs.length > 1 ? `All ${count(clubs.length)} clubs` : "All clubs" },
       ...regions.map((r) => ({ id: `region:${r.id}`, name: r.name, detail: many(r.clubs.length, "club"), group: "regions" })),
       ...clubs.map((c) => ({ id: `club:${c.id}`, name: c.name, detail: [regions.find((r) => r.clubs.includes(c.id))?.name ?? zone(c.time_zone), c.currency].join(", "), group: "clubs" })),
     ];

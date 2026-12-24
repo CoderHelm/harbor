@@ -20,3 +20,4 @@ export * from "./ui/filters";
 export * from "./ui/form";
 export * from "./ui/states";
 export * from "./ui/list-page";
+export { Many } from "./ui/many";

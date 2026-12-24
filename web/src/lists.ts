@@ -76,6 +76,14 @@ export function useList<T extends { id: string }>(name: string, question: Questi
   if (kept.has(key)) shown.current = key;
   const list = kept.get(shown.current);
 
+  /** Marks the part between two marks once more, so that a jump lands within a page of its row. */
+  const within = useCallback(async (mark: Mark, next?: Mark) => {
+    const m = await read<Marks>(`/v1/${name}/marks`, { ...params, after: mark.after ?? undefined, until: next?.after ?? undefined });
+    const fine = m.marks.map((x, i) => ({ ...x, after: i ? x.after : mark.after, position: mark.position + x.position })), was = kept.get(key);
+    if (was?.marks) kept.set(key, { ...was, marks: [...was.marks.filter((x) => x.after !== mark.after), ...fine].sort((x, y) => x.position - y.position) });
+    return fine;
+  }, [kept, key, name, params]);
+
   /** Brings the rows from `from` to `to`. */
   const need = useCallback((from: number, to: number) => {
     const its = kept.get(key);
@@ -92,21 +100,32 @@ export function useList<T extends { id: string }>(name: string, question: Questi
     if (below?.prev) return void get(`before ${below.prev}`, { before: below.prev }, add((a) => Math.max(0, below.at - a.rows.length), null));
     if (!its.marks) return void marks().then((m) => { const was = kept.get(key); if (was) kept.set(key, { ...was, marks: m }); if (now.current === key) draw(); }, () => undefined);
     const mark = its.marks.findLast((m) => m.position <= first);
+    // In a long list the marks lie far apart. Then the part between two of them is marked once more.
+    const next = its.marks[its.marks.indexOf(mark!) + 1], far = (next?.position ?? its.total.count) - (mark?.position ?? 0) > PAGE;
+    const part = `part ${key} ${mark?.after} ${next?.after}`;
+    if (mark && far && !asked.has(part)) {
+      asked.add(part);
+      // When it fails the part stays noted, and the rows come from the mark before.
+      return void within(mark, next).catch(() => undefined).finally(() => { if (now.current === key) draw(); });
+    }
     if (mark?.after) void get(`after ${mark.after}`, { after: mark.after }, add(() => mark.position, mark.after));
-  }, [get, kept, key, marks]);
+  }, [asked, get, kept, key, marks, within]);
 
   return {
     row: (n: number): T | undefined => { const b = list?.blocks.find((x) => n >= x.at && n < x.at + x.rows.length); return b?.rows[n - b.at]; },
     need, total: list?.total, sums: list?.sums,
     /** The marks of the list, for the scroll bar: a jump lands on one of them. */
     markAt: (n: number) => list?.marks?.findLast((m) => m.position <= n)?.position,
-    /** The place where a letter, a day or an amount begins, as near as the marks know it. */
+    /** The place where a letter, a day or an amount begins. */
     placeOf: async (value: string) => {
-      const all = await marks(), was = kept.get(key);
+      const all = kept.get(key)?.marks ?? await marks(), was = kept.get(key), down = params.sort?.startsWith("-") ? -1 : 1;
       if (was && !was.marks) kept.set(key, { ...was, marks: all });
-      const down = params.sort?.startsWith("-") ? -1 : 1;
-      const past = all.findIndex((m, i) => i > 0 && m.value.localeCompare(value, undefined, { sensitivity: "base", numeric: true }) * down >= 0);
-      return all[past < 0 ? all.length - 1 : past - 1]?.position ?? 0;
+      const before = (in_: Mark[]) => { const past = in_.findIndex((m, i) => i > 0 && m.value.localeCompare(value, undefined, { sensitivity: "base", numeric: true }) * down >= 0); return past < 0 ? in_.length - 1 : past - 1; };
+      const n = before(all), next = all[n + 1], fine = (next?.position ?? was?.total.count ?? 0) - (all[n]?.position ?? 0) > PAGE ? await within(all[n]!, next).catch(() => [all[n]!]) : [all[n]!];
+      const mark = fine[before(fine)] ?? all[n]!;
+      const ask = (extra: Record<string, string | undefined>, limit: number) => read<Answer<T>>(`/v1/${name}/page`, { ...params, ...extra, limit });
+      const [first, page] = await Promise.all([ask({ starts: value }, 1), ask({ after: mark.after ?? undefined }, 200)]);
+      return mark.position + Math.max(0, page.rows.findIndex((r) => r.id === first.rows[0]?.id));
     },
     /** Which question the rows in sight answer. */ answers: shown.current, ready: list !== undefined,
     busy: on && shown.current !== key && failed.current?.key !== key,
@@ -118,7 +137,7 @@ export function useList<T extends { id: string }>(name: string, question: Questi
 export type List<T extends { id: string }> = ReturnType<typeof useList<T>>;
 
 /** One found by a picker. `number` and `detail` tell two with one name apart. */
-export type Found = { id: string; name: string; number?: string | null; detail?: string | null; /** Such as "Free". */ state?: string | null; /** Why it is no good choice. */ problem?: string | null; group?: string | null; /** False when the server would refuse it. */ can?: boolean };
+export type Found = { id: string; name: string; number?: string | null; detail?: string | null; /** Such as "Free". */ state?: string | null; /** Why it is no good choice. */ problem?: string | null; group?: string | null; /** It can be chosen, and the server wants to know why. */ asks_reason?: boolean; /** False when the server would refuse it. */ can?: boolean };
 export type Finding = { rows: Found[]; more?: boolean };
 export type Find = { key: unknown[]; get: (q: { search: string; ids?: string[] }) => Promise<Finding> };
 

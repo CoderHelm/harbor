@@ -6,16 +6,17 @@ import { Button } from "./button";
 import { parted } from "./words";
 
 /** The head of a page: its name, one plain fact, and at most one black button. `initials` is for the page of a person. */
-export function Page({ title, beside, about, actions, initials, fill, children }: { title: string; /** Beside the title, such as the arrows to another week. */ beside?: ReactNode; about?: ReactNode; actions?: ReactNode; initials?: string; /** Takes the whole height under the bar, and what is in it scrolls by itself. */ fill?: boolean; children: ReactNode }) {
+export function Page({ title, beside, views, about, actions, initials, fill, children }: { title: string; /** Beside the title, such as the arrows to another week. */ beside?: ReactNode; /** The views of a list, in one line with the title. */ views?: ReactNode; about?: ReactNode; actions?: ReactNode; initials?: string; /** Takes the whole height under the bar, and what is in it scrolls by itself. */ fill?: boolean; children: ReactNode }) {
   useEffect(() => { document.title = `${title} · Harbor`; }, [title]);
   const head = (
       <header className={initials ? "top person" : "top"}>
         {initials && <span className="initials" aria-hidden="true">{lettersOf(initials)}</span>}
         <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && <p>{parted(about)}</p>}</div>
+        {views}
         {actions && <div className="actions">{actions}</div>}
       </header>
   );
-  return fill ? <div className="fill">{head}<div className="fill-body">{children}</div></div> : <>{head}{children}</>;
+  return fill ? <div className="whole">{head}<div className="whole-in">{children}</div></div> : <>{head}{children}</>;
 }
 
 /** Ana Reyes is AR. */
