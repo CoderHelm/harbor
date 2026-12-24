@@ -53,14 +53,15 @@ CREATE TABLE bookings.pack_line (
   -- how many sessions the pack has more or fewer, and how many more or fewer are used
   sessions      int NOT NULL DEFAULT 0,
   used          int NOT NULL DEFAULT 0,
-  booking_id    uuid REFERENCES bookings.booking (id),
+  -- empty once the booking is erased. The line and its numbers stay
+  booking_id    uuid REFERENCES bookings.booking (id) ON DELETE SET NULL,
   sale_line_id  uuid REFERENCES desk.sale_line (id),
   ends_was      date,
   ends_now      date,
   reason        text,
   actor         jsonb NOT NULL,
   created_at    timestamptz NOT NULL DEFAULT now(),
-  CHECK ((kind IN ('taken', 'given_back')) = (booking_id IS NOT NULL)),
+  CHECK (booking_id IS NULL OR kind IN ('taken', 'given_back')),
   CHECK (kind <> 'taken' OR (sessions, used) = (0, 1)),
   CHECK (kind <> 'given_back' OR (sessions, used) = (0, -1)),
   CHECK (kind <> 'added' OR (sessions > 0 AND used = 0)),
@@ -70,6 +71,14 @@ CREATE TABLE bookings.pack_line (
 );
 CREATE INDEX pack_line_pack ON bookings.pack_line (pack_id, number);
 CREATE INDEX pack_line_booking ON bookings.pack_line (booking_id) WHERE booking_id IS NOT NULL;
+
+-- A new line about a session names its booking.
+CREATE FUNCTION bookings.pack_line_names_booking() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'a session of pack % is taken or given back without a booking', NEW.pack_id USING ERRCODE = 'check_violation', CONSTRAINT = 'pack_line_names_booking';
+END $$;
+CREATE TRIGGER pack_line_names_booking BEFORE INSERT ON bookings.pack_line FOR EACH ROW
+  WHEN (NEW.kind IN ('taken', 'given_back') AND NEW.booking_id IS NULL) EXECUTE FUNCTION bookings.pack_line_names_booking();
 
 INSERT INTO bookings.pack_line (pack_id, kind, sessions, used, ends_now, actor, created_at)
   SELECT id, 'before', sessions, used, expires_on, made_by, created_at FROM bookings.pack ORDER BY created_at, id;

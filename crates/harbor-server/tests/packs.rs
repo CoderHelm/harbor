@@ -439,6 +439,23 @@ async fn numbers_and_lines_cannot_part(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_history_stays_whole_when_a_booking_is_erased(pool: PgPool) {
+    let s = Shop::open(pool).await;
+    s.covers().await;
+    let pack = s.sold().await["lines"][0]["pack_id"].clone();
+    let class = s.town.add(&at(3, "18:00"), json!({})).await;
+    assert_eq!(s.book(&class, s.p.ada).await.status, 201);
+    s.town.sql("DELETE FROM bookings.booking WHERE pack_id IS NOT NULL").await.unwrap();
+    let now = s.pack(&pack).await;
+    assert_eq!((&now["pack"]["used"], &now["pack"]["left"]), (&json!(1), &json!(9)));
+    let line = &now["lines"][0];
+    assert_eq!((&line["kind"], &line["booking_id"], &line["class"], &line["used_by"]), (&json!("taken"), &json!(null), &json!(null), &json!(null)));
+    let unnamed =
+        "INSERT INTO bookings.pack_line (pack_id, kind, used, actor) SELECT id, 'given_back', -1, '{}' FROM bookings.pack; UPDATE bookings.pack SET used = 0";
+    assert!(s.town.sql(unnamed).await.is_err(), "a new line names its booking");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn somebody_is_told_once_before_a_pack_ends(pool: PgPool) {
     let s = Shop::open(pool).await;
     s.covers().await;
