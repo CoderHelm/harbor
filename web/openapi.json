@@ -14852,7 +14852,7 @@
         "tags": [
           "Reports"
         ],
-        "summary": "The rows one number counts on a day, by name. For what is about a person it also takes the permission to see people there.",
+        "summary": "The rows one number counts on a day: classes by the time they begin, people by name. For what is about a person it also takes the permission to see people there.",
         "operationId": "listReportRows",
         "parameters": [
           {

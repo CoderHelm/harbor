@@ -4617,7 +4617,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The rows one number counts on a day, by name. For what is about a person it also takes the permission to see people there. */
+        /** The rows one number counts on a day: classes by the time they begin, people by name. For what is about a person it also takes the permission to see people there. */
         get: operations["listReportRows"];
         put?: never;
         post?: never;

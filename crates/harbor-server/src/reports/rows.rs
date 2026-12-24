@@ -69,11 +69,15 @@ pub struct ReportRow {
     pub late_cancellations: Option<i64>,
     /// People booked, and nobody said who came.
     pub not_marked: Option<bool>,
+    /// What it is ordered by.
+    #[serde(skip)]
+    #[schema(ignore)]
+    place: String,
 }
 
 type Cursor = (String, Uuid);
 
-/// The rows one number counts on a day, by name. For what is about a person it also takes the permission to see people there.
+/// The rows one number counts on a day: classes by the time they begin, people by name. For what is about a person it also takes the permission to see people there.
 #[utoipa::path(get, path = "/v1/reports/rows/page", operation_id = "listReportRows", tag = "Reports", params(ReportRowsAsked),
     responses((status = 200, body = ReportRows), (status = 422, body = crate::error::Problem)))]
 pub async fn report_rows(State(app): State<App>, caller: Caller, Query(q): Query<ReportRowsAsked>) -> Result<Json<ReportRows>> {
@@ -109,31 +113,28 @@ pub async fn report_rows(State(app): State<App>, caller: Caller, Query(q): Query
     let shown = if classes {
         "SELECT x.about AS id, coalesce(s.title, a.name) AS name, x.club_id, c.name AS club_name, x.value, NULL::uuid AS person_id, NULL::text AS plan, NULL::date AS last_day,
            NULL::boolean AS taken_back, to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, x.parts[2] AS places, x.parts[3] AS booked,
-           x.parts[4] AS no_shows, x.parts[5] AS late_cancellations, x.parts[6] = 1 AS not_marked
+           x.parts[4] AS no_shows, x.parts[5] AS late_cancellations, x.parts[6] = 1 AS not_marked,
+           to_char(s.starts_at AT TIME ZONE c.time_zone, 'HH24:MI ') || lower(coalesce(s.title, a.name)) AS place
          FROM counted x JOIN platform.club c ON c.id = x.club_id JOIN bookings.session s ON s.id = x.about JOIN bookings.activity a ON a.id = s.activity_id"
     } else {
         "SELECT x.about AS id, coalesce(p.first_name || ' ' || p.last_name, '') AS name, x.club_id, c.name AS club_name, x.value, p.id AS person_id, l.name AS plan,
            m.ends_on AS last_day, x.parts[1] = 1 AS taken_back, NULL::text AS starts_local, NULL::bigint AS places, NULL::bigint AS booked, NULL::bigint AS no_shows,
-           NULL::bigint AS late_cancellations, NULL::boolean AS not_marked
+           NULL::bigint AS late_cancellations, NULL::boolean AS not_marked, lower(coalesce(p.first_name || ' ' || p.last_name, '')) AS place
          FROM counted x JOIN platform.club c ON c.id = x.club_id JOIN memberships.membership m ON m.id = x.about JOIN catalog.plan l ON l.id = m.plan_id
          LEFT JOIN LATERAL (SELECT person_id FROM memberships.membership_person WHERE membership_id = m.id ORDER BY (role = 'holder') DESC, starts_on DESC, id LIMIT 1) h ON true
          LEFT JOIN people.person p ON p.id = h.person_id"
     };
     let sql = format!(
-        "WITH counted AS ({}), shown AS ({shown}) SELECT * FROM shown WHERE $3::text IS NULL OR (lower(name), id) > ($3, $4) ORDER BY lower(name), id LIMIT $5",
+        "WITH counted AS ({}), shown AS ({shown}) SELECT * FROM shown WHERE $3::text IS NULL OR (place, id) > ($3, $4) ORDER BY place, id LIMIT $5",
         number.counted
     );
-    let (name, id) = after.unzip();
+    let (place, id) = after.unzip();
     let mut rows: Vec<ReportRow> =
-        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(&clubs).bind(vec![q.day]).bind(name).bind(id).bind(limit + 1).fetch_all(&mut *tx).await?;
-    // Compared as the database orders them, so its own lower case goes into the cursor.
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(&clubs).bind(vec![q.day]).bind(place).bind(id).bind(limit + 1).fetch_all(&mut *tx).await?;
     let more = rows.len() as i64 > limit;
     rows.truncate(limit as usize);
     let next = match rows.last().filter(|_| more) {
-        Some(last) => {
-            let name: String = sqlx::query_scalar("SELECT lower($1)").bind(&last.name).fetch_one(&mut *tx).await?;
-            Some(BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(&(name, last.id))?))
-        }
+        Some(last) => Some(BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(&(&last.place, last.id))?)),
         None => None,
     };
     if number.code != CANCELLED {
