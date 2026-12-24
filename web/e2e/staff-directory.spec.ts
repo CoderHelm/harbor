@@ -82,6 +82,7 @@ test("the company directory is asked of everyone, and the emergency administrato
   link("iris@tidewater.example.com", "Iris Vale");
   await grace.goto("/settings/staff");
   await grace.getByRole("link", { name: "Iris Vale" }).click();
+  await grace.getByRole("link", { name: "Change role or access" }).click();
   await grace.getByRole("button", { name: "Add a role" }).click();
   await grace.getByRole("combobox", { name: "Role" }).selectOption({ label: "Finance" });
   await grace.getByRole("button", { name: "Save role" }).click();
@@ -95,7 +96,9 @@ test("the company directory is asked of everyone, and the emergency administrato
   await grace.getByRole("button", { name: "Save role" }).click();
   await expect(grace.getByText("Role saved.")).toBeVisible();
   await grace.goto("/settings/staff");
-  await expect(grace.getByText("Finance waits for the company directory")).toBeVisible();
+  await expect(grace.getByRole("gridcell", { name: "Finance waits for directory" })).toBeVisible();
+  await grace.goto("/settings/staff?view=directory");
+  await expect(grace.getByText("1 person", { exact: true })).toBeVisible();
   await works(grace, "users");
   await withLink(iris, "iris@tidewater.example.com", "Iris Vale");
   await expect(iris.getByRole("heading", { name: "Sign in with the company directory" })).toBeVisible();
