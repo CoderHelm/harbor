@@ -1,0 +1,81 @@
+name: Browser
+
+on:
+  push:
+    branches: ["try-*"]
+
+permissions:
+  contents: read
+
+env:
+  DATABASE_URL: postgres://harbor:harbor@127.0.0.1:5432/harbor
+
+jobs:
+  browser:
+    name: Browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: harbor
+          POSTGRES_PASSWORD: harbor
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: The API as this commit has it, and the types made from it
+        run: |
+          mkdir -p web/dist && echo '<!doctype html>' > web/dist/index.html
+          cargo run --locked -- openapi > /tmp/openapi.json && cp /tmp/openapi.json web/openapi.json
+          (cd web && npm ci && npm run api)
+          (cd packages && npm ci && npm run api)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: types
+          path: |
+            web/openapi.json
+            web/src/schema.d.ts
+            packages/client/src/schema.d.ts
+      - run: npm run build
+        working-directory: web
+      - run: cargo build --locked
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: In a browser
+        run: |
+          ./target/debug/harbor demo
+          (./target/debug/harbor serve > "$RUNNER_TEMP/harbor.log" 2>&1 &)
+          curl --retry 20 --retry-delay 1 --retry-connrefused --retry-all-errors -fsS http://127.0.0.1:4600/v1/health
+          cd web && npx playwright test privacy.spec.ts stored.spec.ts desk.spec.ts pages.spec.ts
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures
+          path: |
+            web/shots/privacy-*
+            web/shots/desk-*
+            web/test-results
+          retention-days: 2
+          if-no-files-found: ignore
+      - if: failure()
+        run: tail -n 60 "$RUNNER_TEMP"/harbor.log
+      - name: What a club's own site stores
+        if: ${{ !cancelled() }}
+        env:
+          PSQL: psql ${{ env.DATABASE_URL }}
+        run: |
+          (cd packages && npm run build)
+          (cd examples/club-site && npm ci && npm run build && npx playwright install --with-deps chromium)
+          fuser -k 4600/tcp || true
+          (./target/debug/harbor serve --sample-parts > "$RUNNER_TEMP/harbor2.log" 2>&1 &)
+          curl --retry 20 --retry-delay 1 --retry-connrefused --retry-all-errors -fsS http://127.0.0.1:4600/v1/health
+          npm --prefix examples/club-site test
