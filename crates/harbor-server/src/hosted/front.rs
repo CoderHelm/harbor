@@ -7,7 +7,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Request, State};
+use axum::extract::{Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -17,9 +17,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::OnceCell;
 use tower::ServiceExt;
-use uuid::Uuid;
 
-use super::{Limits, Place, Places, Staff, ask_keeper};
+use super::{Limits, Place, Places, ROLES, Staff, ask_keeper};
 use crate::app::{App, dress, on, routes};
 use crate::auth::{self, Cookie, SAME_SITE_HEADER};
 use crate::error::{Error, Result};
@@ -127,7 +126,7 @@ async fn pass_on(State(demo): State<Arc<Demo>>, mut request: Request) -> Result<
 #[derive(Serialize)]
 struct Visit {
     ends_at: DateTime<Utc>,
-    /// Who the visitor can be. One when all staff can do the same.
+    /// Whom the visitor can be.
     staff: Vec<Staff>,
 }
 
@@ -149,8 +148,9 @@ fn standing(status: StatusCode, state: &str, next: Option<DateTime<Utc>>) -> Res
 }
 
 /// Lets a visitor in. Asked again every few seconds until it says `ready`.
-async fn start(State(demo): State<Arc<Demo>>, address: Option<Extension<Address>>, headers: HeaderMap) -> Result<Response> {
+async fn start(State(demo): State<Arc<Demo>>, Query(be): Query<Be>, address: Option<Extension<Address>>, headers: HeaderMap) -> Result<Response> {
     same_site(&headers)?;
+    let role = be.role()?;
     let main = &demo.main;
     match tokio::time::timeout(PATIENCE, main.pool.acquire()).await {
         Ok(Ok(_)) => {}
@@ -161,8 +161,7 @@ async fn start(State(demo): State<Arc<Demo>>, address: Option<Extension<Address>
     }
     demo.sound().await?;
     if let Some(place) = demo.find(&headers).await? {
-        let who = place.staff.first().map(|s| s.id);
-        return enter(&demo, &headers, place, who, None).await;
+        return enter(&demo, &headers, place, role, None).await;
     }
 
     let from = from(address.as_ref().map_or("", |a| &a.0.0));
@@ -200,17 +199,23 @@ async fn start(State(demo): State<Arc<Demo>>, address: Option<Extension<Address>
     }
     let Some((name, staff)) = taken else { return Ok(standing(StatusCode::ACCEPTED, "making", None)) };
     let place = Place { name, ends_at, staff: serde_json::from_value(staff)? };
-    let who = place.staff.first().map(|s| s.id);
-    enter(&demo, &headers, place, who, Some(&secret)).await
+    enter(&demo, &headers, place, role, Some(&secret)).await
 }
 
-/// Signs the visitor in to their copy as one of its staff.
-async fn enter(demo: &Demo, headers: &HeaderMap, place: Place, who: Option<Uuid>, secret: Option<&str>) -> Result<Response> {
+/// Signs the visitor in to their copy as the one who has this role. Whoever they were before is signed out.
+async fn enter(demo: &Demo, headers: &HeaderMap, place: Place, role: &str, secret: Option<&str>) -> Result<Response> {
     let ends_at = place.ends_at;
     let left = (ends_at - Utc::now()).num_seconds().max(0);
-    let who = who.ok_or_else(|| Error::Broken(anyhow::anyhow!("a copy of the demo has no staff")))?;
+    let who =
+        place.staff.iter().find(|s| s.role == role).map(|s| s.id).ok_or_else(|| Error::Broken(anyhow::anyhow!("a copy of the demo has nobody for {role}")))?;
     let app = demo.places.app(place);
     let mut tx = app.pool.begin().await?;
+    if let Some(old) = Cookie::Session.read(&app, headers) {
+        sqlx::query("UPDATE platform.staff_session SET ended_at = now() WHERE token_hash = $1 AND ended_at IS NULL")
+            .bind(auth::hash(&old))
+            .execute(&mut *tx)
+            .await?;
+    }
     let (token, _) = signin::start(&mut tx, who, None, &signin::device(headers)).await?;
     // A visitor has nothing to prove who they are with, so they are never asked to do it again.
     sqlx::query("UPDATE platform.staff_session SET proved_at = $2 WHERE token_hash = $1").bind(auth::hash(&token)).bind(ends_at).execute(&mut *tx).await?;
@@ -225,19 +230,25 @@ async fn enter(demo: &Demo, headers: &HeaderMap, place: Place, who: Option<Uuid>
     Ok(reply)
 }
 
+/// The role to come in with.
 #[derive(Deserialize)]
 struct Be {
-    id: Uuid,
+    #[serde(rename = "as")]
+    role: Option<String>,
 }
 
-/// Become another of the invented staff, to see what their role allows.
+impl Be {
+    fn role(&self) -> Result<&'static str> {
+        let Some(role) = &self.role else { return Ok(ROLES[0].0) };
+        ROLES.iter().map(|r| r.0).find(|r| r == role).ok_or_else(|| Error::not_found("role"))
+    }
+}
+
+/// Become another of the invented staff: a new session of that person, with what their role allows.
 async fn switch(State(demo): State<Arc<Demo>>, headers: HeaderMap, Json(body): Json<Be>) -> Result<Response> {
     same_site(&headers)?;
     let place = demo.find(&headers).await?.ok_or_else(Error::signed_out)?;
-    if !place.staff.iter().any(|s| s.id == body.id) {
-        return Err(Error::not_found("member of staff"));
-    }
-    enter(&demo, &headers, place, Some(body.id), None).await
+    enter(&demo, &headers, place, body.role()?, None).await
 }
 
 /// Files as another system might write them, to try a move with. Nobody in them is real.
