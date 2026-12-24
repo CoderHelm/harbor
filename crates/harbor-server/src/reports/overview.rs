@@ -262,7 +262,7 @@ impl Known<'_> {
 }
 
 /// To one place after the point.
-fn percent(now: i64, before: i64) -> Option<f64> {
+pub(super) fn percent(now: i64, before: i64) -> Option<f64> {
     (before >= 50).then(|| ((now - before) as f64 * 1000.0 / before as f64).round() / 10.0)
 }
 

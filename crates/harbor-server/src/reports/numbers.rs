@@ -35,6 +35,23 @@ pub const JOINED: &str = "joined";
 pub const CANCELLED: &str = "cancelled";
 pub const ATTENDANCE: &str = "attendance";
 
+/// Which sessions are a class, and which of them count, for the clubs $1 and the days $2. The number of a day and the
+/// report over many days both begin here.
+macro_rules! classes {
+    (from) => {
+        "bookings.session s JOIN bookings.activity a ON a.id = s.activity_id JOIN bookings.activity_kind k ON k.code = a.kind AND k.books = 'place'"
+    };
+    (which) => {
+        "s.club_id = ANY($1) AND s.on_date = ANY($2) AND s.state = 'published'"
+    };
+    (not_marked) => {
+        "(s.taken > 0 AND s.came + s.missed = 0 AND s.ends_at < now())"
+    };
+}
+pub(super) const CLASSES: &str = classes!(from);
+pub(super) const CLASSES_OF: &str = classes!(which);
+pub(super) const NOT_MARKED: &str = classes!(not_marked);
+
 /// Each query takes the clubs as $1 and the days as $2. It answers one row for every thing it counts: what it is about,
 /// the club, the day, what it adds to the number, and what it adds to the parts, in their order.
 pub static NUMBERS: [Number; 3] = [
@@ -83,10 +100,14 @@ pub static NUMBERS: [Number; 3] = [
             also("late_cancellations", "Late cancellations"),
             also("not_marked", "Classes not marked"),
         ],
-        counted: "SELECT s.id AS about, s.club_id, s.on_date AS day, s.came::bigint AS value,
-              ARRAY[1, s.capacity, s.taken, s.missed, s.cancelled_late, (s.taken > 0 AND s.came + s.missed = 0 AND s.ends_at < now())::int]::bigint[] AS parts
-            FROM bookings.session s JOIN bookings.activity a ON a.id = s.activity_id JOIN bookings.activity_kind k ON k.code = a.kind AND k.books = 'place'
-            WHERE s.club_id = ANY($1) AND s.on_date = ANY($2) AND s.state = 'published'",
+        counted: concat!(
+            "SELECT s.id AS about, s.club_id, s.on_date AS day, s.came::bigint AS value, ARRAY[1, s.capacity, s.taken, s.missed, s.cancelled_late, ",
+            classes!(not_marked),
+            "::int]::bigint[] AS parts FROM ",
+            classes!(from),
+            " WHERE ",
+            classes!(which)
+        ),
     },
 ];
 

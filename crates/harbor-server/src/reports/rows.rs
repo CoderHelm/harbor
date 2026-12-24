@@ -8,6 +8,7 @@ use sqlx::FromRow;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::attendance::{LED, key, reach};
 use super::numbers::{ATTENDANCE, CANCELLED, find};
 use super::{moment, reaches, scope};
 use crate::app::App;
@@ -20,6 +21,11 @@ pub struct ReportRowsAsked {
     /// The code of the number, such as `joined`.
     pub number: String,
     pub day: NaiveDate,
+    /// The first day, when it is about several. Then `day` is the last one.
+    pub from: Option<NaiveDate>,
+    /// Only the classes of one row of the attendance report: `class`, `coach`, `room`, `hour`, `weekday` or `club`, and in `key` the id of that row.
+    pub by: Option<String>,
+    pub key: Option<String>,
     /// `club:<id>` for one club. Left out is every club you may see.
     pub scope: Option<String>,
     /// What `next` said on the page before.
@@ -88,13 +94,24 @@ pub struct ReportRow {
 
 type Cursor = (String, Uuid);
 
-/// The rows one number counts on a day: classes by the time they begin, people by name. For what is about a person it also takes the permission to see people there.
+/// The rows one number counts on a day or over several: classes by the time they begin, people by the day and then by name. For what is about a person it also takes the permission to see people there.
 #[utoipa::path(get, path = "/v1/reports/rows/page", operation_id = "listReportRows", tag = "Reports", params(ReportRowsAsked),
     responses((status = 200, body = ReportRows), (status = 422, body = crate::error::Problem)))]
 pub async fn report_rows(State(app): State<App>, caller: Caller, Query(q): Query<ReportRowsAsked>) -> Result<Json<ReportRows>> {
     let number = find(&q.number).ok_or_else(|| Error::invalid("number", "There is no such number."))?;
     let classes = number.code == ATTENDANCE;
+    let only_key = match (q.by.as_deref(), &q.key) {
+        (None, None) => None,
+        (Some(by), Some(_)) if classes => Some((by, key(by).ok_or_else(|| Error::invalid("by", "Choose class, coach, room, hour, weekday or club."))?)),
+        _ => return Err(Error::invalid("by", "Only classes have rows by this, and it takes a key.")),
+    };
+    let from = q.from.unwrap_or(q.day);
+    if !(0..364).contains(&(q.day - from).num_days()) {
+        return Err(Error::invalid("from", "Choose a span of 1 day to 52 weeks."));
+    }
+    let days: Vec<NaiveDate> = from.iter_days().take_while(|d| *d <= q.day).collect();
     let mine = caller.clubs(number.needs)?;
+    let split = if let Some(("coach", _)) = only_key { reach(&caller, "coach")?.1 } else { None };
     let people = if classes { None } else { caller.clubs("people.read")? };
     let after: Option<Cursor> = match q.after.as_deref() {
         None => None,
@@ -108,16 +125,24 @@ pub async fn report_rows(State(app): State<App>, caller: Caller, Query(q): Query
     };
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let mut tx = moment(&app).await?;
-    let sees = |club: Uuid| reaches(&mine, club) && reaches(&people, club);
+    let sees = |club: Uuid| reaches(&mine, club) && reaches(&people, club) && reaches(&split, club);
     let only = scope(&mut tx, q.scope.as_deref(), sees).await?;
     let clubs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.club WHERE $1::uuid IS NULL OR id = $1").bind(only).fetch_all(&mut *tx).await?;
     let clubs: Vec<Uuid> = clubs.into_iter().filter(|c| sees(*c)).collect();
 
+    // The key is $3 in both questions, and always asked for, so that it is never left without a use.
+    let those = match only_key {
+        Some((_, key)) => format!(
+            "WHERE EXISTS (SELECT 1 FROM bookings.session s JOIN platform.club c ON c.id = s.club_id {} WHERE s.id = x.about AND coalesce({key}, 'none') = $3)",
+            if key.starts_with("st.") { LED } else { "" }
+        ),
+        None => "WHERE $3::text IS NULL".into(),
+    };
     let total = match after {
         Some(_) => None,
         None => {
-            let sql = format!("SELECT count(*), coalesce(sum(value), 0)::bigint FROM ({}) x", number.counted);
-            let (count, value) = sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(&clubs).bind(vec![q.day]).fetch_one(&mut *tx).await?;
+            let sql = format!("SELECT count(*), coalesce(sum(value), 0)::bigint FROM ({}) x {those}", number.counted);
+            let (count, value) = sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(&clubs).bind(&days).bind(&q.key).fetch_one(&mut *tx).await?;
             Some(ReportRowsTotal { count, exact: true, value })
         }
     };
@@ -126,28 +151,28 @@ pub async fn report_rows(State(app): State<App>, caller: Caller, Query(q): Query
            NULL::boolean AS taken_back, to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, x.parts[2] AS places, x.parts[3] AS booked,
            x.parts[4] AS no_shows, x.parts[5] AS late_cancellations, x.parts[6] = 1 AS not_marked,
            NULL::date AS starts_on, NULL::bigint AS price_minor, NULL::text AS currency, NULL::text AS every, NULL::text AS sold_by, NULL::text AS came_by,
-           to_char(s.starts_at AT TIME ZONE c.time_zone, 'HH24:MI ') || lower(coalesce(s.title, a.name)) AS place
+           to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD HH24:MI ') || lower(coalesce(s.title, a.name)) AS place
          FROM counted x JOIN platform.club c ON c.id = x.club_id JOIN bookings.session s ON s.id = x.about JOIN bookings.activity a ON a.id = s.activity_id"
     } else {
         "SELECT x.about AS id, coalesce(p.first_name || ' ' || p.last_name, '') AS name, x.club_id, c.name AS club_name, x.value, p.id AS person_id, l.name AS plan,
            m.ends_on AS last_day, x.parts[1] = 1 AS taken_back, NULL::text AS starts_local, NULL::bigint AS places, NULL::bigint AS booked, NULL::bigint AS no_shows,
            NULL::bigint AS late_cancellations, NULL::boolean AS not_marked,
            m.starts_on, price.amount_minor AS price_minor, price.currency::text AS currency, l.billing_cadence AS every,
-           CASE WHEN b.how = 'joined' THEN b.made_by ->> 'name' END AS sold_by, CASE WHEN b.how = 'brought_in' THEN 'import' ELSE b.made_by ->> 'kind' END AS came_by, lower(coalesce(p.first_name || ' ' || p.last_name, '')) AS place
+           CASE WHEN b.how = 'joined' THEN b.made_by ->> 'name' END AS sold_by, CASE WHEN b.how = 'brought_in' THEN 'import' ELSE b.made_by ->> 'kind' END AS came_by, x.day || ' ' || lower(coalesce(p.first_name || ' ' || p.last_name, '')) AS place
          FROM counted x JOIN platform.club c ON c.id = x.club_id JOIN memberships.membership m ON m.id = x.about JOIN catalog.plan l ON l.id = m.plan_id
          LEFT JOIN memberships.membership_start b ON b.membership_id = m.id
          LEFT JOIN LATERAL (SELECT amount_minor, currency FROM memberships.membership_price_line WHERE membership_id = m.id AND NOT for_a_while
-           ORDER BY (reason = 'imported' AND b.membership_id IS NULL) DESC, (starts_on <= ($2::date[])[1]) DESC, starts_on DESC LIMIT 1) price ON true
+           ORDER BY (reason = 'imported' AND b.membership_id IS NULL) DESC, (starts_on <= x.day) DESC, starts_on DESC LIMIT 1) price ON true
          LEFT JOIN LATERAL (SELECT person_id FROM memberships.membership_person WHERE membership_id = m.id ORDER BY (role = 'holder') DESC, starts_on DESC, id LIMIT 1) h ON true
          LEFT JOIN people.person p ON p.id = h.person_id"
     };
     let sql = format!(
-        "WITH counted AS ({}), shown AS ({shown}) SELECT * FROM shown WHERE $3::text IS NULL OR (place, id) > ($3, $4) ORDER BY place, id LIMIT $5",
+        "WITH counted AS (SELECT * FROM ({}) x {those}), shown AS ({shown}) SELECT * FROM shown WHERE $4::text IS NULL OR (place, id) > ($4, $5) ORDER BY place, id LIMIT $6",
         number.counted
     );
     let (place, id) = after.unzip();
     let mut rows: Vec<ReportRow> =
-        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(&clubs).bind(vec![q.day]).bind(place).bind(id).bind(limit + 1).fetch_all(&mut *tx).await?;
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(&clubs).bind(&days).bind(&q.key).bind(place).bind(id).bind(limit + 1).fetch_all(&mut *tx).await?;
     let more = rows.len() as i64 > limit;
     rows.truncate(limit as usize);
     let next = match rows.last().filter(|_| more) {

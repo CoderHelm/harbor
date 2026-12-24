@@ -26,6 +26,7 @@ pub fn routes() -> Vec<Route> {
         ("listReportNumbers", Any(&["memberships.read", "schedule.read"]), none()),
         ("readReportOverview", Any(&["memberships.read", "schedule.read"]), none()),
         ("listReportUnusual", Any(&["memberships.read", "schedule.read"]), none()),
+        ("readReportAttendance", May("schedule.read", Its), none()),
         ("listReportRows", May("memberships.read", Its), json!("number=joined&day=2030-01-07")),
         ("listPlans", May("people.read", Its), none()),
         ("findPeople", May("people.read", Its), none()),

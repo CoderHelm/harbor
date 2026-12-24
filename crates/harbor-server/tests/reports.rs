@@ -464,7 +464,7 @@ async fn a_kept_sum_follows_every_change(pool: PgPool) {
         ("somebody is marked later", format!("UPDATE bookings.booking SET state = 'attended' WHERE session_id = '{session}' AND state = 'booked'")),
         ("the class moves to another day", format!("UPDATE bookings.session SET on_date = on_date - 7 WHERE id = '{session}'")),
         ("the class was at the other club", format!("UPDATE bookings.session SET club_id = '{}' WHERE id = '{session}'", t.other)),
-        ("the class is called off", format!("UPDATE bookings.session SET state = 'cancelled' WHERE id = '{session}'")),
+        ("the class is called off", format!("UPDATE bookings.session SET state = 'cancelled', cancel_reason = 'The room is closed' WHERE id = '{session}'")),
         ("a membership began earlier", format!("UPDATE memberships.membership SET starts_on = starts_on - 3 WHERE id = '{held}'")),
         ("the club has another clock", format!("UPDATE platform.club SET time_zone = 'Pacific/Auckland' WHERE id = '{}'", t.club)),
     ];
@@ -490,7 +490,7 @@ async fn unusual_says_the_same_with_and_without_kept_sums(pool: PgPool) {
     long_open(&t).await;
     let mut classes = vec![];
     for week in 0..30 {
-        classes.push(class(&t, t.club, 8 + 7 * i64::from(week), 20, [if week == 0 { 9 } else { 4 + week % 3 }, 0, 0, 0]).await);
+        classes.push(class(&t, t.club, 8 + 7 * i64::from(week), 20, [if week == 0 { 12 } else { 4 + week % 3 }, 0, 0, 0]).await);
     }
     let me = with_key(&t.app, ALL).await;
     let ask = async || me.get(&format!("/v1/reports/unusual?day={}&scope=club:{}", ago(8), t.club)).await.body;
@@ -515,4 +515,99 @@ async fn unusual_says_the_same_with_and_without_kept_sums(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(ask().await, json!([]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn attendance_adds_up_however_it_is_split(pool: PgPool) {
+    let t = Town::new(pool).await;
+    long_open(&t).await;
+    // A week with three classes. The first and the last had one on the same weekday a week before, the second had none.
+    let first = class(&t, t.club, 1, 10, [6, 1, 1, 0]).await;
+    let second = class(&t, t.club, 3, 10, [5, 0, 0, 0]).await;
+    class(&t, t.other, 1, 20, [3, 0, 0, 0]).await;
+    class(&t, t.club, 8, 10, [4, 0, 0, 0]).await;
+    class(&t, t.other, 8, 10, [2, 0, 0, 0]).await;
+    // Outside of both.
+    class(&t, t.club, 15, 10, [9, 0, 0, 0]).await;
+    let off = class(&t, t.club, 2, 10, [9, 0, 0, 0]).await;
+    t.sql(&format!("UPDATE bookings.session SET state = 'cancelled', cancel_reason = 'No coach' WHERE id = '{off}'; UPDATE bookings.session SET space_id = '{}' WHERE id = '{first}'", t.room))
+        .await
+        .unwrap();
+    // The first is led by one with help of another. In the second somebody stood in for the one who was to lead.
+    for (session, coach, role, removed) in
+        [(first, 0, "lead", "NULL"), (first, 1, "assistant", "NULL"), (second, 0, "lead", "now()"), (second, 1, "cover", "NULL")]
+    {
+        t.sql(&format!(
+            "INSERT INTO bookings.session_staff (id, session_id, instructor_id, role, removed_at) VALUES (gen_random_uuid(), '{session}', '{}', '{role}', {removed})",
+            t.coaches[coach]
+        ))
+        .await
+        .unwrap();
+    }
+    let me = with_key(&t.app, &["schedule.read", "schedule.write"]).await;
+    let span = format!("from={}&to={}", ago(7), ago(1));
+    let ask = async |more: &str| me.get(&format!("/v1/reports/attendance?{span}{more}")).await.body;
+    let report = ask("").await;
+    assert_eq!((&report["before_from"], &report["before_to"]), (&json!(ago(14)), &json!(ago(8))));
+    assert_eq!((report["clubs"].as_i64(), report["clubs_compared"].as_i64()), (Some(2), Some(2)));
+    let total = json!({ "classes": 3, "places": 40, "booked": 15, "came": 14, "no_shows": 1, "late_cancellations": 1, "not_marked": 0, "now": 9, "before": 6, "percent": null });
+    assert_eq!(report["total"], total);
+    let days = report["days"].as_array().unwrap();
+    assert_eq!((days.len(), &days[6]), (7, &json!({ "day": ago(1), "came": 9, "now": 9, "before": 6 })));
+    assert_eq!(days[4], json!({ "day": ago(3), "came": 5, "now": 0, "before": null }));
+
+    // Each way to split it adds up to the whole, and each row is made of the classes behind it.
+    for by in ["class", "coach", "room", "hour", "weekday", "club"] {
+        let split = ask(&format!("&by={by}")).await;
+        assert_eq!(split["total"], total, "{by}");
+        let rows = split["rows"].as_array().unwrap();
+        assert_eq!(split["found"].as_i64(), Some(rows.len() as i64));
+        for what in ["classes", "places", "booked", "came", "no_shows", "late_cancellations", "not_marked", "now"] {
+            assert_eq!(rows.iter().map(|r| r["sums"][what].as_i64().unwrap()).sum::<i64>(), total[what].as_i64().unwrap(), "{what} by {by}");
+        }
+        for r in rows {
+            let behind = me.get(&format!("/v1/reports/rows/page?number=attendance&from={}&day={}&by={by}&key={}", ago(7), ago(1), id(r))).await.body;
+            assert_eq!((&behind["total"]["count"], &behind["total"]["value"]), (&r["sums"]["classes"], &r["sums"]["came"]), "{by} {}", r["name"]);
+            assert_eq!(behind["rows"].as_array().unwrap().len() as i64, r["sums"]["classes"].as_i64().unwrap());
+        }
+    }
+    let named = |r: &Value| {
+        r["rows"].as_array().unwrap().iter().map(|r| (r["name"].as_str().unwrap().to_string(), r["sums"]["came"].as_i64().unwrap())).collect::<Vec<_>>()
+    };
+    let coaches = named(&ask("&by=coach").await);
+    let mut sorted = coaches.clone();
+    sorted.sort_by_key(|(name, _)| name.to_lowercase());
+    assert_eq!(coaches, sorted, "coaches stand by name");
+    assert_eq!(coaches.iter().find(|(name, _)| name == "No coach").unwrap().1, 3);
+    assert_eq!(named(&ask("&by=hour").await), [("09:00".to_string(), 14)]);
+    assert_eq!(named(&ask("&by=room").await), [("No room".to_string(), 8), ("Studio 1".to_string(), 6)]);
+    assert_eq!(named(&ask("&by=room&sort=-fill").await)[0].0, "Studio 1");
+    assert_eq!(named(&ask("&by=room&search=studio").await), [("Studio 1".to_string(), 6)]);
+    let one = ask(&format!("&by=club&scope=club:{}", t.other)).await;
+    assert_eq!((one["total"]["came"].as_i64(), one["clubs"].as_i64(), &one["rows"][0]["id"]), (Some(3), Some(1), &json!(t.other)));
+    let same = me.get(&format!("/v1/reports/attendance?days=7&to={}", ago(1))).await.body;
+    assert_eq!((&same["from"], &same["total"]), (&json!(ago(7)), &total));
+    let year = ask("&against=year").await;
+    assert_eq!((&year["before_to"], &year["total"]["before"], year["clubs_compared"].as_i64()), (&json!(ago(365)), &json!(null), Some(0)));
+
+    for (asked, field) in [
+        (format!("to={}", ago(0)), "to"),
+        (format!("from={}&to={}", ago(1), ago(2)), "from"),
+        (format!("from={}&to={}", ago(400), ago(1)), "from"),
+        ("days=0".into(), "days"),
+        ("by=mood".into(), "by"),
+        ("sort=mood".into(), "sort"),
+        ("against=never".into(), "against"),
+        ("scope=region:x".into(), "scope"),
+    ] {
+        let r = me.get(&format!("/v1/reports/attendance?{asked}")).await;
+        assert_eq!((r.status.as_u16(), r.body["field"].as_str()), (422, Some(field)), "{asked}");
+    }
+
+    // What is said about one coach takes the right to change the schedule, at each club.
+    let reads = with_key(&t.app, &["schedule.read"]).await;
+    assert_eq!(reads.get("/v1/reports/attendance").await.status, 200);
+    assert_eq!(reads.get("/v1/reports/attendance?by=coach").await.status, 403);
+    let behind = format!("/v1/reports/rows/page?number=attendance&from={}&day={}&by=coach&key={}", ago(7), ago(1), t.coaches[0]);
+    assert_eq!(reads.get(&behind).await.status, 403);
 }
