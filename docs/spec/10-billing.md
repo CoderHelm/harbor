@@ -27,7 +27,7 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 | An invoice is issued | `receivable` | `income`, or the account of the line, and `tax` |
 | A card or bank payment is taken | `clearing` | `receivable`, and `credit` for what is paid ahead |
 | Cash or a check is taken | `undeposited` | `receivable`, `credit` |
-| Something is sold at the desk | `undeposited`, or `receivable` when it goes on an account | `desk_sales`, `sales_tax` |
+| Something is sold at the desk | `undeposited`, or `receivable` when it goes on an account | `desk_sales`, `tax` |
 | A drawer is counted and does not agree | `undeposited`, `drawer_difference` | the same two, by which way it is off |
 | A payout reaches the bank | `bank`, `fees` | `clearing` |
 | Cash and checks are deposited | `bank` | `undeposited` |

@@ -130,6 +130,8 @@ pub fn decide(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
 
 const LETTERS: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const CODE: &str = "HB1";
+/// The person, the second it was made, and the signature.
+const CODE_BYTES: usize = 84;
 /// A phone and a door may disagree about the time by this much.
 const CLOCKS_DIFFER: i64 = 20;
 
@@ -179,10 +181,26 @@ pub fn is_code(text: &str) -> bool {
     text.len() > 100 && text.get(..3).is_some_and(|t| t.eq_ignore_ascii_case(CODE))
 }
 
+/// Only a part of a card or a code came from the scanner. It says nothing about the person who holds it.
+pub fn cut_short() -> EntryDecision {
+    EntryDecision::no("not_read", "This card was not read completely. Scan it again.")
+}
+
+/// Whether this can only be a part of a code of Harbor, or of a card of a club that said how long its cards are.
+pub fn is_part(text: &str, card_lengths: &[i32]) -> bool {
+    let after = |p: &str| text.get(..p.len()).filter(|t| t.eq_ignore_ascii_case(p)).map(|_| &text[p.len()..]);
+    let of_guest = |rest: &str| rest.len() < 36 && rest.contains('-') && rest.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    let letters = text.chars().count() as i32;
+    after(CODE).is_some() || after("GP").is_some_and(of_guest) || (!card_lengths.contains(&letters) && card_lengths.iter().any(|l| *l > letters))
+}
+
 /// Who a code belongs to, or why it is no good.
 pub fn read_code(public_keys: &[Vec<u8>], text: &str, seconds: i64, now: DateTime<Utc>) -> Result<Uuid, EntryDecision> {
     let forged = || EntryDecision::no("unknown", "This is not one of our codes.");
-    let bytes = read32(text.get(3..).unwrap_or_default()).filter(|b| b.len() == 84).ok_or_else(forged)?;
+    if is_code(text) && text.len() != CODE.len() + (CODE_BYTES * 8).div_ceil(5) {
+        return Err(cut_short());
+    }
+    let bytes = read32(text.get(3..).unwrap_or_default()).filter(|b| b.len() == CODE_BYTES).ok_or_else(forged)?;
     let (person, at, signed) = (&bytes[..16], &bytes[16..20], &bytes[20..]);
     let person = Uuid::from_slice(person).map_err(|_| forged())?;
     let at = u32::from_be_bytes([at[0], at[1], at[2], at[3]]);
@@ -401,10 +419,24 @@ mod tests {
         assert_eq!(read_code(&keys, &write_code(&other, who, now), 30, now).unwrap_err().reason, "unknown");
         let mut changed = code.into_bytes();
         changed[10] = if changed[10] == b'A' { b'B' } else { b'A' };
-        assert_eq!(read_code(&keys, &String::from_utf8(changed).unwrap(), 30, now).unwrap_err().reason, "unknown");
+        let code = String::from_utf8(changed).unwrap();
+        assert_eq!(read_code(&keys, &code, 30, now).unwrap_err().reason, "unknown");
+        assert_eq!(read_code(&keys, &code[..130], 30, now).unwrap_err().reason, "not_read", "the end is missing");
         for junk in ["", "HB1", "TW1000007", "HB1é"] {
             assert!(!is_code(junk) && read_code(&keys, junk, 30, now).is_err(), "{junk}");
         }
+    }
+
+    #[test]
+    fn a_part_of_a_card_is_not_taken_for_a_card_nobody_has() {
+        for part in ["HB1AGRKP5", "hb1", "GP019b1c30-77aa-7"] {
+            assert!(is_part(part, &[]), "{part}");
+        }
+        for whole in ["10048213", "TW1000007", "GP-14", "GP2000"] {
+            assert!(!is_part(whole, &[]), "without a length nobody can tell: {whole}");
+        }
+        assert!(is_part("10048", &[8]) && is_part("100482", &[5, 8]));
+        assert!(!is_part("10048213", &[8]) && !is_part("10048", &[5, 8]) && !is_part("4006381333931", &[8]));
     }
 
     #[test]

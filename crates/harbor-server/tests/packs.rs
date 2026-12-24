@@ -155,7 +155,7 @@ async fn a_pack_and_a_towel_in_one_sale_paid_two_ways(pool: PgPool) {
     assert_eq!((&made["net_minor"], &made["tax_minor"], &made["total_minor"]), (&json!(20_500), &json!(2_040), &json!(22_540)));
     let sold = made["lines"].as_array().unwrap().iter().find(|l| l["product_id"] == json!(s.ten)).unwrap();
     assert_eq!((&sold["name"], &sold["pack_sessions"], &sold["pack_used"], &sold["item_id"]), (&json!("Ten classes"), &json!(10), &json!(0), &Value::Null));
-    assert_eq!((s.on("lessons").await, s.on("desk_sales").await, s.on("sales_tax").await), (-20_000, -500, -2_040));
+    assert_eq!((s.on("lessons").await, s.on("desk_sales").await, s.on("tax").await), (-20_000, -500, -2_040));
 
     let pack = s.pack(&sold["pack_id"]).await;
     let today: NaiveDate = pack["pack"]["bought_on"].as_str().unwrap().parse().unwrap();
@@ -180,10 +180,10 @@ async fn a_sale_without_a_pack_posts_as_it_always_did(pool: PgPool) {
             sqlx::query_as("SELECT ledger_code, amount_minor, memo FROM billing.ledger_entry ORDER BY id").fetch_all(&s.p.app.pool).await.unwrap();
         rows.into_iter().map(|(c, n, m)| format!("{c} {n} {m}")).collect::<Vec<_>>()
     };
-    assert_eq!(posted().await, ["undeposited 1080 Desk sale", "desk_sales -1000 Desk sale", "sales_tax -80 Desk sale"]);
+    assert_eq!(posted().await, ["undeposited 1080 Desk sale", "desk_sales -1000 Desk sale", "tax -80 Desk sale"]);
     let back = json!({ "point_id": s.p.desk, "reason": "Wrong colour", "lines": [{ "line_id": made["lines"][0]["id"], "quantity": 1, "to_shelf": true }], "payments": cash(540) });
     s.p.made(&format!("/v1/desk/sales/{}/returns", id(&made)), back).await;
-    assert_eq!(posted().await[3..], ["undeposited -540 Desk return", "desk_sales 500 Desk return", "sales_tax 40 Desk return"]);
+    assert_eq!(posted().await[3..], ["undeposited -540 Desk return", "desk_sales 500 Desk return", "tax 40 Desk return"]);
     s.adds_up().await;
 }
 
@@ -310,7 +310,7 @@ async fn a_pack_comes_back_once_for_what_a_person_decides(pool: PgPool) {
     assert_eq!((&returned["net_minor"], &returned["tax_minor"], &returned["total_minor"]), (&json!(15_000), &json!(1_500), &json!(16_500)));
     let l = &returned["lines"][0];
     assert_eq!((&l["unit_minor"], &l["off_minor"], &l["off_reason"]), (&json!(20_000), &json!(5_000), &json!("Moving away")));
-    assert_eq!((s.on("lessons").await, s.on("sales_tax").await, s.on("undeposited").await), (-5_000, -500, 5_500));
+    assert_eq!((s.on("lessons").await, s.on("tax").await, s.on("undeposited").await), (-5_000, -500, 5_500));
 
     let now = s.pack(&pack).await;
     assert_eq!(

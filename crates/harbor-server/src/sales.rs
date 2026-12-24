@@ -494,7 +494,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let mut entries: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, *n)).collect();
     entries.push(("desk_sales", None, -shelf));
     entries.extend(packs.iter().map(|p| (p.income(), None, -p.net)));
-    entries.push(("sales_tax", None, -tax));
+    entries.push(("tax", None, -tax));
     post(tx, sale.post("desk_sale", "Desk sale", &actor), &entries).await?;
     finish_sale(app, change, &caller, &sale, "sale.made").await
 }
@@ -642,7 +642,7 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let mut entries: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, -*n)).collect();
     entries.push(("desk_sales", None, shelf));
     entries.extend(incomes.iter().map(|(income, back)| (*income, None, *back)));
-    entries.push(("sales_tax", None, tax));
+    entries.push(("tax", None, tax));
     post(tx, sale.post("desk_return", "Desk return", &actor), &entries).await?;
     finish_sale(app, change, &caller, &sale, "sale.returned").await
 }

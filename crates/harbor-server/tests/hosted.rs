@@ -947,7 +947,7 @@ async fn no_website_and_no_member_comes_into_a_copy(pool: PgPool) {
         for (method, path) in &common::closed(club) {
             let reply = who.send(method, path, json!({ "email": "ada@example.com" })).await;
             assert_eq!(reply.status, 404, "{method} {path}: {}", reply.body);
-            assert!(!reply.headers.contains_key("access-control-allow-origin"), "{method} {path}");
+            assert!(!["access-control-allow-origin", "allow"].iter().any(|h| reply.headers.contains_key(*h)), "{method} {path}");
         }
         assert_eq!(who.get("/v1/reference").await.status, 200);
     }

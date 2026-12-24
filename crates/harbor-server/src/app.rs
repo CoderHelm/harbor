@@ -699,6 +699,7 @@ fn desk_routes() -> OpenApiRouter<App> {
         .routes(routes!(desk::find))
         .routes(routes!(desk::read_card))
         .routes(routes!(desk::entries, desk::record_entry))
+        .routes(routes!(desk::readings))
         .routes(routes!(desk::undo_entry))
         .routes(routes!(desk::guests, desk::add_guest))
         .routes(routes!(desk::cancel_guest))
@@ -910,7 +911,7 @@ pub(crate) fn on(routes: Router<App>, app: App) -> Router {
 }
 
 /// What stands before every server, and what every answer carries, whoever gives it.
-pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_call: &[String]) -> Router<S> {
+pub(crate) fn dress(routes: Router, may_call: &[String]) -> Router {
     let calls = may_call.iter().map(|a| format!(" {a}")).collect::<String>();
     let policy = format!(
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'{calls}; \
@@ -918,7 +919,9 @@ pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_cal
     );
     let policy = HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static("default-src 'self'"));
     let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
-    routes
+    // Around the whole router: a route adds the methods it has to an answer after everything that is laid on it.
+    Router::new()
+        .fallback_service(routes)
         .layer(axum::middleware::from_fn(developer::open::stand))
         .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
         // The sign-in pages of members set their own, stricter one.

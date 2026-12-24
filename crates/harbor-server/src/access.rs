@@ -62,17 +62,29 @@ pub struct EntryRule {
     pub allow_list_hours: i32,
     /// Guests each member may bring in a month.
     pub guest_passes_month: i32,
+    /// How many letters and digits a card of this club has, such as 8. More than one when there are several kinds.
+    /// With it Harbor can tell a card that was not read completely from one that nobody has.
+    #[serde(default)]
+    pub card_lengths: Vec<i32>,
     pub version: i32,
 }
 
 pub async fn rule(db: &mut PgConnection, club: Uuid) -> Result<EntryRule> {
     let found = sqlx::query_as(
-        "SELECT club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, version FROM access.club_rule WHERE club_id = $1",
+        "SELECT club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, card_lengths, version FROM access.club_rule WHERE club_id = $1",
     )
     .bind(club)
     .fetch_optional(db)
     .await?;
-    Ok(found.unwrap_or(EntryRule { club_id: club, owes_limit_minor: None, code_seconds: 30, allow_list_hours: 24, guest_passes_month: 2, version: 0 }))
+    Ok(found.unwrap_or(EntryRule {
+        club_id: club,
+        owes_limit_minor: None,
+        code_seconds: 30,
+        allow_list_hours: 24,
+        guest_passes_month: 2,
+        card_lengths: vec![],
+        version: 0,
+    }))
 }
 
 /// Whether this person may come in to this club at this moment, and why.
@@ -298,6 +310,39 @@ pub enum Found {
     No(Option<Uuid>, EntryDecision),
 }
 
+/// Whether this is the beginning or the end of a card somebody carries.
+async fn part_of_a_card(db: &mut PgConnection, text: &str) -> Result<bool> {
+    // The highest letter there is, so that everything that begins with the text lies between the two.
+    Ok(sqlx::query_scalar(
+        "WITH t AS (SELECT lower($1) AS a, lower($1) || U&'\\+10FFFF' AS z, reverse(lower($1)) AS ra, reverse(lower($1)) || U&'\\+10FFFF' AS rz)
+         SELECT EXISTS (SELECT 1 FROM access.entry_credential c, t WHERE ended_at IS NULL AND lower(c.value) ~>~ t.a AND lower(c.value) ~<~ t.z)
+             OR EXISTS (SELECT 1 FROM access.entry_credential c, t WHERE ended_at IS NULL AND reverse(lower(c.value)) ~>~ t.ra AND reverse(lower(c.value)) ~<~ t.rz)
+             OR EXISTS (SELECT 1 FROM people.person_external_ref r, t WHERE lower(r.value) ~>~ t.a AND lower(r.value) ~<~ t.z
+                  AND r.system IN (SELECT system FROM access.card_system))
+             OR EXISTS (SELECT 1 FROM people.person_external_ref r, t WHERE reverse(lower(r.value)) ~>~ t.ra AND reverse(lower(r.value)) ~<~ t.rz
+                  AND r.system IN (SELECT system FROM access.card_system))",
+    )
+    .bind(text)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Who a scan belongs to, when it may have been cut short on its way. A part of one card can be the whole of another, and must
+/// not let that person in. `sure` is a number that came the same way twice, or was typed by hand. Nothing found is always said
+/// as what it is: a card nobody has, or one that was not read completely.
+pub async fn read(db: &mut PgConnection, text: &str, club: Uuid, now: DateTime<Utc>, sure: bool) -> Result<Found> {
+    let (text, lengths) = (text.trim(), rule(&mut *db, club).await?.card_lengths);
+    let whole = sure || lengths.contains(&(text.chars().count() as i32));
+    match who(&mut *db, text, club, now).await? {
+        Some(Found::Person(_, "card")) if !whole && part_of_a_card(&mut *db, text).await? => Ok(Found::No(None, rules::cut_short())),
+        Some(found) => Ok(found),
+        None if rules::is_part(text, if sure { &[] } else { &lengths }) => Ok(Found::No(None, rules::cut_short())),
+        None if whole || !lengths.is_empty() => Ok(Found::No(None, EntryDecision::no("unknown", "Nothing matches that code."))),
+        None if part_of_a_card(db, text).await? => Ok(Found::No(None, rules::cut_short())),
+        None => Ok(Found::No(None, EntryDecision::no("not_read", "This card may not have been read completely. Scan it again."))),
+    }
+}
+
 pub async fn who(db: &mut PgConnection, text: &str, club: Uuid, now: DateTime<Utc>) -> Result<Option<Found>> {
     let text = text.trim();
     if rules::is_code(text) {
@@ -481,6 +526,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
         ("code_seconds", (10..=300).contains(&body.code_seconds), "Use 10 to 300 seconds."),
         ("allow_list_hours", (1..=168).contains(&body.allow_list_hours), "Use 1 to 168 hours."),
         ("guest_passes_month", body.guest_passes_month >= 0, "This cannot be below zero."),
+        ("card_lengths", body.card_lengths.len() <= 8 && body.card_lengths.iter().all(|l| (4..=100).contains(l)), "Use up to eight numbers from 4 to 100."),
     ];
     if let Some((field, _, words)) = bounds.iter().find(|b| !b.1) {
         return Err(Error::invalid(field, *words));
@@ -490,12 +536,12 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     Club::read(tx, body.club_id).await?;
     let before = rule(tx, body.club_id).await?;
     let saved: Option<EntryRule> = sqlx::query_as(
-        "INSERT INTO access.club_rule (club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month)
-         SELECT $1, $2, $3, $4, $5 WHERE $6 = 0 OR EXISTS (SELECT 1 FROM access.club_rule WHERE club_id = $1)
+        "INSERT INTO access.club_rule (club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, card_lengths)
+         SELECT $1, $2, $3, $4, $5, $7 WHERE $6 = 0 OR EXISTS (SELECT 1 FROM access.club_rule WHERE club_id = $1)
          ON CONFLICT (club_id) DO UPDATE SET owes_limit_minor = excluded.owes_limit_minor, code_seconds = excluded.code_seconds,
-           allow_list_hours = excluded.allow_list_hours, guest_passes_month = excluded.guest_passes_month,
+           allow_list_hours = excluded.allow_list_hours, guest_passes_month = excluded.guest_passes_month, card_lengths = excluded.card_lengths,
            version = access.club_rule.version + 1, updated_at = now() WHERE access.club_rule.version = $6
-         RETURNING club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, version",
+         RETURNING club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, card_lengths, version",
     )
     .bind(body.club_id)
     .bind(body.owes_limit_minor)
@@ -503,6 +549,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     .bind(body.allow_list_hours)
     .bind(body.guest_passes_month)
     .bind(body.version)
+    .bind(&body.card_lengths)
     .fetch_optional(&mut **tx)
     .await?;
     let saved = saved.ok_or_else(Error::stale)?;

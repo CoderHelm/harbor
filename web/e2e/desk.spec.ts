@@ -122,6 +122,9 @@ test("a scan shows the person at once, wherever the focus is", async () => {
   await expect(cameIn().getByRole("button", { name: new RegExp(nameOf(member)) }).first()).toBeVisible();
   await axe();
   await pictures("desk-came-in", page, large);
+  // What happened before is on the card: when, where and with what answer.
+  const last = personAt(nameOf(member)).getByRole("region", { name: "Last entries" });
+  await expect(last.getByRole("listitem").first()).toContainText("Came in");
   // The same person again a moment later is one visit.
   await scan(await codeOf(member));
   await expect(page.getByText(/^Already checked in, /)).toBeVisible();
@@ -131,8 +134,8 @@ test("a code is one code, whatever happens while it arrives, and a name typed by
   const code = await codeOf(member), sent: string[] = [];
   const heard = (r: Request) => void (r.url().endsWith("/v1/desk/scan") && sent.push((r.postDataJSON() as { text: string }).text));
   page.on("request", heard);
-  const paused = async (parts: string[]) => {
-    for (const [n, part] of parts.entries()) { if (n) await page.waitForTimeout(150); await page.keyboard.type(part); }
+  const paused = async (parts: string[], rest = 150) => {
+    for (const [n, part] of parts.entries()) { if (n) await page.waitForTimeout(rest); await page.keyboard.type(part); }
     await page.waitForTimeout(100);
     await page.keyboard.press("Enter");
   };
@@ -145,6 +148,16 @@ test("a code is one code, whatever happens while it arrives, and a name typed by
     await page.evaluate(() => (document.activeElement as HTMLElement).blur());
     await paused([code.slice(0, cut), code.slice(cut)]);
     await expect.poll(() => sent).toEqual([code, code]);
+  }
+  // A computer that hangs for a second in the middle of a code, also after its first letters.
+  for (const cut of [2, 5, 118]) {
+    sent.length = 0;
+    await openDesk();
+    await paused([code.slice(0, cut), code.slice(cut)], 1_100);
+    await expect(personAt(nameOf(member))).toBeVisible();
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await paused([code.slice(0, cut), code.slice(cut)], 1_100);
+    await expect.poll(() => sent, `cut after ${cut}`).toEqual([code, code]);
   }
   // The card of the one before opens in the middle of a scan and takes the focus. Or the field takes it.
   sent.length = 0;
@@ -369,8 +382,46 @@ test("the one main button is what puts it right, and there is none when nothing 
   }
 });
 
+test("with the length of its cards known, a scan that pauses is waited for and one that lost its end is not taken for a stranger", async () => {
+  const value = "71330482";
+  const given = await page.request.post(`/v1/people/${member.person_id}/cards`, { headers: { "x-harbor-request": "1", "Idempotency-Key": crypto.randomUUID() }, data: { value, kind: "card" } });
+  expect(given.ok(), await given.text()).toBe(true);
+  const say = async (lengths: string) => {
+    await page.goto("/access");
+    await page.getByRole("region", { name: "Tidewater Foundry" }).or(page.locator(".section").filter({ hasText: "Tidewater Foundry" })).first().getByRole("button", { name: "Change" }).click();
+    await page.getByLabel("Letters and digits on a card").fill(lengths);
+    await page.getByRole("button", { name: "Save rules" }).click();
+    await expect(page.getByText("Rules saved.")).toBeVisible();
+  };
+  await say("8");
+  await expect(page.getByText("8 letters or digits")).toBeVisible();
+  const floor = page.waitForResponse((r) => r.url().includes("/v1/desk/floor"));
+  await openDesk();
+  await floor;
+  await page.keyboard.type(value.slice(0, 5));
+  await page.waitForTimeout(1_100);
+  await scan(value.slice(5));
+  await expect(personAt(nameOf(member))).toBeVisible();
+  await page.keyboard.press("Escape");
+  await scan(value.slice(0, 6));
+  await expect(page.getByText("This card was not read completely. This says nothing about the person.")).toBeVisible();
+  await say("");
+  await page.goto("/entries?show=unread");
+  await expect(page.getByText("Card not read").first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "The last 7 days" })).toBeVisible();
+  await axe();
+  await pictures("entries-not-read");
+});
+
 test("a card nobody has is said, stays in the field, and can be given to somebody", async () => {
   await openDesk();
+  await scan("9990001112223");
+  await expect(page.getByText("Scan it again", { exact: true })).toBeVisible();
+  await expect(page.getByText("This says nothing about the person.")).toBeVisible();
+  await expect(field()).toHaveValue("");
+  await expect(page.getByRole("region", { name: "Last entries" }).getByText("Card not read").first()).toBeVisible();
+  await axe();
+  await pictures("desk-not-read");
   await scan("9990001112223");
   await expect(page.getByText("Nothing matches that code.")).toBeVisible();
   await expect(field()).toHaveValue("9990001112223");

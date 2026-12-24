@@ -7,6 +7,7 @@ import { clock, count } from "../format";
 import { INSTALL } from "../hosting";
 import { keepSession, may } from "../session";
 import { Button, Facts, Failed, Icon, Logo, Menu, TextButton } from "../ui";
+import { TryThis } from "./try-this";
 import "./demo.css";
 
 /** Whether the demo served this page. The server marks the page, so an install never asks. */
@@ -88,6 +89,7 @@ export function DemoBar({ name }: { name: string }) {
   return (
     <div className="demo-bar above" role="region" aria-label="About this demo">
       <p><b>Demo.</b> Viewing as <Menu look="as" label={`Viewing as ${role?.job ?? name}. Change`} words={<>{role?.job ?? name}<Icon name="down" size={14} /></>} end={false} items={roles.map((r) => ({ name: r.job, note: r.does, on: r === role, do: () => { if (r !== role) void become(r); } }))} /></p>
+      {role && <TryThis as={role.as} />}
       {problem ? <span role="alert">{problem}</span> : looking && <span className="if-room">View only on this page</span>}
       <span className="rest">{ends && <span>Deleted at {clock(ends)}</span>}<a href={INSTALL}>Install Harbor</a></span>
     </div>

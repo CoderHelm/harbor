@@ -311,6 +311,58 @@ async fn futures<F: Future>(all: Vec<F>) -> Vec<F::Output> {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_card_that_was_cut_short_lets_nobody_in_and_is_counted(pool: PgPool) {
+    let p = place(pool).await;
+    for who in [p.ada, p.leo] {
+        member(&p.app.pool, who, &[who], p.club, p.plan, "active").await;
+    }
+    p.made(&format!("/v1/people/{}/cards", p.ada), json!({ "value": "10048213" })).await;
+    p.made(&format!("/v1/people/{}/cards", p.leo), json!({ "value": "8213" })).await;
+    let scan = |text: &str, more: Value| {
+        let mut body = json!({ "club_id": p.club, "point_id": p.desk, "text": text });
+        body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        body
+    };
+    let answer = async |text: &str, more: Value| p.post("/v1/desk/scan", scan(text, more)).await.body;
+    let reason = |a: &Value| a["entry"]["reason"].as_str().map(String::from);
+
+    // The end of Ada's card is Leo's number. It opens nothing until the same came twice.
+    let end = answer("8213", json!({})).await;
+    assert_eq!(
+        (&end["kind"], &end["card"], &end["entry"]["let_in"], reason(&end).unwrap()),
+        (&json!("unknown"), &Value::Null, &json!(false), "not_read".into())
+    );
+    assert_eq!(answer("8213", json!({ "again": true })).await["card"]["first_name"], "Leo");
+    assert_eq!(answer("10048213", json!({})).await["card"]["first_name"], "Ada");
+
+    // Without knowing how a card looks, one scan is not enough to say that nobody has it.
+    let first = answer("55501234", json!({})).await;
+    assert_eq!((reason(&first).unwrap().as_str(), &first["words"]), ("not_read", &json!("This card may not have been read completely. Scan it again.")));
+    let second = answer("55501234", json!({ "again": true })).await;
+    assert_eq!((reason(&second).unwrap().as_str(), &second["words"]), ("unknown", &json!("Nothing matches that code.")));
+    // What a hand typed is no scan, and is not written down.
+    let typed = answer("55501234", json!({ "by_hand": true })).await;
+    assert_eq!((&typed["entry"], &typed["words"]), (&Value::Null, &json!("Nothing matches that code.")));
+
+    let rule = |lengths: Value, version: i32| json!({ "club_id": p.club, "owes_limit_minor": null, "code_seconds": 30, "allow_list_hours": 24, "guest_passes_month": 2, "card_lengths": lengths, "version": version });
+    assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule(json!([3]), 0))).await.status, 422);
+    assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule(json!([8]), 0))).await.status, 200);
+    let floor = p.staff.get(&format!("/v1/desk/floor?club_id={}", p.club)).await.body;
+    assert_eq!(floor["card_lengths"], json!([8]));
+    assert_eq!(reason(&answer("5550123", json!({})).await).unwrap(), "not_read", "one is missing");
+    assert_eq!(reason(&answer("55501234", json!({})).await).unwrap(), "unknown", "it is whole at once");
+    // A club with both kinds of number needs no second scan.
+    assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule(json!([4, 8]), 1))).await.status, 200);
+    assert_eq!(answer("8213", json!({})).await["card"]["first_name"], "Leo");
+
+    let read = p.staff.get(&format!("/v1/desk/readings?club_id={}", p.club)).await.body;
+    assert_eq!((&read[0]["point_id"], &read[0]["not_read"], &read[0]["nobodys"]), (&json!(p.desk), &json!(3), &json!(2)), "{read}");
+    let listed = p.staff.get(&format!("/v1/desk/entries?club_id={}&reason=not_read", p.club)).await.body;
+    assert_eq!(listed["entries"].as_array().unwrap().len(), 3);
+    assert!(listed["entries"].as_array().unwrap().iter().all(|e| e["person_id"].is_null()), "nobody is named: {listed}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn codes_change_and_cards_end(pool: PgPool) {
     let p = place(pool).await;
     member(&p.app.pool, p.ada, &[p.ada], p.club, p.plan, "active").await;
@@ -320,6 +372,11 @@ async fn codes_change_and_cards_end(pool: PgPool) {
     let mut forged = code["code"].as_str().unwrap().to_string();
     forged.replace_range(20..21, if &forged[20..21] == "A" { "B" } else { "A" });
     assert_eq!(p.scan(&forged).await["kind"], "unknown");
+    let cut = p.scan(&forged[..130]).await;
+    assert_eq!(
+        (&cut["kind"], &cut["entry"]["reason"], &cut["words"]),
+        (&json!("unknown"), &json!("not_read"), &json!("This card was not read completely. Scan it again."))
+    );
 
     let cards = format!("/v1/people/{}/cards", p.ada);
     // A card from the old system works, and can be switched off.
@@ -508,7 +565,7 @@ async fn a_sale_posts_to_the_ledger_and_comes_back_once(pool: PgPool) {
             sale(500, json!([{ "method": "cash", "amount_minor": 80 }, { "method": "on_account", "amount_minor": 1000, "payer_id": p.ada }])),
         )
         .await;
-    assert_eq!((on(&p, "undeposited").await, on(&p, "receivable").await, on(&p, "desk_sales").await, on(&p, "sales_tax").await), (80, 1000, -1000, -80));
+    assert_eq!((on(&p, "undeposited").await, on(&p, "receivable").await, on(&p, "desk_sales").await, on(&p, "tax").await), (80, 1000, -1000, -80));
     assert_eq!(p.scan("BC-Balls").await["item"]["on_hand"], 8);
     // Leo is paid for by Ada, so Ada's account may be used, and Leo's own cannot stand in for a stranger's.
     let stranger = person(&p.app.pool, p.club, "Una", "1990-01-01").await;
@@ -526,6 +583,7 @@ async fn a_sale_posts_to_the_ledger_and_comes_back_once(pool: PgPool) {
     let returned = sales.as_array().unwrap().iter().find(|s| s["kind"] == "return").unwrap().clone();
     assert_eq!((&returned["returns_id"], &returned["returns_number"]), (&sold["id"], &sold["number"]), "it names the sale it returns");
     assert_eq!((on(&p, "undeposited").await, on(&p, "receivable").await, on(&p, "desk_sales").await), (0, 0, 0));
+    assert_eq!(on(&p, "tax").await, 0, "the tax goes back with it, on the account that bills use");
     assert_eq!(p.scan("BC-Balls").await["item"]["on_hand"], 10);
 
     // Ten short: it needs a note, and the difference is posted.
@@ -536,6 +594,8 @@ async fn a_sale_posts_to_the_ledger_and_comes_back_once(pool: PgPool) {
     let counted = count(11_070, json!("A coin fell behind the counter")).await;
     assert_eq!((counted.status.as_u16(), &counted.body["expected_minor"]), (200, &json!(11_080)));
     assert_eq!(on(&p, "drawer_difference").await, 10);
+    // The day to the cent: what was sold, its tax, and the coin that is missing are what lies in the drawer.
+    assert_eq!((on(&p, "desk_sales").await, on(&p, "tax").await, on(&p, "undeposited").await), (-1000, -80, 1070));
     assert_eq!(p.post("/v1/desk/sales", sale(500, cash(1080))).await.status, 422, "a counted drawer takes no more cash");
     balanced(&p).await;
 }

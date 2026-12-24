@@ -2459,23 +2459,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/desk/packs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The session packs a club sells today, with the price for a person. */
-        get: operations["listPacksForSale"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/desk/pay-methods": {
         parameters: {
             query?: never;
@@ -2540,6 +2523,23 @@ export interface paths {
         };
         /** The memberships that can be sold at a club today, with their prices there. */
         get: operations["listDeskPlans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/readings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How well cards are read at each desk and door, the worst first. */
+        get: operations["listReadings"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4142,23 +4142,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/me/packs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Packs of the member and of the children they may see: first what can still be used, the one that ends first at the top. */
-        get: operations["listMyPacks"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/me/payment-pages": {
         parameters: {
             query?: never;
@@ -5736,61 +5719,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/packs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Packs by the club they were bought at. */
-        get: operations["listPacks"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/packs/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A pack and everything that happened to its sessions. */
-        get: operations["readPack"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/packs/{id}/adjustments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Put a pack right: add or take away sessions, move its last day, or end it.
-         *     Only a person who may go against the terms can do this, never a key.
-         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
-         */
-        post: operations["adjustPack"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/payments": {
         parameters: {
             query?: never;
@@ -6317,23 +6245,6 @@ export interface paths {
         put?: never;
         /** Write a note about a person. */
         post: operations["addNote"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/people/{id}/packs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Every pack of a person and what the household shares with them: first what can be used, then the newest. */
-        get: operations["listPersonPacks"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6957,125 +6868,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/reports": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The numbers you may see, and what each of them means. */
-        get: operations["listReportNumbers"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/reports/attendance": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Who came to the classes of a span, by class, coach, room, hour, weekday or club, against the span before or a year before. */
-        get: operations["readReportAttendance"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/reports/members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** How many members there were, who joined and who left in a span, by plan or club, against the span before or a year before. */
-        get: operations["readReportMembers"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/reports/overview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** How a day went, over all your clubs and at each of them, against the same weekday a week and a year before. */
-        get: operations["readReportOverview"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/reports/rows/page": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The rows one number counts on a day or over several: classes by the time they begin, people by the day and then by name. For what is about a person it also takes the permission to see people there. */
-        get: operations["listReportRows"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/reports/staying": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** How long members stay: of those who joined in each month, how many were still there after 1, 3, 6, 12 and 24 months. */
-        get: operations["readReportStaying"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/reports/unusual": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Which numbers of a day are unusual, over all your clubs and at each of them. It looks at a whole year, so it is asked for after the overview. */
-        get: operations["listReportUnusual"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/roles": {
         parameters: {
             query?: never;
@@ -7174,40 +6966,6 @@ export interface paths {
         put?: never;
         /** Free a space that was kept. */
         post: operations["removeHold"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/schedule/pack-covers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** What the sessions of each published pack are for. */
-        get: operations["listPackCovers"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/schedule/pack-covers/{product_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Choose what the sessions of a published pack are for. It counts for packs sold from now on. */
-        put: operations["setPackCover"];
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8433,19 +8191,6 @@ export interface components {
             /** @description `came_back`, `complained`, or `asked` when they texted STOP. */
             why: string;
         };
-        AdjustPack: {
-            /** @description Ends the pack today. What was used stays in its history. */
-            end?: boolean;
-            /** @description The new last day. Send it empty for no end. */
-            ends_on?: string | null;
-            /** @description Why. It stays in the pack's history. */
-            reason: string;
-            /**
-             * Format: int32
-             * @description How many sessions to add, or to take away with a minus.
-             */
-            sessions?: number | null;
-        };
         AdultAsk: {
             /** @description Null takes back what was said before. */
             adult?: boolean | null;
@@ -8794,6 +8539,7 @@ export interface components {
             /** Format: date-time */
             starts_at: string;
         };
+        /** @description What the member owes at one club. */
         Balance: {
             club: string;
             /** Format: uuid */
@@ -9187,22 +8933,14 @@ export interface components {
             total: number;
         };
         CartLine: {
-            /**
-             * Format: uuid
-             * @description Something from the shelf.
-             */
-            item_id?: string | null;
+            /** Format: uuid */
+            item_id: string;
             /**
              * Format: int64
              * @description Taken off the whole line.
              */
             off_minor?: number;
             off_reason?: string | null;
-            /**
-             * Format: uuid
-             * @description Or a published session pack, which needs a person.
-             */
-            product_id?: string | null;
             /** Format: int32 */
             quantity: number;
             /**
@@ -10599,8 +10337,6 @@ export interface components {
             last_in?: string | null;
             last_name: string;
             loans: components["schemas"]["Loan"][];
-            /** @description Packs they can still use, the one that ends first at the top. */
-            packs: components["schemas"]["PackLeft"][];
             payers: components["schemas"]["Payer"][];
             /** Format: uuid */
             person_id: string;
@@ -11089,6 +10825,11 @@ export interface components {
              * @description How long doors work without a link.
              */
             allow_list_hours: number;
+            /**
+             * @description How many letters and digits a card of this club has, such as 8. More than one when there are several kinds.
+             *     With it Harbor can tell a card that was not read completely from one that nobody has.
+             */
+            card_lengths?: number[];
             /** Format: uuid */
             club_id: string;
             /**
@@ -11401,6 +11142,8 @@ export interface components {
         Floor: {
             /** @description The last forty people, newest first. */
             came_in: components["schemas"]["CameIn"][];
+            /** @description How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for. */
+            card_lengths: number[];
             /**
              * Format: int64
              * @description Different people let in today.
@@ -13481,39 +13224,6 @@ export interface components {
             /** @description `pending`, `active`, `frozen` or `ended`. */
             state: string;
         };
-        /**
-         * @description What the member owes at one club.
-         *     A pack of sessions of the member or of a child, or one the household shares.
-         */
-        MyPack: {
-            /** Format: date */
-            bought_on: string;
-            /** @description Where it is good, when it is not every club. */
-            clubs: string[];
-            /**
-             * Format: date
-             * @description The last day it can be used. Null has no end.
-             */
-            ends_on?: string | null;
-            every_club: boolean;
-            /** @description What its sessions are for, such as `classes`. */
-            good_for: string;
-            /** Format: uuid */
-            id: string;
-            /** Format: int32 */
-            left: number;
-            /** @example Ten classes */
-            name: string;
-            /** Format: uuid */
-            person_id: string;
-            /** Format: int32 */
-            sessions: number;
-            shared: boolean;
-            /** @description `usable`, `used_up`, `past` its last day, or `ended`. */
-            state: string;
-            /** Format: int32 */
-            used: number;
-        };
         /** @description Something still to be settled. */
         Need: {
             /** @description The field or the setting. */
@@ -14886,111 +14596,6 @@ export interface components {
              */
             provider_id?: string | null;
         };
-        /** @description A pack of sessions. */
-        Pack: {
-            /** Format: date */
-            bought_on: string;
-            club?: string | null;
-            /**
-             * Format: uuid
-             * @description Where it was bought.
-             */
-            club_id?: string | null;
-            /**
-             * Format: date
-             * @description The day it was given back or ended.
-             */
-            ended_on?: string | null;
-            /**
-             * Format: date
-             * @description The last day it can be used. Empty has no end.
-             */
-            ends_on?: string | null;
-            every_club: boolean;
-            /** @description What its sessions are for, such as `classes`. */
-            good_for: string;
-            /** Format: uuid */
-            id: string;
-            /** Format: int32 */
-            left: number;
-            name: string;
-            /** @description The other clubs it is good at. */
-            other_clubs: string[];
-            person: string;
-            /** Format: uuid */
-            person_id: string;
-            /** @description Another system runs this pack and counts its sessions. */
-            runs_elsewhere: boolean;
-            /**
-             * Format: uuid
-             * @description The sale it was sold in.
-             */
-            sale_id?: string | null;
-            /** Format: int32 */
-            sessions: number;
-            /** @description Others in the household may use it. */
-            shared: boolean;
-            /** @description `sale`, `import`, or `before` for one that was there already. */
-            source: string;
-            /** @description `usable`, `used_up`, `past` its last day, or `ended`. */
-            state: string;
-            /** Format: int32 */
-            used: number;
-            /** Format: int32 */
-            version: number;
-        };
-        /** @description What the sessions of a published pack are for. */
-        PackCover: {
-            /** @description Empty until somebody has chosen. Until then the desk cannot sell it. */
-            good_for?: string | null;
-            name: string;
-            /** Format: uuid */
-            product_id: string;
-        };
-        PackCovers: {
-            /** @description What sessions can be for. */
-            kinds: components["schemas"]["SessionKind"][];
-            packs: components["schemas"]["PackCover"][];
-        };
-        /** @description A published pack as a club sells it today. */
-        PackForSale: {
-            currency: string;
-            description?: string | null;
-            /**
-             * Format: date
-             * @description The last day of one that is bought today. Empty has no end.
-             */
-            ends_on?: string | null;
-            every_club: boolean;
-            /** @description What its sessions are for, such as `Classes`. */
-            good_for?: string | null;
-            name: string;
-            /** @description What has to be set before it can be sold. */
-            not_yet?: string | null;
-            /** Format: uuid */
-            product_id: string;
-            /** Format: int32 */
-            sessions: number;
-            /** @description The household may share it. */
-            shared: boolean;
-            /** Format: int64 */
-            tax_minor: number;
-            /** Format: int64 */
-            total_minor: number;
-            /**
-             * Format: int64
-             * @description The price before tax, for this person when one was given. Send it back with the sale.
-             */
-            unit_minor: number;
-        };
-        PackHistory: {
-            /** @description Newest first, 500 at most. */
-            lines: components["schemas"]["PackLine"][];
-            /** @description Whether you may put it right. */
-            may_adjust: boolean;
-            pack: components["schemas"]["Pack"];
-        };
-        /** @description A pack that still has sessions. */
         PackLeft: {
             /** Format: date */
             expires_on?: string | null;
@@ -14999,51 +14604,8 @@ export interface components {
             name: string;
             /** Format: int32 */
             sessions: number;
-            /** @description Whose it is, when somebody in the household shares it. */
-            shared_by?: string | null;
             /** Format: int32 */
             used: number;
-        };
-        /** @description One thing that happened to a pack. */
-        PackLine: {
-            /** Format: uuid */
-            booking_id?: string | null;
-            /** @description The class it was used for. */
-            class?: string | null;
-            /** Format: date-time */
-            created_at: string;
-            /** @description Who did it. */
-            done_by?: string | null;
-            /** Format: date */
-            ends_now?: string | null;
-            /** Format: date */
-            ends_was?: string | null;
-            /** @description `before`, `bought`, `brought`, `followed`, `taken`, `given_back`, `added`, `taken_away`, `end_moved`, `returned` or `ended`. */
-            kind: string;
-            /** Format: int64 */
-            number: number;
-            reason?: string | null;
-            /**
-             * Format: int32
-             * @description How many sessions the pack got or lost.
-             */
-            sessions: number;
-            starts_local?: string | null;
-            /**
-             * Format: int32
-             * @description How many more or fewer were used.
-             */
-            used: number;
-            /** @description Who came with it. */
-            used_by?: string | null;
-        };
-        PackPage: {
-            /**
-             * Format: uuid
-             * @description Send it as `after` for more. Empty at the end.
-             */
-            next?: string | null;
-            packs: components["schemas"]["Pack"][];
         };
         /** @description An address on Harbor's or the payment provider's own site to send the member to. */
         Page: {
@@ -15799,19 +15361,6 @@ export interface components {
             id: string;
             last_name: string;
             late: boolean;
-            pack?: string | null;
-            /**
-             * Format: date
-             * @description The last day of that pack. A session given back after it can no longer be used.
-             */
-            pack_ends_on?: string | null;
-            /**
-             * Format: uuid
-             * @description The pack that pays for it.
-             */
-            pack_id?: string | null;
-            /** @description A session was taken from the pack and not given back. */
-            pack_used: boolean;
             /** @description What cancelling late or not coming cost: `lose_session` or `fee`. */
             penalty?: string | null;
             /** Format: uuid */
@@ -16347,6 +15896,37 @@ export interface components {
             /** Format: date */
             starts_on: string;
         };
+        Reading: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: date-time
+             * @description When a scan was not read the last time.
+             */
+            last_not_read?: string | null;
+            /**
+             * Format: int64
+             * @description Cards that were read whole and are nobody's.
+             */
+            nobodys: number;
+            /**
+             * Format: int64
+             * @description Scans that were not read completely.
+             */
+            not_read: number;
+            point?: string | null;
+            /**
+             * Format: uuid
+             * @description The desk or the door. Empty for entries that name none.
+             */
+            point_id?: string | null;
+            /**
+             * Format: int64
+             * @description Everything that was scanned there.
+             */
+            scans: number;
+        };
         Ready: {
             ok: boolean;
         };
@@ -16567,425 +16147,6 @@ export interface components {
             /** @description `approved`, `declined` or `withdrawn`. */
             state: string;
         };
-        ReportAttendance: {
-            /** Format: date-time */
-            as_of: string;
-            /** Format: date */
-            before_from: string;
-            /** Format: date */
-            before_to: string;
-            /**
-             * Format: int64
-             * @description How many clubs it counts.
-             */
-            clubs: number;
-            /**
-             * Format: int64
-             * @description How many of them had classes on the same day of both spans at least once.
-             */
-            clubs_compared: number;
-            /** @description Every day of the span. */
-            days: components["schemas"]["ReportAttendedDay"][];
-            /** Format: int64 */
-            found: number;
-            /** Format: date */
-            from: string;
-            /** @description The splits that cannot show every span at these clubs, so that a page can say it before somebody chooses one. */
-            limits: components["schemas"]["ReportSplitLimit"][];
-            /**
-             * Format: double
-             * @description The fill rate of the row in the middle, from 0 to 1.
-             */
-            median_fill?: number | null;
-            /** @description At most 500. `found` says how many there are. */
-            rows: components["schemas"]["ReportAttendedRow"][];
-            /** Format: date */
-            to: string;
-            total: components["schemas"]["ReportAttended"];
-        };
-        /** @description The classes of a span added up. The fill rate is `booked` of `places`. */
-        ReportAttended: {
-            /**
-             * Format: int64
-             * @description Those who came on the days before that they are compared with. Null when `now` is less than half of `came`, as that says nothing about the rest.
-             */
-            before?: number | null;
-            /** Format: int64 */
-            booked: number;
-            /**
-             * Format: int64
-             * @description People marked as there.
-             */
-            came: number;
-            /** Format: int64 */
-            classes: number;
-            /** Format: int64 */
-            late_cancellations: number;
-            /** Format: int64 */
-            no_shows: number;
-            /**
-             * Format: int64
-             * @description Classes that are over, had bookings, and nobody said who came.
-             */
-            not_marked: number;
-            /**
-             * Format: int64
-             * @description Those who came on days that can be compared: the club had classes on that day and on the same day of the span before.
-             */
-            now: number;
-            /**
-             * Format: double
-             * @description The change in percent. Null when the earlier number is under 50, where a percentage says nothing.
-             */
-            percent?: number | null;
-            /** Format: int64 */
-            places: number;
-        };
-        ReportAttendedDay: {
-            /**
-             * Format: int64
-             * @description Those who came at these clubs on the same day of the span before. Null when there are none.
-             */
-            before?: number | null;
-            /** Format: int64 */
-            came: number;
-            /** Format: date */
-            day: string;
-            /**
-             * Format: int64
-             * @description Those who came at the clubs that can be compared on this day.
-             */
-            now: number;
-        };
-        ReportAttendedRow: {
-            /** @description The club of a room, or of a class that only one club has. */
-            club_name?: string | null;
-            /** @description The class, coach, room or club, the hour from `00` to `23`, the weekday from `1` for Monday, or `none`. */
-            id: string;
-            name: string;
-            sums: components["schemas"]["ReportAttended"];
-        };
-        ReportClub: {
-            country: string;
-            /** @description False while the day goes on there. It is not compared until it is over. */
-            day_over: boolean;
-            /** Format: uuid */
-            id: string;
-            name: string;
-            /** @description Without the numbers you may not see at this club. */
-            numbers: components["schemas"]["ReportFigure"][];
-        };
-        /** @description A number beside the one of an earlier day. Only clubs that have both days are in it. */
-        ReportCompared: {
-            /**
-             * Format: int64
-             * @description Null when no club can be compared.
-             */
-            before?: number | null;
-            /** Format: int64 */
-            clubs: number;
-            /**
-             * Format: int64
-             * @description The number of the clubs that are compared. It is less than `value` when some are left out.
-             */
-            now: number;
-            /** Format: date */
-            on: string;
-            /**
-             * Format: double
-             * @description The change in percent. Null when the earlier number is under 50, where a percentage says nothing.
-             */
-            percent?: number | null;
-            /** @description Why a club is left out: `day_not_over`, `before_harbor`, `closed`, `closed_then` or `no_classes`. For several clubs, only when none can be compared. */
-            why?: string | null;
-        };
-        ReportFigure: {
-            /** @description What comes with it, by code. */
-            also: {
-                [key: string]: number;
-            };
-            /**
-             * Format: int64
-             * @description How many clubs it counts.
-             */
-            clubs: number;
-            /** @description The number this is. `GET /v1/reports` says what it means. */
-            code: string;
-            /** Format: int64 */
-            value: number;
-            week: components["schemas"]["ReportCompared"];
-            year: components["schemas"]["ReportCompared"];
-        };
-        /** @description `began` + `joined` - `left` + `moved` is `members`. */
-        ReportMemberSums: {
-            against?: components["schemas"]["ReportMembersAgainst"] | null;
-            /**
-             * Format: int64
-             * @description Memberships that were going on, frozen or not, before the first day.
-             */
-            began: number;
-            /**
-             * Format: int64
-             * @description Those of `members` that were frozen on the last day.
-             */
-            frozen: number;
-            /**
-             * Format: int64
-             * @description Those that began in the span, at the club and on the plan where they began.
-             */
-            joined: number;
-            /**
-             * Format: int64
-             * @description Those of `members` whose last day is known by now.
-             */
-            leaving: number;
-            /**
-             * Format: int64
-             * @description Those whose last day was in the span. Going on at another club or on another plan is not leaving.
-             */
-            left: number;
-            /**
-             * Format: int64
-             * @description Memberships that went on after the last day, frozen or not.
-             */
-            members: number;
-            /**
-             * Format: int64
-             * @description Those that came from another club or plan, less those that went to one.
-             */
-            moved: number;
-        };
-        /** @description The memberships of a span. A membership that covers a family counts once. */
-        ReportMembers: {
-            /** Format: date-time */
-            as_of: string;
-            /** Format: date */
-            before_from: string;
-            /** Format: date */
-            before_to: string;
-            /**
-             * Format: int64
-             * @description How many clubs it counts.
-             */
-            clubs: number;
-            /**
-             * Format: int64
-             * @description How many of them had members at the end of the span before.
-             */
-            clubs_compared: number;
-            /** @description Every day of the span. */
-            days: components["schemas"]["ReportMembersDay"][];
-            /** Format: date */
-            from: string;
-            rows: components["schemas"]["ReportMembersRow"][];
-            /** Format: date */
-            to: string;
-            total: components["schemas"]["ReportMemberSums"];
-        };
-        ReportMembersAgainst: {
-            joined: components["schemas"]["ReportMembersChange"];
-            left: components["schemas"]["ReportMembersChange"];
-            members: components["schemas"]["ReportMembersChange"];
-        };
-        ReportMembersChange: {
-            /** Format: int64 */
-            before: number;
-            /** Format: int64 */
-            now: number;
-            /**
-             * Format: double
-             * @description The change in percent. Null when the earlier number is under 50, where a percentage says nothing.
-             */
-            percent?: number | null;
-        };
-        ReportMembersDay: {
-            /** Format: date */
-            day: string;
-            /** Format: int64 */
-            joined: number;
-            /** Format: int64 */
-            left: number;
-            /**
-             * Format: int64
-             * @description Memberships that went on after this day.
-             */
-            members: number;
-            /**
-             * Format: int64
-             * @description Those that came from a club that is not counted here, less those that went to one.
-             */
-            moved: number;
-        };
-        ReportMembersRow: {
-            /**
-             * Format: uuid
-             * @description The plan or the club.
-             */
-            id: string;
-            name: string;
-            sums: components["schemas"]["ReportMemberSums"];
-        };
-        /** @description One number of the overview. */
-        ReportNumber: {
-            /** @description What is counted, in one or two sentences to show beside the number. */
-            about: string;
-            /** @description What comes with it. */
-            also: components["schemas"]["ReportNumberPart"][];
-            code: string;
-            name: string;
-            /** @description The permission it takes, at every club it counts. */
-            needs: string;
-        };
-        ReportNumberPart: {
-            code: string;
-            name: string;
-        };
-        ReportOverview: {
-            /**
-             * Format: date-time
-             * @description When this was counted. A change made later changes the numbers of its day.
-             */
-            as_of: string;
-            clubs: components["schemas"]["ReportClub"][];
-            /** Format: date */
-            day: string;
-            /** @description The numbers of all these clubs together. */
-            numbers: components["schemas"]["ReportFigure"][];
-            /** Format: date */
-            week_before: string;
-            /** Format: date */
-            year_before: string;
-        };
-        ReportRow: {
-            /** Format: int64 */
-            booked?: number | null;
-            /** @description `staff` sold it, a website or another system did with an API `key`, or it is from an `import`. */
-            came_by?: string | null;
-            /** Format: uuid */
-            club_id: string;
-            club_name: string;
-            currency?: string | null;
-            /** @description How often that is billed, such as `monthly`. */
-            every?: string | null;
-            /**
-             * Format: uuid
-             * @description The membership or the session.
-             */
-            id: string;
-            /**
-             * Format: date
-             * @description The last day of a membership that ends.
-             */
-            last_day?: string | null;
-            /** Format: int64 */
-            late_cancellations?: number | null;
-            /** @description The member, or the class. */
-            name: string;
-            /** Format: int64 */
-            no_shows?: number | null;
-            /** @description People booked, and nobody said who came. */
-            not_marked?: boolean | null;
-            /** Format: uuid */
-            person_id?: string | null;
-            /** Format: int64 */
-            places?: number | null;
-            /** @description The plan of a membership. */
-            plan?: string | null;
-            /**
-             * Format: int64
-             * @description What the membership costs, without what holds only for a while.
-             */
-            price_minor?: number | null;
-            /** @description Who sold it, or the name of the key that did. */
-            sold_by?: string | null;
-            /** @description When a class began, as the club's clock shows it. */
-            starts_local?: string | null;
-            /**
-             * Format: date
-             * @description The first day of a membership.
-             */
-            starts_on?: string | null;
-            /** @description It was cancelled, and that was taken back later. */
-            taken_back?: boolean | null;
-            /**
-             * Format: int64
-             * @description What it adds to the number.
-             */
-            value: number;
-        };
-        ReportRows: {
-            next?: string | null;
-            rows: components["schemas"]["ReportRow"][];
-            total?: components["schemas"]["ReportRowsTotal"] | null;
-        };
-        ReportRowsTotal: {
-            /** Format: int64 */
-            count: number;
-            /** @description Always true here: these are the very rows the number counts. */
-            exact: boolean;
-            /**
-             * Format: int64
-             * @description The number itself.
-             */
-            value: number;
-        };
-        ReportSplitLimit: {
-            /** @description `class`, `coach`, `room` or `hour`. */
-            by: string;
-            /**
-             * Format: int64
-             * @description About how many days it can show at once: whole weeks, when it is one at least.
-             */
-            days: number;
-        };
-        /**
-         * @description Of the memberships that began in a month, those that still went on some months after their first day. Never an average of those who left,
-         *     as that knows only the ones who left early.
-         */
-        ReportStaying: {
-            /** @description The months after the first day that `stayed` of each row is about, in its order. */
-            after: number[];
-            /** Format: date-time */
-            as_of: string;
-            /**
-             * Format: int64
-             * @description Memberships that began in these months and were brought in from another system. They are not counted: those that ended before the move are not known, so more would seem to stay.
-             */
-            brought_in: number;
-            /**
-             * Format: int64
-             * @description How many clubs it counts.
-             */
-            clubs: number;
-            /** @description The latest month first. */
-            rows: components["schemas"]["ReportStayingRow"][];
-        };
-        ReportStayingRow: {
-            /**
-             * Format: int64
-             * @description Memberships that began in it, at the club where they began.
-             */
-            joined: number;
-            /**
-             * Format: date
-             * @description The first day of the month.
-             */
-            month: string;
-            /** @description Those of them that still went on so many months after their first day. Null while that day is not over for all of them. */
-            stayed: (number | null)[];
-        };
-        /** @description A number that lies further from the middle of the same weekdays of the twelve months before than any of them did. */
-        ReportUnusual: {
-            /**
-             * Format: uuid
-             * @description Null for all the clubs together.
-             */
-            club_id?: string | null;
-            /** @description The number this is. */
-            code: string;
-            /** @description `high` or `low`. */
-            unusual: string;
-        };
         Requirement: {
             activity?: string | null;
             /** Format: int32 */
@@ -17017,22 +16178,12 @@ export interface components {
             state: string;
         };
         ReturnLine: {
-            /**
-             * Format: int64
-             * @description For a pack, how much of its price before tax is given back. A person decides it.
-             */
-            amount_minor?: number | null;
             /** Format: uuid */
             line_id: string;
             /** Format: int32 */
             quantity: number;
-            /** @description Put back on the shelf. False when it is broken, and for a pack. */
-            to_shelf?: boolean;
-            /**
-             * Format: int32
-             * @description For a pack, how many of its sessions were used when that was decided. When it has changed, nothing is given back.
-             */
-            used?: number | null;
+            /** @description Put back on the shelf. False when it is broken. */
+            to_shelf: boolean;
         };
         /**
          * @description How often bank debits of a club came back in the last 60 days, against what the network for
@@ -17463,29 +16614,12 @@ export interface components {
         SaleLine: {
             /** Format: uuid */
             id: string;
-            /**
-             * Format: uuid
-             * @description Something from the shelf.
-             */
-            item_id?: string | null;
+            /** Format: uuid */
+            item_id: string;
             name: string;
             /** Format: int64 */
             off_minor: number;
             off_reason?: string | null;
-            /**
-             * Format: uuid
-             * @description The pack that was sold, with its sessions and how many of them are used now.
-             */
-            pack_id?: string | null;
-            /** Format: int32 */
-            pack_sessions?: number | null;
-            /** Format: int32 */
-            pack_used?: number | null;
-            /**
-             * Format: uuid
-             * @description Or a session pack.
-             */
-            product_id?: string | null;
             /** Format: int32 */
             quantity: number;
             /**
@@ -17553,6 +16687,10 @@ export interface components {
             text: string;
         };
         Scan: {
+            /** @description The same was read here a moment ago and nobody was found, so it is the whole number. */
+            again?: boolean;
+            /** @description Somebody typed the number, and no scanner read it. When nobody has it, nothing is written down. */
+            by_hand?: boolean;
             /** Format: uuid */
             club_id: string;
             /**
@@ -17572,7 +16710,10 @@ export interface components {
             item?: components["schemas"]["Shelf"] | null;
             /** @description `person`, `guest`, `item` or `unknown`. */
             kind: string;
-            /** @description For `unknown`: what to say. */
+            /**
+             * @description For `unknown`: what to say. The reason in `entry` is `not_read` when the card has to be scanned again, and `unknown` when
+             *     it was read whole and is nobody's.
+             */
             words?: string | null;
         };
         /** @description A kind the club can choose from. */
@@ -17743,10 +16884,6 @@ export interface components {
             /** Format: date-time */
             waitlist_until: string;
         };
-        SessionKind: {
-            code: string;
-            name: string;
-        };
         Set: {
             /** Format: uuid */
             id: string;
@@ -17755,10 +16892,6 @@ export interface components {
             text: string;
             title: string;
             why: string;
-        };
-        SetPackCover: {
-            /** @description One of the kinds, such as `classes`. */
-            good_for: string;
         };
         /** @description A price set by hand. */
         SetPrice: {
@@ -18423,7 +17556,6 @@ export interface components {
             already?: string | null;
             /** @description What would cover it, in words. */
             covered_by?: string | null;
-            pack?: components["schemas"]["Usable"] | null;
             /** Format: int32 */
             places_left: number;
             refusals: components["schemas"]["Refusal"][];
@@ -19071,20 +18203,6 @@ export interface components {
             /** @description `current`, `available`, `updating`, `taken_back`, `busy` or `problem`. */
             state?: string | null;
             target?: string | null;
-        };
-        /** @description The pack a session would come from. */
-        Usable: {
-            /** Format: date */
-            ends_on?: string | null;
-            /** Format: uuid */
-            id: string;
-            /** Format: int32 */
-            left: number;
-            name: string;
-            /** @description Another system runs this pack and counts its sessions. */
-            runs_elsewhere: boolean;
-            /** @description Whose it is, when somebody in the household shares it. */
-            shared_by?: string | null;
         };
         UseGiftCard: {
             /** @description Use the same amount although it was used for them in the last ten minutes. */
@@ -27469,6 +26587,8 @@ export interface operations {
                 person_id?: string;
                 /** @description Only those let in, or only those refused. */
                 let_in?: boolean;
+                /** @description Only those with this reason, such as `not_read`. */
+                reason?: string;
                 /** @description The id of the last entry you have, for more. */
                 after?: string;
                 limit?: number;
@@ -28001,57 +27121,6 @@ export interface operations {
             };
         };
     };
-    listPacksForSale: {
-        parameters: {
-            query: {
-                club_id: string;
-                /** @description Whose price is shown, such as that of a member. Leave it out for the usual price. */
-                person_id?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PackForSale"][];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     listPayMethods: {
         parameters: {
             query: {
@@ -28274,6 +27343,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeskPlans"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listReadings: {
+        parameters: {
+            query?: {
+                club_id?: string;
+                /** @description How many days back. 7 when left out, and 31 at most. */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Reading"][];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -34091,53 +33202,6 @@ export interface operations {
             };
         };
     };
-    listMyPacks: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MyPack"][];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Too many requests. `Retry-After` says how many seconds to wait */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     makeMyPaymentPage: {
         parameters: {
             query?: never;
@@ -39387,184 +38451,6 @@ export interface operations {
             };
         };
     };
-    listPacks: {
-        parameters: {
-            query?: {
-                /** @description Packs bought at this club. Leave out for every club you may see. */
-                club_id?: string;
-                /** @description Only those that can still be used. */
-                usable?: boolean;
-                /** @description 1 to 200. Leave out for 50. */
-                limit?: number;
-                /** @description The `next` of the page before. */
-                after?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PackPage"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readPack: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PackHistory"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    adjustPack: {
-        parameters: {
-            query?: never;
-            header: {
-                "If-Match": string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AdjustPack"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PackHistory"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description It does not fit with how things are now */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description It does not fit with how things are now */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     findPayments: {
         parameters: {
             query?: {
@@ -41465,55 +40351,6 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listPersonPacks: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Pack"][];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -43729,389 +42566,6 @@ export interface operations {
             };
         };
     };
-    listReportNumbers: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReportNumber"][];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readReportAttendance: {
-        parameters: {
-            query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
-                scope?: string;
-                /** @description The first day. Left out it follows from `days`. */
-                from?: string;
-                /** @description How many days up to the last one, when `from` is left out. Left out is 28. */
-                days?: number;
-                /** @description The last day. Left out is the last one that is over at all of these clubs, and it cannot be later. */
-                to?: string;
-                /** @description `class`, `coach`, `room`, `hour`, `weekday` or `club`. Left out is `class`. By coach it only counts clubs where you may change the schedule. */
-                by?: string;
-                /** @description `before`, as many whole weeks back as the span needs, or `year`, 52 weeks back. Left out is `before`. */
-                against?: string;
-                /** @description Only rows whose name has these words. */
-                search?: string;
-                /** @description `name`, `classes`, `places`, `booked`, `came`, `no_shows`, `late_cancellations`, `not_marked`, `fill`, `average` or `change`. With `-` in front, the largest first. */
-                sort?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReportAttendance"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readReportMembers: {
-        parameters: {
-            query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
-                scope?: string;
-                /** @description The first day. Left out it follows from `days`. */
-                from?: string;
-                /** @description How many days up to the last one, when `from` is left out. Left out is 28. */
-                days?: number;
-                /** @description The last day. Left out is the last one that is over at all of these clubs, and it cannot be later. */
-                to?: string;
-                /** @description `plan` or `club`. Left out is `plan`. */
-                by?: string;
-                /** @description `before`, as many whole weeks back as the span needs, or `year`, 52 weeks back. Left out is `before`. */
-                against?: string;
-                /** @description Only rows whose name has these words. */
-                search?: string;
-                /** @description `name`, `members`, `joined`, `left`, `moved`, `frozen`, `leaving` or `change`. With `-` in front, the largest first. Left out is `-members`. */
-                sort?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReportMembers"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readReportOverview: {
-        parameters: {
-            query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
-                scope?: string;
-                /** @description The day to look at, at each club by its own clock. Left out is the last day that is over at all of them. */
-                day?: string;
-                /** @description What a year before is: `weekday`, the same day of the week 364 days before, or `date`, the same date. */
-                year?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReportOverview"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listReportRows: {
-        parameters: {
-            query: {
-                /** @description The code of the number, such as `joined`, or `left` for the memberships whose last day it was. */
-                number: string;
-                day: string;
-                /** @description The first day, when it is about several. Then `day` is the last one. */
-                from?: string;
-                /** @description Only what one row of a report counts, with the id of that row in `key`. For classes `class`, `coach`, `room`, `hour`, `weekday` or `club`, and for people `plan` or `club`. */
-                by?: string;
-                key?: string;
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
-                scope?: string;
-                /** @description What `next` said on the page before. */
-                after?: string;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReportRows"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readReportStaying: {
-        parameters: {
-            query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
-                scope?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReportStaying"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listReportUnusual: {
-        parameters: {
-            query?: {
-                /** @description `club:<id>` for one club. Left out is every club you may see. */
-                scope?: string;
-                /** @description The day to look at. Left out is the last day that is over at all of them. */
-                day?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReportUnusual"][];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     listRoles: {
         parameters: {
             query?: never;
@@ -44506,106 +42960,6 @@ export interface operations {
             };
             /** @description There is none, or none that you may see */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listPackCovers: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PackCovers"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    setPackCover: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                product_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetPackCover"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PackCovers"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description There is none, or none that you may see */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
                 headers: {
                     [name: string]: unknown;
                 };

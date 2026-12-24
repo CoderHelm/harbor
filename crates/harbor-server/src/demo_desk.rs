@@ -438,7 +438,7 @@ async fn sales(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
         }
         let on = club.clock(at).date();
         let p = Post { club: club.id, kind: "desk_sale", source: sale, on, currency: &club.currency, memo: "Desk sale", actor: &actor };
-        post(&mut tx, p, &[("undeposited", None, price + tax), ("desk_sales", None, -price), ("sales_tax", None, -tax)]).await?;
+        post(&mut tx, p, &[("undeposited", None, price + tax), ("desk_sales", None, -price), ("tax", None, -tax)]).await?;
         tx.commit().await?;
     }
     Ok(())
