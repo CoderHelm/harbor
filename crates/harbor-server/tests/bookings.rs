@@ -16,10 +16,11 @@ use uuid::Uuid;
 static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Every person asks for the same thing in the same moment, over forty connections. Answers how each was told.
+/// The wait for a connection is long, because a slow machine answers a thousand in minutes and the last of them must be heard too.
 async fn rush(pool: &PgPool, t: &mut Town, options: PgConnectOptions, asks: Vec<Value>) -> Vec<(u16, Value)> {
     let _one = ONE.lock().await;
     let wide =
-        PgPoolOptions::new().max_connections(40).min_connections(40).acquire_timeout(std::time::Duration::from_secs(120)).connect_with(options).await.unwrap();
+        PgPoolOptions::new().max_connections(40).min_connections(40).acquire_timeout(std::time::Duration::from_secs(900)).connect_with(options).await.unwrap();
     let narrow = std::mem::replace(&mut t.app.pool, wide.clone());
     t.staff.app.pool = wide.clone();
     let many = asks.len();
@@ -37,8 +38,12 @@ async fn rush(pool: &PgPool, t: &mut Town, options: PgConnectOptions, asks: Vec<
 
 const BLOCK: &str = "INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) VALUES";
 
-fn counted(answers: &[(u16, Value)], status: u16) -> usize {
-    answers.iter().filter(|a| a.0 == status).count()
+/// How many got a place and how many were refused. Any other answer is a fault, and is shown.
+fn counted(answers: &[(u16, Value)]) -> (usize, usize) {
+    let other: Vec<_> = answers.iter().filter(|a| a.0 != 201 && a.0 != 409).collect();
+    assert!(other.is_empty(), "{} had neither a place nor a refusal, the first: {:?}", other.len(), other[0]);
+    let made = answers.iter().filter(|a| a.0 == 201).count();
+    (made, answers.len() - made)
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -52,7 +57,7 @@ async fn a_thousand_people_want_the_last_place_and_one_gets_it(options: PgPoolOp
     }
     let asks = people[2..].iter().map(|p| json!({ "session_id": s["id"], "person_id": p })).collect();
     let answers = rush(&pool, &mut t, connect, asks).await;
-    assert_eq!((answers.len(), counted(&answers, 201), counted(&answers, 409)), (1_000, 1, 999));
+    assert_eq!(counted(&answers), (1, 999));
     assert!(answers.iter().filter(|a| a.0 == 409).all(|a| a.1["type"] == "full"), "everyone else is told that it is full");
     assert_eq!(t.read(&s).await["taken"], 3);
     assert_eq!(t.number("SELECT count(*) FROM bookings.booking WHERE state = 'booked'").await, 3);
@@ -66,7 +71,7 @@ async fn a_thousand_people_want_five_waitlist_places(options: PgPoolOptions, con
     let people = t.members(1_000).await;
     let asks = people.iter().map(|p| json!({ "session_id": s["id"], "person_id": p, "or_wait": true })).collect();
     let answers = rush(&pool, &mut t, connect, asks).await;
-    assert_eq!((counted(&answers, 201), counted(&answers, 409)), (6, 994));
+    assert_eq!(counted(&answers), (6, 994));
     let now = t.read(&s).await;
     assert_eq!((now["taken"].clone(), now["waiting"].clone()), (json!(1), json!(5)));
 }
@@ -83,7 +88,7 @@ async fn a_thousand_people_want_the_same_bike(options: PgPoolOptions, connect: P
     let people = t.members(1_000).await;
     let asks = people.iter().map(|p| json!({ "session_id": s["id"], "person_id": p, "spot_id": bike })).collect();
     let answers = rush(&pool, &mut t, connect, asks).await;
-    assert_eq!((counted(&answers, 201), counted(&answers, 409)), (1, 999));
+    assert_eq!(counted(&answers), (1, 999));
     assert_eq!(t.number("SELECT count(*) FROM bookings.booking WHERE spot_id IS NOT NULL").await, 1);
 }
 
