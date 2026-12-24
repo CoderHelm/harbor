@@ -559,6 +559,7 @@ test("at 1024 the money is in view, and a column that had no room comes back whe
     await expect(page.getByRole("columnheader", { name }), path).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole("columnheader", { name: gone }), path).toHaveCount(0);
     await expect.poll(beyond, path).toBeLessThanOrEqual(0);
+    await expect(page.getByRole("button", { name: "Columns" }), path).toBeVisible();
   }
   await page.getByRole("button", { name: "Columns" }).click();
   const box = page.getByRole("dialog", { name: "Columns" }).getByRole("checkbox", { name: "Phone" });

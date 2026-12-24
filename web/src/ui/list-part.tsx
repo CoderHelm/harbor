@@ -6,7 +6,7 @@ import { Button } from "./button";
 import { Icon } from "./icon";
 import { useKeys } from "./keys";
 import { State } from "./states";
-import { type Col, heights, Table, useLayout, usePhone } from "./table";
+import { type Col, ColumnsButton, heights, Table, useLayout, usePhone } from "./table";
 
 const SHOWN = 25;
 
@@ -33,6 +33,7 @@ export function ListPart<T extends { id: string }>({ list: name, title, noun, fi
       <div className="tool-row" role="search" aria-label={title}>
         <span className="search-in"><Icon name="search" size={16} /><input id={`${name}-search`} type="search" aria-label={`Search ${noun[1]}`} placeholder={hint} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} /></span>
         <span className="how-many" role="status">{list.ready ? `${count(all)} ${all === 1 ? noun[0] : noun[1]}` : "\u00a0"}</span>
+        {(layout.layout.away.length > 0 || layout.changed) && <span className="right-tools"><span className="wide-only"><ColumnsButton columns={columns} layout={layout.layout} onLayout={layout.set} onReset={layout.reset} changed={layout.changed} /></span></span>}
       </div>
       {list.error ? <State error={list.error} again={list.again} /> : list.ready && !all ? <State title={`No ${noun[0]} fits`} action={<Button onClick={() => { setTyped(""); set("search", ""); }}>Clear search</Button>} /> : (
         <div className="table-box" style={{ height: (list.ready ? here : SHOWN) * (phone ? 60 : heights[layout.layout.density]) + (phone ? 2 : 34) }}>
