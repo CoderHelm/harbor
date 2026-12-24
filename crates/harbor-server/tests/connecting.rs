@@ -165,3 +165,37 @@ async fn a_new_club_is_made_and_one_that_is_left_out_never_comes(pool: PgPool) {
     .unwrap();
     assert_eq!(left, (0, 0, 1));
 }
+
+/// Kiritimati is 25 hours ahead of Pago Pago, so at any hour one of the two has another day than the database.
+async fn a_club_switches_from_its_own_tomorrow_on(pool: PgPool, new: bool) {
+    let (app, ada) = tested(pool, PRETEND_KEY).await;
+    ada.get(THERE).await;
+    let club = if new { None } else { Some(a_club(&app, "Tidewater North").await) };
+    let choice = json!({ "clubs": [{ "id": "S1", "club_id": club, "new": new }] });
+    assert_eq!(ada.send("PUT", CLUBS, Some(0), Some(choice)).await.status, 200);
+    for (zone, days, status) in [("Pacific/Kiritimati", 0, 422), ("Pacific/Pago_Pago", 0, 422), ("Pacific/Pago_Pago", 1, 200)] {
+        let day: chrono::NaiveDate = if new {
+            sqlx::query("UPDATE platform.app_connection SET found = jsonb_set(found, '{clubs,0,time_zone}', to_jsonb($1::text))")
+                .bind(zone)
+                .execute(&app.pool)
+                .await
+                .unwrap();
+            sqlx::query_scalar("SELECT (now() AT TIME ZONE $1)::date").bind(zone).fetch_one(&app.pool).await.unwrap()
+        } else {
+            sqlx::query("UPDATE platform.club SET time_zone = $1").bind(zone).execute(&app.pool).await.unwrap();
+            sqlx::query_scalar("SELECT platform.today($1)").bind(club).fetch_one(&app.pool).await.unwrap()
+        };
+        let said = ada.send("POST", CONNECT, None, Some(json!({ "switch_on": day + chrono::Days::new(days) }))).await;
+        assert_eq!(said.status, status, "{zone}, {days} days from its today: {}", said.body);
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_matched_club_switches_after_its_own_day(pool: PgPool) {
+    a_club_switches_from_its_own_tomorrow_on(pool, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_new_club_switches_after_the_day_it_has_there(pool: PgPool) {
+    a_club_switches_from_its_own_tomorrow_on(pool, true).await;
+}

@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use chrono::{NaiveDate, Utc};
+use chrono::NaiveDate;
 use harbor_core::moving::Size;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -253,9 +253,6 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<Str
 pub async fn connect(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, body: Sent<ConnectClubs>) -> Result<Answer> {
     connectors::may_change(&app, &caller)?;
     let Json(body) = body?;
-    if body.switch_on <= Utc::now().date_naive() {
-        return Err(Error::invalid("switch_on", "Choose a day after today."));
-    }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/feeds/{source}/connect"));
     let tx = &mut change.tx;
     alone(tx, false).await?;
@@ -275,6 +272,20 @@ pub async fn connect(State(app): State<App>, caller: Caller, Path(source): Path<
     let theirs: Vec<_> = found.clubs.iter().filter(|c| !saved[&c.id].left_out).collect();
     if theirs.is_empty() {
         return Err(Error::conflict("Every club is left out, so there is nothing to connect."));
+    }
+    let begins: Vec<_> = theirs.iter().filter(|c| saved[&c.id].move_id.is_none()).collect();
+    // Each club has a day of its own. One that is not in Harbor yet goes by the time zone it has there.
+    let early: bool = sqlx::query_scalar(
+        "SELECT coalesce(bool_or($3 <= CASE WHEN x.club IS NULL AND z.name IS NOT NULL THEN (now() AT TIME ZONE z.name)::date ELSE platform.today(x.club) END), false)
+         FROM unnest($1::uuid[], $2::text[]) x (club, zone) LEFT JOIN pg_timezone_names z ON z.name = x.zone",
+    )
+    .bind(begins.iter().map(|c| saved[&c.id].club_id).collect::<Vec<_>>())
+    .bind(begins.iter().map(|c| c.time_zone.clone()).collect::<Vec<_>>())
+    .bind(body.switch_on)
+    .fetch_one(&mut **tx)
+    .await?;
+    if early {
+        return Err(Error::invalid("switch_on", "Choose a day after today."));
     }
     let members = found.files.iter().find(|f| f.file == "people").map_or(0, |f| f.rows);
     let size = if members / theirs.len() as u64 >= LARGE { Size::Large } else { Size::Small };
