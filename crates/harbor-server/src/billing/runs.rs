@@ -22,7 +22,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::accounts::account_for;
+use super::accounts::{account_for, company_account};
 use super::corrections::{self, Fix};
 use super::failures::UNREAD;
 use super::fees::{self, Which};
