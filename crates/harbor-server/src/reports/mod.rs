@@ -9,6 +9,7 @@ mod numbers;
 mod overview;
 mod rows;
 mod span;
+mod staying;
 mod sums;
 
 pub use attendance::*;
@@ -17,6 +18,7 @@ pub use mend::mend;
 pub use numbers::{Also, NUMBERS, Number};
 pub use overview::*;
 pub use rows::*;
+pub use staying::*;
 pub use sums::keep;
 
 use axum::Json;

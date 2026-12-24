@@ -305,6 +305,7 @@ export const REFERENCE = [
       ["listReportUnusual", "List what is unusual", "Lists the numbers of a day that lie outside of what the twelve months before had."],
       ["readReportAttendance", "Get the attendance of a span", "Returns who came to the classes of up to 52 weeks, by class, coach, room, hour, weekday or club, beside an earlier span."],
       ["readReportMembers", "Get the members of a span", "Returns how many members there were, who joined and who left in up to 52 weeks, by plan or club, beside an earlier span."],
+      ["readReportStaying", "Get how long members stay", "Returns, for each of the last 26 months, how many memberships began in it and how many of them still went on 1, 3, 6, 12 and 24 months later."],
       ["listReportRows", "List the rows behind a number", "Lists the memberships or classes that a number counts on a day or over several."],
     ] },
     { slug: "activity-log", name: "Activity log", object: "AuditPage", about: "Who did what, and when.", routes: [

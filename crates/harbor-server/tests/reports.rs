@@ -784,3 +784,53 @@ async fn members_at_the_end_are_those_before_and_who_came_less_who_left(pool: Pg
         assert_eq!((r.status.as_u16(), &r.body["field"]), (422, &json!(field)), "{query}");
     }
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn who_stays_is_counted_from_their_own_first_day(pool: PgPool) {
+    let t = Town::new(pool).await;
+    // By the database's own calendar: all of them joined on the 10th, thirteen months before this one.
+    let joined = async |club: Uuid, how: &str, ends: &str| {
+        let id = membership(&t, club, 1).await;
+        t.sql(&format!(
+            "UPDATE memberships.membership m SET starts_on = d.day, ends_on = {ends}, state = CASE WHEN {ends} IS NULL THEN 'active' ELSE 'ended' END FROM (SELECT (date_trunc('month', now()) - interval '13 months')::date + 9 AS day) d WHERE m.id = '{id}';
+             INSERT INTO memberships.membership_start (membership_id, how, life, reason, made_by) VALUES ('{id}', '{how}', '{{}}', 'New', '{{}}')"
+        ))
+        .await
+        .unwrap();
+        id
+    };
+    joined(t.club, "joined", "NULL").await;
+    joined(t.club, "joined", "(d.day + interval '3 months')::date").await;
+    joined(t.club, "joined", "(d.day + interval '3 months')::date - 1").await;
+    joined(t.club, "joined", "d.day + 5").await;
+    joined(t.club, "brought_in", "NULL").await;
+    let void = joined(t.club, "joined", "NULL").await;
+    t.sql(&format!("UPDATE memberships.membership SET void_from = starts_on WHERE id = '{void}'")).await.unwrap();
+    // It went to the other club later, and still counts where it joined.
+    let moves = joined(t.other, "joined", "NULL").await;
+    change(&t, moves, 1, "transfer_club", "done", (ago(20), "10:00", "America/New_York"), json!({ "from_club": t.club })).await;
+
+    let me = with_key(&t.app, ALL).await;
+    let all = me.get("/v1/reports/staying").await.body;
+    let rows = all["rows"].as_array().unwrap();
+    assert_eq!((rows.len(), &all["after"], &all["brought_in"]), (26, &json!([1, 3, 6, 12, 24]), &json!(1)));
+    let filled: Vec<_> = rows.iter().filter(|r| r["joined"] != 0).collect();
+    assert_eq!(filled.len(), 1, "{all}");
+    assert_eq!(filled[0]["joined"], 5);
+    assert_eq!(filled[0]["stayed"].as_array().unwrap()[..3], [json!(4), json!(3), json!(2)], "{}", filled[0]);
+    // Nobody can have been there for two years, and in the month that goes on not even for one month.
+    assert_eq!((&filled[0]["stayed"][4], &rows[0]["stayed"]), (&Value::Null, &json!([null, null, null, null, null])));
+    assert!(rows[25]["stayed"].as_array().unwrap().iter().all(|n| n == 0), "{}", rows[25]);
+
+    let of = async |club: Uuid| {
+        me.get(&format!("/v1/reports/staying?scope=club:{club}")).await.body["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["joined"].as_i64().unwrap())
+            .sum::<i64>()
+    };
+    assert_eq!((of(t.club).await, of(t.other).await), (5, 0));
+    let none = with_key(&t.app, &["schedule.read"]).await;
+    assert_eq!(none.get("/v1/reports/staying").await.status, 403);
+}
