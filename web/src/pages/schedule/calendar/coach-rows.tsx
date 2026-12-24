@@ -1,4 +1,5 @@
 import { type CSSProperties, type KeyboardEvent, memo, type MouseEvent, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Menu } from "../../../ui";
 import type { Instructor } from "../data";
 import { clock, dayOf, hourOf, minutesOf, type Session, startOf, type Timetable, weekday } from "../plan";
 import { isPast, type Kinds, people, said, wrongWith } from "./block";
@@ -12,10 +13,10 @@ const SIDE = 200, HEAD = 40, ROW = 44;
 /** Pixels for a minute: half an hour is wide enough for a short name. */
 const wides = [1.6, 2.2, 3] as const;
 
-type Props = { label: string; day: string; rows: CoachRow[]; club: string; hours: [number, number]; zoom: number; now: string; kinds: Kinds; open?: string; chosen: Set<string>; /** The minute of the day somebody is looked for. */ free?: number; handling: Handling; onPress: (id: string, e: MouseEvent) => void; onFree: (minute: number) => void };
+type Props = { label: string; day: string; rows: CoachRow[]; club: string; hours: [number, number]; zoom: number; now: string; kinds: Kinds; open?: string; chosen: Set<string>; /** The minute of the day somebody is looked for. */ free?: number; handling: Handling; onPress: (id: string, e: MouseEvent) => void; onFree: (minute: number) => void; /** Somebody cannot teach. */ onAway?: (c: Instructor) => void };
 
 /** A day of many coaches: a row each, with time along the top. What is light is time they work and have nothing on. */
-export function CoachRows({ label, day, rows, club, hours: [from, to], zoom, now, kinds, open, chosen, free, handling, onPress, onFree }: Props) {
+export function CoachRows({ label, day, rows, club, hours: [from, to], zoom, now, kinds, open, chosen, free, handling, onPress, onFree, onAway }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0), [[top, end], setSeen] = useState([0, 40]), [stop, setStop] = useState<string>();
   const px = Math.max(wides[zoom]!, (width - SIDE) / ((to - from) * 60)), wide = (to - from) * 60 * px, base = minutesOf(`${day}T00:00`), left = (at: number) => SIDE + (at - from * 60) * px;
@@ -77,18 +78,18 @@ export function CoachRows({ label, day, rows, club, hours: [from, to], zoom, now
           <span role="columnheader" style={{ width: SIDE }}>Coach</span>
           <div role="columnheader" aria-label="Time">{Array.from({ length: to - from }, (_, n) => <button type="button" key={n} aria-pressed={free === (from + n) * 60} aria-label={`Who is free at ${hourOf(from + n)}`} title={`Who is free at ${hourOf(from + n)}`} style={{ width: 60 * px }} onClick={() => onFree((from + n) * 60)}>{hourOf(from + n)}</button>)}</div>
         </div>
-        {shown.map((r, n) => <OneCoach key={r.key} r={r} n={top + n} day={ofDay} club={club} from={from} to={to} px={px} at={minutesOf(now)} kinds={kinds} open={r.sessions.some((s) => s.id === open) ? open : undefined} stop={r.sessions.some((s) => s.id === first) ? first : undefined} chosen={r.sessions.some((s) => chosen.has(s.id)) ? chosen : undefined} />)}
+        {shown.map((r, n) => <OneCoach key={r.key} r={r} n={top + n} day={ofDay} club={club} from={from} to={to} px={px} at={minutesOf(now)} kinds={kinds} open={r.sessions.some((s) => s.id === open) ? open : undefined} stop={r.sessions.some((s) => s.id === first) ? first : undefined} chosen={r.sessions.some((s) => chosen.has(s.id)) ? chosen : undefined} onAway={onAway} />)}
         <div className="cal-ghost" ref={hands.ghost} hidden><b /><em /></div>
       </div>
     </div>
   );
 }
 
-const OneCoach = memo(function OneCoach({ r, n, day, club, from, to, px, at, kinds, open, stop, chosen }: { r: CoachRow; n: number; day: number; club: string; from: number; to: number; px: number; at: number; kinds: Kinds; open?: string; stop?: string; chosen?: Set<string> }) {
+const OneCoach = memo(function OneCoach({ r, n, day, club, from, to, px, at, kinds, open, stop, chosen, onAway }: { r: CoachRow; n: number; day: number; club: string; from: number; to: number; px: number; at: number; kinds: Kinds; open?: string; stop?: string; chosen?: Set<string>; onAway?: (c: Instructor) => void }) {
   const left = (m: number) => (Math.min(Math.max(m, from * 60), to * 60) - from * 60) * px, works = r.coach ? hoursAt(r.coach, club, day) : [];
   return (
     <div role="row" aria-rowindex={n + 2} className="cal-coach" style={{ top: HEAD + n * ROW, height: ROW }}>
-      <div role="rowheader" style={{ width: SIDE }}><b title={r.name}>{r.name}</b><span>{r.sub}</span></div>
+      <div role="rowheader" style={{ width: SIDE }}>{r.coach && onAway ? <Menu words={<b title={r.name}>{r.name}</b>} look="cal-name" end={false} items={[{ name: "Mark as away", do: () => onAway(r.coach!) }, { name: "Open their page", to: `/coaches/${r.key}` }]} /> : <b title={r.name}>{r.name}</b>}<span>{r.sub}</span></div>
       <div role="cell">
         {r.coach && r.coach.hours.length > 0 && <i className="cal-off" title={`${r.name} does not work then`} />}
         {works.map((h) => <i key={h.from} className="cal-works" style={{ left: left(h.from), width: left(h.to) - left(h.from) }} title={`Works ${clock(h.from)} to ${clock(h.to % 1440)}`} />)}

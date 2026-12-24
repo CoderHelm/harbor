@@ -2520,7 +2520,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take back a time away. */
+        /**
+         * Take back a time away. One that has begun ends now, and what they missed until then stays missed.
+         *     One that is over is taken back whole, as a mistake, and only by someone who may change the schedule.
+         */
         post: operations["endInstructorAway"];
         delete?: never;
         options?: never;
@@ -2641,8 +2644,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark an instructor as away. Sessions they teach then must be given to someone else first. */
+        /** Mark an instructor as away. Their sessions stay as they are and count as uncovered until someone else takes them. */
         post: operations["addInstructorAway"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instructors/{id}/away/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Look at what an absence would leave to do. Nothing is changed. */
+        get: operations["previewInstructorAway"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4935,6 +4955,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/schedule/uncovered": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Classes from now on that need somebody else: nobody was put on them, whoever was is away, or somebody asked for cover. */
+        get: operations["listUncovered"];
+        put?: never;
+        /**
+         * Settle classes that need somebody else: give each to a coach, ask several, or cancel it.
+         *     Each class is settled whole or left as it is, and one that is refused does not hold up the others.
+         */
+        post: operations["settleUncovered"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/seasons": {
         parameters: {
             query?: never;
@@ -5795,6 +5836,8 @@ export interface components {
              */
             instructor_id: string;
             note?: string | null;
+            /** @description Tell the coaches it is offered to. Nobody is told when it is left out. */
+            tell_coaches?: boolean;
         };
         AskNow: {
             /** @description What the report is usually called. */
@@ -5869,9 +5912,27 @@ export interface components {
             ends_at: string;
             /** Format: uuid */
             id: string;
+            /** @description Shown to the instructor and to those who may change the schedule. Empty for everybody else. */
             reason?: string | null;
             /** Format: date-time */
             starts_at: string;
+        };
+        /** @description What an absence would leave to do. */
+        AwayPreview: {
+            /** @description Every class of theirs from now on within that time, soonest first. */
+            classes: components["schemas"]["Uncovered"][];
+            /** @description How many more there are at clubs you may not see. */
+            elsewhere: number;
+            /** Format: date-time */
+            ends_at: string;
+            ends_local: string;
+            /** Format: uuid */
+            instructor_id: string;
+            name: string;
+            /** Format: date-time */
+            starts_at: string;
+            starts_local: string;
+            time_zone: string;
         };
         /**
          * @description What a positive number in a balance column means.
@@ -6360,6 +6421,8 @@ export interface components {
             title?: string | null;
             /** Format: int32 */
             turnover_minutes: number;
+            /** @description It needs a coach and nobody who leads it is there: nobody was put on it, or whoever was is away. */
+            uncovered: boolean;
             /** Format: int32 */
             version: number;
             /** Format: int32 */
@@ -7159,12 +7222,15 @@ export interface components {
             waiting?: components["schemas"]["Arrival"][];
         };
         Cover: {
-            asked_by: string;
-            /** Format: uuid */
-            asked_by_id: string;
+            asked_by?: string | null;
+            /**
+             * Format: uuid
+             * @description Who cannot teach it. Empty when nobody was on the class yet.
+             */
+            asked_by_id?: string | null;
             /** Format: int32 */
             booked: number;
-            /** @description Who is qualified and free. Only for open requests. */
+            /** @description Who is qualified and free, among those who were asked when they were asked by name. Only for open requests. */
             candidates: components["schemas"]["Candidate"][];
             club: string;
             /** Format: uuid */
@@ -7190,6 +7256,8 @@ export interface components {
             /** Format: date-time */
             taken_at?: string | null;
             taken_by?: string | null;
+            /** @description Whoever asked chose to tell the coaches. When they did, whoever could not teach it hears who takes it. */
+            told: boolean;
         };
         Covered: {
             first_name: string;
@@ -8952,6 +9020,15 @@ export interface components {
             /** @description `attended`, `no_show`, or `booked` to undo either. */
             state: string;
         };
+        /** @description An instructor, the time away that was saved, and what it leaves to do. */
+        MarkedAway: components["schemas"]["Instructor"] & {
+            away: components["schemas"]["Away"];
+            /**
+             * Format: int64
+             * @description Sessions from now on within that time that have nobody to teach them.
+             */
+            uncovered: number;
+        };
         Marks: {
             marks: components["schemas"]["Mark"][];
         };
@@ -9278,6 +9355,8 @@ export interface components {
             version: number;
         };
         MyDay: {
+            /** @description When they are away, from now on. */
+            away: components["schemas"]["Away"][];
             /** @description Days in the week around it with something on. */
             busy_days: string[];
             /** @description Cover they could take, soonest first. */
@@ -9342,9 +9421,13 @@ export interface components {
              * @description Whole days, on the calendar of the instructor's first club.
              */
             first_day: string;
+            /** @description When it begins on the first day, such as `12:00`. The whole day when it is left out. */
+            from_time?: string | null;
             /** Format: date */
             last_day: string;
             reason?: string | null;
+            /** @description When it ends on the last day. */
+            to_time?: string | null;
         };
         NewBlock: {
             /**
@@ -11990,6 +12073,10 @@ export interface components {
             /** @description Everyone who teaches it from now on. */
             staff?: components["schemas"]["Assign"][] | null;
             starts_local?: string | null;
+            /** @description Tell a coach who is new on it, and whoever it is taken from. Nobody is told when it is left out. */
+            tell_coaches?: boolean | null;
+            /** @description Whether everyone booked is told of a new time, room or instructor. They are when it is left out. */
+            tell_members?: boolean | null;
             title?: string | null;
             /** Format: int32 */
             turnover_minutes?: number | null;
@@ -12150,8 +12237,73 @@ export interface components {
             /** @description `open`, `harbor`, `theirs`, or `entered` for a class, a booking or a change to a membership, which few systems export. */
             state: string;
         };
+        /** @description What to do about one class. */
+        SettleClass: {
+            /** @description `assign`, `ask` or `cancel`. */
+            action: string;
+            /** @description For `ask`: who is asked. Everybody at the club who is qualified and free when it is empty. */
+            ask?: string[];
+            /**
+             * Format: uuid
+             * @description For `assign`: who takes it.
+             */
+            instructor_id?: string | null;
+            /** @description For `ask`: a line for those who are asked. */
+            note?: string | null;
+            /** @description For `cancel`: why, told to everyone booked. For `assign`: why somebody without the qualification takes it. */
+            reason?: string | null;
+            /** Format: uuid */
+            session_id: string;
+            /** @description Tell the coach who takes it and whoever could not teach it, or those who are asked. Nobody is told when it is left out. */
+            tell_coaches?: boolean;
+            /** @description Tell everyone booked or waiting. Nobody is told when it is left out. */
+            tell_members?: boolean;
+            /**
+             * Format: int32
+             * @description The version you looked at. When somebody was faster, the class is left as it is and you hear who.
+             */
+            version: number;
+        };
+        SettleMany: {
+            /** @description 1 to 200, each of them once. */
+            classes: components["schemas"]["SettleClass"][];
+        };
         SettleUnseen: {
             reason: string;
+        };
+        /** @description What came of one class. */
+        SettledClass: {
+            action: string;
+            /** @description Who teaches it now. */
+            coach?: string | null;
+            done: boolean;
+            /** @description The field at fault, when there is one. */
+            field?: string | null;
+            /** @description Empty when there is no such class for you. */
+            name?: string | null;
+            /** Format: uuid */
+            session_id: string;
+            starts_local?: string | null;
+            /**
+             * Format: int32
+             * @description How many coaches are to be told: who takes it and who could not teach it, or everybody asked. Whoever cannot sign in is not counted.
+             */
+            told_coaches: number;
+            /**
+             * Format: int32
+             * @description How many people booked or waiting are to be told.
+             */
+            told_members: number;
+            /** Format: int32 */
+            version?: number | null;
+            /** @description Why it was left as it is. */
+            why?: string | null;
+        };
+        SettledClasses: {
+            /** @description One for each class, in the order they were sent. */
+            classes: components["schemas"]["SettledClass"][];
+            done: number;
+            refused: number;
         };
         /** @description Something put against an invoice. */
         Settlement: {
@@ -12574,6 +12726,27 @@ export interface components {
          * @enum {string}
          */
         Subject: "people" | "memberships" | "plans" | "clubs" | "balances" | "notes" | "payment_methods" | "payments" | "invoices" | "price_changes" | "freezes" | "ignore";
+        SuggestedCoach: {
+            /** Format: int32 */
+            classes_that_day: number;
+            club: string;
+            /**
+             * Format: uuid
+             * @description The club of the class when they work there, or else the first of theirs.
+             */
+            club_id: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description Whether they can sign in to Harbor. Without that no message reaches them. */
+            signs_in: boolean;
+            /**
+             * Format: int64
+             * @description How often they taught this activity at this club in the last 8 weeks.
+             */
+            taught: number;
+            why: components["schemas"]["WhyThisCoach"][];
+        };
         Sum: {
             /** Format: int64 */
             amount_minor: number;
@@ -12699,8 +12872,19 @@ export interface components {
             /** Format: date */
             starts_on: string;
         };
+        Teaches: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description `lead`, `assistant` or `cover`. */
+            role: string;
+            /** @description Whether they can sign in to Harbor. Without that no message reaches them. */
+            signs_in: boolean;
+        };
         /** @description Someone who teaches a session. */
         Teaching: {
+            /** @description They are away then. They stay on the class until somebody takes it over. Always false on a weekly pattern. */
+            away: boolean;
             /**
              * Format: uuid
              * @description An open request for someone else to take it.
@@ -12802,6 +12986,11 @@ export interface components {
             planned: number;
             sessions: components["schemas"]["ClassSession"][];
             time_zone: string;
+            /**
+             * Format: int64
+             * @description Sessions in this span that begin later than now and have nobody to teach them.
+             */
+            uncovered: number;
         };
         Totals: {
             /** Format: int64 */
@@ -12886,6 +13075,76 @@ export interface components {
             reason_by?: string | null;
             /** Format: date */
             to: string;
+        };
+        /** @description A class that needs somebody else. */
+        Uncovered: {
+            /** @description Who is away, or asked for somebody else to take it. */
+            absent: components["schemas"]["Teaches"][];
+            /** Format: uuid */
+            activity_id: string;
+            /** @description Who was asked by name. Empty when everybody at the club who is qualified and free was asked. */
+            asked: components["schemas"]["Candidate"][];
+            /** Format: int32 */
+            booked: number;
+            /** @description Whether you may do something about it here. */
+            can: boolean;
+            /** Format: int32 */
+            capacity: number;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** @description The best coaches who are free and qualified, the best one first. */
+            coaches: components["schemas"]["SuggestedCoach"][];
+            /**
+             * Format: uuid
+             * @description An open request for somebody to take it.
+             */
+            cover_id?: string | null;
+            /** Format: uuid */
+            group_id: string;
+            kind: string;
+            /** Format: int32 */
+            minutes: number;
+            /** @description How many more would do. */
+            more: number;
+            name: string;
+            /** @description You may ask others to take it, and nothing more. */
+            only_ask: boolean;
+            /**
+             * Format: int32
+             * @description Everyone booked or waiting, who would be told.
+             */
+            people: number;
+            /** @description Who still teaches it. */
+            present: components["schemas"]["Teaches"][];
+            /** @description Why nothing can be done about it here. */
+            problem?: string | null;
+            /** Format: uuid */
+            session_id: string;
+            space?: string | null;
+            /** Format: date-time */
+            starts_at: string;
+            starts_local: string;
+            /** @description `planned` or `published`. */
+            state: string;
+            /** @description Nobody who is there leads it. False when only an assistant is missing. */
+            uncovered: boolean;
+            /**
+             * Format: int32
+             * @description Send it back when you settle the class, so that nobody settles it twice.
+             */
+            version: number;
+            /** Format: int32 */
+            waiting: number;
+        };
+        UncoveredClasses: {
+            /** @description Soonest first, and 500 at most. */
+            classes: components["schemas"]["Uncovered"][];
+            /**
+             * Format: int64
+             * @description How many there are in all.
+             */
+            total: number;
         };
         /** @description One of their words that Harbor does not know. */
         Unknown: {
@@ -13243,6 +13502,11 @@ export interface components {
         Why: {
             reason: string;
         };
+        /**
+         * @description Why a coach is suggested, or what speaks against it.
+         * @enum {string}
+         */
+        WhyThisCoach: "here" | "taught_before" | "there_that_day" | "within_hours" | "outside_hours" | "few_classes";
         WordChoice: {
             label: string;
             value: string;
@@ -18638,6 +18902,14 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     endInstructorQualification: {
@@ -18930,10 +19202,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Instructor"];
+                    "application/json": components["schemas"]["MarkedAway"];
                 };
             };
-            409: {
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewInstructorAway: {
+        parameters: {
+            query: {
+                /** @description Days on the calendar of the instructor's first club. */
+                first_day: string;
+                last_day: string;
+                /** @description When it begins on the first day, such as `12:00`. The whole day when it is left out. */
+                from_time?: string;
+                /** @description When it ends on the last day. */
+                to_time?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwayPreview"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -23885,6 +24202,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScheduleSetup"];
+                };
+            };
+        };
+    };
+    listUncovered: {
+        parameters: {
+            query?: {
+                /** @description Every club you may see when it is left out. Coaches are suggested for one club at a time only. */
+                club_id?: string;
+                /** @description Today when it is left out. */
+                from?: string;
+                /** @description Two weeks in all when it is left out, and 45 days at most. */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UncoveredClasses"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    settleUncovered: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettleMany"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettledClasses"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };

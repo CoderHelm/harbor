@@ -1,116 +1,84 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useMemo, useState } from "react";
-import api, { once } from "../../../api";
+import { useQuery } from "@tanstack/react-query";
+import { type ReactNode, useState } from "react";
+import api from "../../../api";
 import { count, many } from "../../../format";
-import { among, type Found } from "../../../lists";
-import { Button, Dialog, Effect, Empty, Failed, Panel, PickerButton, Problem, Tick, toast } from "../../../ui";
-import { ask, changeSession, fresh, type Instructor, longDay, type Setup, useChange } from "../data";
-import { clockOf, dayOf, endOf, minutesOf, type Session, span, startOf, type Timetable } from "../plan";
-import { couldTake, inTurn, nearDay, told, useOf } from "./plans";
-
-type Who = { id: string; name: string; why: string };
-type Open = { s: Session; /** The request that is open, and who cannot teach. */ cover?: { id: string; name: string }; /** Best first. */ list: Who[]; told: number };
-
-const give = ({ s, cover }: Open, who: Who, key = once()) => cover
-  ? ask(api.POST("/v1/cover/{id}/take", { params: { path: { id: cover.id } }, headers: key, body: { instructor_id: who.id } })).then(() => undefined)
-  : changeSession(s, { staff: [{ instructor_id: who.id, role: "lead" }] }, key);
-const found = (list: Who[]): Found[] => list.map((w) => ({ id: w.id, name: w.name, detail: w.why }));
+import { Button, Dialog, Effect, Empty, Failed, Loading, Panel, PickerButton, Problem, Tick, toast } from "../../../ui";
+import { ask, type Instructor, longDay, type Setup, useChange } from "../data";
+import { clockOf, dayOf, type Session, span } from "../plan";
+import { give, missing, nobody, others, type Row, suggested, useSettle, whyOf } from "../settle";
+import { nearDay } from "./plans";
 
 /** Every class ahead that has nobody to teach it, with those who could. */
-export function CoverPanel({ club, title, sessions, timetable: t, coaches, setup, writes, onOpen, onClose }: { club: string; title: string; sessions: Session[]; timetable: Timetable; coaches: Instructor[]; setup?: Setup; writes: boolean; onOpen: (s: Session) => void; onClose: () => void }) {
-  const now = minutesOf(t.now_local), [all, setAll] = useState(false);
-  const asked = useQuery({ queryKey: ["schedule", "covers", club], queryFn: () => ask(api.GET("/v1/cover", { params: { query: { club_id: club } } })) });
-  const open = useMemo<Open[]>(() => {
-    const its = sessions.filter((s) => s.state !== "cancelled" && startOf(s) > now && ((s.needs_coach && !s.staff.length) || s.staff.some((x) => x.cover_id))).toSorted((a, b) => startOf(a) - startOf(b)), used = useOf(t);
-    return its.map((s) => {
-      const cover = s.staff.find((x) => x.cover_id), request = asked.data?.find((c) => c.id === cover?.cover_id);
-      const could = couldTake(s, t, used, coaches, setup?.activities.find((a) => a.id === s.activity_id)).filter((c) => !request || request.candidates.some((x) => x.id === c.id));
-      // Whoever is proposed here is not proposed for another class at the same time.
-      if (could[0]) used.set(could[0].id, [...(used.get(could[0].id) ?? []), { from: startOf(s), to: endOf(s) }]);
-      return { s, cover: cover && { id: cover.cover_id!, name: cover.name }, list: could.map((c) => ({ id: c.id, name: c.name, why: reasons(c, s, t) })), told: told(s, now) };
-    });
-  }, [sessions, t, now, coaches, setup, asked.data]);
-  const days = [...new Set(open.map((o) => dayOf(o.s.starts_local)))], can = open.filter((o) => o.list.length);
+export function CoverPanel({ club, title, from, to, sessions, today, coaches, setup, writes, onOpen, onClose }: { club: string; title: string; from: string; to: string; /** Those the calendar shows. */ sessions: Session[]; today: string; coaches: Instructor[]; setup?: Setup; writes: boolean; onOpen: (id: string) => void; onClose: () => void }) {
+  const [all, setAll] = useState(false), ahead = to >= today;
+  const q = useQuery({ queryKey: ["schedule", "uncovered", club, from, to], enabled: ahead, queryFn: () => ask(api.GET("/v1/schedule/uncovered", { params: { query: { club_id: club, from: from < today ? today : from, to } } })) });
+  const shown = new Set(sessions.map((s) => s.id)), open = (q.data?.classes ?? []).filter((r) => shown.has(r.session_id));
+  const days = [...new Set(open.map((r) => dayOf(r.starts_local)))], can = open.filter((r) => r.can && !r.only_ask && r.coaches.length);
   return (
-    <Panel title="Classes without a coach" about={`${title}, ${many(open.length, "class", "classes")}`} onClose={onClose} foot={writes && can.length > 1 && <Button onClick={() => setAll(true)}>Give all {count(can.length)} to the first suggestion</Button>}>
-      {asked.error && <Failed error={asked.error} again={() => asked.refetch()} />}
-      {!open.length && <Empty title="Every class has its coach" />}
-      {writes && open.some((o) => o.told > 0) && <p className="cal-cover-says">Booked members are told who teaches.</p>}
+    <Panel title="Classes without a coach" about={q.data ? `${title}, ${many(open.length, "class", "classes")}` : title} onClose={onClose} foot={writes && can.length > 1 && <Button onClick={() => setAll(true)}>Give all {count(can.length)} to the first suggestion</Button>}>
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : ahead && !q.data ? <Loading rows={8} /> : !open.length && <Empty title="Every class has its coach" />}
+      {writes && open.some((r) => r.people > 0) && <p className="cal-cover-says">Booked members are told who teaches.</p>}
       <div className="cal-cover">{days.map((d) => (
-        <section key={d} aria-label={longDay(d)}><h3>{longDay(d)}</h3><ul>{open.filter((o) => dayOf(o.s.starts_local) === d).map((o) => <OneClass key={o.s.id} o={o} writes={writes} onOpen={() => onOpen(o.s)} />)}</ul></section>
+        <section key={d} aria-label={longDay(d)}><h3>{longDay(d)}</h3><ul>{open.filter((r) => dayOf(r.starts_local) === d).map((r) => <OneClass key={r.session_id} r={r} coaches={coaches} setup={setup} writes={writes} onOpen={() => onOpen(r.session_id)} />)}</ul></section>
       ))}</div>
-      {all && <GiveAll open={open} today={dayOf(t.now_local)} onClose={() => setAll(false)} />}
+      {all && <GiveAll rows={open} coaches={coaches} setup={setup} today={today} onClose={() => setAll(false)} />}
     </Panel>
   );
 }
 
-/** Why somebody is proposed, in a few words. */
-function reasons(c: Instructor, s: Session, t: Timetable) {
-  const its = t.sessions.filter((x) => x.state !== "cancelled" && x.staff.some((w) => w.instructor_id === c.id)), same = its.filter((x) => x.activity_id === s.activity_id).length, that = its.filter((x) => x.on_date === s.on_date).length;
-  return ["Free", same > 0 && `teaches it ${same === 1 ? "once" : same === 2 ? "twice" : `${same} times`} this week`, that > 0 ? "here that day" : "no class that day"].filter(Boolean).join(", ");
-}
-
-function OneClass({ o, writes, onOpen }: { o: Open; writes: boolean; onOpen: () => void }) {
-  const { s, cover, list } = o, first = list[0];
-  const send = useChange((who: Who, key) => give(o, who, key), (now, who) => ({ says: `${who.name} teaches ${s.name}.`, undo: now && (async () => { await changeSession(now, { staff: [] }); }) }));
+function OneClass({ r, coaches, setup, writes, onOpen }: { r: Row; coaches: Instructor[]; setup?: Setup; writes: boolean; onOpen: () => void }) {
+  const first = r.coaches[0], may = writes && r.can && !r.only_ask;
+  const send = useChange((who: { id: string; name: string }, key) => give(r, who, key), (made) => made);
   return (
     <li>
-      <button type="button" className="link" onClick={onOpen}>{s.name}</button>
-      <p>{span(s)}, {s.space ?? "No room"}, {count(s.taken)} booked</p>
-      <p className="cal-cover-why">{cover ? `${cover.name} cannot teach.` : "No coach."}{!first && " Nobody qualified is free."}</p>
+      <button type="button" className="link" onClick={onOpen}>{r.name}</button>
+      <p>{span(r)}, {r.space ?? "No room"}, {count(r.booked)} booked</p>
+      <p className="cal-cover-why">{missing(r)}{nobody(r) && " Nobody qualified is free."}{r.asked.length > 0 && ` Asked: ${r.asked.map((x) => x.name).join(", ")}.`}</p>
+      {r.problem && <p className="cal-cover-why">{r.problem}</p>}
       {send.error && <Failed error={send.error} />}
-      {first && <div className="cal-cover-who">
-        <p><b>{first.name}</b><span>{first.why}</span></p>
-        {writes && <Button small busy={send.isPending} aria-label={`Give ${s.name} to ${first.name}`} onClick={() => send.mutate(first)}>Give</Button>}
-        {writes && list.length > 1 && <PickerButton label={`Another coach for ${s.name}`} words="Others" look="button plain small" find={among(`cover ${s.id}`, found(list.slice(1)))} value={[]} onChange={(ids) => { const who = list.find((w) => w.id === ids[0]); if (who) send.mutate(who); }} />}
+      {(first || may) && <div className="cal-cover-who">
+        <p>{first && <><b>{first.name}</b><span>{whyOf(first, r)}</span></>}</p>
+        {may && first && <Button small busy={send.isPending} aria-label={`Give ${r.name} to ${first.name}`} onClick={() => send.mutate(first)}>Give</Button>}
+        {may && <PickerButton label={`Another coach for ${r.name}`} words="Others" look="button plain small" find={others(r, coaches, setup)} value={[]} onChange={(_, found) => { if (found[0]) send.mutate(found[0]); }} />}
       </div>}
     </li>
   );
 }
 
 /** All of them in one step, looked at first. */
-function GiveAll({ open, today, onClose }: { open: Open[]; today: string; onClose: () => void }) {
-  const client = useQueryClient(), [out, setOut] = useState(new Set<string>()), [other, setOther] = useState(new Map<string, string>()), [saved, setSaved] = useState<number>(), [failed, setFailed] = useState(new Map<string, string>());
+function GiveAll({ rows, coaches, setup, today, onClose }: { rows: Row[]; coaches: Instructor[]; setup?: Setup; today: string; onClose: () => void }) {
   // The list stays as it was looked at while the calendar behind it changes.
-  const [its, setIts] = useState(open);
-  const who = (o: Open) => o.list.find((w) => w.id === other.get(o.s.id)) ?? o.list[0];
-  const ticked = its.filter((o) => who(o) && !out.has(o.s.id));
-  const twice = (o: Open) => ticked.find((x) => x !== o && who(x)!.id === who(o)?.id && startOf(x.s) < endOf(o.s) && endOf(x.s) > startOf(o.s));
-  const can = ticked.filter((o) => !twice(o)), people = can.reduce((n, o) => n + o.told, 0), busy = saved !== undefined;
+  const [its, setIts] = useState(rows), s = useSettle((r) => (r.only_ask ? { do: "leave" } : suggested(r))), can = s.going(its), people = can.reduce((n, r) => n + r.people, 0), fixed = s.busy || s.stuck;
   const save = async () => {
-    const after: Session[] = [], bad = await inTurn(can, async (o) => { const made = await give(o, who(o)!); if (made) after.push(made); }, setSaved);
-    fresh(client);
-    setSaved(undefined);
-    const good = can.length - bad.size;
-    // A request that was taken cannot be opened again, so undo is only for classes that had nobody.
-    if (good) toast(`${many(good, "class has", "classes have")} a coach.`, after.length === good ? async () => { for (const s of after) await changeSession(s, { staff: [] }); fresh(client); } : undefined);
-    if (!bad.size) return onClose();
-    setIts(its.filter((o) => bad.has(o.s.id)));
-    setFailed(bad);
+    const made = await s.save(its);
+    if (made.done.length) toast(`${many(made.done.length, "class has", "classes have")} a coach.`, made.undo);
+    if (made.all) return onClose();
+    setIts(its.filter((r) => !made.done.includes(r)));
   };
-  const row = (o: Open): ReactNode => {
-    const w = who(o), also = !out.has(o.s.id) && w && twice(o), why = failed.get(o.s.id) ?? (w ? also ? `Teaches ${also.s.name} then.` : undefined : "Nobody qualified is free.");
+  const row = (r: Row): ReactNode => {
+    const c = s.choice(r), who = c.do === "assign" ? c : undefined, also = s.twice(r, its), about = r.coaches.find((x) => x.id === who?.id), why = s.failed.get(r.session_id) ?? r.problem ?? (also ? `Teaches ${also.name} then.` : nobody(r) && !who ? "Nobody qualified is free." : undefined);
     return (
-      <tr key={o.s.id}>
-        <td><Tick label={o.s.name} checked={Boolean(w) && !out.has(o.s.id)} disabled={busy || !w} onChange={(e) => { const on = e.target.checked; setOut((was) => { const next = new Set(was); if (on) next.delete(o.s.id); else next.add(o.s.id); return next; }); }} /></td>
-        <td>{nearDay(dayOf(o.s.starts_local), today)}, {clockOf(o.s.starts_local)}</td>
-        <td>{o.s.space ?? "No room"}</td>
-        <td>{w && <PickerButton label={`Coach for ${o.s.name}`} words={w.name} look="button plain small" find={among(`all ${o.s.id}`, found(o.list))} value={[w.id]} onChange={(ids) => setOther((was) => new Map(was).set(o.s.id, ids[0]!))} />} {why ? <Problem>{why}</Problem> : <span className="quiet">{w!.why}</span>}</td>
-        <td>{count(o.s.taken)}</td>
+      <tr key={r.session_id}>
+        <td><Tick label={r.name} checked={Boolean(who)} disabled={fixed || !r.can || (!who && !r.coaches.length)} onChange={(e) => s.choose(r, e.target.checked ? suggested(r) : { do: "leave" })} /></td>
+        <td>{nearDay(dayOf(r.starts_local), today)}, {clockOf(r.starts_local)}</td>
+        <td>{r.space ?? "No room"}</td>
+        <td>{fixed ? who?.name : r.can && !r.only_ask && <PickerButton label={`Coach for ${r.name}`} words={who?.name ?? "Choose"} look="button plain small" find={others(r, coaches, setup)} value={who ? [who.id] : []} onChange={(_, found) => { if (found[0]) s.choose(r, { do: "assign", id: found[0].id, name: found[0].name }); }} />} {why ? <Problem>{why}</Problem> : about && <span className="quiet">{whyOf(about, r)}</span>}</td>
+        <td>{count(r.booked)}</td>
       </tr>
     );
   };
-  const wrong = (o: Open) => Number(failed.has(o.s.id) || !who(o));
+  const wrong = (r: Row) => Number(s.failed.has(r.session_id) || !r.can || nobody(r));
   return (
-    <Dialog title={`A coach for ${many(its.length, "class", "classes")}`} wide onClose={() => { if (!busy) onClose(); }}>
-      <form onSubmit={(e) => { e.preventDefault(); if (!busy && can.length) void save(); }}>
-        {failed.size > 0 && <Failed error={new Error(`${many(failed.size, "class has", "classes have")} no coach yet. The others are saved.`)} />}
-        <Effect title="Before you save"><p><b>{count(can.length)} of {many(its.length, "class", "classes")}</b> {can.length === 1 ? "gets" : "get"} a coach.</p><p>{people > 0 ? `${many(people, "member is", "members are")} told who teaches.` : "Nobody is booked, so nobody is told."}</p></Effect>
+    <Dialog title={`A coach for ${many(its.length, "class", "classes")}`} wide onClose={() => { if (!s.busy) onClose(); }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (!s.busy && (can.length || s.stuck)) void save(); }}>
+        {s.error ? <Failed error={s.error} /> : s.failed.size > 0 && <Failed error={new Error(`${many(s.failed.size, "class was", "classes were")} left as before. The others are saved.`)} />}
+        <Effect title="Before you save"><p><b>{count(can.length)} of {many(its.length, "class", "classes")}</b> {can.length === 1 ? "gets" : "get"} a coach.</p>{people === 0 && <p>Nobody is booked, so nobody is told.</p>}</Effect>
+        {people > 0 && <Tick label={`Tell the ${many(people, "member", "members")} booked or waiting who teaches`} checked={s.tell} disabled={fixed} onChange={(e) => s.setTell(e.target.checked)} />}
         <div className="cal-many" tabIndex={0} role="region" aria-label="Classes"><table>
           <thead><tr><th scope="col">Class</th><th scope="col">When</th><th scope="col">Room</th><th scope="col">Coach</th><th scope="col">Booked</th></tr></thead>
           <tbody>{its.toSorted((a, b) => wrong(b) - wrong(a)).map(row)}</tbody>
         </table></div>
-        <footer><Button onClick={onClose} disabled={busy}>Leave them</Button><Button type="submit" kind="main" busy={busy} disabled={!can.length}>{busy ? `${saved + 1} of ${can.length}` : `Give ${many(can.length, "class", "classes")}`}</Button></footer>
+        <footer><Button onClick={onClose} disabled={s.busy}>{s.stuck ? "Close" : "Leave them"}</Button><Button type="submit" kind="main" busy={s.busy} disabled={!can.length && !s.stuck}>{s.busy ? s.words : s.stuck ? "Send again" : `Give ${many(can.length, "class", "classes")}`}</Button></footer>
       </form>
     </Dialog>
   );

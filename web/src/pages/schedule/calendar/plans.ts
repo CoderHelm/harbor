@@ -22,7 +22,7 @@ export function inTheWay(t: Timetable, going: Going[], rooms: Map<string, string
 }
 
 const staffAt = (s: Session, p: Place, names: Map<string, string>): Session["staff"] =>
-  p.staff.map((id) => s.staff.find((x) => x.instructor_id === id) ?? { instructor_id: id, name: names.get(id) ?? "The coach", role: "lead" });
+  p.staff.map((id) => s.staff.find((x) => x.instructor_id === id) ?? { instructor_id: id, name: names.get(id) ?? "The coach", role: "lead", away: false });
 
 /** Only what changes is sent, so nothing else is overwritten. */
 export function bodyOf(s: Session, to: Place): Schemas["SessionChange"] {

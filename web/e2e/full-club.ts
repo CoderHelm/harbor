@@ -78,8 +78,8 @@ function week(from: string) {
     out.push({
       id: uid(7, n), club_id: club, activity_id: a.id, group_id: a.group_id, kind: "class", name: a.name, needs_coach: true, minutes: a.minutes, turnover_minutes: 5, capacity: a.capacity,
       space_id: uid(2, room), space: roomNames[room]!, on_date: day, starts_local: local, starts_at: `${local}:00-05:00`, ends_at: new Date(Date.parse(`${local}:00-05:00`) + a.minutes * 60_000).toISOString(),
-      staff: nobody ? [] : [{ instructor_id: uid(6, coach), name: coaches[coach]!.name, role: "lead", cover_id: state === "published" && local > now && roll(100) < 4 ? uid(8, n) : null }],
-      state, taken: state === "planned" ? 0 : Math.min(taken, a.capacity), waiting: busy < 9 && state === "published" ? 1 + roll(9) : 0, waitlist_size: 10, pattern_id: uid(9, n % 1000), version: 1,
+      staff: nobody ? [] : [{ instructor_id: uid(6, coach), name: coaches[coach]!.name, role: "lead", away: false, cover_id: state === "published" && local > now && roll(100) < 4 ? uid(8, n) : null }],
+      state, taken: state === "planned" ? 0 : Math.min(taken, a.capacity), waiting: busy < 9 && state === "published" ? 1 + roll(9) : 0, waitlist_size: 10, pattern_id: uid(9, n % 1000), version: 1, uncovered: nobody,
     });
   }
   out.sort((a, b) => a.starts_local.localeCompare(b.starts_local));
@@ -91,7 +91,7 @@ export function timetable(from: string, to: string): S["Timetable"] {
   const sessions: S["ClassSession"][] = [];
   for (let w = monday(from); w <= to; w = shift(w, 7)) sessions.push(...week(w).filter((s) => s.on_date >= from && s.on_date <= to));
   return {
-    club_id: club, time_zone: zone, now_local: now, sessions, planned: 63, open_covers: 11, open_rentals: 0,
+    club_id: club, time_zone: zone, now_local: now, sessions, planned: 63, open_covers: 11, open_rentals: 0, uncovered: sessions.filter((s) => s.uncovered && s.state !== "cancelled" && s.starts_local > now).length,
     holds: from <= "2027-01-13" && to >= "2027-01-13" ? [{ id: uid(10, 1), kind: "upkeep", kind_name: "Upkeep", minutes: 180, space: "Turf", space_id: uid(2, roomNames.indexOf("Turf")), starts_local: "2027-01-13T12:00", title: "New floor" }] : [],
     // Some are away for the day, and some teach at another club, always on days without a class here.
     busy: Array.from({ length: Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1 }, (_, n) => shift(from, n)).flatMap((day) => {
@@ -111,27 +111,51 @@ const setup: S["ScheduleSetup"] = {
 };
 
 const local = (s: S["ClassSession"]) => Date.parse(`${s.starts_local}:00Z`) / 60_000;
-/** Who is qualified, at work and free, as the server would say it. */
-function covers(): S["Cover"][] {
-  const all = [...weeks.values()].flat();
-  return all.flatMap((s) => {
-    const who = s.staff.find((x) => x.cover_id);
-    if (!who || s.starts_local <= now) return [];
+const all = () => [...weeks.values()].flat();
+/** What an absence would leave, or what is open now, with the best three coaches for each, as the server would say it. */
+function uncovered(its: S["ClassSession"][], gone?: S["Instructor"]): S["Uncovered"][] {
+  const taken: S["ClassSession"][] = [];
+  return its.map((s) => {
+    const absent = gone ? [gone.id] : s.staff.filter((x) => x.cover_id || x.away).map((x) => x.instructor_id), teaches = (x: S["Teaching"]) => ({ id: x.instructor_id, name: x.name, role: x.role, signs_in: true });
     const day = new Date(`${s.on_date}T00:00:00Z`).getUTCDay() || 7, at = local(s) % 1440, g = Number(s.group_id.slice(-3));
-    const free = coaches.filter((c) => c.id !== who.instructor_id && c.qualifications.some((q) => q.qualification_id === uid(12, g)) && c.hours.some((h) => h.weekday === day && Number(h.from.slice(0, 2)) * 60 <= at && Number(h.to.slice(0, 2)) * 60 >= at + s.minutes)
-      && !all.some((x) => x.staff.some((t) => t.instructor_id === c.id) && local(x) < local(s) + s.minutes && local(x) + x.minutes > local(s)));
-    return [{ id: who.cover_id!, session_id: s.id, asked_by: who.name, asked_by_id: who.instructor_id, booked: s.taken, candidates: free.map((c) => ({ id: c.id, name: c.name })), club: "Tidewater Harbour", club_id: club, created_at: `${now}:00-05:00`, minutes: s.minutes, name: s.name, on_date: s.on_date, starts_at: s.starts_at, starts_local: s.starts_local, state: "open", space: s.space }];
+    const on = (id: string) => [...all(), ...taken].filter((x) => x.state !== "cancelled" && x.staff.some((w) => w.instructor_id === id));
+    const free = coaches.filter((c) => !s.staff.some((x) => x.instructor_id === c.id) && c.id !== gone?.id && c.qualifications.some((q) => q.qualification_id === uid(12, g)) && c.hours.some((h) => h.weekday === day && Number(h.from.slice(0, 2)) * 60 <= at && Number(h.to.slice(0, 2)) * 60 >= at + s.minutes)
+      && !on(c.id).some((x) => local(x) < local(s) + s.minutes && local(x) + x.minutes > local(s)))
+      .map((c, n): S["SuggestedCoach"] => { const that = on(c.id).filter((x) => x.on_date === s.on_date).length, taught = on(c.id).filter((x) => x.activity_id === s.activity_id).length * 7; return { id: c.id, name: c.name, club, club_id: club, classes_that_day: that, taught, signs_in: n !== 2, why: ["here", ...(taught ? ["taught_before" as const] : []), ...(that ? ["there_that_day" as const] : []), "within_hours", "few_classes"] }; })
+      .toSorted((a, b) => b.taught - a.taught || a.name.localeCompare(b.name));
+    // Somebody proposed for one class counts as busy for the next.
+    if (free[0]) taken.push({ ...s, id: `for ${s.id}`, staff: [{ instructor_id: free[0].id, name: free[0].name, role: "lead", away: false }] });
+    return {
+      session_id: s.id, version: s.version, name: s.name, kind: s.kind, activity_id: s.activity_id, group_id: s.group_id, club, club_id: club, space: s.space, starts_at: s.starts_at, starts_local: s.starts_local, minutes: s.minutes, state: s.state, booked: s.taken, capacity: s.capacity, waiting: s.waiting,
+      absent: gone ? [{ id: gone.id, name: gone.name, role: "lead", signs_in: true }] : s.staff.filter((x) => absent.includes(x.instructor_id)).map(teaches), present: s.staff.filter((x) => !absent.includes(x.instructor_id)).map(teaches),
+      uncovered: true, can: true, only_ask: false, cover_id: s.staff.find((x) => x.cover_id)?.cover_id, asked: [], people: s.state === "published" ? s.taken + s.waiting : 0, coaches: free.slice(0, 3), more: Math.max(0, free.length - 3),
+    };
   });
 }
+const needs = (s: S["ClassSession"]) => s.state !== "cancelled" && s.starts_local > now && (!s.staff.length || s.staff.some((x) => x.cover_id || x.away));
+const theirs = (id: string, q: { first_day: string; last_day: string; from_time?: string | null; to_time?: string | null }) =>
+  all().filter((s) => s.state !== "cancelled" && s.starts_local > now && s.starts_local < `${q.last_day}T${q.to_time ?? "24:00"}` && localEnd(s) > `${q.first_day}T${q.from_time ?? "00:00"}` && s.staff.some((x) => x.instructor_id === id)).toSorted((a, b) => a.starts_local.localeCompare(b.starts_local));
+const localEnd = (s: S["ClassSession"]) => new Date((local(s) + s.minutes) * 60_000).toISOString().slice(0, 16);
 
 /** Saves a change in the invented club, so that a page can be worked in. */
 function change(method: string, path: string, body: Record<string, unknown>): unknown {
-  const all = [...weeks.values()].flat(), id = path.match(/sessions\/([^/]+)/)?.[1], s = all.find((x) => x.id === id);
-  if (path.startsWith("/v1/cover/") && path.endsWith("/take")) {
-    const c = covers().find((x) => path.includes(x.id)), its = all.find((x) => x.id === c?.session_id), who = coaches.find((x) => x.id === body.instructor_id);
-    if (!c || !its || !who) return undefined;
-    its.staff = [{ instructor_id: who.id, name: who.name, role: "cover", cover_id: null }];
-    return { ...c, state: "taken", taken_by: who.name };
+  const id = path.match(/sessions\/([^/]+)/)?.[1], s = all().find((x) => x.id === id);
+  if (path === "/v1/schedule/uncovered") {
+    const classes = (body as S["SettleMany"]).classes.map((c): S["SettledClass"] => {
+      const its = all().find((x) => x.id === c.session_id)!, who = coaches.find((x) => x.id === c.instructor_id), said = { action: c.action, session_id: c.session_id, name: its.name, starts_local: its.starts_local, told_coaches: 0, told_members: c.tell_members ? its.taken + its.waiting : 0 };
+      if (its.version !== c.version) return { ...said, done: false, told_members: 0, why: `${its.staff[0]?.name ?? "Somebody else"} teaches it now.` };
+      if (c.action === "assign") its.staff = [{ instructor_id: who!.id, name: who!.name, role: "lead", away: false, cover_id: null }];
+      if (c.action === "ask") for (const x of its.staff) x.cover_id = uid(8, 900 + all().indexOf(its));
+      if (c.action === "cancel") Object.assign(its, { state: "cancelled", cancel_reason: c.reason });
+      return { ...said, done: true, coach: who?.name, version: ++its.version };
+    });
+    return { classes, done: classes.filter((c) => c.done).length, refused: classes.filter((c) => !c.done).length } satisfies S["SettledClasses"];
+  }
+  const gone = coaches.find((c) => path === `/v1/instructors/${c.id}/away`);
+  if (gone) {
+    const b = body as S["NewAway"], its = theirs(gone.id, b);
+    for (const x of its) for (const w of x.staff) if (w.instructor_id === gone.id) w.away = true;
+    return { ...gone, uncovered: its.length, away: { id: uid(18, 1), starts_at: `${b.first_day}T${b.from_time ?? "00:00"}:00-05:00`, ends_at: `${b.last_day}T${b.to_time ?? "23:59"}:00-05:00`, reason: b.reason } } satisfies S["MarkedAway"];
   }
   if (s && method === "POST" && path.endsWith("/cancel")) return Object.assign(s, { state: "cancelled", cancel_reason: body.reason, version: s.version + 1 });
   if (s && method === "PATCH") {
@@ -139,12 +163,12 @@ function change(method: string, path: string, body: Record<string, unknown>): un
     Object.assign(s, rest, { version: s.version + 1 });
     if (rest.starts_local) s.on_date = rest.starts_local.slice(0, 10);
     if (space_id !== undefined) Object.assign(s, { space_id: space_id || null, space: spaces.find((x) => x.id === space_id)?.name ?? null });
-    if (staff) s.staff = staff.map((x) => ({ instructor_id: x.instructor_id, name: coaches.find((c) => c.id === x.instructor_id)!.name, role: x.role ?? "lead", cover_id: null }));
+    if (staff) s.staff = staff.map((x) => ({ instructor_id: x.instructor_id, name: coaches.find((c) => c.id === x.instructor_id)!.name, role: x.role ?? "lead", away: false, cover_id: null }));
     return { ...s };
   }
   if (method === "POST" && path === "/v1/schedule/sessions") {
     const b = body as S["NewSession"], a = activities.find((x) => x.id === b.activity_id)!, day = b.starts_local.slice(0, 10);
-    const made: S["ClassSession"] = { ...all[0]!, id: uid(14, all.length), activity_id: a.id, group_id: a.group_id, name: a.name, minutes: b.minutes ?? a.minutes, capacity: b.capacity ?? a.capacity, space_id: b.space_id, space: spaces.find((x) => x.id === b.space_id)?.name, on_date: day, starts_local: b.starts_local, starts_at: `${b.starts_local}:00-05:00`, staff: (b.staff ?? []).map((x) => ({ instructor_id: x.instructor_id, name: coaches.find((c) => c.id === x.instructor_id)!.name, role: "lead" })), state: b.publish ? "published" : "planned", taken: 0, waiting: 0, version: 1 };
+    const made: S["ClassSession"] = { ...all()[0]!, id: uid(14, all().length), activity_id: a.id, group_id: a.group_id, name: a.name, minutes: b.minutes ?? a.minutes, capacity: b.capacity ?? a.capacity, space_id: b.space_id, space: spaces.find((x) => x.id === b.space_id)?.name, on_date: day, starts_local: b.starts_local, starts_at: `${b.starts_local}:00-05:00`, staff: (b.staff ?? []).map((x) => ({ instructor_id: x.instructor_id, name: coaches.find((c) => c.id === x.instructor_id)!.name, role: "lead", away: false })), state: b.publish ? "published" : "planned", taken: 0, waiting: 0, version: 1 };
     week(monday(day)).push(made);
     return made;
   }
@@ -159,14 +183,16 @@ export async function openClub(page: Page) {
   await page.route("**/v1/**", (route) => {
     const url = new URL(route.request().url()), path = url.pathname, q = url.searchParams;
     const one = path.match(/^\/v1\/schedule\/sessions\/([^/]+)$/)?.[1];
+    const absent = coaches.find((c) => path === `/v1/instructors/${c.id}/away/preview`);
     const answer = path === "/v1/session" ? session
       : path === "/v1/clubs" ? [{ id: club, name: "Tidewater Harbour", currency: "USD", state: "open", time_zone: zone }] satisfies S["Club"][]
         : path === "/v1/schedule/setup" ? setup
           : path === "/v1/instructors" ? coaches
             : path === "/v1/schedule" ? timetable(q.get("from")!, q.get("to")!)
-              : path === "/v1/cover" ? covers()
+              : path === "/v1/schedule/uncovered" ? { classes: uncovered(all().filter((s) => needs(s) && s.on_date >= q.get("from")! && s.on_date <= q.get("to")!).toSorted((a, b) => a.starts_local.localeCompare(b.starts_local))), total: 0 } satisfies S["UncoveredClasses"]
+              : absent ? { instructor_id: absent.id, name: absent.name, elsewhere: 0, time_zone: zone, starts_at: "", ends_at: "", starts_local: "", ends_local: "", classes: uncovered(theirs(absent.id, { first_day: q.get("first_day")!, last_day: q.get("last_day")!, from_time: q.get("from_time"), to_time: q.get("to_time") }), absent) } satisfies S["AwayPreview"]
               : path === "/v1/regions" || path === "/v1/jobs" ? []
-              : one ? { ...[...weeks.values()].flat().find((s) => s.id === one)!, ...detail }
+              : one ? { ...all().find((s) => s.id === one)!, ...detail }
                 : undefined;
     const method = route.request().method();
     if (method !== "GET") {

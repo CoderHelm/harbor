@@ -16,7 +16,7 @@ type Asking = { kind: "one"; s: Session; to: Place } | { kind: "many"; what: Doi
 
 const words = (start: number, minutes: number) => `${clock(start % 1440)} to ${clock((start % 1440) + minutes)}`;
 const say = (e: unknown) => (e instanceof Error ? e.message : "It could not be changed.");
-const teaching = (staff: string[], names: Map<string, string>) => staff.map((id) => ({ instructor_id: id, name: names.get(id) ?? "The coach", role: "lead" }));
+const teaching = (staff: string[], names: Map<string, string>) => staff.map((id) => ({ instructor_id: id, name: names.get(id) ?? "The coach", role: "lead", away: false }));
 
 /** Saves what was done in the calendar. A change that touches people is looked at first, and what can be undone can be undone. */
 export function useWork({ timetable, queryKey, lists, chosen, clear }: { timetable?: Timetable; queryKey: unknown[]; lists: Lists; chosen: Session[]; clear: () => void }) {
@@ -24,7 +24,7 @@ export function useWork({ timetable, queryKey, lists, chosen, clear }: { timetab
   const names = useMemo(() => new Map(lists.coaches.map((c) => [c.id, c.name])), [lists.coaches]);
   const now = timetable ? minutesOf(timetable.now_local) : 0;
   const move = async (s: Session, to: Place) => {
-    putAhead(client, queryKey, { ...s, starts_local: localOf(to.start), minutes: to.minutes, space_id: to.space_id, space: to.space_id ? lists.rooms.get(to.space_id) : null, staff: to.staff.map((id) => s.staff.find((x) => x.instructor_id === id) ?? { instructor_id: id, name: names.get(id) ?? "", role: "lead" }) });
+    putAhead(client, queryKey, { ...s, starts_local: localOf(to.start), minutes: to.minutes, space_id: to.space_id, space: to.space_id ? lists.rooms.get(to.space_id) : null, staff: to.staff.map((id) => s.staff.find((x) => x.instructor_id === id) ?? { instructor_id: id, name: names.get(id) ?? "", role: "lead", away: false }) });
     try {
       const after = await changeSession(s, bodyOf(s, to));
       fresh(client);

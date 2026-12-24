@@ -171,6 +171,7 @@ const FREE: &[&str] = &[
     "PATCH /v1/schedule/sessions/{id}",
     "POST /v1/schedule/sessions/{id}/cancel",
     "POST /v1/schedule/sessions/{id}/cover",
+    "POST /v1/schedule/uncovered",
     "POST /v1/seasons",
     "PUT /v1/seasons/{id}",
     "POST /v1/seasons/{id}/roll",

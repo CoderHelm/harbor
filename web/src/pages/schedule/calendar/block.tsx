@@ -8,7 +8,7 @@ export function wrongWith(s: Session): string | null {
   if (s.state === "cancelled") return "Cancelled";
   if (s.closed) return "Room closed";
   if (s.needs_coach && !s.staff.length) return "No coach";
-  return s.staff.some((x) => x.cover_id) ? "Needs cover" : null;
+  return s.staff.some((x) => x.cover_id || x.away) ? "Needs cover" : null;
 }
 export const people = (s: Session) => (s.state === "cancelled" ? "" : `${s.taken}/${s.capacity}${s.waiting ? `, ${s.waiting} waiting` : ""}`);
 /** The same in as few signs as fit. Who waits says as well that it is full. */

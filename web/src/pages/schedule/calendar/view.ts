@@ -19,7 +19,7 @@ export function has(s: Session, what: Trouble): boolean {
   if (what === "cancelled") return s.state === "cancelled";
   if (s.state === "cancelled") return false;
   switch (what) {
-    case "cover": return s.staff.some((x) => x.cover_id);
+    case "cover": return s.staff.some((x) => x.cover_id || x.away);
     case "coach": return s.needs_coach && !s.staff.length;
     case "closed": return s.closed === true;
     case "planned": return s.state === "planned";

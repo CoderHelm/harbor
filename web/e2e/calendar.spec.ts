@@ -171,22 +171,24 @@ test("a class that needs cover is given to a coach who is qualified and free", a
   await expect(list).toContainText("Yara Oakes cannot teach.");
   await list.getByRole("button", { name: /^Give Conditioning to/ }).click();
   await expect(page.getByRole("button", { name: "3 need cover, 1 no coach" })).toBeVisible();
-  expect(sent[0]!.path).toMatch(/^\/v1\/cover\/.+\/take$/);
+  expect(sent[0]!.path).toBe("/v1/schedule/uncovered");
+  // Coaches get no message, so none is asked for.
+  expect(sent[0]!.body.classes).toEqual([expect.objectContaining({ action: "assign", tell_members: true, tell_coaches: false })]);
 });
 
 test("every class without a coach is given to the first suggestion in one step", async ({ page }) => {
   const sent = await start(page, "/schedule?cover=yes");
   await page.getByRole("button", { name: /^Give all \d+ to the first suggestion$/ }).click();
   const look = page.getByRole("dialog", { name: /^A coach for \d+ classes$/ });
-  await expect(look).toContainText(/members are told who teaches/);
+  await expect(look.getByLabel(/^Tell the \d+ members booked or waiting who teaches$/)).toBeChecked();
   expect(sent).toHaveLength(0);
   const give = look.getByRole("button", { name: /^Give \d+ classes$/ }), n = Number((await give.textContent())!.match(/\d+/)![0]);
   await give.click();
   await expect(page.getByText(`${n} classes have a coach.`)).toBeVisible();
-  expect(sent).toHaveLength(n);
-  // Nobody is given two classes at one time.
-  const taken = sent.map((s) => s.body.instructor_id ?? (s.body.staff as { instructor_id: string }[])[0]!.instructor_id);
-  expect(taken.every(Boolean)).toBe(true);
+  expect(sent).toHaveLength(1);
+  const classes = sent[0]!.body.classes as { instructor_id: string }[];
+  expect(classes).toHaveLength(n);
+  expect(classes.every((c) => c.instructor_id)).toBe(true);
 });
 
 test("the day of the coaches shows who is free at five", async ({ page }) => {
@@ -253,7 +255,7 @@ test("the name of a class is whole in the week, however wide the screen is", asy
 
 test("a day of coaches starts with those who teach, and grey hours have a name", async ({ page }) => {
   await start(page, "/schedule?view=day&by=coach");
-  const subs = page.locator(".cal-coach > :first-child span");
+  const subs = page.locator(".cal-coach > :first-child > span:last-child");
   await expect(subs.nth(0)).toHaveText("1 class");
   await expect(subs.nth(8)).toHaveText(/^\d+ class/);
   await expect(page.getByText("Not working", { exact: true })).toBeVisible();
@@ -270,4 +272,60 @@ test("a class in a closed room says so and is counted", async ({ page }) => {
   await expect(block(page, /^Barbell Club, 12:15.*Turf.*Room closed/)).toContainText("Room closed");
   await page.getByRole("button", { name: "2 in a closed room" }).click();
   await expect(page.locator(".cal-block")).toHaveCount(2);
+});
+
+test("a coach is marked as away, and each class is settled in the same step", async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day&by=coach");
+  // With the mouse itself, as a click of the test scrolls to what it presses.
+  const along = () => page.locator(".cal-coaches").evaluate((e) => e.scrollLeft), was = await along(), at = await middle(page.getByRole("button", { name: "Mira Birch", exact: true }));
+  expect(was).toBeGreaterThan(0);
+  await page.mouse.click(at.box.x + 8, at.box.y + 6);
+  await page.keyboard.press("Enter");
+  const panel = page.locator(".panel").filter({ hasText: "Mira Birch is away" });
+  await expect(panel).toBeVisible();
+  expect(await along()).toBe(was);
+  await expect(panel.getByRole("heading", { name: "3 classes need someone else" })).toBeVisible();
+  expect(sent).toHaveLength(0);
+  const choices = panel.getByRole("button", { name: /^What happens with/ });
+  await choices.nth(1).click();
+  await page.getByRole("menuitemradio", { name: "Cancel the class" }).click();
+  await expect(panel.getByRole("button", { name: /^Mark as away and settle/ })).toBeDisabled();
+  await panel.getByLabel("Why classes are cancelled").fill("The coach is ill");
+  await choices.nth(2).click();
+  await page.getByRole("menuitemradio", { name: "Leave without a coach" }).click();
+  await panel.getByRole("button", { name: "Mark as away and settle 2" }).click();
+  await expect(page.getByText("Mira Birch is marked as away. 2 classes are settled.")).toBeVisible();
+  expect(sent.map((s) => s.path.replace(/instructors\/[^/]+/, "instructors/x"))).toEqual(["/v1/instructors/x/away", "/v1/schedule/uncovered"]);
+  expect(sent[1]!.body.classes).toEqual([expect.objectContaining({ action: "assign", tell_coaches: false }), expect.objectContaining({ action: "cancel", reason: "The coach is ill" })]);
+  // The one that was left stands in the calendar as open.
+  await expect(page.locator(".cal-coach").filter({ hasText: "Mira Birch" })).toContainText("Needs cover");
+});
+
+test("many classes go in parts, and a part without an answer goes again as the same one", async ({ page }) => {
+  await start(page, "/schedule?view=day&by=coach");
+  const first = page.waitForResponse(/away\/preview/);
+  await page.getByRole("button", { name: "Mira Birch", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Mark as away" }).click();
+  const seen = await (await first).json() as { classes: Record<string, unknown>[] };
+  const classes = Array.from({ length: 120 }, (_, n) => ({ ...seen.classes[0]!, session_id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`, starts_local: `${new Date(Date.UTC(2027, 1, 1 + n)).toISOString().slice(0, 10)}T09:00` }));
+  await page.route("**/away/preview?**", (route) => route.fulfill({ json: { ...seen, classes } }));
+  const parts: { key: string; ids: string[] }[] = [];
+  await page.route("**/v1/schedule/uncovered", (route) => {
+    const its = (route.request().postDataJSON() as { classes: { session_id: string; action: string }[] }).classes;
+    parts.push({ key: route.request().headers()["idempotency-key"]!, ids: its.map((c) => c.session_id) });
+    if (parts.length === 2) return route.abort();
+    const made = its.map((c, n) => ({ session_id: c.session_id, action: c.action, done: n > 0, why: n ? null : "Ada Abara teaches it now.", version: 2, told_members: 0, told_coaches: 0 }));
+    return route.fulfill({ json: { classes: made, done: made.length - 1, refused: 1 } });
+  });
+  const panel = page.locator(".panel");
+  await panel.getByLabel("Only part of the time").check();
+  await panel.getByRole("button", { name: "Mark as away and settle 120" }).click();
+  await panel.getByRole("button", { name: "Send again" }).click();
+  // Those that were refused stay, each with its reason.
+  await expect(panel.getByRole("button", { name: "Settle 3 classes" })).toBeVisible();
+  await expect(panel.getByText("Ada Abara teaches it now.")).toHaveCount(3);
+  expect(parts.map((p) => p.ids.length)).toEqual([50, 50, 50, 20]);
+  expect(parts[2]).toEqual(parts[1]);
+  expect(new Set(parts.map((p) => p.key)).size).toBe(3);
+  expect(new Set(parts.flatMap((p) => p.ids)).size).toBe(120);
 });

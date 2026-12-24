@@ -60,7 +60,7 @@ async fn an_instructor_is_in_one_place_across_clubs(pool: PgPool) {
 
     let away = json!({ "first_day": today() + chrono::Duration::days(3), "last_day": today() + chrono::Duration::days(4), "reason": "Travel" });
     let path = format!("/v1/instructors/{}/away", t.coaches[0]);
-    assert!(t.refused(&path, away, 409).await.contains("Maya teaches Row"));
+    assert_eq!(t.made(&path, away).await["uncovered"], 2, "it is saved, and both classes need somebody");
     t.made(&path, json!({ "first_day": today() + chrono::Duration::days(5), "last_day": today() + chrono::Duration::days(6) })).await;
     let said = t.refused("/v1/schedule/sessions", t.session(&at(5, "10:00"), json!({ "staff": maya })), 409).await;
     assert!(said.starts_with("Maya is away"), "{said}");

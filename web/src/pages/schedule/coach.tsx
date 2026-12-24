@@ -5,12 +5,20 @@ import api, { Failure, type Schemas } from "../../api";
 import { useClub, useToday } from "../../club";
 import { date, money } from "../../format";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, MoneyField, Page, Problem, Section, TextButton, Tick } from "../../ui";
-import { ask, longDay, loose, match, useChange, useSetup, weekdayName, wrong } from "./data";
+import { AwayPanel } from "./away";
+import { ask, clubLocal, longDay, loose, match, useChange, useSetup, weekdayName, wrong } from "./data";
 import { places } from "./grid";
-import { dayOf, shift, span } from "./plan";
+import { clockOf, dayOf, shift, span } from "./plan";
 import "../schedule.css";
 
 type Detail = Schemas["InstructorDetail"];
+
+/** The days somebody is away, and the times where it is not whole days. A whole day ends at the midnight after it. */
+function awayWords(a: Detail["away"][number], zone: string) {
+  const from = clubLocal(a.starts_at, zone), to = clubLocal(a.ends_at, zone), whole = from.endsWith("T00:00") && to.endsWith("T00:00"), first = dayOf(from), last = whole ? shift(dayOf(to), -1) : dayOf(to);
+  if (whole) return first === last ? date(first) : `${date(first)} to ${date(last)}`;
+  return first === last ? `${date(first)}, ${clockOf(from)} to ${clockOf(to)}` : `${date(first)}, ${clockOf(from)}, to ${date(last)}, ${clockOf(to)}`;
+}
 
 /** One coach: what comes next, what they may teach, their hours, and pay for those who may see it. */
 export function Coach() {
@@ -26,6 +34,7 @@ export function Coach() {
   if (!q.data) return <Page title="Coach"><Loading rows={8} /></Page>;
   const i = q.data, failed = drop.error ?? back.error;
   const close = () => setDoing(undefined);
+  const zone = clubs.find((c) => c.id === i.club_ids[0])?.time_zone ?? "UTC";
   const nameOf = (club: string) => clubs.find((c) => c.id === club)?.name;
   // Pay is there only for someone who may change this coach.
   const writes = i.rates != null;
@@ -41,9 +50,8 @@ export function Coach() {
           {writes && <TextButton onClick={() => setDoing("hours")}>Change hours</TextButton>}
         </Aside>
         <Aside title="Away">
-          {/* The end is the midnight after the last day. */}
-          {i.away.length ? <ul>{i.away.map((a) => <li key={a.id}>{date(a.starts_at.slice(0, 10))} to {date(new Date(new Date(a.ends_at).getTime() - 43_200_000).toISOString().slice(0, 10))}<small>{a.reason && `${a.reason}. `}{writes && <TextButton onClick={() => back.mutate(a.id)}>Take back</TextButton>}</small></li>)}</ul> : <p className="quiet">Nothing planned</p>}
-          {writes && <TextButton onClick={() => setDoing("away")}>Add time away</TextButton>}
+          {i.away.length ? <ul>{i.away.map((a) => <li key={a.id}>{awayWords(a, zone)}<small>{a.reason && `${a.reason}. `}{writes && <TextButton onClick={() => back.mutate(a.id)}>Take back</TextButton>}</small></li>)}</ul> : <p className="quiet">Nothing planned</p>}
+          {writes && <TextButton onClick={() => setDoing("away")}>Mark as away</TextButton>}
         </Aside>
       </>}>
         <Section title="Next classes">
@@ -64,7 +72,7 @@ export function Coach() {
       {doing === "edit" && <Profile i={i} onClose={close} />}
       {doing === "holds" && <HoldsForm i={i} onClose={close} />}
       {doing === "hours" && <HoursForm i={i} onClose={close} />}
-      {doing === "away" && <AwayForm i={i} today={today} onClose={close} />}
+      {doing === "away" && <AwayPanel coach={i} day={today} onClose={close} />}
       {doing === "rate" && <RateForm i={i} today={today} onClose={close} />}
     </Page>
   );
@@ -147,23 +155,6 @@ function HoursForm({ i, onClose }: { i: Detail; onClose: () => void }) {
         ))}
         <div><Button onClick={more}>Add hours</Button></div>
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending}>Save hours</Button></footer>
-      </form>
-    </Dialog>
-  );
-}
-
-function AwayForm({ i, today, onClose }: { i: Detail; today: string; onClose: () => void }) {
-  const [first, setFirst] = useState<string | null>(shift(today, 1));
-  const [last, setLast] = useState<string | null>(shift(today, 1));
-  const [reason, setReason] = useState("");
-  const save = useChange((_: void, key) => ask(api.POST("/v1/instructors/{id}/away", { params: { path: { id: i.id } }, headers: key, body: { first_day: first!, last_day: last!, reason: reason || null } })), () => { onClose(); return `${i.name} is away then.`; });
-  return (
-    <Dialog title={`Time away for ${i.name}`} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
-        {save.error && <Failed error={save.error} />}
-        <div className="two"><DateField label="First day" value={first} onChange={(d) => { setFirst(d); if (d && (!last || last < d)) setLast(d); }} /><DateField label="Last day" value={last} min={first ?? undefined} onChange={setLast} /></div>
-        <Field label="Reason" optional value={reason} onChange={(e) => setReason(e.target.value)} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!first || !last}>Save time away</Button></footer>
       </form>
     </Dialog>
   );

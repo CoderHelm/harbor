@@ -3,6 +3,7 @@ import { useToday } from "../../../club";
 import { count, many } from "../../../format";
 import { useMay } from "../../../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, Icon, IconButton, Loading, Menu, Page, Segments, useKeys } from "../../../ui";
+import { AwayPanel } from "../away";
 import { ClassForm, type Start } from "../class-form";
 import { dayName, daySpan, longDay, shortDay, spanKey, useLists, useNarrow, useOneClub, useSpan } from "../data";
 import { clock, dayOf, hourOf, hoursOf, lanes, localOf, minutesOf, type Place, type Session, shift, startOf, week, weekday } from "../plan";
@@ -35,7 +36,7 @@ export function Calendar() {
   const { club, id } = useOneClub(), here = useToday(id), v = useView(here), phone = useNarrow(), root = useRef<HTMLDivElement>(null);
   const { day, set } = v, days = useMemo(() => week(day), [day]), from = days[0]!, to = days[6]!;
   const span = useSpan(id, from, to), lists = useLists(id), writes = useMay("schedule.write");
-  const [adding, setAdding] = useState<Start>(), [publishing, setPublishing] = useState(false), [asking, setAsking] = useState<"date" | "filters">(), [choosing, setChoosing] = useState(false), [ids, setIds] = useState<Set<string>>(new Set());
+  const [adding, setAdding] = useState<Start>(), [publishing, setPublishing] = useState(false), [away, setAway] = useState<{ id: string; name: string }>(), [asking, setAsking] = useState<"date" | "filters">(), [choosing, setChoosing] = useState(false), [ids, setIds] = useState<Set<string>>(new Set());
   const [folded, setFolded] = useState(() => new Set((localStorage.getItem(FOLDED) ?? "").split(",").filter(Boolean)));
   const view = phone ? "list" : v.view, step = view === "week" ? 7 : 1, turned = view === "day" && v.by === "coach";
   const kinds = useMemo<Kinds>(() => new Map((lists.setup?.groups ?? []).map((g, n) => [g.id, { name: g.name, color: (n % 8) + 1 }])), [lists.setup]);
@@ -45,7 +46,8 @@ export function Calendar() {
   const now = span.data?.now_local ?? `${here}T00:00`, today = dayOf(now), at = minutesOf(now), holds = useMemo(() => span.data?.holds ?? [], [span.data]), filtered = found.length !== all?.length;
   const chosen = useMemo(() => [...ids].flatMap((x) => table.get(x) ?? []), [ids, table]), clear = () => { setIds(new Set()); setChoosing(false); };
   const work = useWork({ timetable: span.data, queryKey: spanKey(id, from, to), lists, chosen, clear });
-  const open = (sessionId: string) => set({ class: sessionId, cover: undefined });
+  const open = (sessionId: string) => { setAway(undefined); set({ class: sessionId, cover: undefined }); };
+  const leave = useCallback((c: { id: string; name: string }) => { set({ class: undefined, cover: undefined }); setAway(c); }, [set]);
   const pick = (more: string[]) => setIds((was) => { const next = new Set(was), off = more.every((x) => next.has(x)); for (const x of more) if (off) next.delete(x); else next.add(x); return next; });
   const press = (sessionId: string, e: MouseEvent) => (writes && (choosing || e.metaKey || e.ctrlKey || e.shiftKey) ? pick([sessionId]) : open(sessionId));
   // The panel takes room from the calendar, and the class it is about stays in sight.
@@ -142,7 +144,7 @@ export function Calendar() {
   else if (!span.data || !lists.ready) body = <Loading rows={12} />;
   else if (view === "list") body = <Agenda day={day} sessions={inDay} now={now} kinds={kinds} open={v.open} counts={counts} onDay={(d) => set({ day: d })} onOpen={open} />;
   else if (!inView.length && filtered && !(turned && v.free !== undefined)) body = <Empty title="No class matches" action={<Button onClick={clearFilters}>Clear filters</Button>} />;
-  else if (turned) body = crewed.length ? <CoachRows label={`${title}, by coach`} day={day} rows={crewed} club={id} hours={hours} zoom={v.zoom} now={now} kinds={kinds} open={v.open} chosen={ids} free={v.free} handling={handling} onPress={press} onFree={(m) => set({ free: v.free === m ? undefined : String(m) })} /> : <Empty title={v.free !== undefined ? "Nobody is free then" : crew === "away" ? "Nobody is away" : crew === "free" ? "Everybody who works teaches" : "Nobody works on this day"} action={(v.free !== undefined || crew) && <Button onClick={() => set({ free: undefined, who: undefined })}>Show everybody</Button>} />;
+  else if (turned) body = crewed.length ? <CoachRows label={`${title}, by coach`} day={day} rows={crewed} club={id} hours={hours} zoom={v.zoom} now={now} kinds={kinds} open={v.open} chosen={ids} free={v.free} handling={handling} onPress={press} onAway={writes ? leave : undefined} onFree={(m) => set({ free: v.free === m ? undefined : String(m) })} /> : <Empty title={v.free !== undefined ? "Nobody is free then" : crew === "away" ? "Nobody is away" : crew === "free" ? "Everybody who works teaches" : "Nobody works on this day"} action={(v.free !== undefined || crew) && <Button onClick={() => set({ free: undefined, who: undefined })}>Show everybody</Button>} />;
   else if (view === "week" && v.by !== "time") body = <WeekRows key={v.by} label={`${title}, ${sideWords[v.by].toLowerCase()}`} first={v.by === "room" ? "Room" : "Coach"} days={days.map((d) => ({ day: d, head: <button type="button" onClick={() => set({ view: "day", day: d })}>{dayName(d, true)} <b>{Number(d.slice(8))}</b><span>{count(counts.get(d) ?? 0)}</span></button> }))} rows={rows} now={now} kinds={kinds} open={v.open} chosen={ids} lines={v.lines} by={v.by} handling={handling} onPress={press} onFold={fold} />;
   else if (crowd > fits) body = <Empty title={`${crowd} classes at the same time`} action={<Button onClick={() => set({ by: "room" })}>Show by room</Button>}>That is more than fit side by side. Choose a class type, or look at it by room.</Empty>;
   else body = <TimeGrid key={`${view} ${v.by}`} label={`${title}, ${sideWords[v.by].toLowerCase()}`} columns={columns} least={view === "week" ? Math.max(150, crowd * 88) : v.by === "time" ? Math.max(600, crowd * 116) : 132} block={v.by === "time" && view === "day" ? 112 : 76} hours={hours} zoom={v.zoom} now={now} kinds={kinds} tells={v.by === "time" ? "room" : "coach"} open={v.open} chosen={ids} handling={handling} onPress={press} onRest={(c) => set({ view: "day", by: "room", day: c.day })} />;
@@ -187,7 +189,8 @@ export function Calendar() {
         {!phone && <Hint root={root} byId={byId} kinds={kinds} />}
       </div>
       {v.open && <SessionPanel key={v.open} id={v.open} onClose={() => set({ class: undefined })} />}
-      {v.covers && !v.open && span.data && <CoverPanel club={id} title={title} sessions={inView} timetable={span.data} coaches={lists.coaches} setup={lists.setup} writes={writes} onOpen={(s) => set({ class: s.id })} onClose={() => set({ cover: undefined })} />}
+      {away && !v.open && !v.covers && <AwayPanel key={away.id} coach={away} day={day < today ? today : day} onClose={() => setAway(undefined)} />}
+      {v.covers && !v.open && span.data && <CoverPanel club={id} title={title} from={view === "week" ? from : day} to={view === "week" ? to : day} sessions={inView} today={today} coaches={lists.coaches} setup={lists.setup} writes={writes} onOpen={(x) => set({ class: x })} onClose={() => set({ cover: undefined })} />}
       {adding && <ClassForm club={id} start={adding} onClose={() => setAdding(undefined)} />}
       {publishing && club && <Publish club={club} from={today} onClose={() => setPublishing(false)} />}
       {work.dialogs}

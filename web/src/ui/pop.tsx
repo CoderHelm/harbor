@@ -44,7 +44,8 @@ export function Menu({ label, words, look = "button plain", items, end = true }:
   const id = useId();
   const button = () => wrap.current?.querySelector("button");
   const all = () => [...(document.getElementById(id)?.querySelectorAll<HTMLElement>("[role^=menuitem]") ?? [])];
-  const close = () => { setOpen(false); button()?.focus(); };
+  // The button is in sight. In a column that stays in place the browser would still scroll to where it belongs.
+  const close = () => { setOpen(false); button()?.focus({ preventScroll: true }); };
   useEffect(() => { if (open) (all().find((i) => i.ariaChecked === "true") ?? all()[0])?.focus(); }, [open]);
   const press = (e: KeyboardEvent) => {
     const list = all(), n = list.indexOf(document.activeElement as HTMLElement);

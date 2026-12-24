@@ -30,6 +30,8 @@ export function scheduleWords(action: string, after: Record<string, unknown>, be
     case "rental.answered": return to("answered a request to rent a room");
     case "schedule.published": return "published the schedule";
     case "cover.asked": return `asked for cover for ${it}`;
+    case "cover.given": return `gave ${it} to ${after.instructor}`;
+    case "cover.settled": return `settled ${after.count === 1 ? "a class" : `${after.count} classes`} without a coach`;
     case "cover.taken": return `found cover for ${it}`;
     case "cover.withdrawn": return `took back the request for cover for ${it}`;
     case "season.rolled": return `copied ${after.from} to ${it}`;

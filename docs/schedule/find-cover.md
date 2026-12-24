@@ -30,6 +30,22 @@ If the coach can teach after all, press **Not needed**.
 
 **Nobody who is qualified is free then.** Open the class and give it to somebody with a reason, or cancel it.
 
-## Longer absences
+## Mark a coach as away
 
-Open the coach's page and add the days they are away. They are then not offered as free on those days.
+1. Open **Calendar**, choose **Day** and **By coach**, press the coach's name and choose **Mark as away**. The same button is on the coach's page.
+2. Choose the first and the last day. Tick **Only part of the time** to add hours.
+3. Look at the classes this leaves without a coach. Each has the coach who fits best beside it. Press the name to choose another coach, ask who is free, cancel the class or leave it without a coach.
+4. Untick **Tell the members booked or waiting** if nobody should get a message.
+5. Press **Mark as away and settle**.
+
+A class that somebody else changed meanwhile stays in the list and says why. The absence itself is saved.
+
+The coach stays on every class you leave open until someone else takes it, and is not offered as free on those days. If the coach comes back sooner, open the coach's page and press **Take back** beside the days. The classes nobody took are theirs again.
+
+## Give many classes a coach
+
+1. In the calendar, press the red words at the top, such as **4 need cover, 1 no coach**.
+2. Press **Give** beside one class, or **Give all to the first suggestion**.
+3. Look at the list, change a coach or untick a class, and press **Give classes**.
+
+A coach is not paid for a class on a day they were away, when the absence was saved before the class began.
