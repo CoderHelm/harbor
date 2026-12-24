@@ -103,17 +103,23 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Session> {
 pub async fn held(tx: &mut PgConnection, by: &By, id: Uuid) -> Result<Session> {
     sqlx::query("SELECT 1 FROM bookings.session WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *tx).await?;
     let s = one(tx, id).await?;
+    may_change(tx, by, &s).await?;
+    Ok(s)
+}
+
+/// Refuses a session that another system still runs. The caller holds it.
+pub async fn may_change(tx: &mut PgConnection, by: &By, s: &Session) -> Result<()> {
     may_write(tx, by, s.club_id, s.activity_id, s.pattern_id).await?;
     if !by.quiet {
         let sql = format!(
             "SELECT e.system FROM bookings.session s JOIN bookings.external_ref e ON e.kind = 'session' AND e.record_id = s.id WHERE s.id = $1 AND {COPIED_ALONE} LIMIT 1"
         );
-        let system: Option<String> = sqlx::query_scalar(fixed(sql)).bind(id).fetch_optional(&mut *tx).await?;
+        let system: Option<String> = sqlx::query_scalar(fixed(sql)).bind(s.id).fetch_optional(&mut *tx).await?;
         if let Some(system) = system {
             return Err(Error::conflict(kept_in(Some(&system))));
         }
     }
-    Ok(s)
+    Ok(())
 }
 
 /// A session `s` that another system sent without a weekly pattern, and nobody said yet that Harbor runs such classes.
@@ -281,15 +287,14 @@ async fn may_teach(
     by: &By,
     site: &Site,
     a: &Assign,
-    activity: Uuid,
+    (class, activity): (Uuid, Uuid),
     (from, to): (DateTime<Utc>, DateTime<Utc>),
-    except: Uuid,
     stays_on: bool,
 ) -> Result<()> {
     if !["lead", "assistant", "cover"].contains(&a.role()) {
         return Err(Error::invalid("staff", "A role is lead, assistant or cover."));
     }
-    if let Some(why) = instructor_busy(db, site, a.instructor_id, (from, to), except, stays_on || by.quiet).await? {
+    if let Some(why) = instructor_busy(db, site, a.instructor_id, (from, to), class, stays_on || by.quiet).await? {
         return Err(Error::conflict(why));
     }
     if by.quiet {
@@ -363,7 +368,7 @@ pub async fn make(tx: &mut PgConnection, actor: &By, site: &Site, m: &Make) -> R
         }
     }
     for a in &m.staff {
-        may_teach(tx, actor, site, a, m.activity_id, (m.starts_at, ends), id, m.pattern.is_some()).await?;
+        may_teach(tx, actor, site, a, (id, m.activity_id), (m.starts_at, ends), m.pattern.is_some()).await?;
     }
     sqlx::query(
         "INSERT INTO bookings.session (id, activity_id, club_id, space_id, pattern_id, pattern_date, offering_id, part_id, title, starts_at, ends_at, on_date,
@@ -560,7 +565,7 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
                 Some(t) => t.away || !moved,
                 None => once_on.contains(&a.instructor_id),
             };
-            may_teach(tx, actor, site, a, before.activity_id, (starts, ends), id, stays_on).await?;
+            may_teach(tx, actor, site, a, (id, before.activity_id), (starts, ends), stays_on).await?;
         }
     }
     // People taken off go first, so that swapping two of them never meets itself.
