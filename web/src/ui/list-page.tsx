@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
 import { read } from "../api";
 import { count } from "../format";
 import { useKept } from "../kept";
@@ -20,7 +20,7 @@ import { toast } from "./toast";
 
 /** What is only estimated is said in three digits. */
 const round = (n: number) => { const by = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 2); return Math.round(n / by) * by; };
-export type View = { id: string; name: string; where?: string[]; sort?: string; search?: string; /** How many wait, only where that is work. */ waits?: number };
+export type View = { id: string; name: string; where?: string[]; sort?: string; search?: string; /** How many wait, only where that is work. */ waits?: number; /** Found behind the button for more views. */ later?: boolean };
 type Saved = { id: string; name: string; shared: boolean; mine: boolean; query: string };
 /** What is to be done to the chosen rows. It opens a dialog with the count, the list and what will happen. */
 export type Bulk<T> = { name: string; /** What the server calls it. No button without it. */ action: string; /** Also done to one row, by this key and by a button under the mouse. */ key?: string; run: (what: Chosen<T>) => void };
@@ -36,7 +36,7 @@ type Its<T> = {
   /** What the panel shows of the open row. */ panel?: (row: T, close: () => void) => ReactNode;
   empty: { title: string; children?: ReactNode; action?: ReactNode };
   /** Conditions that always hold. */ always?: string[];
-  /** Pages of the same kind that are not this list. They stand after the views. */ besides?: { name: string; to: string }[];
+  /** Pages of the same kind that are not this list. They stand among the views. */ besides?: { name: string; to: string; later?: boolean }[];
 };
 
 /**
@@ -44,12 +44,12 @@ type Its<T> = {
  * All of what is asked stands in the address, so back works and a link shows somebody else the same.
  */
 export function ListPage<T extends { id: string }>({ list: name, title, noun, first, columns, fields, views, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, empty, always, besides }: Its<T>) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useSearchParams(), { pathname } = useLocation();
   const scope = useScope(), layout = useLayout(name, columns);
   const can = useQuery({ queryKey: ["bulk", "actions"], queryFn: () => read<string[]>("/v1/bulk"), staleTime: Infinity, retry: false }).data;
   const able = wanted?.filter((b) => Array.isArray(can) && can.includes(b.action)), bulk = able?.length ? able : undefined;
   const saved = useQuery({ queryKey: ["views", name], queryFn: () => read<Saved[]>("/v1/views", { list: name }), staleTime: 60_000, retry: false });
-  const all: View[] = [...views, ...(Array.isArray(saved.data) ? saved.data : []).map((v) => { const q = new URLSearchParams(v.query); return { id: v.id, name: v.name, where: q.getAll("where"), sort: q.get("sort") ?? undefined, search: q.get("search") ?? undefined }; })];
+  const all: (View & { note?: string })[] = [...views, ...(Array.isArray(saved.data) ? saved.data : []).map((v) => { const q = new URLSearchParams(v.query); return { id: v.id, name: v.name, where: q.getAll("where"), sort: q.get("sort") ?? undefined, search: q.get("search") ?? undefined, later: true, note: v.shared && !v.mine ? "Shared" : "Saved" }; })];
   const view = all.find((v) => v.id === params.get("view")) ?? views[0]!;
   // Once something is changed the address says all of it, and the view is only where it began.
   const own = params.has("own");
@@ -70,8 +70,8 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   const asks = JSON.stringify([scope.param, search, [...(always ?? []), ...where], sort]);
   const question = useMemo((): Question => { const [s, q, w, o] = JSON.parse(asks) as [string | null, string, string[], string]; return { scope: s ?? undefined, search: q, where: w, sort: o }; }, [asks]);
   const list = useList<T>(name, question);
-  // What the list is filtered by is seen in it, also when its column is off.
-  const by = where.map((w) => w.split(":")[0]), shown = layout.layout.order.flatMap((k) => columns.find((c) => c.key === k && (!layout.layout.hidden.includes(k) || by.includes(k))) ?? []);
+  // What the list is filtered or sorted by is seen in it, also when its column is off.
+  const by = [...where.map((w) => w.split(":")[0]), ...sort.split(",").map((s) => columns.find((c) => c.sort === s.replace("-", ""))?.key)], shown = layout.layout.order.flatMap((k) => columns.find((c) => c.key === k && (!layout.layout.hidden.includes(k) || by.includes(k))) ?? []);
   const [selected, setSelected] = useState<Selected>(nobody);
   useEffect(() => setSelected(nobody), [list.answers]);
   const total = list.total?.count ?? 0, n = howMany(selected, total), some = !("all" in selected);
@@ -98,13 +98,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   ];
   return (
     <Page title={title} fill actions={actions} views={all.length > 1 && (
-        <ViewLine>
-          {all.map((v) => (
-            <button type="button" key={v.id} aria-current={v === view ? "page" : undefined} onClick={() => setParams((p) => { const next = new URLSearchParams(); if (v !== views[0]) next.set("view", v.id); const o = p.get("open"); if (o) next.set("open", o); return next; })}>
-              {v.name}{v.waits ? <span className="waits"><span aria-hidden="true">{count(v.waits)}</span><span className="hidden">, {count(v.waits)} waiting</span></span> : null}
-            </button>
-          ))}
-          {besides?.map((b) => <Link key={b.to} to={b.to}>{b.name}</Link>)}
+        <ViewLine views={[...all.map((v) => ({ key: v.id, name: v.name, to: v === views[0] ? pathname : `${pathname}?view=${v.id}`, on: v === view, waits: v.waits, later: v.later, note: v.note })), ...(besides ?? []).map((b) => ({ key: b.to, on: false, ...b }))]}>
           {own && asked && Array.isArray(saved.data) && <button type="button" className="link" onClick={() => setSaving(true)}>Save as a view</button>}
         </ViewLine>
       )}>

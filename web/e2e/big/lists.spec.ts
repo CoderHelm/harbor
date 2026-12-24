@@ -177,8 +177,40 @@ test("what a list is filtered by is seen in it", async ({ page }) => {
   await page.goto("/members");
   await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Missing" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Something missing" }).click();
+  await page.getByRole("button", { name: "Views" }).click();
+  await page.getByRole("option", { name: "Something missing" }).click();
   await expect(page.getByRole("columnheader", { name: "Missing" })).toBeVisible();
+});
+
+test("four views stand in the line, and the others are found by name", async ({ page }) => {
+  await world(page);
+  await page.goto("/owed");
+  const line = page.getByRole("navigation", { name: "Views" }), views = line.getByRole("button");
+  await expect(line.getByRole("link")).toHaveText(["All", "Card declined", "No payment method", "To decide"]);
+  await views.click();
+  await page.getByRole("combobox", { name: "Find a view" }).fill("call");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/filter=person$/);
+  // The button says where one is, also on the page of another kind.
+  await expect(views).toHaveText("Views, now To call");
+  await expect(views).toHaveAttribute("aria-current", "page");
+  await expect(line.getByRole("link")).toHaveText(["All", "Card declined", "No payment method", "To decide"]);
+  await page.goto("/members");
+  await expect(line.getByRole("link")).toHaveText(["All", "Owing", "Frozen", "Leaving soon"]);
+});
+
+test("everybody has a status, and what somebody owes has a column only where one asks", async ({ page }) => {
+  await world(page);
+  await page.goto("/members");
+  const rows = page.locator(".row:not(.wait)");
+  await expect(rows.first()).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Owes" })).toHaveCount(0);
+  await expect(rows.locator(".quiet", { hasText: /^Active$/ }).first()).toBeVisible();
+  for (const at of ["/members?view=owing", "/members?own=1&where=owes:over:5000", "/members?sort=-owes"]) {
+    await page.goto(at);
+    await expect(page.getByRole("columnheader", { name: "Owes" })).toBeVisible();
+    await expect(rows.locator(".late", { hasText: /^Owes$/ }).first()).toBeVisible();
+  }
 });
 
 test("the panel says what is owed at which club, and takes the payment", async ({ page }) => {
