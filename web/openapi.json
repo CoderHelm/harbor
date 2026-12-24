@@ -35692,7 +35692,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Those who came on the days before that they are compared with. Null when no day can be compared."
+            "description": "Those who came on the days before that they are compared with. Null when `now` is less than half of `came`, as that says nothing about the rest."
           },
           "booked": {
             "type": "integer",
@@ -35752,7 +35752,8 @@
               "integer",
               "null"
             ],
-            "format": "int64"
+            "format": "int64",
+            "description": "Those who came at these clubs on the same day of the span before. Null when there are none."
           },
           "came": {
             "type": "integer",

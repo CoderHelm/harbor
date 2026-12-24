@@ -11442,7 +11442,7 @@ export interface components {
         ReportAttended: {
             /**
              * Format: int64
-             * @description Those who came on the days before that they are compared with. Null when no day can be compared.
+             * @description Those who came on the days before that they are compared with. Null when `now` is less than half of `came`, as that says nothing about the rest.
              */
             before?: number | null;
             /** Format: int64 */
@@ -11477,7 +11477,10 @@ export interface components {
             places: number;
         };
         ReportAttendedDay: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Those who came at these clubs on the same day of the span before. Null when there are none.
+             */
             before?: number | null;
             /** Format: int64 */
             came: number;
