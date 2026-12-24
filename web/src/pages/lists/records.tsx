@@ -57,7 +57,7 @@ function Rows({ page, title, noun, first = "Name", add: button = `New ${noun[0]}
   // The type says little where the page has said what it is in short.
   const mine = columns.filter((c) => !c.only || c.only === kind?.code), before = mine[0]?.key === "summary" ? 1 : 0;
   const all: Col<Its>[] = useColumns(several && !kind ? [...mine.slice(0, before), { key: "kind", name: "Type", width: 150, sort: "kind", cell: (r) => words.get(r.kind) }, ...mine.slice(before)] : mine);
-  const each = several ? here.map((k) => ({ id: k.code, name: k.plural })) : [], every_: View = { id: "all", name: "All" };
+  const each = several ? here.map((k, n) => ({ id: k.code, name: k.plural, later: n > 2 })) : [], every_: View = { id: "all", name: "All" };
   const line: View[] = opens ? [...each, ...views, every_] : [every_, ...each, ...views];
   // What is over is only shown to somebody who asks for it.
   const asked = [...params.getAll("where"), ...(views.find((v) => v.id === seen)?.where ?? [])].some((w) => w.startsWith("state:"));

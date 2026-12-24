@@ -33,10 +33,10 @@ const INSTRUCTORS: List = List {
         Field::new("status", Holds::OneOf(&["active", "left"])).is("r.state = ANY({})"),
         Field::new("club_id", Holds::Id).is(AT),
         Field::new("qualification_id", Holds::Id).is("EXISTS (SELECT 1 FROM bookings.instructor_qualification WHERE instructor_id = r.id
-          AND ended_at IS NULL AND (expires_on IS NULL OR expires_on >= current_date) AND qualification_id = ANY({}))"),
+          AND ended_at IS NULL AND (expires_on IS NULL OR expires_on >= {today}) AND qualification_id = ANY({}))"),
         Field::new("activity_id", Holds::Id).is("EXISTS (SELECT 1 FROM bookings.activity a WHERE a.id = ANY({}) AND (a.qualification_id IS NULL
           OR EXISTS (SELECT 1 FROM bookings.instructor_qualification q WHERE q.instructor_id = r.id AND q.qualification_id = a.qualification_id
-            AND q.level >= a.qualification_level AND q.ended_at IS NULL AND (q.expires_on IS NULL OR q.expires_on >= current_date))))"),
+            AND q.level >= a.qualification_level AND q.ended_at IS NULL AND (q.expires_on IS NULL OR q.expires_on >= {today}))))"),
         Field::new("runs_out", Holds::Day)
             .is(RUNS_OUT)
             .empty("NOT EXISTS (SELECT 1 FROM bookings.instructor_qualification WHERE instructor_id = r.id AND ended_at IS NULL AND expires_on IS NOT NULL)")
@@ -194,14 +194,15 @@ impl Coach {
 }
 
 // $1 ids, $2 the clubs looked at, $3 the activity, $4 the club, $5 to $7 when, on the club's clock from $8 to $9, $10 the session, $11 the words.
-const COACHES: &str = "WITH need AS (SELECT a.qualification_id, a.qualification_level, k.name FROM bookings.activity a
+const COACHES: &str = "WITH day AS MATERIALIZED (SELECT platform.today($4) AS today),
+   need AS (SELECT a.qualification_id, a.qualification_level, k.name FROM bookings.activity a
      JOIN bookings.qualification_kind k ON k.id = a.qualification_id WHERE a.id = $3),
    taught AS (SELECT st.instructor_id, count(*) AS times FROM bookings.session s JOIN bookings.session_staff st ON st.session_id = s.id AND st.removed_at IS NULL
-     WHERE s.club_id = $4 AND ($3::uuid IS NULL OR s.activity_id = $3) AND s.on_date BETWEEN current_date - 56 AND current_date AND s.state <> 'cancelled' GROUP BY 1),
+     WHERE s.club_id = $4 AND ($3::uuid IS NULL OR s.activity_id = $3) AND s.on_date BETWEEN (SELECT today - 56 FROM day) AND (SELECT today FROM day) AND s.state <> 'cancelled' GROUP BY 1),
    who AS (SELECT i.id, i.name, i.staff_user_id, i.state = 'left' AS gone, need.name AS needs, coalesce(taught.times, 0) AS times,
        need.qualification_id IS NULL OR EXISTS (SELECT 1 FROM bookings.instructor_qualification q WHERE q.instructor_id = i.id AND q.qualification_id = need.qualification_id
          AND q.level >= need.qualification_level AND q.ended_at IS NULL AND ($4::uuid IS NULL OR q.club_id IS NULL OR q.club_id = $4)
-         AND (q.expires_on IS NULL OR q.expires_on >= coalesce($7::date, current_date))) AS qualified,
+         AND (q.expires_on IS NULL OR q.expires_on >= coalesce($7::date, (SELECT today FROM day)))) AS qualified,
        (SELECT max(q.expires_on) FROM bookings.instructor_qualification q WHERE q.instructor_id = i.id AND q.qualification_id = need.qualification_id
          AND q.level >= need.qualification_level AND q.ended_at IS NULL AND ($4::uuid IS NULL OR q.club_id IS NULL OR q.club_id = $4)) AS ran_out,
        $7::date IS NOT NULL AND EXISTS (SELECT 1 FROM bookings.instructor_hours h WHERE h.instructor_id = i.id AND h.club_id = $4 AND h.ended_at IS NULL)

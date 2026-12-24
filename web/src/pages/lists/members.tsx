@@ -12,12 +12,18 @@ import { club, Contact, first, options, type Person, plan, useColumns, useCurren
 const statuses: Record<string, string> = { active: "Active", frozen: "Frozen", leaving: "Leaving", starts: "Starts soon", ended: "Ended", none: "No membership" };
 const needs: Record<string, string> = { guardian: "Guardian", way_to_pay: "Payment method", nobody_covered: "People", no_end: "End of freeze" };
 
-// Active is the usual, so only what is not usual is said.
+/** Nearly everybody is active, so that is said quietly, and the others are seen among them. What somebody owes comes first, since it keeps them at the door. */
+function Standing({ row: r }: { row: Person }) {
+  if (r.owes_minor > 0) return <span className="late">{r.status === "active" ? "Owes" : `${statuses[r.status]}, owes`}</span>;
+  return <span className={r.status === "active" || r.status === "none" ? "quiet" : "stands"}>{statuses[r.status]}</span>;
+}
+
+// The amount is shown where one asks for it: in the view of those who owe, and with a filter or the order by it.
 const all: Col<Person>[] = [
-  { key: "club", name: "Club", width: 170, cell: (r) => r.club, phone: "below" },
-  { key: "owes", name: "Owes", width: 90, right: true, sort: "owes", cell: (r) => owes(r), phone: "right", small: (r) => owes(r) ?? (r.status === "active" ? null : statuses[r.status]) },
-  { key: "status", name: "Status", width: 100, cell: (r) => (r.status === "active" ? null : statuses[r.status]) },
-  { key: "plan", name: "Membership", width: 150, cell: (r) => r.plan, phone: "below" },
+  { key: "status", name: "Status", width: 125, cell: (r) => <Standing row={r} />, phone: "right", small: (r) => owes(r) ?? <Standing row={r} /> },
+  { key: "owes", name: "Owes", width: 100, right: true, sort: "owes", off: true, cell: (r) => owes(r) },
+  { key: "plan", name: "Membership", width: 180, cell: (r) => r.plan, phone: "below" },
+  { key: "club", name: "Club", width: 190, cell: (r) => r.club, phone: "below" },
   { key: "needs", name: "Missing", width: 130, off: true, cell: (r) => r.needs && needs[r.needs] },
   { key: "phone", name: "Phone", width: 150, cell: (r) => r.phone && phone(r.phone) },
   { key: "email", name: "Email", width: 230, cell: (r) => r.email },
@@ -28,8 +34,10 @@ const all: Col<Person>[] = [
 const owes = (r: Person) => (r.owes_minor > 0 && r.currency ? <span className="late">{money(r.owes_minor, r.currency)}</span> : null);
 const views: View[] = [
   { id: "all", name: "All" }, { id: "owing", name: "Owing", where: ["owes:empty:no"], sort: "-owes" }, { id: "frozen", name: "Frozen", where: ["status:any:frozen"] },
-  { id: "leaving", name: "Leaving soon", where: ["status:any:leaving"] }, { id: "missing", name: "Something missing", where: ["needs:empty:no"] },
+  { id: "leaving", name: "Leaving soon", where: ["status:any:leaving"] }, { id: "missing", name: "Something missing", where: ["needs:empty:no"], later: true },
 ];
+/** Who owes is for whoever sees the billing of the club. The others see it on the page of the one in front of them. */
+const apart = all.filter((c) => c.key !== "owes").map((c): Col<Person> => (c.key === "status" ? { ...c, cell: (r) => <Standing row={{ ...r, owes_minor: 0 }} />, small: undefined } : c));
 /** What the lines of the Overview, and links from before, ask for. */
 const standings: Record<string, string> = {
   owes: "view=owing", frozen: "view=frozen", ending_soon: "view=leaving", no_guardian: "own=1&where=needs:any:guardian", no_payment_method: "own=1&where=needs:any:way_to_pay", nobody_covered: "own=1&where=needs:any:nobody_covered",
@@ -46,8 +54,8 @@ export function Members() {
 }
 
 function Everyone() {
-  const adds = useMay("people.write"), sells = useMay("memberships.sell"), sends = useMay("messages.send"), currency = useCurrency();
-  const columns = useColumns(all), [doing, setDoing] = useState<Chosen<Person>>(), [adding, setAdding] = useState(false), scope = useScope();
+  const adds = useMay("people.write"), sells = useMay("memberships.sell"), sends = useMay("messages.send"), currency = useCurrency(), bills = useMay("billing.read");
+  const columns = useColumns(bills ? all : apart), [doing, setDoing] = useState<Chosen<Person>>(), [adding, setAdding] = useState(false), scope = useScope();
   const bulk: Bulk<Person>[] = sends ? [{ name: "Send a message", action: "people.message", key: "m", run: setDoing }] : [];
   const fields: FilterField[] = [
     club, plan, { key: "status", name: "Status", kind: "choice", options: options(statuses) }, { key: "owes", name: `Owes, in ${currency}`, kind: "money", currency, say: (m) => money(m, currency) }, { key: "needs", name: "Missing", kind: "choice", options: options(needs) },
@@ -56,7 +64,7 @@ function Everyone() {
   return (
     <>
       <ListPage<Person>
-        jump list="people" title="Members" noun={["person", "people"]} hint="Name, number, phone or email" sort="name" first={first} columns={columns} views={views} fields={fields} to={(r) => `/members/${r.id}`}
+        jump list="people" title="Members" noun={["person", "people"]} hint="Name, number, phone or email" sort="name" first={{ ...first, width: 270 }} columns={columns} views={bills ? views : views.filter((v) => v.id !== "owing")} fields={bills ? fields : fields.filter((f) => f.key !== "owes")} to={(r) => `/members/${r.id}`}
         actions={<>{sells && <LinkButton to="/members/join">Sell a membership</LinkButton>}{adds && <Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}</>} bulk={bulk}
         empty={{ title: "No members yet", children: "Bring them from your old system, or add one by hand.", action: <LinkButton to="/move">Move your data in</LinkButton> }}
         panel={(r, close) => <Beside key={r.id} row={r} onClose={close} />}
@@ -69,7 +77,7 @@ function Everyone() {
 
 /** What one asks about a person who calls: are they in order, and if not, why. */
 function Beside({ row: r, onClose }: { row: Person; onClose: () => void }) {
-  const bills = useMay("billing.read");
+  const bills = useMay("accounts.read", "billing.read");
   return (
     <Panel title={r.name} about={[r.number, r.club].filter(Boolean).join(", ")} to={`/members/${r.id}`} follows onClose={onClose}>
       {r.owes_minor > 0 && r.currency && (bills ? <Balances person={r.id} /> : <div className="owing"><b>Owes {money(r.owes_minor, r.currency)}</b></div>)}

@@ -150,7 +150,7 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
 
     assert_eq!(me.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 409);
     assert_eq!(me.send("POST", &format!("/v1/imports/{id}/check"), None).await.status, 202);
-    app.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&app).await.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
     let ready = me.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!((ready["state"].as_str(), ready["source"].as_str()), (Some("ready"), Some("tidewater-old")));
     let problems = me.get(&format!("/v1/imports/{id}/problems")).await.body;
@@ -162,13 +162,13 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
     assert_eq!(me.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 403);
     let person = with_person(&app, ALL).await.with("idempotency-key", "load");
     assert_eq!(person.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 202);
-    app.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&app).await.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
     let done = me.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!((done["state"].as_str(), done["reconcile"]["agrees"].as_bool()), (Some("done"), Some(true)));
 
     let out = me.send("POST", "/v1/exports", None).await.body;
     let out = out["id"].as_str().unwrap();
-    app.run(Job::Export(out.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&app).await.run(Job::Export(out.parse().unwrap()), None).await.unwrap();
     let ready = me.get(&format!("/v1/exports/{out}")).await.body;
     let zip = me.get(ready["url"].as_str().unwrap()).await;
     let mut files = Default::default();
@@ -206,7 +206,7 @@ async fn files_that_are_not_an_import_say_so(pool: PgPool) {
     let id = started["id"].as_str().unwrap();
     app.files.put(&format!("imports/{id}/0"), b"nope".to_vec()).await.unwrap();
     me.send("POST", &format!("/v1/imports/{id}/check"), None).await;
-    app.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&app).await.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
     let failed = me.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!(
         (failed["state"].as_str(), failed["failure"].as_str()),
@@ -222,7 +222,7 @@ async fn whether_harbor_is_ready_is_said_to_anybody_and_nothing_else(pool: PgPoo
         let status = reply.status().as_u16();
         (status, axum::body::to_bytes(reply.into_body(), 1000).await.unwrap())
     };
-    let harbor = harbor::app::router(app(pool.clone()));
+    let harbor = harbor::app::router(crate::common::program(&app(pool.clone())).await);
     assert_eq!(ask(&harbor).await, (200, r#"{"ok":true}"#.into()));
     pool.close().await;
     // The answer is kept for some seconds, and another server has none yet.
@@ -241,7 +241,7 @@ async fn when_every_connection_is_taken_a_request_is_told_soon_when_to_come_back
     let app = app(small.clone());
     let staff = with_key(&app, ALL).await;
     let person = json!({ "first_name": "Ada", "last_name": "Moss" });
-    let taken = small.acquire().await.unwrap();
+    let taken = crate::common::program(&app).await.pool.acquire().await.unwrap();
     let begun = std::time::Instant::now();
     for reply in [staff.get("/v1/people").await, staff.send("POST", "/v1/people", Some(person.clone())).await] {
         assert_eq!((reply.status.as_u16(), reply.body["type"].as_str()), (503, Some("busy")));
@@ -250,4 +250,28 @@ async fn when_every_connection_is_taken_a_request_is_told_soon_when_to_come_back
     assert!(begun.elapsed().as_secs() < 5);
     drop(taken);
     assert_eq!(staff.send("POST", "/v1/people", Some(person)).await.status, 201);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_question_for_a_page_stops_when_nobody_waits_any_more(pool: PgPool) {
+    let ours = pool.connect_options().as_ref().clone();
+    let limit = async |role: &str| -> String {
+        let one = sqlx::PgPool::connect_with(harbor::db::within(role, ours.clone())).await.unwrap();
+        sqlx::query_scalar("SHOW statement_timeout").fetch_one(&one).await.unwrap()
+    };
+    assert_eq!(limit("api").await, "25s");
+    for long in ["worker", "migrate", "keeper", "operator"] {
+        assert_eq!(limit(long).await, "0", "{long}");
+    }
+    // The same with less patience, and somebody else holding what the page asks for.
+    let hurried = sqlx::PgPool::connect_with(harbor::db::within("api", ours).options([("statement_timeout", "300ms")])).await.unwrap();
+    let staff = with_key(&app(hurried), ALL).await;
+    let mut held = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE people.person IN ACCESS EXCLUSIVE MODE").execute(&mut *held).await.unwrap();
+    let reply = staff.get("/v1/people").await;
+    assert_eq!((reply.status.as_u16(), reply.body["type"].as_str()), (503, Some("too_long")), "{}", reply.body);
+    // A page cannot know how far a change had come.
+    assert!(!reply.body["detail"].as_str().unwrap().contains("changed"), "{}", reply.body);
+    held.rollback().await.unwrap();
+    assert_eq!(staff.get("/v1/people").await.status, 200);
 }

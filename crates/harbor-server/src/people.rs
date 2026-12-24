@@ -88,7 +88,7 @@ fn standing(q: &mut QueryBuilder<Postgres>, code: Option<&str>, club: Option<Uui
         "owes" => "r.id IN (SELECT person_id FROM billing.owing WHERE open_minor > 0",
         "ending_soon" => {
             "r.id = ANY (ARRAY(SELECT a.person_id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
-               WHERE m.state = 'active' AND m.ends_on BETWEEN current_date AND current_date + 30))"
+               WHERE m.state = 'active' AND m.ends_on BETWEEN (SELECT platform.today("
         }
         "nobody_covered" => "r.pays_for_nobody",
         "no_payment_method" => people_find::NO_WAY,
@@ -99,6 +99,9 @@ fn standing(q: &mut QueryBuilder<Postgres>, code: Option<&str>, club: Option<Uui
     match code {
         "frozen" | "pending" | "ended" => {
             q.push_bind(code.to_string()).push(")");
+        }
+        "ending_soon" => {
+            q.push_bind(club).push(")) AND (SELECT platform.today(").push_bind(club).push(")) + 30))");
         }
         "owes" => {
             if let Some(club) = club {

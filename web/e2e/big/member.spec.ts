@@ -55,6 +55,18 @@ test("whoever may not take payments is not offered it", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Change plan" })).toHaveCount(0);
 });
 
+test("the front desk has the calendar and the members, and what the one in front of them owes", async ({ page }) => {
+  await open(page, who((p) => p.owes_minor > 0 && p.status === "active" && p.club_id === "club-0-3"), "front-desk");
+  await expect(page.getByRole("navigation", { name: "Menu" }).getByRole("link")).toHaveText(["Calendar", "Members"]);
+  await expect(page.getByRole("region", { name: "Needs attention" })).toContainText("Owes ");
+  await expect(page.getByRole("link", { name: "Payments", exact: true })).toBeVisible();
+  // Who owes in the whole club is not theirs to look through.
+  await page.goto("/members");
+  await expect(page.getByRole("navigation", { name: "Views" }).getByRole("link")).toHaveText(["All", "Frozen", "Leaving soon"]);
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await expect(page.locator(".row .late")).toHaveCount(0);
+});
+
 test("what is done to a membership are buttons, and the rest is in groups", async ({ page }) => {
   await open(page, who((p) => p.status === "active" && !p.owes_minor && Boolean(p.company)));
   for (const name of ["Freeze", "Change plan", "End"]) await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
@@ -88,7 +100,7 @@ test("the household opens from the overview", async ({ page }) => {
   await open(page, who((p) => p.status === "active"));
   await page.getByRole("link", { name: "Open the household" }).click();
   await expect(page.getByRole("heading", { name: "Who may do what" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Overview", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "Member", exact: true }).getByRole("link", { name: "Overview", exact: true })).toHaveAttribute("aria-current", "page");
 });
 
 test("the page fits every screen", async ({ page }) => {

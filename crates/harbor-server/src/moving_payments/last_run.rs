@@ -16,6 +16,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::owed::month_of;
 use crate::billing::{runs, settings};
+use crate::db::one_moment;
 use crate::error::{Error, Problem, Result};
 
 #[derive(FromRow)]
@@ -260,7 +261,7 @@ pub struct Against {
     responses((status = 200, body = LastRunCompared), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<Against>) -> Result<Json<LastRunCompared>> {
     caller.need_at("billing.read", id)?;
-    let mut db = app.pool.acquire().await?;
+    let mut db = one_moment(&app.pool).await?;
     if let Some(run) = q.run_id {
         let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.run WHERE id = $1").bind(run).fetch_optional(&mut *db).await?;
         if club != Some(id) {

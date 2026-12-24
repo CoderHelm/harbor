@@ -100,9 +100,9 @@ export function useOptions(length: number, choose: (n: number) => void) {
 export type Option = { value: string; name: string; note?: string };
 
 /** A list to choose one thing from, with a field to type in when it is long. */
-export function Options({ at, end, label, options, value, onChoose, onClose }: { at: RefObject<HTMLElement | null>; end?: boolean; label: string; options: Option[]; value?: string; onChoose: (value: string) => void; onClose: () => void }) {
+export function Options({ at, end, label, options, find, value, onChoose, onClose }: { at: RefObject<HTMLElement | null>; end?: boolean; label: string; options: Option[]; /** The field is there also when the list is short, since it grows. */ find?: boolean; value?: string; onChoose: (value: string) => void; onClose: () => void }) {
   const [text, setText] = useState("");
-  const long = options.length > 8;
+  const long = find || options.length > 8;
   const shown = options.filter((o) => o.name.toLowerCase().includes(text.trim().toLowerCase()));
   const o = useOptions(shown.length, (n) => { onClose(); onChoose(shown[n]!.value); });
   const id = useId();
