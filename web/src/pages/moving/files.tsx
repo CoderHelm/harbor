@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, local, many, moment } from "../../format";
+import { HOSTED } from "../../hosting";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Problem, Section, TextButton } from "../../ui";
 import { send } from "../send";
 import { failure, match, type Move, other, useDo } from "./use";
@@ -53,8 +54,12 @@ function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: 
             ["All of it", `Every ${many(feed.full_every_days, "day")}${feed.last_whole ? `, last ${ago(feed.last_whole)}` : ", none yet"}`],
             ["Held when", `More than ${feed.shrink_percent}% of a file is gone, it is older than what is here, or it has a word nobody has seen`],
             ["Who comes", feed.chosen ? [feed.chosen.people?.length && many(feed.chosen.people.length, "member"), feed.chosen.plans?.length && many(feed.chosen.plans.length, "plan"), feed.chosen.clubs?.length && many(feed.chosen.clubs.length, "club")].filter(Boolean).join(", ") + ", with everyone who has to come along" : "Everyone"],
-            ["By command", <code key="c">harbor import deliver &lt;folder&gt; --source {source}</code>],
-            ["Into storage", <code key="s">incoming/{source}/&lt;new folder&gt;/, ready.json last</code>],
+            // One team of many reaches neither the server nor its storage.
+            ...(HOSTED ? [] : [
+              ["By command", <code key="c">harbor import deliver &lt;folder&gt; --source {source}</code>],
+              ["Into storage", <code key="s">incoming/{source}/&lt;new folder&gt;/, ready.json last</code>],
+            ] as [string, ReactNode][]),
+            ["By a program", <a key="p" href="https://github.com/CoderHelm/harbor/blob/main/docs/moving/by-a-program.md" target="_blank" rel="noreferrer">A key and a few requests</a>],
           ]} />
         </Section>
       )}
@@ -103,11 +108,15 @@ function Refusals({ move: m }: { move: Move }) {
     <Section title="Refused rows">
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.length ? <p className="quiet">None for this club in the last complete import.</p> : (
         <List
-          label="Refused rows" first="What is wrong" rows={q.data} id={(r) => `${r.file} ${r.key}`} name={(r) => r.message} sub={(r) => `${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}${r.everywhere ? `. ${many(r.everywhere, "row")} without a club, so every club waits` : ""}`}
+          headed label="Refused rows" first="What is wrong" rows={q.data} id={(r) => `${r.file} ${r.key}`} name={(r) => r.message} sub={(r) => `${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}${r.everywhere ? `. ${many(r.everywhere, "row")} without a club, so every club waits` : ""}`}
           columns={[
             { name: "Rows", right: true, cell: (r) => count(r.rows) },
-            { name: "Reason", phone: true, wraps: true, cell: (r) => (r.reason ? <>{r.reason}<small>{r.reason_by}</small></> : <Problem>None yet</Problem>) },
-            { name: "Say why", quiet: true, right: true, cell: (r) => <TextButton onClick={() => setAbout(r)}>{r.reason ? "Change" : "Say why"}<span className="hidden"> {r.message}</span></TextButton> },
+            { name: "Reason", phone: true, wraps: true, cell: (r) => (
+              <>
+                {r.reason ? <>{r.reason}<small>{r.reason_by}</small></> : <Problem>None yet</Problem>}
+                <span className="line"><TextButton onClick={() => setAbout(r)}>{r.reason ? "Change" : "Say why"}<span className="hidden"> {r.message}</span></TextButton></span>
+              </>
+            ) },
           ]}
         />
       )}

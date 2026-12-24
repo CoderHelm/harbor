@@ -1,43 +1,34 @@
+---
+description: Ask your current provider and your payment provider for your data, and keep track of what is here.
+who: Whoever has the contract with your current provider
+needs: A sign in to your current system that may export reports
+also: export request provider letter files reports get data out
+---
+
 # 1. Collect
 
-**Goal:** every file you need is here, or somebody wrote down why you do without it.
+Collect the files Harbor needs from your current provider and your payment provider. The step is done when each one is here, or a reason is written down for going without it.
 
-**Who:** whoever has the contract with your current provider.
+1. Open your move and choose **Ask**. You see each kind of data, why Harbor needs it and what the report is usually called.
+2. Export what you can from your current system yourself. Take Excel or CSV, never PDF.
+3. Press **Copy the letter** and send it to your provider. It asks for everything that is not here.
+4. Ask your payment provider how the stored cards can move. [Payment references](what-to-ask-for.md#payment-references) says what to write.
+5. Beside each kind press **Change**, then **Asked for**. If you go on without one, choose **Do without it** and say why.
 
-**How long:** two days if you can export yourself. Two to four weeks if you have to ask. Moving cards between payment providers takes longest, so start it first.
+![What to ask for: each kind of data, why it is needed and whether it is here](../images/move-ask-light.webp)
 
-## Before you start
+Harbor marks a kind as **Here** when it has seen it in a file you sent. With people, memberships and plans you can go on to the next step while you wait for the rest.
 
-- Choose the club and a day for the switch. You can change the day later.
-- Know the day of the month on which the club bills.
-- Have a sign in to your current system that may export reports.
-- In Harbor, an administrator leads the move. It brings people and plans that all clubs share, so a role for one club is not enough.
+## Troubleshooting
 
-## Do this
-
-1. Open **Move data** and press **Start a move**. Fill in the club, the day of the switch and the billing day.
-2. Open **Ask**. You see every kind of data, why Harbor needs it, and what the report is usually called.
-3. Export what you can yourself. Take Excel or CSV, never PDF.
-4. For the rest, press **Copy the letter**, and send it to your provider. It asks only for what is still missing.
-5. Ask your payment provider how your stored cards can move. [Moving payments](payments.md) says what to write.
-6. Mark each kind as **Asked**, so that everybody knows. If you do without one, say why.
-
-![The list of what to ask for](images/ask.png)
-
-You do not have to wait for everything. The people, the memberships and the plans are enough to go on.
-
-## How to check
-
-Harbor ticks a kind of data by itself when it has seen it in a file you sent. The step is done when nothing marked **Needed** is open.
-
-## What goes wrong
-
-| | |
+| What happens | What to do |
 | --- | --- |
-| **They offer a PDF** | [What to do](what-to-ask-for.md#when-they-only-give-you-a-pdf) |
-| **They refuse or do not answer** | [What to do](what-to-ask-for.md#when-they-refuse-or-do-not-answer) |
-| **The export has only active members** | Ask again for everyone. People who left may owe you money, or come back |
-| **There is no member number in a report** | Ask for it. Names are not enough: every club has two people with the same one |
-| **Each report writes the member number another way** | Decide on one and tell Harbor under [Match](02-match.md). `00123` and `123` are not the same number to Harbor |
+| They offer a PDF. | [Ask once more, and say what you want](when-they-refuse.md#only-a-pdf). |
+| They refuse, or do not answer. | [Read your contract and write to them](when-they-refuse.md#no-answer-or-a-refusal). |
+| The export has only active members. | Ask again for everyone. People who left may owe you money, or come back. |
+| A report has no member number. | Ask for it. Names are not enough: two people can have the same one. |
+| Each report writes the member number another way. | Ask for one way in all of them. Harbor takes `00123` and `123` for two people. |
 
-Next: [Match](02-match.md)
+## Next steps
+
+[Match the columns](02-match.md)
