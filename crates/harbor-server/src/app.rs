@@ -294,6 +294,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(reports::report_overview))
         .routes(routes!(reports::report_unusual))
         .routes(routes!(reports::report_attendance))
+        .routes(routes!(reports::report_members))
         .routes(routes!(reports::report_rows))
         .routes(routes!(plans::clubs, plans::add_club))
         .routes(routes!(help::read, help::let_in, help::end))
