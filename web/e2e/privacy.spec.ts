@@ -5,6 +5,8 @@ import { link, signIn, test } from "./sign-in";
 test.describe.configure({ mode: "serial", timeout: 90_000 });
 const mark = Date.now().toString(36);
 let person: string;
+/** A new window has the cookies of the one before it, and signing in there would end that session. */
+const ALONE = { storageState: { cookies: [], origins: [] } };
 
 /** Pictures in every size, light and dark, with nothing for axe and no sideways scroll. */
 async function look(page: Page, name: string) {
@@ -29,13 +31,13 @@ const send = async <T>(page: Page, method: string, path: string, data: unknown, 
 /** Another administrator, who can agree. */
 async function second(browser: Browser) {
   const email = `rowan.${mark}@example.com`, way = link(email, "Rowan Pell");
-  const context = await browser.newContext(), boss = await context.newPage();
+  const context = await browser.newContext(ALONE), boss = await context.newPage();
   await signIn(boss);
   const them = ((await (await boss.request.get("/v1/staff")).json()) as { id: string; email: string; version: number }[]).find((s) => s.email === email)!;
   const role = ((await (await boss.request.get("/v1/roles")).json()) as { roles: { id: string; name: string }[] }).roles.find((r) => r.name === "Administrator")!;
   await send(boss, "PATCH", `/v1/staff/${them.id}`, { roles: [{ role_id: role.id }] }, { "If-Match": `"${them.version}"` });
   await context.close();
-  const theirs = await browser.newContext(), page = await theirs.newPage();
+  const theirs = await browser.newContext(ALONE), page = await theirs.newPage();
   await page.goto(way);
   await expect(page).not.toHaveURL((url) => url.pathname === "/sign-in");
   return page;
