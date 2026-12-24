@@ -11925,7 +11925,7 @@ export interface components {
             also: components["schemas"]["ReportNumberPart"][];
             code: string;
             name: string;
-            /** @description The permission it takes, at every club it counts. */
+            /** @description The permission it takes beside `reports.read`, at every club it counts. */
             needs: string;
         };
         ReportNumberPart: {

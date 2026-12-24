@@ -37257,7 +37257,7 @@
           },
           "needs": {
             "type": "string",
-            "description": "The permission it takes, at every club it counts."
+            "description": "The permission it takes beside `reports.read`, at every club it counts."
           }
         }
       },
