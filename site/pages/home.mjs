@@ -60,6 +60,8 @@ export function home({ file, code }) {
     ${screen("member", "The page of a member with a family plan: the price, the four people it covers, the next payment and who pays it", { wide: "(max-width: 1000px) calc(100vw - 64px), 872px" })}
     ${screen("freeze", "What a freeze changes: the price while frozen, credit for the days already billed, and the next payment with its parts", { wide: "520px" })}
   </div>
+  <p class="all">The list of members covers every club you may see. Search it, filter it and choose its columns.</p>
+  ${screen("members", "The list of members of all four clubs, with the status, the plan, the club, the phone number and the day each person joined", { wide: "(max-width: 1408px) calc(100vw - 64px), 1344px" })}
 </div></section>
 
 <section class="part tint"><div class="wrap billing">

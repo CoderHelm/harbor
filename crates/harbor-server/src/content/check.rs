@@ -244,7 +244,6 @@ fn clash(d: &Stored, other: &Version) -> Option<(&'static str, String)> {
             (dated(&a, &b) == dated(&c, &e) && !apart)
                 .then(|| ("amount", format!("{} already has a price for the same club and days. Change that one instead.", other.title)))
         }
-        "page" if meet && same("path") => Some(("path", format!("The page {} has this address already.", other.title))),
         "club_details" if meet => Some(("clubs", format!("{} already describes this club. Change that one instead.", other.title))),
         _ => None,
     }

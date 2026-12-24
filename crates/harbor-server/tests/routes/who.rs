@@ -85,8 +85,6 @@ pub const WHO: &[(&[&str], &[&str])] = &[
         &[
             "readOverview",
             "listPlans",
-            "pagePlans",
-            "markPlans",
             "findPlan",
             "findPeople",
             "pagePeople",
@@ -398,6 +396,13 @@ pub const WHO: &[(&[&str], &[&str])] = &[
         &[
             "listContentKinds",
             "listContent",
+            "pageContent",
+            "markContent",
+            "pagePrices",
+            "markPrices",
+            "listProductPrices",
+            "pageClubHours",
+            "markClubHours",
             "readContent",
             "readContentHistory",
             "listContentReviews",
