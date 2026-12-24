@@ -24,10 +24,10 @@ CREATE TRIGGER begins_to_wait BEFORE INSERT OR UPDATE ON billing.payment_failure
 
 -- Whether something waits for a person that whoever asked for a charge could not know of. It asks the same failures as
 -- billing.waits_for_person. A key and Harbor itself never know. A payer at a card reader or on a page is there and pays.
-CREATE FUNCTION billing.overtaken(payer uuid, method uuid, cause text, actor jsonb, asked_at timestamptz) RETURNS boolean LANGUAGE sql STABLE AS $$
+CREATE FUNCTION billing.overtaken(payer uuid, method uuid, asked_for text, actor jsonb, asked_at timestamptz) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT method IS NOT NULL AND EXISTS (SELECT 1 FROM billing.payment_failure f
     WHERE f.next = 'person' AND f.lifted_at IS NULL AND (f.method_id = method OR (f.account_id = payer AND f.code = 'let_go'))
-      AND NOT coalesce(billing.by_a_person(cause) AND actor ->> 'kind' = 'staff' AND asked_at > f.waits_since, false))
+      AND NOT coalesce(billing.by_a_person(asked_for) AND actor ->> 'kind' = 'staff' AND asked_at > f.waits_since, false))
 $$;
 
 -- The same as before, with billing.by_a_person in place of a list of what Harbor does by itself.
