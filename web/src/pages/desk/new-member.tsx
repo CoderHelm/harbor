@@ -102,8 +102,9 @@ function Buys({ club, person, onDone }: { club: Club; person: { id: string; name
           <h3>First bill{first && first.on > q.starts_on && ` on ${date(first.on)}`}</h3>
           <dl>
             {first?.parts.map((x, n) => <div key={n}><dt>{local(x.text)}{x.days ? `, ${count(x.days)} of ${count(x.of_days!)} days` : ""}{x.company_minor > 0 && <small>{q.company ?? "The company"} pays {money(x.company_minor, q.currency)}</small>}</dt><dd>{money(x.amount_minor, q.currency)}</dd></div>)}
-            <div className="total"><dt>Together</dt><dd>{money(first?.amount_minor ?? 0, q.currency)}</dd></div>
+            {first && first.parts.length > 1 && <div className="total"><dt>Together</dt><dd>{money(first.amount_minor, q.currency)}</dd></div>}
           </dl>
+          {first?.tax_included_minor != null && <p className="quiet">Includes {money(first.tax_included_minor, q.currency)} tax</p>}
           <p className="quiet">{[first ? "It goes out with the next billing run. Nothing is charged now." : "There is nothing to pay.", q.cadence !== "once" && `After that ${price(q.price_minor, q.currency, q.cadence)}.`, q.commitment_ends_on && `It runs at least until ${date(q.commitment_ends_on)}.`].filter(Boolean).join(" ")}</p>
         </section>
       )}

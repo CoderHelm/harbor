@@ -17,6 +17,7 @@ export function NextPayment({ of: p, currency }: { of: Payment; currency: string
           {local(x.text)}{x.days ? `, ${count(x.days)} of ${count(x.of_days!)} days` : ""}: {money(x.amount_minor, currency)}{x.company_minor > 0 && `, the company pays ${money(x.company_minor, currency)}`}
         </small>
       ))}
+      {p.tax_included_minor != null && <small>Includes {money(p.tax_included_minor, currency)} tax</small>}
     </>
   );
 }
