@@ -6,7 +6,7 @@ How the cards, bank accounts, payment history and open balances of a club come i
 
 ## The rule everything hangs on
 
-**One system charges a payer at a club, for everything they pay there.** As soon as memberships or cards from another system are loaded, the old system is on record as the one that charges the club. The database then refuses to save a charge or a bill of Harbor's. That ends when somebody confirms in the club's move that the old system has stopped, and never by itself.
+**One system charges a payer at a club, for everything they pay there.** As soon as memberships or cards from another system are loaded, the old system is on record as the one that charges the club. The database then refuses to save a charge or a bill of Harbor's. That ends when somebody confirms in the club's move that the old system has stopped, and never by itself. A club that Harbor charges already stays with Harbor when files arrive.
 
 It can be confirmed for a few members before the rest of their club. Harbor then charges those members at that club, and nobody else. If one of them also pays at another club, the old system goes on charging them there.
 
