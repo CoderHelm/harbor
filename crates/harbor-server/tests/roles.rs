@@ -213,6 +213,39 @@ fn what_a_key_can_do_with_money_is_named() {
     }
 }
 
+/// Harmless for a program: it reads what the desk sees, or changes what a member can undo.
+const HARMLESS: [&str; 12] = [
+    "people.read",
+    "content.read",
+    "content.write",
+    "memberships.read",
+    "billing.read",
+    "schedule.read",
+    "schedule.write",
+    "bookings.write",
+    "desk.use",
+    "documents.read",
+    "documents.write",
+    "audit.read",
+];
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_form_hears_from_the_server_what_is_sensitive(pool: PgPool) {
+    for p in auth::PERMISSIONS {
+        let lists = [auth::NEVER_FOR_A_KEY.contains(p), auth::SENSITIVE.contains(p), HARMLESS.contains(p)];
+        assert_eq!(lists.iter().filter(|l| **l).count(), 1, "{p} is in one of NEVER_FOR_A_KEY, SENSITIVE and HARMLESS");
+    }
+    for p in auth::NEVER_FOR_A_KEY.iter().chain(auth::SENSITIVE).chain(&HARMLESS) {
+        assert!(auth::PERMISSIONS.contains(p), "there is no {p} any more");
+    }
+    let app = common::app(pool);
+    let r = common::with_person(&app, auth::PERMISSIONS).await.get("/v1/keys/permissions").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let said: Vec<(&str, bool)> = r.body.as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap(), p["sensitive"].as_bool().unwrap())).collect();
+    let all: Vec<(&str, bool)> = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| (*p, !HARMLESS.contains(p))).collect();
+    assert_eq!(said, all);
+}
+
 /// What is served beside the description has no line in `routes`, so it is named here with why.
 const BESIDE: [&str; 18] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.

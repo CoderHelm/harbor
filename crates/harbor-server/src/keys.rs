@@ -52,6 +52,23 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Api
     Ok(Json(sqlx::query_as(crate::db::fixed(format!("{ROW} ORDER BY revoked_at IS NOT NULL, created_at DESC, id"))).fetch_all(&app.pool).await?))
 }
 
+#[derive(Serialize, ToSchema)]
+pub struct KeyPermission {
+    pub name: String,
+    /// Give it only to a program that needs it.
+    pub sensitive: bool,
+    /// A key with it needs a last day.
+    pub changes: bool,
+}
+
+/// What a key can be given. What is missing here is only for people.
+#[utoipa::path(get, path = "/v1/keys/permissions", operation_id = "listKeyPermissions", tag = "Administration", responses((status = 200, body = [KeyPermission])))]
+pub async fn permissions(caller: Caller) -> Result<Json<Vec<KeyPermission>>> {
+    caller.need("settings.manage")?;
+    let for_keys = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p));
+    Ok(Json(for_keys.map(|p| KeyPermission { name: p.to_string(), sensitive: auth::SENSITIVE.contains(p), changes: auth::changes_something(p) }).collect()))
+}
+
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewKey {
     /// What it is for.

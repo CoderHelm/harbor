@@ -72,6 +72,7 @@ pub fn routes() -> Vec<Route> {
         ("changeRole", person(May("staff.manage", Every)), role()),
         ("removeRole", person(May("staff.manage", Every)), none()),
         ("listKeys", May("settings.manage", Every), none()),
+        ("listKeyPermissions", May("settings.manage", Every), none()),
         ("makeKey", person(May("settings.manage", Every)), role()),
         ("revokeKey", person(May("settings.manage", Every)), none()),
     ]

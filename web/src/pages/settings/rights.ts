@@ -13,19 +13,14 @@ export const rights: { group: string; items: [string, string][] }[] = [
   { group: "Data", items: [["imports.run", "Move data in"], ["export.read", "Take a copy of everything"], ["audit.read", "See activity"]] },
   { group: "Settings", items: [["staff.manage", "Invite people and change roles"], ["settings.manage", "Change sign-in, API keys and updates"], ["webhooks.manage", "Send events to other systems"]] },
 ];
-/** Off unless somebody chooses them for a key, and marked wherever they show. */
-export const sensitive = ["health.read", "billing.write", "billing.refund"];
 /** Only someone who may do everything can give these to a key. */
 export const guarded = ["health.read"];
 /** What some mean for a key, which can do less with them than a person. */
 const forKeys: Record<string, string> = {
   "billing.write": "Send bills, and record cash, checks and wires",
 };
-/** Only what a person has to answer for, so it is worth nothing to a key and the server gives it to none. */
-export const forPeople = ["memberships.write", "billing.refund", "schedule.own"];
 /** What a new key starts with: the least there is. Whoever makes it adds what the program needs. */
 export const toStart = ["schedule.read"];
-export const changesSomething = (permissions: string[]) => permissions.some((p) => !p.endsWith(".read"));
 const words = new Map(rights.flatMap((g) => g.items));
 export const right = (permission: string) => words.get(permission) ?? permission;
 export const rightOfKey = (permission: string) => forKeys[permission] ?? right(permission);

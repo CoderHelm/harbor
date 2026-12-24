@@ -49,6 +49,20 @@ pub const PERMISSIONS: &[&str] = &[
 ];
 /// What no key can be given: it lets somebody do only what a person has to answer for, or see a day of their own.
 pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.write", "billing.refund", "schedule.own"];
+/// What a program should have only when it needs it: it reaches far, reads what is private, or lets somebody in.
+pub const SENSITIVE: &[&str] = &[
+    "people.write",
+    "content.publish",
+    "billing.write",
+    "access.manage",
+    "imports.run",
+    "export.read",
+    "staff.manage",
+    "settings.manage",
+    "health.read",
+    "messages.send",
+    "webhooks.manage",
+];
 /// How long a key that can change something works at most: a year, also a leap year.
 pub const KEY_LASTS: Duration = Duration::days(366);
 /// How long after proving who they are someone can do the most serious things.
@@ -461,14 +475,14 @@ pub fn fit_for_a_key(permissions: &[String], expires: Option<DateTime<Utc>>) -> 
     if let Some(p) = permissions.iter().find(|p| NEVER_FOR_A_KEY.contains(&p.as_str())) {
         return Err(Error::invalid("permissions", format!("A key cannot be given {p}. Only a person who signed in can do that.")));
     }
-    if changes_something(permissions) && expires.is_none_or(|e| e > Utc::now() + KEY_LASTS) {
+    if permissions.iter().any(|p| changes_something(p)) && expires.is_none_or(|e| e > Utc::now() + KEY_LASTS) {
         return Err(Error::invalid("expires_at", "A key that can change something needs a last day, at most one year from now."));
     }
     Ok(())
 }
 
-fn changes_something(permissions: &[String]) -> bool {
-    permissions.iter().any(|p| !p.ends_with(".read"))
+pub fn changes_something(permission: &str) -> bool {
+    !permission.ends_with(".read")
 }
 
 /// A new key, and its id. Only its fingerprint is kept.
@@ -501,7 +515,7 @@ pub async fn make_key(
 /// A key for every club, from the command line. One that can change something works for a year.
 pub async fn create_key(pool: &PgPool, name: &str, permissions: &[String]) -> Result<String> {
     let by = json!({ "kind": "command", "name": "Command line" });
-    let expires = changes_something(permissions).then(|| Utc::now() + Duration::days(365));
+    let expires = permissions.iter().any(|p| changes_something(p)).then(|| Utc::now() + Duration::days(365));
     Ok(make_key(&mut *pool.acquire().await?, name, permissions, None, expires, &by).await?.1)
 }
 

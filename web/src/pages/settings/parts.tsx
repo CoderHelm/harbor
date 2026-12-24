@@ -4,7 +4,7 @@ import api, { ask, type Schemas } from "../../api";
 import { clock } from "../../format";
 import type { Session } from "../../session";
 import { Button, Choose, Effect, Labelled, TextButton, Tick } from "../../ui";
-import { clubNames, full, grouped, guarded, right, sensitive, type Clubs, why } from "./rights";
+import { clubNames, full, grouped, guarded, right, type Clubs, why } from "./rights";
 
 export type Staff = Schemas["StaffMember"];
 export type Role = Schemas["Role"];
@@ -13,6 +13,8 @@ export type Club = Schemas["Club"];
 
 export const useStaff = () => useQuery({ queryKey: ["staff"], queryFn: () => ask(api.GET("/v1/staff")), refetchOnMount: "always" });
 export const useRoles = () => useQuery({ queryKey: ["roles"], queryFn: () => ask(api.GET("/v1/roles")), refetchOnMount: "always" });
+/** What a key can be given, and which of it is sensitive. */
+export const useKeyRights = () => useQuery({ queryKey: ["keys", "permissions"], queryFn: () => ask(api.GET("/v1/keys/permissions")), staleTime: 300_000 });
 export const useClubs = () => useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000 });
 export const useOptions = () => useQuery({ queryKey: ["sign-in"], queryFn: () => ask(api.GET("/v1/session/options")), staleTime: 60_000 });
 
@@ -117,14 +119,14 @@ export function Changes({ name, gains, loses, clubs }: { name: string; gains: Ch
 }
 
 /** Rights to choose from. Those the person choosing does not hold cannot be given away. */
-export function RightsPicker({ every, chosen, onChange, session, forKey }: { every: string[]; chosen: string[]; onChange: (p: string[]) => void; session?: Session; forKey?: boolean }) {
+export function RightsPicker({ every, chosen, onChange, session, forKey }: { every: string[]; chosen: string[]; onChange: (p: string[]) => void; session?: Session; forKey?: Schemas["KeyPermission"][] }) {
   const has = (p: string) => Boolean(session && p in session.permissions);
-  const marked = (p: string) => forKey && sensitive.includes(p);
+  const marked = (p: string) => forKey?.some((r) => r.name === p && r.sensitive);
   const kept = (p: string) => guarded.includes(p) && !full(session);
   const free = (p: string) => has(p) && !(forKey && kept(p));
   return (
     <div className="rights">
-      {grouped(every, forKey).map((g) => (
+      {grouped(every, Boolean(forKey)).map((g) => (
         <fieldset key={g.group} className="ticks">
           <legend>{g.group}</legend>
           {g.items.map(([p, words]) => (

@@ -6,18 +6,18 @@ import { useClub } from "../../club";
 import { moment } from "../../format";
 import { useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Section, TextButton, toast } from "../../ui";
-import { ClubPicker, Copy, RightsPicker, useClubs, when } from "./parts";
-import { changesSomething, clubNames, forPeople, rightOfKey, sensitive, toStart } from "./rights";
+import { ClubPicker, Copy, RightsPicker, useClubs, useKeyRights, when } from "./parts";
+import { clubNames, rightOfKey, toStart } from "./rights";
 
 type Key = Schemas["ApiKey"];
 /** Only a person decides who comes in, so a key is not offered these either. */
-const never = ["staff.manage", "settings.manage", ...forPeople];
+const never = ["staff.manage", "settings.manage"];
 const gone = (k: Key) => Boolean(k.revoked_at) || Boolean(k.expires_at && new Date(k.expires_at) < new Date());
 
 export function Keys() {
   const client = useQueryClient();
   const keys = useQuery({ queryKey: ["keys"], queryFn: () => ask(api.GET("/v1/keys")), refetchOnMount: "always" });
-  const clubs = useClubs();
+  const [clubs, rights] = [useClubs(), useKeyRights()];
   const [ending, setEnding] = useState<Key>();
   const revoke = useMutation({
     mutationFn: (k: Key) => { const key = once(); return sure(() => api.DELETE("/v1/keys/{id}", { params: { path: { id: k.id } }, headers: key })); },
@@ -29,7 +29,7 @@ export function Keys() {
     <List
       label={label} rows={rows} id={(k) => k.id} name={(k) => k.name} sub={(k) => <><span className="code">{k.key_prefix}…</span> made by {String((k.made_by as { name?: string } | null)?.name ?? "the command line")}</>}
       columns={[
-        { name: "Permissions", cell: (k) => k.permissions.filter((p) => !forPeople.includes(p)).map((p) => <span key={p} className="own-line">{rightOfKey(p)}{sensitive.includes(p) && <small>Sensitive</small>}</span>) },
+        { name: "Permissions", cell: (k) => (rights.data ?? []).filter((r) => k.permissions.includes(r.name)).map((r) => <span key={r.name} className="own-line">{rightOfKey(r.name)}{r.sensitive && <small>Sensitive</small>}</span>) },
         { name: "Clubs", cell: (k) => clubNames(k.clubs, clubs.data ?? []) },
         { name: "Last used", cell: (k) => <span title={k.last_used_at ? moment(k.last_used_at) : undefined}>{when(k.last_used_at)}</span> },
         { name: off ? "Ended" : "Expires", phone: off, cell: (k) => (k.revoked_at ? `Turned off ${when(k.revoked_at)}` : when(k.expires_at)) },
@@ -39,7 +39,7 @@ export function Keys() {
   );
   return (
     <Page title="API keys" about="Each key lets one program work with Harbor, and do only what you choose." actions={<LinkButton kind="main" to="/settings/keys/new">Add a key</LinkButton>}>
-      {keys.error ? <Failed error={keys.error} again={() => keys.refetch()} /> : !keys.data ? <Loading rows={5} /> : (
+      {keys.error || rights.error ? <Failed error={keys.error ?? rights.error} again={() => { keys.refetch(); rights.refetch(); }} /> : !keys.data || !rights.data ? <Loading rows={5} /> : (
         <>
           <div className="section tidy">{working.length ? list("Keys that work", working) : <Empty title="No keys yet" />}</div>
           {old.length > 0 && <Section title="No longer working">{list("Keys that no longer work", old, true)}</Section>}
@@ -61,15 +61,15 @@ export function Keys() {
 export function NewKey() {
   const go = useNavigate();
   const client = useQueryClient();
-  const [session, clubs, here] = [useSession(), useClubs(), useClub()];
+  const [session, clubs, here, rights] = [useSession(), useClubs(), useClub(), useKeyRights()];
   const [form, setForm] = useState<{ name: string; days: string; permissions?: string[]; clubs?: string[] | null }>({ name: "", days: "365" });
   const [made, setMade] = useState<string>();
   const [key] = useState(once);
-  const every = Object.keys(session.data?.permissions ?? {}).filter((p) => !never.includes(p));
+  const every = (rights.data ?? []).map((r) => r.name).filter((p) => !never.includes(p));
   const permissions = form.permissions ?? toStart.filter((p) => every.includes(p));
   // One club to start with. All of them is a choice somebody makes.
   const at = form.clubs === undefined ? (clubs.data ?? []).filter((c, _, all) => c.id === (here.club ?? all[0])?.id).map((c) => c.id) : form.clubs;
-  const changes = changesSomething(permissions);
+  const changes = Boolean(rights.data?.some((r) => r.changes && permissions.includes(r.name)));
   const days = form.days || (changes ? "365" : "");
   const make = useMutation({
     mutationFn: () => {
@@ -88,7 +88,8 @@ export function NewKey() {
       </div>
     </Page>
   );
-  if (!session.data || !clubs.data) return <Page title="Add a key"><Loading /></Page>;
+  if (rights.error) return <Page title="Add a key"><Failed error={rights.error} again={() => rights.refetch()} /></Page>;
+  if (!session.data || !clubs.data || !rights.data) return <Page title="Add a key"><Loading /></Page>;
   return (
     <Page title="Add a key">
       <form className="narrow" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (!make.isPending) make.mutate(); }}>
@@ -97,7 +98,7 @@ export function NewKey() {
         <ClubPicker clubs={clubs.data} at={at} error={wrong("clubs")} onChange={(chosen) => setForm({ ...form, clubs: chosen })} />
         <Section title="Permissions">
           <p>A key cannot sell or change a membership, charge a card or give money back. Only a person who signed in can.</p>
-          <RightsPicker forKey every={every} chosen={permissions} session={session.data} onChange={(chosen) => setForm({ ...form, permissions: chosen })} />
+          <RightsPicker forKey={rights.data} every={every} chosen={permissions} session={session.data} onChange={(chosen) => setForm({ ...form, permissions: chosen })} />
         </Section>
         {make.error && !wrong("name") && !wrong("clubs") && !wrong("expires_at") && <Failed error={make.error} />}
         <div className="actions end"><LinkButton to="/settings/keys">Cancel</LinkButton><Button type="submit" kind="main" busy={make.isPending}>Add key</Button></div>

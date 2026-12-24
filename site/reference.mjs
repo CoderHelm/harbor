@@ -482,6 +482,7 @@ export const REFERENCE = [
     ] },
     { slug: "api-keys", name: "API keys", object: "ApiKey", about: "What other programs sign in with.", routes: [
       ["listKeys", "List API keys", "Lists the keys."],
+      ["listKeyPermissions", "List what a key can do", "Lists the permissions a key can be given, and says which of them are sensitive. What is missing is only for people."],
       ["makeKey", "Create an API key", "Creates a key. It is in this answer and nowhere else. One that can change something needs a last day, at most one year ahead."],
       ["revokeKey", "Revoke an API key", "Stops a key from working, at once and for good."],
     ] },
@@ -596,7 +597,7 @@ export const SAMPLES = {
 
   // Staff, keys and sign-in
   "OwnRole.name": "Front desk", "OwnRole.about": "Members, bookings and check-in.", "RoleTerms.name": "Front desk", "RoleChange.role": "Front desk", "GroupRule.role": "Front desk", "GroupRule.label": "Front desk", group_value: "harbor-front-desk", permissions: "people.read",
-  "ApiKey.name": "Website", "MadeKey.name": "Website", "NewKey.name": "Website", key_prefix: "hbr_4fKq", way: "password", "OwnWay.name": "Password", "StaffWay.name": "Password", "StaffMember.name": "Lena Marsh", "StaffMember.email": "lena.marsh@tidewater.example.com",
+  "ApiKey.name": "Website", "MadeKey.name": "Website", "NewKey.name": "Website", "KeyPermission.name": "schedule.read", "KeyPermission.sensitive": false, "KeyPermission.changes": false, key_prefix: "hbr_4fKq", way: "password", "OwnWay.name": "Password", "StaffWay.name": "Password", "StaffMember.name": "Lena Marsh", "StaffMember.email": "lena.marsh@tidewater.example.com",
   "Provider.name": "Tidewater sign-in", "NewProvider.name": "Tidewater sign-in", "NewProvider.kind": "openid", "NewProvider.address": "https://harbor.tidewater.example.com", "Provider.kind": "openid", "Provider.address": "https://harbor.tidewater.example.com", ".address": "https://harbor.tidewater.example.com", "Trip.url": "https://login.tidewater.example.com/authorize?client_id=harbor-tidewater", "Begin.address": "https://harbor.tidewater.example.com", issuer: "https://login.tidewater.example.com", client_id: "harbor-tidewater", domains: "tidewater.example.com", proof_values: "mfa",
   return_address: "https://harbor.tidewater.example.com/sign-in", "Return.state": "Yq7dV2mB0x", "LinkSignIn.token": "c0ZkN3pWb1R4", device: "Firefox on Windows", idle_minutes: 15, session_hours: 12, "HostedHelpFor.hours": 24, "UpdateTo.version": "0.9.0",
 
