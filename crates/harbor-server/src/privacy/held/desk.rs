@@ -29,7 +29,11 @@ pub const HELD: &[Held] = &[
         .free("reason")
         .staff("actor")
         .plain("kind"),
-    held("desk.sale_line", "Each thing they bought", Money).see(SALE).plain("name off_reason"),
+    held("desk.sale_line", "Each thing they bought", Money)
+        .of(SALE)
+        .end(End::Loose(&[("off_reason", "CASE WHEN off_reason IS NULL THEN NULL ELSE 'Erased' END")]))
+        .free("off_reason")
+        .plain("name"),
     held("desk.loan", "Things they borrowed at the desk", Visits).of("person_id = ANY($1)").goes().free("item").staff("lent_by returned_by"),
     held("desk.sale_payment", "How it was paid", Money).see(SALE).plain("method reference"),
     held("desk.stock_movement", "Things that left the shelf", Club).staff("actor").plain("kind reason"),

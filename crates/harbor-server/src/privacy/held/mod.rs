@@ -313,8 +313,10 @@ pub fn all() -> impl Iterator<Item = &'static Held> {
     PARTS.iter().flat_map(|part| part.iter())
 }
 
-/// Which of the tables that lose rows come first: whatever points at another, or finds its rows by it.
+/// Which tables come first: of those that lose rows, whatever points at another or finds its rows by it. Of those that
+/// stay, whatever finds its rows by one that no longer names the person afterwards.
 async fn steps(db: &mut PgConnection) -> anyhow::Result<BTreeMap<&'static str, i32>> {
+    let finds = |h: &Held, table: &str| h.of.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).any(|w| w == table);
     let goes: Vec<&Held> = all().filter(|h| matches!(h.end, End::Goes)).collect();
     let mut first: Vec<(&str, &str)> = Vec::new();
     for h in &goes {
@@ -325,11 +327,15 @@ async fn steps(db: &mut PgConnection) -> anyhow::Result<BTreeMap<&'static str, i
         .bind(h.table)
         .fetch_all(&mut *db)
         .await?;
-        let finds = |table: &str| h.of.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).any(|w| w == table);
-        first.extend(goes.iter().filter(|o| o.table != h.table && (at.iter().any(|t| t == o.table) || finds(o.table))).map(|o| (h.table, o.table)));
+        first.extend(goes.iter().filter(|o| o.table != h.table && (at.iter().any(|t| t == o.table) || finds(h, o.table))).map(|o| (h.table, o.table)));
     }
-    let mut steps: BTreeMap<&str, i32> = goes.iter().map(|h| (h.table, 0)).collect();
-    for _ in 0..=goes.len() {
+    let stay: Vec<&Held> = all().filter(|h| matches!(h.end, End::Loose(_) | End::Books(..))).collect();
+    for h in &stay {
+        let loose = stay.iter().filter(|o| o.table != h.table && matches!(o.end, End::Loose(_)) && finds(h, o.table));
+        first.extend(loose.map(|o| (h.table, o.table)));
+    }
+    let mut steps: BTreeMap<&str, i32> = goes.iter().chain(&stay).map(|h| (h.table, 0)).collect();
+    for _ in 0..=steps.len() {
         let mut moved = false;
         for (before, after) in &first {
             let least = steps[before] + 1;
@@ -342,7 +348,7 @@ async fn steps(db: &mut PgConnection) -> anyhow::Result<BTreeMap<&'static str, i
             return Ok(steps);
         }
     }
-    anyhow::bail!("two tables of what is held about a person each have to be deleted before the other")
+    anyhow::bail!("two tables of what is held about a person each have to come before the other")
 }
 
 fn sets(list: &[Set]) -> Option<String> {

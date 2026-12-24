@@ -93,7 +93,7 @@ To bill, to take payments and to keep the books.
 | A payment inside a payout of the provider | `billing.payout_line` | Stays for the books. What was written in words goes at once |
 | Which payment was in which deposit | `billing.deposit_payment` | Stays for the books. It has numbers, days and codes only |
 | What they bought at the front desk | `desk.sale` | Stays without the person, for the numbers in reports |
-| Each thing they bought | `desk.sale_line` | Stays. It hangs on a row that no longer names the person |
+| Each thing they bought | `desk.sale_line` | Stays without the person, for the numbers in reports |
 | How it was paid | `desk.sale_payment` | Stays. It hangs on a row that no longer names the person |
 
 ## Visits
