@@ -12,6 +12,7 @@ import { Front, NoTeam } from "./pages/front";
 import { Closed, Door } from "./pages/settings/door";
 import { Needs, NoRole } from "./pages/settings/entry";
 import { Profile } from "./pages/settings/profile";
+import { SettingUp } from "./pages/set-up";
 import { SignIn } from "./pages/sign-in";
 import { TeamBar } from "./pages/team";
 import { keepSession, type Session, useSession } from "./session";
@@ -71,7 +72,7 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
     else main.current?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
   }, [page]);
   return (
-    <Frame session={session} above={above} alone={here?.alone}>
+    <Frame session={session} above={<>{above}<SettingUp /></>} alone={here?.alone}>
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />
         {here?.area === "Billing" && <WhoCharges />}

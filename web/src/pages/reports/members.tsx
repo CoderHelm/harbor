@@ -10,7 +10,7 @@ import { useMay } from "../../session";
 import { type Col, ColumnsButton, Icon, Page, Panel, Slow, State, Table, useLayout } from "../../ui";
 import { change } from "./numbers";
 import { Rows } from "./rows";
-import { askedOf, Dates, earlierOf, OverTime, pointsOf, queryOf } from "./span";
+import { askedOf, Compare, Dates, earlierOf, OverTime, pointsOf, queryOf } from "./span";
 import { Staying } from "./staying";
 import "./reports.css";
 
@@ -71,7 +71,7 @@ function Counts({ views }: { views: ReactNode }) {
       </div>
       <div className="tool-row" role="search" aria-label={one.name}>
         <form onSubmit={(e) => { e.preventDefault(); put({ search: typed.trim() || undefined }); }} className="search-in"><Icon name="search" size={16} /><input type="search" aria-label={`Search ${one.many}`} placeholder={`Search ${one.many}`} value={typed} onChange={(e) => { setTyped(e.target.value); if (!e.target.value) put({ search: undefined }); }} onBlur={() => put({ search: typed.trim() || undefined })} autoComplete="off" spellCheck={false} /></form>
-        <fieldset className="switch"><legend className="hidden">Compare with</legend>{([["before", "vs before"], ["year", "vs last year"]] as const).map(([v, name]) => <button type="button" key={v} aria-pressed={when.against === v} onClick={() => put({ vs: v === "year" ? v : undefined })}>{name}</button>)}</fieldset>
+        <Compare asked={when} put={put} />
         <span className="how-many" role="status">{r ? many(rows.length, one.one, one.many) : "\u00a0"}</span>{r && <span className="how-many wide-only">Updated {clock(r.as_of)}</span>}<Slow waits={q.isPending || old} />
         <span className="right-tools wide-only"><ColumnsButton columns={columns} layout={layout.layout} onLayout={layout.set} onReset={layout.reset} changed={layout.changed} /></span>
       </div>

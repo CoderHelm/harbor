@@ -9,7 +9,7 @@ import { useScope } from "../../scope";
 import { type Col, ColumnsButton, Icon, Page, Panel, Slow, State, Table, useLayout } from "../../ui";
 import { change } from "./numbers";
 import { Rows } from "./rows";
-import { askedOf, Dates, earlierOf } from "./span";
+import { askedOf, Compare, Dates, earlierOf } from "./span";
 import "./reports.css";
 
 type Sums = Schemas["ReportTaught"];
@@ -59,13 +59,13 @@ export function CoachesReport() {
   };
   const views = scope.kind === "club" ? undefined : <nav className="view-line" aria-label="Views">{(["coach", "club"] as const).map((b) => <button type="button" key={b} aria-current={by === b ? "true" : undefined} onClick={() => { setTyped(""); put({ by: b === "club" ? b : undefined, sort: undefined, search: undefined, open: undefined }); }}>By {b}</button>)}</nav>;
   return (
-    <Page title="Coaches' hours" fill views={views} actions={<Dates asked={when} put={put} today={today} shown={r} most={r?.most_days ?? 364} />}>
+    <Page title="Coaches' hours" fill views={views} actions={<Dates asked={when} put={put} today={today} shown={r} most={r?.most_days ?? 364} what="Coaches" />}>
       {less ? (
         <State title={less.field === "scope" ? "Too much at once" : "This cannot be shown"} action={chosen ? <button type="button" className="button" onClick={() => put({ days: undefined, from: undefined, to: undefined })}>Show as much as fits</button> : undefined}>{less.message}</State>
       ) : <>
         <div className="tool-row" role="search" aria-label={one.name}>
           <form onSubmit={(e) => { e.preventDefault(); put({ search: typed.trim() || undefined }); }} className="search-in"><Icon name="search" size={16} /><input type="search" aria-label={`Search ${one.many}`} placeholder={`Search ${one.many}`} value={typed} onChange={(e) => { setTyped(e.target.value); if (!e.target.value) put({ search: undefined }); }} onBlur={() => put({ search: typed.trim() || undefined })} autoComplete="off" spellCheck={false} /></form>
-          <fieldset className="switch"><legend className="hidden">Compare with</legend>{([["before", "vs before"], ["year", "vs last year"]] as const).map(([v, name]) => <button type="button" key={v} aria-pressed={asked.against === v} onClick={() => put({ vs: v === "year" ? v : undefined })}>{name}</button>)}</fieldset>
+          <Compare asked={when} put={put} />
           <span className="how-many" role="status">{r ? r.found > rows.length ? `${count(rows.length)} of ${many(r.found, one.one, one.many)}. Search to find the others.` : many(r.found, one.one, one.many) : "\u00a0"}</span>{r && <span className="how-many wide-only">Updated {clock(r.as_of)}</span>}<Slow waits={q.isPending || old} />
           <span className="right-tools wide-only"><ColumnsButton columns={columns} layout={layout.layout} onLayout={layout.set} onReset={layout.reset} changed={layout.changed} /></span>
         </div>

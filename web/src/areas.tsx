@@ -42,6 +42,8 @@ import { Keys, NewKey } from "./pages/settings/keys";
 import { Check, RolePage, Roles } from "./pages/settings/roles";
 import { Invite, User, Users } from "./pages/settings/users";
 import { Way, Ways } from "./pages/settings/ways";
+import { DEMO } from "./pages/demo";
+import { SetUp, useLeft } from "./pages/set-up";
 import { YourTeam } from "./pages/team";
 import { Updates } from "./pages/updates";
 import { may, type Session } from "./session";
@@ -105,6 +107,7 @@ export const places: Place[] = [
   // Whoever runs a server with many teams updates it, and may be let in to help.
   HOSTED ? { area: "Settings", part: "Organization", name: "Support", to: "/settings/support", page: Help, needs: ["settings.manage"], also: "help let in" }
     : { area: "Settings", part: "Organization", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
+  ...(DEMO ? [] : [{ area: "Settings" as const, part: "Organization" as const, name: "Set up Harbor", to: "/set-up", page: SetUp, needs: ["settings.manage"], inner: { ":step": SetUp }, also: "install guide steps begin check alarms backups address certificate" }]),
   { area: "Settings", part: "People", name: "Staff", to: "/settings/staff", page: Users, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite users" },
   { area: "Settings", part: "People", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", part: "People", name: "Sign in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
@@ -124,3 +127,10 @@ export const areasFor = (session?: Session) => order.map((name) => ({ name, page
 const websiteOff = (session?: Session) => (session as { website?: boolean } | undefined)?.website !== true;
 /** The page an address belongs to. */
 export const placeOf = (path: string) => places.find((p) => p.to === path || (p.to !== "/" && path.startsWith(`${p.to}/`)));
+
+/** The same for the menu, which the steps of setting up leave once all are done. */
+export function useMenu(session: Session | undefined, here?: string) {
+  const left = useLeft();
+  const stays = here === "/set-up" || (left && !left.finished);
+  return areasFor(session).map((a) => ({ ...a, pages: a.pages.filter((p) => stays || p.to !== "/set-up") }));
+}

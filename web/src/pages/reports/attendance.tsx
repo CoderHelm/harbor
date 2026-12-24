@@ -10,7 +10,7 @@ import { useMay } from "../../session";
 import { type Col, ColumnsButton, Icon, Page, Panel, Slow, State, Table, useLayout } from "../../ui";
 import { change } from "./numbers";
 import { Rows } from "./rows";
-import { askedOf, Dates, earlierOf, OverTime, pointsOf, queryOf } from "./span";
+import { askedOf, Compare, Dates, earlierOf, OverTime, pointsOf, queryOf } from "./span";
 import "./reports.css";
 
 type Sums = Schemas["ReportAttended"];
@@ -57,9 +57,8 @@ export function Attendance() {
   const line = useMemo(() => pointsOf(r?.days ?? [], today, cameOf(compared)), [r, today, compared]);
   const shows = [...(["class", "room", "hour", "weekday"] as const), ...(scope.kind === "club" ? [] : ["club" as const]), ...(leads ? ["coach" as const] : [])];
 
-  // Some splits read every class one by one. What they can show at once is said on them, and choosing one never asks for more.
+  // Some splits read every class one by one. What they can show at once is said where the days are chosen, and choosing one never asks for more.
   const most = (b: By) => r?.limits.find((l) => l.by === b)?.days ?? 364, length = from ? r?.days.length ?? 0 : Number(days);
-  const short = (n: number) => (n % 7 ? many(n, "day") : n === 7 ? "1 week" : `${n / 7} weeks`);
   const fits = (b: By) => (most(b) < length ? { days: String(most(b)), from: undefined, to: undefined } : {});
 
   const middle = r?.median_fill === null || r?.median_fill === undefined ? "" : `, median ${whole.format(r.median_fill)}`;
@@ -83,8 +82,8 @@ export function Attendance() {
   };
   const span = r && `${date(r.from)} to ${date(r.to)}`, one = ways[by];
   return (
-    <Page title="Attendance" fill views={<nav className="view-line" aria-label="Split by">{shows.map((b) => <button type="button" key={b} aria-current={by === b ? "true" : undefined} onClick={() => { setTyped(""); put({ by: b === "class" ? undefined : b, sort: undefined, search: undefined, open: undefined, ...fits(b) }); }}>{ways[b].name}{most(b) < 364 && <>{" "}<small>up to {short(most(b))}</small></>}</button>)}</nav>}
-      actions={<Dates asked={when} put={put} today={today} shown={r} most={most(by)} />}>
+    <Page title="Attendance" fill views={<nav className="view-line" aria-label="Split by">{shows.map((b) => <button type="button" key={b} aria-current={by === b ? "true" : undefined} onClick={() => { setTyped(""); put({ by: b === "class" ? undefined : b, sort: undefined, search: undefined, open: undefined, ...fits(b) }); }}>{ways[b].name}</button>)}</nav>}
+      actions={<Dates asked={when} put={put} today={today} shown={r} most={most(by)} what={ways[by].name === "Coach" ? "Coaches" : `${ways[by].name}s`} />}>
       {less ? (
         <State title={less.field === "scope" ? "Too much at once" : less.field === "sums" ? "These days are being added up" : "This cannot be shown"} action={days !== "7" || from ? <button type="button" className="button" onClick={() => put({ days: "7", from: undefined, to: undefined })}>Show the last 7 days</button> : undefined}>{less.message}</State>
       ) : <>
@@ -95,7 +94,7 @@ export function Attendance() {
       </div>
       <div className="tool-row" role="search" aria-label={one.name}>
         <form onSubmit={(e) => { e.preventDefault(); put({ search: typed.trim() || undefined }); }} className="search-in"><Icon name="search" size={16} /><input type="search" aria-label={`Search ${one.many}`} placeholder={`Search ${one.many}`} value={typed} onChange={(e) => { setTyped(e.target.value); if (!e.target.value) put({ search: undefined }); }} onBlur={() => put({ search: typed.trim() || undefined })} autoComplete="off" spellCheck={false} /></form>
-        <fieldset className="switch"><legend className="hidden">Compare with</legend>{([["before", "vs before"], ["year", "vs last year"]] as const).map(([v, name]) => <button type="button" key={v} aria-pressed={against === v} onClick={() => put({ vs: v === "year" ? v : undefined })}>{name}</button>)}</fieldset>
+        <Compare asked={when} put={put} />
         <span className="how-many" role="status">{r ? r.found > rows.length ? `${count(rows.length)} of ${many(r.found, one.one, one.many)}. Search to find the others.` : many(r.found, one.one, one.many) : "\u00a0"}</span>{r && <span className="how-many wide-only">Updated {clock(r.as_of)}</span>}<Slow waits={q.isPending || old} />
         <span className="right-tools wide-only"><ColumnsButton columns={columns} layout={layout.layout} onLayout={layout.set} onReset={layout.reset} changed={layout.changed} /></span>
       </div>

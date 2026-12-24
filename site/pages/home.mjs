@@ -97,7 +97,7 @@ export function home({ file, code }) {
   <div class="words">
     <h2>Run it in your own AWS account</h2>
     <p>Harbor is free under the Apache 2.0 license. You pay AWS for the servers it uses.</p>
-    <p class="more"><a href="/docs/install/">Install Harbor</a><a href="/docs/costs/">What it costs to run</a></p>
+    <p class="more"><a href="/install/">Install Harbor</a><a href="/docs/costs/">What it costs to run</a></p>
   </div>
   ${facts([
     ["Your data", "Members, bills and files stay in your account. You can take everything out as plain files at any time."],

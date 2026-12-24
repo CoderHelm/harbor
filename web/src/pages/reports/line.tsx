@@ -11,7 +11,7 @@ function steps(most: number): number[] {
   return Array.from({ length: Math.ceil(Math.max(most, 1) / step) + 1 }, (_, n) => n * step);
 }
 
-/** One line over time, with an earlier one in grey behind it. What it shows on hover is in its table as well. */
+/** One line over time, with an earlier one dashed over it, so that both are seen where they lie together. What it shows on hover is in its table as well. */
 export function Line({ label, points, now, before, old }: { label: string; points: Point[]; now: string; before: string; old?: boolean }) {
   const box = useRef<HTMLDivElement>(null), says = useId();
   const [wide, setWide] = useState(0), [at, setAt] = useState<number>();
@@ -31,7 +31,7 @@ export function Line({ label, points, now, before, old }: { label: string; point
       <svg width={wide} height={HIGH} aria-hidden="true">
         {axis.map((v) => <g key={v}><line className="grid" x1={LEFT} x2={LEFT + inner} y1={y(v)} y2={y(v)} /><text x={LEFT - 8} y={y(v) + 4} textAnchor="end">{count(v)}</text></g>)}
         {marks.filter((_, i) => i % every === 0).map((m) => <text key={m.n} x={x(m.n)} y={HIGH - 6} textAnchor={m.n === 0 ? "start" : m.n === points.length - 1 ? "end" : "middle"}>{m.mark}</text>)}
-        <path className="was" d={path((o) => o.before)} /><path className="is" d={path((o) => o.now)} />
+        <path className="is" d={path((o) => o.now)} /><path className="was" d={path((o) => o.before)} />
         {p && <><line className="hand" x1={x(at!)} x2={x(at!)} y1={TOP} y2={TOP + high} />{p.before !== null && <circle className="was" cx={x(at!)} cy={y(p.before)} r={4} />}<circle className="is" cx={x(at!)} cy={y(p.now)} r={4} /></>}
       </svg>
       <div id={says} className="line-says" role="status" style={p && (x(at!) > wide / 2 ? { right: wide - x(at!) + 12 } : { left: x(at!) + 12 })} hidden={!p}>

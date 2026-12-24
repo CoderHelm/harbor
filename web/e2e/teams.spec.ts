@@ -195,7 +195,10 @@ test("a team is made, and whoever made it is in it", async () => {
 });
 
 test("the first club is added", async () => {
-  await page.getByRole("link", { name: /^Add a club/ }).click();
+  // What the people who run the server look after is no step here.
+  await expect(page.locator(".guide h2")).toHaveText(["Your people", "Your club"]);
+  await page.getByRole("button", { name: /Your first club/ }).click();
+  await page.getByRole("link", { name: "Add a club" }).click();
   await expect(page.getByLabel("Time zone")).toHaveValue("Europe/Amsterdam");
   await page.getByLabel("Name").fill("Tidewater North");
   await page.getByLabel("Country").selectOption("NL");
@@ -212,10 +215,10 @@ test("the first club is added", async () => {
   await expect(menu.getByRole("link", { name: "Support" })).toHaveAttribute("aria-current", "page");
   await expect(menu.getByRole("link", { name: "Your organization" })).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 1440, height: 900 });
-  // What is done is marked, and the rest is still there to do.
+  // What is still missing at the club is said, and the rest is there to do.
   await page.goto(at("tidewater"));
-  await expect(page.getByRole("row", { name: /^Add a club/ })).toContainText("Done");
-  await expect(page.getByRole("row", { name: /^Bring your files/ })).not.toContainText("Done");
+  await expect(page.getByRole("button", { name: /Your first club/ })).toContainText("No opening hours yet: Tidewater North.");
+  await expect(page.getByRole("button", { name: /Your data/ })).toContainText("To do");
   await works("one-step-done");
 });
 

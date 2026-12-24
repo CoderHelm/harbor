@@ -7,8 +7,9 @@ import { clock, count, many, weekdayDate } from "../../format";
 import type { List } from "../../lists";
 import { useScope } from "../../scope";
 import { useMay } from "../../session";
-import { Bone, type Col, ColumnsButton, Icon, Page, Panel, Pop, Slow, State, Table, useLayout } from "../../ui";
+import { Bone, type Col, ColumnsButton, Icon, Loading, Page, Panel, Pop, Slow, State, Table, useLayout } from "../../ui";
 import { addDays } from "../../ui/dates";
+import { SetUpToday, useSetup } from "../set-up";
 import { Today } from "../today";
 import { WhoCharges } from "../who-charges";
 import { Attention } from "./attention";
@@ -23,9 +24,18 @@ const ALL = "all";
 
 /** How yesterday went, at every club and at each of them. */
 export function Overview() {
-  const sees = useMay("memberships.read", "schedule.read"), { all } = useScope();
-  // Without a club, or without a right to any number, there is only what waits for somebody.
-  return sees && all.length ? <Day /> : <Today />;
+  const sees = useMay("memberships.read", "schedule.read"), { all } = useScope(), begun = useBegun();
+  if (begun === undefined) return <Page title="Overview"><Loading rows={6} /></Page>;
+  // Without a club or a member, or without a right to any number, there is only what waits for somebody.
+  return sees && all.length && begun ? <Day /> : <Today />;
+}
+
+/** Whether anybody is a member yet. Only whoever still sets Harbor up is asked, since the guide is their first page until then. */
+function useBegun() {
+  const setup = useSetup(), left = Boolean(setup.data?.next);
+  const people = useQuery({ queryKey: ["people", "any"], queryFn: () => ask(api.GET("/v1/people", { params: { query: { limit: 1 } } })), enabled: left });
+  if (setup.isLoading || (left && people.isPending)) return undefined;
+  return !left || !people.data || people.data.people.length > 0;
 }
 
 function Day() {
@@ -61,7 +71,9 @@ function Day() {
     <Page title="Overview" fill={!one} beside={q.data && !one && <ComparedClubs of={q.data} />} actions={<DayPicker day={day} today={today} usual={usual} onChange={(d) => put({ day: d })} />}>
       <div className="report-top">
         <WhoCharges />
-        {one ? <><Attention club={scope.id} />{strip}</> : <>{strip}<Attention club="" /></>}
+        <SetUpToday />
+        {strip}
+        <Attention club={one ? scope.id! : ""} />
       </div>
       {one ? first && (
         <section className="report-one">

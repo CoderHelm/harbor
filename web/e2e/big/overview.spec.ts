@@ -64,11 +64,11 @@ test("the clubs are sorted by a number, found by a name and compared with a year
   await expect(page.getByText("No club fits")).toBeVisible();
 });
 
-test("one club begins with what waits, and says when it was closed", async ({ page }) => {
+test("one club has what waits under its numbers, and says when it was closed", async ({ page }) => {
   await open(page, { at: "club-0-1" });
   await expect(tile(page, "Joined")).toContainText("Closed on Dec 15");
   const waits = await page.getByRole("region", { name: "Needs attention" }).boundingBox(), numbers = await tile(page, "Joined").boundingBox();
-  expect(waits!.y).toBeLessThan(numbers!.y);
+  expect(waits!.y).toBeGreaterThan(numbers!.y);
   for (const name of ["Price", "Starts", "Sold by", "Came by"]) await expect(page.getByRole("columnheader", { name })).toBeVisible();
   await tile(page, "Class attendance").click();
   await expect(page.getByRole("columnheader", { name: "Late cancellations" })).toBeVisible();
@@ -260,18 +260,19 @@ test("who joined and left is read by keyboard and as a table, by week when it is
   expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
 });
 
-test("a split that cannot show every span says so before it is chosen, and never asks for more", async ({ page }) => {
+test("a split that cannot show every span says so where the days are chosen, and never asks for more", async ({ page }) => {
   await open(page, { path: `${REPORT}?days=364` });
   const split = page.getByRole("navigation", { name: "Split by" }), refused: string[] = [];
   page.on("response", (r) => { if (r.status() === 422) refused.push(r.url()); });
-  await expect(split.getByRole("button", { name: "Coach up to 1 week" })).toBeVisible();
-  await split.getByRole("button", { name: "Room up to 4 weeks" }).click();
+  await split.getByRole("button", { name: "Room", exact: true }).click();
   await expect(page).toHaveURL(/days=28/);
   await page.getByRole("button", { name: /^Dates/ }).click();
   await expect(page.getByRole("menuitemradio")).toHaveText(["Last 7 days", "Last 4 weeks"]);
+  await expect(page.getByRole("menuitem", { name: "Choose dates" })).toContainText("Rooms are read class by class. For these clubs that works for up to 4 weeks.");
   await page.keyboard.press("Escape");
   await split.getByRole("button", { name: /^Coach/ }).click();
   await expect(page).toHaveURL(/days=7/);
+  await expect(page.getByRole("button", { name: "vs previous week", exact: true })).toBeVisible();
   await expect(page.locator("[role=columnheader]").first()).toContainText("Coach");
   expect(refused).toEqual([]);
 });

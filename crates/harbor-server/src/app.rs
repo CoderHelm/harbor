@@ -24,7 +24,7 @@ use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps,
 use crate::signin::{self, Install};
 use crate::{
     billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people, plans,
-    providers, ready, reports, schedule, staff, staff_find, updates, watch, web,
+    providers, ready, reports, schedule, setup, staff, staff_find, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -178,6 +178,9 @@ impl App {
                 Box::pin(moving_payments::proving::carry_on(self)).await?;
                 Box::pin(self.keep_schedule(deadline)).await?;
                 Box::pin(watch::look(self)).await;
+                if let Err(e) = Box::pin(setup::keep(self)).await {
+                    tracing::error!(error = %e, "could not look at the steps of setting up");
+                }
             }
             Job::Schedule => Box::pin(self.keep_schedule(deadline)).await?,
             Job::Preview(id) => Box::pin(billing::runs::preview(self, id)).await?,
@@ -408,6 +411,9 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .routes(routes!(setup::read))
+        .routes(routes!(setup::ask))
+        .routes(routes!(setup::leave))
         .routes(routes!(content::list_kinds))
         .routes(routes!(content::list_items, content::add))
         .routes(routes!(content::read_item))
