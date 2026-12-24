@@ -7743,7 +7743,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Load what was checked. Read the import again until it is `done`.",
+        "summary": "Load what was checked. Read the import again until it is `done`. A key cannot load what changes what somebody pays at a club that Harbor charges, and never sends `overwrite`.",
         "operationId": "loadImport",
         "parameters": [
           {
@@ -7776,7 +7776,25 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
@@ -8951,6 +8969,29 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/keys/permissions": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "What a key can be given. What is missing here is only for people.",
+        "operationId": "listKeyPermissions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/KeyPermission"
+                  }
                 }
               }
             }
@@ -18060,8 +18101,29 @@
             "type": "string",
             "description": "`monthly`, `yearly` or `once`."
           },
+          "changed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArrivalChange"
+            },
+            "description": "What is no longer as it was when somebody answered. An answer holds only for what it was given for."
+          },
           "currency": {
             "type": "string"
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "later_prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LaterPrice"
+            },
+            "description": "Prices for a time, or from a day on, that come with it."
           },
           "membership_id": {
             "type": [
@@ -18074,6 +18136,9 @@
           "number": {
             "type": "string",
             "description": "Its number in the files."
+          },
+          "numbers": {
+            "$ref": "#/components/schemas/ArrivalNumbers"
           },
           "other": {
             "type": [
@@ -18089,6 +18154,10 @@
             ],
             "format": "date"
           },
+          "payer": {
+            "type": "string",
+            "description": "Who pays."
+          },
           "person": {
             "type": "string"
           },
@@ -18098,6 +18167,26 @@
           "starts_on": {
             "type": "string",
             "format": "date"
+          }
+        }
+      },
+      "ArrivalChange": {
+        "type": "object",
+        "required": [
+          "what",
+          "before",
+          "now"
+        ],
+        "properties": {
+          "before": {
+            "type": "string"
+          },
+          "now": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string",
+            "description": "`price`, `cadence`, `later_prices`, `plan`, `payer`, `people`, `club`, `starts_on`, `ends_on` or `billed_through`."
           }
         }
       },
@@ -18135,6 +18224,41 @@
             "items": {
               "$ref": "#/components/schemas/ArrivalChoice"
             }
+          },
+          "files_sum": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `files_sum` of the import you looked at. When it is sent, answers for other files are refused."
+          }
+        }
+      },
+      "ArrivalNumbers": {
+        "type": "object",
+        "description": "Whom and what it is about, by the numbers of the files.",
+        "required": [
+          "club",
+          "payer",
+          "plan",
+          "people"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "payer": {
+            "type": "string"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Everybody it covers."
+          },
+          "plan": {
+            "type": "string"
           }
         }
       },
@@ -22347,6 +22471,14 @@
             "format": "int64",
             "description": "Loaded before and not in this file. Nothing is done about them."
           },
+          "needs_person": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Clubs Harbor charges where these rows change what somebody pays. A program cannot load them.",
+            "uniqueItems": true
+          },
           "refused": {
             "type": "integer",
             "format": "int64"
@@ -25433,6 +25565,7 @@
           "name",
           "state",
           "started_by",
+          "sent_by_program",
           "overwrite",
           "counts",
           "rows_total",
@@ -25441,10 +25574,18 @@
           "mapped",
           "whole",
           "held_why",
+          "needs_person",
           "charged_there",
           "created_at"
         ],
         "properties": {
+          "allowed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person who loaded what a program sent."
+          },
           "charged_there": {
             "type": "array",
             "items": {
@@ -25478,6 +25619,13 @@
               "null"
             ]
           },
+          "files_sum": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stands for exactly these files, as they were checked. Send it with the load."
+          },
           "finished_at": {
             "type": [
               "string",
@@ -25490,7 +25638,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Why this delivery waits for a person. Nothing of it was loaded."
+            "description": "Why this waits for a person. Nothing of it was loaded."
           },
           "id": {
             "type": "string",
@@ -25509,6 +25657,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "needs_person": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Clubs Harbor charges where this changes what somebody pays. Only a person can load it.",
+            "uniqueItems": true
           },
           "overwrite": {
             "type": "boolean"
@@ -25539,6 +25695,10 @@
           "rows_total": {
             "type": "integer",
             "format": "int32"
+          },
+          "sent_by_program": {
+            "type": "boolean",
+            "description": "An API key or a regular delivery sent it, and no person."
           },
           "source": {
             "type": [
@@ -26464,6 +26624,27 @@
           }
         }
       },
+      "KeyPermission": {
+        "type": "object",
+        "required": [
+          "name",
+          "sensitive",
+          "changes"
+        ],
+        "properties": {
+          "changes": {
+            "type": "boolean",
+            "description": "A key with it needs a last day."
+          },
+          "name": {
+            "type": "string"
+          },
+          "sensitive": {
+            "type": "boolean",
+            "description": "Give it only to a program that needs it."
+          }
+        }
+      },
       "KindCount": {
         "type": "object",
         "required": [
@@ -26653,6 +26834,30 @@
           "only_here",
           "twice_there"
         ]
+      },
+      "LaterPrice": {
+        "type": "object",
+        "required": [
+          "starts_on",
+          "amount_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
       },
       "LeaveOut": {
         "type": "object",
@@ -27283,6 +27488,13 @@
               }
             ]
           },
+          "files_sum": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `files_sum` of the import you looked at. Needed when a program sent the files and they change what members pay."
+          },
           "last_for": {
             "type": [
               "string",
@@ -27293,7 +27505,7 @@
           },
           "overwrite": {
             "type": "boolean",
-            "description": "Replace records that were changed in Harbor since they were loaded."
+            "description": "Replace records that were changed in Harbor since they were loaded. Never taken from a key."
           }
         }
       },

@@ -2383,7 +2383,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Load what was checked. Read the import again until it is `done`. */
+        /** Load what was checked. Read the import again until it is `done`. A key cannot load what changes what somebody pays at a club that Harbor charges, and never sends `overwrite`. */
         post: operations["loadImport"];
         delete?: never;
         options?: never;
@@ -2739,6 +2739,23 @@ export interface paths {
         put?: never;
         /** Make a key. It is in this answer and nowhere else. */
         post: operations["makeKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/keys/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a key can be given. What is missing here is only for people. */
+        get: operations["listKeyPermissions"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5640,7 +5657,13 @@ export interface components {
             billed_through?: string | null;
             /** @description `monthly`, `yearly` or `once`. */
             cadence: string;
+            /** @description What is no longer as it was when somebody answered. An answer holds only for what it was given for. */
+            changed?: components["schemas"]["ArrivalChange"][];
             currency: string;
+            /** Format: date */
+            ends_on?: string | null;
+            /** @description Prices for a time, or from a day on, that come with it. */
+            later_prices?: components["schemas"]["LaterPrice"][];
             /**
              * Format: uuid
              * @description The other one, when it is in Harbor already.
@@ -5648,6 +5671,7 @@ export interface components {
             membership_id?: string | null;
             /** @description Its number in the files. */
             number: string;
+            numbers?: components["schemas"]["ArrivalNumbers"];
             /**
              * @description The number of one that covers the same person on the same plan and the same days, which may be this one.
              *     Its id in Harbor when it has no number there.
@@ -5655,10 +5679,18 @@ export interface components {
             other?: string | null;
             /** Format: date */
             other_starts_on?: string | null;
+            /** @description Who pays. */
+            payer?: string;
             person: string;
             plan: string;
             /** Format: date */
             starts_on: string;
+        };
+        ArrivalChange: {
+            before: string;
+            now: string;
+            /** @description `price`, `cadence`, `later_prices`, `plan`, `payer`, `people`, `club`, `starts_on`, `ends_on` or `billed_through`. */
+            what: string;
         };
         ArrivalChoice: {
             number: string;
@@ -5669,6 +5701,16 @@ export interface components {
         };
         ArrivalChoices: {
             choices: components["schemas"]["ArrivalChoice"][];
+            /** @description The `files_sum` of the import you looked at. When it is sent, answers for other files are refused. */
+            files_sum?: string | null;
+        };
+        /** @description Whom and what it is about, by the numbers of the files. */
+        ArrivalNumbers: {
+            club: string;
+            payer: string;
+            /** @description Everybody it covers. */
+            people: string[];
+            plan: string;
         };
         Arrived: {
             /** @description False while the directory has not answered. Send the same request again. */
@@ -7014,6 +7056,8 @@ export interface components {
              * @description Loaded before and not in this file. Nothing is done about them.
              */
             missing: number;
+            /** @description Clubs Harbor charges where these rows change what somebody pays. A program cannot load them. */
+            needs_person?: string[];
             /** Format: int64 */
             refused: number;
             /**
@@ -8122,6 +8166,8 @@ export interface components {
             role: string;
         };
         Import: {
+            /** @description The person who loaded what a program sent. */
+            allowed_by?: string | null;
             /** @description Clubs of this source where Harbor charges nobody, because the system before still does until somebody switches. */
             charged_there: string[];
             chosen?: components["schemas"]["Chosen"] | null;
@@ -8129,9 +8175,11 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             failure?: string | null;
+            /** @description Stands for exactly these files, as they were checked. Send it with the load. */
+            files_sum?: string | null;
             /** Format: date-time */
             finished_at?: string | null;
-            /** @description Why this delivery waits for a person. Nothing of it was loaded. */
+            /** @description Why this waits for a person. Nothing of it was loaded. */
             held_why: string[];
             /** Format: uuid */
             id: string;
@@ -8140,6 +8188,8 @@ export interface components {
             /** @description The files were in another system's shape, so there is a mapping to look at. */
             mapped: boolean;
             name: string;
+            /** @description Clubs Harbor charges where this changes what somebody pays. Only a person can load it. */
+            needs_person: string[];
             overwrite: boolean;
             preview?: components["schemas"]["Counts"][] | null;
             reconcile?: components["schemas"]["Reconcile"] | null;
@@ -8147,6 +8197,8 @@ export interface components {
             rows_done: number;
             /** Format: int32 */
             rows_total: number;
+            /** @description An API key or a regular delivery sent it, and no person. */
+            sent_by_program: boolean;
             /** @description The old system, from harbor.json. */
             source?: string | null;
             started_by: string;
@@ -8425,6 +8477,13 @@ export interface components {
             export_code?: string | null;
             name: string;
         };
+        KeyPermission: {
+            /** @description A key with it needs a last day. */
+            changes: boolean;
+            name: string;
+            /** @description Give it only to a program that needs it. */
+            sensitive: boolean;
+        };
         KindCount: {
             /** Format: int64 */
             count: number;
@@ -8484,6 +8543,14 @@ export interface components {
         };
         /** @enum {string} */
         LastRunKind: "same" | "other_method" | "other_amount" | "only_there" | "only_here" | "twice_there";
+        LaterPrice: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: date */
+            starts_on: string;
+        };
         LeaveOut: {
             /** @description False puts them back in. */
             left_out: boolean;
@@ -8716,12 +8783,14 @@ export interface components {
         };
         LoadChoice: {
             chosen?: components["schemas"]["Chosen"] | null;
+            /** @description The `files_sum` of the import you looked at. Needed when a program sent the files and they change what members pay. */
+            files_sum?: string | null;
             /**
              * Format: uuid
              * @description The move for which this is the last import before the switch.
              */
             last_for?: string | null;
-            /** @description Replace records that were changed in Harbor since they were loaded. */
+            /** @description Replace records that were changed in Harbor since they were loaded. Never taken from a key. */
             overwrite?: boolean;
         };
         Made: {
@@ -18107,7 +18176,23 @@ export interface operations {
                     "application/json": components["schemas"]["Import"];
                 };
             };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18910,6 +18995,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listKeyPermissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyPermission"][];
                 };
             };
         };
