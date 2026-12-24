@@ -255,10 +255,16 @@ test("a visitor can take every role, and each opens on its own first page", asyn
     }
     if (job === "Front desk") {
       const menu = page.getByRole("navigation", { name: "Menu" });
-      await expect(menu.getByText("Members", { exact: true }).first()).toBeVisible();
-      for (const area of ["Overview", "My day", "Billing", "Products", "Settings"]) await expect(menu.getByText(area, { exact: true }), area).toHaveCount(0);
-      await page.goto("/invoices");
-      await expect(page.getByRole("main").getByRole("table")).toHaveCount(0);
+      await expect(menu.getByRole("link")).toHaveText(["Calendar", "Members"]);
+      await expect(page.getByRole("link", { name: /^Approvals/ })).toHaveCount(0);
+      for (const to of ["/billing", "/owed", "/invoices", "/payments", "/matching", "/companies", "/coming", "/plans", "/changes", "/images", "/settings/tax-codes", "/billing-setup", "/moving-payments", "/activity"]) {
+        await page.goto(to);
+        await expect(page.getByRole("heading", { name: "You cannot see this page" }), to).toBeVisible();
+      }
+      const answers = await page.evaluate(async () => Object.fromEntries(await Promise.all(
+        ["billing/debts", "billing/runs", "unpaid/page", "invoices", "payments", "companies", "membership-changes", "content/reviews", "content/images", "audit-log", "roles"].map(async (path) => [path, (await fetch(`/v1/${path}`)).status] as const),
+      )));
+      expect(new Set(Object.values(answers)), JSON.stringify(answers)).toEqual(new Set([403]));
       await page.goto(first);
     }
     await works(job.toLowerCase().replace(" ", "-"));

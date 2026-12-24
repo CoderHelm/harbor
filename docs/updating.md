@@ -20,7 +20,7 @@ Harbor looks for a release every hour and shows it under **Settings**, **Updates
 
 ## What changes for roles after the update that parts one member from the whole club
 
-Roles and API keys that could only see members or memberships no longer see balances, lists of who owes, or price increases. Changing a company now takes the right to change memberships as well. Roles that could see billing keep all of it, and **Settings**, **Roles** asks once whether some of them, such as Front desk, still need it. Reports have a permission of their own, **See reports about whole clubs**. Roles that could see billing have it. Schedule manager is asked about once, and any other role gets it only from you.
+Roles and API keys that could only see members or memberships no longer see balances, lists of who owes, price increases, or the list of every planned change. Changing a company now takes the right to change memberships as well. Roles that could see billing keep all of it, and **Settings**, **Roles** asks once whether some of them, such as Front desk, still need it. Reports have a permission of their own, **See reports about whole clubs**. Roles that could see billing have it. Schedule manager is asked about once, and any other role gets it only from you.
 
 ## Automatic updates
 

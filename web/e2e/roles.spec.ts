@@ -5,11 +5,16 @@ const roles = ["Club manager", "Front desk", "Member services", "Finance", "Sche
 /** Pages somebody does not find in the menu although all they read is open to them, and why. */
 const open: Record<string, string> = {
   "/": "It is about how the clubs stand, and who looks after members starts with them instead. Without billing.read the server leaves out what the memberships of a club are worth, which clubs nobody charges, and how many people owe or have no way to pay.",
+  "/programs": "Whoever plans classes looks after them, and everybody else books from the calendar. Nothing is left out: it has no money in it.",
+  "/coaches": "Whoever plans classes looks after them. For everybody else the server leaves out what a coach is paid.",
+  "/rooms": "Whoever plans classes looks after them, and everybody else sees the room of a class in the calendar. Nothing is left out: it has no money in it.",
   "/settings/clubs": "It lists the names of the clubs, which everybody who works at one reads for the choice at the top. The page is for adding clubs, and that is refused. Nothing is left out: a club has a name, a time zone and a currency there, and nothing about its billing.",
   "/weekly": "Everything on it is for changing the usual week. What comes of it is in the calendar. Nothing is left out: it has no money in it.",
   "/schedule-setup": "Everything on it is for changing how classes are booked. Nothing is left out: the only amounts are the fees for cancelling late and not coming, which members are told too.",
 };
 
+/** The whole menu of the front desk. */
+const desk = ["/schedule", "/members"];
 /** Roles that see no money of a whole club. */
 const without = ["Front desk", "Member services", "Schedule manager", "Coach"];
 
@@ -97,6 +102,7 @@ test("the menu shows a role what the server lets it read, and nothing else", asy
     const shown = await entries(theirs);
     const mine = await theirs.getByRole("button", { name: /^Account of/ }).boundingBox();
     expect.soft(mine!.x, `${role}: the account stands at the right`).toBeGreaterThan(1300);
+    if (role === "Front desk") expect.soft(shown, role).toEqual(desk);
     for (const to of shown) {
       expect.soft((await readsBoth(theirs, to, club)).refused, `${role}: ${to} is in the menu`).toEqual([]);
       expect.soft(await barred(theirs).count(), `${role}: ${to} is in the menu, and does not open`).toBe(0);

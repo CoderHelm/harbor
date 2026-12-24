@@ -158,6 +158,46 @@ async fn the_overview_has_no_money_of_a_club_for_who_does_not_see_its_billing(po
     assert_eq!(status(&as_role(&w, "Coach").await, "/v1/overview").await, 403);
 }
 
+/// What the pages read that have no place in the work at a front desk.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_front_desk_is_refused_the_club_s_money_its_changes_and_its_settings(pool: PgPool) {
+    let w = billed(pool).await;
+    let desk = as_role(&w, "Front desk").await;
+    let club = w.club;
+    for path in [
+        format!("/v1/billing?club_id={club}"),
+        "/v1/billing/debts".into(),
+        "/v1/billing/runs".into(),
+        "/v1/billing/clubs".into(),
+        format!("/v1/billing/matching?club_id={club}"),
+        "/v1/billing/nobody-charges".into(),
+        "/v1/unpaid/page".into(),
+        "/v1/invoices".into(),
+        "/v1/payments".into(),
+        format!("/v1/clubs/{club}/moving/payments"),
+        "/v1/companies".into(),
+        "/v1/membership-changes".into(),
+        "/v1/price-increases".into(),
+        "/v1/reports".into(),
+        "/v1/reports/overview".into(),
+        "/v1/content/reviews".into(),
+        "/v1/content/images".into(),
+        "/v1/content?kind=plan".into(),
+        "/v1/staff".into(),
+        "/v1/roles".into(),
+        "/v1/audit-log".into(),
+        "/v1/keys".into(),
+        "/v1/sign-in/settings".into(),
+        "/v1/imports".into(),
+        "/v1/moves".into(),
+    ] {
+        assert_eq!(status(&desk, &path).await, 403, "{path}");
+    }
+    for path in ["/v1/people", "/v1/people/page", "/v1/schedule/setup"] {
+        assert_eq!(status(&desk, path).await, 200, "{path}");
+    }
+}
+
 /// The page with a day of their own is for coaches only.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_session_says_who_teaches(pool: PgPool) {
