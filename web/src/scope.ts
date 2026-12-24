@@ -26,5 +26,5 @@ export function useScope(): Scope & { regions: Region[]; all: Club[]; choose: (k
   };
   if (club) return { kind: "club", id: club.id, name: club.name, clubs: [club], param: `club:${club.id}`, ...its };
   if (region) return { kind: "region", id: region.id, name: region.name, clubs: clubs.filter((c) => region.clubs.includes(c.id)), param: `region:${region.id}`, ...its };
-  return { kind: "all", id: "", name: clubs.length === 1 ? clubs[0]!.name : "All clubs", clubs, ...its };
+  return { kind: "all", id: "", name: clubs.length === 1 ? clubs[0]!.name : clubs.length ? `All ${clubs.length} clubs` : "All clubs", clubs, ...its };
 }

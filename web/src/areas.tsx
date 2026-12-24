@@ -8,7 +8,6 @@ import { Kept, Prices, Rules, Sell, Website } from "./pages/content/lists";
 import { Entry } from "./pages/content/record";
 import { InvoicePage, Invoices } from "./pages/billing/invoices";
 import { Matching, PayoutPage } from "./pages/billing/matching";
-import { Owed } from "./pages/billing/owed";
 import { Payments } from "./pages/billing/payments";
 import { RunPage } from "./pages/billing/run";
 import { SharePage } from "./pages/billing/share";
@@ -24,7 +23,8 @@ import { Stock } from "./pages/desk/stock";
 import { Webhook, Webhooks } from "./pages/desk/webhooks";
 import { DeveloperApp, Developers } from "./pages/developers";
 import { Member } from "./pages/member";
-import { Members } from "./pages/members";
+import { MemberList, Unpaid } from "./pages/lists/people";
+import { ProductList } from "./pages/lists/products";
 import { Coming } from "./pages/memberships/coming";
 import { Companies, CompanyPage } from "./pages/memberships/companies";
 import { Increase, Increases } from "./pages/memberships/increases";
@@ -48,6 +48,7 @@ import { Check, RolePage, Roles } from "./pages/settings/roles";
 import { Invite, User, Users } from "./pages/settings/users";
 import { Way, Ways } from "./pages/settings/ways";
 import { YourTeam } from "./pages/team";
+import { OneSignatureRule, SignatureRules } from "./pages/signature-rules";
 import { Today } from "./pages/today";
 import { Updates } from "./pages/updates";
 import { may, type Session } from "./session";
@@ -69,6 +70,8 @@ export type Place = {
   inner?: Record<string, ComponentType>;
   /** Fills the screen, without the frame. */
   alone?: boolean;
+  /** One view of the page that follows, which has its route. */
+  part_of?: boolean;
   /** Reached by a link, and in no menu. */
   linked?: boolean;
   /** Other words people look for it with. */
@@ -88,17 +91,19 @@ export const places: Place[] = [
   { area: "Calendar", name: "Programs", to: "/programs", page: Programs, needs: ["schedule.read"], inner: { ":id": Program }, also: "seasons camps leagues lessons teams" },
   { area: "Calendar", name: "Coaches", to: "/coaches", page: Coaches, needs: ["schedule.read"], inner: { cover: CoverBoard, pay: Payroll, ":id": Coach }, also: "instructors teachers cover payroll hours" },
   { area: "Calendar", name: "Room bookings", to: "/rooms", page: Rooms, needs: ["schedule.read"], also: "rooms studios spaces courts pools" },
-  { area: "Calendar", name: "Closures", to: "/closures", page: Closures, needs: ["schedule.read"], inner: { "*": Closures }, also: "holds rent rental requests" },
-  { area: "Members", name: "Members", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find everyone" },
+  { area: "Calendar", name: "Closures", to: "/closures", page: Closures, needs: ["schedule.read"], inner: { "*": Closures }, also: "holds rent rental requests", linked: true },
+  { area: "Members", name: "Members", to: "/members", page: MemberList, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find everyone" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["people.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
   { area: "Members", name: "Scheduled changes", to: "/coming", page: Coming, needs: ["memberships.read"], also: "planned freezes leaving upcoming", linked: true },
   { area: "Members", name: "Signatures", to: "/documents", page: Documents, needs: ["documents.read"], inner: { "*": Documents }, also: "waiver contract sign letters texts" },
+  { area: "Members", name: "Messages", to: "/messages", page: Messages, needs: ["messages.send"], inner: { "*": Messages }, also: "email text quiet hours" },
   { area: "Billing", name: "Billing runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage, "pretend-pay/:id": PretendToPay }, also: "bill month charge" },
-  { area: "Billing", name: "Unpaid", to: "/owed", page: Owed, needs: ["billing.read"], also: "debt late failed payments declined" },
+  { area: "Billing", name: "Unpaid", to: "/owed", page: Unpaid, needs: ["billing.read"], also: "debt late failed payments declined" },
   { area: "Billing", name: "Invoices", to: "/invoices", page: Invoices, needs: ["billing.read"], inner: { ":id": InvoicePage }, also: "bills credit notes" },
   { area: "Billing", name: "Payments", to: "/payments", page: Payments, needs: ["billing.read"], also: "charges refunds money" },
   { area: "Billing", name: "Payouts", to: "/matching", page: Matching, needs: ["billing.read"], inner: { ":id": PayoutPage }, also: "bank matching unmatched checks cash" },
-  { area: "Products", name: "Products", to: "/plans", page: Sell, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Sell, ":kind/:id/*": Entry }, also: "plans memberships packs services fees shop what you sell" },
+  { area: "Products", name: "Products", to: "/plans", page: ProductList, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Sell, ":kind/:id/*": Entry }, also: "plans memberships packs services fees shop what you sell" },
+  { area: "Products", name: "Discounts", to: "/prices/offer", page: Prices, needs: ["content.read"], menu: ["content.write", "content.publish"], part_of: true, also: "offers codes promotions" },
   { area: "Products", name: "Prices", to: "/prices", page: Prices, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Prices, ":kind/:id/*": Entry }, also: "offers discounts accounting tax", linked: true },
   { area: "Products", name: "Policies", to: "/rules", page: Rules, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Rules, ":kind/:id/*": Entry }, also: "freeze cancel unpaid booking policy signature rules agreements" },
   { area: "Products", name: "Price changes", to: "/price-increases", page: Increases, needs: ["memberships.read"], menu: ["content.write", "content.publish"], inner: { ":id": Increase } },
@@ -116,8 +121,8 @@ export const places: Place[] = [
   { area: "Settings", part: "People", name: "Sign in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
   { area: "Settings", part: "People", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
   { area: "Settings", part: "Rules", name: "Schedule and booking", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications set up" },
+  { area: "Settings", part: "Rules", name: "Signature rules", to: "/signature-rules", page: SignatureRules, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":id": OneSignatureRule }, also: "waiver paperwork who signs what documents" },
   { area: "Settings", part: "Rules", name: "Access and doors", to: "/access", page: Access, needs: ["access.manage"], inner: { "*": Access }, also: "doors machines cards rules" },
-  { area: "Settings", part: "Rules", name: "Messages", to: "/messages", page: Messages, needs: ["messages.send"], inner: { "*": Messages }, also: "email text quiet hours" },
   { area: "Settings", part: "Rules", name: "Billing setup", to: "/billing-setup", page: Setup, needs: ["billing.read"], inner: { "*": Setup }, also: "provider tax accounts journal export settings income accounts" },
   { area: "Settings", part: "Connections and data", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs" },
   { area: "Settings", part: "Connections and data", name: "Webhooks", to: "/webhooks", page: Webhooks, needs: ["webhooks.manage"], inner: { ":id": Webhook }, also: "events deliveries secret" },

@@ -7,7 +7,7 @@ import { Bone } from "./states";
  * The form of every page of settings: groups with a line between, labels in a column at the left, fields at the right.
  * It is saved by Save. Until then the foot says "Unsaved changes", and leaving asks.
  */
-export function Form({ children, changed, busy, error, onSave, onUndo, save = "Save", foot, disabled }: { children: ReactNode; changed: boolean; busy?: boolean; error?: unknown; onSave: () => void; onUndo: () => void; save?: string; /** What saving means here, such as "Members see it once it is published". */ foot?: ReactNode; disabled?: boolean }) {
+export function Form({ children, changed, busy, error, onSave, onUndo, save = "Save", foot, disabled, before, after }: { children: ReactNode; changed: boolean; busy?: boolean; error?: unknown; onSave: () => void; onUndo: () => void; save?: string; /** What saving means here, such as "Members see it once it is published". */ foot?: ReactNode; disabled?: boolean; /** Other things to do with it, at the left and the right of the foot. */ before?: ReactNode; after?: ReactNode }) {
   const form = useFirstWrong(error), dirty = useRef(changed);
   dirty.current = changed;
   useEffect(() => { const stop = (e: BeforeUnloadEvent) => { if (dirty.current) e.preventDefault(); }; window.addEventListener("beforeunload", stop); return () => window.removeEventListener("beforeunload", stop); }, []);
@@ -17,9 +17,11 @@ export function Form({ children, changed, busy, error, onSave, onUndo, save = "S
       <fieldset disabled={disabled} className="bare">{children}</fieldset>
       {!disabled && (
         <footer>
+          {before}
           <p role="status">{error ? <span className="problem">{error instanceof Error ? error.message : "Not saved."}</span> : changed ? "Unsaved changes" : foot}</p>
           {changed && <Button onClick={onUndo}>Undo</Button>}
           <Button type="submit" kind={changed ? "main" : "plain"} busy={busy} disabled={!changed}>{save}</Button>
+          {after}
         </footer>
       )}
     </form>

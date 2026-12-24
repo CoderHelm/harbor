@@ -13,6 +13,7 @@ export type Col<T> = {
   /** Not shown until somebody asks for it. */ off?: boolean;
   /** The sum below it, by the name the server gives it. */ sum?: string;
   /** Where a phone shows it: at the right of the name, or in the line below. */ phone?: "right" | "below";
+  /** What a phone shows, when a number alone would say too little. */ small?: (row: T) => ReactNode;
 };
 /** Which rows are chosen: some by name, or all that match except a few. */
 export type Selected = { ids: Set<string> } | { all: true; except: Set<string> };
@@ -50,6 +51,7 @@ type Its<T> = {
   columns: Col<T>[]; layout: Layout; onLayout: (next: Partial<Layout>) => void;
   sort?: string; onSort: (sort: string) => void;
   selected?: Selected; onSelected?: (next: Selected) => void;
+  /** What is done most often to one row. */ acts?: { name: string; key: string; run: (row: T) => void }[];
   /** The row in the panel. */ current?: string; onOpen?: (row: T) => void; to: (row: T) => string;
 };
 
@@ -57,7 +59,7 @@ type Its<T> = {
  * The table of every list. It draws only the rows in sight, so a million are as quick as ten, and the scroll bar says where one is.
  * Up and down walk through the rows and the panel follows. Enter opens the page, x chooses, Shift with a press chooses all between.
  */
-export function Table<T extends { id: string }>({ label, list, first, columns, layout, onLayout, sort, onSort, selected, onSelected, current, onOpen, to }: Its<T>) {
+export function Table<T extends { id: string }>({ label, list, first, columns, layout, onLayout, sort, onSort, selected, onSelected, acts, current, onOpen, to }: Its<T>) {
   const phone = usePhone(), id = useId();
   const box = useRef<HTMLDivElement>(null);
   const row = phone ? 60 : heights[layout.density], head = phone ? 0 : 32;
@@ -137,6 +139,7 @@ export function Table<T extends { id: string }>({ label, list, first, columns, l
     else if (e.key === "Enter" && r) { e.preventDefault(); full_.current = true; visit(r); full_.current = false; }
     else if (e.key === " " && r && onOpen) { e.preventDefault(); onOpen(r); }
     else if (e.key === "x" && r) { e.preventDefault(); e.stopPropagation(); pick(at, false); }
+    else if (r && acts?.some((a) => a.key === e.key)) { e.preventDefault(); e.stopPropagation(); acts.find((a) => a.key === e.key)!.run(r); }
     else if (e.key === "Escape" && selected && current === undefined && howMany(selected, total) > 0) { e.preventDefault(); onSelected?.(nobody); }
   };
   /** Enter means the page itself, and a press means the panel. */
@@ -145,8 +148,8 @@ export function Table<T extends { id: string }>({ label, list, first, columns, l
 
   const wide = (c: Col<T>) => layout.widths[c.key] ?? c.width;
   const lead = layout.widths["*first"] ?? first.width, choose = Boolean(selected && onSelected && !phone);
-  const track = `${choose ? "36px " : ""}${lead}px ${columns.map((c) => `${wide(c)}px`).join(" ")} minmax(16px, 1fr)`;
-  const width = (choose ? 36 : 0) + lead + columns.reduce((n, c) => n + wide(c), 0) + 16;
+  const track = `${choose ? "44px " : ""}${lead}px ${columns.map((c) => `${wide(c)}px`).join(" ")} minmax(16px, 1fr)`;
+  const width = (choose ? 44 : 0) + lead + columns.reduce((n, c) => n + wide(c), 0) + 16;
   const n = selected ? howMany(selected, total) : 0;
   const rows = Array.from({ length: Math.max(0, Math.min(view.last, total - 1) - view.first + 1) }, (_, i) => view.first + i);
   const right = columns.find((c) => c.phone === "right"), below = columns.filter((c) => c.phone === "below");
@@ -189,8 +192,9 @@ export function Table<T extends { id: string }>({ label, list, first, columns, l
               <div key={i} id={`${id}-${i}`} data-row={r.id} role="row" aria-rowindex={i + 2} aria-selected={choose ? on : undefined} aria-current={current === r.id || undefined} className={looks} style={{ top, height: row, gridTemplateColumns: phone ? undefined : track }} onClick={(e) => press_(e, i, r)}>
                 {choose && <span role="gridcell" className="pick" onClick={(e) => { e.stopPropagation(); pick(i, e.shiftKey); }}><input type="checkbox" tabIndex={-1} aria-label={`Choose ${name}`} checked={on} readOnly /></span>}
                 <span role="gridcell" className="lead"><Link to={to(r)} tabIndex={-1} title={name}>{name}</Link>{also && <small>{also}</small>}</span>
-                {phone ? <>{right && <span role="gridcell" className="right">{right.cell(r)}</span>}<span role="gridcell" className="below">{below.map((c) => <span key={c.key}>{c.cell(r)}</span>)}</span></>
+                {phone ? <>{right && <span role="gridcell" className="right">{(right.small ?? right.cell)(r)}</span>}<span role="gridcell" className="below">{below.map((c) => <span key={c.key}>{(c.small ?? c.cell)(r)}</span>)}</span></>
                   : columns.map((c) => <span key={c.key} role="gridcell" className={c.right ? "right" : undefined}>{c.cell(r)}</span>)}
+                {!phone && acts?.length ? <span role="gridcell" className="acts">{acts.map((a) => <button key={a.key} type="button" tabIndex={-1} onClick={() => a.run(r)}>{a.name}<kbd>{a.key.toUpperCase()}</kbd></button>)}</span> : null}
               </div>
             );
           })}
