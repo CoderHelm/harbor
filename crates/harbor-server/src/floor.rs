@@ -11,7 +11,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::access::{AtClub, Club, at_desk, facts};
+use crate::access::{AtClub, Club, at_desk, facts, rule};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
@@ -75,6 +75,8 @@ pub struct Floor {
     pub came_in: Vec<CameIn>,
     /// Different people let in today.
     pub in_today: i64,
+    /// How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for.
+    pub card_lengths: Vec<i32>,
 }
 
 /// The session at a desk, so that two desks where the same person is signed in are two.
@@ -154,7 +156,8 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtClu
     .bind(start)
     .fetch_one(&mut *db)
     .await?;
-    Ok(Json(Floor { waiting, came_in, in_today }))
+    let card_lengths = rule(&mut db, club.id).await?.card_lengths;
+    Ok(Json(Floor { waiting, came_in, in_today, card_lengths }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

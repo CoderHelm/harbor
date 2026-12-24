@@ -5,7 +5,7 @@ import { inWords } from "../schedule/data";
 const short: Record<string, string> = {
   ok: "May come in",
   owes: "Overdue", unsigned: "Not signed", frozen: "Membership frozen", ended: "Membership ended", no_membership: "No membership", other_club: "Not at this club",
-  not_started: "Not started yet", outside_hours: "Outside plan hours", blocked: "Blocked", closed: "Record closed", card_ended: "Card switched off", unknown: "Not known",
+  not_started: "Not started yet", outside_hours: "Outside plan hours", blocked: "Blocked", closed: "Record closed", card_ended: "Card switched off", unknown: "Not known", not_read: "Not read",
 };
 export const shortWhy = (reason: string) => short[reason] ?? "Check first";
 /** What the desk can put right, or somebody may decide. Everything else is no. */

@@ -303,7 +303,8 @@ export const REFERENCE = [
       ["scan", "Scan a code", "Reads a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down."],
       ["recordEntry", "Create an entry", "Lets a person in without a card, lets them in although Harbor says no, or turns them away."],
       ["undoEntry", "Undo an entry", "Takes back an entry made by mistake at the desk, within ten minutes. It stays in the log, marked, and no longer counts."],
-      ["listEntries", "List entries", "Lists who came in, newest first."],
+      ["listEntries", "List entries", "Lists who came in and who was refused, newest first, with cards that were not read or are nobody's."],
+      ["listReadings", "List how cards are read", "Counts for each desk and door how many scans were not read completely and how many cards were nobody's, the worst first."],
       ["findAtDesk", "Search at the desk", "Finds people, today's guests and items while a name is being typed."],
       ["readDeskCard", "Get a person at the desk", "Returns what one club needs to serve a person, and nothing of another club."],
       ["readFloor", "Get who is at the desk", "Returns who was refused and waits at the desk, the longest first, and who came in today."],
@@ -904,7 +905,7 @@ export const SAMPLES = {
   "SaleLine.quantity": 1, "CartLine.quantity": 1, "ReturnLine.quantity": 1,
 
   // Coming in
-  "EntryRule.code_seconds": 30, "EntryRule.allow_list_hours": 72, "EntryRule.guest_passes_month": 2, "Stretch.opens": 360, "Stretch.closes": 1320, "Stretch.days": [1, 2, 3, 4, 5], "Stretch.every_club": false,
+  "EntryRule.code_seconds": 30, "EntryRule.allow_list_hours": 72, "EntryRule.guest_passes_month": 2, "EntryRule.card_lengths": [8], "Floor.card_lengths": [8], "Reading.point": "Main door", "Reading.scans": 2140, "Reading.not_read": 12, "Reading.nobodys": 3, "Reading.last_not_read": "2030-01-15T13:42:10Z", "Stretch.opens": 360, "Stretch.closes": 1320, "Stretch.days": [1, 2, 3, 4, 5], "Stretch.every_club": false,
   "Card.kind": "card", "Card.value": "10048213", "NewCard.value": "10048213", "EndCard.value": "10048213", "EndCard.reason": "Lost", "EntryCode.code": "HB-example-entry-code", "EntryCode.picture": "<svg viewBox=\"0 0 29 29\">...</svg>", "EntryCode.good_until": "2030-01-15T14:00:30Z",
   "Point.name": "Front desk", "NewPoint.name": "Front desk", "Machine.name": "North entrance", "Machine.kind_name": "Door", "Machine.kind": "door", "Machine.point": "Main door", "Machine.state": "connected", "NewMachine.name": "North entrance", "NewMachine.kind": "door", "SwitchOff.reason": "Replaced by a new one",
   "Device.name": "Card scanner", "MachineReport.platform": "linux-arm64", "MachineReport.program_version": "1.0.0", "Paired.key": "example-machine-key", "Paired.name": "North entrance", "Paired.public_key": "example-public-key", "SignedList.list": "example-allow-list", "SignedList.signature": "example-signature",

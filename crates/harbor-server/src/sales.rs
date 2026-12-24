@@ -469,7 +469,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     }
     let paid = settle(tx, &sale, &body.payments, None).await?;
     let mut entries: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, *n)).collect();
-    entries.extend([("desk_sales", None, -net), ("sales_tax", None, -tax)]);
+    entries.extend([("desk_sales", None, -net), ("tax", None, -tax)]);
     post(tx, sale.post("desk_sale", "Desk sale", &actor), &entries).await?;
     finish_sale(app, change, &caller, &sale, "sale.made").await
 }
@@ -593,7 +593,7 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     }
     let paid = settle(tx, &sale, &body.payments, Some(&sold.payments)).await?;
     let mut entries: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, -*n)).collect();
-    entries.extend([("desk_sales", None, net), ("sales_tax", None, tax)]);
+    entries.extend([("desk_sales", None, net), ("tax", None, tax)]);
     post(tx, sale.post("desk_return", "Desk return", &actor), &entries).await?;
     finish_sale(app, change, &caller, &sale, "sale.returned").await
 }

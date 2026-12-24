@@ -37,6 +37,7 @@ function Rules({ club }: { club: Club }) {
           ["Overdue bills", r.owes_limit_minor == null ? "The desk asks only when a bill stays unpaid" : r.owes_limit_minor === 0 ? "The desk asks once the days of grace are over" : `The desk asks when more than ${money(r.owes_limit_minor, club.currency)} is overdue`],
           ["Guests", r.guest_passes_month ? `${r.guest_passes_month} per member each month` : "None"],
           ["Code on a phone", `Changes every ${r.code_seconds} seconds`],
+          ["Cards", r.card_lengths?.length ? `${r.card_lengths.join(" or ")} letters or digits` : "Any length"],
           ["Offline", `Doors keep working for ${r.allow_list_hours} hours`],
         ]} />
       )}
@@ -52,9 +53,9 @@ function RulesDialog({ rule, club, onClose }: { rule: Schemas["EntryRule"]; club
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget), whole = (n: string) => Number(String(form.get(n) ?? "").trim());
-    save.go({ ...rule, owes_limit_minor: stops ? limit ?? 0 : null, guest_passes_month: whole("guest_passes_month"), code_seconds: whole("code_seconds"), allow_list_hours: whole("allow_list_hours") });
+    save.go({ ...rule, owes_limit_minor: stops ? limit ?? 0 : null, guest_passes_month: whole("guest_passes_month"), code_seconds: whole("code_seconds"), allow_list_hours: whole("allow_list_hours"), card_lengths: String(form.get("card_lengths") ?? "").split(/[^\d]+/).filter(Boolean).map(Number) });
   };
-  const fields = ["guest_passes_month", "code_seconds", "allow_list_hours"];
+  const fields = ["guest_passes_month", "code_seconds", "allow_list_hours", "card_lengths"];
   return (
     <Dialog title={`Rules at ${club.name}`} onClose={onClose}>
       <form onSubmit={submit} noValidate>
@@ -62,6 +63,7 @@ function RulesDialog({ rule, club, onClose }: { rule: Schemas["EntryRule"]; club
         {stops && <MoneyField label="Only when more than this is overdue" currency={club.currency} value={limit} onChange={setLimit} />}
         <Field label="Guests per member each month" name="guest_passes_month" inputMode="numeric" defaultValue={rule.guest_passes_month} error={save.wrong("guest_passes_month")} />
         <div className="two"><Field label="Seconds before the code changes" name="code_seconds" inputMode="numeric" defaultValue={rule.code_seconds} error={save.wrong("code_seconds")} hint="10 to 300" /><Field label="Hours doors keep working offline" name="allow_list_hours" inputMode="numeric" defaultValue={rule.allow_list_hours} error={save.wrong("allow_list_hours")} hint="1 to 168" /></div>
+        <Field label="Letters and digits on a card" name="card_lengths" inputMode="numeric" defaultValue={rule.card_lengths?.join(", ")} error={save.wrong("card_lengths")} hint="Such as 8, or 8, 10 for two kinds. Harbor then knows a card that was not read completely." />
         {save.error && !fields.some(save.wrong) && <Failed error={save.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.busy}>Save rules</Button></footer>
       </form>

@@ -22,6 +22,8 @@ CREATE TABLE access.club_rule (
   code_seconds        int NOT NULL DEFAULT 30 CHECK (code_seconds BETWEEN 10 AND 300),
   allow_list_hours    int NOT NULL DEFAULT 24 CHECK (allow_list_hours BETWEEN 1 AND 168),
   guest_passes_month  int NOT NULL DEFAULT 2 CHECK (guest_passes_month >= 0),
+  -- how many letters and digits a card of this club has. Empty when nobody said
+  card_lengths        int[] NOT NULL DEFAULT '{}' CHECK (4 <= ALL (card_lengths) AND 100 >= ALL (card_lengths) AND cardinality(card_lengths) <= 8),
   version             int NOT NULL DEFAULT 1,
   updated_at          timestamptz NOT NULL DEFAULT now()
 );
@@ -58,6 +60,11 @@ CREATE TABLE access.entry_credential (
 );
 CREATE UNIQUE INDEX entry_credential_live ON access.entry_credential (lower(value)) WHERE ended_at IS NULL;
 CREATE INDEX entry_credential_value ON access.entry_credential (lower(value));
+-- A code that was cut short is the beginning or the end of a card.
+CREATE INDEX entry_credential_begins ON access.entry_credential (lower(value) text_pattern_ops) WHERE ended_at IS NULL;
+CREATE INDEX entry_credential_ends ON access.entry_credential (reverse(lower(value)) text_pattern_ops) WHERE ended_at IS NULL;
+CREATE INDEX person_external_ref_begins ON people.person_external_ref (lower(value) text_pattern_ops);
+CREATE INDEX person_external_ref_ends ON people.person_external_ref (reverse(lower(value)) text_pattern_ops);
 CREATE INDEX entry_credential_person ON access.entry_credential (person_id);
 
 -- A desk or a door people come in by.
@@ -403,7 +410,6 @@ CREATE CONSTRAINT TRIGGER sale_paid AFTER INSERT ON desk.sale DEFERRABLE INITIAL
 
 INSERT INTO billing.ledger_account VALUES
   ('desk_sales', 'Desk sales', 'income'),
-  ('sales_tax', 'Sales tax to pay over', 'liability'),
   ('drawer_difference', 'Drawer over and short', 'expense')
 ON CONFLICT (code) DO NOTHING;
 

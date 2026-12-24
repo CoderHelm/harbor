@@ -21,6 +21,7 @@ You see at once whether somebody may come in, and the visit is written down.
 | **Checked in** | Nothing. The visit is written down. |
 | **May come in** | You found them by name. Press **Check in**, or Enter. |
 | **Check first** | Something has to be settled: a paper to sign, a bill that is not paid or a plan for other hours. The blue button settles it, such as **Sign here** or **Charge** with the name of the card. |
+| **Scan it again** | Only a part of the card may have arrived. Nobody is let in and nobody is refused. |
 | **No entry** | No plan opens this club now, or somebody at the club blocked the person. The reason is there, and the button that solves it, such as **Renew** or **End the freeze**. |
 
 To let somebody in although Harbor says no, press **Let in anyway** and choose the reason. Your name stays with it. It takes the right to make exceptions. Without it the desk says that a manager can let them in.
@@ -65,11 +66,16 @@ Press **Take a photo** under the letters of the name. The browser asks once whet
 | --- | --- |
 | 8 of 1,204. Keep typing. | Many people match. Add letters, or use the phone number. |
 | There is no birth date | Your role may not look at members. The photo and the plan still tell them apart. |
-| This card is not assigned to anyone. | Type the name, open the person and press **Give it to** and their name. |
+| **Scan it again** | The scanner did not send the whole number. It says nothing about the person. Scan the card once more, slowly. |
+| Nothing matches that code. | The card was read whole and is nobody's. Type the name, open the person and press **Give it to** and their name. |
 | The wrong person was let in | Open them under **Came in** and press **Undo**. It works for ten minutes. |
 | **No entry**, because of a block | The desk cannot get past a block. Somebody who may edit members [lifts it](../members/block.md). |
 
-**More**, **Check ins** opens the list of everybody who came in, with who let them in and why.
+## When cards are often not read
+
+**More**, **Check ins** opens the list of everybody who came in or was not let in, with the reason. **Cards not read** shows for each desk and door how many scans of the last 7 days did not arrive whole. A scanner that fails more than once in fifty scans stands there in red. Clean its glass, and look at its cable or battery.
+
+Harbor's own codes say where they begin and how long they are. For the cards you already have, somebody who may change access opens **Access**, presses **Change** and writes how many **letters and digits a card** has, such as 8. Harbor then waits for a slow scanner, and knows at the first scan whether a card is nobody's or was not read. Without it, a number that nobody has is asked for twice.
 
 ## Next
 

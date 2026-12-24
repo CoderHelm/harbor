@@ -21,6 +21,7 @@ import { JoinNow, NewMember } from "./new-member";
 import { type Answer, GuestDialog, type Panel, PersonNow } from "./person-now";
 import { TakePhoto } from "./photo";
 import { type Line as Taken, oneMore, Sell } from "./sell";
+import { LastEntries } from "./last-entries";
 import { shortWhy } from "./why";
 import "../desk.css";
 
@@ -82,6 +83,8 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const [error, setError] = useState<unknown>();
   /** A card that was scanned and is nobody's yet. It stays in hand until somebody else is scanned. */
   const [stray, setStray] = useState<string>();
+  /** What was scanned last and is nobody's. When the same comes once more, it was read whole. */
+  const unread = useRef<string>(undefined);
   const [adding, setAdding] = useState(false);
   const [panel, setPanel] = useState<Panel | "drawer">();
   const [basket, setBasket] = useState<Taken[]>([]);
@@ -158,17 +161,19 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
 
   const add = (item: Schemas["Shelf"]) => { setBasket((b) => oneMore(b, item)); setSelling(true); };
   // Things are scanned faster than they are answered. Each waits for the one before, and none is lost.
-  const scan = useKeptInTurn((value: string, key) => ask(api.POST("/v1/desk/scan", { headers: key, body: { club_id: club.id, point_id: point?.id, text: value } })), (answer, value) => {
+  const scan = useKeptInTurn(({ value, hand }: { value: string; hand?: boolean }, key) => ask(api.POST("/v1/desk/scan", { headers: key, body: { club_id: club.id, point_id: point?.id, text: value, again: unread.current === value, by_hand: hand } })), (answer, { value }) => {
     refresh();
+    const cut = answer.entry?.reason === "not_read";
+    unread.current = answer.kind === "unknown" ? value : undefined;
     const a = answer.card, who = a ? `${a.first_name} ${a.last_name}` : answer.guest?.name;
     // What is being filled in stays. The scan is still done, and is said.
     const others = sale.current && now !== undefined && a?.person_id !== person;
     if (dialogOpen() || adding || panel === "join" || (others && !answer.item)) {
-      toast(answer.item ? `${answer.item.name} was not added. Finish this first.` : !who ? answer.words ?? "This card is not assigned to anyone." : answer.entry?.let_in ? `${who} is checked in.` : `${who}: ${a ? shortWhy(a.decision.reason).toLowerCase() : "expected guest"}.`);
+      toast(answer.item ? `${answer.item.name} was not added. Finish this first.` : !who ? answer.words ?? "Nothing matches that code." : answer.entry?.let_in ? `${who} is checked in.` : `${who}: ${a ? shortWhy(a.decision.reason).toLowerCase() : "expected guest"}.`);
     } else if (answer.item) add(answer.item);
-    else if (answer.kind === "unknown") { show(answer, true); setText(value); setStray(value); } else { show(answer, true); setStray(undefined); }
-  }, (e, value) => { setError(e); setText((t) => t || value); });
-  const send = (value: string) => { scan(value); setText(""); setError(undefined); };
+    else if (cut) { show(answer, true); setStray(undefined); field.current?.focus(); } else if (answer.kind === "unknown") { show(answer, true); setText(value); setStray(value); } else { show(answer, true); setStray(undefined); }
+  }, (e, { value }) => { setError(e); setText((t) => t || value); });
+  const send = (value: string, hand?: boolean) => { scan({ value, hand }); setText(""); setError(undefined); };
   const sample = useSample(club.id, send, setError);
 
   const found = useQuery({
@@ -193,7 +198,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     if (to !== undefined) { e.preventDefault(); setAt(to); return; }
     if (e.key !== "Enter") return;
     e.preventDefault();
-    if (!text.trim()) { if (!now && !adding && !sale.current) goNext(); } else if (!isName && at === 0) send(text.trim()); else if (ready) hits[hand]?.do(); else setEager(text.trim());
+    if (!text.trim()) { if (!now && !adding && !sale.current) goNext(); } else if (!isName && at === 0) send(text.trim(), true); else if (ready) hits[hand]?.do(); else setEager(text.trim());
   };
   // Enter was pressed before the answer came.
   useEffect(() => {
@@ -202,7 +207,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     else if (ready) { setEager(""); hits[0]?.do(); }
   });
   useDeskKeys({
-    search: () => field.current, live: Boolean(opening || (now && now.kind !== "unknown")) && !typed && !adding && panel !== "join", onScan: send, onEscape: () => safely(clear),
+    search: () => field.current, live: Boolean(opening || (now && now.kind !== "unknown")) && !typed && !adding && panel !== "join", lengths: floor.data?.card_lengths, onScan: send, onEscape: () => safely(clear),
     onType: (letters) => { if (adding || panel === "join") return; setText((t) => t + letters); field.current?.focus(); },
   });
   useEffect(() => {
@@ -215,7 +220,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const close = () => setPanel(undefined), again = () => { close(); if (card) read(card.person_id); };
   const centre = () => {
     if (typed.length > 1) return (
-      <Found hits={hits} hand={hand} onHand={setAt} of={found.data && { shown: found.data.people.length, total: found.data.total, more: found.data.more }} none={!ready ? null : now?.kind === "unknown" ? <><strong>{now.words ?? "This card is not assigned to anyone."}</strong> Type a name to give it to somebody.</> : isName ? "Nobody by that name." : "Press Enter to look it up as a card."} />
+      <Found hits={hits} hand={hand} onHand={setAt} of={found.data && { shown: found.data.people.length, total: found.data.total, more: found.data.more }} none={!ready ? null : now?.kind === "unknown" ? <><strong>{now.words}</strong> Type a name to give it to somebody.</> : isName ? "Nobody by that name." : "Press Enter to look it up as a card."} />
     );
     if (adding) return <NewMember club={club} onRead={(id) => read(id)} onGuest={() => { setAdding(false); setPanel("guest"); }} onClose={clear} />;
     if (opening) return <div className="desk-opening" aria-busy="true"><h2>{opening}</h2><Loading rows={4} /></div>;
@@ -226,7 +231,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
         selling={basket.length > 0} onNext={goNext} onDone={(answer) => { setNow(answer); refresh(); }} onClear={clear}
       />
     );
-    return <Ready club={club} onGuest={guest} onAddGuest={() => setPanel("guest")} onNext={floor.data?.waiting.length ? goNext : undefined} onSample={sample} />;
+    return <Ready club={club} unread={now?.entry && "reason" in now.entry && now.entry.reason === "not_read" ? now.words : undefined} onGuest={guest} onAddGuest={() => setPanel("guest")} onNext={floor.data?.waiting.length ? goNext : undefined} onSample={sample} />;
   };
   return (
     <div className="desk">
@@ -287,14 +292,15 @@ function Clock({ zone }: { zone: string }) {
 }
 
 /** Between two people: who is expected, and what is on next. */
-function Ready({ club, onGuest, onAddGuest, onNext, onSample }: { club: Club; onGuest: (g: Schemas["Guest"]) => void; onAddGuest: () => void; onNext?: () => void; onSample?: () => void }) {
+function Ready({ club, unread, onGuest, onAddGuest, onNext, onSample }: { club: Club; /** The last scan told nothing about the person who holds the card. */ unread?: string | null; onGuest: (g: Schemas["Guest"]) => void; onAddGuest: () => void; onNext?: () => void; onSample?: () => void }) {
   const guests = useQuery({ queryKey: ["guests", club.id], queryFn: () => ask(api.GET("/v1/desk/guests", { params: { query: { club_id: club.id } } })) });
   const expected = guests.data?.filter((g) => !g.used_at && !g.cancelled_at) ?? [];
   return (
     <div className="desk-ready">
-      <h2>Ready to scan</h2>
+      {unread ? <div className="verdict again" role="status"><Icon name="stop" size={28} /><div><strong>Scan it again</strong><span>{unread.replace(/ Scan it again\.$/, "")} This says nothing about the person.</span></div></div> : <h2>Ready to scan</h2>}
       <div className="desk-acts">{onSample && <Button kind="main" onClick={onSample}>Scan a sample card</Button>}{onNext && <Button kind={onSample ? undefined : "main"} onClick={onNext}>Next in line</Button>}<Button onClick={onAddGuest}>Add a guest</Button></div>
       <NextClasses club={club} most={8} onFresh={() => undefined} />
+      <LastEntries club={club.id} />
       {expected.length > 0 && (
         <section className="desk-expected" aria-label="Guests expected today">
           <h2>Guests expected today</h2>

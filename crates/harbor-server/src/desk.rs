@@ -13,7 +13,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::access::{AtClub, Club, Found, at_desk, facts, may_enter, rule, who};
+use crate::access::{AtClub, Club, Found, at_desk, facts, may_enter, read, rule, who};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::debts;
@@ -366,6 +366,12 @@ pub struct Scan {
     pub point_id: Option<Uuid>,
     /// What the scanner typed.
     pub text: String,
+    /// The same was read here a moment ago and nobody was found, so it is the whole number.
+    #[serde(default)]
+    pub again: bool,
+    /// Somebody typed the number, and no scanner read it. When nobody has it, nothing is written down.
+    #[serde(default)]
+    pub by_hand: bool,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -379,7 +385,8 @@ pub struct ScanAnswer {
     pub entry: Option<EntryRow>,
     /// They were already scanned a moment ago, so nothing new was written.
     pub again: bool,
-    /// For `unknown`: what to say.
+    /// For `unknown`: what to say. The reason in `entry` is `not_read` when the card has to be scanned again, and `unknown` when
+    /// it was read whole and is nobody's.
     pub words: Option<String>,
 }
 
@@ -473,8 +480,18 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let tx = &mut change.tx;
     let (club, now, actor) = (Club::read(tx, body.club_id).await?, Utc::now(), caller.actor());
     point_at(tx, body.point_id, club.id).await?;
-    let mut answer = match who(tx, text, club.id, now).await? {
-        Some(Found::Person(person, how)) => {
+    // The barcode of an item is looked for first where nobody has the number, so that it is not taken for a part of a card.
+    let item = match who(tx, text, club.id, now).await? {
+        None => stock::by_barcode(tx, text, club.id).await?,
+        Some(_) => None,
+    };
+    let found = match item {
+        Some(item) => Err(item),
+        None => Ok(read(tx, text, club.id, now, body.again || body.by_hand).await?),
+    };
+    let mut answer = match found {
+        Err(item) => ScanAnswer { item: Some(item), ..empty("item") },
+        Ok(Found::Person(person, how)) => {
             hold(tx, person).await?;
             let mut card = card(tx, person, &club, now).await?;
             let recent: Option<(Uuid, DateTime<Utc>)> = sqlx::query_as(
@@ -508,21 +525,36 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             }
             ScanAnswer { card: Some(card), entry: Some(entry), again, ..empty("person") }
         }
-        Some(Found::Guest(id)) => {
+        Ok(Found::Guest(id)) => {
             let guest = guest(tx, id).await?;
             match guest {
                 Some(g) if g.club_id == club.id => ScanAnswer { guest: Some(g), ..empty("guest") },
-                _ => ScanAnswer { words: Some("This guest pass is not for this club.".into()), ..empty("unknown") },
+                _ => {
+                    let decision = EntryDecision::no("other_club", "This guest pass is not for this club.");
+                    let new = NewEntry {
+                        club: club.id,
+                        point: body.point_id,
+                        person: None,
+                        guest: None,
+                        let_in: false,
+                        how: "guest",
+                        decision: &decision,
+                        overruled: false,
+                        note: None,
+                    };
+                    ScanAnswer { entry: Some(record(tx, &actor, new).await?), words: Some(decision.words), ..empty("unknown") }
+                }
             }
         }
-        Some(Found::No(person, decision)) => {
+        Ok(Found::No(None, decision)) if body.by_hand => ScanAnswer { words: Some(decision.words), ..empty("unknown") },
+        Ok(Found::No(person, decision)) => {
             let new = NewEntry {
                 club: club.id,
                 point: body.point_id,
                 person,
                 guest: None,
                 let_in: false,
-                how: if person.is_some() { "card" } else { "code" },
+                how: if person.is_none() && harbor_core::access::is_code(text) { "code" } else { "card" },
                 decision: &decision,
                 overruled: false,
                 note: None,
@@ -541,10 +573,6 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
                 ..empty("unknown")
             }
         }
-        None => match stock::by_barcode(tx, text, club.id).await? {
-            Some(item) => ScanAnswer { item: Some(item), ..empty("item") },
-            None => ScanAnswer { words: Some("Nothing matches that code.".into()), ..empty("unknown") },
-        },
     };
     if let Some(card) = answer.card.as_mut() {
         card.todos.sort_by_key(|t| ["note", "sign", "owes", "pay_expired"].iter().position(|c| *c == t.code).unwrap_or(9));
@@ -709,6 +737,8 @@ pub struct EntryFilter {
     pub person_id: Option<Uuid>,
     /// Only those let in, or only those refused.
     pub let_in: Option<bool>,
+    /// Only those with this reason, such as `not_read`.
+    pub reason: Option<String>,
     /// The id of the last entry you have, for more.
     pub after: Option<Uuid>,
     pub limit: Option<i64>,
@@ -738,6 +768,7 @@ pub async fn entries(State(app): State<App>, caller: Caller, Query(q): Query<Ent
     let mut entries: Vec<EntryRow> = sqlx::query_as(crate::db::fixed(format!(
         "{ENTRY} WHERE ($1::uuid IS NULL OR e.club_id = $1) AND ($2::uuid IS NULL OR e.person_id = $2) AND ($3::boolean IS NULL OR e.let_in = $3)
            AND ($4::uuid IS NULL OR (e.happened_at, e.id) < (SELECT happened_at, id FROM access.entry WHERE id = $4)) AND ($5::uuid[] IS NULL OR e.club_id = ANY($5))
+           AND ($7::text IS NULL OR e.reason = $7)
          ORDER BY e.happened_at DESC, e.id DESC LIMIT $6"
     )))
     .bind(q.club_id)
@@ -746,6 +777,7 @@ pub async fn entries(State(app): State<App>, caller: Caller, Query(q): Query<Ent
     .bind(q.after)
     .bind(&clubs)
     .bind(limit + 1)
+    .bind(&q.reason)
     .fetch_all(&mut *db)
     .await?;
     let next = (entries.len() as i64 > limit).then(|| entries[limit as usize - 1].id);
@@ -762,6 +794,57 @@ pub async fn entries(State(app): State<App>, caller: Caller, Query(q): Query<Ent
         }
     };
     Ok(Json(EntryPage { entries, next, in_today }))
+}
+
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct Reading {
+    pub club_id: Uuid,
+    pub club: String,
+    /// The desk or the door. Empty for entries that name none.
+    pub point_id: Option<Uuid>,
+    pub point: Option<String>,
+    /// Everything that was scanned there.
+    pub scans: i64,
+    /// Scans that were not read completely.
+    pub not_read: i64,
+    /// Cards that were read whole and are nobody's.
+    pub nobodys: i64,
+    /// When a scan was not read the last time.
+    pub last_not_read: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ReadingFilter {
+    pub club_id: Option<Uuid>,
+    /// How many days back. 7 when left out, and 31 at most.
+    pub days: Option<i32>,
+}
+
+/// How well cards are read at each desk and door, the worst first.
+#[utoipa::path(get, path = "/v1/desk/readings", operation_id = "listReadings", tag = "Front desk", params(ReadingFilter), responses((status = 200, body = Vec<Reading>)))]
+pub async fn readings(State(app): State<App>, caller: Caller, Query(q): Query<ReadingFilter>) -> Result<Json<Vec<Reading>>> {
+    let clubs = caller.clubs("desk.use")?;
+    if let Some(id) = q.club_id {
+        caller.need_at("desk.use", id)?;
+    }
+    Ok(Json(
+        sqlx::query_as(
+            "SELECT s.club_id, c.name AS club, s.point_id, p.name AS point, s.scans, s.not_read, s.nobodys, s.last_not_read FROM (
+               SELECT e.club_id, e.point_id, count(*) AS scans, count(*) FILTER (WHERE e.reason = 'not_read') AS not_read,
+                 count(*) FILTER (WHERE e.reason = 'unknown') AS nobodys, max(e.happened_at) FILTER (WHERE e.reason = 'not_read') AS last_not_read
+               FROM access.entry e WHERE e.how IN ('card', 'code') AND e.happened_at > now() - make_interval(days => $1)
+                 AND ($2::uuid IS NULL OR e.club_id = $2) AND ($3::uuid[] IS NULL OR e.club_id = ANY($3))
+               GROUP BY e.club_id, e.point_id) s
+             JOIN platform.club c ON c.id = s.club_id LEFT JOIN access.point p ON p.id = s.point_id
+             ORDER BY s.not_read::float8 / s.scans DESC, s.scans DESC, c.name, p.name LIMIT 200",
+        )
+        .bind(q.days.unwrap_or(7).clamp(1, 31))
+        .bind(q.club_id)
+        .bind(&clubs)
+        .fetch_all(&app.pool)
+        .await?,
+    ))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

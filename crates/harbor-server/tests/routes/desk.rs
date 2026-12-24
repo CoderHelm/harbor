@@ -19,6 +19,7 @@ fn desk() -> Vec<Route> {
         ("findAtDesk", May("desk.use", Named), Value::from(format!("club_id={NOBODY}&text=x"))),
         ("readDeskCard", May("desk.use", Named), at(NOBODY)),
         ("listEntries", May("desk.use", Its), none()),
+        ("listReadings", May("desk.use", Its), none()),
         ("recordEntry", May("desk.use", Named), json!({ "club_id": NOBODY, "person_id": NOBODY, "let_in": true })),
         ("undoEntry", May("desk.use", Its), none()),
         ("listGuests", May("desk.use", Named), at(NOBODY)),

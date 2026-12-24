@@ -255,7 +255,8 @@ async fn members_and_websites_have_no_address_in_an_install(pool: PgPool) {
     let w = World::new(pool).await;
     let ada = w.sign_in("ada@example.com", &[]).await;
     let bearer = format!("Bearer {}", ada["access_token"].as_str().unwrap());
-    let key = auth::create_key(&w.app.pool, "all", &auth::PERMISSIONS.iter().map(|p| p.to_string()).collect::<Vec<_>>()).await.unwrap();
+    let for_a_key: Vec<String> = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect();
+    let key = auth::create_key(&w.app.pool, "all", &for_a_key).await.unwrap();
     let staff = format!("harbor={}", w.admin().await.token());
     let rows = || async {
         sqlx::query_scalar::<_, i64>(
@@ -269,11 +270,16 @@ async fn members_and_websites_have_no_address_in_an_install(pool: PgPool) {
     for (method, path) in common::closed(w.club) {
         for (name, value) in [("authorization", bearer.as_str()), ("x-harbor-key", &w.key), ("x-api-key", &key), ("cookie", &staff), ("accept", "*/*")] {
             for server in [router(w.app.clone()), router_with(w.app.clone(), w.parts.clone())] {
-                let r = Request::builder().method(method.as_str()).uri(&path).header("origin", SITE).header("x-harbor-request", "1");
-                let r = r.header(name, value).header("content-type", "application/json").body(Body::from(r#"{"email":"ada@example.com"}"#)).unwrap();
-                let reply = server.oneshot(r).await.unwrap();
-                assert_eq!(reply.status(), 404, "{method} {path} with {name}");
-                assert!(!reply.headers().contains_key("access-control-allow-origin"), "{method} {path}");
+                let ask = async |path: &str| {
+                    let r = Request::builder().method(method.as_str()).uri(path).header("origin", SITE).header("x-harbor-request", "1");
+                    let r = r.header(name, value).header("content-type", "application/json").body(Body::from(r#"{"email":"ada@example.com"}"#)).unwrap();
+                    let (head, body) = server.clone().oneshot(r).await.unwrap().into_parts();
+                    (head.status, head.headers, axum::body::to_bytes(body, 100_000).await.unwrap())
+                };
+                let reply = ask(&path).await;
+                assert_eq!(reply.0, 404, "{method} {path} with {name}");
+                // Not a header more or less than an address that nobody ever thought of.
+                assert_eq!(reply, ask("/v1/nothing-here").await, "{method} {path} with {name}");
             }
         }
     }

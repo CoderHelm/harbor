@@ -113,14 +113,15 @@ pub fn folder(files: &[(&str, &str)]) -> Folder {
     f
 }
 
-/// Every address of members and of other websites, with each method it has and the question a browser asks first.
+/// Every address of members and of other websites, with every method and the question a browser asks first.
 pub fn closed(club: uuid::Uuid) -> Vec<(String, String)> {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut all: Vec<(String, String)> = ["email", "code", "person"].map(|p| ("POST".into(), format!("/v1/oauth/{p}"))).into();
     for (path, methods) in spec["paths"].as_object().unwrap().iter().filter(|(path, _)| open::is_closed(path)) {
         let path = path.replace("{id}", &uuid::Uuid::nil().to_string());
-        all.push(("OPTIONS".into(), path.clone()));
-        all.extend(methods.as_object().unwrap().keys().map(|m| (m.to_uppercase(), path.clone())));
+        // Also with a method it does not have.
+        assert!(!methods.as_object().unwrap().is_empty(), "{path}");
+        all.extend(["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map(|m| (m.into(), path.clone())));
     }
     for area in ["/v1/me", "/v1/oauth/", "/v1/public/", "/v1/apps"] {
         assert!(all.iter().any(|(_, path)| path.starts_with(area)), "{area}");
