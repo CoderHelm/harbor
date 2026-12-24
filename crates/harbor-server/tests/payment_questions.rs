@@ -1965,6 +1965,7 @@ async fn regular_work_that_stays_undone_sets_off_an_alarm(pool: PgPool) {
 
     // What fails once and then works is nobody's trouble.
     run(&b, "CREATE SEQUENCE tries").await;
+    run(&b, "GRANT USAGE ON SEQUENCE tries TO harbor_app").await;
     run(&b, "CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT CASE WHEN nextval('tries') = 1 THEN 1 / (nextval('tries') - 2) = 1 ELSE true END $$").await;
     assert_eq!(alarms(&app).await, (vec![], vec![]));
     let tried: i64 = sqlx::query_scalar("SELECT last_value FROM tries").fetch_one(&b.w.pool).await.unwrap();
