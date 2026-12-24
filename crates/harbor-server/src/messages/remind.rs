@@ -174,7 +174,7 @@ pub async fn run(app: &App) -> Result<()> {
 /// day are one message.
 async fn papers_run_out(app: &App, actor: &Value, ahead: i32) -> Result<()> {
     let clubs: Vec<(Uuid, NaiveDate)> = sqlx::query_as(crate::db::fixed(format!(
-        "{SENDING} SELECT club_id, since FROM sending s WHERE EXISTS (SELECT 1 FROM documents.requirement r WHERE r.ended_at IS NULL AND r.renew_months IS NOT NULL AND (r.club_id IS NULL OR r.club_id = s.club_id))"
+        "{SENDING} SELECT club_id, since FROM sending s WHERE EXISTS (SELECT 1 FROM documents.requirement r WHERE r.ended_at IS NULL AND r.renew_months IS NOT NULL AND (cardinality(r.club_ids) = 0 OR s.club_id = ANY(r.club_ids)))"
     )))
     .fetch_all(&app.pool)
     .await?;

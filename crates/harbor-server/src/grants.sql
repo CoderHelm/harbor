@@ -11,9 +11,10 @@ REVOKE UPDATE ON billing.ledger_entry, platform.audit_log, catalog.version, cata
 GRANT USAGE ON SCHEMA access, desk, documents, messages TO harbor_app;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA access, desk, documents, messages TO harbor_app;
 GRANT DELETE ON documents.document, documents.answer, documents.forget_request TO harbor_app; -- the database checks that their time is up
+GRANT DELETE ON documents.requirement_draft, documents.signing_due, documents.rule_due, documents.rule_tally TO harbor_app; -- drafts, and what the numbers are worked out from
 GRANT DELETE ON access.plan_access, desk.club_pay_method, desk.item_barcode TO harbor_app;
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA desk TO harbor_app;
-REVOKE UPDATE ON access.entry, access.entry_undone, desk.sale, desk.sale_line, desk.sale_payment, desk.balance_payment, desk.drawer_refund, desk.deposit_part, desk.stock_movement, documents.document, documents.answer, messages.consent, platform.webhook_try FROM harbor_app;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA desk, documents TO harbor_app;
+REVOKE UPDATE ON documents.requirement_change, access.entry, access.entry_undone, desk.sale, desk.sale_line, desk.sale_payment, desk.balance_payment, desk.drawer_refund, desk.deposit_part, desk.stock_movement, documents.document, documents.answer, messages.consent, platform.webhook_try FROM harbor_app;
 -- these follow a person whose two records become one, and the database checks that it is so
 GRANT UPDATE (person_id) ON access.entry, desk.sale, messages.consent TO harbor_app;
 GRANT UPDATE (person_id, signer_person_id) ON documents.document TO harbor_app;

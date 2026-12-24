@@ -185,7 +185,7 @@ async fn a_link_to_sign_is_written_to_the_signer_and_kept_by_nobody(pool: PgPool
     let p = place(pool).await;
     p.sends().await;
     let waiver = p.template("waiver", "Waiver", "At your own risk.", json!([])).await;
-    p.made("/v1/document-requirements", json!({ "template_id": waiver })).await;
+    p.asks_for(json!({ "template_id": waiver })).await;
     p.made(&format!("/v1/people/{}/sign-links", p.leo), json!({ "address": "https://elsewhere.example.com/", "send": true })).await;
     assert!(p.one::<String>("SELECT body FROM messages.message").await.contains("https://harbor.example.com/sign#"), "whatever address a program names");
     let token = p.one::<String>("SELECT substring(body FROM '/sign#(\\S+)') FROM messages.message").await;

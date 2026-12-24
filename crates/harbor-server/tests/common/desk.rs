@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{Client, app, with_key, with_person};
+use super::{Browser, Client, app, with_key, with_person};
 
 pub struct Place {
     pub app: App,
@@ -158,6 +158,13 @@ impl Place {
         assert_eq!(r.status, 201, "{path}: {}", r.body);
         r.body
     }
+    /// Asks for a signature. Only a person can.
+    pub async fn asks_for(&self, body: Value) -> Value {
+        let staff = with_person(&self.app, &["documents.read", "documents.write", "content.publish"]).await;
+        let r = staff.send("POST", "/v1/document-requirements", Some(body)).await;
+        assert_eq!(r.status, 201, "{}", r.body);
+        r.body
+    }
     pub async fn scan(&self, text: &str) -> Value {
         let r = self.post("/v1/desk/scan", json!({ "club_id": self.club, "point_id": self.desk, "text": text })).await;
         assert_eq!(r.status, 200, "{}", r.body);
@@ -222,4 +229,21 @@ pub async fn keyed(who: &Client, path: &str, version: Option<i64>, body: Value) 
     let c = c.with("idempotency-key", &Uuid::now_v7().to_string());
     let c = if let Some(v) = version { c.with("if-match", &format!("\"{v}\"")) } else { c };
     c.send("POST", path, Some(body)).await
+}
+
+/// Somebody with these permissions, each at these clubs. None is every club.
+pub async fn works(p: &Place, name: &str, may: &[(&str, Option<Vec<Uuid>>)]) -> Browser {
+    let mut roles = Vec::new();
+    for (permission, clubs) in may {
+        let role = format!("{permission} only");
+        sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ($1, ARRAY[$2]) ON CONFLICT DO NOTHING")
+            .bind(&role)
+            .bind(permission)
+            .execute(&p.app.pool)
+            .await
+            .unwrap();
+        roles.push((role, clubs.clone()));
+    }
+    let roles: Vec<(&str, Option<Vec<Uuid>>)> = roles.iter().map(|(r, c)| (r.as_str(), c.clone())).collect();
+    Browser::staff(&p.app, &format!("{name}@example.com"), &roles).await
 }

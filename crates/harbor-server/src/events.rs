@@ -227,6 +227,7 @@ pub const MADE: &[&str] = &[
     "rental.declined",
     "rental.withdrawn",
     "requirement.added",
+    "requirement.changed",
     "requirement.ended",
     "right_proof.noted",
     "role.added",

@@ -55,7 +55,7 @@ async fn signs(phone: &Client) -> Reply {
 async fn a_text_begins_at_midnight_by_the_clock_of_each_club(pool: PgPool) {
     let p = place(pool).await;
     let waiver = p.template("waiver", "Waiver", "The first text.", json!([])).await;
-    p.made("/v1/document-requirements", json!({ "template_id": waiver, "each_version": true })).await;
+    p.asks_for(json!({ "template_id": waiver, "each_version": true })).await;
     in_zone(&p, p.club, BEHIND).await;
     in_zone(&p, p.other_club, BEHIND).await;
     let today: NaiveDate = p.one("SELECT platform.last_today()").await;
@@ -118,7 +118,7 @@ async fn a_text_that_waits_can_be_called_off_and_is_not_passed_over(pool: PgPool
     // The only text of a paper somebody has to sign stays.
     let made = p.made("/v1/document-templates", json!({ "name": "Pool", "kind": "waiver", "title": "Pool", "body": "Walk." })).await;
     assert_eq!(publish(&p.staff, id(&made), 1, on(3)).await.status, 200);
-    p.made("/v1/document-requirements", json!({ "template_id": id(&made) })).await;
+    p.asks_for(json!({ "template_id": id(&made) })).await;
     assert_eq!(p.staff.get(&format!("/v1/people/{}/papers?club_id={}", p.ada, p.club)).await.body["needed"], json!([]), "its day has not come");
     assert_eq!(p.post(&format!("/v1/document-templates/{}/call-off", id(&made)), json!({ "number": 1 })).await.status, 409);
 }
@@ -248,7 +248,7 @@ async fn a_paper_that_runs_out_is_written_about_once_and_not_when_it_was_signed_
     sql(&p, "UPDATE messages.club_rule SET sends_from = now() - interval '60 days'").await;
     let db = &p.app.pool;
     let waiver = p.template("waiver", "Waiver", "I agree.", json!([])).await;
-    p.made("/v1/document-requirements", json!({ "template_id": waiver, "renew_months": 12 })).await;
+    p.asks_for(json!({ "template_id": waiver, "renew_months": 12 })).await;
     let (ben, eva) = (person(db, p.club, "Ben", "1990-01-01").await, person(db, p.club, "Eva", "1990-01-01").await);
     email(db, ben, "ben@example.com").await;
     email(db, eva, "eva@example.com").await;
