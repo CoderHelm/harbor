@@ -109,9 +109,8 @@ pub async fn plans(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Pl
     let clubs = caller.clubs("people.read")?;
     let plans = sqlx::query_as(
         "WITH held AS (
-           SELECT m.plan_id, m.state, l.amount_minor, l.currency FROM memberships.membership m
-           LEFT JOIN memberships.membership_price_line l ON l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= current_date)
-           WHERE $1::uuid[] IS NULL OR m.club_id = ANY($1)),
+           SELECT m.plan_id, x.usual_minor AS amount_minor, x.currency FROM memberships.membership m JOIN memberships.prices_on($1, NULL) x ON x.membership_id = m.id
+           WHERE m.state IN ('active', 'frozen')),
          n AS (SELECT plan_id, count(*) FILTER (WHERE state IN ('active', 'frozen')) AS live, count(*) FILTER (WHERE state = 'frozen') AS frozen,
                  count(*) FILTER (WHERE state = 'ended') AS ended FROM memberships.membership
                WHERE $1::uuid[] IS NULL OR club_id = ANY($1) GROUP BY plan_id)
@@ -119,7 +118,7 @@ pub async fn plans(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Pl
            coalesce(n.live, 0) AS live, coalesce(n.frozen, 0) AS frozen, coalesce(n.ended, 0) AS ended, u.amount_minor AS usual_minor, u.currency::text AS currency,
            (SELECT min(r.source_key) FROM platform.import_record r WHERE r.target_id = p.id AND r.file = 'plans') AS old_id
          FROM catalog.plan p LEFT JOIN n ON n.plan_id = p.id
-         LEFT JOIN LATERAL (SELECT amount_minor, currency FROM held WHERE plan_id = p.id AND state IN ('active', 'frozen') AND amount_minor IS NOT NULL
+         LEFT JOIN LATERAL (SELECT amount_minor, currency FROM held WHERE plan_id = p.id AND amount_minor IS NOT NULL
            GROUP BY amount_minor, currency ORDER BY count(*) DESC, amount_minor LIMIT 1) u ON true
          ORDER BY live DESC, p.name, p.id",
     ).bind(clubs).fetch_all(&app.pool).await?;

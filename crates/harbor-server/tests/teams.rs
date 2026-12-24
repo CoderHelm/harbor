@@ -30,6 +30,7 @@ use harbor::imports::run_folder;
 use harbor::reader::outside::{self, Outside};
 use harbor::signin::PasswordPage;
 use harbor::{auth, db};
+use harbor_core::format::{HARBOR_SOURCE, MANIFEST, manifest};
 use http_body_util::BodyExt;
 use routes::Asks::Nothing;
 use routes::NOBODY;
@@ -1545,6 +1546,200 @@ async fn old_payments_exceptions_and_card_readers_stay_in_their_team(pool: PgPoo
         let r = a.send(method, path, (!body.is_null()).then(|| body.clone())).await;
         assert!(![400, 401, 404].contains(&r.status.as_u16()), "{method} {path}: {} {}", r.status, r.body);
         assert!(*method != "DELETE" || r.status == 204, "{path}: {} {}", r.status, r.body);
+    }
+    s.end().await;
+}
+
+/// Loads two members of a club, each on a plan of their own. Harbor's own files keep their ids, so every team that loads
+/// these has the same club and the same plans.
+async fn bring_members(app: &App, [club, solo, family]: [Uuid; 3], members: [(Uuid, &str); 2]) {
+    let mut people = String::from("id,first_name,last_name,birth_date\n");
+    let mut memberships = String::from("id,plan_id,club_id,payer_person_id,state,starts_on,ends_on,commitment_ends_on,billed_through,amount,currency\n");
+    for ((person, amount), plan) in members.iter().zip([solo, family]) {
+        people += &format!("{person},Cleo,Moss,1990-05-06\n");
+        memberships += &format!("{person},{plan},{club},{person},active,2025-01-07,,,,{amount},USD\n");
+    }
+    let mut files = folder(&[
+        ("clubs", &format!("id,name,time_zone,currency,country\n{club},Tidewater North,America/New_York,USD,US\n")),
+        (
+            "plans",
+            &format!(
+                "id,name,description,billing_cadence,commitment_months,notice_days,people_covered\n{solo},Solo,,monthly,,,1\n{family},Family,,monthly,,,4\n"
+            ),
+        ),
+        ("people", &people),
+        ("memberships", &memberships),
+    ]);
+    files.insert(MANIFEST.into(), manifest(HARBOR_SOURCE).into_bytes());
+    let done = run_folder(app, &files, "members", false, &actor()).await.unwrap();
+    assert!(done.failure.is_none() && done.counts.iter().all(|c| c.refused == 0), "{:?} {}", done.failure, json!(done.counts));
+}
+
+/// Every price a team has, published or not, and what its members pay.
+async fn prices(pool: &PgPool) -> Vec<String> {
+    let sql = "SELECT 'version ' || t::text FROM catalog.version t UNION ALL SELECT 'draft ' || t::text FROM catalog.draft t
+               UNION ALL SELECT 'from import ' || t::text FROM catalog.price_from_import t UNION ALL SELECT 'line ' || t::text FROM memberships.membership_price_line t ORDER BY 1";
+    sqlx::query_scalar(sql).fetch_all(pool).await.unwrap()
+}
+
+/// Asks with a session, or with a key when there is one.
+async fn asked(v: &mut Visitor, key: Option<&str>, version: &Value, (method, path, body): &(&str, String, Value)) -> Reply {
+    v.extra = vec![("if-match".into(), format!("\"{version}\"")), ("idempotency-key".into(), Uuid::now_v7().to_string())];
+    v.extra.extend(key.map(|k| ("x-api-key".to_string(), k.to_string())));
+    let reply = v.send(method, path, (!body.is_null()).then(|| body.clone())).await;
+    v.extra.clear();
+    reply
+}
+
+/// The draft price of a plan, as the page for new members shows it.
+async fn draft_price(v: &mut Visitor, plan: Uuid) -> Value {
+    let page = v.get("/v1/prices-for-new-members").await.body;
+    page["prices"].as_array().unwrap().iter().find(|p| p["plan_id"] == json!(plan)).cloned().unwrap_or_default()
+}
+
+/// What a plan costs at the desk, or nothing when it has no published price.
+fn price_at_the_desk(plans: &Value, plan: Uuid) -> Value {
+    plans.as_array().unwrap().iter().find(|p| p["id"] == json!(plan)).unwrap()["price"]["price_minor"].clone()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn sales_and_prices_stay_in_their_team_also_when_the_ids_are_the_same(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut a = s.team("tidewater", "ada@example.com").await;
+    let mut b = s.team("saltmarsh", "ben@example.com").await;
+    let (of_a, of_b) = (s.app("tidewater").await, s.app("saltmarsh").await);
+    let ids: [Uuid; 3] = std::array::from_fn(|_| Uuid::now_v7());
+    let [club, solo, _] = ids;
+    let [one, two, three, four] = std::array::from_fn(|_| Uuid::now_v7());
+    bring_members(&of_a, ids, [(one, "49.00"), (two, "90.00")]).await;
+    bring_members(&of_b, ids, [(three, "61.00"), (four, "99.00")]).await;
+    let all: Vec<String> = auth::PERMISSIONS.iter().map(|p| p.to_string()).collect();
+    let key_a = auth::create_key(&of_a.pool, "everything", &all).await.unwrap();
+    let key_b = auth::create_key(&of_b.pool, "everything", &all).await.unwrap();
+    a.at("tidewater");
+    b.at("saltmarsh");
+    let mut program = s.visitor();
+
+    // One team publishes a price and sells at it. Its other price is still a draft.
+    let publish = |draft: &Value| json!({ "prices": [{ "id": draft["id"], "version": draft["version"] }] });
+    let sale = |person: Uuid| json!({ "plan_id": solo, "club_id": club, "holder_id": person, "payer_id": person, "reason": "Walked in" });
+    let published = draft_price(&mut a, solo).await;
+    assert_eq!(published["amount_minor"], 4900, "{published}");
+    let r = a.post("/v1/prices-for-new-members/publish", publish(&published)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let mut sold = sale(two);
+    sold["shown"] = a.post("/v1/memberships/preview", sold.clone()).await.body["plan_price"].clone();
+    let r = asked(&mut a, None, &Value::Null, &("POST", "/v1/memberships".into(), sold.clone())).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let its_sale = r.body["id"].as_str().unwrap().to_string();
+
+    let asks = |draft: &Value| {
+        let (id, published) = (draft["id"].as_str().unwrap(), published["id"].as_str().unwrap());
+        let amount = json!({ "values": { "amount": { "amount_minor": 100, "currency": "USD" } } });
+        [
+            ("GET", format!("/v1/memberships/{its_sale}"), Value::Null),
+            ("GET", format!("/v1/content/{published}"), Value::Null),
+            ("GET", format!("/v1/content/{published}/history"), Value::Null),
+            ("GET", format!("/v1/content/{id}"), Value::Null),
+            ("POST", format!("/v1/memberships/{its_sale}/changes/preview"), json!({ "kind": "cancel" })),
+            ("POST", format!("/v1/memberships/{its_sale}/changes"), json!({ "kind": "cancel", "reason": "x" })),
+            ("PATCH", format!("/v1/content/{id}/draft"), amount),
+            ("POST", format!("/v1/content/{id}/publish"), json!({})),
+            ("POST", "/v1/prices-for-new-members/publish".into(), publish(draft)),
+        ]
+    };
+    // Selling and changing a membership are for a person who signed in. A key is asked for the rest.
+    let takes_a_person = |(method, path, _): &(&str, String, Value)| *method == "POST" && path.starts_with("/v1/memberships") && !path.ends_with("/preview");
+    let lists = [
+        format!("/v1/plans-for-sale?club_id={club}"),
+        "/v1/prices-for-new-members".into(),
+        format!("/v1/prices-for-new-members?club_id={club}"),
+        "/v1/prices-for-new-members/step".into(),
+    ]
+    .map(|path| ("GET", path, Value::Null));
+    let family = draft_price(&mut a, ids[2]).await;
+    assert_eq!(family["amount_minor"], 9000, "{family}");
+    let version = &family["version"];
+
+    let before = (everything(&of_a.pool).await, everything(&of_b.pool).await, prices(&of_a.pool).await, prices(&of_b.pool).await);
+    // What opens the first team opens nothing at the address of the other, whatever is asked for.
+    let mut stranger = s.visitor();
+    stranger.jars.insert(format!("saltmarsh.{BASE}"), a.cookies_of("tidewater"));
+    for ask in asks(&family).iter().chain(&lists) {
+        for (v, key) in [(&mut stranger, None), (&mut program, Some(&*key_a))] {
+            let r = asked(v.at("saltmarsh"), key, version, ask).await;
+            assert_eq!((r.status.as_u16(), &r.body["type"]), (401, &json!("signed_out")), "{} {}: {}", ask.0, ask.1, r.body);
+        }
+    }
+    for (v, key) in [(&mut b, None), (&mut program, Some(&*key_b))] {
+        v.at("saltmarsh");
+        // By id there is nothing of the first team here, for somebody who may do everything.
+        for ask in asks(&family).iter().filter(|ask| key.is_none() || !takes_a_person(ask)) {
+            let r = asked(v, key, version, ask).await;
+            assert_eq!((r.status.as_u16(), &r.body["type"]), (404, &json!("not_found")), "{} {}: {}", ask.0, ask.1, r.body);
+        }
+        // The same questions about the same plan and club are answered with this team's own prices.
+        let [plans, page, at_club, step] = &lists;
+        let plans = asked(v, key, version, plans).await.body;
+        assert_eq!(price_at_the_desk(&plans, solo), Value::Null, "{plans}");
+        for ask in [page, at_club] {
+            let page = asked(v, key, version, ask).await.body;
+            let mut drafts: Vec<i64> = page["prices"].as_array().unwrap().iter().map(|p| p["amount_minor"].as_i64().unwrap()).collect();
+            drafts.sort_unstable();
+            assert_eq!(drafts, [6100, 9900], "{page}");
+        }
+        assert_eq!(asked(v, key, version, step).await.body["text"], "Prices for new members: 0 of 2 published.");
+        for ask in ["/v1/memberships/preview", "/v1/memberships"].map(|path| ("POST", path.to_string(), sale(four))) {
+            if key.is_some() && takes_a_person(&ask) {
+                continue;
+            }
+            let r = asked(v, key, version, &ask).await;
+            assert_eq!((r.status.as_u16(), &r.body["type"]), (409, &json!("no_price")), "{}: {}", ask.1, r.body);
+        }
+    }
+    assert_eq!((everything(&of_a.pool).await, everything(&of_b.pool).await, prices(&of_a.pool).await, prices(&of_b.pool).await), before);
+
+    // With a price of its own the second team sells at that one, and not at what the first was shown.
+    let own = draft_price(&mut b, solo).await;
+    let r = b.post("/v1/prices-for-new-members/publish", publish(&own)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let mut wish = sale(four);
+    wish["shown"] = sold["shown"].clone();
+    let r = asked(&mut b, None, version, &("POST", "/v1/memberships".into(), wish.clone())).await;
+    assert_eq!((r.status.as_u16(), &r.body["type"]), (409, &json!("price_changed")), "{}", r.body);
+    for (v, key) in [(&mut b, None), (&mut program, Some(&*key_b))] {
+        // Somebody of the first team is nobody here.
+        let r = asked(v, key, version, &("POST", "/v1/memberships/preview".into(), sale(two))).await;
+        assert!([404, 422].contains(&r.status.as_u16()), "{} {}", r.status, r.body);
+    }
+    wish["shown"] = b.post("/v1/memberships/preview", wish.clone()).await.body["plan_price"].clone();
+    assert_eq!(wish["shown"]["price_minor"], 6100, "{}", wish["shown"]);
+    let r = asked(&mut b, None, version, &("POST", "/v1/memberships".into(), wish)).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+
+    // New files for one team change its draft and nothing of the other, in either direction.
+    let theirs = (everything(&of_b.pool).await, prices(&of_b.pool).await);
+    bring_members(&of_a, ids, [(one, "52.00"), (two, "95.00")]).await;
+    assert_eq!((everything(&of_b.pool).await, prices(&of_b.pool).await), theirs);
+    let family = draft_price(&mut a, ids[2]).await;
+    assert_eq!(family["amount_minor"], 9500, "{family}");
+    let theirs = (everything(&of_a.pool).await, prices(&of_a.pool).await);
+    bring_members(&of_b, ids, [(three, "64.00"), (four, "97.00")]).await;
+    assert_eq!((everything(&of_a.pool).await, prices(&of_a.pool).await), theirs);
+    assert_eq!(draft_price(&mut b, ids[2]).await["amount_minor"], 9700);
+    for (v, price) in [(&mut a, 4900), (&mut b, 6100)] {
+        let plans = v.get(&lists[0].1).await.body;
+        assert_eq!(price_at_the_desk(&plans, solo), price, "{plans}");
+    }
+
+    // At home all of it is there, so it was the wall that said no.
+    for (v, key) in [(&mut a, None), (&mut program, Some(&*key_a))] {
+        v.at("tidewater");
+        for ask in asks(&family).iter().chain(&lists).filter(|ask| key.is_none() || !takes_a_person(ask)) {
+            let r = asked(v, key, &family["version"], ask).await;
+            assert!(![400, 401, 404].contains(&r.status.as_u16()), "{} {}: {} {}", ask.0, ask.1, r.status, r.body);
+            assert!(ask.0 != "GET" || r.status == 200, "{}: {} {}", ask.1, r.status, r.body);
+        }
     }
     s.end().await;
 }

@@ -430,8 +430,7 @@ pub async fn payers(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<
            FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
              LEFT JOIN billing.payment_method u ON u.account_id = w.account_id AND u.is_default AND billing.usable(u, billing.today($1))
            WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= billing.today($1)) AND c.billing_cadence <> 'once'
-             AND ((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.ends_on IS NULL) > 0
-               OR EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.membership_id = m.id AND b.amount_minor > 0 AND (b.ends_on IS NULL OR b.ends_on >= billing.today($1)))))
+             AND memberships.pays_from(m.id, billing.today($1)))
          SELECT w.payer AS id, w.person_id, w.name, w.state, w.label, r.reason, r.actor ->> 'name' AS reason_by
          FROM (SELECT DISTINCT ON (p.payer, p.account_id) p.*, t.label,
              CASE WHEN p.collect = 'invoice' THEN 'invoice' WHEN t.id IS NULL THEN 'missing' WHEN t.proof = 'matched' THEN 'matched' ELSE 'unproven' END AS state

@@ -128,7 +128,7 @@ pub(super) async fn told(db: &mut PgConnection, about: &MoveRow, turn: &Turn) ->
          SELECT * FROM (
            SELECT w.membership_id, c.name AS plan, w.payer, w.person_id, w.name, w.own, w.sorted_by, w.company_share, w.rest, w.made_at, w.split_id, w.share_ppm, w.fixed_minor, w.starts_on, w.ends_on,
              (SELECT source_key FROM platform.import_record r WHERE r.source = $3 AND r.file = 'people' AND r.target_id = w.person_id LIMIT 1) AS old_id,
-             coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= (SELECT platform.today($1)) AND (l.ends_on IS NULL OR l.ends_on >= (SELECT platform.today($1)))), 0)::bigint AS whole,
+             coalesce((SELECT x.amount_minor FROM memberships.price_on(m.id, (SELECT platform.today($1))) x), 0) AS whole,
              o.currency::text AS currency, (SELECT platform.today($1)) AS today, count(*) OVER (PARTITION BY m.id) > 1 AS shared, lower(p.last_name || ' ' || p.first_name) AS member
            FROM w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id JOIN catalog.plan c ON c.id = m.plan_id
            LEFT JOIN people.person p ON p.id = o.person_id

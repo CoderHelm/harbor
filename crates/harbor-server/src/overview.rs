@@ -87,10 +87,9 @@ pub async fn overview(State(app): State<App>, caller: Caller, Query(q): Query<St
     .await?;
     let clubs = sqlx::query_as(
         "SELECT c.id, c.name, count(m.id) FILTER (WHERE m.state = 'active') AS active, count(m.id) FILTER (WHERE m.state = 'frozen') AS frozen,
-           coalesce(sum(l.amount) FILTER (WHERE m.state = 'active' AND p.billing_cadence = 'monthly'), 0)::bigint AS monthly_minor, c.currency::text AS currency
+           coalesce(sum(l.amount_minor) FILTER (WHERE m.state = 'active' AND p.billing_cadence = 'monthly'), 0)::bigint AS monthly_minor, c.currency::text AS currency
          FROM platform.club c LEFT JOIN memberships.membership m ON m.club_id = c.id LEFT JOIN catalog.plan p ON p.id = m.plan_id
-         LEFT JOIN LATERAL (SELECT sum(amount_minor) AS amount FROM memberships.membership_price_line
-           WHERE membership_id = m.id AND currency = c.currency AND (ends_on IS NULL OR ends_on >= current_date)) l ON true
+         LEFT JOIN memberships.prices_on($1, NULL) l ON l.membership_id = m.id AND l.currency = c.currency
          WHERE c.state <> 'closed' AND ($1::uuid[] IS NULL OR c.id = ANY($1)) GROUP BY c.id ORDER BY active DESC, c.name",
     )
     .bind(&mine)
