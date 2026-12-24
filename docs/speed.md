@@ -38,6 +38,8 @@ When you change `DatabaseMax`, the database learns the new number of connections
 
 A request that finds no free connection waits up to four seconds. Then it gets the answer `503` with `busy` and may be sent again after a few seconds. People see "Harbor is busy right now". What they typed stays on the page, and pressing again never charges or books twice: see [errors](developers/errors.md).
 
+A single question to the database may take 25 seconds. Then the database stops it and the answer is `503` with `too_long`. This holds for the pages and the API. Imports, billing runs and other long work have as long as they need. A change that was stopped may be sent again with the same `Idempotency-Key`, which never makes it twice.
+
 Requests beyond `RequestsAtOnce` do not reach Harbor at all. AWS turns them away, and an [alarm](alarms.md#refused-requests) tells you.
 
 ## See how fast it is

@@ -5,7 +5,7 @@
  * None comes from one request that failed, and an install that nobody uses sends none. When it is
  * over, a rule at the end of this file sends one line that says so.
  *
- * Only Failing takes an update back. Slow answers do not: in the ten minutes after an update every
+ * Only Failing takes an update back. Many people at once do not, see there. Slow answers do not either: in the ten minutes after an update every
  * function starts anew and nothing is at hand yet, so a good release would be slow as well.
  */
 import { arn, att, NAME, policy, ref, sub, when } from "./names.mjs";
@@ -64,9 +64,15 @@ export function alarms(add, resources) {
 
   // --------------------------------------------------------------- answers
   const gateway = (name) => metric("AWS/ApiGateway", name, { ApiId: ref("Gateway") });
-  // An update that sets this off within ten minutes is taken back.
+  // An update that sets this off within ten minutes is taken back, and that must never happen because many people
+  // came at once. So the requests Lambda turned away are left out of what the gateway calls failed. Should the
+  // gateway not count them there, that would hide as many real failures. The second sum has those: a function that
+  // broke off, and answers of 500 and more that Harbor gave itself (watch.rs). AWS takes a missing number for 0.
   alarm("Failing", "failing", "Harbor is failing requests. Open Harbor yourself. If it was updated in the last ten minutes, AWS is already taking that back.", "failing-requests",
-    { ...gateway("5xx"), Statistic: "Sum", ...over(5, 60, 2, 2) });
+    worked("MAX([failed - away, broke + own])", {
+      failed: [gateway("5xx"), "Sum"], away: [metric("AWS/Lambda", "Throttles", { FunctionName: ref("Api") }), "Sum"],
+      broke: [metric("AWS/Lambda", "Errors", { FunctionName: ref("Api") }), "Sum"], own: [{ Namespace: sub(NAME), MetricName: "failed" }, "Sum"],
+    }, 60, over(5, 60, 2, 2)));
   // Ten times what is aimed for. A single slow page, a cold start or a quiet night does not count.
   alarm("Slow", "slow", "Pages take longer than two seconds. See whether a large import or a billing run is going on, and how busy the database is.", "slow-answers",
     worked("IF(asked >= 50, wait, 0)", { asked: [gateway("Count"), "Sum"], wait: [gateway("Latency"), "p95"] }, 300, over(2000, 300, 3, 3)));
