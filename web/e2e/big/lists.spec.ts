@@ -366,6 +366,7 @@ test("the panel of a club shows its whole week, and sets hours where there are n
   await expect(panel.getByText("New Year's Day")).toBeVisible();
   await expect(panel.getByRole("link", { name: "Edit hours" })).toBeVisible();
   await page.getByRole("link", { name: "Not set", exact: true }).click();
+  await expect(row(page, 1)).toContainText("Not set");
   await row(page, 1).locator(".lead a").click();
   await panel.getByRole("button", { name: "Set hours" }).click();
   await expect(page.getByRole("dialog", { name: "New club hours" })).toBeVisible();
