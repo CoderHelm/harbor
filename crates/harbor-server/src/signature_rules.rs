@@ -13,7 +13,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::types::Json as Stored;
-use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{FromRow, PgConnection, PgPool, Postgres, QueryBuilder, Transaction};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -174,7 +174,7 @@ pub struct RuleChange {
 
 /// People, each counted once, of the clubs the caller may see.
 #[derive(Clone, Copy, Default, Serialize, Deserialize, FromRow, ToSchema)]
-pub struct RuleCount {
+pub struct SignatureCount {
     pub must_sign: i64,
     pub signed: i64,
     /// Nobody can say whether they have to sign before their birth date is known. They are in neither of the other numbers.
@@ -203,9 +203,9 @@ pub struct SignatureRule {
     pub state: String,
     /// By what is in force. A draft says how many it would be.
     #[serde(flatten)]
-    pub now: RuleCount,
+    pub now: SignatureCount,
     /// How many once the changes are published. Null when there are none.
-    pub after: Option<RuleCount>,
+    pub after: Option<SignatureCount>,
     /// The numbers are still being counted.
     pub counting: bool,
     /// Somebody who may not publish it asked for that.
@@ -223,7 +223,6 @@ struct Row {
     template_kind: String,
     state: String,
     code: i32,
-    draft_code: Option<i32>,
     template_id: Uuid,
     club_ids: Vec<Uuid>,
     counted_at: Vec<Uuid>,
@@ -283,8 +282,8 @@ impl Row {
     fn told(self) -> SignatureRule {
         SignatureRule {
             said: self.said(),
-            now: RuleCount { must_sign: self.must_sign, signed: self.must_sign - self.missing, age_unknown: self.unsure },
-            after: (self.state == "changed").then_some(RuleCount {
+            now: SignatureCount { must_sign: self.must_sign, signed: self.must_sign - self.missing, age_unknown: self.unsure },
+            after: (self.state == "changed").then_some(SignatureCount {
                 must_sign: self.then_must,
                 signed: self.then_must - self.then_missing,
                 age_unknown: self.then_unsure,
@@ -839,25 +838,32 @@ pub async fn people(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .map(|w| crate::people::like(w)[1..].to_string())
         .collect();
     let first = line.is_none();
-    let (last_name, first_name, after) = line.map_or((None, None, None), |(l, f, i)| (Some(l), Some(f), Some(i)));
-    let mut rows: Vec<RulePerson> = sqlx::query_as(fixed(format!(
-        "WITH s AS (SELECT id, last_name, first_name, clubs FROM documents.signing WHERE {column} @> ARRAY[$1] AND ($2::uuid[] IS NULL OR clubs && $2)
-           AND ($3::text IS NULL OR (last_name, first_name, id) > ($3, $4, $5)) AND (SELECT coalesce(bool_and(last_name LIKE w OR first_name LIKE w), true) FROM unnest($6::text[]) w)
-           ORDER BY last_name, first_name, id LIMIT $7)
-         SELECT p.id, p.first_name || ' ' || p.last_name AS name, p.birth_date, s.last_name, s.first_name,
-           (SELECT value FROM people.person_contact WHERE person_id = p.id AND kind = 'email' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1) AS email,
-           (SELECT name FROM platform.club WHERE id = ANY(s.clubs) AND ($2::uuid[] IS NULL OR id = ANY($2)) ORDER BY name LIMIT 1) AS club
-         FROM s JOIN people.person p ON p.id = s.id ORDER BY s.last_name, s.first_name, s.id"
-    )))
-    .bind(rule.code)
-    .bind(at)
-    .bind(last_name)
-    .bind(first_name)
-    .bind(after)
-    .bind(&words)
-    .bind(limit + 1)
-    .fetch_all(&mut *db)
-    .await?;
+    let mut q = QueryBuilder::<Postgres>::new("WITH hit AS ");
+    // In the order of the names, somebody in the middle of the alphabet is only met after half a million others.
+    q.push(if words.is_empty() { "NOT MATERIALIZED" } else { "MATERIALIZED" });
+    q.push(" (SELECT id, last_name, first_name, clubs FROM documents.signing WHERE ");
+    q.push(column).push(" @> ARRAY[").push_bind(rule.code).push("]");
+    if let Some(at) = &at {
+        q.push(" AND clubs && ").push_bind(at.clone());
+    }
+    if let Some((last, first, id)) = line {
+        q.push(" AND (last_name, first_name, id) > (").push_bind(last).push(", ").push_bind(first).push(", ").push_bind(id).push(")");
+    }
+    // Each word by itself, so that an index can find it.
+    for word in &words {
+        q.push(" AND (last_name LIKE ").push_bind(word.clone()).push(" OR first_name LIKE ").push_bind(word.clone()).push(")");
+    }
+    q.push("), s AS (SELECT * FROM hit ORDER BY last_name, first_name, id LIMIT ").push_bind(limit + 1);
+    q.push(
+        ") SELECT p.id, p.first_name || ' ' || p.last_name AS name, p.birth_date, s.last_name, s.first_name,
+             (SELECT value FROM people.person_contact WHERE person_id = p.id AND kind = 'email' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1) AS email,
+             (SELECT name FROM platform.club WHERE id = ANY(s.clubs)",
+    );
+    if let Some(at) = &at {
+        q.push(" AND id = ANY(").push_bind(at.clone()).push(")");
+    }
+    q.push(" ORDER BY name LIMIT 1) AS club FROM s JOIN people.person p ON p.id = s.id ORDER BY s.last_name, s.first_name, s.id");
+    let mut rows: Vec<RulePerson> = q.build_query_as().fetch_all(&mut *db).await?;
     let more = rows.len() as i64 > limit;
     rows.truncate(limit as usize);
     let next = match rows.last().filter(|_| more) {
