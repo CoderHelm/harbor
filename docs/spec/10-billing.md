@@ -60,6 +60,8 @@ The sums are kept by day and by month. Whoever posts a line only adds a row besi
 
 `GET /v1/payments/{id}/why` says in a sentence what a charge was for and what is different from the month before. The causes are the ones the billing run wrote down when it billed, and they come to the difference.
 
+`GET /v1/payments/{id}/life` traces one payment both ways: back to its invoice, the lines, the membership and its price, and on to refunds, disputes, the payout and the entries in the books. Every state is written down when it changes, so a payment that was declined first and paid later shows both. `missing` names each step that is not known, such as a payout that has not come yet. Harbor knows the day a provider gives for a payout. It does not hear from the bank.
+
 The payment providers' side of this, such as fees and payouts, has been tried with the practice provider and not yet with a real account at Stripe or Adyen.
 
 ## Payers
