@@ -1,7 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import api, { once, type Schemas } from "../../api";
+import api, { Failure, type Schemas } from "../../api";
 import { count, many } from "../../format";
+import { useKeptEach } from "../../kept";
 import { among, type Find } from "../../lists";
 import { qualified } from "./calendar/plans";
 import { ask, changeSession, fresh, type Instructor, type Key, type Setup } from "./data";
@@ -39,7 +40,7 @@ const send = (classes: Schemas["SettleClass"][], key: Key) => ask(api.POST("/v1/
 /** Gives one class to a coach. Undo puts back whoever was on it, unless they had asked for cover: that request cannot be opened again. */
 export async function give(r: Row, to: { id: string; name: string }, key: Key) {
   const made = (await send([{ session_id: r.session_id, version: r.version, action: "assign", instructor_id: to.id, tell_members: true, tell_coaches: false }], key)).classes[0]!;
-  if (!made.done) throw new Error(made.why ?? "It could not be changed.");
+  if (!made.done) throw new Failure(made.why ?? "It could not be changed.", 409);
   return { says: `${to.name} teaches ${r.name}.`, undo: undoOf(r, made.version) };
 }
 const undoOf = (r: Row, version?: number | null) => (r.cover_id || version == null ? undefined
@@ -47,9 +48,9 @@ const undoOf = (r: Row, version?: number | null) => (r.cover_id || version == nu
 
 /** Many classes that need somebody else: what is to happen with each, and saving them in parts. */
 export function useSettle(start: (r: Row) => Choice) {
-  const client = useQueryClient(), [picked, setPicked] = useState(new Map<string, Choice>()), [tell, setTell] = useState(true), [reason, setReason] = useState("");
+  const client = useQueryClient(), each = useKeptEach(), [picked, setPicked] = useState(new Map<string, Choice>()), [tell, setTell] = useState(true), [reason, setReason] = useState("");
   const [saved, setSaved] = useState<{ n: number; of: number }>(), [error, setError] = useState<unknown>(), [failed, setFailed] = useState(new Map<string, string>());
-  const waits = useRef<{ key: Key; its: Row[]; classes: Schemas["SettleClass"][] }[]>([]);
+  const waits = useRef<{ its: Row[]; classes: Schemas["SettleClass"][] }[]>([]);
   const [stuck, setStuck] = useState(false);
   const choice = (r: Row): Choice => picked.get(r.session_id) ?? (r.can ? start(r) : { do: "leave" });
   const choose = (r: Row, c: Choice) => { setPicked((was) => new Map(was).set(r.session_id, c)); setFailed((was) => { const next = new Map(was); next.delete(r.session_id); return next; }); };
@@ -67,13 +68,13 @@ export function useSettle(start: (r: Row) => Choice) {
   const save = async (its: Row[]) => {
     const again = waits.current.length > 0, all = going(its), total = waits.current.length ? waits.current.reduce((n, p) => n + p.its.length, 0) : all.length;
     // A part without an answer goes again with the same key, as it may have arrived.
-    if (!waits.current.length) waits.current = Array.from({ length: Math.ceil(all.length / PART) }, (_, n) => all.slice(n * PART, (n + 1) * PART)).map((part) => ({ key: once(), its: part, classes: part.map(body) }));
+    if (!waits.current.length) waits.current = Array.from({ length: Math.ceil(all.length / PART) }, (_, n) => all.slice(n * PART, (n + 1) * PART)).map((part) => ({ its: part, classes: part.map(body) }));
     const done: Row[] = [], back: (() => Promise<void>)[] = [], bad = new Map(again ? failed : []);
     let whole = true, sure = true;
     setError(undefined); setSaved({ n: 0, of: total });
     try {
       for (let part = waits.current[0]; part; part = waits.current[0]) {
-        const made = await send(part.classes, part.key);
+        const made = await each(part.its.map((r) => r.session_id).join(), (key) => send(part.classes, key));
         for (const [n, r] of part.its.entries()) {
           const m = made.classes.find((x) => x.session_id === r.session_id);
           if (!m?.done) { bad.set(r.session_id, m?.why ?? "It could not be changed."); continue; }

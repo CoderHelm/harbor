@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import api from "../../../api";
+import api, { Failure } from "../../../api";
 import { count, many } from "../../../format";
 import { Button, Dialog, Effect, Empty, Failed, Loading, Panel, PickerButton, Problem, Tick, toast } from "../../../ui";
 import { ask, type Instructor, longDay, type Setup, useChange } from "../data";
@@ -71,7 +71,7 @@ function GiveAll({ rows, coaches, setup, today, onClose }: { rows: Row[]; coache
   return (
     <Dialog title={`A coach for ${many(its.length, "class", "classes")}`} wide onClose={() => { if (!s.busy) onClose(); }}>
       <form onSubmit={(e) => { e.preventDefault(); if (!s.busy && (can.length || s.stuck)) void save(); }}>
-        {s.error ? <Failed error={s.error} /> : s.failed.size > 0 && <Failed error={new Error(`${many(s.failed.size, "class was", "classes were")} left as before. The others are saved.`)} />}
+        {s.error ? <Failed error={s.error} /> : s.failed.size > 0 && <Failed error={new Failure(`${many(s.failed.size, "class was", "classes were")} left as before. Each says why.`, 409)} />}
         <Effect title="Before you save"><p><b>{count(can.length)} of {many(its.length, "class", "classes")}</b> {can.length === 1 ? "gets" : "get"} a coach.</p>{people === 0 && <p>Nobody is booked, so nobody is told.</p>}</Effect>
         {people > 0 && <Tick label={`Tell the ${many(people, "member", "members")} booked or waiting who teaches`} checked={s.tell} disabled={fixed} onChange={(e) => s.setTell(e.target.checked)} />}
         <div className="cal-many" tabIndex={0} role="region" aria-label="Classes"><table>

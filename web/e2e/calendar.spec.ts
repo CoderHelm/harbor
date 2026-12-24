@@ -146,6 +146,28 @@ test("many classes move together, and the ones that cannot say why", async ({ pa
   await expect.poll(() => sent.filter((s) => s.method === "PATCH").length).toBe(14);
 });
 
+test("a copy whose answer is lost goes again as the same one, and each class has its own key", async ({ page }) => {
+  await start(page, "/schedule");
+  const keys: string[] = [];
+  await page.route("**/v1/schedule/sessions", async (route) => {
+    keys.push(route.request().headers()["idempotency-key"]!);
+    if (keys.length === 2) return route.abort();
+    return route.fulfill({ status: 201, json: {} });
+  });
+  for (const n of [1, 3, 5]) await page.locator(".cal-entry.published:not(.past)").nth(n).click({ modifiers: ["ControlOrMeta"] });
+  await page.getByRole("region", { name: "Chosen classes" }).getByRole("button", { name: "Copy" }).click();
+  const look = page.getByRole("dialog", { name: "Copy 3 classes" });
+  await look.getByRole("button", { name: "Copy 3 classes" }).click();
+  await expect(look).toContainText("2 classes were not changed. Each says why.");
+  await expect(look).toContainText("Not sent.");
+  await look.getByRole("button", { name: "Copy 2 classes" }).click();
+  await expect(look).toHaveCount(0);
+  expect(keys).toHaveLength(4);
+  // The first, the lost one, the lost one again, and the last.
+  expect(keys[2]).toBe(keys[1]);
+  expect(new Set(keys).size).toBe(3);
+});
+
 test("everything is done with the keys alone", async ({ page }) => {
   const sent = await start(page, "/schedule?view=day");
   const ride = block(page, /^Ride 45, 5:00/);

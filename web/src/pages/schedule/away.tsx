@@ -1,7 +1,8 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import api, { once } from "../../api";
+import api, { onceFor } from "../../api";
 import { count, many } from "../../format";
+import { useKeptEach } from "../../kept";
 import { Button, DateField, Dialog, Empty, Failed, Field, Icon, Loading, Menu, Panel, PickerField, Problem, Tick, toast } from "../../ui";
 import { ask, daySpan, fresh, longDay, loose, shortDay, useInstructors, useSetup, wrong } from "./data";
 import { dayOf, span } from "./plan";
@@ -14,7 +15,7 @@ const words = (c: Choice) => (c.do === "assign" ? c.name : c.do === "ask" ? "Ask
 export function AwayPanel({ coach, day, onClose }: { coach: { id: string; name: string }; /** The first day to begin with. */ day: string; onClose: () => void }) {
   const client = useQueryClient(), coaches = useInstructors().data ?? [], setup = useSetup().data;
   const [first, setFirst] = useState<string | null>(day), [last, setLast] = useState<string | null>(day), [hours, setHours] = useState(false), [from, setFrom] = useState("09:00"), [to, setTo] = useState("17:00"), [reason, setReason] = useState("");
-  const [key] = useState(once), [left, setLeft] = useState<Row[]>(), [saving, setSaving] = useState(false), [error, setError] = useState<unknown>(), [other, setOther] = useState<Row>();
+  const each = useKeptEach(), [left, setLeft] = useState<Row[]>(), [saving, setSaving] = useState(false), [error, setError] = useState<unknown>(), [other, setOther] = useState<Row>();
   const times = hours ? { from_time: from, to_time: to } : {}, good = Boolean(first && last && last >= first && (!hours || (from && to && (first !== last || from < to))));
   const q = useQuery({
     queryKey: ["schedule", "away", coach.id, first, last, hours && from, hours && to], enabled: good && !left && !saving, placeholderData: keepPreviousData,
@@ -27,12 +28,12 @@ export function AwayPanel({ coach, day, onClose }: { coach: { id: string; name: 
     let made: string | undefined;
     try {
       // The absence comes first. It holds also when a class cannot be settled.
-      if (!left) { made = (await ask(api.POST("/v1/instructors/{id}/away", { params: { path: { id: coach.id } }, headers: key, body: { first_day: first!, last_day: last!, ...times, reason: reason || null } }))).away.id; setLeft(its); }
+      if (!left) { made = (await each(coach.id, (key) => ask(api.POST("/v1/instructors/{id}/away", { params: { path: { id: coach.id } }, headers: key, body: { first_day: first!, last_day: last!, ...times, reason: reason || null } })))).away.id; setLeft(its); }
     } catch (e) { setError(e); setSaving(false); return; }
     const away = made;
     if (away && !going.length) {
       fresh(client);
-      toast(`${coach.name} is marked as away.${its.length ? ` ${many(its.length, "class needs", "classes need")} someone else.` : ""}`, async () => { await ask(api.POST("/v1/instructor-away/{id}/end", { params: { path: { id: away } }, headers: once() })); fresh(client); });
+      toast(`${coach.name} is marked as away.${its.length ? ` ${many(its.length, "class needs", "classes need")} someone else.` : ""}`, async () => { await ask(api.POST("/v1/instructor-away/{id}/end", { params: { path: { id: away } }, headers: onceFor(away, 1) })); fresh(client); });
       return onClose();
     }
     const now = await s.save(its);

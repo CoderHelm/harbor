@@ -87,7 +87,7 @@ tbody > tr > * { padding: var(--row) 16px var(--row) 0; border-bottom: 1px solid
 @media (min-width: 1300px) { .log:not(.few) thead th { &:nth-child(1) { width: 200px; } &:nth-child(2) { width: 50%; } } }
 /* A button in a row stands on the line of its words and does not make the row taller */
 @media (min-width: 821px) and (pointer: fine) { :where(td, .lines > li, .plain-rows > li) .button.small { margin-block: -4px; } }
-tbody th, .log td { overflow-wrap: anywhere; } .list tbody th { min-width: 168px; } .log td:last-child { overflow-wrap: break-word; } .log time { white-space: nowrap; } .log .by { display: none; }
+tbody th, .log td, .list td .code { overflow-wrap: anywhere; } .list tbody th { min-width: 168px; } .log td:last-child { overflow-wrap: break-word; } .log time { white-space: nowrap; } .log .by { display: none; }
 tbody th { color: var(--ink); font-weight: 500; } tr > :last-child { padding-right: 0; }
 .first-big::first-letter { text-transform: uppercase; } .right { text-align: right; } td.right { white-space: nowrap; } td.right small { white-space: normal; }
 .list tbody tr { position: relative; } .opens { color: inherit; font-weight: inherit; text-align: left; } .opens::after { content: ""; position: absolute; inset: 0; } .list tbody tr:hover :is(.opens, span.link), .list tr:has(.opens:focus-visible) span.link, tr[aria-current] .opens { text-decoration: underline; text-underline-offset: 3px; }

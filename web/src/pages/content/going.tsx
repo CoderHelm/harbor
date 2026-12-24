@@ -1,7 +1,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import api, { ask, Failure, once, type Schemas } from "../../api";
+import api, { ask, Failure, type Schemas } from "../../api";
+import { useKept } from "../../kept";
 import { useClub, useToday } from "../../club";
 import { ago, date, local, many, month, moment, weekdayDate } from "../../format";
 import { useMay } from "../../session";
@@ -46,12 +47,12 @@ export function Reviews() {
 function Named({ release, onClose, onDone }: { release?: Release; onClose: () => void; onDone: (release: Release) => void }) {
   const [name, setName] = useState(release?.name ?? "");
   const [on, setOn] = useState<string | null>(release?.starts_on ?? null);
-  const save = useMutation({
-    mutationFn: () => release
+  const save = useKept(
+    (_: void, key) => release
       ? ask(api.PATCH("/v1/content/releases/{id}", { params: { path: { id: release.id }, header: { "If-Match": `"${release.version}"` } }, body: { name, starts_on: on ?? "" } }))
-      : ask(api.POST("/v1/content/releases", { headers: once(), body: { name, starts_on: on ?? undefined } })),
-    onSuccess: (r) => { onDone(r); onClose(); },
-  });
+      : ask(api.POST("/v1/content/releases", { headers: key, body: { name, starts_on: on ?? undefined } })),
+    (r) => { onDone(r); onClose(); },
+  );
   const now = useToday();
   return (
     <Dialog title={release ? "Name and day" : "New release"} onClose={onClose}>
@@ -133,7 +134,7 @@ export function OneRelease() {
       {adding && <Options at={button} end label="Add a change" options={options} onChoose={(x) => change.mutate({ add: [x] })} onClose={() => { setAdding(false); button.current?.querySelector("button")?.focus(); }} />}
       {open === "name" && <Named release={r} onClose={() => setOpen(undefined)} onDone={keep} />}
       {open === "publish" && (
-        <Sure title={`Publish ${r.name}`} button={r.starts_on ? `Set for ${date(r.starts_on)}` : "Publish now"} onClose={() => setOpen(undefined)} run={async () => { keep(await ask(api.POST("/v1/content/releases/{id}/publish", { params: { path: { id }, header: { "If-Match": `"${r.version}"` } }, headers: once() }))); toast(r.starts_on ? `Set for ${date(r.starts_on)}.` : "Published."); }}>
+        <Sure title={`Publish ${r.name}`} button={r.starts_on ? `Set for ${date(r.starts_on)}` : "Publish now"} onClose={() => setOpen(undefined)} run={async () => { keep(await ask(api.POST("/v1/content/releases/{id}/publish", { params: { path: { id }, header: { "If-Match": `"${r.version}"` } } }))); toast(r.starts_on ? `Set for ${date(r.starts_on)}.` : "Published."); }}>
           {many(r.items.length, "change")} {r.items.length === 1 ? "goes" : "go"} out {r.starts_on ? `on ${date(r.starts_on)}` : "now"}, all of them or none.{r.memberships > 0 && ` ${keeps(r.memberships)}`}
         </Sure>
       )}

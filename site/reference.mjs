@@ -519,6 +519,7 @@ export const REFERENCE = [
     ] },
     { slug: "install", name: "Health and updates", object: "Updates", about: "Whether an install answers, which version it runs, and support access.", routes: [
       ["health", "Check health", "Returns whether Harbor and its database answer."],
+      ["ready", "Check that Harbor is ready", "Returns whether Harbor can read its database, for a program that asks every minute. The answer is up to five seconds old, and is `503` when it cannot. It says nothing else."],
       ["readUpdates", "Get updates", "Returns where the install stands with updates."],
       ["startUpdate", "Start an update"],
       ["readHelp", "Get support access", "Returns whether support is let in."],

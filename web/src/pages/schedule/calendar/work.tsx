@@ -1,8 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
-import api, { once } from "../../../api";
+import api, { Failure } from "../../../api";
 import { among } from "../../../lists";
 import { count, many } from "../../../format";
+import { useKeptEach } from "../../../kept";
 import { Button, Choose, DateField, Dialog, Effect, Failed, Field, PickerButton, PickerField, Problem, Tick, toast } from "../../../ui";
 import { ask, changeSession, fresh, longDay, putAhead, type useLists } from "../data";
 import { type Clash, clash, clock, clockOf, dayOf, localOf, minutesOf, type Place, placeOf, type Session, startOf, type Timetable } from "../plan";
@@ -77,7 +78,7 @@ const steps = [-120, -90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 120];
 
 /** Many at once: what is to happen, what is in the way of which, and who is told, before anything is saved. */
 function Many({ what, its, by, timetable: t, lists, names, now, onClose, onDone }: { what: Doing; its: Session[]; by?: number; timetable: Timetable; lists: Lists; names: Map<string, string>; now: number; onClose: () => void; onDone: () => void }) {
-  const client = useQueryClient();
+  const client = useQueryClient(), each = useKeptEach();
   const first = minutesOf(`${its.map((s) => dayOf(s.starts_local)).sort()[0]!}T00:00`);
   const [day, setDay] = useState<string | null>(localOf(first + (what === "copy" ? 10_080 : 0)).slice(0, 10)), [later, setLater] = useState("0");
   const [who, setWho] = useState(""), [room, setRoom] = useState(""), [reason, setReason] = useState(""), [out, setOut] = useState(new Set<string>());
@@ -122,12 +123,12 @@ function Many({ what, its, by, timetable: t, lists, names, now, onClose, onDone 
   const target = (g: Going) => (what === "coach" ? names.get(who) : what === "room" ? lists.rooms.get(room) : `${nearDay(dayOf(localOf(g.to.start)), today)}, ${clock(g.to.start % 1440)}`);
 
   const send = async ({ s, to }: Going): Promise<Session | undefined> => {
-    if (what === "cancel") { await ask(api.POST("/v1/schedule/sessions/{id}/cancel", { params: { path: { id: s.id } }, headers: once(), body: { reason } })); return undefined; }
+    if (what === "cancel") { await each(s.id, (key) => ask(api.POST("/v1/schedule/sessions/{id}/cancel", { params: { path: { id: s.id } }, headers: key, body: { reason } }))); return undefined; }
     if (what !== "copy") return changeSession(s, bodyOf(s, to));
-    await ask(api.POST("/v1/schedule/sessions", { headers: once(), body: {
+    await each(s.id, (key) => ask(api.POST("/v1/schedule/sessions", { headers: key, body: {
       activity_id: s.activity_id, club_id: s.club_id, space_id: to.space_id, minutes: s.minutes, capacity: s.capacity, turnover_minutes: s.turnover_minutes, waitlist_size: s.waitlist_size, title: s.title, note: s.note,
       staff: to.staff.map((id) => { const x = s.staff.find((w) => w.instructor_id === id); return { instructor_id: id, role: !x || x.role === "cover" ? "lead" : x.role, reason: x?.reason }; }), starts_local: localOf(to.start), publish: false,
-    } }));
+    } })));
     return undefined;
   };
   const save = async () => {
@@ -153,7 +154,7 @@ function Many({ what, its, by, timetable: t, lists, names, now, onClose, onDone 
         {what === "coach" && <PickerField label="New coach" empty="Choose a coach" find={whoCould} value={who ? [who] : []} onChange={(ids) => setWho(ids[0] ?? "")} />}
         {what === "room" && <PickerField label="New room" empty="Choose a room" find={rooms} value={room ? [room] : []} onChange={(ids) => setRoom(ids[0] ?? "")} />}
         {what === "cancel" && <Field label="Reason" hint="People who are booked can read it." value={reason} onChange={(e) => setReason(e.target.value)} />}
-        {failed.size > 0 && <Failed error={new Error(`${many(failed.size, "class was", "classes were")} not changed. The others are saved.`)} />}
+        {failed.size > 0 && <Failed error={new Failure(`${many(failed.size, "class was", "classes were")} not changed. Each says why.`, 409)} />}
         {looks && <Effect title="Before you save">
           <p><b>{count(can.length)} of {n}</b> can be {done[what]}.{stops.size > 0 && ` ${count(stops.size)} cannot.`}</p>
           <p>{what === "copy" ? "Copies are not published, and nobody is booked in them." : people > 0 ? `${many(people, "person is", "people are")} booked or waiting. ${what === "cancel" ? "They lose their places and are told. Sessions used from a pack come back." : "They keep their places and are told."}` : "Nobody is booked, so nobody is told."}</p>

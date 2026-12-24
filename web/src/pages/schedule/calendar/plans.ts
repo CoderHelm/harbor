@@ -73,7 +73,7 @@ export async function inTurn<T extends { s: Session }>(its: T[], send: (x: T) =>
     try { await send(x); } catch (e) {
       bad.set(x.s.id, e instanceof Error ? e.message : "It could not be changed.");
       // Without an answer the next ones would fail as well.
-      if (!(e instanceof Failure)) { for (const rest of its.slice(n + 1)) bad.set(rest.s.id, "Not sent."); break; }
+      if (!(e instanceof Failure) || e.status === 0) { for (const rest of its.slice(n + 1)) bad.set(rest.s.id, "Not sent."); break; }
     }
   }
   return bad;

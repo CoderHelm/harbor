@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import api, { Failure, once, type Schemas } from "../../../api";
+import api, { Failure, type Schemas } from "../../../api";
 import { count, many } from "../../../format";
+import { useKeptEach } from "../../../kept";
 import { Button, Dialog, Effect, Failed, Loading, Problem, Tick, toast } from "../../../ui";
 import { ask, fresh, inWords } from "../data";
 import { clockOf, dayOf, type Session } from "../plan";
@@ -34,7 +35,7 @@ export function partsOf(chosen: Session[], planned: Session[]): { parts: { part:
 
 /** Makes the chosen classes public, after a look at what is not ready about each. */
 export function PublishChosen({ club, its, sessions, now, onClose, onDone }: { club: string; its: Session[]; sessions: Session[]; now: string; onClose: () => void; onDone: () => void }) {
-  const client = useQueryClient(), [out, setOut] = useState(new Set<string>()), [saved, setSaved] = useState<number>(), [error, setError] = useState<unknown>();
+  const client = useQueryClient(), each = useKeptEach(), [out, setOut] = useState(new Set<string>()), [saved, setSaved] = useState<number>(), [error, setError] = useState<unknown>();
   const planned = useMemo(() => sessions.filter((s) => s.state === "planned" && s.starts_local > now), [sessions, now]), could = useMemo(() => its.filter((s) => s.state === "planned" && s.starts_local > now).toSorted(byStart), [its, now]);
   const { parts, alone } = useMemo(() => partsOf(could.filter((s) => !out.has(s.id)), planned), [could, planned, out]);
   const look = useQuery({
@@ -48,17 +49,17 @@ export function PublishChosen({ club, its, sessions, now, onClose, onDone }: { c
     let n = 0;
     setError(undefined); setSaved(0);
     try {
-      for (const p of look.data!) { await ask(api.POST("/v1/schedule/publish", { headers: once(), body: { club_id: club, ...p.part, seen: p.seen.seen, dry_run: false } })); n += p.ids.length; setSaved(n); }
+      for (const p of look.data!) { await each(p.ids.join(), (key) => ask(api.POST("/v1/schedule/publish", { headers: key, body: { club_id: club, ...p.part, seen: p.seen.seen, dry_run: false } }))); n += p.ids.length; setSaved(n); }
       toast(`${many(n, "class is", "classes are")} public.`);
       onDone();
-    } catch (e) { setError(n ? new Error(`${many(n, "class is", "classes are")} public. ${e instanceof Failure ? e.message : "The others could not be published."}`) : e); }
+    } catch (e) { setError(n ? new Failure(`${many(n, "class is", "classes are")} public. ${e instanceof Failure ? e.message : "The others could not be published."}`, 409) : e); }
     setSaved(undefined);
     fresh(client);
   };
   return (
     <Dialog title={`Publish ${many(its.length, "class", "classes")}`} wide onClose={() => { if (!busy) onClose(); }}>
       <form onSubmit={(e) => { e.preventDefault(); if (!busy && can && same && look.data && !look.isPlaceholderData) void save(); }}>
-        {error || look.error ? <Failed error={error ?? look.error} again={() => { setError(undefined); void look.refetch(); }} /> : !same && !look.isPlaceholderData ? <Failed error={new Error("The timetable has changed since. Close this and look again.")} /> : null}
+        {error || look.error ? <Failed error={error ?? look.error} again={() => { setError(undefined); void look.refetch(); }} /> : !same && !look.isPlaceholderData ? <Failed error={new Failure("The timetable has changed since. Close this and look again.", 412)} /> : null}
         <Effect title="Before you save"><p><b>{count(can)} of {many(its.length, "class", "classes")}</b> can be published. Members can see and book them at once.</p>{its.length > could.length && <p>{many(its.length - could.length, "class is", "classes are")} public already, cancelled or over.</p>}</Effect>
         {could.length > 0 && !look.data && !look.error ? <Loading rows={4} /> : could.length > 0 && <div className="cal-many" tabIndex={0} role="region" aria-label="Classes"><table>
           <thead><tr><th scope="col">Class</th><th scope="col">When</th><th scope="col">Room</th><th scope="col">Look at this first</th></tr></thead>
