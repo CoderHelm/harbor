@@ -87,6 +87,13 @@ pub async fn today(db: &mut PgConnection, club: Option<Uuid>) -> sqlx::Result<Na
     sqlx::query_scalar("SELECT platform.today($1)").bind(club).fetch_one(db).await
 }
 
+/// What is read in it is from one moment, however many reads it takes and whatever others change meanwhile.
+pub async fn one_moment(pool: &PgPool) -> sqlx::Result<sqlx::PgTransaction<'static>> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    Ok(tx)
+}
+
 /// The advisory lock that keeps two loads from one source apart.
 pub fn lock_key(name: &str) -> i64 {
     use sha2::{Digest, Sha256};
