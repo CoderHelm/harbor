@@ -1237,7 +1237,7 @@ async fn collected_there(tx: &mut PgConnection, caller: &Caller, about: &MoveRow
     let invoice = change.harbor_id;
     let account: Uuid = sqlx::query_scalar("SELECT account_id FROM billing.invoice WHERE id = $1").bind(invoice).fetch_one(&mut *tx).await?;
     let payer = invoices::hold(tx, account).await?;
-    if payments::may_charge(tx, account).await? {
+    if payments::began(tx, account).await? {
         return Err(Error::conflict("Harbor charges them again. Keep it in Harbor."));
     }
     let (open, on_its_way): (i64, bool) = sqlx::query_as(
