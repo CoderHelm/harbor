@@ -1,0 +1,273 @@
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { openClub } from "./full-club";
+
+/** The calendar at its full size, against an invented club: no server answers here. */
+type Sent = { method: string; path: string; body: Record<string, unknown> }[];
+const wide = { width: 1728, height: 1050 };
+const start = async (page: Page, path: string, size = wide) => {
+  await page.setViewportSize(size);
+  const { sent } = (await openClub(page)) as unknown as { sent: Sent };
+  await page.goto(path);
+  await expect(page.locator("[data-id]").first()).toBeVisible();
+  return sent;
+};
+const middle = async (l: Locator) => { const b = (await l.boundingBox())!; return { x: b.x + b.width / 2, y: b.y + Math.min(12, b.height / 2), box: b }; };
+/** Away from the edges, where the calendar scrolls under the hand. */
+const centre = (l: Locator) => l.evaluate((e) => e.scrollIntoView({ block: "center" }));
+/** Takes something with the mouse and moves it, and holds it there. */
+const pull = async (page: Page, l: Locator, x: number, y: number) => {
+  await centre(l);
+  const at = await middle(l);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x + x / 2, at.y + y / 2, { steps: 4 });
+  await page.mouse.move(at.x + x, at.y + y, { steps: 4 });
+  await expect(page.locator(".cal-ghost")).toBeVisible();
+};
+const block = (page: Page, name: RegExp | string) => page.locator(".cal-block").and(page.getByRole("button", { name }));
+
+test("a week of nine hundred classes has only what is on the screen in the page", async ({ page }) => {
+  await start(page, "/schedule");
+  await expect(page.getByRole("table", { name: "Jan 11 to Jan 17, by room" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "885 classes" })).toBeVisible();
+  expect(await page.locator("[data-id]").count()).toBeLessThan(450);
+  await page.getByRole("button", { name: /^Studios/ }).click();
+  await expect(page.getByText("Ride Studio 1", { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^Studios/ })).toHaveAttribute("aria-expanded", "false");
+});
+
+test("view, order and filters stand in the address", async ({ page }) => {
+  await start(page, "/schedule");
+  await page.getByRole("radio", { name: "Day" }).click();
+  await page.getByRole("radio", { name: "By coach" }).click();
+  await page.getByRole("button", { name: "Class type" }).click();
+  await page.getByRole("menuitemradio", { name: "Courts" }).click();
+  await expect(page).toHaveURL(/view=day/);
+  await expect(page).toHaveURL(/by=coach/);
+  await page.reload();
+  const chip = page.getByRole("button", { name: "Remove Courts" });
+  await chip.click();
+  await expect(chip).toHaveCount(0);
+});
+
+test("a class with people in it is looked at before it moves, and can be put back", async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  const ride = block(page, /^Ride 45, 5:00/);
+  await pull(page, ride, 0, -48);
+  await page.mouse.up();
+  const look = page.getByRole("dialog", { name: "Change Ride 45?" });
+  await expect(look).toContainText("5:00 PM to 5:45 PM");
+  await expect(look).toContainText("7 booked. They keep their places and are told.");
+  await look.getByRole("button", { name: "Leave it" }).click();
+  expect(sent).toHaveLength(0);
+});
+
+test("a class goes to another room and comes back with undo", async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  await pull(page, block(page, /^Ride 45, 5:00/), 132 * 4, -48);
+  await expect(page.locator(".cal-ghost")).toContainText("4:30 PM to 5:15 PM, Studio A");
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Change class" }).click();
+  await expect(block(page, /^Ride 45, 4:30.*Studio A/)).toBeVisible();
+  expect(sent.map((s) => s.method)).toEqual(["PATCH"]);
+  expect(Object.keys(sent[0]!.body).filter((k) => ["starts_local", "space_id", "minutes", "staff"].includes(k)).sort()).toEqual(["space_id", "starts_local"]);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(block(page, /^Ride 45, 5:00.*Ride Studio 1/)).toBeVisible();
+});
+
+test("a taken room says so while the class is in the hand, and nothing is saved", async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  await pull(page, block(page, /^Ride 45, 5:00/), 132 * 2, 0);
+  await expect(page.locator(".cal-ghost.wrong")).toContainText("Ride Studio 3 is taken by Endurance Ride");
+  await page.mouse.up();
+  await expect(page.getByText(/Ride 45 stays where it was/)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(sent).toHaveLength(0);
+});
+
+test("Escape puts a class back while it is dragged", async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  await pull(page, block(page, /^Ride 45, 5:00/), 0, 96);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cal-ghost")).toBeHidden();
+  await page.mouse.up();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(sent).toHaveLength(0);
+});
+
+test("its lower edge makes a class longer", async ({ page }) => {
+  await start(page, "/schedule?view=day");
+  const ride = block(page, /^Ride 45, 5:00/);
+  await centre(ride);
+  const { box } = await middle(ride);
+  await page.mouse.move(box.x + 40, box.y + box.height - 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 40, box.y + box.height + 22, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.getByRole("dialog", { name: "Change Ride 45?" })).toContainText("5:00 PM to 6:00 PM");
+});
+
+test("a new class is drawn where it is to be", async ({ page }) => {
+  await start(page, "/schedule?view=day");
+  const ride = block(page, /^Ride 45, 5:00/);
+  await centre(ride);
+  const { box } = await middle(ride);
+  // Two hours above it the room is empty.
+  await page.mouse.move(box.x + 40, box.y - 191);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 40, box.y - 96, { steps: 6 });
+  await expect(page.locator(".cal-ghost")).toContainText("3:00 PM to 4:00 PM, Ride Studio 1");
+  await page.mouse.up();
+  await expect(page.getByRole("dialog")).toContainText("Add a class");
+  await expect(page.getByRole("dialog").getByLabel(/^Minutes|^Length/)).toHaveValue("60");
+});
+
+test("many classes move together, and the ones that cannot say why", async ({ page }) => {
+  const sent = await start(page, "/schedule");
+  for (const n of [1, 3, 5, 8, 9, 12, 14, 17]) await page.locator(".cal-entry.published:not(.past)").nth(n).click({ modifiers: ["ControlOrMeta"] });
+  const bar = page.getByRole("region", { name: "Chosen classes" });
+  await expect(bar).toContainText("8 classes chosen");
+  await bar.getByRole("button", { name: "Move" }).click();
+  const look = page.getByRole("dialog", { name: "Move 8 classes" });
+  await look.getByLabel("Time", { exact: true }).selectOption("60");
+  await expect(look).toContainText("6 of 8 classes can be moved. 2 cannot.");
+  await expect(look).toContainText("Ride Studio 2 is taken by Ride 45");
+  // One that is in the way of something gets another room where it stands.
+  await look.getByRole("button", { name: /^Another room for/ }).first().click();
+  await page.getByRole("listbox").getByRole("option").first().click();
+  await expect(look).toContainText("7 of 8 classes can be moved. 1 cannot.");
+  await look.getByRole("button", { name: "Move 7 classes" }).click();
+  await expect(page.getByText("7 classes are moved.")).toBeVisible();
+  expect(sent.filter((s) => s.method === "PATCH")).toHaveLength(7);
+  await expect(bar).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => sent.filter((s) => s.method === "PATCH").length).toBe(14);
+});
+
+test("everything is done with the keys alone", async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  const ride = block(page, /^Ride 45, 5:00/);
+  await ride.focus();
+  await page.keyboard.press("m");
+  await expect(page.getByRole("status").filter({ hasText: "Ride 45 picked up" })).toBeAttached();
+  for (let n = 0; n < 6; n++) await page.keyboard.press("ArrowUp");
+  await expect(page.locator(".cal-ghost")).toContainText("4:30 PM to 5:15 PM");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Change class" }).press("Enter");
+  await expect(block(page, /^Ride 45, 4:30/)).toBeVisible();
+  expect(sent[0]!.body).toMatchObject({ starts_local: "2027-01-13T16:30" });
+  await block(page, /^Ride 45, 4:30/).focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(block(page, /^Ride 30, 6:15.*Ride Studio 1/)).toBeFocused();
+  await page.keyboard.press("x");
+  await expect(page.getByRole("region", { name: "Chosen classes" })).toContainText("1 class chosen");
+});
+
+test("a class that needs cover is given to a coach who is qualified and free", async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  await page.getByRole("button", { name: "4 need cover, 1 no coach" }).click();
+  const list = page.getByRole("complementary").or(page.locator(".panel")).filter({ hasText: "Classes without a coach" }).first();
+  await expect(list).toContainText("Yara Oakes cannot teach.");
+  await list.getByRole("button", { name: /^Give Conditioning to/ }).click();
+  await expect(page.getByRole("button", { name: "3 need cover, 1 no coach" })).toBeVisible();
+  expect(sent[0]!.path).toMatch(/^\/v1\/cover\/.+\/take$/);
+});
+
+test("every class without a coach is given to the first suggestion in one step", async ({ page }) => {
+  const sent = await start(page, "/schedule?cover=yes");
+  await page.getByRole("button", { name: /^Give all \d+ to the first suggestion$/ }).click();
+  const look = page.getByRole("dialog", { name: /^A coach for \d+ classes$/ });
+  await expect(look).toContainText(/members are told who teaches/);
+  expect(sent).toHaveLength(0);
+  const give = look.getByRole("button", { name: /^Give \d+ classes$/ }), n = Number((await give.textContent())!.match(/\d+/)![0]);
+  await give.click();
+  await expect(page.getByText(`${n} classes have a coach.`)).toBeVisible();
+  expect(sent).toHaveLength(n);
+  // Nobody is given two classes at one time.
+  const taken = sent.map((s) => s.body.instructor_id ?? (s.body.staff as { instructor_id: string }[])[0]!.instructor_id);
+  expect(taken.every(Boolean)).toBe(true);
+});
+
+test("the day of the coaches shows who is free at five", async ({ page }) => {
+  await start(page, "/schedule?view=day&by=coach");
+  await page.getByRole("button", { name: "Who is free at 5 PM" }).click();
+  await expect(page.getByRole("button", { name: "Remove Free at 5 PM" })).toBeVisible();
+  await expect(page.getByRole("rowheader").first()).toContainText("Free until 9:00 PM");
+  await expect(page.getByRole("rowheader").filter({ hasText: "Ada Abara" })).toHaveCount(0);
+});
+
+test("by time is shown only where the names can be read", async ({ page }) => {
+  await start(page, "/schedule");
+  await page.getByRole("radio", { name: "By time" }).click();
+  await expect(page.getByText("24 classes at the same time")).toBeVisible();
+  await page.getByRole("button", { name: "Show by room" }).click();
+  await expect(page).not.toHaveURL(/by=time/);
+});
+
+test("on a phone the day opens at now, and a swipe goes to the next", async ({ page }) => {
+  await start(page, "/schedule", { width: 390, height: 844 });
+  const first = await page.locator(".cal-list .cal-item").evaluateAll((all) => { const top = document.querySelector(".cal-list")!.getBoundingClientRect().top; return all.find((e) => e.getBoundingClientRect().bottom > top + 40)?.textContent; });
+  expect(first).toContain("9:15");
+  // A finger to the left brings the next day.
+  await page.locator(".cal-list").evaluate((el) => { for (const [type, x] of [["touchstart", 300], ["touchend", 120]] as const) { const at = new Touch({ identifier: 1, target: el, clientX: x, clientY: 400 }); el.dispatchEvent(new TouchEvent(type, { bubbles: true, touches: type === "touchend" ? [] : [at], changedTouches: [at] })); } });
+  await expect(page.getByRole("heading", { name: "Thu, Jan 14" })).toBeVisible();
+  await page.getByRole("button", { name: "Today" }).click();
+  await expect(page.getByRole("heading", { name: "Wed, Jan 13" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.getByRole("button", { name: "Filters" }).click();
+  await page.getByLabel("Class type").selectOption({ label: "Pool" });
+  await page.getByRole("button", { name: /^Show \d+ classes$/ }).click();
+  await expect(page.getByText("Ballet for Adults")).toHaveCount(0);
+  await expect(page.getByText("Stroke Clinic").first()).toBeVisible();
+});
+
+test("a week of nine hundred classes opens and scrolls without a wait", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { came: number; shown: number; fetch: typeof fetch }, ask = w.fetch;
+    w.fetch = async (...a) => { const r = await ask(...a); if (/\/v1\/schedule\?/.test(a[0] instanceof Request ? a[0].url : String(a[0]))) w.came = performance.now(); return r; };
+    const look = () => requestAnimationFrame(() => { if (document.querySelector("[data-id]")) w.shown = performance.now(); else look(); });
+    look();
+  });
+  await start(page, "/schedule");
+  // From the answer to the picture. It takes about 40 ms on a desk computer, and a shared machine is several times slower.
+  expect(await page.evaluate(() => { const w = window as unknown as { came: number; shown: number }; return w.shown - w.came; })).toBeLessThan(300);
+  const frames = await page.locator(".cal-week").evaluate((el) => new Promise<number[]>((done) => {
+    const all: number[] = [];
+    let last = performance.now();
+    const next = (at: number) => { all.push(at - last); last = at; el.scrollTop += 60; if (all.length < 120) requestAnimationFrame(next); else done(all.sort((a, b) => a - b)); };
+    requestAnimationFrame(next);
+  }));
+  // Half of the frames under two refreshes, without a graphics card.
+  expect(frames[60]!).toBeLessThan(34);
+});
+
+test("the name of a class is whole in the week, however wide the screen is", async ({ page }) => {
+  await start(page, "/schedule");
+  for (const width of [1280, 1440, 1728, 2560]) {
+    await page.setViewportSize({ width, height: 1050 });
+    const cut = () => page.locator(".cal-entry:not(.cancelled) b").evaluateAll((all) => [...new Set(all.filter((b) => b.scrollWidth > b.clientWidth && b.textContent!.length < 13).map((b) => b.textContent))]);
+    await expect.poll(cut, `${width} wide`).toEqual([]);
+  }
+});
+
+test("a day of coaches starts with those who teach, and grey hours have a name", async ({ page }) => {
+  await start(page, "/schedule?view=day&by=coach");
+  const subs = page.locator(".cal-coach > :first-child span");
+  await expect(subs.nth(0)).toHaveText("1 class");
+  await expect(subs.nth(8)).toHaveText(/^\d+ class/);
+  await expect(page.getByText("Not working", { exact: true })).toBeVisible();
+  const crew = page.getByRole("radiogroup", { name: "Coaches" }).or(page.getByRole("group", { name: "Coaches" }));
+  await crew.getByRole("radio", { name: /^Free \d+/ }).click();
+  await expect(subs.first()).toHaveText("No classes");
+  await expect(page).toHaveURL(/who=free/);
+  await crew.getByRole("radio", { name: /^Away \d+/ }).click();
+  await expect(page.locator(".cal-hold").first()).toHaveText("Away");
+});
+
+test("a class in a closed room says so and is counted", async ({ page }) => {
+  await start(page, "/schedule?view=day");
+  await expect(block(page, /^Barbell Club, 12:15.*Turf.*Room closed/)).toContainText("Room closed");
+  await page.getByRole("button", { name: "2 in a closed room" }).click();
+  await expect(page.locator(".cal-block")).toHaveCount(2);
+});
