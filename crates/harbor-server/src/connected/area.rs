@@ -1,6 +1,6 @@
 //! What a connection can do for each kind of data, in words. The same for the page that connects a system and for every club.
 
-use harbor_core::acting::{About, Kind, find, pretend};
+use harbor_core::acting::{About, Kind, find};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -33,7 +33,7 @@ pub fn always_not(area: &str) -> Option<&'static str> {
 
 /// Payments go only to the invented system, until another one is shown to charge a debt once with a test payer.
 fn pays(about: &About) -> bool {
-    about.code == pretend::CODE && about.can(Kind::Pay).is_some()
+    about.passes(Kind::Pay)
 }
 
 /// What it does there, one part of a sentence each.
@@ -54,13 +54,16 @@ fn parts(area: &str, about: &About) -> Vec<&'static str> {
         }
         "classes" => &[(Kind::Book, "books"), (Kind::CancelBooking, "cancels"), (Kind::ShowUp, "marks who came")],
         "people" => &[(Kind::AddPerson, "adds members"), (Kind::ChangePerson, "changes their details")],
-        "memberships" => {
-            &[(Kind::Join, "sells memberships"), (Kind::Freeze, "freezes them"), (Kind::EndFreeze, "ends freezes"), (Kind::CancelMembership, "cancels them")]
-        }
+        "memberships" => &[
+            (Kind::Join, "sells memberships"),
+            (Kind::Freeze, "freezes memberships"),
+            (Kind::EndFreeze, "ends freezes"),
+            (Kind::CancelMembership, "cancels memberships"),
+        ],
         "payments" => &[(Kind::Pay, "takes payments for what is owed there")],
         _ => &[],
     };
-    kinds.iter().filter(|(kind, _)| about.can(*kind).is_some()).map(|(_, words)| *words).collect()
+    kinds.iter().filter(|(kind, _)| about.passes(*kind)).map(|(_, words)| *words).collect()
 }
 
 fn sentence(parts: &[&str]) -> String {
@@ -115,7 +118,8 @@ pub fn rights(code: &str) -> Vec<ConnectorRights> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use harbor_core::acting::{Connector, pretend::Pretend};
+    use harbor_core::acting::Connector;
+    use harbor_core::acting::pretend::{self, Pretend};
 
     #[test]
     fn payments_go_to_no_real_system() {
@@ -123,6 +127,7 @@ mod tests {
         assert_eq!(why_not("payments", &invented), None);
         let real = About { code: "another", ..invented };
         assert!(why_not("payments", &real).is_some_and(|why| why.contains("a charge by both")));
+        assert_eq!(of("memberships", &real, None).can, "Freezes memberships, ends freezes and cancels memberships.", "a sale takes money too");
     }
 
     #[test]

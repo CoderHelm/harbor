@@ -18,6 +18,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::connectors::plain_id;
+
 /// One change in the other system. Every id in it is the other system's own.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case")]
@@ -153,6 +155,11 @@ impl Kind {
         matches!(self, Self::Join | Self::Freeze | Self::EndFreeze | Self::CancelMembership | Self::Pay)
     }
 
+    /// Money leaves somebody's account when it is done.
+    pub fn takes_money(self) -> bool {
+        matches!(self, Self::Pay | Self::Join)
+    }
+
     pub fn text(self) -> &'static str {
         match self {
             Self::Book => "book",
@@ -236,6 +243,16 @@ pub struct Right {
     pub name: &'static str,
 }
 
+/// One call the connector may make. Any other is not made for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct May {
+    /// The act it is for. Empty for looking and asking, which change nothing.
+    pub act: Option<Kind>,
+    pub method: &'static str,
+    /// The path, with `{}` in place of an id.
+    pub path: &'static str,
+}
+
 #[derive(Clone, Debug)]
 pub struct About {
     /// The same code as the connector's reading half.
@@ -243,6 +260,8 @@ pub struct About {
     pub name: &'static str,
     pub key: KeyIn,
     pub can: &'static [Can],
+    /// Every call it makes.
+    pub calls: &'static [May],
     /// It can say whose code something is.
     pub knows_codes: bool,
     /// It can say whether somebody may come in.
@@ -266,6 +285,25 @@ impl About {
     pub fn can(&self, kind: Kind) -> Option<Find> {
         self.can.iter().find(|c| c.kind == kind).map(|c| c.find)
     }
+
+    /// Whether Harbor asks this system for it. What takes money goes only to the invented one.
+    pub fn passes(&self, kind: Kind) -> bool {
+        self.can(kind).is_some() && (self.code == pretend::CODE || !kind.takes_money())
+    }
+
+    /// Whether this call is on the list, for this act or for looking and asking.
+    pub fn allows(&self, act: Option<Kind>, call: &Call) -> bool {
+        let path = call.path.split_once('?').map_or(call.path.as_str(), |(path, _)| path);
+        self.calls.iter().any(|may| {
+            let fits = if call.changes { may.act.is_some() && may.act == act } else { may.act.is_none() || may.act == act };
+            fits && may.method == call.method && path_fits(may.path, path)
+        })
+    }
+}
+
+fn path_fits(listed: &str, path: &str) -> bool {
+    let (listed, path): (Vec<_>, Vec<_>) = (listed.split('/').collect(), path.split('/').collect());
+    listed.len() == path.len() && listed.iter().zip(&path).all(|(l, p)| if *l == "{}" { plain_id(p) } else { l == p })
 }
 
 /// What the club filled in for a system besides the key, by name.
@@ -372,7 +410,7 @@ pub struct No {
 }
 
 /// Why something that is there has no end yet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Still {
     /// A bank has yet to collect it, or can still return it. Nobody can say how it ends before the bank does.
     OnItsWay,
@@ -393,7 +431,7 @@ impl Still {
 }
 
 /// What came of an act.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Came {
     Done(Made),
     Refused(No),
@@ -406,7 +444,7 @@ pub enum Came {
 }
 
 /// What looking for it found.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Sight {
     There(Made),
     NotThere,
@@ -424,14 +462,14 @@ pub enum Drawn {
 }
 
 /// Something a program asked for there, by the mark that came with it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Marked {
     pub mark: String,
     pub act: Act,
     pub at: DateTime<Utc>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Word {
     /// Empty only when it is certain that nobody there has it. A door refuses a copied card then. A system that knows
     /// only some kinds of codes answers `Unclear` for the others.
@@ -480,7 +518,7 @@ pub fn find(code: &str) -> Option<Arc<dyn Connector>> {
 }
 
 /// How a talk ended.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Ended<T> {
     Said(T),
     /// Nothing that could change anything was sent.

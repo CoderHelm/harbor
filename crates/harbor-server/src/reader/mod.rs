@@ -2,6 +2,7 @@
 //! It only ever reads there, and it knows nothing of Harbor's own database.
 
 pub mod bring;
+pub mod carry;
 mod look;
 mod mysql;
 pub mod outside;

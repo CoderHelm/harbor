@@ -120,7 +120,7 @@ impl From<Taken> for WhatWasRead {
     }
 }
 
-type Told<T> = Result<T, Trouble>;
+pub(super) type Told<T> = Result<T, Trouble>;
 
 fn trouble(text: impl Into<String>) -> Trouble {
     Trouble { text: text.into(), pause: false }
@@ -163,16 +163,40 @@ pub struct Outside {
     team: Option<Uuid>,
     /// Lets it reach a database on this machine or in its network. Never where strangers' questions could arrive.
     local: bool,
+    /// Where the system of a test stands. A release has no such thing.
+    #[cfg(debug_assertions)]
+    pub(super) near: Vec<super::carry::Near>,
 }
 
 impl Outside {
     pub fn new(keep: Keep, work: PathBuf, local: bool) -> Self {
-        Self { keep, work, team: None, local }
+        Self {
+            keep,
+            work,
+            team: None,
+            local,
+            #[cfg(debug_assertions)]
+            near: Vec::new(),
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[must_use]
+    pub fn with_near(mut self, near: Vec<super::carry::Near>) -> Self {
+        self.near = near;
+        self
     }
 
     /// The same for one team, which reaches nothing of another.
     pub fn of_team(&self, team: Uuid) -> Self {
-        Self { keep: self.keep.within(team), work: self.work.join(team.to_string()), team: Some(team), local: self.local }
+        Self {
+            keep: self.keep.within(team),
+            work: self.work.join(team.to_string()),
+            team: Some(team),
+            local: self.local,
+            #[cfg(debug_assertions)]
+            near: self.near.clone(),
+        }
     }
 
     /// Removes what a read that was cut off left behind.
@@ -198,7 +222,7 @@ impl Outside {
                 self.clean().map_err(anyhow::Error::from)?;
             }
             Question::LookAtApp { connection, connector, settings, key, go_on } => {
-                let (it, place) = app_at(&connector, &settings)?;
+                let (it, host, place) = app_of(&connector, &settings)?;
                 let typed = match key {
                     Some(sealed) => Some(self.open(&key_of(self.team, connection), &sealed).await?),
                     None => None,
@@ -211,9 +235,12 @@ impl Outside {
                     self.keep.put(&connection.to_string(), &kept, true).await?;
                 }
                 (answer.in_app, answer.more, answer.left) = went.map_err(|s| stopped(&s, &key))?;
+                if let Some(found) = answer.in_app.as_mut().filter(|_| connector != PRETEND_CODE) {
+                    found.lacks = self.lacks(&connector, &settings, host, &key).await;
+                }
             }
             Question::ReadApp { connection, source, connector, settings, since, go_on } => {
-                let (it, place) = app_at(&connector, &settings)?;
+                let (it, _, place) = app_of(&connector, &settings)?;
                 let key = self.key(connection, &place, None).await?;
                 let asked = Asked { connection, it: &*it, settings: &settings, place, since, go_on, until };
                 (answer.in_app, answer.more, answer.left) = asked.answer(files, &key, Some(&source)).await?.map_err(|s| stopped(&s, &key))?;
@@ -290,7 +317,7 @@ impl Outside {
     }
 
     /// The key of an app, typed a moment ago or kept for this very place.
-    async fn key(&self, id: Uuid, place: &str, typed: Option<String>) -> Told<Secret> {
+    pub(super) async fn key(&self, id: Uuid, place: &str, typed: Option<String>) -> Told<Secret> {
         let key = match typed {
             Some(key) => Some(key),
             None => {
@@ -351,7 +378,7 @@ pub async fn act_in_the_demo(files: &Files, id: Uuid, question: Question) -> any
     }
     let key = Secret::new(key.unwrap_or_else(|| PRETEND_KEY.into()));
     let read = async {
-        let (it, place) = app_at(&connector, &settings)?;
+        let (it, _, place) = app_of(&connector, &settings)?;
         let asked = Asked { connection, it: &*it, settings: &settings, place, since, go_on: false, until: None };
         let (in_app, more, left) = asked.answer(files, &key, source.as_deref()).await?.map_err(|s| stopped(&s, &key))?;
         Told::Ok(Answer { in_app, more, left, ..Answer::default() })
@@ -361,12 +388,17 @@ pub async fn act_in_the_demo(files: &Files, id: Uuid, question: Question) -> any
     Ok(true)
 }
 
-/// The connector for an app, and a print of the only place its key may go to.
-fn app_at(code: &str, settings: &Settings) -> Told<(Arc<dyn Connector>, String)> {
+/// The address of an app, and a print of the only place its key may go to.
+pub(super) fn app_at(code: &str, settings: &Settings) -> Told<(String, String)> {
+    let (_, host, place) = app_of(code, settings)?;
+    Ok((host, place))
+}
+
+fn app_of(code: &str, settings: &Settings) -> Told<(Arc<dyn Connector>, String, String)> {
     let it = connectors::find(code).ok_or_else(|| trouble("This copy of Harbor has no connector for that app any more."))?;
     let host = it.host(settings).map_err(|s| trouble(s.to_string()))?;
-    let place = serde_json::to_vec(&(code, host, settings)).map_err(anyhow::Error::from)?;
-    Ok((it, hex::encode(Sha256::digest(place))))
+    let place = serde_json::to_vec(&(code, &host, settings)).map_err(anyhow::Error::from)?;
+    Ok((it, host, hex::encode(Sha256::digest(place))))
 }
 
 /// Why a read of an app stopped. An app could send the key back in what it says.

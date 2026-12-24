@@ -2,6 +2,7 @@
 
 pub mod club;
 pub mod desk;
+pub mod far;
 pub mod front;
 pub mod members;
 pub mod payer;

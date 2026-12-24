@@ -998,7 +998,7 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
             sqlx::query("UPDATE platform.person_here SET charge_from = now() WHERE turn_id = $1 AND ended_at IS NULL").bind(at).execute(&mut **tx).await?;
         }
         // Whoever nobody said anything about is not billed yet. The others do not wait for them.
-        let unsaid: Vec<&OffPayer> = all.iter().filter(|p| p.last_charge == "not_said").collect();
+        let unsaid: Vec<&OffPayer> = listed.iter().filter(|p| p.last_charge == "not_said").collect();
         for payer in &unsaid {
             let said = (settled.is_some(), None, settled.unwrap_or("The result of their last payment there is not confirmed."));
             say_last(tx, at, payer, said, &caller.actor()).await?;

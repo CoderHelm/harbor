@@ -57,6 +57,7 @@ pub async fn run() -> anyhow::Result<()> {
         "directory" => directory().await,
         "courier" => courier().await,
         "reader" => reader().await,
+        "carrier" => carrier().await,
         "operator" => operator().await,
         other => bail!("HARBOR_ROLE {other} is not known"),
     };
@@ -117,7 +118,10 @@ async fn files_of(config: &aws_config::SdkConfig, bucket: &str, role: &str, team
 
 /// Whether a team writes files of this kind itself.
 fn may_write(kind: &str) -> bool {
-    !matches!(kind, "directory/answers" | "directory/public" | "reading/answers" | "reading/public" | "reading/parts" | "incoming")
+    !matches!(
+        kind,
+        "directory/answers" | "directory/public" | "reading/answers" | "reading/public" | "reading/parts" | "reading/replies" | "reading/begun" | "incoming"
+    )
 }
 
 fn only_its_own(bucket: &str, team: uuid::Uuid) -> Value {
@@ -330,7 +334,10 @@ async fn migrate() -> Result<(), lambda_runtime::Error> {
         }
         let mut more = false;
         if let Some(base) = base()? {
-            let app = app_of(&database, Files::Bucket { client: aws_sdk_s3::Client::new(&database.config), bucket: var("HARBOR_BUCKET")?, lists: true })?;
+            let app = app_of(
+                &database,
+                Files::Bucket { client: aws_sdk_s3::Client::new(&database.config), bucket: var("HARBOR_BUCKET")?, kept: String::new(), lists: true },
+            )?;
             let teams = teams(&database, app, base, 1, 1, true)?;
             // Every team before the new program takes over. The first that cannot be updated stops the release.
             more = !teams.update_all(&db::MIGRATIONS, Some(Instant::now() + time), true).await?;
@@ -414,6 +421,23 @@ async fn reader() -> Result<(), lambda_runtime::Error> {
         for key in keys(&event.payload)? {
             let left = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default();
             reader.act_on_file(files, &key, left.saturating_sub(Duration::from_secs(45))).await?;
+        }
+        Ok::<_, lambda_runtime::Error>(json!({}))
+    }))
+    .await
+}
+
+/// Carries what people do in Harbor to the current systems of clubs. A function of its own, so that nobody waits behind
+/// a long read. It cannot reach the database.
+async fn carrier() -> Result<(), lambda_runtime::Error> {
+    let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: String::new(), lists: true };
+    let keep = Keep::Parameters { client: aws_sdk_ssm::Client::new(&config), prefix: var("HARBOR_SECRETS")? };
+    let carrier = Outside::new(keep, std::env::temp_dir().join("carrying"), false);
+    let (files, carrier) = (&files, &carrier);
+    lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
+        for key in keys(&event.payload)? {
+            carrier.carry_file(files, &key).await?;
         }
         Ok::<_, lambda_runtime::Error>(json!({}))
     }))
@@ -679,7 +703,7 @@ mod tests {
         assert_eq!(places(0), [of("directory/answers") + "/*", of("directory/public") + ".json", of("incoming") + "/*", of("reading/*") + "*"]);
         assert!(!policy["Statement"][0]["Action"].to_string().contains("Put"));
         // Never the answers, the public keys or what was brought.
-        let written = ["imports", "exports", "jobs", "moves", "photos", "images", "events", "directory/requests", "reading/requests"];
+        let written = ["imports", "exports", "jobs", "moves", "photos", "images", "events", "directory/requests", "reading/requests", "reading/errands"];
         assert_eq!(places(1), written.map(|k| of(k) + "/*"));
         for place in places(0).into_iter().chain(places(1)) {
             assert!(place.contains(&format!("/{team}")) && place.starts_with(&format!("arn:aws:s3:::{bucket}/")), "{place}");

@@ -260,7 +260,8 @@ pub async fn front(db: &mut PgConnection, club: Uuid) -> Result<ClubFront> {
         sqlx::query_as("SELECT area, runner FROM platform.run_by WHERE club_id = $1 AND activity_id IS NULL").bind(club).fetch_all(&mut *db).await?;
     let on = row.areas.unwrap_or_default();
     let heard: Vec<(String, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT area, max(decided_at) FROM platform.command WHERE club_id = $1 AND sent_at IS NOT NULL AND decided_at IS NOT NULL AND settled_by IS NULL AND NOT here GROUP BY 1
+        "SELECT area, max(decided_at) FROM platform.command WHERE club_id = $1 AND sent_at IS NOT NULL AND decided_at IS NOT NULL AND settled_by IS NULL AND NOT here
+           AND reason IS DISTINCT FROM 'not_reachable' GROUP BY 1
          UNION ALL SELECT 'access', max(asked_at) FROM access.asked WHERE club_id = $1 HAVING count(*) > 0",
     )
     .bind(club)

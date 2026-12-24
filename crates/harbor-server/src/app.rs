@@ -116,6 +116,8 @@ pub enum Job {
     Bill(Uuid),
     /// An answer from a payment provider.
     Heard(Uuid),
+    /// A reply of a club's current system that came after whoever asked had gone.
+    Carried(Uuid),
     /// Looks for what comes up, and reminds of it.
     Remind,
     /// Reads what the domain of a sender says about it.
@@ -304,6 +306,7 @@ impl App {
             Job::Preview(id) => Box::pin(billing::runs::preview(self, id)),
             Job::Bill(id) => Box::pin(async move { self.or_later(job, billing::runs::bill(self, id, deadline).await?).await }),
             Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)),
+            Job::Carried(id) => Box::pin(connected::command::answered(self, id)),
             Job::Prove(id) => Box::pin(async move { self.or_later(job, moving_payments::proving::go_on(self, id, deadline).await?).await }),
             Job::Schedule => Box::pin(self.keep_schedule(deadline)),
             Job::Keep => Box::pin(keeping::sweep(self)),

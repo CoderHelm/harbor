@@ -1,5 +1,6 @@
 //! One action for the other system: saved, sent once, and looked up when nobody knows what came of it.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use axum::Json;
@@ -10,6 +11,8 @@ use harbor_core::acting::{Act, Ask, Came, Ended, Find, Kind, Made, Marked, Sight
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
+use tokio::task::JoinSet;
+use tokio::time::Instant;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -35,6 +38,8 @@ const HELD_TOO_LONG: i64 = 600;
 const LOOKS: [i64; 6] = [5, 30, 120, 600, 1800, 3600];
 /// How often a visit is written again when the other system surely never got it. That is about a day.
 const MOST_TRIES: i32 = 28;
+/// How long one round spends on one connection. What is left is due at the next one.
+const A_ROUND: Duration = Duration::from_secs(45);
 const NOT_DONE: &str = "This was not done. Please try again.";
 const LOOK_THERE: &str = "Check for it in the other system.";
 
@@ -123,7 +128,7 @@ const PAYING: &str = "We are checking whether something about money that was ask
 /// request is the payer's, whatever the amount, the card, the bill or whoever asks.
 pub async fn open(db: &mut PgConnection, link: &Link, new: New<'_>) -> Result<Command> {
     let kind = new.act.kind();
-    if link.connector.about().can(kind).is_none() {
+    if !link.connector.about().passes(kind) {
         let words = "Harbor cannot do this in your current system. Do it there, and it shows here after the next update.";
         return Err(Error::because(409, "not_possible_there", words));
     }
@@ -232,7 +237,14 @@ async fn send(app: &App, id: Uuid) -> Result<()> {
     .await?;
     let Some(command) = mine else { return Ok(()) };
     let Some(link) = link(&mut *app.pool.acquire().await?, command.club_id).await? else { return Ok(()) };
-    match wire::act(app, &link, id, &command.act).await {
+    let came = wire::act(app, &link, id, &command.act).await;
+    took(app, &link, &command, came).await
+}
+
+/// Writes down what came back for something that was sent.
+async fn took(app: &App, link: &Link, command: &Command, came: Ended<Came>) -> Result<()> {
+    let id = command.id;
+    let written = match came {
         Ended::Said(Came::Done(made)) => decide(app, id, End::Done(made)).await,
         Ended::Said(Came::Refused(no)) => {
             let reason = serde_json::to_value(no.reason)?.as_str().unwrap_or("refused_there").to_string();
@@ -242,12 +254,35 @@ async fn send(app: &App, id: Uuid) -> Result<()> {
             tracing::warn!(command = %id, why, "nothing was done in the other system");
             decide(app, id, not_done()).await
         }
-        Ended::Said(Came::Open(still, why)) => not_known(app, &link, &command, Some((still, &why))).await,
+        Ended::Said(Came::Open(still, why)) => not_known(app, link, command, Some((still, &why))).await,
         Ended::Said(Came::Unclear(why)) | Ended::NotKnown(why) => {
             tracing::warn!(command = %id, why, "nobody knows yet what came of it");
-            not_known(app, &link, &command, None).await
+            not_known(app, link, command, None).await
         }
+    };
+    if written.is_ok() {
+        wire::written(app, link, id).await;
     }
+    written
+}
+
+/// Takes a reply that came after whoever sent the request had stopped waiting. Says whether that settled it.
+async fn came_late(app: &App, link: &Link, command: &Command) -> Result<bool> {
+    let Some(came) = wire::late(app, command.id).await? else { return Ok(false) };
+    took(app, link, command, came).await?;
+    Ok(!read(&mut *app.pool.acquire().await?, command.id).await?.is_open())
+}
+
+/// There is a reply to a request that nobody waits for any more.
+pub async fn answered(app: &App, id: Uuid) -> Result<()> {
+    let mut db = app.pool.acquire().await?;
+    let Ok(command) = read(&mut db, id).await else { return Ok(()) };
+    let Some(link) = link(&mut db, command.club_id).await? else { return Ok(()) };
+    drop(db);
+    if ["sent", "not_known"].contains(&command.state.as_str()) {
+        came_late(app, &link, &command).await?;
+    }
+    Ok(())
 }
 
 /// How long the other system may take to say what is there.
@@ -471,8 +506,8 @@ pub async fn due(app: &App) -> Result<()> {
     if let Err(e) = super::debits::again(app).await {
         tracing::error!(error = %e, "the other system could not be asked about payments");
     }
-    let ids: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT id, state FROM platform.command c WHERE (state IN ('sent', 'not_known') AND look_at <= now())
+    let all: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, state, (SELECT x.connection_id FROM platform.connected x WHERE x.club_id = c.club_id) FROM platform.command c WHERE (state IN ('sent', 'not_known') AND look_at <= now())
            OR (state = 'saved' AND coalesce(look_at, asked_at + interval '10 seconds') <= now())
            OR (state = 'refused' AND look_at <= now() AND sent_at > now() - make_interval(days => $1))
            OR (state = 'held' AND NOT EXISTS (SELECT 1 FROM platform.connected x WHERE x.club_id = c.club_id AND x.holding_until > now()))
@@ -481,11 +516,28 @@ pub async fn due(app: &App) -> Result<()> {
     .bind(RETURNS_WITHIN)
     .fetch_all(&app.pool)
     .await?;
-    for (id, state) in ids {
-        // One that cannot go on must not stop the others.
-        if let Err(e) = go_on(app, id, &state).await {
-            tracing::error!(command = %id, error = %e, "a request could not go on");
-        }
+    // A system that does not answer holds up only its own.
+    let mut each: HashMap<Option<Uuid>, Vec<(Uuid, String)>> = HashMap::new();
+    for (id, state, connection) in all {
+        each.entry(connection).or_default().push((id, state));
+    }
+    let mut working = JoinSet::new();
+    for its in each.into_values() {
+        let (app, end) = (app.clone(), Instant::now() + A_ROUND);
+        working.spawn(async move {
+            for (id, state) in its {
+                if Instant::now() >= end {
+                    break;
+                }
+                // One that cannot go on must not stop the others.
+                if let Err(e) = go_on(&app, id, &state).await {
+                    tracing::error!(command = %id, error = %e, "a request could not go on");
+                }
+            }
+        });
+    }
+    while let Some(ended) = working.join_next().await {
+        ended.map_err(|e| anyhow::anyhow!("{e}"))?;
     }
     let next: Option<DateTime<Utc>> = sqlx::query_scalar(
         "SELECT min(CASE WHEN c.state = 'held' THEN x.holding_until ELSE coalesce(c.look_at, c.asked_at + interval '10 seconds') END) FROM platform.command c LEFT JOIN platform.connected x ON x.club_id = c.club_id
@@ -575,8 +627,12 @@ async fn look(app: &App, id: Uuid) -> Result<()> {
     }
     let Some(sent_at) = command.sent_at else { return Ok(()) };
     let Some(link) = link(&mut *app.pool.acquire().await?, command.club_id).await? else { return Ok(()) };
+    if came_late(app, &link, &command).await? {
+        return Ok(());
+    }
     let late = match link.connector.about().can(command.act.kind()) {
-        Some(Find::After(late)) => Ok(i64::from(late)),
+        // It can have left as late as the last moment for sending it.
+        Some(Find::After(late)) => Ok(i64::from(late) + wire::may_leave_within(&link)),
         Some(Find::WhenThere(what)) => Err(what),
         Some(Find::ByHand(what)) => return later(app, id, LOOKS[5], Some(what)).await,
         None => return later(app, id, LOOKS[5], Some(LOOK_THERE)).await,

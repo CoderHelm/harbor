@@ -44,6 +44,16 @@ CREATE UNIQUE INDEX connected_match_move ON platform.connected_match (move_id) W
 -- how often that was saved
 ALTER TABLE platform.app_connection ADD COLUMN matches int NOT NULL DEFAULT 0;
 
+-- The calls under way to each connection. There are only a few places, so that a slow system does not take up what the
+-- others need. A place is free again at its time, whatever became of the program that had it.
+CREATE TABLE platform.connected_call (
+  connection_id  uuid NOT NULL REFERENCES platform.app_connection (id) ON DELETE CASCADE,
+  place          int NOT NULL,
+  call_id        uuid NOT NULL,
+  until          timestamptz NOT NULL,
+  PRIMARY KEY (connection_id, place)
+);
+
 -- One action for the other system, saved before anything is sent.
 CREATE TABLE platform.command (
   id           uuid PRIMARY KEY,

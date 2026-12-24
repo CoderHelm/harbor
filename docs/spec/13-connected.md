@@ -62,6 +62,23 @@ The person who asked waits up to five seconds. After that they are told that it 
 
 **Needs attention** lists every request without a confirmed result, and every refusal that the person who asked has not seen yet. A refusal stays there until staff have informed them.
 
+## Calls to the other system
+
+On an own server Harbor calls the other system itself. On AWS the API and the worker have no way out, so they leave the request as a file under `reading/errands/`. The carrier function sends it and leaves the reply. When the reply takes longer than the person waited, a job tells the worker. No function that calls out can reach Harbor's database.
+
+| Rule | How |
+| --- | --- |
+| Only to the address of the connection | HTTPS with a checked certificate. The name is looked up once and only that public address is called, never a private one. A redirect is not followed |
+| Only the calls the connector lists | Each is listed with its path and what it is for. A call that changes something is made only for its own kind of request |
+| Nothing that takes money | Payments and sales are refused before anything is opened, whatever a connector lists |
+| Sent once | The carrier writes a mark that only one can write before it sends a request. A message that a queue delivers twice finds the mark |
+| A limit on time | 8 seconds for a call and 20 for a request with all its calls. After that nothing is sent |
+| A few calls at once | 12 for each connection, and 8 of them for changes. A slow system holds up only its own clubs |
+| The key | Kept sealed, and opened only where the call is made. It is taken out of every reply before anything else reads it |
+| Who asks | The other system sees Harbor's key and nothing else: no token of a member and no address of a visitor |
+
+**Last answer** on the page of the club is the time of the last reply. It stands still when the system is down.
+
 ## Coverage by area
 
 | Area | Connected | Prepared before the switch |
@@ -127,7 +144,7 @@ The visit is written there afterwards, once. If the other system would have refu
 - **Some systems write a visit when they are asked.** A connector has to say so, and is then never asked ahead.
 - **If the other system names another person than Harbor's copy does,** the door stays shut and the desk decides.
 - **A member of a club that Harbor runs already,** at one that is still connected: Harbor decides on that membership. A block at the club counts either way.
-- **On AWS** the function that answers a door cannot call out. So a door on AWS uses 1, 3 and 4.
+- **On AWS** the question goes [through a function of its own](#calls-to-the-other-system). The time a door waits is the same, with the way there and back in it.
 
 ### Phone entry codes
 
@@ -247,6 +264,14 @@ The last column is the test that proves it.
 | A price that was not shown? | The price goes along with the request, and another one there is a refusal | `a_membership_is_sold_there_at_the_price_that_was_shown` |
 | Half of a change made? | It is refused as a whole, already in the preview | `what_the_other_system_cannot_be_told_is_refused_before_it_is_saved`, `a_name_is_changed_there_and_then_here` |
 | A booking lost? | An older delivery from the other system never removes what was done after it was taken | `an_older_update_never_undoes_a_booking` |
+| A queue delivers a request twice, or late? | One mark for each request, and nothing is sent after its time | `the_second_function_carries_a_booking_once_however_often_it_is_told`, `an_errand_that_waited_too_long_is_not_sent_and_that_is_certain` |
+| The line is cut after the other system did it? | It is looked for there, and never sent again | `an_answer_lost_on_a_real_line_is_one_booking`, `no_answer_in_its_time_is_being_checked_and_found_later` |
+| A request that goes somewhere else? | Only the public address of the connection, and no redirect | `only_the_public_address_of_a_name_is_called`, `a_system_that_sends_harbor_elsewhere_is_not_followed` |
+| A connector that asks for more than it may? | The carrier holds every call against the list, and refuses what takes money | `a_call_that_is_not_on_the_list_or_takes_money_never_leaves` |
+| The key in a log, an error or the activity? | It is taken out of every reply, and no table holds it | `the_key_of_a_connection_is_never_written_down` |
+| A member's token or address sent along? | Each call is made anew, with Harbor's own key only | `a_class_is_booked_and_cancelled_over_a_real_line` |
+| One slow system holds up the others? | A few places for each connection | `a_slow_system_holds_up_only_its_own_clubs`, `a_system_that_is_gone_refuses_at_once_and_its_last_answer_stands_still` |
+| One team uses the connection of another? | The key is kept under the team, and the request is read from the team's own place | `an_errand_of_one_team_opens_no_key_of_another` |
 | The same sent twice? | Only one sender can leave the mark, and the database refuses a second | `it_is_done_there_once_however_often_it_is_sent`, `the_database_refuses_a_second_sending` |
 | An answer lost? | It is unknown until it is found, and found by looking | `a_lost_answer_is_found_and_never_sent_again`, `not_there_counts_only_when_it_can_no_longer_arrive` |
 | A member locked out? | A timeout is never a no. The copy decides, then the desk | `no_answer_is_never_a_no`, `after_three_silences_nobody_waits_for_a_while`, `doors_go_on_through_a_switch` |
@@ -264,7 +289,7 @@ The last column is the test that proves it.
 
 ## Writing a connector
 
-A connector is a Rust type that implements `harbor_core::acting::Connector`. It can live outside Harbor. It says what it can do, turns an action into calls, and reads the answers. It is never given the database.
+A connector is a Rust type that implements `harbor_core::acting::Connector`. It can live outside Harbor. It says what it can do, lists every call it makes, turns an action into calls, and reads the answers. It is never given the database, the network or the key.
 
 `harbor_core::acting::trial` holds the tests that every connector has to pass, against its own recorded answers. They are the ones the pretend system passes: lost answers before and after the work was done, late arrivals, refusals, unexpected answers, and the same command twice.
 

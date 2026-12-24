@@ -306,7 +306,7 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
         .fetch_all(db)
         .await?;
         for (key, target, fingerprint) in away {
-            found.entry(key).or_insert(Here { target, fingerprint: Some(fingerprint), edited: false, gone: false, settled: false });
+            found.entry(key).or_insert(Here { target, fingerprint: Some(fingerprint), edited: false, gone: false, settled: false, older: false });
         }
     }
     Ok(found)

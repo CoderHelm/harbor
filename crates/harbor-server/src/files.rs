@@ -50,6 +50,9 @@ pub(crate) const TEAM_KINDS: &[&str] = &[
     "reading/answers",
     "reading/public",
     "reading/parts",
+    "reading/errands",
+    "reading/replies",
+    "reading/begun",
     "incoming",
 ];
 
@@ -80,7 +83,7 @@ impl Files {
         }
         match self {
             // A place is thrown away with all that is in it, so nothing there is locked.
-            Files::Within { files, place } => Box::pin(files.put(&Self::within(place, key)?, bytes)).await,
+            Files::Within { files, place, kinds } => Box::pin(files.put(&Self::within(place, kinds, key)?, bytes)).await,
             Files::Folder(folder) => {
                 let _ = until;
                 let path = Self::path(folder, key)?;

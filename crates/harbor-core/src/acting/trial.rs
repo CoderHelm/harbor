@@ -71,7 +71,8 @@ impl<'a> Try<'a> {
         }
     }
 
-    fn run<T>(&mut self, name: &str, may_change: bool, next: impl Fn(&dyn Connector, Place<'_>, &[Reply]) -> Step<T>) -> Ended<T> {
+    fn run<T>(&mut self, name: &str, act: Option<Kind>, next: impl Fn(&dyn Connector, Place<'_>, &[Reply]) -> Step<T>) -> Ended<T> {
+        let (may_change, about) = (act.is_some(), self.connector.about());
         let place = Place { settings: &self.settings, mark: "harbor-1" };
         let (connector, world, now, spared) = (self.connector, &mut self.world, self.now, may_change && !self.looks_fail);
         let changing = &mut self.changing;
@@ -80,6 +81,7 @@ impl<'a> Try<'a> {
             |call| {
                 assert!(call.path.starts_with('/') && !call.path.contains("://"), "{name}: a call names a place to go to, and no other system");
                 assert!(may_change || !call.changes, "{name}: looking and asking change nothing");
+                assert!(about.allows(act, &call), "{name}: {} {} is not in the connector's list of calls", call.method, call.path);
                 *changing |= call.changes;
                 let named = |h: &str| call.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(h));
                 assert!(!named("authorization") && !named("cookie"), "{name}: the key is added by whoever makes the call");
@@ -89,12 +91,12 @@ impl<'a> Try<'a> {
     }
 
     fn act(&mut self, case: &Case) -> Ended<Came> {
-        self.run(case.name, true, |c, place, heard| c.act(place, &case.act, heard))
+        self.run(case.name, Some(case.act.kind()), |c, place, heard| c.act(place, &case.act, heard))
     }
 
     fn find(&mut self, case: &Case) -> Ended<Sight> {
         let asked = self.now;
-        self.run(case.name, false, |c, place, heard| c.find(place, &case.act, asked, heard))
+        self.run(case.name, None, |c, place, heard| c.find(place, &case.act, asked, heard))
     }
 }
 
@@ -115,7 +117,7 @@ pub fn passes(connector: &dyn Connector, stand: &dyn Stand) {
     }
     for (ask, word) in stand.asks() {
         let name = format!("{ask:?}");
-        let asked = |faults: &[Fault]| Try::new(connector, stand, faults).run(&name, false, |c, place, heard| c.ask(place, &ask, heard));
+        let asked = |faults: &[Fault]| Try::new(connector, stand, faults).run(&name, None, |c, place, heard| c.ask(place, &ask, heard));
         assert_eq!(asked(&[]), Ended::Said(word));
         for fault in [Fault::Nonsense, Fault::BadGateway, Fault::WrongKey] {
             let said = asked(&[fault]);
@@ -147,7 +149,7 @@ fn one(connector: &dyn Connector, stand: &dyn Stand, case: &Case, find: Find) {
     // What could come twice is shown with its mark, so that a Harbor that was put back to an older day finds it.
     if case.act.kind().could_come_twice() && made.is_some() {
         let person = case.act.payer().expect("a payment and a new membership name a person").to_string();
-        let said = t.run(name, false, |c, place, heard| c.ask(place, &Ask::Asked { person: person.clone() }, heard));
+        let said = t.run(name, None, |c, place, heard| c.ask(place, &Ask::Asked { person: person.clone() }, heard));
         let Ended::Said(Word::Asked(all)) = &said else { panic!("{name}: asked for what is there with its mark, it says {said:?}") };
         let mine: Vec<_> = all.iter().filter(|m| m.mark == "harbor-1").collect();
         assert!(mine.len() == 1 && mine[0].act == case.act, "{name}: it is there once with its mark, and the connector says {all:?}");

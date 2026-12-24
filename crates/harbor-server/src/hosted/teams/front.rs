@@ -21,10 +21,11 @@ use uuid::Uuid;
 use super::address::Host;
 use super::making::New;
 use super::{Found, Teams, own, person};
+use crate::address::Address;
 use crate::app::{App, dress, on, routes};
 use crate::auth::{self, SAME_SITE_HEADER, hash, secret};
 use crate::error::{Error, Result};
-use crate::hosted::front::{Address, cookie_named, from};
+use crate::hosted::front::{cookie_named, from};
 use crate::mail::{self, Mail};
 use crate::web;
 

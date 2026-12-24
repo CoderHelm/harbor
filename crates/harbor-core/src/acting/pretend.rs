@@ -386,6 +386,35 @@ const CAN: &[Can] = &[
     Can { kind: Kind::Pay, find: LOOK },
 ];
 
+const fn does(act: Kind, path: &'static str) -> May {
+    May { act: Some(act), method: "POST", path }
+}
+const fn looks(path: &'static str) -> May {
+    May { act: None, method: "POST", path }
+}
+const CALLS: &[May] = &[
+    does(Kind::Book, "/bookings/new"),
+    does(Kind::CancelBooking, "/bookings/cancel"),
+    does(Kind::ShowUp, "/bookings/came"),
+    does(Kind::WriteVisit, "/visits/new"),
+    does(Kind::AddPerson, "/people/new"),
+    does(Kind::ChangePerson, "/people/change"),
+    does(Kind::Join, "/memberships/new"),
+    does(Kind::Freeze, "/memberships/change"),
+    does(Kind::EndFreeze, "/memberships/change"),
+    does(Kind::CancelMembership, "/memberships/change"),
+    does(Kind::Pay, "/payments/new"),
+    looks("/bookings/list"),
+    looks("/visits/list"),
+    looks("/people/list"),
+    looks("/memberships/list"),
+    looks("/payments/list"),
+    looks("/codes/who"),
+    looks("/codes/new"),
+    looks("/entry"),
+    looks("/key"),
+];
+
 const STRANGE: &str = "The answer was not one that Harbor knows.";
 
 /// The answer, if it is one this system gives.
@@ -445,6 +474,7 @@ impl Connector for Pretend {
             name: "Harbour Cloud",
             key: KeyIn::Bearer,
             can: CAN,
+            calls: CALLS,
             knows_codes: true,
             knows_entry: true,
             gives_codes: true,

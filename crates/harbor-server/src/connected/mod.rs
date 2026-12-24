@@ -34,6 +34,7 @@ use crate::moves::owner;
 #[derive(Clone)]
 pub struct Link {
     pub club: Uuid,
+    pub connection: Uuid,
     /// The short name of the system, the same as in its imports.
     pub source: String,
     pub connector: Arc<dyn Connector>,
@@ -50,6 +51,7 @@ pub struct Link {
 
 #[derive(FromRow)]
 struct Row {
+    connection: Uuid,
     source: String,
     connector: String,
     settings: Json<Settings>,
@@ -64,7 +66,7 @@ struct Row {
 /// The link of a club, when it has one and Harbor knows how to act there.
 pub async fn link(db: &mut PgConnection, club: Uuid) -> Result<Option<Link>> {
     let row: Option<Row> = sqlx::query_as(
-        "SELECT f.source, a.connector, a.settings, c.areas, c.door_ms, c.fresh_minutes, c.copy_hours, c.without_answer, c.holding_until
+        "SELECT a.id AS connection, f.source, a.connector, a.settings, c.areas, c.door_ms, c.fresh_minutes, c.copy_hours, c.without_answer, c.holding_until
          FROM platform.connected c JOIN platform.app_connection a ON a.id = c.connection_id JOIN platform.feed f ON f.id = a.feed_id WHERE c.club_id = $1",
     )
     .bind(club)
@@ -73,6 +75,7 @@ pub async fn link(db: &mut PgConnection, club: Uuid) -> Result<Option<Link>> {
     Ok(row.and_then(|r| {
         Some(Link {
             club,
+            connection: r.connection,
             source: r.source,
             connector: find(&r.connector)?,
             settings: r.settings.0,

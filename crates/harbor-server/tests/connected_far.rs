@@ -1,0 +1,336 @@
+//! A club whose current system stands somewhere else, from the press of a button to the answer over a real line.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use chrono::{SubsecRound, TimeDelta, Utc};
+use common::far::{self, KEY, SLY, Stand, Trouble};
+use common::front::{Front, followed_with};
+use common::{Client, Reply, with_key};
+use harbor::app::{App, Job, Work};
+use harbor::connected::command::due;
+use harbor::connected::{Link, wire};
+use harbor::files::Files;
+use harbor::reader::carry::{self, Brought, Errand, What};
+use harbor_core::acting::pretend::{Membership, Person, Session, System};
+use harbor_core::acting::{Act, Ask, Came, Ended, Word};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+struct Club {
+    f: Front,
+    far: Stand,
+    staff: Client,
+    keys: PathBuf,
+    connection: Uuid,
+    class: Uuid,
+}
+
+/// A club with one class, connected to a system behind a real line. Harbor calls it by itself.
+async fn club(pool: PgPool) -> Club {
+    let starts = (Utc::now() + TimeDelta::days(2)).trunc_subsecs(0);
+    let sessions = format!("id,class_type_id,club_id,starts_at,capacity\nS1,T1,C1,{},1\n", starts.to_rfc3339());
+    let mut f = followed_with(pool, &[("class_types", "id,name,minutes,capacity\nT1,Row,45,1\n"), ("class_sessions", &sessions)]).await;
+    let mut system = System::default();
+    system.people.insert("P1".into(), Person { card: Some("0042".into()), ..Person::default() });
+    let one = Membership {
+        person: "P1".into(),
+        plan: "monthly".into(),
+        starts_on: common::day(),
+        ends_on: None,
+        frozen: None,
+        mark: None,
+        made_at: Default::default(),
+    };
+    system.memberships.insert("M1".into(), one);
+    system.sessions.insert("S1".into(), Session { places: 1, line: 0, starts_at: starts });
+    let far = far::stand(system).await;
+    let connection = sqlx::query_scalar("UPDATE platform.app_connection SET connector = $1, settings = $2 RETURNING id")
+        .bind(far::CODE)
+        .bind(json!(far::settings()))
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    let keys = tempfile::tempdir().unwrap().keep();
+    far::keep_key(&keys, connection, far::CODE);
+    f.app.reader = Some(std::sync::Arc::new(far.carrier(&keys)));
+    let saved = f.save(0, &["classes"]).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let class = sqlx::query_scalar("SELECT id FROM bookings.session").fetch_one(&f.pool).await.unwrap();
+    let staff = with_key(&f.app, &["bookings.write", "schedule.read", "people.read", "desk.use"]).await.with("x-forwarded-for", "192.0.2.44");
+    Club { f, far, staff, keys, connection, class }
+}
+
+impl Club {
+    async fn book(&self) -> Reply {
+        self.staff.send("POST", "/v1/bookings", Some(json!({ "session_id": self.class, "person_id": self.f.ada, "or_wait": false }))).await
+    }
+    async fn cancel(&self, booking: &Value) -> Reply {
+        self.staff.send("POST", &format!("/v1/bookings/{}/cancel", booking["id"].as_str().unwrap()), Some(json!({}))).await
+    }
+    async fn request(&self, asked: &Reply) -> Value {
+        self.staff.get(&format!("/v1/requests/{}", asked.body["id"].as_str().unwrap())).await.body
+    }
+    async fn last_answer(&self) -> Value {
+        let front = self.f.boss.get(&format!("/v1/clubs/{}/front", self.f.club)).await.body;
+        front["areas"].as_array().unwrap().iter().find(|a| a["area"] == "classes").unwrap()["heard_at"].clone()
+    }
+    /// The same Harbor where another function calls out, as on AWS.
+    fn behind_files(&mut self) -> Files {
+        self.f.app.work = Work::Queue;
+        self.f.app.reader = None;
+        self.staff.app = self.f.app.clone();
+        self.f.app.files.clone()
+    }
+}
+
+/// The key of the connection is in no table of the database.
+async fn key_is_nowhere(pool: &PgPool) {
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT format('%I.%I', table_schema, table_name) FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert!(tables.contains(&"platform.audit_log".to_string()) && tables.contains(&"platform.outbox_event".to_string()));
+    for table in tables {
+        let sql = format!("SELECT count(*) FROM {table} t WHERE t::text LIKE '%{KEY}%'");
+        let found: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).fetch_one(pool).await.unwrap();
+        assert_eq!(found, 0, "the key is in {table}");
+    }
+}
+
+/// Takes every errand that waits to the function that calls out, twice at the same moment as a queue may.
+async fn carry_all(files: &Files, far: &Stand, keys: &Path) {
+    // One that is still being written has a name that begins with a dot.
+    for key in files.list("reading/errands").await.unwrap().into_iter().filter(|k| !k.contains("/.")) {
+        let (one, two) = (far.carrier(keys), far.carrier(keys));
+        let (one, two) = tokio::join!(one.carry_file(files, &key), two.carry_file(files, &key));
+        one.unwrap();
+        two.unwrap();
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_class_is_booked_and_cancelled_over_a_real_line(pool: PgPool) {
+    let c = club(pool).await;
+    let made = c.book().await;
+    assert_eq!((made.status.as_u16(), &made.body["state"]), (201, &json!("booked")), "{}", made.body);
+    assert_eq!(c.far.bookings(), ["P1 booked"]);
+    let full = c.book().await;
+    assert_eq!(full.status, 409, "its refusal comes back as well: {}", full.body);
+    let gone = c.cancel(&made.body).await;
+    assert_eq!((gone.status.as_u16(), &gone.body["state"]), (200, &json!("cancelled")), "{}", gone.body);
+    assert_eq!(c.far.bookings(), ["P1 cancelled"]);
+    assert!(c.last_answer().await.is_string());
+
+    // Only Harbor's own key says there who asks, and nothing says where from.
+    let harbors = c.staff.headers.iter().find(|h| h.0 == "authorization").unwrap().1.trim_start_matches("Bearer ").to_string();
+    for call in c.far.heard() {
+        let lower = call.to_ascii_lowercase();
+        assert!(call.contains(&format!("authorization: Bearer {KEY}")) && !call.contains(&harbors), "{call}");
+        assert!(!lower.contains("x-forwarded") && !lower.contains("192.0.2.44") && !lower.contains("cookie:"), "{call}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_answer_lost_on_a_real_line_is_one_booking(pool: PgPool) {
+    let c = club(pool).await;
+    c.far.next.lock().unwrap().push_back(Trouble::AnswerLost);
+    let first = c.book().await;
+    assert_eq!((first.status.as_u16(), &first.body["state"]), (202, &json!("checking")), "{}", first.body);
+    let again = c.book().await;
+    assert_eq!((again.status.as_u16(), &again.body["id"]), (202, &first.body["id"]), "somebody else presses as well");
+    c.f.pass(60).await;
+    due(&c.f.app).await.unwrap();
+    assert_eq!(c.request(&first).await["state"], "done");
+    assert_eq!((c.far.bookings(), c.far.calls("/bookings/new")), (vec!["P1 booked".to_string()], 1), "it was asked for once");
+    let here: i64 = sqlx::query_scalar("SELECT count(*) FROM bookings.booking").fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(here, 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_system_that_sends_harbor_elsewhere_is_not_followed(pool: PgPool) {
+    let c = club(pool).await;
+    c.far.next.lock().unwrap().push_back(Trouble::Elsewhere);
+    let asked = c.book().await;
+    assert_eq!(asked.status, 202, "nobody knows what it did before it said that: {}", asked.body);
+    // It is looked for only as long as it could still arrive. After that it is certain.
+    c.f.pass(30).await;
+    due(&c.f.app).await.unwrap();
+    assert_eq!(c.request(&asked).await["state"], "checking");
+    c.f.pass(60).await;
+    due(&c.f.app).await.unwrap();
+    assert_eq!(c.request(&asked).await["state"], "refused");
+    assert_eq!((c.far.calls("/bookings/new"), c.far.bookings().len()), (1, 0));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_system_that_is_gone_refuses_at_once_and_its_last_answer_stands_still(pool: PgPool) {
+    let mut c = club(pool).await;
+    let mut gone = c.far.clone();
+    let nobody = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+    gone.near.iter_mut().for_each(|n| n.at = nobody);
+    c.f.app.reader = Some(std::sync::Arc::new(gone.carrier(&c.keys)));
+    c.staff.app = c.f.app.clone();
+    let no = c.book().await;
+    assert_eq!((no.status.as_u16(), no.body["detail"].as_str().unwrap()), (503, "This was not done. Please try again."), "{}", no.body);
+    assert_eq!(c.last_answer().await, Value::Null, "nothing answered");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_key_of_a_connection_is_never_written_down(pool: PgPool) {
+    let c = club(pool).await;
+    c.far.next.lock().unwrap().push_back(Trouble::Echo);
+    let no = c.book().await;
+    assert_eq!((no.status.as_u16(), no.body["detail"].as_str().unwrap()), (409, "No, (hidden)."), "{}", no.body);
+    key_is_nowhere(&c.f.pool).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_second_function_carries_a_booking_once_however_often_it_is_told(pool: PgPool) {
+    let mut c = club(pool).await;
+    let files = c.behind_files();
+    let working = tokio::spawn({
+        let (files, far, keys) = (files.clone(), c.far.clone(), c.keys.clone());
+        async move {
+            loop {
+                carry_all(&files, &far, &keys).await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    });
+    let made = c.book().await;
+    assert_eq!((made.status.as_u16(), &made.body["state"]), (201, &json!("booked")), "{}", made.body);
+    let gone = c.cancel(&made.body).await;
+    assert_eq!((gone.status.as_u16(), &gone.body["state"]), (200, &json!("cancelled")), "{}", gone.body);
+    working.abort();
+    assert_eq!((c.far.calls("/bookings/new"), c.far.calls("/bookings/cancel")), (1, 1));
+    for folder in ["reading/errands", "reading/replies"] {
+        assert_eq!(files.list(folder).await.unwrap(), Vec::<String>::new(), "nothing is left in {folder}");
+    }
+    key_is_nowhere(&c.f.pool).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_errand_that_waited_too_long_is_not_sent_and_that_is_certain(pool: PgPool) {
+    let mut c = club(pool).await;
+    let files = c.behind_files();
+    let asked = c.book().await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    let id: Uuid = asked.body["id"].as_str().unwrap().parse().unwrap();
+    let until = Instant::now() + Duration::from_secs(25);
+    let state = async || -> String { sqlx::query_scalar("SELECT state FROM platform.command WHERE id = $1").bind(id).fetch_one(&c.f.pool).await.unwrap() };
+    while state().await != "not_known" {
+        assert!(Instant::now() < until, "it still waits");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    // The function comes to it only now.
+    carry_all(&files, &c.far, &c.keys).await;
+    assert_eq!(c.far.heard().len(), 0, "nothing was sent");
+    let mut told = false;
+    for job in files.list("jobs").await.unwrap() {
+        told |= serde_json::from_slice::<Job>(&files.get(&job).await.unwrap().unwrap()).unwrap() == Job::Carried(id);
+    }
+    assert!(told, "the worker is told that there is a reply");
+    c.f.app.run(Job::Carried(id), None).await.unwrap();
+    assert_eq!(state().await, "refused");
+    assert_eq!(files.list("reading/replies").await.unwrap(), Vec::<String>::new());
+}
+
+fn errand(connection: Uuid, connector: &str, what: What) -> Errand {
+    let id = Uuid::now_v7();
+    let (asked_at, until) = (Utc::now(), Utc::now() + TimeDelta::seconds(10));
+    Errand { id, connection, connector: connector.into(), settings: far::settings(), mark: id, what, asked_at, until }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_call_that_is_not_on_the_list_or_takes_money_never_leaves(pool: PgPool) {
+    let c = club(pool).await;
+    far::keep_key(&c.keys, c.connection, SLY);
+    let carrier = c.far.carrier(&c.keys);
+    let book = Act::Book { person: "P1".into(), session: "S1".into(), or_wait: false };
+    let cancel = Act::CancelBooking { booking: "B1".into(), person: "P1".into(), session: "S1".into() };
+    let pay = Act::Pay { person: "P1".into(), amount_minor: 100, currency: "USD".into() };
+    let join = Act::Join { person: "P1".into(), plan: "gold".into(), starts_on: common::day(), price_minor: 100, currency: "USD".into() };
+    for act in [book, cancel, pay.clone(), join.clone()] {
+        let said = carrier.carry(&errand(c.connection, SLY, What::Act(act.clone()))).await;
+        assert!(matches!(said, Brought::Act(Ended::NotReached(_))), "{act:?}: {said:?}");
+    }
+    let said = carrier.carry(&errand(c.connection, SLY, What::Ask(Ask::Rights))).await;
+    assert!(matches!(said, Brought::Ask(Ended::NotReached(_))), "{said:?}");
+    far::keep_key(&c.keys, c.connection, far::CODE);
+    for act in [pay, join] {
+        let said = carrier.carry(&errand(c.connection, far::CODE, What::Act(act))).await;
+        assert!(matches!(said, Brought::Act(Ended::NotReached(_))), "its connector lists it, and it is not made: {said:?}");
+    }
+    assert_eq!(c.far.heard(), Vec::<String>::new());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_errand_of_one_team_opens_no_key_of_another(pool: PgPool) {
+    let c = club(pool).await;
+    let files: &Files = &c.f.app.files;
+    let (theirs, other) = (Uuid::now_v7(), Uuid::now_v7());
+    far::keep_key(&c.keys.join("teams").join(theirs.to_string()), c.connection, far::CODE);
+    for (team, reached) in [(theirs, true), (other, false)] {
+        let it = errand(c.connection, far::CODE, What::Act(Act::Book { person: "P1".into(), session: "S1".into(), or_wait: false }));
+        let key = format!("reading/errands/{team}/{}.json", it.id);
+        files.put(&key, serde_json::to_vec(&it).unwrap()).await.unwrap();
+        c.far.carrier(&c.keys).carry_file(files, &key).await.unwrap();
+        let said: Brought = serde_json::from_slice(&files.get(&format!("reading/replies/{team}/{}.json", it.id)).await.unwrap().unwrap()).unwrap();
+        assert_eq!(matches!(said, Brought::Act(Ended::Said(Came::Done(_)))), reached, "{said:?}");
+        assert_eq!(carry::reply_to(files, it.id).await.unwrap(), None, "the reply is in the team's own place");
+    }
+    assert_eq!(c.far.calls("/bookings/new"), 1);
+}
+
+async fn who(app: &App, link: &Link, text: &str) -> Ended<Word> {
+    wire::ask(app, link, &Ask::WhoHas { text: text.into() }, Duration::from_secs(3)).await
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_slow_system_holds_up_only_its_own_clubs(pool: PgPool) {
+    let c = club(pool).await;
+    let slow = c.f.link().await;
+    let connection: Uuid = sqlx::query_scalar(
+        "WITH f AS (INSERT INTO platform.feed (id, source) VALUES (gen_random_uuid(), 'second') RETURNING id)
+         INSERT INTO platform.app_connection (id, feed_id, connector) SELECT gen_random_uuid(), id, $1 FROM f RETURNING id",
+    )
+    .bind(far::CODE)
+    .fetch_one(&c.f.pool)
+    .await
+    .unwrap();
+    far::keep_key(&c.keys, connection, far::CODE);
+    let quick = Link { connection, ..slow.clone() };
+    let mut waiting = tokio::task::JoinSet::new();
+    for n in 0..30 {
+        let (app, slow) = (c.f.app.clone(), slow.clone());
+        waiting.spawn(async move { who(&app, &slow, &format!("SLOW {n}")).await });
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let most = c.far.most();
+    assert!((8..=12).contains(&most), "{most} calls to one connection at once");
+    let began = Instant::now();
+    assert_eq!(who(&c.f.app, &quick, "0042").await, Ended::Said(Word::Person(Some("P1".into()))));
+    assert!(began.elapsed() < Duration::from_millis(900), "the other connection answers while the first is busy: {:?}", began.elapsed());
+    while waiting.join_next().await.is_some() {}
+    // Whoever gave up has given its place back.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(who(&c.f.app, &slow, "0042").await, Ended::Said(Word::Person(Some("P1".into()))));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_answer_in_its_time_is_being_checked_and_found_later(pool: PgPool) {
+    let c = club(pool).await;
+    // Slower than one call may take. It is done there all the same.
+    c.far.system.lock().unwrap().sessions.insert("S1 SLOW".into(), Session { places: 1, line: 0, starts_at: Utc::now() + TimeDelta::days(2) });
+    let act = Act::Book { person: "P1".into(), session: "S1 SLOW".into(), or_wait: false };
+    let short = Errand { until: Utc::now() + TimeDelta::milliseconds(700), ..errand(c.connection, far::CODE, What::Act(act)) };
+    let said = c.f.app.reader.clone().unwrap().carry(&short).await;
+    assert!(matches!(said, Brought::Act(Ended::NotKnown(_))), "{said:?}");
+}

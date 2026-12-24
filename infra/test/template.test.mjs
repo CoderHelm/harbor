@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "../build.mjs";
 import { where } from "./where.mjs";
@@ -100,11 +101,11 @@ test("a team can never write what the directory or the reader answers", () => {
   const fits = (pattern, key) => new RegExp(`^${pattern.split("*").map((part) => part.replace(/[.\\]/g, "\\$&")).join(".*")}$`).test(key);
   const can = (action, key) => own.some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && [s.Resource].flat().some((r) => fits(r["Fn::Sub"][0].replace(/^[^/]*/, ""), key)));
   const team = "0190a000-0000-7000-8000-000000000000";
-  for (const key of [`directory/answers/${team}/1.json`, `directory/public/${team}.json`, `reading/answers/${team}/1.json`, `reading/public/${team}.json`, `reading/parts/${team}/1.json`, `incoming/${team}/old/1/ready.json`]) {
+  for (const key of [`directory/answers/${team}/1.json`, `directory/public/${team}.json`, `reading/answers/${team}/1.json`, `reading/public/${team}.json`, `reading/parts/${team}/1.json`, `reading/replies/${team}/1.json`, `reading/begun/${team}/1`, `incoming/${team}/old/1/ready.json`]) {
     assert.ok(can("s3:GetObject", `/${key}`) && !can("s3:PutObject", `/${key}`), key);
   }
   for (const key of ["directory/public.json", "reading/public.json"]) assert.ok(!can("s3:PutObject", `/${key}`), key);
-  assert.ok(can("s3:PutObject", `/reading/requests/${team}/1.json`));
+  for (const kind of ["requests", "errands"]) assert.ok(can("s3:PutObject", `/reading/${kind}/${team}/1.json`), kind);
 });
 
 test("what CloudFront keeps is kept for each address apart", () => {
@@ -240,7 +241,7 @@ test("only the directory function can read a client secret, and only it can answ
   const can = (action, on) => of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole")
     .filter(([, r]) => statements(r).some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && text(s.Resource).includes(on))).map(([id]) => id);
   assert.deepEqual(can("ssm:GetParameter", "/directory"), ["DirectoryRole"]);
-  assert.deepEqual(can("kms:Decrypt", "key").toSorted(), ["DirectoryRole", "ReaderRole"]);
+  assert.deepEqual(can("kms:Decrypt", "key").toSorted(), ["CarrierRole", "DirectoryRole", "ReaderRole"]);
   assert.deepEqual(can("s3:PutObject", "/directory/answers"), ["DirectoryRole"]);
   assert.deepEqual(can("cognito-idp:AdminCreateUser", "People"), ["DirectoryRole"]);
   assert.deepEqual(can("rds-db:connect", "harbor_app").includes("DirectoryRole"), false);
@@ -252,13 +253,31 @@ test("only the reader holds the password of a club's current system, and it cann
   const real = (role) => ["HoldsOne", "HoldsMany"].flatMap((kind) => where(role.Properties.Policies, kind).flatMap((p) => p.PolicyDocument.Statement));
   const can = (action, on) => of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole")
     .filter(([, r]) => real(r).some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && text(s.Resource).includes(on))).map(([id]) => id);
-  assert.deepEqual(can("ssm:GetParameter", "/connections"), ["ReaderRole"]);
+  assert.deepEqual(can("ssm:GetParameter", "/connections"), ["ReaderRole", "CarrierRole"]);
+  assert.deepEqual(can("ssm:PutParameter", "/connections"), ["ReaderRole"]);
+  assert.deepEqual(can("s3:PutObject", "/reading/replies"), ["CarrierRole"]);
+  assert.deepEqual(can("s3:PutObject", "/reading/begun"), ["CarrierRole"]);
   assert.deepEqual(can("s3:PutObject", "/reading/answers"), ["ReaderRole"]);
   const own = statements(t.Resources.ReaderRole);
   assert.ok(!text(own).includes("rds-db") && !text(own).includes("/directory"));
   // What it handed over it cannot read again.
   assert.ok(own.filter((s) => [s.Action].flat().includes("s3:GetObject")).every((s) => !text(s.Resource).includes("/incoming")));
   assert.ok(!text(own.filter((s) => text(s.Action).includes("PutObject"))).includes("/jobs"));
+});
+
+test("the function that carries requests to a current system reaches nothing else, and has more time than any request", () => {
+  const own = statements(t.Resources.CarrierRole);
+  for (const other of ["rds-db", "/directory", "PaymentKeys", "/payments", "/incoming", "ssm:Put", "ssm:Delete", "kms:Encrypt"]) assert.ok(!text(own).includes(other), other);
+  assert.ok(!t.Resources.Carrier.Properties.Environment.Variables.HARBOR_DB_HOST);
+  // The program sends nothing after 20 seconds, and gives the last call 8 more.
+  const carry = readFileSync(new URL("../../crates/harbor-server/src/reader/carry.rs", import.meta.url), "utf8");
+  const seconds = (name) => Number(carry.match(new RegExp(`const ${name}: Duration = Duration::from_secs\\((\\d+)\\)`))[1]);
+  const longest = t.Resources.Carrier.Properties.Timeout;
+  assert.ok(seconds("WHOLE") + seconds("EACH") < longest && longest < t.Resources.Errands.Properties.VisibilityTimeout);
+  // One slow system takes at most this many at once, and there is room for others beside it.
+  const wire = readFileSync(new URL("../../crates/harbor-server/src/connected/wire.rs", import.meta.url), "utf8");
+  const most = Number(wire.match(/const AT_ONCE: i32 = (\d+)/)[1]);
+  assert.ok(where(t.Resources.CarrierFeed.Properties.ScalingConfig.MaximumConcurrency, "HoldsOne") >= 2 * most);
 });
 
 test("an address that never changes is off unless asked for, and is whole when it is", () => {
