@@ -19,10 +19,11 @@ export class Failure extends Error {
 
 /**
  * Whether the key of a change cannot be sent again. Only then, and after a success, does the next press get a new one.
+ * So it is when a club still works in another system and that one said no: the same key would only bring back its no.
  * A change that Harbor refused leaves nothing behind, so its key is still good. And no other failure says whether an
  * earlier try went through: its answer may have been lost, and this one turned away before Harbor saw it.
  */
-export const spent = (e: unknown) => e instanceof Failure && e.kind === "key_reused";
+export const spent = (e: unknown) => e instanceof Failure && (e.kind === "key_reused" || (e.status === 202 && e.kind === "refused"));
 
 /** Too much at once, in Harbor or in front of it. */
 const crowded = (status: number) => status === 429 || status === 502 || status === 503 || status === 504;

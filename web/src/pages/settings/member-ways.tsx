@@ -1,8 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import api, { ask, Failure, once, type Schemas, sure } from "../../api";
+import api, { ask, Failure, type Schemas, sure } from "../../api";
 import { many } from "../../format";
+import { useKept } from "../../kept";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { Copy, when } from "./parts";
 
@@ -38,11 +39,11 @@ function Settings({ now }: { now: Schemas["MemberSignInSettings"] }) {
   const client = useQueryClient();
   const [form, setForm] = useState({ address: now.address ?? window.location.origin, passkeys: now.passkeys, password: now.password, old_password: now.old_password });
   const [moving, setMoving] = useState(false);
-  const save = useMutation({
-    mutationFn: () => { const key = once(); return sure(() => api.PUT("/v1/member-sign-in", { params: { header: { "If-Match": `"${now.version}"` } }, headers: key, body: form })); },
-    onSuccess: async () => { setMoving(false); await client.invalidateQueries({ queryKey: ["member-sign-in"] }); client.invalidateQueries({ queryKey: ["audit"] }); toast("Changes saved."); },
-    onError: () => setMoving(false),
-  });
+  const save = useKept(
+    (_: void, key) => sure(() => api.PUT("/v1/member-sign-in", { params: { header: { "If-Match": `"${now.version}"` } }, headers: key, body: form })),
+    async () => { setMoving(false); await client.invalidateQueries({ queryKey: ["member-sign-in"] }); client.invalidateQueries({ queryKey: ["audit"] }); toast("Changes saved."); },
+    () => setMoving(false),
+  );
   const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
   const elsewhere = Boolean(now.address && now.address !== form.address);
   const changed = !now.address || elsewhere || form.passkeys !== now.passkeys || form.password !== now.password || form.old_password !== now.old_password;
@@ -92,10 +93,10 @@ function NewWay({ back }: { back: string }) {
   const client = useQueryClient();
   const [form, setForm] = useState({ name: "", issuer: "", client_id: "", client_secret: "" });
   const set = (field: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [field]: e.target.value });
-  const save = useMutation({
-    mutationFn: () => { const key = once(); return sure(() => api.POST("/v1/member-sign-in/providers", { headers: key, body: form })); },
-    onSuccess: (p) => { client.invalidateQueries({ queryKey: ["audit"] }); client.invalidateQueries({ queryKey: ["member-providers"] }).then(() => go(`${here}/${p.id}`, { replace: true })); },
-  });
+  const save = useKept(
+    (_: void, key) => sure(() => api.POST("/v1/member-sign-in/providers", { headers: key, body: form })),
+    (p) => { client.invalidateQueries({ queryKey: ["audit"] }); client.invalidateQueries({ queryKey: ["member-providers"] }).then(() => go(`${here}/${p.id}`, { replace: true })); },
+  );
   const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
   const placed = Object.keys(form).some(wrong);
   return (
@@ -124,10 +125,10 @@ function OneWay({ p }: { p: Schemas["MemberProvider"] }) {
   const go = useNavigate();
   const client = useQueryClient();
   const [removing, setRemoving] = useState(false);
-  const remove = useMutation({
-    mutationFn: () => { const key = once(); return sure(() => api.DELETE("/v1/member-sign-in/providers/{id}", { params: { path: { id: p.id } }, headers: key })); },
-    onSuccess: () => { for (const key of ["member-providers", "audit"]) client.invalidateQueries({ queryKey: [key] }); toast(`${p.name} is removed.`); go(here, { replace: true }); },
-  });
+  const remove = useKept(
+    (_: void, key) => sure(() => api.DELETE("/v1/member-sign-in/providers/{id}", { params: { path: { id: p.id } }, headers: key })),
+    () => { for (const key of ["member-providers", "audit"]) client.invalidateQueries({ queryKey: [key] }); toast(`${p.name} is removed.`); go(here, { replace: true }); },
+  );
   return (
     <Page title={p.name} about={p.state === "on" ? `On. Used by ${many(p.people, "member")}.` : `${states[p.state]}.`}>
       <div className="narrow">
@@ -163,10 +164,10 @@ export function ChangedEmails() {
   const changes = useQuery({ queryKey: ["email-changes"], queryFn: () => ask(api.GET("/v1/email-changes")), refetchOnMount: "always" });
   const [open, setOpen] = useState<Change>();
   const [how, setHow] = useState("");
-  const settle = useMutation({
-    mutationFn: (c: Change) => { const key = once(); return sure(() => api.POST("/v1/email-changes/{id}/settle", { params: { path: { id: c.id } }, headers: key, body: { how } })); },
-    onSuccess: (_, c) => { setOpen(undefined); toast(`Settled for ${c.name}.`); for (const key of ["email-changes", "audit"]) client.invalidateQueries({ queryKey: [key] }); },
-  });
+  const settle = useKept(
+    (c: Change, key) => sure(() => api.POST("/v1/email-changes/{id}/settle", { params: { path: { id: c.id } }, headers: key, body: { how } })),
+    (_, c) => { setOpen(undefined); toast(`Settled for ${c.name}.`); for (const key of ["email-changes", "audit"]) client.invalidateQueries({ queryKey: [key] }); },
+  );
   const wrong = settle.error instanceof Failure && settle.error.field === "how" ? settle.error.message : undefined;
   return (
     <Page title="Changed emails" about="Somebody said a new email was not theirs, or it changed more than once within a week.">

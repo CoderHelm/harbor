@@ -1,7 +1,8 @@
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import api, { ask, Failure, once, type Schemas, sure } from "../../api";
+import api, { ask, Failure, type Schemas, sure } from "../../api";
+import { useKept } from "../../kept";
 import { date, local } from "../../format";
 import { Button, Choose, DateField, Dialog, Field, MoneyField, Problem, TextButton, Tick, toast } from "../../ui";
 import { type Held, type PlanForSale, seen, useChoices, useFresh, useSettled, useUndo, type Wanted } from "./data";
@@ -49,7 +50,6 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   const form = useRef<HTMLFormElement>(null);
   const [reason, setReason] = useState("");
   const [waive, setWaive] = useState(false);
-  const [key] = useState(once);
   const excepts = useCan(held.club_id)("memberships.except");
   const fresh = useFresh();
   const undo = useUndo();
@@ -63,11 +63,11 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   const shown = wish && !effect.error ? effect.data : undefined;
   const ready = shown && settled === text && !effect.isPlaceholderData;
   const below = useBelow(form, shown);
-  const save = useMutation({
-    mutationFn: () => sure(() => api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, shown!.version), headers: key, body: { ...JSON.parse(text!), reason, waive, shown: shown!.plan_price } })),
-    onSuccess: (made) => { fresh(); toast(said?.(shown!) ?? `${made.title}, from ${date(made.on)}.`, () => undo(made)); onClose(); },
-    onError: (e) => { Object.assign(key, once()); if (e instanceof Failure && (e.status === 412 || e.kind === "price_changed")) void effect.refetch(); },
-  });
+  const save = useKept(
+    (_: void, key) => sure(() => api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, shown!.version), headers: key, body: { ...JSON.parse(text!), reason, waive, shown: shown!.plan_price } })),
+    (made) => { fresh(); toast(said?.(shown!) ?? `${made.title}, from ${date(made.on)}.`, () => undo(made)); onClose(); },
+    (e) => { if (e instanceof Failure && (e.status === 412 || e.kind === "price_changed")) void effect.refetch(); },
+  );
   const failed = (save.error ?? (wish ? effect.error : null)) as Error | null;
   const [placed] = useState(() => new Set<string>(["reason", "waive"]));
   const wrong: Wrong = (field) => { placed.add(field); return failed instanceof Failure && failed.field === field ? local(failed.message) : undefined; };

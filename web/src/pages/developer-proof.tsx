@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import api, { ask, Failure, once, type Schemas, sure } from "../api";
+import api, { ask, Failure, type Schemas, sure } from "../api";
 import { moment } from "../format";
+import { useKept } from "../kept";
 import { Area, Button, Dialog, Facts, Failed, Field, Loading, Section, TextButton, Tick, toast } from "../ui";
 import { Copy } from "./settings/parts";
 
@@ -58,10 +59,10 @@ function Secret({ app, now }: { app: App; now: Schemas["AppProof"] }) {
 function Safety({ app, now }: { app: App; now: Schemas["AppProof"] }) {
   const settled = useSettled(app);
   const [form, setForm] = useState({ run_by: now.run_by ?? "", needs_key: now.needs_key });
-  const save = useMutation({
-    mutationFn: () => { const key = once(); return sure(() => api.PUT("/v1/apps/{id}/proof", { params: { path: { id: app.id }, header: { "If-Match": `"${now.version}"` } }, headers: key, body: { ...form, run_by: form.run_by || null } })); },
-    onSuccess: async () => { await settled(); toast("Changes saved."); },
-  });
+  const save = useKept(
+    (_: void, key) => sure(() => api.PUT("/v1/apps/{id}/proof", { params: { path: { id: app.id }, header: { "If-Match": `"${now.version}"` } }, headers: key, body: { ...form, run_by: form.run_by || null } })),
+    async () => { await settled(); toast("Changes saved."); },
+  );
   const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
   const other = form.run_by.trim() !== (now.run_by ?? "");
   const tighter = form.needs_key && !now.needs_key;
@@ -87,19 +88,18 @@ function OwnSignIn({ app }: { app: App }) {
   });
   const [form, setForm] = useState<{ issuer: string; keys: string }>();
   const [removing, setRemoving] = useState(false);
-  const save = useMutation({
-    mutationFn: async () => {
-      const key = once();
+  const save = useKept(
+    async (_: void, key) => {
       let keys: Record<string, never>;
       try { keys = JSON.parse(form!.keys); } catch { throw new Failure("That is not JSON. Paste the whole key set.", 422, "keys"); }
       return sure(() => api.PUT("/v1/apps/{id}/own-sign-in", { params: { path: { id: app.id } }, headers: key, body: { issuer: form!.issuer, audience: saved.data?.audience ?? null, keys } }));
     },
-    onSuccess: async () => { await settled(); setForm(undefined); toast("Changes saved."); },
-  });
-  const remove = useMutation({
-    mutationFn: () => { const key = once(); return sure(() => api.DELETE("/v1/apps/{id}/own-sign-in", { params: { path: { id: app.id } }, headers: key })); },
-    onSuccess: async () => { await settled(); setRemoving(false); toast("Removed."); },
-  });
+    async () => { await settled(); setForm(undefined); toast("Changes saved."); },
+  );
+  const remove = useKept(
+    (_: void, key) => sure(() => api.DELETE("/v1/apps/{id}/own-sign-in", { params: { path: { id: app.id } }, headers: key })),
+    async () => { await settled(); setRemoving(false); toast("Removed."); },
+  );
   if (saved.error) return <Failed error={saved.error} again={() => saved.refetch()} />;
   if (saved.data === undefined) return null;
   const now = saved.data;

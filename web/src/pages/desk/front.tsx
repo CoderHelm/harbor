@@ -1,11 +1,12 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type KeyboardEvent as Press, useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import api, { ask, once, type Schemas } from "../../api";
+import api, { ask, type Schemas } from "../../api";
+import { useKeptInTurn } from "../../kept";
 import { age, count, date, money, weekdayDate } from "../../format";
 import { applyTheme, theme } from "../../theme";
 import { Button, Failed, LinkButton, Loading, Logo, Menu, TextButton } from "../../ui";
-import { clockThere, dayThere, type Once, todayThere, useChange, useOneClub, usePoints } from "./common";
+import { clockThere, dayThere, todayThere, useChange, useOneClub, usePoints } from "./common";
 import { DrawerDialog } from "./drawer";
 import { GuestDialog, PersonNow } from "./person-now";
 import { type Cart, Sell } from "./sell";
@@ -52,23 +53,19 @@ function Desk({ club }: { club: Schemas["Club"] }) {
     return { person: c?.person, lines: had ? lines.map((l) => (l === had ? { ...l, quantity: l.quantity + 1 } : l)) : [...lines, { item, quantity: 1 }] };
   });
 
-  const scan = useMutation({
-    mutationFn: ({ value, key }: { value: string; key: Once }) => ask(api.POST("/v1/desk/scan", { headers: key, body: { club_id: club.id, point_id: point?.id, text: value } })),
-    onSuccess: (answer, { value }) => {
+  const [lost, setLost] = useState<Error>();
+  // Things are scanned faster than they are answered. Each waits for the one before, and none is lost.
+  const scan = useKeptInTurn(
+    (value: string, key) => ask(api.POST("/v1/desk/scan", { headers: key, body: { club_id: club.id, point_id: point?.id, text: value } })),
+    (answer, value) => {
       if (answer.kind === "item" && answer.item) { add(answer.item); return; }
       setNow(answer);
       // A card nobody knows stays in the field, so it can be read and put right.
       if (answer.kind !== "unknown") { setCart(undefined); refresh(); } else setText((t) => t || value);
     },
-    onError: (_, { value }) => setText((t) => t || value),
-  });
-  // Things are scanned faster than they are answered. Each waits for the one before, and none is lost.
-  const line = useRef<Promise<unknown>>(Promise.resolve());
-  const send = (value: string) => {
-    const key = once();
-    line.current = line.current.then(() => scan.mutateAsync({ value, key }).catch(() => undefined));
-    setText("");
-  };
+    (e, value) => { setLost(e); setText((t) => t || value); },
+  );
+  const send = (value: string) => { scan(value); setLost(undefined); setText(""); };
   const look = useChange((id: string) => ask(api.GET("/v1/desk/people/{id}", { params: { path: { id }, query: { club_id: club.id } } })), {
     done: (card) => { setText(""); setCart(undefined); setNow({ kind: "person", card, again: false }); },
   });
@@ -123,7 +120,7 @@ function Desk({ club }: { club: Schemas["Club"] }) {
     return () => clearTimeout(t);
   }, [now]);
 
-  const error = scan.error ?? look.error;
+  const error = lost ?? look.error;
   return (
     <div className="desk">
       <header className="desk-bar">
@@ -143,7 +140,7 @@ function Desk({ club }: { club: Schemas["Club"] }) {
         <input
           ref={field} autoFocus type="search" role="combobox" aria-label="Scan a card or type a name" placeholder="Scan a card or type a name" autoComplete="off" spellCheck={false}
           aria-expanded={results.length > 0} aria-controls="found" aria-activedescendant={results.length ? `found-${hand}` : undefined} value={text}
-          onChange={(e) => { setText(e.target.value); scan.reset(); look.clear(); }} onKeyDown={press}
+          onChange={(e) => { setText(e.target.value); setLost(undefined); look.clear(); }} onKeyDown={press}
         />
         <Button onClick={() => setCart(cart ? undefined : { lines: [] })} aria-pressed={Boolean(cart)}>Sell</Button>
         <Button onClick={() => setOpen("guest")}>Add a guest</Button>
