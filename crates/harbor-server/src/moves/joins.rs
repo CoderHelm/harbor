@@ -184,7 +184,7 @@ pub async fn owed_now(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -
 
 /// Days still to come that the previous system billed already, up to the day given for each membership.
 pub async fn owed_ahead(db: &mut PgConnection, club: Uuid, through: &HashMap<Uuid, NaiveDate>) -> Result<Vec<Owed>> {
-    let today = settings::club(db, club).await?.today;
+    let today = crate::db::today(db, Some(club)).await?;
     let mut month = owed::month_of(today).0;
     let mut out = Vec::new();
     // Longer than a year ahead is a mistake in the file, and its first year is enough to ask about it.

@@ -22,7 +22,6 @@ use super::turn::{Turn, turn};
 use super::{MoveRow, Why, balances, clock, explain, hold, one, reasons, shares};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::billing::settings;
 use crate::change::{Answer, begin_change};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::held_parts;
@@ -400,7 +399,7 @@ async fn in_harbor(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid
     .await?;
     let known: HashMap<Listed, Uuid> = known.into_iter().map(|(file, key, id)| (Listed { file, key }, id)).collect();
 
-    let today = settings::club(db, club).await?.today;
+    let today = crate::db::today(db, Some(club)).await?;
     let mut found: Vec<(PayersApart, Sides<Uuid>)> = Vec::new();
     let mut strangers: HashMap<Uuid, String> = HashMap::new();
     for m in &memberships {
