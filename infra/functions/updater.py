@@ -193,7 +193,11 @@ def handler(event, _context):
         for record in json.loads(message["body"]).get("Records", []):
             body = s3.get_object(Bucket=os.environ["FILES"], Key=record["s3"]["object"]["key"])["Body"].read()
             asked.append(json.loads(body))
-    look()
+    try:
+        look()
+    except Exception as error:
+        # An update somebody asked for goes on without it.
+        print(json.dumps({"failed": "look", "why": str(error)}))
     asks_to_look, asked = any(a.get("look") for a in asked), [a for a in asked if not a.get("look")]
     if asks_to_look and not asked:
         return

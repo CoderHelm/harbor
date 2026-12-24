@@ -25,7 +25,7 @@ export function install({ asset, code }) {
 <form id="questions" data-releases="${ADDRESS}" novalidate>
 ${question("Region", "Where the database and the files are. Choose one near your clubs. It cannot be changed later.", `<div class="field"><label for="region">AWS region</label><select id="region" name="region">${REGIONS.map(([id, name]) => option(id, `${name} (${id})`, id === "us-east-1")).join("")}</select></div>
 <p class="note" id="firewall" hidden>Outside us-east-1, Harbor is installed without the firewall, and it cannot make a certificate for your domain by itself.</p>`)}
-${question("Address", "What staff and members type to open Harbor.", `<div class="answers">
+${question("Address", "What your staff type to open Harbor.", `<div class="answers">
 ${answer("address", "aws", "An address from AWS", "Free and ready at once. It looks like d1234abcd.cloudfront.net.", true)}
 ${answer("address", "zone", "A domain in Route 53", "Its zone is in the same AWS account. Harbor makes the certificate and the records.")}
 ${answer("address", "certificate", "A domain somewhere else", "You make the certificate first, and add one record at the end.")}

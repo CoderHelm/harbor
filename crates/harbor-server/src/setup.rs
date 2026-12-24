@@ -318,14 +318,23 @@ const NOW: &str = "WITH now AS (SELECT * FROM (
     WHERE kind IN ('club_details', 'plan', 'price', 'page') AND (starts_on IS NULL OR starts_on <= (SELECT max((now() AT TIME ZONE time_zone)::date) FROM platform.club))
     ORDER BY item_id, starts_on DESC NULLS LAST, number DESC) v WHERE NOT retires)";
 
+/// Plans and prices are read once for all clubs. Read again for each club, they take seconds at 250.
 async fn clubs(db: &mut PgConnection) -> Result<Vec<ClubNow>> {
     let sql = format!(
-        "{NOW} SELECT c.name,
-           EXISTS (SELECT 1 FROM now d WHERE d.kind = 'club_details' AND (d.clubs = '{{}}' OR c.id = ANY(d.clubs)) AND jsonb_typeof(d.body -> 'hours') = 'array' AND d.body -> 'hours' <> '[]') AS hours,
-           EXISTS (SELECT 1 FROM now p JOIN now a ON a.kind = 'price' AND a.body ->> 'product' = p.item_id::text
-             WHERE p.kind = 'plan' AND (p.clubs = '{{}}' OR c.id = ANY(p.clubs)) AND (a.clubs = '{{}}' OR c.id = ANY(a.clubs)) AND a.body -> 'amount' ->> 'currency' = c.currency::text
-               AND (a.body ->> 'starts_on' IS NULL OR (a.body ->> 'starts_on')::date <= (now() AT TIME ZONE c.time_zone)::date)
-               AND (a.body ->> 'ends_on' IS NULL OR (a.body ->> 'ends_on')::date >= (now() AT TIME ZONE c.time_zone)::date)) AS sells,
+        "{NOW}, hours AS MATERIALIZED (
+           SELECT DISTINCT clubs FROM now WHERE kind = 'club_details' AND jsonb_typeof(body -> 'hours') = 'array' AND body -> 'hours' <> '[]'
+         ), plan AS MATERIALIZED (
+           SELECT item_id::text AS id, clubs FROM now WHERE kind = 'plan'
+         ), price AS MATERIALIZED (
+           SELECT body ->> 'product' AS plan, clubs, body -> 'amount' ->> 'currency' AS currency, (body ->> 'starts_on')::date AS starts_on, (body ->> 'ends_on')::date AS ends_on
+           FROM now WHERE kind = 'price'
+         ), offer AS MATERIALIZED (
+           SELECT DISTINCT p.clubs AS plan_clubs, a.clubs, a.currency, a.starts_on, a.ends_on FROM plan p JOIN price a ON a.plan = p.id
+         ) SELECT c.name,
+           EXISTS (SELECT 1 FROM hours h WHERE h.clubs = '{{}}' OR c.id = ANY(h.clubs)) AS hours,
+           EXISTS (SELECT 1 FROM offer o WHERE o.currency = c.currency::text AND (o.plan_clubs = '{{}}' OR c.id = ANY(o.plan_clubs)) AND (o.clubs = '{{}}' OR c.id = ANY(o.clubs))
+             AND (o.starts_on IS NULL OR o.starts_on <= (now() AT TIME ZONE c.time_zone)::date)
+             AND (o.ends_on IS NULL OR o.ends_on >= (now() AT TIME ZONE c.time_zone)::date)) AS sells,
            (SELECT min(provider) FROM billing.provider_account WHERE club_id = c.id AND state = 'on') AS provider,
            EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = c.id AND state = 'on' AND provider <> $1) AS real
          FROM platform.club c WHERE c.state <> 'closed' ORDER BY c.name, c.id"
