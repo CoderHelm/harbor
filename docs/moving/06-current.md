@@ -1,61 +1,54 @@
+---
+description: Let Harbor follow your current system until the switch, so that the copy stays up to date.
+who: Whoever can schedule an export, often the person who looks after your computers
+needs: Files that have been matched once
+also: sync synchronise automatic daily delivery feed one way update api
+---
+
 # 6. Keep current
 
-**Goal:** Harbor follows your current system by itself, so that the copy is never old.
+Set up regular updates, so that each new export comes in by itself and Harbor loads what changed. They go one way: Harbor reads, and writes nothing into your current system.
 
-**Who:** whoever can schedule an export. That is often the provider or whoever looks after your computers.
+1. Open your move, choose **Files**, and press **Set up regular updates**.
+2. Choose how often a delivery comes. Once a day is enough. Choose minutes if members look at your classes in Harbor.
+3. Choose how many days may lie between two complete ones, and press **Save**.
+4. Send the files in one of the ways below.
+5. After three deliveries, open **Files** and read what each changed.
 
-**How long:** a morning to set up. Then it runs until the switch.
+![Regular updates: how they come, and what each delivery changed](../images/move-files-light.webp)
 
-## Before you start
+## Ways to send the files
 
-- The files have been [matched](02-match.md) once.
-- You know how often your current system can export. Once a day is enough. Every few minutes is better when you want to show classes to members.
+| Way | Hosted | Own install | How |
+| --- | --- | --- | --- |
+| By hand | Yes | Yes | Press **Send files now** |
+| By a program | Yes | Yes | [A key and a few requests](by-a-program.md) |
+| By a command, where the `harbor` program reaches your database | No | Yes | `harbor import deliver <folder> --source old-system` |
+| Into the storage of your install | No | Yes | Put the files in `incoming/old-system/<a new folder>/`, and `ready.json` last, with `{}` in it |
 
-## Do this
+If your system can export only what changed, send that often and everything about once a week. Mark such a delivery with `"whole": false` in the request or in `ready.json`, or with `--changes` in the command. Only a complete one can show that a person was deleted.
 
-1. Open the move, then **Files**, and press **Set up regular updates**.
-2. Say how often a delivery comes, and how often one of them holds everything.
-3. Choose how the files get here:
+A delivery never deletes a person. A member who is missing from a complete export is marked as missing, and stays. A free period, a price for a time or a freeze that your current system took back stops counting here too.
 
-| | For whom | How |
-| --- | --- | --- |
-| **By hand** | A small club for two weeks | Drop the files under **Move data**, as before |
-| **By a command** | Someone with a computer that runs scheduled tasks | `harbor import deliver <folder> --source <name>` |
-| **Into the club's own storage** | Whoever runs the installation | Put the files in `incoming/<name>/<any new folder>/`, and `ready.json` last. An empty `{}` in it is enough |
-| **By the API** | A developer | [Imports](../import-format-v1.md) have the same steps as the page |
+## Deliveries that wait for review
 
-4. Wait for three deliveries. Then look at the list of runs.
+Harbor holds a delivery that looks unusual, loads nothing of it and says why under **Files**. Open it, and load it or leave it.
 
-![Regular updates, with what each delivery changed](images/files.png)
-
-**Whole deliveries and changes.** Most systems can only export everything, and that is fine: Harbor finds what changed. If yours can export only what changed, send that often, and everything about once a week. Mark a delivery of changes with `--changes`, or `{"whole": false}` in `ready.json`. Only a whole one can show that somebody was deleted.
-
-**A delivery never erases anybody.** A member who is missing from a whole export is marked as missing, and stays until somebody decides. A free period, a price for a time or a freeze that your present system took back stops counting here too.
-
-## A delivery that looks odd waits for you
-
-Harbor holds it, changes nothing and tells you, when
-
-- it is older than what is here already
-- a file is missing, or much smaller than the time before. You choose how much
-- it has a heading or a status word that nobody has seen before
-- it comes from another system than it says
-
-Open it, see why, and load it or leave it. When no delivery comes in twice the expected time, Harbor warns you, and every page goes on showing how old the data is.
-
-**Rights, and who is an adult, always wait.** When a delivery gives somebody rights over another person, gives an email to somebody who has such rights, or changes who counts as an adult, the rest is loaded, and these wait under **Move data** on the page of that import. See [Load](../moving-in.md#4-load).
-
-## How to check
-
-The step is done when the last three deliveries came in on time, whole, and with nothing refused that nobody explained.
-
-## What goes wrong
-
-| | |
+| What it says | What to do |
 | --- | --- |
-| **Nothing arrives** | Look whether `ready.json` is there. Harbor waits for it, so that it never reads a folder that is still being written |
-| **Every delivery changes everybody** | A column holds the time of the export. Leave that column out |
-| **A change made in Harbor is gone** | While your current system runs the club, changes belong there. Harbor refuses them and says so |
-| **Two deliveries arrive in the wrong order** | The older one is held. Leave it |
+| A newer or equal one is in Harbor already. | Leave it. |
+| There are no members in this delivery, or far fewer than before. | Look at the export. If the number is right, load it. |
+| The first delivery has to hold everything. | Send a complete one. |
+| These files are from another system. | Correct the name in the command or the folder. |
 
-Next: [Prove billing](07-billing.md)
+## Troubleshooting
+
+| What happens | What to do |
+| --- | --- |
+| Nothing arrives in storage. | Look whether `ready.json` is there. Harbor waits for it, so that it never reads a folder that is still being written. |
+| Every delivery changes every member. | A column holds the time of the export. Leave that column out. |
+| Harbor refuses a change that staff make. | While your current system runs the club, make the change there. |
+
+## Next steps
+
+[Prove the billing](07-billing.md)
