@@ -19,6 +19,9 @@ SELECT i.id, i.kind, coalesce(d.title, (SELECT v.title FROM catalog.version v WH
   i.created_at
 FROM catalog.item i LEFT JOIN catalog.draft d ON d.item_id = i.id WHERE i.kind IN ('page', 'news');
 
+CREATE TRIGGER website_record_only_added_to BEFORE UPDATE OR DELETE OR TRUNCATE ON catalog.website_record
+FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to();
+
 -- These are only added to, and leave this once, because all they said is in the table above.
 ALTER TABLE catalog.version DISABLE TRIGGER version_only_added_to;
 ALTER TABLE catalog.approval DISABLE TRIGGER approval_only_added_to;

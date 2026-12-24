@@ -3,7 +3,7 @@
 mod common;
 
 use chrono::{Days, NaiveDate};
-use common::{Browser, Client, Reply, actor, app, day, folder, with_key};
+use common::{Browser, Client, Reply, actor, app, day, folder, shape, with_key};
 use harbor::app::App;
 use harbor::catalog::{self, Policy};
 use harbor::imports::run_folder;
@@ -879,7 +879,7 @@ async fn a_member_is_found_where_their_plan_works(pool: PgPool) {
 /// What somebody wrote before pages and news were taken out can still be read in the database, and so in every copy.
 #[sqlx::test(migrations = false)]
 async fn pages_and_news_from_before_are_kept_to_be_read(pool: PgPool) {
-    let earlier: Vec<_> = harbor::db::MIGRATIONS.iter().filter(|m| m.version < 70).cloned().collect();
+    let earlier: Vec<_> = harbor::db::MIGRATIONS.iter().filter(|m| m.version < 71).cloned().collect();
     sqlx::migrate::Migrator::with_migrations(earlier).run(&pool).await.unwrap();
     let [page, news, form] = [(); 3].map(|()| Uuid::now_v7());
     for (id, kind) in [(page, "page"), (news, "news"), (form, "form")] {
@@ -920,6 +920,10 @@ async fn pages_and_news_from_before_are_kept_to_be_read(pool: PgPool) {
     let answer =
         "INSERT INTO catalog.approval (id, item_id, draft_version, approved, body, retires, note, by) VALUES ($1, $2, 1, false, '{}', false, 'Too long.', $3)";
     sqlx::query(answer).bind(Uuid::now_v7()).bind(news).bind(&who).execute(&pool).await.unwrap();
+    let line = "INSERT INTO platform.audit_log (id, actor, action, subject_type, subject_id, after) VALUES ($1, $2, 'content.published', 'content', $3, '{\"kind\": \"page\"}')";
+    sqlx::query(line).bind(Uuid::now_v7()).bind(&who).bind(page).execute(&pool).await.unwrap();
+    let log = "SELECT string_agg(a::text, ' ' ORDER BY id) FROM platform.audit_log a";
+    let logged: String = sqlx::query_scalar(log).fetch_one(&pool).await.unwrap();
 
     harbor::db::migrate(&pool).await.unwrap();
     let kept: Vec<(Uuid, String, String, Option<Value>, Value, Value)> =
@@ -938,11 +942,21 @@ async fn pages_and_news_from_before_are_kept_to_be_read(pool: PgPool) {
     assert_eq!(left, [(form,)]);
     let kinds: i64 = sqlx::query_scalar("SELECT count(*) FROM catalog.kind WHERE code IN ('page', 'news')").fetch_one(&pool).await.unwrap();
     assert_eq!(kinds, 0);
-    let guarded: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM pg_trigger WHERE tgenabled = 'O' AND tgname IN ('version_only_added_to', 'approval_only_added_to', 'called_off_only_added_to')",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(guarded, 3);
+    for table in ["version", "approval", "called_off", "website_record"] {
+        for change in [
+            format!("UPDATE catalog.{table} SET {} = {0}", if table == "called_off" { "version_id" } else { "id" }),
+            format!("DELETE FROM catalog.{table}"),
+            format!("TRUNCATE catalog.{table} CASCADE"),
+        ] {
+            let refused = sqlx::query(sqlx::AssertSqlSafe(change.clone())).execute(&pool).await.unwrap_err().to_string();
+            assert!(refused.contains("is only added to"), "{change}: {refused}");
+        }
+    }
+    assert_eq!(sqlx::query_scalar::<_, String>(log).fetch_one(&pool).await.unwrap(), logged, "the audit log is as it was");
+    // An install with pages comes out as an empty one does.
+    let updated = shape::shape(&pool).await;
+    shape::empty(&pool).await;
+    harbor::db::migrate(&pool).await.unwrap();
+    let found = shape::differ(&shape::shape(&pool).await, &updated);
+    assert!(found.is_empty(), "{found:#?}");
 }
