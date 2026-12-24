@@ -151,7 +151,7 @@ impl Database {
             "api" => "5min",
             _ => "0",
         };
-        Ok(PgConnectOptions::new()
+        let options = PgConnectOptions::new()
             .options([("idle_session_timeout", quiet)])
             .host(host)
             .username(user)
@@ -159,7 +159,8 @@ impl Database {
             .database("harbor")
             .ssl_mode(PgSslMode::VerifyFull)
             .ssl_root_cert(var("HARBOR_DB_CA")?)
-            .application_name("harbor"))
+            .application_name("harbor");
+        Ok(db::within(&var("HARBOR_ROLE")?, options))
     }
 
     async fn open(config: aws_config::SdkConfig, connections: u32) -> anyhow::Result<Self> {
