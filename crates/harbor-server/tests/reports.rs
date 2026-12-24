@@ -712,7 +712,7 @@ async fn a_year_of_many_clubs_waits_for_its_sums_and_says_so(pool: PgPool) {
     .unwrap();
     long_open(&t).await;
     class(&t, t.club, 10, 10, [5, 0, 0, 0]).await;
-    let me = with_key(&t.app, &["schedule.read"]).await;
+    let me = with_key(&t.app, &["reports.read", "schedule.read"]).await;
     let ask = async |more: &str| {
         let r = me.get(&format!("/v1/reports/attendance?{more}")).await;
         (r.status.as_u16(), r.body)
