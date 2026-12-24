@@ -181,6 +181,29 @@ async fn nobody_lets_go_while_the_provider_is_asked() -> Result<()> {
     x.w.proven().await
 }
 
+/// The provider took it, and its answer takes longer than Harbor waits. Nobody can let go of it or charge it again meanwhile.
+/// Two nights later a person is told where to look, and the provider's word still counts once.
+#[tokio::test]
+async fn an_answer_that_takes_too_long_leaves_a_person_something_to_do() -> Result<()> {
+    let Some(mut x) = a_charge_waits().await? else { return Ok(()) };
+    x.w.minutes(JUST_BEFORE)?;
+    x.is_being_asked().await?;
+    x.w.minutes(3)?;
+    x.w.until_nobody_asks().await?;
+    x.nobody_lets_go("that nobody has an answer for").await?;
+    x.w.bank(Event::AnswersWait { on: false }).await?;
+    ensure!(x.state().await? == "unknown", "Harbor gave up waiting, and says that it knows how it ended");
+    let again = x.w.charge(0, LOCKER, Some(&x.bill)).await?;
+    ensure!(again.status == 409, "it was charged again although nobody knows how it ended: {} {}", again.status, again.body);
+    x.w.nights_without_word(2).await?;
+    let told = x.w.to_look_at(0).await?;
+    ensure!(told.iter().any(|t| t.contains(&x.payment) && t.contains("let go of it")), "nobody is told what to do: {told:?}");
+    x.w.deliver().await?;
+    ensure!(x.state().await? == "paid", "the provider's word came, and the payment is not paid");
+    x.locker_was_taken(1, "it was asked for once").await?;
+    x.w.proven().await
+}
+
 /// The function has written that it asks, and ends there. Nobody knows that nothing was sent.
 async fn it_ends_between_its_marks(comes_back: bool) -> Result<()> {
     let Some(x) = a_charge_waits().await? else { return Ok(()) };

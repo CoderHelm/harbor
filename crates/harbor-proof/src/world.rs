@@ -230,6 +230,8 @@ pub struct World {
     pub(crate) rested: bool,
     /// Nobody needs to read what every payer paid, because the story ended well or has said it.
     pub(crate) told_all: AtomicBool,
+    /// The provider keeps its answers back, so whoever asked it goes on waiting.
+    answers_wait: AtomicBool,
     /// The server of several teams holds it for all of them.
     _lane: Option<MutexGuard<'static, ()>>,
 }
@@ -473,6 +475,7 @@ impl World {
             pages: false,
             rested: false,
             told_all: AtomicBool::new(false),
+            answers_wait: AtomicBool::new(false),
             _lane: None,
         })
     }
@@ -650,8 +653,18 @@ impl World {
         self.rented.as_ref().map(|r| r.0.clone())
     }
 
-    /// Lets the queues between Harbor's functions run empty, when there are any.
+    /// Lets the queues between Harbor's functions run empty, when there are any. While a story keeps the provider's answers
+    /// back one function waits for them, and waiting for that one here would outlast the 40 seconds Harbor gives a provider.
     pub async fn quiet(&self) -> Result<()> {
+        if self.answers_wait.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            return Ok(());
+        }
+        self.until_nobody_asks().await
+    }
+
+    /// The same also while answers are kept back, so until Harbor has given up waiting for them.
+    pub async fn until_nobody_asks(&self) -> Result<()> {
         match self.cloud() {
             Some(cloud) => cloud.quiet().await,
             None => Ok(()),
@@ -1326,6 +1339,9 @@ impl World {
     // ------------------------------------------------------------- the provider
 
     pub async fn bank(&self, event: Event) -> Result<()> {
+        if let Event::AnswersWait { on } = event {
+            self.answers_wait.store(on, Ordering::Relaxed);
+        }
         self.provider_side().bank(event).await
     }
 
