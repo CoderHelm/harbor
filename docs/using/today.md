@@ -4,13 +4,13 @@ order: 5
 also: today dashboard home start tasks attention
 ---
 
-# The Today page
+# The overview
 
 **Overview** is the page Harbor opens on. It has a line for each thing somebody should look at, and says so when there is nothing.
 
-![The Today page with people who owe money, have no way to pay, or have nobody who can sign](../images/today-light.webp)
+![The overview with people who owe money, have no way to pay, or have nobody who can sign](../images/today-light.webp)
 
-1. Choose your club at the top right, or all of them.
+1. Choose your club at the top left, or all of them.
 2. Press **View** beside a line to see the people behind it.
 3. Open a person and put it right.
 
