@@ -132,6 +132,11 @@ pub async fn club(app: App, name: &str, tokens: &[&str]) -> World {
 }
 
 impl World {
+    /// Puts a last billed day back by hand, which the database refuses otherwise, for books from before it did.
+    pub async fn let_days_go_back(&self) {
+        sqlx::query("ALTER TABLE memberships.membership DISABLE TRIGGER keep_billed").execute(&self.pool).await.unwrap();
+    }
+
     pub async fn set(&self, part: Value) {
         let r = self.ask("POST", &format!("/v1/clubs/{}/billing", self.club), part).await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.body);
