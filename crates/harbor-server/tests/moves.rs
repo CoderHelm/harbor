@@ -2940,7 +2940,7 @@ async fn files_before_the_confirmation(pool: PgPool, by: By, whole_club: bool) {
     assert!(may_charge(&pool, n, fay).await);
     let mut runs = vec![bill_month(&app, n, month(0)).await];
     let once = ("Fay".to_string(), "invoice".to_string(), 8_000, 0);
-    assert_eq!(bills(&pool).await, [once.clone()], "one bill for this month and none for the month before");
+    assert_eq!(bills(&pool).await, std::slice::from_ref(&once), "one bill for this month and none for the month before");
 
     refused_twice("after the first bills").await;
     runs.push(bill_month(&app, n, month(1)).await);
