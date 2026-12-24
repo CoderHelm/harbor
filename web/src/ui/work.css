@@ -1,8 +1,8 @@
 /* The table, the picker, the filters and the form */
 .view-line { flex: none; display: flex; gap: 20px; padding: 0 20px; border-bottom: 1px solid var(--hair); overflow-x: auto; scrollbar-width: none; font-size: .8125rem; white-space: nowrap; }
-.view-line button { height: 36px; border-bottom: 2px solid transparent; color: var(--mute); } .view-line button:hover { color: var(--ink); } .view-line [aria-current] { border-color: var(--ink); color: var(--ink); font-weight: 600; } .view-line .link { color: var(--blue); } .view-line button:focus-visible { outline-offset: -2px; }
+.view-line :is(button, a) { height: 36px; border-bottom: 2px solid transparent; color: var(--mute); } .view-line :is(button, a):hover { color: var(--ink); } .view-line [aria-current] { border-color: var(--ink); color: var(--ink); font-weight: 600; } .view-line .link { color: var(--blue); } .view-line :is(button, a):focus-visible { outline-offset: -2px; }
 .waits { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 9px; background: var(--red-solid); color: #fff; font-size: .6875rem; line-height: 18px; font-weight: 600; vertical-align: 1px; }
-.top > .view-line { flex: 1; min-width: 0; align-self: stretch; margin: -8px 0; padding: 0; border: 0; } .top:has(> .view-line) > div:not(.actions) { flex: none; } .top:has(> .view-line) { border-bottom: 1px solid var(--hair); } .top > .view-line button { height: 48px; } .how-many { color: var(--mute); white-space: nowrap; }
+.top > .view-line { flex: 1; min-width: 0; align-self: stretch; margin: -8px 0; padding: 0; border: 0; } .top:has(> .view-line) > div:not(.actions) { flex: none; } .top:has(> .view-line) { border-bottom: 1px solid var(--hair); } .top > .view-line :is(button, a) { height: 48px; } .how-many { color: var(--mute); white-space: nowrap; }
 .tool-row { flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 20px; font-size: .8125rem; } .tool-row .button { min-height: 32px; padding: 0 10px; font-size: .8125rem; }
 .search-in { position: relative; flex: 0 1 280px; } .search-in > .icon { position: absolute; left: 9px; top: 8px; color: var(--mute); } .search-in > input[type="search"] { min-height: 32px; padding: 4px 8px 4px 32px; font-size: .8125rem; }
 .right-tools { display: flex; gap: 8px; margin-left: auto; } .icon-only { width: 32px; padding: 0 !important; } .bulk { display: flex; gap: 8px; margin: 0 8px; }
@@ -28,5 +28,8 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid light-dark(#c4cac
 :is(.bone, .wait i, .shape i) { display: inline-block; height: 10px; border-radius: 3px; background: light-dark(#ebeeed, #26262a); vertical-align: middle; }
 /* A state is a small shape and a word. Only what somebody has to act on has a color */
 .status { white-space: nowrap; } .status::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border: 1.5px solid var(--mute); border-radius: 50%; vertical-align: 1px; } .status.full::before { background: var(--mute); } .status.half::before { background: linear-gradient(90deg, var(--mute) 50%, transparent 50%); } .status.bad { color: var(--red); } .status.bad::before { border-color: var(--red); border-radius: 1px; background: var(--red); } .status.good::before { border-color: var(--green); background: var(--green); }
-.late { color: var(--red); } .good { color: var(--green); }
+.late { color: var(--red); } .stands { font-weight: 600; } .good { color: var(--green); }
 .state { max-width: 520px; padding: 56px 20px; } .state h2 { font-size: .875rem; } .state p { margin-top: 4px; color: var(--mute); } .state .button { margin-top: 16px; }
+.view-line :is(a, button[aria-haspopup]) { display: flex; align-items: center; gap: 4px; } .whole-text { flex: 1; min-height: 0; padding: 16px 20px 40px; overflow-y: auto; }
+.balance > .owing p { margin: 0; } .balance > .owing .actions { margin-top: 8px; }
+.table-note { margin: 0 20px 8px; font-size: .8125rem; }

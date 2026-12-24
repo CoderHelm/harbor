@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { problems } from "./readable";
 import { provider } from "./provider";
 import { signIn } from "./sign-in";
 
@@ -10,8 +10,7 @@ async function works(page: Page, what: string) {
   for (const width of [390, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${what} at ${width}`).toBeLessThanOrEqual(0);
-    const { violations } = await new AxeBuilder({ page }).analyze();
-    expect(violations.map((v) => `${what} ${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+    expect((await problems(page)).map((v) => `${what} ${width}: ${v}`)).toEqual([]);
   }
 }
 const unique = Date.now().toString(36);
