@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import api, { ask, type Schemas } from "./api";
-import { today } from "./format";
+import { todayIn } from "./format";
 
 const KEY = "harbor-club";
 const LAST = "harbor-club-last";
@@ -33,10 +33,20 @@ export function useShown() {
   return { clubs, one: one !== "", club: clubs.find((c) => c.id === one) ?? club, id: one || id, choose: one ? turnTo : all };
 }
 
+export const useClubList = () => useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000 });
+
+/** The clubs, for the pages inside. A page is not there before they are, since no day or hour of a club is known without its clock. */
+export const KnownClubs = createContext<Schemas["Club"][] | undefined>(undefined);
+function useKnown() {
+  const clubs = useContext(KnownClubs);
+  if (!clubs) throw new Error("A day or an hour of a club is asked for outside of KnownClubs.");
+  return clubs;
+}
+
 /** The club somebody works in, chosen at the top and kept on this device. `id` is empty for all clubs. Every page shows that club only. `last` is the one chosen before. */
 export function useClub() {
   const kept = useSyncExternalStore(listen, () => localStorage.getItem(KEY) ?? "");
-  const clubs = useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000 });
+  const clubs = useClubList();
   const club = clubs.data?.find((c) => c.id === kept);
   // One that is gone, or was never this person's, counts as none.
   const before = useSyncExternalStore(listen, () => localStorage.getItem(LAST));
@@ -44,11 +54,14 @@ export function useClub() {
   return { clubs: clubs.data ?? [], club, last, id: clubs.data && !club ? "" : kept, choose };
 }
 
-/** The day it is at a club, by its own clock and never by the clock of this device. Without one it is the earliest day at any of them, as the server has it. */
-export const todayAt = (clubs: Schemas["Club"][], club?: Schemas["Club"]) => today(club ? club.time_zone : clubs.toSorted((a, b) => today(a.time_zone).localeCompare(today(b.time_zone)))[0]?.time_zone);
+/** The day it is at a club, by its own clock and never by the clock of this device. Without one it is the earliest day at any of them, as the server has it, and in a Harbor that has no club yet the day in UTC. */
+export const todayAt = (clubs: Schemas["Club"][], club?: Schemas["Club"]) => (club ? todayIn(club.time_zone) : clubs.map((c) => todayIn(c.time_zone)).toSorted()[0] ?? todayIn("UTC"));
 
 /** The day it is at the club chosen at the top, or at the one that is named. Empty is every club. */
 export function useToday(id?: string) {
-  const { clubs, club } = useClub();
+  const { club } = useClub(), clubs = useKnown();
   return todayAt(clubs, id === undefined ? club : clubs.find((c) => c.id === id));
 }
+
+/** The time zone of a club. Nothing for one that is not in the list, and then its hours are left out. */
+export const useZone = (id?: string) => useKnown().find((c) => c.id === id)?.time_zone;
