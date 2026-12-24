@@ -29,7 +29,7 @@ const ends: Col<Its>[] = [
   { key: "changed_by", name: "Changed by", width: 150, off: true, cell: (r) => r.changed_by },
 ];
 
-type Asks = { page: string; title: string; noun: [string, string]; /** What the first column holds. */ first?: string; columns: Col<Its>[]; /** Views beside those of its kinds. */ views?: View[]; /** The kinds of the first view. All of them when it is left out. */ usual?: (k: Kind) => boolean; empty?: string };
+type Asks = { page: string; title: string; noun: [string, string]; /** What the first column holds. */ first?: string; /** The button, where the word for one is not enough. */ add?: string; columns: Col<Its>[]; /** Views beside those of its kinds. */ views?: View[]; /** The kinds of the first view. All of them when it is left out. */ usual?: (k: Kind) => boolean; empty?: string };
 
 /** The records of every kind that belongs on a page. An address from before a kind moved leads to where it is now. */
 function Records(its: Asks) {
@@ -42,7 +42,7 @@ function Records(its: Asks) {
   return <Rows {...its} here={here} />;
 }
 
-function Rows({ page, title, noun, first = "Name", columns, views = [], usual = () => true, empty, here }: Asks & { here: Kind[] }) {
+function Rows({ page, title, noun, first = "Name", add: button = `New ${noun[0]}`, columns, views = [], usual = () => true, empty, here }: Asks & { here: Kind[] }) {
   const [params] = useSearchParams(), address = useAddress(), scope = useScope(), writes = useMay("content.write"), currency = useCurrency();
   const [adding, setAdding] = useState<Kind>();
   const several = here.length > 1, seen = params.get("view"), kind = several ? here.find((k) => k.code === seen) : here[0];
@@ -54,7 +54,7 @@ function Rows({ page, title, noun, first = "Name", columns, views = [], usual = 
   const always = [`kind:any:${(kind ? [kind] : here.filter(usual)).map((k) => k.code).join(",")}`, ...(asked ? [] : ["state:none:gone"])];
   const priced = columns.some((c) => c.key === "price");
   const fields: FilterField[] = [club, { key: "state", name: "Status", kind: "choice", options: options(states) }, { key: "draft", name: "Draft", kind: "choice", options: ["writing", "asked", "sent_back", "approved"].map((value) => ({ value, name: draftWord(value) })) }, ...(priced ? [{ key: "price", name: `Price, in ${currency}`, kind: "money" as const, currency, say: (m: number) => money(m, currency) }] : [])];
-  const add = !writes ? null : kind ? <Button kind="main" onClick={() => setAdding(kind)}>{newOne(kind)}</Button> : <Menu label={`New ${noun[0]}`} look="button main" words={`New ${noun[0]}`} items={here.map((k) => ({ name: k.name, do: () => setAdding(k) }))} />;
+  const add = !writes ? null : kind ? <Button kind="main" onClick={() => setAdding(kind)}>{newOne(kind)}</Button> : <Menu label={button} look="button main" words={button} items={here.map((k) => ({ name: k.name, do: () => setAdding(k) }))} />;
   const facts = (r: Its): [string, ReactNode][] => [["Price", price(r)], ["Next price", next(r)], ["Clubs", r.where], ["Status", status(r)], ["Members", r.members ? count(r.members) : null], ["Billed a month", r.billed_minor && r.currency ? money(r.billed_minor, r.currency) : null], ["In short", r.summary.map(local).join(", ")], ["Last change", `${ago(r.changed_at)}${r.changed_by ? `, ${r.changed_by}` : ""}`]];
   const only = scope.clubs.length === 1 ? scope.clubs[0]!.id : undefined;
   return (
@@ -82,4 +82,4 @@ export const Discounts = () => <Records page="/discounts" title="Discounts" noun
 export const TaxCodes = () => <Records page="/settings/tax-codes" title="Tax and account codes" noun={["code", "codes"]} columns={[said, ...ends]} />;
 export const Messages = () => <Records page="/settings/messages" title="Automatic messages" noun={["message", "messages"]} columns={[said, where, ...ends]} />;
 export const Rules = () => <Records page="/rules" title="Policies" noun={["policy", "policies"]} columns={[said, where, ...ends]} empty="What a freeze, a cancellation, a booking and an unpaid balance follow." />;
-export const Paperwork = () => <Records page="/paperwork" title="Paperwork" noun={["paper", "papers"]} columns={[where, ...ends, { ...said, off: true }]} empty="Documents to sign, forms to fill in, and who has to." />;
+export const Paperwork = () => <Records page="/paperwork" title="Paperwork" noun={["paper", "papers"]} add="New paperwork" columns={[where, ...ends, { ...said, off: true }]} empty="Documents to sign, forms to fill in, and who has to." />;
