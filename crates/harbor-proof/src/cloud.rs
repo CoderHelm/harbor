@@ -568,6 +568,12 @@ impl Cloud {
         hold(&self.files).keys().filter(|k| k.starts_with(names)).cloned().collect()
     }
 
+    /// Files whose names begin like this get a later time. Gives how many they are.
+    pub(crate) fn date_later(&self, names: &str, by: TimeDelta) -> usize {
+        let mut files = hold(&self.files);
+        files.iter_mut().filter(|(k, _)| k.starts_with(names)).map(|(_, f)| f.at += by).count()
+    }
+
     /// How often a function was stopped right before it saved a file.
     pub fn stopped_before_saving(&self) -> usize {
         self.fell.load(Ordering::SeqCst)
