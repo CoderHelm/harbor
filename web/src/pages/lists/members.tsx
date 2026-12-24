@@ -1,0 +1,79 @@
+import { useEffect, useState } from "react";
+import { Navigate, useSearchParams } from "react-router";
+import { date, money, phone } from "../../format";
+import { find } from "../../lists";
+import { useScope } from "../../scope";
+import { useMay } from "../../session";
+import { type Bulk, Button, type Chosen, type Col, type FilterField, LinkButton, ListPage, Panel, type View } from "../../ui";
+import { Balances } from "../billing/balance";
+import { AddPerson } from "../members";
+import { club, Contact, first, options, type Person, plan, useColumns, useCurrency, Write } from "./shared";
+
+const statuses: Record<string, string> = { active: "Active", frozen: "Frozen", leaving: "Leaving", starts: "Starts soon", ended: "Ended", none: "No membership" };
+const needs: Record<string, string> = { guardian: "Guardian", way_to_pay: "Payment method", nobody_covered: "People", no_end: "End of freeze" };
+
+// Active is the usual, so only what is not usual is said.
+const all: Col<Person>[] = [
+  { key: "club", name: "Club", width: 170, cell: (r) => r.club, phone: "below" },
+  { key: "owes", name: "Owes", width: 90, right: true, sort: "owes", cell: (r) => owes(r), phone: "right", small: (r) => owes(r) ?? (r.status === "active" ? null : statuses[r.status]) },
+  { key: "status", name: "Status", width: 100, cell: (r) => (r.status === "active" ? null : statuses[r.status]) },
+  { key: "plan", name: "Membership", width: 150, cell: (r) => r.plan, phone: "below" },
+  { key: "needs", name: "Missing", width: 130, off: true, cell: (r) => r.needs && needs[r.needs] },
+  { key: "phone", name: "Phone", width: 150, cell: (r) => r.phone && phone(r.phone) },
+  { key: "email", name: "Email", width: 230, cell: (r) => r.email },
+  { key: "joined", name: "Joined", width: 120, sort: "joined", off: true, cell: (r) => r.joined && date(r.joined) },
+  { key: "age", name: "Age", width: 70, right: true, sort: "age", off: true, cell: (r) => r.age },
+  { key: "company", name: "Company", width: 170, off: true, cell: (r) => r.company },
+];
+const owes = (r: Person) => (r.owes_minor > 0 && r.currency ? <span className="late">{money(r.owes_minor, r.currency)}</span> : null);
+const views: View[] = [
+  { id: "all", name: "All" }, { id: "owing", name: "Owing", where: ["owes:empty:no"], sort: "-owes" }, { id: "frozen", name: "Frozen", where: ["status:any:frozen"] },
+  { id: "leaving", name: "Leaving soon", where: ["status:any:leaving"] }, { id: "missing", name: "Something missing", where: ["needs:empty:no"] },
+];
+/** What the lines of the Overview, and links from before, ask for. */
+const standings: Record<string, string> = {
+  owes: "view=owing", frozen: "view=frozen", ending_soon: "view=leaving", no_guardian: "own=1&where=needs:any:guardian", no_payment_method: "own=1&where=needs:any:way_to_pay", nobody_covered: "own=1&where=needs:any:nobody_covered",
+  endless_freeze: "own=1&where=needs:any:no_end", active: "own=1&where=status:any:active,leaving", pending: "own=1&where=status:any:starts", ended: "own=1&where=status:any:ended", none: "own=1&where=status:any:none",
+};
+
+/** Every member. People come to find one of them, or all of a kind. */
+export function Members() {
+  const [params] = useSearchParams(), { choose } = useScope(), at = params.get("club");
+  useEffect(() => { if (at) choose("club", at); }, [at, choose]);
+  const standing = params.get("standing"), search = !params.has("own") && params.get("search");
+  if (at || standing || search) return <Navigate to={`/members?${standing ? standings[standing] ?? "" : search ? new URLSearchParams({ own: "1", search }) : ""}`.replace(/\?$/, "")} replace />;
+  return <Everyone />;
+}
+
+function Everyone() {
+  const adds = useMay("people.write"), sells = useMay("memberships.sell"), sends = useMay("messages.send"), currency = useCurrency();
+  const columns = useColumns(all), [doing, setDoing] = useState<Chosen<Person>>(), [adding, setAdding] = useState(false), scope = useScope();
+  const bulk: Bulk<Person>[] = sends ? [{ name: "Send a message", action: "people.message", key: "m", run: setDoing }] : [];
+  const fields: FilterField[] = [
+    club, plan, { key: "status", name: "Status", kind: "choice", options: options(statuses) }, { key: "owes", name: `Owes, in ${currency}`, kind: "money", currency, say: (m) => money(m, currency) }, { key: "needs", name: "Missing", kind: "choice", options: options(needs) },
+    { key: "joined", name: "Joined", kind: "day" }, { key: "age", name: "Age", kind: "number" }, { key: "company_id", name: "Company", kind: "pick", find: find("companies") },
+  ];
+  return (
+    <>
+      <ListPage<Person>
+        list="people" title="Members" noun={["person", "people"]} hint="Name, number, phone or email" sort="name" first={first} columns={columns} views={views} fields={fields} to={(r) => `/members/${r.id}`}
+        actions={<>{sells && <LinkButton to="/members/join">Sell a membership</LinkButton>}{adds && <Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}</>} bulk={bulk}
+        empty={{ title: "No members yet", children: "Bring them from your old system, or add one by hand.", action: <LinkButton to="/move">Move your data in</LinkButton> }}
+        panel={(r, close) => <Beside key={r.id} row={r} onClose={close} />}
+      />
+      {adding && <AddPerson clubs={scope.all} club={scope.kind === "club" ? scope.id : ""} onClose={() => setAdding(false)} />}
+      {doing && <Write what={doing} list="people" onClose={() => setDoing(undefined)} />}
+    </>
+  );
+}
+
+/** What one asks about a person who calls: are they in order, and if not, why. */
+function Beside({ row: r, onClose }: { row: Person; onClose: () => void }) {
+  const bills = useMay("billing.read");
+  return (
+    <Panel title={r.name} about={[r.number, r.club].filter(Boolean).join(", ")} to={`/members/${r.id}`} follows onClose={onClose}>
+      {r.owes_minor > 0 && r.currency && (bills ? <Balances person={r.id} /> : <div className="owing"><b>Owes {money(r.owes_minor, r.currency)}</b></div>)}
+      <Contact row={r} more={[["Status", statuses[r.status]], ["Club", r.club], ["Age", r.age], ["Company", r.company], ["Joined", r.joined && date(r.joined)], ["Missing", r.needs && needs[r.needs]]]} />
+    </Panel>
+  );
+}

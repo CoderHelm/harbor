@@ -47,6 +47,13 @@ export function useLine(line: RefObject<HTMLElement | null>) {
   }, [line, pathname]);
 }
 
+/** The views of a long list, in one line with the title. An edge that hides more fades out. */
+export function ViewLine({ children }: { children: ReactNode }) {
+  const line = useRef<HTMLElement>(null);
+  useLine(line);
+  return <nav className="view-line" aria-label="Views" ref={line}>{children}</nav>;
+}
+
 /** Views of a list and tabs of a page. Each has its own address, so back works and a link opens the same one. */
 export function Views({ label, items }: { label: string; items: { to: string; name: string; /** Only for work that waits for somebody, with the words for it: 3 to approve. */ waits?: { count: number; words: string }; on?: boolean; end?: boolean }[] }) {
   const bar = useRef<HTMLElement>(null);

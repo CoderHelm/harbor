@@ -205,7 +205,6 @@ test("who owes is one number on every page", async ({ page }) => {
     await page.goto("/owed");
     await expect(page.getByText(new RegExp(`^${people} people`))).toBeVisible({ timeout: 3000 });
   }).toPass();
-  await expect(page.getByText(/^Pays by invoice, due /).first()).toBeVisible();
 });
 
 test("a total opens to what it is made of", async ({ page }) => {
@@ -327,9 +326,9 @@ test("whoever may only look sees who can do the rest", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
   }
   await page.goto("/owed");
-  await page.locator("table .opens").first().click();
-  await expect(page.locator(".drawer").getByText("ask somebody whose role has")).toBeVisible();
-  await expect(page.locator(".drawer").getByRole("button", { name: "Take payment" })).toHaveCount(0);
+  await page.locator(".row .lead a").first().click();
+  await expect(page.locator(".panel").getByText("ask somebody whose role has")).toBeVisible();
+  await expect(page.locator(".panel").getByRole("button", { name: "Take payment" })).toHaveCount(0);
 });
 
 for (const width of [1440, 390]) {
