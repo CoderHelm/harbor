@@ -755,6 +755,19 @@ async fn members_at_the_end_are_those_before_and_who_came_less_who_left(pool: Pg
             assert_eq!(days_moved, moved, "{scope}{span}");
         }
     }
+    // Behind every number of a row are as many people, at the club and on the plan where they were then.
+    for (by, report) in [("club", &all), ("plan", &plans)] {
+        for r in report["rows"].as_array().unwrap() {
+            for number in ["joined", "left"] {
+                let rows =
+                    me.get(&format!("/v1/reports/rows/page?number={number}&from={}&day={}&by={by}&key={}", ago(28), ago(1), r["id"].as_str().unwrap())).await;
+                assert_eq!(rows.body["total"]["value"], r["sums"][number], "{number} {by} {}", rows.body);
+                assert_eq!(rows.body["rows"].as_array().unwrap().len() as i64, r["sums"][number].as_i64().unwrap());
+            }
+        }
+    }
+    let r = me.get(&format!("/v1/reports/rows/page?number=left&day={}&by=age&key=1", ago(1))).await;
+    assert_eq!((r.status.as_u16(), &r.body["field"]), (422, &json!("by")));
     let found = me.get("/v1/reports/members?search=fam&sort=name").await.body;
     assert_eq!((found["rows"].as_array().unwrap().len(), &found["total"]), (1, &all["total"]));
 

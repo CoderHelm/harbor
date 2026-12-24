@@ -18,12 +18,12 @@ use crate::error::{Error, Result};
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ReportRowsAsked {
-    /// The code of the number, such as `joined`.
+    /// The code of the number, such as `joined`, or `left` for the memberships whose last day it was.
     pub number: String,
     pub day: NaiveDate,
     /// The first day, when it is about several. Then `day` is the last one.
     pub from: Option<NaiveDate>,
-    /// Only the classes of one row of the attendance report: `class`, `coach`, `room`, `hour`, `weekday` or `club`, and in `key` the id of that row.
+    /// Only what one row of a report counts, with the id of that row in `key`. For classes `class`, `coach`, `room`, `hour`, `weekday` or `club`, and for people `plan` or `club`.
     pub by: Option<String>,
     pub key: Option<String>,
     /// `club:<id>` for one club. Left out is every club you may see.
@@ -94,6 +94,10 @@ pub struct ReportRow {
 
 type Cursor = (String, Uuid);
 
+/// The plan a membership was on when it was counted: before its first change of plan after that day.
+const PLAN: &str = "coalesce((SELECT (c.details ->> 'from_plan')::uuid FROM memberships.membership_change c WHERE c.membership_id = x.about
+  AND c.kind = 'change_plan' AND c.state = 'done' AND c.effective_on > x.day ORDER BY c.number LIMIT 1), (SELECT plan_id FROM memberships.membership WHERE id = x.about))";
+
 /// The rows one number counts on a day or over several: classes by the time they begin, people by the day and then by name. For what is about a person it also takes the permission to see people there.
 #[utoipa::path(get, path = "/v1/reports/rows/page", operation_id = "listReportRows", tag = "Reports", params(ReportRowsAsked),
     responses((status = 200, body = ReportRows), (status = 422, body = crate::error::Problem)))]
@@ -103,7 +107,9 @@ pub async fn report_rows(State(app): State<App>, caller: Caller, Query(q): Query
     let only_key = match (q.by.as_deref(), &q.key) {
         (None, None) => None,
         (Some(by), Some(_)) if classes => Some((by, key(by).ok_or_else(|| Error::invalid("by", "Choose class, coach, room, hour, weekday or club."))?)),
-        _ => return Err(Error::invalid("by", "Only classes have rows by this, and it takes a key.")),
+        (Some("plan"), Some(_)) => Some(("plan", PLAN)),
+        (Some("club"), Some(_)) => Some(("club", "x.club_id")),
+        _ => return Err(Error::invalid("by", "Choose plan or club, and a key.")),
     };
     let from = q.from.unwrap_or(q.day);
     if !(0..364).contains(&(q.day - from).num_days()) {
@@ -132,6 +138,7 @@ pub async fn report_rows(State(app): State<App>, caller: Caller, Query(q): Query
 
     // The key is $3 in both questions, and always asked for, so that it is never left without a use.
     let those = match only_key {
+        Some((_, key)) if !classes => format!("WHERE {key}::text = $3"),
         Some((_, key)) => format!(
             "WHERE EXISTS (SELECT 1 FROM bookings.session s JOIN platform.club c ON c.id = s.club_id {} WHERE s.id = x.about AND coalesce({key}, 'none') = $3)",
             if key.starts_with("st.") { LED } else { "" }
@@ -153,18 +160,19 @@ pub async fn report_rows(State(app): State<App>, caller: Caller, Query(q): Query
            NULL::date AS starts_on, NULL::bigint AS price_minor, NULL::text AS currency, NULL::text AS every, NULL::text AS sold_by, NULL::text AS came_by,
            to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD HH24:MI ') || lower(coalesce(s.title, a.name)) AS place
          FROM counted x JOIN platform.club c ON c.id = x.club_id JOIN bookings.session s ON s.id = x.about JOIN bookings.activity a ON a.id = s.activity_id"
+            .to_string()
     } else {
-        "SELECT x.about AS id, coalesce(p.first_name || ' ' || p.last_name, '') AS name, x.club_id, c.name AS club_name, x.value, p.id AS person_id, l.name AS plan,
+        format!("SELECT x.about AS id, coalesce(p.first_name || ' ' || p.last_name, '') AS name, x.club_id, c.name AS club_name, x.value, p.id AS person_id, l.name AS plan,
            m.ends_on AS last_day, x.parts[1] = 1 AS taken_back, NULL::text AS starts_local, NULL::bigint AS places, NULL::bigint AS booked, NULL::bigint AS no_shows,
            NULL::bigint AS late_cancellations, NULL::boolean AS not_marked,
            m.starts_on, price.amount_minor AS price_minor, price.currency::text AS currency, l.billing_cadence AS every,
            CASE WHEN b.how = 'joined' THEN b.made_by ->> 'name' END AS sold_by, CASE WHEN b.how = 'brought_in' THEN 'import' ELSE b.made_by ->> 'kind' END AS came_by, x.day || ' ' || lower(coalesce(p.first_name || ' ' || p.last_name, '')) AS place
-         FROM counted x JOIN platform.club c ON c.id = x.club_id JOIN memberships.membership m ON m.id = x.about JOIN catalog.plan l ON l.id = m.plan_id
+         FROM counted x JOIN platform.club c ON c.id = x.club_id JOIN memberships.membership m ON m.id = x.about JOIN catalog.plan l ON l.id = {PLAN}
          LEFT JOIN memberships.membership_start b ON b.membership_id = m.id
          LEFT JOIN LATERAL (SELECT amount_minor, currency FROM memberships.membership_price_line WHERE membership_id = m.id AND NOT for_a_while
            ORDER BY (reason = 'imported' AND b.membership_id IS NULL) DESC, (starts_on <= x.day) DESC, starts_on DESC LIMIT 1) price ON true
          LEFT JOIN LATERAL (SELECT person_id FROM memberships.membership_person WHERE membership_id = m.id ORDER BY (role = 'holder') DESC, starts_on DESC, id LIMIT 1) h ON true
-         LEFT JOIN people.person p ON p.id = h.person_id"
+         LEFT JOIN people.person p ON p.id = h.person_id")
     };
     let sql = format!(
         "WITH counted AS (SELECT * FROM ({}) x {those}), shown AS ({shown}) SELECT * FROM shown WHERE $4::text IS NULL OR (place, id) > ($4, $5) ORDER BY place, id LIMIT $6",

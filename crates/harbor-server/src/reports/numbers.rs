@@ -68,7 +68,7 @@ pub static NUMBERS: [Number; 3] = [
         counted: "SELECT m.id AS about, at.club_id, m.starts_on AS day, 1::bigint AS value, '{}'::bigint[] AS parts
             FROM memberships.membership m
             CROSS JOIN LATERAL (SELECT coalesce((SELECT (c.details ->> 'from_club')::uuid FROM memberships.membership_change c
-              WHERE c.membership_id = m.id AND c.kind = 'transfer_club' AND c.state = 'done' ORDER BY c.number LIMIT 1), m.club_id) AS club_id) at
+              WHERE c.membership_id = m.id AND c.kind = 'transfer_club' AND c.state = 'done' AND c.effective_on > m.starts_on ORDER BY c.number LIMIT 1), m.club_id) AS club_id) at
             WHERE m.starts_on = ANY($2) AND m.void_from IS NULL AND at.club_id = ANY($1)",
     },
     Number {
@@ -115,6 +115,20 @@ pub static NUMBERS: [Number; 3] = [
     },
 ];
 
+/// Only the members report counts it, so it is in no list of numbers. Its rows are asked for like the others.
+static LEFT: Number = Number {
+    code: "left",
+    name: "Left",
+    about: "Memberships whose last day was this day, at the club where they were then.",
+    needs: "memberships.read",
+    also: &[],
+    counted: "SELECT m.id AS about, at.club_id, m.ends_on AS day, 1::bigint AS value, '{}'::bigint[] AS parts
+        FROM memberships.membership m
+        CROSS JOIN LATERAL (SELECT coalesce((SELECT (c.details ->> 'from_club')::uuid FROM memberships.membership_change c
+          WHERE c.membership_id = m.id AND c.kind = 'transfer_club' AND c.state = 'done' AND c.effective_on > m.ends_on ORDER BY c.number LIMIT 1), m.club_id) AS club_id) at
+        WHERE m.ends_on = ANY($2) AND m.void_from IS NULL AND at.club_id = ANY($1)",
+};
+
 impl Number {
     /// The query of a number, added up for each club and day.
     pub(super) fn summed(&self) -> String {
@@ -133,5 +147,5 @@ impl Number {
 }
 
 pub fn find(code: &str) -> Option<&'static Number> {
-    NUMBERS.iter().find(|n| n.code == code)
+    NUMBERS.iter().chain([&LEFT]).find(|n| n.code == code)
 }
