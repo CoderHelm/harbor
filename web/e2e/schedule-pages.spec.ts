@@ -14,6 +14,7 @@ const coach = async (get: Get) => `/coaches/${(await get<Row[]>("/v1/instructors
 const room = async (get: Get, club: string) => (await get<{ spaces: (Row & { club_id: string })[] }>("/v1/schedule/setup")).spaces.find((r) => r.club_id === club && r.name === "Studio 2")!.id;
 const ride = async (get: Get, club: string) => (await get<{ sessions: Session[] }>(`/v1/schedule?club_id=${club}&from=${day(1)}&to=${day(7)}`)).sessions.find((s) => s.name === "Ride 45" && s.taken > 3)!;
 const member = async (get: Get, club: string) => `/members/${(await get<{ roster: { person_id: string }[] }>(`/v1/schedule/sessions/${(await ride(get, club)).id}`)).roster[0]!.person_id}/bookings`;
+const packs = async (get: Get) => `/members/${(await get<{ packs: { person_id: string }[] }>("/v1/packs?usable=true&limit=1")).packs[0]!.person_id}/bookings`;
 const press = (name: string | RegExp) => (page: Page) => page.getByRole("button", { name }).first().click();
 
 /** The page is about whoever teaches, so the one who is signed in becomes a coach first. */
@@ -55,6 +56,9 @@ const places: Record<string, [Where, ((page: Page) => Promise<void>)?]> = {
   "schedule my day": [teaching],
   "schedule bookings of a member": [member],
   "schedule time with a coach": [member, press("Book time with a coach")],
+  "schedule packs of a member": [packs],
+  "schedule correcting a pack": [packs, async (page) => { await press("Ten classes")(page); await press("Correct")(page); }],
+  "schedule what packs are for": ["/schedule-setup/packs"],
 };
 
 /** Words that are split over two lines, and lines that a block of the timetable cuts off. */
