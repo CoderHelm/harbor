@@ -55,6 +55,10 @@ async fn a_payout_is_the_sum_of_its_lines(pool: PgPool) {
     assert_eq!(w.get(&format!("/v1/money/payouts?from={}", month().0 + Days::new(3))).await["total"], 1);
 
     let path = format!("/v1/money/payouts/{}", first["id"].as_str().unwrap());
+    let parts = w.get(&path).await["made_of"].clone();
+    let kinds: Vec<(&str, i64)> = parts.as_array().unwrap().iter().map(|p| (p["kind"].as_str().unwrap(), p["net_minor"].as_i64().unwrap())).collect();
+    assert_eq!(kinds, [("payment", 3 * (12_900 - 345)), ("fee", -100), ("not_matched", 700)]);
+    assert_eq!((sum(&parts, "net_minor"), sum(&parts, "lines")), (number("net_minor"), number("lines")));
     let (mut net, mut seen, mut unnamed, mut after) = (0, 0, false, String::new());
     loop {
         let page = w.get(&format!("{path}?limit=2{after}")).await;

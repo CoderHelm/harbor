@@ -172,9 +172,22 @@ pub struct PaidOutLine {
     pub settled_by: Option<String>,
 }
 
+/// The lines of one kind together.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct PaidOutPart {
+    /// The kind of its lines, or `not_matched` for those that match nothing and nobody has settled.
+    pub kind: String,
+    pub lines: i64,
+    pub gross_minor: i64,
+    pub fee_minor: i64,
+    pub net_minor: i64,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct PaidOutLines {
     pub payout: PaidOut,
+    /// All of it by kind. The `net_minor` of the parts come to that of the payout.
+    pub made_of: Vec<PaidOutPart>,
     pub rows: Vec<PaidOutLine>,
     pub next: Option<Uuid>,
     pub total: i64,
@@ -207,6 +220,14 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let more = rows.len() as i64 > limit;
     rows.truncate(limit as usize);
     let next = rows.last().filter(|_| more).map(|r| r.id);
+    let made_of: Vec<PaidOutPart> = sqlx::query_as(
+        "SELECT x.kind, count(*) AS lines, sum(gross_minor)::bigint AS gross_minor, sum(fee_minor)::bigint AS fee_minor, sum(gross_minor - fee_minor)::bigint AS net_minor
+         FROM (SELECT CASE WHEN problem IS NOT NULL AND settled_by IS NULL THEN 'not_matched' ELSE kind END AS kind, gross_minor, fee_minor FROM billing.payout_line WHERE payout_id = $1) x
+         GROUP BY x.kind ORDER BY array_position(ARRAY['payment', 'refund', 'dispute', 'fee', 'other', 'not_matched'], x.kind)",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
     let total = payout.lines;
-    Ok(Json(PaidOutLines { payout, rows, next, total }))
+    Ok(Json(PaidOutLines { payout, made_of, rows, next, total }))
 }
