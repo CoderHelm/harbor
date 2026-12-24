@@ -530,6 +530,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/clubs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The billing of every club, each with its newest run and what waits there. */
+        get: operations["listBillingClubs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/companies": {
         parameters: {
             query?: never;
@@ -2514,6 +2531,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/desk/readings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How well cards are read at each desk and door, the worst first. */
+        get: operations["listReadings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/desk/sales": {
         parameters: {
             query?: never;
@@ -2669,10 +2703,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What must be signed, and by whom. A rule for several clubs or plans does not fit here and is left out: `/v1/signature-rules/page` has them all. */
+        /** What must be signed, and by whom. */
         get: operations["listRequirements"];
         put?: never;
-        /** Ask for a paper to be signed, from now on. `/v1/signature-rules` saves a rule first and publishes it later. */
+        /** Ask for a paper to be signed. */
         post: operations["addRequirement"];
         delete?: never;
         options?: never;
@@ -2689,7 +2723,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop asking for a paper. Changes to the rule that were not published go too, and what was signed stays. */
+        /** Stop asking for a paper. */
         post: operations["endRequirement"];
         delete?: never;
         options?: never;
@@ -3094,6 +3128,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/find/coaches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find an instructor to choose. Those who are qualified and free come first, and among them whoever teaches this here most. */
+        get: operations["findCoaches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/find/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find a member of staff to choose. */
+        get: operations["findStaff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/games/{id}/score": {
         parameters: {
             query?: never;
@@ -3284,6 +3352,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/imports/{id}/arrivals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again. */
+        post: operations["settleArrivals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/imports/{id}/check": {
         parameters: {
             query?: never;
@@ -3465,6 +3550,40 @@ export interface paths {
         };
         /** Everyone teaching without a current qualification from today on, with the reason given. */
         get: operations["listInstructorExceptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instructors/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Places spread over the list of instructors, for moving through it quickly. */
+        get: operations["markInstructors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instructors/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page of the list of instructors. */
+        get: operations["pageInstructors"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6629,6 +6748,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether Harbor can read its database. The answer is up to five seconds old, and is `503` when it cannot. */
+        get: operations["ready"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/relationships": {
         parameters: {
             query?: never;
@@ -7441,6 +7577,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/staff/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Places spread over the staff list, for moving through it quickly. */
+        get: operations["markStaff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page of the staff list. */
+        get: operations["pageStaff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/staff/{id}": {
         parameters: {
             query?: never;
@@ -7827,159 +7997,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/billing/clubs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The billing of every club, each with its newest run and what waits there. */
-        get: operations["listBillingClubs"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/find/coaches": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Find an instructor to choose. Those who are qualified and free come first, and among them whoever teaches this here most. */
-        get: operations["findCoaches"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/find/staff": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Find a member of staff to choose. */
-        get: operations["findStaff"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/imports/{id}/arrivals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Say that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again. */
-        post: operations["settleArrivals"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/instructors/marks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Places spread over the list of instructors, for moving through it quickly. */
-        get: operations["markInstructors"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/instructors/page": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A page of the list of instructors. */
-        get: operations["pageInstructors"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/ready": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Whether Harbor can read its database. The answer is up to five seconds old, and is `503` when it cannot. */
-        get: operations["ready"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/staff/marks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Places spread over the staff list, for moving through it quickly. */
-        get: operations["markStaff"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/staff/page": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A page of the staff list. */
-        get: operations["pageStaff"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -8314,6 +8331,50 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        /** @description A new membership at a club that Harbor charges. */
+        Arrival: {
+            /**
+             * Format: int64
+             * @description What Harbor would charge.
+             */
+            amount_minor: number;
+            /**
+             * Format: date
+             * @description The last billed day in the files. Without one Harbor charges from the day it begins.
+             */
+            billed_through?: string | null;
+            /** @description `monthly`, `yearly` or `once`. */
+            cadence: string;
+            currency: string;
+            /**
+             * Format: uuid
+             * @description The other one, when it is in Harbor already.
+             */
+            membership_id?: string | null;
+            /** @description Its number in the files. */
+            number: string;
+            /**
+             * @description The number of one that covers the same person on the same plan and the same days, which may be this one.
+             *     Its id in Harbor when it has no number there.
+             */
+            other?: string | null;
+            /** Format: date */
+            other_starts_on?: string | null;
+            person: string;
+            plan: string;
+            /** Format: date */
+            starts_on: string;
+        };
+        ArrivalChoice: {
+            number: string;
+            /** @description The other number, when one was named. */
+            other?: string | null;
+            /** @description False when Harbor may charge for it. True when both are one membership. The old number then takes the new one, and the later last billed day stays. */
+            same: boolean;
+        };
+        ArrivalChoices: {
+            choices: components["schemas"]["ArrivalChoice"][];
         };
         Arrived: {
             /** @description False while the directory has not answered. Send the same request again. */
@@ -9185,6 +9246,32 @@ export interface components {
             state: string;
             time_zone: string;
         };
+        /** @description The billing of one club in a line. */
+        ClubBilling: components["schemas"]["Waits"] & {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            currency: string;
+            /** Format: date */
+            last_payout_on?: string | null;
+            /**
+             * Format: int64
+             * @description Card and bank payments that no payout has named, though the provider usually needs less time.
+             */
+            late: number;
+            /** @description Whoever a run left out because something went wrong, until they are billed or owe nothing for these days. */
+            left_out: components["schemas"]["LeftOutOfRun"][];
+            /** @description What the club has not set up yet: `provider` or `address`. */
+            missing: string[];
+            run?: components["schemas"]["RunRow"] | null;
+            /**
+             * Format: int64
+             * @description Cash, checks and wires that are in no deposit, and what they come to.
+             */
+            to_deposit: number;
+            /** Format: int64 */
+            to_deposit_minor: number;
+        };
         /** @description What one club does differently. An empty value is the same as everywhere. */
         ClubDifference: {
             /** Format: int32 */
@@ -9204,6 +9291,11 @@ export interface components {
             turnover_minutes?: number | null;
             /** Format: int32 */
             waitlist_size?: number | null;
+        };
+        ClubName: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         ClubStanding: {
             /** Format: int64 */
@@ -10733,6 +10825,11 @@ export interface components {
              * @description How long doors work without a link.
              */
             allow_list_hours: number;
+            /**
+             * @description How many letters and digits a card of this club has, such as 8. More than one when there are several kinds.
+             *     With it Harbor can tell a card that was not read completely from one that nobody has.
+             */
+            card_lengths?: number[];
             /** Format: uuid */
             club_id: string;
             /**
@@ -11045,6 +11142,8 @@ export interface components {
         Floor: {
             /** @description The last forty people, newest first. */
             came_in: components["schemas"]["CameIn"][];
+            /** @description How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for. */
+            card_lengths: number[];
             /**
              * Format: int64
              * @description Different people let in today.
@@ -11691,6 +11790,33 @@ export interface components {
             name: string;
             /** @description Their staff sign-in, so they see their own day. */
             staff_email?: string | null;
+        };
+        InstructorPage: components["schemas"]["ListPlace"] & {
+            rows: components["schemas"]["InstructorRow"][];
+        };
+        InstructorRow: {
+            /** Format: int64 */
+            club_count: number;
+            /** @description The first three clubs they teach at, by name. */
+            clubs: components["schemas"]["ClubName"][];
+            has_photo: boolean;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: int64
+             * @description Sessions in the next seven days.
+             */
+            next_week: number;
+            /** @description The number of their staff record. */
+            number?: string | null;
+            qualifications: components["schemas"]["QualificationHeld"][];
+            /** Format: uuid */
+            staff_user_id?: string | null;
+            /** @description `active` or `left`. */
+            status: string;
+            /** Format: int32 */
+            version: number;
         };
         Invite: {
             /** Format: uuid */
@@ -13122,10 +13248,7 @@ export interface components {
             /** Format: uuid */
             template_version_id: string;
             title: string;
-            /**
-             * @description `never`, `ran_out`, `new_text`, `taken_back`, `grown_up` when a guardian signed for somebody who is an adult now, or
-             *     `age_unknown` when it takes a birth date to say whether they have to sign at all. That alone stops nobody.
-             */
+            /** @description `never`, `ran_out`, `new_text`, `taken_back`, or `grown_up` when a guardian signed for somebody who is an adult now. */
             why: string;
         };
         NewAccount: {
@@ -15695,6 +15818,15 @@ export interface components {
         QualificationForm: {
             name: string;
         };
+        QualificationHeld: {
+            /** Format: date */
+            expires_on?: string | null;
+            /** Format: int32 */
+            level: number;
+            name: string;
+            /** Format: uuid */
+            qualification_id: string;
+        };
         /** @description Something a form asks. */
         Question: {
             choices?: string[];
@@ -15763,6 +15895,40 @@ export interface components {
             id: string;
             /** Format: date */
             starts_on: string;
+        };
+        Reading: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: date-time
+             * @description When a scan was not read the last time.
+             */
+            last_not_read?: string | null;
+            /**
+             * Format: int64
+             * @description Cards that were read whole and are nobody's.
+             */
+            nobodys: number;
+            /**
+             * Format: int64
+             * @description Scans that were not read completely.
+             */
+            not_read: number;
+            point?: string | null;
+            /**
+             * Format: uuid
+             * @description The desk or the door. Empty for entries that name none.
+             */
+            point_id?: string | null;
+            /**
+             * Format: int64
+             * @description Everything that was scanned there.
+             */
+            scans: number;
+        };
+        Ready: {
+            ok: boolean;
         };
         /** @description Something known about a membership that rightly makes the two differ. */
         Reason: "method_changed" | {
@@ -16095,6 +16261,20 @@ export interface components {
         };
         RoleChange: {
             role: string;
+        };
+        RoleHeld: {
+            /** @description Whether it comes from a directory group. */
+            by_group: boolean;
+            /**
+             * Format: int64
+             * @description At how many clubs it counts. Null for every club.
+             */
+            club_count?: number | null;
+            /** @description The first three clubs it counts at, by name. */
+            clubs: components["schemas"]["ClubName"][];
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         RoleTerms: {
             about?: string;
@@ -16507,6 +16687,10 @@ export interface components {
             text: string;
         };
         Scan: {
+            /** @description The same was read here a moment ago and nobody was found, so it is the whole number. */
+            again?: boolean;
+            /** @description Somebody typed the number, and no scanner read it. When nobody has it, nothing is written down. */
+            by_hand?: boolean;
             /** Format: uuid */
             club_id: string;
             /**
@@ -16526,7 +16710,10 @@ export interface components {
             item?: components["schemas"]["Shelf"] | null;
             /** @description `person`, `guest`, `item` or `unknown`. */
             kind: string;
-            /** @description For `unknown`: what to say. */
+            /**
+             * @description For `unknown`: what to say. The reason in `entry` is `not_read` when the card has to be scanned again, and `unknown` when
+             *     it was read whole and is nobody's.
+             */
             words?: string | null;
         };
         /** @description A kind the club can choose from. */
@@ -17321,6 +17508,9 @@ export interface components {
             version: number;
             ways: components["schemas"]["StaffWay"][];
         };
+        StaffPage: components["schemas"]["ListPlace"] & {
+            rows: components["schemas"]["StaffRow"][];
+        };
         StaffProfile: {
             /** @description Where to add a passkey to a password account, for someone who has one. */
             add_passkey_url?: string | null;
@@ -17329,6 +17519,27 @@ export interface components {
             roles: components["schemas"]["OwnRole"][];
             sessions: components["schemas"]["OpenSession"][];
             ways: components["schemas"]["OwnWay"][];
+        };
+        StaffRow: {
+            email: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description When they last used Harbor.
+             */
+            last_seen_at?: string | null;
+            name: string;
+            number?: string | null;
+            /** @description What went wrong with their password account. */
+            problem?: string | null;
+            roles: components["schemas"]["RoleHeld"][];
+            /** @description `active`, `invited` until the first sign in, `waiting` for a role, or `off`. */
+            status: string;
+            /** @description Whether their last sign in showed a second step. Null when their directory did not say. */
+            two_step?: boolean | null;
+            /** Format: int32 */
+            version: number;
         };
         StaffWay: {
             email: string;
@@ -17743,7 +17954,7 @@ export interface components {
             about_id?: string | null;
             /** Format: int64 */
             amount_minor?: number | null;
-            /** @description `sign`, `birth_date` when it decides what they have to sign, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`. */
+            /** @description `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`. */
             code: string;
             currency?: string | null;
             text: string;
@@ -18377,158 +18588,6 @@ export interface components {
             text: string;
             /** @description Sent back to say that the payer agreed to these words and no others. */
             version: string;
-        };
-        /** @description A new membership at a club that Harbor charges. */
-        Arrival: {
-            /**
-             * Format: int64
-             * @description What Harbor would charge.
-             */
-            amount_minor: number;
-            /**
-             * Format: date
-             * @description The last billed day in the files. Without one Harbor charges from the day it begins.
-             */
-            billed_through?: string | null;
-            /** @description `monthly`, `yearly` or `once`. */
-            cadence: string;
-            currency: string;
-            /**
-             * Format: uuid
-             * @description The other one, when it is in Harbor already.
-             */
-            membership_id?: string | null;
-            /** @description Its number in the files. */
-            number: string;
-            /**
-             * @description The number of one that covers the same person on the same plan and the same days, which may be this one.
-             *     Its id in Harbor when it has no number there.
-             */
-            other?: string | null;
-            /** Format: date */
-            other_starts_on?: string | null;
-            person: string;
-            plan: string;
-            /** Format: date */
-            starts_on: string;
-        };
-        ArrivalChoice: {
-            number: string;
-            /** @description The other number, when one was named. */
-            other?: string | null;
-            /** @description False when Harbor may charge for it. True when both are one membership. The old number then takes the new one, and the later last billed day stays. */
-            same: boolean;
-        };
-        ArrivalChoices: {
-            choices: components["schemas"]["ArrivalChoice"][];
-        };
-        /** @description The billing of one club in a line. */
-        ClubBilling: components["schemas"]["Waits"] & {
-            club: string;
-            /** Format: uuid */
-            club_id: string;
-            currency: string;
-            /** Format: date */
-            last_payout_on?: string | null;
-            /**
-             * Format: int64
-             * @description Card and bank payments that no payout has named, though the provider usually needs less time.
-             */
-            late: number;
-            /** @description Whoever a run left out because something went wrong, until they are billed or owe nothing for these days. */
-            left_out: components["schemas"]["LeftOutOfRun"][];
-            /** @description What the club has not set up yet: `provider` or `address`. */
-            missing: string[];
-            run?: components["schemas"]["RunRow"] | null;
-            /**
-             * Format: int64
-             * @description Cash, checks and wires that are in no deposit, and what they come to.
-             */
-            to_deposit: number;
-            /** Format: int64 */
-            to_deposit_minor: number;
-        };
-        ClubName: {
-            /** Format: uuid */
-            id: string;
-            name: string;
-        };
-        InstructorPage: components["schemas"]["ListPlace"] & {
-            rows: components["schemas"]["InstructorRow"][];
-        };
-        InstructorRow: {
-            /** Format: int64 */
-            club_count: number;
-            /** @description The first three clubs they teach at, by name. */
-            clubs: components["schemas"]["ClubName"][];
-            has_photo: boolean;
-            /** Format: uuid */
-            id: string;
-            name: string;
-            /**
-             * Format: int64
-             * @description Sessions in the next seven days.
-             */
-            next_week: number;
-            /** @description The number of their staff record. */
-            number?: string | null;
-            qualifications: components["schemas"]["QualificationHeld"][];
-            /** Format: uuid */
-            staff_user_id?: string | null;
-            /** @description `active` or `left`. */
-            status: string;
-            /** Format: int32 */
-            version: number;
-        };
-        QualificationHeld: {
-            /** Format: date */
-            expires_on?: string | null;
-            /** Format: int32 */
-            level: number;
-            name: string;
-            /** Format: uuid */
-            qualification_id: string;
-        };
-        Ready: {
-            ok: boolean;
-        };
-        RoleHeld: {
-            /** @description Whether it comes from a directory group. */
-            by_group: boolean;
-            /**
-             * Format: int64
-             * @description At how many clubs it counts. Null for every club.
-             */
-            club_count?: number | null;
-            /** @description The first three clubs it counts at, by name. */
-            clubs: components["schemas"]["ClubName"][];
-            /** Format: uuid */
-            id: string;
-            name: string;
-        };
-        StaffPage: components["schemas"]["ListPlace"] & {
-            rows: components["schemas"]["StaffRow"][];
-        };
-        StaffRow: {
-            email: string;
-            /** Format: uuid */
-            id: string;
-            /**
-             * Format: date-time
-             * @description When they last used Harbor.
-             */
-            last_seen_at?: string | null;
-            name: string;
-            number?: string | null;
-            /** @description What went wrong with their password account. */
-            problem?: string | null;
-            roles: components["schemas"]["RoleHeld"][];
-            /** @description `active`, `invited` until the first sign in, `waiting` for a role, or `off`. */
-            status: string;
-            /** @description Whether their last sign in showed a second step. Null when their directory did not say. */
-            two_step?: boolean | null;
-            /** Format: int32 */
-            version: number;
         };
     };
     responses: never;
@@ -20409,6 +20468,44 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBillingClubs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClubBilling"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26490,6 +26587,8 @@ export interface operations {
                 person_id?: string;
                 /** @description Only those let in, or only those refused. */
                 let_in?: boolean;
+                /** @description Only those with this reason, such as `not_read`. */
+                reason?: string;
                 /** @description The id of the last entry you have, for more. */
                 after?: string;
                 limit?: number;
@@ -27244,6 +27343,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeskPlans"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listReadings: {
+        parameters: {
+            query?: {
+                club_id?: string;
+                /** @description How many days back. 7 when left out, and 31 at most. */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Reading"][];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -29268,6 +29409,128 @@ export interface operations {
             };
         };
     };
+    findCoaches: {
+        parameters: {
+            query?: {
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. The likely ones come when it is left out. */
+                search?: string;
+                /** @description The names of these instead, up to 100 ids with commas between them. */
+                ids?: string;
+                /** @description 20 when it is left out, and 50 at most. */
+                limit?: number;
+                /** @description What they are to teach. Says who is qualified for it. */
+                activity_id?: string;
+                /** @description Where. Only those who teach at this club are found. */
+                club_id?: string;
+                /** @description When it starts on the club's clock, such as `2030-01-31T18:00`. Says who is free. */
+                starts_local?: string;
+                /** @description How long it is. An hour when it is left out. */
+                minutes?: number;
+                /** @description A session whose own instructors do not count as busy because of it. */
+                except_session_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChoiceList"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    findStaff: {
+        parameters: {
+            query?: {
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. The likely ones come when it is left out. */
+                search?: string;
+                /** @description The names of these instead, up to 100 ids with commas between them. */
+                ids?: string;
+                /** @description 20 when it is left out, and 50 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChoiceList"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     setScore: {
         parameters: {
             query?: never;
@@ -29992,6 +30255,68 @@ export interface operations {
             };
         };
     };
+    settleArrivals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArrivalChoices"];
+            };
+        };
+        responses: {
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     checkImport: {
         parameters: {
             query?: never;
@@ -30598,6 +30923,146 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    markInstructors: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListMarks"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pageInstructors: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstructorPage"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -41664,6 +42129,53 @@ export interface operations {
             };
         };
     };
+    ready: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ready"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description See the problem */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ready"];
+                };
+            };
+        };
+    };
     addRelationship: {
         parameters: {
             query?: never;
@@ -44701,6 +45213,146 @@ export interface operations {
             };
         };
     };
+    markStaff: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListMarks"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pageStaff: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffPage"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     changeStaff: {
         parameters: {
             query?: never;
@@ -46078,383 +46730,6 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listBillingClubs: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ClubBilling"][];
-                };
-            };
-        };
-    };
-    findCoaches: {
-        parameters: {
-            query?: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
-                scope?: string;
-                /** @description Words to look for. The likely ones come when it is left out. */
-                search?: string;
-                /** @description The names of these instead, up to 100 ids with commas between them. */
-                ids?: string;
-                /** @description 20 when it is left out, and 50 at most. */
-                limit?: number;
-                /** @description What they are to teach. Says who is qualified for it. */
-                activity_id?: string;
-                /** @description Where. Only those who teach at this club are found. */
-                club_id?: string;
-                /** @description When it starts on the club's clock, such as `2030-01-31T18:00`. Says who is free. */
-                starts_local?: string;
-                /** @description How long it is. An hour when it is left out. */
-                minutes?: number;
-                /** @description A session whose own instructors do not count as busy because of it. */
-                except_session_id?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChoiceList"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    findStaff: {
-        parameters: {
-            query?: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
-                scope?: string;
-                /** @description Words to look for. The likely ones come when it is left out. */
-                search?: string;
-                /** @description The names of these instead, up to 100 ids with commas between them. */
-                ids?: string;
-                /** @description 20 when it is left out, and 50 at most. */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChoiceList"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    settleArrivals: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ArrivalChoices"];
-            };
-        };
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Import"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    markInstructors: {
-        parameters: {
-            query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
-                scope?: string;
-                /** @description Words to look for. A row has to hold all of them. */
-                search?: string;
-                /**
-                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
-                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
-                 *     Write a comma inside a value as `%2C`.
-                 */
-                where: string[];
-                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
-                sort?: string;
-                /** @description The rows below this place, from `next`. */
-                after?: string;
-                /** @description The rows above this place, from `prev`. */
-                before?: string;
-                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
-                until?: string;
-                /** @description The rows from this value of the first field in `sort` on. */
-                starts?: string;
-                /** @description 50 when it is left out, and 200 at most. */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ListMarks"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    pageInstructors: {
-        parameters: {
-            query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
-                scope?: string;
-                /** @description Words to look for. A row has to hold all of them. */
-                search?: string;
-                /**
-                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
-                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
-                 *     Write a comma inside a value as `%2C`.
-                 */
-                where: string[];
-                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
-                sort?: string;
-                /** @description The rows below this place, from `next`. */
-                after?: string;
-                /** @description The rows above this place, from `prev`. */
-                before?: string;
-                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
-                until?: string;
-                /** @description The rows from this value of the first field in `sort` on. */
-                starts?: string;
-                /** @description 50 when it is left out, and 200 at most. */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InstructorPage"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    ready: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Ready"];
-                };
-            };
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Ready"];
-                };
-            };
-        };
-    };
-    markStaff: {
-        parameters: {
-            query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
-                scope?: string;
-                /** @description Words to look for. A row has to hold all of them. */
-                search?: string;
-                /**
-                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
-                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
-                 *     Write a comma inside a value as `%2C`.
-                 */
-                where: string[];
-                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
-                sort?: string;
-                /** @description The rows below this place, from `next`. */
-                after?: string;
-                /** @description The rows above this place, from `prev`. */
-                before?: string;
-                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
-                until?: string;
-                /** @description The rows from this value of the first field in `sort` on. */
-                starts?: string;
-                /** @description 50 when it is left out, and 200 at most. */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ListMarks"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    pageStaff: {
-        parameters: {
-            query: {
-                /** @description `club:<id>`. Every club you may see when it is left out. */
-                scope?: string;
-                /** @description Words to look for. A row has to hold all of them. */
-                search?: string;
-                /**
-                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
-                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
-                 *     Write a comma inside a value as `%2C`.
-                 */
-                where: string[];
-                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
-                sort?: string;
-                /** @description The rows below this place, from `next`. */
-                after?: string;
-                /** @description The rows above this place, from `prev`. */
-                before?: string;
-                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
-                until?: string;
-                /** @description The rows from this value of the first field in `sort` on. */
-                starts?: string;
-                /** @description 50 when it is left out, and 200 at most. */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StaffPage"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };

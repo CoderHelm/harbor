@@ -2784,6 +2784,58 @@
         ]
       }
     },
+    "/v1/billing/clubs": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "The billing of every club, each with its newest run and what waits there.",
+        "operationId": "listBillingClubs",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClubBilling"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/billing/companies": {
       "get": {
         "tags": [
@@ -12131,6 +12183,15 @@
             }
           },
           {
+            "name": "reason",
+            "in": "query",
+            "description": "Only those with this reason, such as `not_read`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "after",
             "in": "query",
             "description": "The id of the last entry you have, for more.",
@@ -13243,6 +13304,79 @@
         ]
       }
     },
+    "/v1/desk/readings": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "How well cards are read at each desk and door, the worst first.",
+        "operationId": "listReadings",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "How many days back. 7 when left out, and 31 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Reading"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/desk/sales": {
       "get": {
         "tags": [
@@ -14013,7 +14147,7 @@
         "tags": [
           "Documents"
         ],
-        "summary": "What must be signed, and by whom. A rule for several clubs or plans does not fit here and is left out: `/v1/signature-rules/page` has them all.",
+        "summary": "What must be signed, and by whom.",
         "operationId": "listRequirements",
         "responses": {
           "200": {
@@ -14063,7 +14197,7 @@
         "tags": [
           "Documents"
         ],
-        "summary": "Ask for a paper to be signed, from now on. `/v1/signature-rules` saves a rule first and publishes it later.",
+        "summary": "Ask for a paper to be signed.",
         "operationId": "addRequirement",
         "requestBody": {
           "content": {
@@ -14132,7 +14266,7 @@
         "tags": [
           "Documents"
         ],
-        "summary": "Stop asking for a paper. Changes to the rule that were not published go too, and what was signed stays.",
+        "summary": "Stop asking for a paper.",
         "operationId": "endRequirement",
         "parameters": [
           {
@@ -16125,6 +16259,251 @@
         ]
       }
     },
+    "/v1/find/coaches": {
+      "get": {
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "Find an instructor to choose. Those who are qualified and free come first, and among them whoever teaches this here most.",
+        "operationId": "findCoaches",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. The likely ones come when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "description": "The names of these instead, up to 100 ids with commas between them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "20 when it is left out, and 50 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "activity_id",
+            "in": "query",
+            "description": "What they are to teach. Says who is qualified for it.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "club_id",
+            "in": "query",
+            "description": "Where. Only those who teach at this club are found.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "starts_local",
+            "in": "query",
+            "description": "When it starts on the club's clock, such as `2030-01-31T18:00`. Says who is free.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "minutes",
+            "in": "query",
+            "description": "How long it is. An hour when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "except_session_id",
+            "in": "query",
+            "description": "A session whose own instructors do not count as busy because of it.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChoiceList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/find/staff": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Find a member of staff to choose.",
+        "operationId": "findStaff",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. The likely ones come when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "description": "The names of these instead, up to 100 ids with commas between them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "20 when it is left out, and 50 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChoiceList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/games/{id}/score": {
       "put": {
         "tags": [
@@ -17134,6 +17513,96 @@
         ]
       }
     },
+    "/v1/imports/{id}/arrivals": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again.",
+        "operationId": "settleArrivals",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArrivalChoices"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted, and still to be done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Import"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/imports/{id}/check": {
       "post": {
         "tags": [
@@ -18015,6 +18484,298 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/instructors/marks": {
+      "get": {
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "Places spread over the list of instructors, for moving through it quickly.",
+        "operationId": "markInstructors",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/instructors/page": {
+      "get": {
+        "tags": [
+          "Instructors"
+        ],
+        "summary": "A page of the list of instructors.",
+        "operationId": "pageInstructors",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstructorPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -28813,6 +29574,18 @@
         ],
         "summary": "How the clubs stand today.",
         "operationId": "readOverview",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "description": "Counts what needs someone at this club only. The rest stays about every club.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Done",
@@ -28851,18 +29624,6 @@
           },
           {
             "secret_key": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "club_id",
-            "in": "query",
-            "description": "Counts what needs someone at this club only. The rest stays about every club.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
           }
         ]
       }
@@ -34354,6 +35115,65 @@
         ]
       }
     },
+    "/v1/ready": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Whether Harbor can read its database. The answer is up to five seconds old, and is `503` when it cannot.",
+        "operationId": "ready",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ready"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "See the problem",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ready"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/relationships": {
       "post": {
         "tags": [
@@ -38674,6 +39494,298 @@
         ]
       }
     },
+    "/v1/staff/marks": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Places spread over the staff list, for moving through it quickly.",
+        "operationId": "markStaff",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/staff/page": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "A page of the staff list.",
+        "operationId": "pageStaff",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/staff/{id}": {
       "patch": {
         "tags": [
@@ -40692,775 +41804,6 @@
           }
         ]
       }
-    },
-    "/v1/billing/clubs": {
-      "get": {
-        "tags": [
-          "Billing"
-        ],
-        "summary": "The billing of every club, each with its newest run and what waits there.",
-        "operationId": "listBillingClubs",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ClubBilling"
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/find/coaches": {
-      "get": {
-        "tags": [
-          "Instructors"
-        ],
-        "summary": "Find an instructor to choose. Those who are qualified and free come first, and among them whoever teaches this here most.",
-        "operationId": "findCoaches",
-        "parameters": [
-          {
-            "name": "scope",
-            "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "search",
-            "in": "query",
-            "description": "Words to look for. The likely ones come when it is left out.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "ids",
-            "in": "query",
-            "description": "The names of these instead, up to 100 ids with commas between them.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "20 when it is left out, and 50 at most.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
-            "name": "activity_id",
-            "in": "query",
-            "description": "What they are to teach. Says who is qualified for it.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "club_id",
-            "in": "query",
-            "description": "Where. Only those who teach at this club are found.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "starts_local",
-            "in": "query",
-            "description": "When it starts on the club's clock, such as `2030-01-31T18:00`. Says who is free.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "minutes",
-            "in": "query",
-            "description": "How long it is. An hour when it is left out.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32"
-            }
-          },
-          {
-            "name": "except_session_id",
-            "in": "query",
-            "description": "A session whose own instructors do not count as busy because of it.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChoiceList"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/find/staff": {
-      "get": {
-        "tags": [
-          "Administration"
-        ],
-        "summary": "Find a member of staff to choose.",
-        "operationId": "findStaff",
-        "parameters": [
-          {
-            "name": "scope",
-            "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "search",
-            "in": "query",
-            "description": "Words to look for. The likely ones come when it is left out.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "ids",
-            "in": "query",
-            "description": "The names of these instead, up to 100 ids with commas between them.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "20 when it is left out, and 50 at most.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChoiceList"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/imports/{id}/arrivals": {
-      "post": {
-        "tags": [
-          "Moving data"
-        ],
-        "summary": "Say that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again.",
-        "operationId": "settleArrivals",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ArrivalChoices"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Import"
-                }
-              }
-            }
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/instructors/marks": {
-      "get": {
-        "tags": [
-          "Instructors"
-        ],
-        "summary": "Places spread over the list of instructors, for moving through it quickly.",
-        "operationId": "markInstructors",
-        "parameters": [
-          {
-            "name": "scope",
-            "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "search",
-            "in": "query",
-            "description": "Words to look for. A row has to hold all of them.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "where",
-            "in": "query",
-            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
-            "required": true,
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "name": "sort",
-            "in": "query",
-            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "after",
-            "in": "query",
-            "description": "The rows below this place, from `next`.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "before",
-            "in": "query",
-            "description": "The rows above this place, from `prev`.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "until",
-            "in": "query",
-            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "starts",
-            "in": "query",
-            "description": "The rows from this value of the first field in `sort` on.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "50 when it is left out, and 200 at most.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ListMarks"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/instructors/page": {
-      "get": {
-        "tags": [
-          "Instructors"
-        ],
-        "summary": "A page of the list of instructors.",
-        "operationId": "pageInstructors",
-        "parameters": [
-          {
-            "name": "scope",
-            "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "search",
-            "in": "query",
-            "description": "Words to look for. A row has to hold all of them.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "where",
-            "in": "query",
-            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
-            "required": true,
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "name": "sort",
-            "in": "query",
-            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "after",
-            "in": "query",
-            "description": "The rows below this place, from `next`.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "before",
-            "in": "query",
-            "description": "The rows above this place, from `prev`.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "until",
-            "in": "query",
-            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "starts",
-            "in": "query",
-            "description": "The rows from this value of the first field in `sort` on.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "50 when it is left out, and 200 at most.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InstructorPage"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/ready": {
-      "get": {
-        "tags": [
-          "Health"
-        ],
-        "summary": "Whether Harbor can read its database. The answer is up to five seconds old, and is `503` when it cannot.",
-        "operationId": "ready",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Ready"
-                }
-              }
-            }
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Ready"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/staff/marks": {
-      "get": {
-        "tags": [
-          "Administration"
-        ],
-        "summary": "Places spread over the staff list, for moving through it quickly.",
-        "operationId": "markStaff",
-        "parameters": [
-          {
-            "name": "scope",
-            "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "search",
-            "in": "query",
-            "description": "Words to look for. A row has to hold all of them.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "where",
-            "in": "query",
-            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
-            "required": true,
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "name": "sort",
-            "in": "query",
-            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "after",
-            "in": "query",
-            "description": "The rows below this place, from `next`.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "before",
-            "in": "query",
-            "description": "The rows above this place, from `prev`.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "until",
-            "in": "query",
-            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "starts",
-            "in": "query",
-            "description": "The rows from this value of the first field in `sort` on.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "50 when it is left out, and 200 at most.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ListMarks"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/staff/page": {
-      "get": {
-        "tags": [
-          "Administration"
-        ],
-        "summary": "A page of the staff list.",
-        "operationId": "pageStaff",
-        "parameters": [
-          {
-            "name": "scope",
-            "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "search",
-            "in": "query",
-            "description": "Words to look for. A row has to hold all of them.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "where",
-            "in": "query",
-            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
-            "required": true,
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "name": "sort",
-            "in": "query",
-            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "after",
-            "in": "query",
-            "description": "The rows below this place, from `next`.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "before",
-            "in": "query",
-            "description": "The rows above this place, from `prev`.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "until",
-            "in": "query",
-            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "starts",
-            "in": "query",
-            "description": "The rows from this value of the first field in `sort` on.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "50 when it is left out, and 200 at most.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StaffPage"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
     }
   },
   "components": {
@@ -42380,6 +42723,114 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "Arrival": {
+        "type": "object",
+        "description": "A new membership at a club that Harbor charges.",
+        "required": [
+          "number",
+          "person",
+          "plan",
+          "amount_minor",
+          "currency",
+          "cadence",
+          "starts_on"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What Harbor would charge."
+          },
+          "billed_through": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last billed day in the files. Without one Harbor charges from the day it begins."
+          },
+          "cadence": {
+            "type": "string",
+            "description": "`monthly`, `yearly` or `once`."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "membership_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The other one, when it is in Harbor already."
+          },
+          "number": {
+            "type": "string",
+            "description": "Its number in the files."
+          },
+          "other": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The number of one that covers the same person on the same plan and the same days, which may be this one.\nIts id in Harbor when it has no number there."
+          },
+          "other_starts_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "person": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "ArrivalChoice": {
+        "type": "object",
+        "required": [
+          "number",
+          "same"
+        ],
+        "properties": {
+          "number": {
+            "type": "string"
+          },
+          "other": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The other number, when one was named."
+          },
+          "same": {
+            "type": "boolean",
+            "description": "False when Harbor may charge for it. True when both are one membership. The old number then takes the new one, and the later last billed day stays."
+          }
+        }
+      },
+      "ArrivalChoices": {
+        "type": "object",
+        "required": [
+          "choices"
+        ],
+        "properties": {
+          "choices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArrivalChoice"
+            }
           }
         }
       },
@@ -44920,6 +45371,85 @@
           }
         }
       },
+      "ClubBilling": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Waits"
+          },
+          {
+            "type": "object",
+            "required": [
+              "club_id",
+              "club",
+              "currency",
+              "late",
+              "to_deposit",
+              "to_deposit_minor",
+              "missing",
+              "left_out"
+            ],
+            "properties": {
+              "club": {
+                "type": "string"
+              },
+              "club_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "currency": {
+                "type": "string"
+              },
+              "last_payout_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "late": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Card and bank payments that no payout has named, though the provider usually needs less time."
+              },
+              "left_out": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LeftOutOfRun"
+                },
+                "description": "Whoever a run left out because something went wrong, until they are billed or owe nothing for these days."
+              },
+              "missing": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "What the club has not set up yet: `provider` or `address`."
+              },
+              "run": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RunRow",
+                    "description": "The newest billing run."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to_deposit": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Cash, checks and wires that are in no deposit, and what they come to."
+              },
+              "to_deposit_minor": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          }
+        ],
+        "description": "The billing of one club in a line."
+      },
       "ClubDifference": {
         "type": "object",
         "description": "What one club does differently. An empty value is the same as everywhere.",
@@ -44983,6 +45513,22 @@
               "null"
             ],
             "format": "int32"
+          }
+        }
+      },
+      "ClubName": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -49531,6 +50077,14 @@
             "format": "int32",
             "description": "How long doors work without a link."
           },
+          "card_lengths": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "How many letters and digits a card of this club has, such as 8. More than one when there are several kinds.\nWith it Harbor can tell a card that was not read completely from one that nobody has."
+          },
           "club_id": {
             "type": "string",
             "format": "uuid"
@@ -50346,7 +50900,8 @@
         "required": [
           "waiting",
           "came_in",
-          "in_today"
+          "in_today",
+          "card_lengths"
         ],
         "properties": {
           "came_in": {
@@ -50355,6 +50910,14 @@
               "$ref": "#/components/schemas/CameIn"
             },
             "description": "The last forty people, newest first."
+          },
+          "card_lengths": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for."
           },
           "in_today": {
             "type": "integer",
@@ -52375,6 +52938,97 @@
               "null"
             ],
             "description": "Their staff sign-in, so they see their own day."
+          }
+        }
+      },
+      "InstructorPage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InstructorRow"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "InstructorRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "has_photo",
+          "status",
+          "clubs",
+          "club_count",
+          "qualifications",
+          "next_week",
+          "version"
+        ],
+        "properties": {
+          "club_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "clubs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClubName"
+            },
+            "description": "The first three clubs they teach at, by name."
+          },
+          "has_photo": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_week": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions in the next seven days."
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The number of their staff record."
+          },
+          "qualifications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QualificationHeld"
+            }
+          },
+          "staff_user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "description": "`active` or `left`."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -54436,11 +55090,11 @@
         "required": [
           "payouts",
           "problems",
+          "reports",
           "late",
           "by_hand",
           "desk",
-          "deposits",
-          "reports"
+          "deposits"
         ],
         "properties": {
           "by_hand": {
@@ -56708,7 +57362,7 @@
           },
           "why": {
             "type": "string",
-            "description": "`never`, `ran_out`, `new_text`, `taken_back`, `grown_up` when a guardian signed for somebody who is an adult now, or\n`age_unknown` when it takes a birth date to say whether they have to sign at all. That alone stops nobody."
+            "description": "`never`, `ran_out`, `new_text`, `taken_back`, or `grown_up` when a guardian signed for somebody who is an adult now."
           }
         }
       },
@@ -64293,6 +64947,34 @@
           }
         }
       },
+      "QualificationHeld": {
+        "type": "object",
+        "required": [
+          "qualification_id",
+          "name",
+          "level"
+        ],
+        "properties": {
+          "expires_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "level": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "qualification_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "Question": {
         "type": "object",
         "description": "Something a form asks.",
@@ -64464,6 +65146,73 @@
           "starts_on": {
             "type": "string",
             "format": "date"
+          }
+        }
+      },
+      "Reading": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "club",
+          "scans",
+          "not_read",
+          "nobodys"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_not_read": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a scan was not read the last time."
+          },
+          "nobodys": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Cards that were read whole and are nobody's."
+          },
+          "not_read": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Scans that were not read completely."
+          },
+          "point": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "point_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The desk or the door. Empty for entries that name none."
+          },
+          "scans": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Everything that was scanned there."
+          }
+        }
+      },
+      "Ready": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
           }
         }
       },
@@ -65501,6 +66250,43 @@
         ],
         "properties": {
           "role": {
+            "type": "string"
+          }
+        }
+      },
+      "RoleHeld": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "by_group",
+          "clubs"
+        ],
+        "properties": {
+          "by_group": {
+            "type": "boolean",
+            "description": "Whether it comes from a directory group."
+          },
+          "club_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "At how many clubs it counts. Null for every club."
+          },
+          "clubs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClubName"
+            },
+            "description": "The first three clubs it counts at, by name."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
             "type": "string"
           }
         }
@@ -66664,6 +67450,14 @@
           "text"
         ],
         "properties": {
+          "again": {
+            "type": "boolean",
+            "description": "The same was read here a moment ago and nobody was found, so it is the whole number."
+          },
+          "by_hand": {
+            "type": "boolean",
+            "description": "Somebody typed the number, and no scanner read it. When nobody has it, nothing is written down."
+          },
           "club_id": {
             "type": "string",
             "format": "uuid"
@@ -66743,7 +67537,7 @@
               "string",
               "null"
             ],
-            "description": "For `unknown`: what to say."
+            "description": "For `unknown`: what to say. The reason in `entry` is `not_read` when the card has to be scanned again, and `unknown` when\nit was read whole and is nobody's."
           }
         }
       },
@@ -69319,6 +70113,27 @@
           }
         }
       },
+      "StaffPage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/StaffRow"
+                }
+              }
+            }
+          }
+        ]
+      },
       "StaffProfile": {
         "type": "object",
         "required": [
@@ -69359,6 +70174,71 @@
             "items": {
               "$ref": "#/components/schemas/OwnWay"
             }
+          }
+        }
+      },
+      "StaffRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email",
+          "status",
+          "roles",
+          "version"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When they last used Harbor."
+          },
+          "name": {
+            "type": "string"
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong with their password account."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleHeld"
+            }
+          },
+          "status": {
+            "type": "string",
+            "description": "`active`, `invited` until the first sign in, `waiting` for a role, or `off`."
+          },
+          "two_step": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether their last sign in showed a second step. Null when their directory did not say."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -70574,7 +71454,7 @@
           },
           "code": {
             "type": "string",
-            "description": "`sign`, `birth_date` when it decides what they have to sign, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`."
+            "description": "`sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`."
           },
           "currency": {
             "type": [
@@ -72349,462 +73229,6 @@
           "version": {
             "type": "string",
             "description": "Sent back to say that the payer agreed to these words and no others."
-          }
-        }
-      },
-      "Arrival": {
-        "type": "object",
-        "description": "A new membership at a club that Harbor charges.",
-        "required": [
-          "number",
-          "person",
-          "plan",
-          "amount_minor",
-          "currency",
-          "cadence",
-          "starts_on"
-        ],
-        "properties": {
-          "amount_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "What Harbor would charge."
-          },
-          "billed_through": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date",
-            "description": "The last billed day in the files. Without one Harbor charges from the day it begins."
-          },
-          "cadence": {
-            "type": "string",
-            "description": "`monthly`, `yearly` or `once`."
-          },
-          "currency": {
-            "type": "string"
-          },
-          "membership_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "The other one, when it is in Harbor already."
-          },
-          "number": {
-            "type": "string",
-            "description": "Its number in the files."
-          },
-          "other": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The number of one that covers the same person on the same plan and the same days, which may be this one.\nIts id in Harbor when it has no number there."
-          },
-          "other_starts_on": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date"
-          },
-          "person": {
-            "type": "string"
-          },
-          "plan": {
-            "type": "string"
-          },
-          "starts_on": {
-            "type": "string",
-            "format": "date"
-          }
-        }
-      },
-      "ArrivalChoice": {
-        "type": "object",
-        "required": [
-          "number",
-          "same"
-        ],
-        "properties": {
-          "number": {
-            "type": "string"
-          },
-          "other": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The other number, when one was named."
-          },
-          "same": {
-            "type": "boolean",
-            "description": "False when Harbor may charge for it. True when both are one membership. The old number then takes the new one, and the later last billed day stays."
-          }
-        }
-      },
-      "ArrivalChoices": {
-        "type": "object",
-        "required": [
-          "choices"
-        ],
-        "properties": {
-          "choices": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ArrivalChoice"
-            }
-          }
-        }
-      },
-      "ClubBilling": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/Waits"
-          },
-          {
-            "type": "object",
-            "required": [
-              "club_id",
-              "club",
-              "currency",
-              "late",
-              "to_deposit",
-              "to_deposit_minor",
-              "missing",
-              "left_out"
-            ],
-            "properties": {
-              "club": {
-                "type": "string"
-              },
-              "club_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "currency": {
-                "type": "string"
-              },
-              "last_payout_on": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "format": "date"
-              },
-              "late": {
-                "type": "integer",
-                "format": "int64",
-                "description": "Card and bank payments that no payout has named, though the provider usually needs less time."
-              },
-              "left_out": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/LeftOutOfRun"
-                },
-                "description": "Whoever a run left out because something went wrong, until they are billed or owe nothing for these days."
-              },
-              "missing": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "What the club has not set up yet: `provider` or `address`."
-              },
-              "run": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/RunRow",
-                    "description": "The newest billing run."
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "to_deposit": {
-                "type": "integer",
-                "format": "int64",
-                "description": "Cash, checks and wires that are in no deposit, and what they come to."
-              },
-              "to_deposit_minor": {
-                "type": "integer",
-                "format": "int64"
-              }
-            }
-          }
-        ],
-        "description": "The billing of one club in a line."
-      },
-      "ClubName": {
-        "type": "object",
-        "required": [
-          "id",
-          "name"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
-          }
-        }
-      },
-      "InstructorPage": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/ListPlace"
-          },
-          {
-            "type": "object",
-            "required": [
-              "rows"
-            ],
-            "properties": {
-              "rows": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/InstructorRow"
-                }
-              }
-            }
-          }
-        ]
-      },
-      "InstructorRow": {
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "has_photo",
-          "status",
-          "clubs",
-          "club_count",
-          "qualifications",
-          "next_week",
-          "version"
-        ],
-        "properties": {
-          "club_count": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "clubs": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ClubName"
-            },
-            "description": "The first three clubs they teach at, by name."
-          },
-          "has_photo": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
-          },
-          "next_week": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Sessions in the next seven days."
-          },
-          "number": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The number of their staff record."
-          },
-          "qualifications": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/QualificationHeld"
-            }
-          },
-          "staff_user_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "status": {
-            "type": "string",
-            "description": "`active` or `left`."
-          },
-          "version": {
-            "type": "integer",
-            "format": "int32"
-          }
-        }
-      },
-      "QualificationHeld": {
-        "type": "object",
-        "required": [
-          "qualification_id",
-          "name",
-          "level"
-        ],
-        "properties": {
-          "expires_on": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date"
-          },
-          "level": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "name": {
-            "type": "string"
-          },
-          "qualification_id": {
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      },
-      "Ready": {
-        "type": "object",
-        "required": [
-          "ok"
-        ],
-        "properties": {
-          "ok": {
-            "type": "boolean"
-          }
-        }
-      },
-      "RoleHeld": {
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "by_group",
-          "clubs"
-        ],
-        "properties": {
-          "by_group": {
-            "type": "boolean",
-            "description": "Whether it comes from a directory group."
-          },
-          "club_count": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "At how many clubs it counts. Null for every club."
-          },
-          "clubs": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ClubName"
-            },
-            "description": "The first three clubs it counts at, by name."
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
-          }
-        }
-      },
-      "StaffPage": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/ListPlace"
-          },
-          {
-            "type": "object",
-            "required": [
-              "rows"
-            ],
-            "properties": {
-              "rows": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/StaffRow"
-                }
-              }
-            }
-          }
-        ]
-      },
-      "StaffRow": {
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "email",
-          "status",
-          "roles",
-          "version"
-        ],
-        "properties": {
-          "email": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "last_seen_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "description": "When they last used Harbor."
-          },
-          "name": {
-            "type": "string"
-          },
-          "number": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "problem": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "What went wrong with their password account."
-          },
-          "roles": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RoleHeld"
-            }
-          },
-          "status": {
-            "type": "string",
-            "description": "`active`, `invited` until the first sign in, `waiting` for a role, or `off`."
-          },
-          "two_step": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Whether their last sign in showed a second step. Null when their directory did not say."
-          },
-          "version": {
-            "type": "integer",
-            "format": "int32"
           }
         }
       }
