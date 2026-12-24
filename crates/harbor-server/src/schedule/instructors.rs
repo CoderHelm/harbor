@@ -20,6 +20,7 @@ use crate::change::{self, Answer, audit};
 use crate::db::fixed;
 use crate::documents::{PICTURES, download, kind_of};
 use crate::error::{Error, Problem, Result};
+use crate::messages::coaches::CoachNews;
 
 const MAX_PHOTO: usize = 1_000_000;
 
@@ -111,9 +112,7 @@ pub fn may_be_away(caller: &Caller, who: &Instructor, what: &str) -> Result<()> 
         return caller.need("schedule.write");
     }
     // Without the permission anywhere, a stranger's record is as good as not there.
-    let mine = caller
-        .clubs("schedule.write")
-        .or_else(|refused| if caller.need_any(&["schedule.away"]).is_ok() { Err(Error::not_found(what)) } else { Err(refused) })?;
+    let mine = caller.clubs("schedule.write").map_err(|refused| if caller.need_any(&["schedule.away"]).is_ok() { Error::not_found(what) } else { refused })?;
     seen(who, &mine).map_err(|_| Error::not_found(what))
 }
 
@@ -813,6 +812,8 @@ pub struct MyDay {
     pub covers: Vec<super::cover::Cover>,
     /// When they are away, from now on.
     pub away: Vec<Away>,
+    /// What was told to you about classes that went from one coach to another and are still to come. Empty on somebody else's day.
+    pub news: Vec<CoachNews>,
 }
 
 /// An instructor's own day.
@@ -832,7 +833,7 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
             Some(date) => date,
             None => crate::db::today(&mut db, None).await?,
         };
-        return Ok(Json(MyDay { instructor: None, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new(), away: Vec::new() }));
+        return Ok(Json(MyDay { instructor: None, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new(), away: Vec::new(), news: Vec::new() }));
     };
     let instructor = one(&mut db, who).await?;
     seen(&instructor, &clubs)?;
@@ -850,7 +851,8 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
     let mut covers = super::cover::open_for(&mut db, who).await?;
     covers.retain(|c| clubs.as_ref().is_none_or(|at| at.contains(&c.club_id)));
     let away = away_of(&mut db, who, may_be_away(&caller, &instructor, "instructor").is_ok()).await?;
-    Ok(Json(MyDay { instructor: Some(instructor), date, sessions, busy_days, covers, away }))
+    let news = if Some(who) == own { crate::messages::coaches::news(&mut db, caller.id()).await? } else { Vec::new() };
+    Ok(Json(MyDay { instructor: Some(instructor), date, sessions, busy_days, covers, away, news }))
 }
 
 /// A session given to someone without a current qualification, and why.
