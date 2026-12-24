@@ -19,7 +19,7 @@ export function Companies() {
   const search = useDeferredValue(text.trim());
   const [adding, setAdding] = useState(false);
   const go = useNavigate();
-  const writes = everywhere(useSession().data, "people.write");
+  const session = useSession().data, writes = everywhere(session, "people.write") && everywhere(session, "memberships.write");
   const q = useQuery({ queryKey: ["companies", "list", search], queryFn: () => ask(api.GET("/v1/companies", { params: { query: { search: search || undefined } } })), placeholderData: (before) => before });
   return (
     <Page title="Companies" about="Companies that pay a part for their people." actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Add a company</Button>}>
@@ -53,7 +53,7 @@ function Details({ company: c, onClose, onDone }: { company?: Company; onClose: 
 
 export function CompanyPage() {
   const { id = "" } = useParams();
-  const writes = everywhere(useSession().data, "people.write");
+  const session = useSession().data, writes = everywhere(session, "people.write") && everywhere(session, "memberships.write");
   const today = useToday("");
   const [doing, setDoing] = useState<"details" | "agreement" | "list" | "one" | Agreement>();
   const q = useQuery({ queryKey: ["companies", id], queryFn: () => ask(api.GET("/v1/companies/{id}", { params: { path: { id } } })) });

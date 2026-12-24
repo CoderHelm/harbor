@@ -342,6 +342,35 @@ async fn somebody_with_one_club_sees_its_members_and_what_they_owe_there(pool: P
     sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Greeter', '{people.read,content.read}')").execute(&pool).await.unwrap();
     let greeter = Browser::staff(&app, "greeter@example.com", &[("Greeter", Some(vec![club]))]).await;
     assert_eq!(greeter.get("/v1/unpaid/page").await.status, 403);
+    assert_eq!(all(&greeter, "people", "").await, theirs);
+    let rows = page(&greeter, "people", "limit=200").await["rows"].clone();
+    assert!(rows.as_array().unwrap().iter().all(|r| r["owes_minor"].is_null() && r["needs"] != "way_to_pay"), "{rows}");
+    for asks in
+        ["sort=-owes", "sort=name,owes", "where=owes:empty:no", "where=way_to_pay:any:none", "where=needs:any:guardian,way_to_pay", "where=currency:any:USD"]
+    {
+        for part in ["page", "marks"] {
+            assert_eq!(greeter.get(&format!("/v1/people/{part}?{asks}")).await.status, 403, "{part} {asks}");
+        }
+    }
+    for (who, needs) in [(&greeter, "guardian,nobody_covered,no_end"), (&manager, "guardian,nobody_covered,no_end,way_to_pay")] {
+        assert_eq!(all(who, "people", "where=needs:empty:no").await, all(who, "people", &format!("where=needs:any:{needs}")).await, "{needs}");
+    }
+    assert_eq!(greeter.get("/v1/find/companies").await.status, 403);
+    // Somebody who reads the bills of one of their two clubs learns what is owed there, and nothing of the other.
+    let second: Uuid =
+        sqlx::query_scalar("SELECT club_id FROM billing.owing WHERE open_minor > 0 AND club_id <> $1 GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1")
+            .bind(club)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Biller', '{people.read,billing.read}')").execute(&pool).await.unwrap();
+    let both = Browser::staff(&app, "both@example.com", &[("Greeter", Some(vec![second])), ("Biller", Some(vec![club]))]).await;
+    assert_eq!(all(&both, "people", "sort=-owes&where=owes:empty:no").await, owing);
+    let only = page(&both, "people", "limit=200&sort=-owes&where=owes:empty:no").await;
+    assert_eq!(only["rows"], page(&manager, "people", "limit=200&sort=-owes&where=owes:empty:no").await["rows"]);
+    let there = page(&both, "people", &format!("limit=200&scope=club:{second}")).await;
+    assert!(there["rows"].as_array().unwrap().iter().all(|r| r["owes_minor"].is_null()));
+    assert_eq!(both.get(&format!("/v1/people/page?scope=club:{second}&where=owes:empty:no")).await.status, 403);
     let plans = page(&greeter, "content", "where=kind:any:plan").await;
     assert!(plans["rows"].as_array().unwrap().iter().all(|r| r["billed_minor"].is_null()), "no amount without the billing");
     assert_eq!(greeter.get("/v1/content/page?sort=-billed").await.status, 422);

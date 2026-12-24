@@ -47,7 +47,7 @@ const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> 
     await expect(page.getByRole("option", { name: /^All \d+ clubs$/ })).toBeVisible();
   }],
   searching: ["/members", async (page) => {
-    await page.getByRole("button", { name: "Search members, invoices, products" }).click();
+    await page.getByRole("button", { name: "Search members and pages" }).click();
     await page.keyboard.type("Almeida");
     await expect(page.getByRole("listbox", { name: "Results" }).getByRole("option").first()).toContainText("Almeida");
   }],

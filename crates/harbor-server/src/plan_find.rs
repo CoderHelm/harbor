@@ -5,6 +5,7 @@ use axum::extract::{Query, State};
 
 use crate::app::App;
 use crate::auth::Caller;
+use crate::companies::SEEN_BY;
 use crate::content::RECORDS;
 use crate::error::{Problem, Result};
 use crate::lists::{Choice, ChoiceList, Seek};
@@ -43,6 +44,7 @@ pub async fn find_club(State(app): State<App>, caller: Caller, Query(q): Query<S
     responses((status = 200, body = ChoiceList), (status = 422, body = Problem)))]
 pub async fn find_company(State(app): State<App>, caller: Caller, Query(q): Query<Seek>) -> Result<Json<ChoiceList>> {
     caller.need_any(&["people.read"])?;
+    caller.need_any(SEEN_BY)?;
     let rows: Vec<Choice> = sqlx::query_as(
         "SELECT id, name, NULL::text AS number, contact_name AS detail, NULL::text AS state, NULL::text AS problem, NULL::text AS \"group\", true AS can, false AS asks_reason
          FROM people.company WHERE ($1::uuid[] IS NULL OR id = ANY($1)) AND lower(name) LIKE ALL ($2::text[]) ORDER BY lower(name), id LIMIT $3",

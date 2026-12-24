@@ -1,7 +1,7 @@
 import { type ComponentType, type ReactNode, useEffect, useRef } from "react";
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { Failure } from "./api";
-import { areasFor, placeOf, places } from "./areas";
+import { areasFor, firstOf, placeOf, places } from "./areas";
 import { KnownClubs, useClubList } from "./club";
 import { Blank, Frame } from "./frame";
 import { HOSTED, HOSTING } from "./hosting";
@@ -59,15 +59,15 @@ function WithClubs({ children }: { children: ReactNode }) {
 function Shell({ session, above }: { session: Session; above?: ReactNode }) {
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
-  const first = useRef(true);
+  const fresh = useRef(true);
   const here = placeOf(pathname);
-  const areas = areasFor(session);
+  const areas = areasFor(session), first = firstOf(session);
   // A view is a part of its page, so going to one moves nothing.
   const page = pathname.split("/").slice(0, 3).join("/");
   useEffect(() => {
     window.scrollTo(0, 0);
     // A new page starts at its heading for someone using a screen reader.
-    if (first.current) first.current = false;
+    if (fresh.current) fresh.current = false;
     else main.current?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
   }, [page]);
   return (
@@ -78,8 +78,8 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
         <WithClubs>
           <Routes>
             {places.flatMap((p) => [
-              <Route key={p.to} path={p.to} element={p.to === "/" && !areas.some((a) => a.pages.includes(p)) && areas[0] ? <Navigate to={areas[0].pages[0]!.to} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,
-              ...Object.entries(p.inner ?? {}).map(([path, inner]) => <Route key={p.to + path} path={`${p.to}/${path}`} element={<Needs session={session} any={p.needs}><Fresh page={inner} /></Needs>} />),
+              <Route key={p.to} path={p.to} element={p.to === "/" && first && first !== "/" ? <Navigate to={first} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,
+              ...Object.entries(p.inner ?? {}).map(([path, inner]) => <Route key={p.to + path} path={`${p.to}/${path}`} element={<Needs session={session} any={p.below?.[path] ?? p.needs}><Fresh page={inner} /></Needs>} />),
             ])}
             <Route path="/account" element={<Profile />} />
             <Route path="/settings" element={<Navigate to={areas.find((a) => a.name === "Settings")?.pages[0]?.to ?? "/account"} replace />} />

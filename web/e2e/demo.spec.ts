@@ -234,7 +234,7 @@ test("the invented export is moved in, from its own headings to its members", as
   await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 30_000 });
 });
 
-const roles = [["Regional manager", "Nora Whitfield", "/"], ["Club manager", "Maya Lund", "/"], ["Front desk", "Jo Ek", "/"], ["Billing", "Ines Duarte", "/owed"], ["Coach", "Priya Santoro", "/my-day"], ["Administrator", "Grace Lin", "/"]] as const;
+const roles = [["Regional manager", "Nora Whitfield", "/"], ["Club manager", "Maya Lund", "/"], ["Front desk", "Jo Ek", "/members"], ["Billing", "Ines Duarte", "/owed"], ["Coach", "Priya Santoro", "/my-day"], ["Administrator", "Grace Lin", "/"]] as const;
 const become = async (from: string, to: string) => {
   await page.getByRole("button", { name: `Viewing as ${from}. Change` }).click();
   await page.getByRole("menuitemradio", { name: to }).click();
@@ -253,6 +253,20 @@ test("a visitor can take every role, and each opens on its own first page", asyn
       await expect(page.getByRole("link", { name: "Members", exact: true })).toHaveCount(0);
       // On any day of the week.
       await expect(page.getByRole("table", { name: "Your classes" }).getByRole("button", { name: /Boxing Basics/ }).first()).toBeVisible();
+    }
+    if (job === "Front desk") {
+      const menu = page.getByRole("navigation", { name: "Menu" });
+      await expect(menu.getByRole("link")).toHaveText(["Calendar", "Members"]);
+      await expect(page.getByRole("link", { name: /^Approvals/ })).toHaveCount(0);
+      for (const to of ["/billing", "/owed", "/invoices", "/payments", "/matching", "/companies", "/coming", "/plans", "/changes", "/images", "/settings/tax-codes", "/billing-setup", "/moving-payments", "/activity"]) {
+        await page.goto(to);
+        await expect(page.getByRole("heading", { name: "You cannot see this page" }), to).toBeVisible();
+      }
+      const answers = await page.evaluate(async () => Object.fromEntries(await Promise.all(
+        ["billing/debts", "billing/runs", "unpaid/page", "invoices", "payments", "companies", "membership-changes", "content/reviews", "content/images", "audit-log", "roles"].map(async (path) => [path, (await fetch(`/v1/${path}`)).status] as const),
+      )));
+      expect(new Set(Object.values(answers)), JSON.stringify(answers)).toEqual(new Set([403]));
+      await page.goto(first);
     }
     await works(job.toLowerCase().replace(" ", "-"));
     was = job;

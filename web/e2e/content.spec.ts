@@ -161,13 +161,14 @@ test("opening hours are found in the settings", async () => {
   }
   await menu.getByRole("link", { name: "Club hours" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Club hours");
+  await expect(page.locator(".views")).toHaveCount(0);
   await expect(page.getByRole("grid", { name: "Club hours" }).getByRole("link").first()).toBeVisible();
-  // Whoever may only read content has no use for the entry.
+  // Whoever may only read content finds it too.
+  await page.unroute("**/v1/session");
   const reads = JSON.parse(JSON.stringify(session).replaceAll('"content.write"', '"content.read"').replaceAll('"content.publish"', '"content.read"'));
   await page.route("**/v1/session", (r) => r.fulfill({ json: reads }));
   await page.goto("/settings/clubs");
-  await expect(menu.getByRole("link", { name: "Clubs", exact: true })).toBeVisible();
-  await expect(menu.getByRole("link", { name: "Club hours" })).toHaveCount(0);
+  await expect(menu.getByRole("link", { name: "Club hours" })).toBeVisible();
   await page.unroute("**/v1/session");
 });
 

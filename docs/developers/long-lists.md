@@ -61,13 +61,13 @@ A field in bold can also be used in `sort`.
 | `plan_id` | `any`, `none`: a membership that has not ended |
 | `club_id` | `any`, `none`: the home club |
 | `company_id` | `any`, `none`, `empty` |
-| **`owes`** | `over`, `under`, `empty`: owed at the clubs you look at |
-| `way_to_pay` | `any`, `none`: `card`, `bank`, `invoice`, `none` |
-| `needs` | `any`, `none`, `empty`: `guardian`, `way_to_pay`, `nobody_covered`, `no_end` |
+| **`owes`** | `over`, `under`, `empty`: owed at the clubs you look at. It needs the permission `billing.read` |
+| `way_to_pay` | `any`, `none`: `card`, `bank`, `invoice`, `none`. It needs the permission `billing.read` |
+| `needs` | `any`, `none`, `empty`: `guardian`, `nobody_covered`, `no_end`, and with the permission `billing.read` also `way_to_pay` |
 | **`joined`** | `from`, `to`, `empty` |
 | **`age`** | `over`, `under`, `empty` |
 
-`scope` takes everybody who has something to do with the club: at home there, with an account or with a membership.
+`scope` takes everybody who has something to do with the club: at home there, with an account or with a membership. `owes_minor` is `null` where you may not read the bills of a club.
 
 ### Who owes
 
@@ -170,7 +170,7 @@ To draw a scroll bar, ask the same question at the address that ends in `/marks`
 
 ## Find one while somebody types
 
-An address that begins with `/v1/find/` gives the few rows that fit what was typed: `/v1/find/people?search=ada`. There is one for `people`, `plans`, `clubs`, `companies`, `staff` and `coaches`. Each row says what to show beside the name.
+An address that begins with `/v1/find/` gives the few rows that fit what was typed: `/v1/find/people?search=ada`. There is one for `people`, `plans`, `clubs`, `companies`, `staff` and `coaches`. Companies need `billing.read` or `memberships.write` as well as `people.read`. Each row says what to show beside the name.
 
 - `can` is `false` when Harbor would refuse the choice. `problem` says why.
 - `asks_reason` is `true` when the choice needs a reason.

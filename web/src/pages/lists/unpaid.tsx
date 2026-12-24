@@ -8,7 +8,7 @@ import { besides, Collecting } from "../billing/owed";
 import { club, first, options, type Person, plan, Contact, useColumns, useCurrency, Write } from "./shared";
 
 /** One person who owes, with why. */
-type Debt = Person & { late_days: number; why: string | null; tries: number; told_on: string | null; card: string | null; invoices: number };
+type Debt = Person & { owes_minor: number; late_days: number; why: string | null; tries: number; told_on: string | null; card: string | null; invoices: number };
 const whys: Record<string, string> = { declined: "Card declined", expired: "Card expired", funds: "Not enough money", closed: "Account closed", no_method: "No payment method", invoice: "Pays by invoice" };
 
 // The question is whom to go after first, and what is in the way.
