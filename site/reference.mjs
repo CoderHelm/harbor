@@ -38,7 +38,6 @@ export const REFERENCE = [
   { name: "Plans and memberships", resources: [
     { slug: "plans", name: "Plans", object: "Plan", about: "What a club sells, with its prices.", routes: [
       ["listPlans", "List plans", "Lists every plan with its prices at each club."],
-      ["listPlansForSale", "List plans for sale", "Lists the plans of a club on a day, each with its published price."],
       ["listPlansForSale", "List plans for sale", "Lists the plans of a club with the price somebody pays who joins on that day. A plan without a price says why it cannot be sold."],
     ] },
     { slug: "memberships", name: "Memberships", object: "HeldMembership", about: "A plan that one person holds and one person pays for, who can be the same.", routes: [
@@ -346,11 +345,6 @@ export const REFERENCE = [
       ["changeRelease", "Update a release", "Changes a release that has not been published."],
       ["publishRelease", "Publish a release", "Publishes everything in a release, all of it or nothing."],
     ] },
-    { slug: "new-member-prices", name: "Prices for new members", object: "NewMemberPrice", about: "Draft prices that an import writes for people who join from now on.", routes: [
-      ["listPricesForNewMembers", "List prices for new members", "Lists the draft prices, with where each number comes from."],
-      ["readPricesForNewMembersStep", "Get how many plans have a price", "Returns how many plans have a price for new members, and which have none."],
-      ["publishPricesForNewMembers", "Publish prices for new members", "Publishes these draft prices together, all of them or none. They count at once, and for new members only."],
-    ] },
     { slug: "published", name: "Published content", object: "Published", about: "What is in effect today, for a website or an app to show.", routes: [
       ["listPublished", "List published records", "Lists published records in effect today. Send `If-None-Match` to get an answer only when something changed."],
       ["readPublished", "Get a published record", "Returns one published record in effect today."],
@@ -616,7 +610,7 @@ export const SAMPLES = {
   "SharedBill.pays": "50 percent", "SharedBills.mark": "9f2c41d07ab35e8816c4f0aa",
   "OpenPart.because": "The bill of 1 January from the previous system.",
 
-  "PlanForSale.name": "One Club", "Quote.warnings": "June Harrow has another membership at this club.", "PlanPrice.offers": "Autumn offer", "Joined.state": "active",
+  "PlanForSale.name": "One Club", "Quote.first_minor": 6450, "NewMemberPrice.pay_else": 3, "Quote.warnings": "June Harrow has another membership at this club.", "PlanPrice.offers": "Autumn offer", "Joined.state": "active",
   "NewMemberPrices.no_members": "Junior Tennis", "NewMemberPricesStep.page": "/prices/new-members", "NewMemberPricesStep.text": "Prices for new members: 14 of 16 published.", "NewMemberPricesStep.published": 14, "NewMemberPricesStep.total": 16, "NewMemberPricesStep.done": false,
   "SayNeverBilled.name": "Lena Marsh", "SayNeverBilled.memberships": "MS-4471", "BalanceOut.amount_text": "20.00 CR", "BalanceOut.old_id": "2001", "BalanceOut.amount_minor": -2000, "BalanceOut.file": "balances.csv", "BalanceOut.line": 14,
 
@@ -667,7 +661,7 @@ export const SAMPLES = {
   "PayoutLine.payout_ref": "demo_po_2030-01-14", "BillingOverview.left_out": [], "BillingOverview.next_month": "2030-02-01", "ClubBilling.left_out": [], "ClubBilling.missing": [], "ClubBilling.late": 0,
   "BillingOverview.look": 0, "BillingOverview.decide": 0, "BillingOverview.unmatched": 0, "BillingOverview.unanswered": 0, "BillingOverview.needs_person": 0, "BillingOverview.write_offs": 0, "ClubBilling.look": 0, "ClubBilling.decide": 0, "ClubBilling.unmatched": 0, "ClubBilling.unanswered": 0, "ClubBilling.needs_person": 0, "ClubBilling.write_offs": 0,
   "ContentChecked.ready": false, "ContentRelease.ready": false, "ContentDraft.outdated": false, "ContentDraft.retires": false, "ContentVersion.retires": false, "ContentReleaseItem.retires": false, "ContentChange.long": false, "Content.missing": [], "Content.later": [],
-  "Import.held_why": [], "NewImportFile.name": "members.csv", "SendTo.name": "members.csv", "Feed.full_late": false, "Feed.waiting": 0, "RunBy.waits_to_charge": false, "Refused.rows": 1,
+  "Import.held_why": [], "Import.never_billed_count": 0, "NewImportFile.name": "members.csv", "SendTo.name": "members.csv", "Feed.full_late": false, "Feed.waiting": 0, "RunBy.waits_to_charge": false, "Refused.rows": 1,
   "AskNow.why": "Everything else points at a person by member number.", "AskNow.holds": "Member number, name and birth date.", "AskNow.state": "here", "AskNow.later": false, "AskNow.from_payments": false, "Asks.cannot_move": [["Passwords", "No system can read them back. Members choose a new one."]],
   "SampleMember.changed_since": false, "SampleMember.why": ["Pays for somebody else"], "PassOver.reason": "One company pays by bank transfer and is checked by hand.", "NewReason.reason": "Test account", "ChangeBack.kind": "changed", "Turn.rehearsal": false, "Turn.state": "switched", "MoveRow.state": "switched", "Move.state": "switched",
   "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.people": 6,

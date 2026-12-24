@@ -48,6 +48,8 @@ Press **Decide** beside it, choose one and say why. It is kept with your name, a
 
 If the next export says another amount for it, Harbor asks again.
 
+At a club Harbor charges already, nothing waits for this. The import still names the payer and the amount. Give a credit to the member in Harbor, or they pay too much.
+
 ## Next steps
 
 [Compare members you know](05-look.md)
