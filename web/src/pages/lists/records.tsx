@@ -20,7 +20,7 @@ const price = (r: Its) => (r.amount_minor === null || !r.currency ? null : `${mo
 const next = (r: Its) => r.changes_on && `${r.next_minor === null || !r.currency ? "" : `${money(r.next_minor, r.currency)} from `}${date(r.changes_on)}`;
 
 const where: Col<Its> = { key: "club", name: "Clubs", width: 210, sort: "club", cell: (r) => r.where, phone: "below" };
-const cost: Col<Its> = { key: "price", name: "Price", width: 145, right: true, sort: "price", cell: price, phone: "right" };
+const cost: Col<Its> = { key: "price", name: "Price", width: 170, right: true, sort: "price", cell: price, phone: "right" };
 const changing: Col<Its> = { key: "changes_on", name: "Next price", width: 220, sort: "changes_on", cell: next };
 const said: Col<Its> = { key: "summary", name: "In short", width: 230, cell: (r) => r.summary.map(local).join(", ") };
 const ends: Col<Its>[] = [
@@ -82,4 +82,4 @@ export const Discounts = () => <Records page="/discounts" title="Discounts" noun
 export const TaxCodes = () => <Records page="/settings/tax-codes" title="Tax and account codes" noun={["code", "codes"]} columns={[said, ...ends]} />;
 export const Messages = () => <Records page="/settings/messages" title="Automatic messages" noun={["message", "messages"]} columns={[said, where, ...ends]} />;
 export const Rules = () => <Records page="/rules" title="Policies" noun={["policy", "policies"]} columns={[said, where, ...ends]} empty="What a freeze, a cancellation, a booking and an unpaid balance follow." />;
-export const Paperwork = () => <Records page="/paperwork" title="Paperwork" noun={["paper", "papers"]} columns={[said, where, ...ends]} empty="Documents to sign, forms to fill in, and who has to." />;
+export const Paperwork = () => <Records page="/paperwork" title="Paperwork" noun={["paper", "papers"]} columns={[where, ...ends, { ...said, off: true }]} empty="Documents to sign, forms to fill in, and who has to." />;
