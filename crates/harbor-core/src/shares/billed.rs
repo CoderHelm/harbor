@@ -71,15 +71,15 @@ pub(crate) fn settle(files: &mut [CheckedFile], seen: &mut Seen, known: &Known, 
                         continue;
                     }
                     let payer = r.text("payer_person_id").unwrap_or_default();
-                    let name = people.get(payer).map(|p| [p.text("first_name"), p.text("last_name")].into_iter().flatten().collect::<Vec<_>>().join(" "));
-                    let name = name.unwrap_or_else(|| payer.into());
+                    let who = people.get(payer).map(|p| [p.text("first_name"), p.text("last_name")].into_iter().flatten().collect::<Vec<_>>().join(" "));
+                    let who = who.unwrap_or_else(|| payer.into());
                     let but = if before { "an earlier import or Harbor itself has days that were billed".into() } else { format!("the membership began on {starts}") };
                     let message = format!(
-                        "billed_through says never, but {but}. If {name} was billed for it, send the last day of that. If not, somebody has to say so on the page of this import."
+                        "billed_through says never, but {but}. If {who} was billed for it, send the last day of that. If not, somebody has to say so on the page of this import."
                     );
                     asked.push(Never {
                         id: r.id.clone(),
-                        payer: name,
+                        payer: who,
                         starts_on: starts,
                         amount_minor: minor(r),
                         currency: r.text("currency").unwrap_or_default().into(),

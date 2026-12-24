@@ -126,7 +126,7 @@ test("another system's files are matched, answered and loaded", async () => {
   await page.goto("/move");
   await page.getByTestId("files").setInputFiles([
     file("Client List.csv", `Client #,Client Name,Mail,DOB,Acct Bal\n${n}1,"Quill, Ada",ada${n}@example.com,02/13/1980,45.00\n${n}2,"Quill, Cy",cy${n}@example.com,07/04/1975,0.00\n`),
-    file("Active Contracts.csv", `Contract No,Client #,Package,Commenced,Contract Status,Monthly Rate\nK${n}1,${n}1,Quill Swim,01/15/2029,Active,89.00\nK${n}2,${n}2,Quill Swim,03/01/2029,Snoozed,49.00\n`),
+    file("Active Contracts.csv", `Contract No,Client #,Package,Commenced,Contract Status,Paid Through,Monthly Rate\nK${n}1,${n}1,Quill Swim,01/15/2029,Active,02/14/2029,89.00\nK${n}2,${n}2,Quill Swim,03/01/2029,Snoozed,03/31/2029,49.00\n`),
   ]);
   const check = page.getByRole("button", { name: "Check every row" });
   await expect(check).toBeDisabled({ timeout: 20_000 });

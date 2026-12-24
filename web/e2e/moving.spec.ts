@@ -409,7 +409,7 @@ test("the club switches once every check has passed or is skipped, and nobody is
   await fine("off", { part: section("Payers to stop in the old system"), high: 560 });
   await page.getByRole("button", { name: "Confirm billing has stopped" }).click();
   await page.getByRole("button", { name: "I have checked, they are off" }).click();
-  await expect(page.getByText(/^This list is from .*, before billing stopped there\. Bring a new one\./)).toBeVisible();
+  await expect(section("Final comparison before charging")(page).getByText(/^This list is from .*, before billing stopped there\. Bring a new one\./)).toBeVisible();
   await expect(page.getByRole("button", { name: "Start charging in Harbor" })).toHaveCount(0);
   await fine("begin");
   await view("After the switch");

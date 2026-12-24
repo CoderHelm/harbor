@@ -143,14 +143,15 @@ test("nobody approves what they wrote", async () => {
 test("a move leaves prices to look at, and members keep their own", async () => {
   const n = Date.now() % 1e8;
   const file = (name: string, text: string) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(text) });
-  const members = [1, 2, 3].map((m) => [`${n}-s${m},${n}-slow,${n}-c,${n}-${m},active,2024-01-0${m},49.00,USD`, `${n}-f${m},${n}-fast,${n}-c,${n}-${m},active,2024-01-0${m},79.00,USD`].join("\n")).join("\n");
+  const billed = new Date().toISOString().slice(0, 10);
+  const members = [1, 2, 3].map((m) => [`${n}-s${m},${n}-slow,${n}-c,${n}-${m},active,2024-01-0${m},${billed},49.00,USD`, `${n}-f${m},${n}-fast,${n}-c,${n}-${m},active,2024-01-0${m},${billed},79.00,USD`].join("\n")).join("\n");
   await page.goto("/move");
   await page.getByTestId("files").setInputFiles([
     file("harbor.json", JSON.stringify({ format: "harbor-import", version: 1, source: `prices-${n}` })),
     file("clubs.csv", `id,name,time_zone,currency,country\n${n}-c,Pier Club ${n},America/New_York,USD,US\n`),
     file("plans.csv", `id,name,billing_cadence\n${n}-slow,Slow Lane ${n},monthly\n${n}-fast,Fast Lane ${n},monthly\n`),
     file("people.csv", `id,first_name,last_name,home_club_id\n${[1, 2, 3].map((m) => `${n}-${m},Lane,Pier${m},${n}-c`).join("\n")}\n`),
-    file("memberships.csv", `id,plan_id,club_id,payer_person_id,state,starts_on,amount,currency\n${members}\n`),
+    file("memberships.csv", `id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\n${members}\n`),
   ]);
   await page.getByRole("button", { name: /^Load/ }).click({ timeout: 20_000 });
   await page.getByRole("link", { name: "Look at them" }).click({ timeout: 20_000 });
