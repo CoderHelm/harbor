@@ -39,6 +39,8 @@ pub mod moves;
 pub mod moving_payments;
 pub mod overview;
 pub mod people;
+pub mod people_find;
+pub mod plan_find;
 pub mod plans;
 pub mod providers;
 pub mod schedule;

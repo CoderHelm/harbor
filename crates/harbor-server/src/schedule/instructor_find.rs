@@ -27,6 +27,7 @@ const INSTRUCTORS: List = List {
     mine: AT,
     at: AT,
     search: "lower(r.name) LIKE {}",
+    short: "",
     fields: &[
         Field::new("name", Holds::Text).sort(&["lower(r.name)"]),
         Field::new("status", Holds::OneOf(&["active", "left"])).is("r.state = ANY({})"),
@@ -44,6 +45,7 @@ const INSTRUCTORS: List = List {
         Field::new("signs_in", Holds::Yes).is("r.staff_user_id IS NOT NULL"),
     ],
     usual: "name",
+    sums: &[],
 };
 
 #[derive(Serialize, Deserialize, ToSchema)]

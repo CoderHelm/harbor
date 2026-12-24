@@ -36,8 +36,11 @@ pub(crate) fn young_enough(about: &PoolConnectionMetadata) -> bool {
     CHANGED.read().unwrap_or_else(PoisonError::into_inner).is_none_or(|at| about.age < at.elapsed())
 }
 
+/// For questions over a great many rows. They are too short to be worth compiling, and a sort of 100,000 rows should not go to the disk.
+pub const FOR_LISTS: [(&str, &str); 2] = [("jit", "off"), ("work_mem", "16MB")];
+
 pub async fn connect(options: PgConnectOptions, connections: u32) -> anyhow::Result<PgPool> {
-    self::options(connections).connect_with(options.application_name("harbor")).await.context("could not connect to the database")
+    self::options(connections).connect_with(options.options(FOR_LISTS).application_name("harbor")).await.context("could not connect to the database")
 }
 
 pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {

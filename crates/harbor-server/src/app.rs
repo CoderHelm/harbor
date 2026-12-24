@@ -23,8 +23,8 @@ use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
 use crate::{
-    billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people, plans,
-    providers, schedule, staff, staff_find, updates, web,
+    billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people,
+    people_find, plan_find, plans, providers, schedule, staff, staff_find, updates, web,
 };
 
 #[derive(Clone)]
@@ -207,6 +207,12 @@ impl App {
         if let Err(e) = Box::pin(billing::debts::refresh(self)).await {
             tracing::error!(error = %e, "could not look again at who needs somebody");
         }
+        if let Err(e) = people_find::later(self).await {
+            tracing::error!(error = %e, "some members are not up to date in the list");
+        }
+        if let Err(e) = plan_find::keep_counts(self).await {
+            tracing::error!(error = %e, "could not count the members of each plan");
+        }
         let fed = Box::pin(feeds::look(self)).await;
         if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
             tracing::error!(error = %e, "could not ask the card readers");
@@ -282,6 +288,16 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(providers::off))
         .routes(routes!(providers::add_group))
         .routes(routes!(providers::remove_group))
+        .routes(routes!(people_find::page))
+        .routes(routes!(people_find::marks))
+        .routes(routes!(people_find::find))
+        .routes(routes!(plan_find::page))
+        .routes(routes!(plan_find::marks))
+        .routes(routes!(plan_find::find))
+        .routes(routes!(plan_find::find_club))
+        .routes(routes!(plan_find::find_company))
+        .routes(routes!(people_find::unpaid))
+        .routes(routes!(people_find::unpaid_marks))
         .routes(routes!(staff::list, staff::invite))
         .routes(routes!(staff_find::page))
         .routes(routes!(staff_find::marks))

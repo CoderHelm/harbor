@@ -113,6 +113,17 @@ SELECT pg_temp.id('agreement', n), pg_temp.id('company', n * 10), 'Staff rate', 
 -- Row by row the rules of the tables would take hours. What is written below keeps to them.
 SET session_replication_role = replica;
 
+-- What each plan costs, in the money of each country. Some change soon.
+INSERT INTO catalog.item (id, kind) SELECT pg_temp.id('list price ' || currency, n), 'price' FROM generate_series(0, 399) n CROSS JOIN (SELECT DISTINCT currency FROM platform.club) c;
+INSERT INTO catalog.version (id, item_id, number, title, body, clubs, starts_on, origin, written_by, published_by, published_at)
+SELECT pg_temp.id('list price ' || currency || ' ' || number, n), pg_temp.id('list price ' || currency, n), number, 'List price ' || currency,
+  jsonb_build_object('name', 'List price ' || currency, 'product', pg_temp.id('plan', n), 'amount', jsonb_build_object('amount_minor', 2900 + n % 40 * 500 + number * 300 - 300, 'currency', trim(currency)), 'clubs', to_jsonb(clubs)),
+  clubs, CASE number WHEN 1 THEN current_date - 900 ELSE (date_trunc('month', current_date) + interval '2 months')::date END, 'harbor', '{"kind": "system", "name": "Demo"}', '{"kind": "system", "name": "Demo"}', now()
+FROM generate_series(0, 399) n CROSS JOIN (SELECT currency, array_agg(id ORDER BY id) AS clubs FROM platform.club GROUP BY currency) c CROSS JOIN generate_series(1, 2) number WHERE number = 1 OR n % 20 = 0;
+INSERT INTO catalog.item (id, kind) SELECT pg_temp.id('next plan', n), 'plan' FROM generate_series(1, 6) n;
+INSERT INTO catalog.draft (item_id, title, body, writers)
+SELECT pg_temp.id('next plan', n), 'Summer ' || n, jsonb_build_object('name', 'Summer ' || n, 'billing_cadence', 'monthly', 'people_covered', 1), '[]' FROM generate_series(1, 6) n;
+
 CREATE TEMP TABLE large_member AS
 SELECT m.n, pg_temp.id('person', m.n) AS id, c.id AS club_id, c.n AS club, cl.currency, m.n % 9 = 0 AS child,
   -- A child is on the membership of the grown up before.
@@ -194,6 +205,20 @@ FROM large_bill b CROSS JOIN LATERAL (VALUES ('receivable', b.bill_id, b.account
   x (code, what, account, amount, on_day, memo, there) WHERE x.there;
 INSERT INTO billing.invoice_counter (club_id, kind, last) SELECT club_id, 'invoice', max(number) FROM large_bill GROUP BY club_id ON CONFLICT DO NOTHING;
 
+-- Whoever did not pay is reminded, a week after and then every other week.
+CREATE TEMP TABLE large_debt AS SELECT account_id, club_id, n, by_invoice, min(day) AS day, (array_agg(payment_id ORDER BY day DESC))[1] AS payment_id, has_method, method_id FROM large_bill WHERE NOT paid GROUP BY account_id, club_id, n, by_invoice, has_method, method_id;
+INSERT INTO billing.debt_step (id, club_id, after_days, action, message, place)
+SELECT pg_temp.id('step ' || s.nr, c.n), c.id, s.days, s.action, s.message, s.nr FROM large_club c CROSS JOIN (VALUES (1, 3, 'retry', NULL), (2, 7, 'message', 'A payment did not go through. Please look at your card.'), (3, 21, 'message', 'Your membership is still to be paid.'), (4, 45, 'person', NULL)) s (nr, days, action, message);
+INSERT INTO billing.debt_case (id, club_id, account_id, opened_on, promised_on, promised_minor, created_at)
+SELECT pg_temp.id('debt', n), club_id, account_id, day, CASE WHEN n % 19 = 0 THEN current_date + 5 END, CASE WHEN n % 19 = 0 THEN 2000 END, day + interval '5 hours' FROM large_debt WHERE NOT by_invoice;
+INSERT INTO billing.debt_step_done (case_id, step_id, done_on, action, message, after_days)
+SELECT pg_temp.id('debt', d.n), s.id, d.day + s.after_days, s.action, s.message, s.after_days FROM large_debt d JOIN billing.debt_step s ON s.club_id = d.club_id WHERE NOT d.by_invoice AND d.day + s.after_days <= current_date;
+INSERT INTO billing.payment_failure (id, payment_id, account_id, method_id, kind, code, cause, next, created_at, updated_at)
+SELECT pg_temp.id('failure', n), payment_id, account_id, method_id, 'declined', c.code, c.cause, c.next, now(), now()
+FROM large_debt JOIN LATERAL (SELECT * FROM (VALUES (0, 'no_funds', 'no_money', 'again'), (1, 'no_funds', 'no_money', 'again'), (2, 'closed', 'closed', 'another'), (3, 'expired', 'expired', 'another'), (4, 'refused', 'refused', 'again')) v (k, code, cause, next) WHERE k = n % 5) c ON true
+WHERE has_method AND NOT by_invoice;
+
+
 -- ---------------------------------------------------------------- bookings
 
 -- The classes of the first four clubs have people in them, up to three days ahead.
@@ -210,3 +235,11 @@ WHERE p.n % 41 > 0 ON CONFLICT DO NOTHING;
 UPDATE bookings.session s SET taken = b.n FROM (SELECT session_id, count(*) AS n FROM bookings.booking GROUP BY 1) b WHERE b.session_id = s.id;
 
 SET session_replication_role = origin;
+
+ANALYZE;
+
+-- What is kept ready for the lists.
+SELECT catalog.note_plan_reach();
+INSERT INTO people.listed SELECT * FROM people.to_list;
+SELECT billing.keep_owing(array_agg(id)) FROM billing.account;
+SELECT catalog.keep_plan_counts(current_date);
