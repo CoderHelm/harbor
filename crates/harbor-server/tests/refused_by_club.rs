@@ -234,39 +234,38 @@ async fn what_harbor_does_not_know_about_a_load_holds_up_every_club(pool: PgPool
     assert_eq!(w.held().await, (true, true));
 }
 
-/// Harbor charges both clubs here, so what the files change of a membership waits for somebody.
+/// Where Harbor charges already, what the files change of a membership waits for somebody.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_change_that_waits_for_an_answer_holds_up_its_own_club_only(pool: PgPool) {
     let w = world(&pool).await;
-    let all = |prices: &str| {
-        let mut f = files(&[("memberships", "m3,solo,N,ada,active,2021-01-01,60.00,USD")]);
-        f.insert("price_changes.csv".into(), format!("id,membership_id,starts_on,amount,currency\n{prices}").into_bytes());
-        f
-    };
-    let load = async |f: Folder| {
+    let billed = day() - chrono::Days::new(1);
+    let load = async |own: [u32; 3], prices: &[(&str, &str)]| {
+        let mut f = files(&[]);
+        let mut memberships = "id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\n".to_string();
+        for ((id, club, payer), price) in [("m1", "N", "ada"), ("m2", "S", "di"), ("m3", "N", "ada")].into_iter().zip(own) {
+            let from = if id == "m3" { "2021-01-01" } else { "2020-01-01" };
+            memberships += &format!("{id},solo,{club},{payer},active,{from},{billed},{price}.00,USD\n");
+        }
+        f.insert("memberships.csv".into(), memberships.into_bytes());
+        let later: String = prices.iter().map(|(id, membership)| format!("{id},{membership},2040-01-01,95.00,USD\n")).collect();
+        f.insert("price_changes.csv".into(), format!("id,membership_id,starts_on,amount,currency\n{later}").into_bytes());
         let done = run_folder(&w.app, &f, "export", false, &actor()).await.unwrap();
         assert_eq!(done.state, "done", "{:?}", done.failure);
     };
-    let (north, south) = ("r1,m1,2040-01-01,70.00,USD\n", "r2,m2,2040-01-01,70.00,USD\n");
-    let both = format!("{north}{south}");
-    load(all(&both)).await;
+    let both = [("r1", "m1"), ("r2", "m2")];
+    load([80, 80, 60], &both).await;
     assert_eq!(w.held().await, (false, false));
+    sqlx::query("UPDATE platform.run_by SET runner = 'here', charge_from = now() WHERE area = 'payments'").execute(&pool).await.unwrap();
 
     // Two dearer ones are one group, whoever they belong to.
-    let mut dearer = all(&both);
-    let text = String::from_utf8(dearer["memberships.csv"].clone()).unwrap();
-    dearer.insert(
-        "memberships.csv".into(),
-        text.replace("N,ada,active,2020-01-01,80.00", "N,ada,active,2020-01-01,90.00").replace("60.00", "65.00").into_bytes(),
-    );
-    load(dearer).await;
-    assert_eq!(w.held().await, (true, false));
+    load([90, 80, 65], &both).await;
     let n = w.groups(&w.north).await;
     assert_eq!((n.len(), &n[0]["rows"], &n[0]["everywhere"], &n[0]["values"]), (1, &json!(2), &json!(0), &json!(["m1", "m3"])), "{n:?}");
     assert!(!n[0]["message"].as_str().unwrap().contains("Ada"), "{n:?}");
+    assert_eq!(w.held().await, (true, false));
 
     // A price that the files no longer have is on no line of them, and still about one club.
-    load(all(south)).await;
+    load([80, 80, 60], &both[1..]).await;
     let n = w.groups(&w.north).await;
     assert_eq!((n.len(), &n[0]["file"], &n[0]["everywhere"], &n[0]["values"]), (1, &json!("price_changes"), &json!(0), &json!(["r1"])), "{n:?}");
     assert_eq!(w.held().await, (true, false));
