@@ -227,13 +227,18 @@ export function SettingUp() {
     if (from) { sessionStorage.setItem(KEY, from); setCode(from); }
     else if (there) { sessionStorage.removeItem(KEY); setCode(null); }
   }, [from, there]);
-  if (!code || there) return null;
+  return !code || there ? null : <Back code={code} onClose={() => { sessionStorage.removeItem(KEY); setCode(null); }} />;
+}
+
+function Back({ code, onClose }: { code: string; onClose: () => void }) {
+  // Whoever is at a step sees it leave the count where they finish it, not when they come back.
+  useSetup(10_000);
   return (
     <div className="demo-bar" role="region" aria-label="Set up Harbor">
       <div className="wide">
         <p>Setting up: {nameOf(code)}</p>
         <Link className="link" to={`/set-up/${code}`}>Back to the steps</Link>
-        <TextButton onClick={() => { sessionStorage.removeItem(KEY); setCode(null); }}>Close</TextButton>
+        <TextButton onClick={onClose}>Close</TextButton>
       </div>
     </div>
   );

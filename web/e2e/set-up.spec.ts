@@ -98,6 +98,8 @@ test("a second administrator is invited, and counts once they were in", async ({
   // Nobody presses anything: the open page finds it by itself.
   await expect(inside()).toContainText("Ada Moss and Ben Hart have signed in as administrators.", { timeout: 20_000 });
   await expect(ada.getByRole("link", { name: "6 steps left" })).toBeVisible();
+  // It is written down for every other page as well, long before the hourly work.
+  expect(await ada.evaluate(async () => (await (await fetch("/v1/session")).json()).setup)).toEqual({ left: 6, finished: false });
   await ada.getByRole("button", { name: "Go on: Staff sign-in" }).click();
   await expect(row("Staff sign-in")).toHaveAttribute("aria-expanded", "true");
   await expect(ada.getByRole("region", { name: "Set up Harbor" })).toHaveCount(0);

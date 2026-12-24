@@ -406,4 +406,9 @@ async fn how_many_steps_are_left_comes_with_who_is_signed_in(pool: PgPool) {
     found(&app, 1, json!({})).await;
     setup(&ada).await;
     assert_eq!(said(&ada).await["left"], left);
+
+    // So does a step somebody has just finished: it leaves the count with the next look of the open page, not with the hourly work.
+    administrator(&app, "Ben").await;
+    let done = setup(&ada).await["steps"].as_array().unwrap().iter().find(|s| s["code"] == "administrator").unwrap()["state"].clone();
+    assert_eq!((done, said(&ada).await["left"].as_i64()), (json!("done"), Some(left - 1)));
 }
