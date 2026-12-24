@@ -35,6 +35,10 @@ use crate::moves::owner::{Reach, Stand, keep_incoming, reach};
 use crate::moves::{self, feeds};
 use crate::schedule::outside::Ref;
 
+pub mod twice;
+
+use twice::Listed;
+
 /// The most a folder may hold, unpacked.
 pub const MAX_BYTES: usize = 150 * 1024 * 1024;
 const CHUNK: usize = 500;
@@ -164,8 +168,8 @@ pub(crate) async fn follow(db: &mut PgConnection) -> Result<()> {
     Ok(())
 }
 
-/// Old ids that rows can point at, and what they are here.
-struct Links(HashMap<&'static str, HashMap<String, Uuid>>);
+/// Old ids that rows can point at, and what they are here. Then the numbers of memberships that stand for another one.
+struct Links(HashMap<&'static str, HashMap<String, Uuid>>, HashMap<String, String>);
 
 impl Links {
     async fn read(db: &mut PgConnection, source: &str) -> Result<Self> {
@@ -198,7 +202,12 @@ impl Links {
         .fetch_all(db)
         .await?;
         out.insert(check::REMOVED, removed.into_iter().collect());
-        Ok(Self(out))
+        Ok(Self(out, HashMap::new()))
+    }
+
+    fn find(&self, file: &str, key: &str) -> Option<Uuid> {
+        let key = if file == "memberships" { self.1.get(key).map_or(key, String::as_str) } else { key };
+        self.0.get(file)?.get(key).copied()
     }
 
     fn add(&mut self, file: &str, key: String, id: Uuid) {
@@ -312,9 +321,12 @@ pub struct Counts {
     /// Harbor runs these now, or the club waits for its last import. Left alone.
     #[serde(default)]
     pub held: i64,
-    /// Not about anyone who was chosen.
+    /// Not about anyone who was chosen, or the same membership under a second number.
     #[serde(default)]
     pub left: i64,
+    /// New memberships that Harbor would charge for. They stay out until a person says so.
+    #[serde(default)]
+    pub waiting: Vec<twice::Arrival>,
 }
 
 impl Counts {
@@ -354,23 +366,41 @@ struct Around {
     reach: Reach,
     open: Open,
     whole: bool,
+    listed: Listed,
 }
 
 /// What a load would do. Writes nothing.
-async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, around: &Around) -> Result<Vec<Counts>> {
+async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, around: &Around, links: &Links) -> Result<(Vec<Counts>, Vec<Value>)> {
     let mut out = Vec::new();
+    let mut refused = Vec::new();
     for file in &checked.files {
         let mut counts = Counts { file: file.spec.name.into(), rows: file.total as i64, refused: (file.total - file.rows.len()) as i64, ..Default::default() };
         for chunk in file.rows.chunks(5_000) {
             let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
             let mut here = here(db, &checked.source, file.spec.name, &keys, false).await?;
             mark_settled(db, file.spec.name, &mut here).await?;
+            let mut written = Vec::new();
             for row in chunk {
                 let what = fate(&checked.source, file.spec.name, here.get(&row.id), &row.fingerprint(), overwrite);
                 match around.reach.of(file.spec.name, &row.id) {
                     Stand::NotChosen => counts.left += 1,
                     Stand::Here | Stand::Frozen if what != Fate::Same => counts.held += 1,
+                    _ if file.spec.name == "memberships" && matches!(what, Fate::New | Fate::Changed) => written.push((row, what)),
                     _ => counts.add(what),
+                }
+            }
+            if !written.is_empty() {
+                let rows: Vec<_> = written.iter().map(|(r, _)| (r.id.as_str(), here.get(&r.id).map(|h| h.target))).collect();
+                let mut found = around.listed.look(db, &checked.source, None, links, &rows).await?;
+                counts.waiting.append(&mut found.waiting);
+                for (row, what) in written {
+                    match found.refused.remove(&row.id) {
+                        Some((column, message)) => {
+                            counts.refused += 1;
+                            refused.push(json!({ "severity": "refused", "file": file.spec.name, "line": row.line, "old_id": row.id, "column": column, "message": message }));
+                        }
+                        None => counts.add(what),
+                    }
                 }
             }
         }
@@ -379,7 +409,7 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
         }
         out.push(counts);
     }
-    Ok(out)
+    Ok((out, refused))
 }
 
 /// Rows loaded before that this file no longer has. A refused row still counts as gone from what was accepted.
@@ -615,8 +645,7 @@ impl Writing<'_> {
         let mut values = row.values.clone();
         for c in self.spec.columns {
             if let (Kind::Ref(to), Some(old)) = (c.kind, row.text(c.name)) {
-                let id =
-                    links.0.get(to).and_then(|m| m.get(old)).ok_or_else(|| (c.name, format!("{} points at a row in {to}.csv that was refused.", c.name)))?;
+                let id = links.find(to, old).ok_or_else(|| (c.name, format!("{} points at a row in {to}.csv that was refused.", c.name)))?;
                 values.insert(c.name.into(), json!(id));
             }
         }
@@ -814,6 +843,23 @@ async fn load_chunk(
         }
         !ask
     });
+    if w.spec.name == "memberships" && !ready.is_empty() {
+        // Who charges a club stays as it is until these rows are written.
+        sqlx::query("SELECT platform.steady()").execute(&mut *db).await?;
+        let rows: Vec<_> = ready.iter().map(|(what, r)| (r.row.id.as_str(), (!matches!(what, Fate::New)).then_some(r.target))).collect();
+        let mut found = around.listed.look(db, w.source, Some(w.batch), links, &rows).await?;
+        counts.waiting.append(&mut found.waiting);
+        ready.retain_mut(|(_, r)| {
+            if let Some((column, message)) = found.refused.remove(&r.row.id) {
+                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some(column), message });
+                return false;
+            }
+            if let Some(day) = found.billed.remove(&r.row.id) {
+                r.values["billed_through"] = json!(day);
+            }
+            true
+        });
+    }
     if ["membership_people", "freezes", "price_changes"].contains(&w.spec.name) {
         // A membership that was changed here is worked out from those changes, so a new row from a file would be lost.
         let of = |r: &Ready| r.values["membership_id"].as_str().and_then(|m| m.parse::<Uuid>().ok());
@@ -945,12 +991,16 @@ async fn write_classes(db: &mut PgConnection, w: &Writing<'_>, ready: &mut [Read
 
 // ----------------------------------------------------------------------- jobs
 
+/// Keeps their order, because the first problem of a line is the cause of the others.
 async fn save_problems(db: &mut PgConnection, batch: Uuid, problems: &[Value]) -> Result<()> {
     for chunk in problems.chunks(1_000) {
         sqlx::query(
             "INSERT INTO platform.import_problem (batch_id, severity, file, line, source_key, column_name, message, their_file, their_line)
              SELECT $1, severity, file, line, old_id, \"column\", message, their_file, their_line
-             FROM jsonb_to_recordset($2) r(severity text, file text, line bigint, old_id text, \"column\" text, message text, their_file text, their_line bigint)",
+             FROM ROWS FROM (jsonb_to_recordset($2) AS (severity text, file text, line bigint, old_id text, \"column\" text, message text, their_file text, their_line bigint))
+               WITH ORDINALITY r(severity, file, line, old_id, \"column\", message, their_file, their_line, place)
+             WHERE NOT EXISTS (SELECT 1 FROM platform.import_problem p WHERE p.batch_id = $1 AND (p.file, p.severity, p.source_key, p.message) = (r.file, r.severity, r.old_id, r.message))
+             ORDER BY r.place",
         )
         .bind(batch)
         .bind(Value::Array(chunk.to_vec()))
@@ -1055,16 +1105,17 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
 }
 
 async fn check_now(app: &App, batch: Uuid) -> Result<()> {
-    let (checked, origin) = match read_and_check(app, batch).await? {
-        Found::Rows(checked, _, origin) => (checked, origin),
+    let (checked, mut links, origin) = match read_and_check(app, batch).await? {
+        Found::Rows(checked, links, origin) => (checked, links, origin),
         Found::Theirs(sketches) => return crate::mapping::ask(app, batch, sketches).await,
     };
     let mut tx = app.pool.begin().await?;
-    let mut around = around(&mut tx, batch, &checked).await?;
+    let mut around = around(&mut tx, batch, &checked, &mut links).await?;
     // Finding rows that were typed in there since is part of a load, so here it is undone again.
     sqlx::query("SAVEPOINT look").execute(&mut *tx).await?;
     around.open.adopt(&mut tx, &checked, batch).await?;
-    let preview = Box::pin(preview(&mut tx, &checked, false, &around)).await?;
+    around.listed.renumber(&mut tx, &checked.source, batch, &mut links).await?;
+    let (preview, twice) = Box::pin(preview(&mut tx, &checked, false, &around, &links)).await?;
     sqlx::query("ROLLBACK TO SAVEPOINT look").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM platform.import_problem WHERE batch_id = $1").bind(batch).execute(&mut *tx).await?;
     // Refusals first, so the limit never hides one behind a warning.
@@ -1075,6 +1126,7 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
         .take(MAX_PROBLEMS)
         .map(|p| Ok(origin.mark(serde_json::to_value(p)?)))
         .collect::<std::result::Result<Vec<_>, serde_json::Error>>()?;
+    problems.extend(twice.into_iter().take(MAX_PROBLEMS - problems.len()).map(|p| origin.mark(p)));
     let told = origin.told.iter().take(MAX_PROBLEMS - problems.len());
     problems.extend(
         told.map(|((file, line), why)| json!({ "severity": "warning", "file": file, "line": line, "message": why, "their_file": file, "their_line": line })),
@@ -1095,13 +1147,16 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     feeds::arrived(app, batch).await
 }
 
-async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked) -> Result<Around> {
+async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked, links: &mut Links) -> Result<Around> {
     let (whole, last_for, chosen): (bool, Option<Uuid>, Option<Value>) =
         sqlx::query_as("SELECT whole, last_for, chosen FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&mut *db).await?;
     let chosen: Option<Chosen> = chosen.map(serde_json::from_value).transpose()?;
     // Leaving people out is not the same as their being gone.
     let whole = whole && chosen.as_ref().is_none_or(Chosen::is_empty);
-    Ok(Around { reach: reach(db, checked, last_for, chosen.as_ref()).await?, open: Open::read(db, &checked.source).await?, whole })
+    let mut reach = reach(db, checked, last_for, chosen.as_ref()).await?;
+    let listed = Listed::read(db, checked).await?;
+    listed.leave_out(checked, &mut reach, links);
+    Ok(Around { reach, open: Open::read(db, &checked.source).await?, whole, listed })
 }
 
 /// Loads what was checked. Returns false when time ran out and there is more to do.
@@ -1171,10 +1226,11 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         return Err(Error::conflict("The files changed since they were checked. Check them again."));
     }
     let mut tx = app.pool.begin().await?;
-    let mut around = around(&mut tx, batch, &checked).await?;
+    let mut around = around(&mut tx, batch, &checked, &mut links).await?;
     for (file, key, id) in around.open.adopt(&mut tx, &checked, batch).await? {
         links.add(file, key, id);
     }
+    around.listed.renumber(&mut tx, source, batch, &mut links).await?;
     tx.commit().await?;
     let mut start = 0;
     let mut moved = false;
@@ -1314,15 +1370,16 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, reach: &Reach) 
         let mut expected: HashMap<(String, String), i64> = HashMap::new();
         let mut targets: Vec<Uuid> = Vec::new();
         // Rows that passed the check and were refused by the database while loading.
-        let refused: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT p.source_key FROM platform.import_problem p JOIN platform.import_batch b ON b.id = p.batch_id
-             WHERE b.source = $1 AND p.file = $2 AND p.severity = 'refused' AND p.source_key IS NOT NULL",
+        // The latest load may also have refused a change to a row that is here.
+        let refused: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT p.source_key, bool_or(b.id = (SELECT id FROM platform.import_batch WHERE source = $1 AND state IN ('loading', 'done') ORDER BY updated_at DESC LIMIT 1)) FROM platform.import_problem p JOIN platform.import_batch b ON b.id = p.batch_id
+             WHERE b.source = $1 AND p.file = $2 AND p.severity = 'refused' AND p.source_key IS NOT NULL GROUP BY 1",
         )
         .bind(&checked.source)
         .bind(name)
         .fetch_all(&mut *db)
         .await?;
-        let refused: HashSet<String> = refused.into_iter().collect();
+        let refused: HashMap<String, bool> = refused.into_iter().collect();
         for chunk in file.rows.chunks(5_000) {
             let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
             let here = here(db, &checked.source, name, &keys, false).await?;
@@ -1332,12 +1389,17 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, reach: &Reach) 
                     continue;
                 }
                 match here.get(&row.id) {
-                    None if refused.contains(&row.id) => {
+                    None if refused.contains_key(&row.id) => {
                         proof.refused += 1;
                         continue;
                     }
                     Some(h) => {
-                        if h.fingerprint.as_deref() == Some(&row.fingerprint()) && !h.edited {
+                        let same = h.fingerprint.as_deref() == Some(&row.fingerprint());
+                        if !same && refused.get(&row.id) == Some(&true) {
+                            proof.refused += 1;
+                            continue;
+                        }
+                        if same && !h.edited {
                             proof.loaded += 1
                         } else {
                             proof.kept += 1
@@ -1399,9 +1461,10 @@ async fn here_ids(db: &mut PgConnection, source: &str, file: &str, keys: &[&str]
 
 /// Reconciles a folder that is not stored, for the command line.
 pub async fn reconcile_folder(app: &App, folder: &Folder) -> Result<Reconcile> {
-    let (checked, _) = check_folder(app, folder).await?;
+    let (checked, mut links) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
-    let reach = reach(&mut db, &checked, None, None).await?;
+    let mut reach = reach(&mut db, &checked, None, None).await?;
+    Listed::read(&mut db, &checked).await?.leave_out(&checked, &mut reach, &mut links);
     reconcile(&mut db, &checked, &reach).await
 }
 
@@ -1414,10 +1477,13 @@ async fn check_folder(app: &App, folder: &Folder) -> Result<(Checked, Links)> {
 }
 
 pub async fn preview_folder(app: &App, folder: &Folder, overwrite: bool) -> Result<(Checked, Vec<Counts>)> {
-    let (checked, _) = check_folder(app, folder).await?;
+    let (checked, mut links) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
-    let around = Around { reach: reach(&mut db, &checked, None, None).await?, open: Open::read(&mut db, &checked.source).await?, whole: true };
-    let counts = Box::pin(preview(&mut db, &checked, overwrite, &around)).await?;
+    let mut reach = reach(&mut db, &checked, None, None).await?;
+    let listed = Listed::read(&mut db, &checked).await?;
+    listed.leave_out(&checked, &mut reach, &mut links);
+    let around = Around { reach, open: Open::read(&mut db, &checked.source).await?, whole: true, listed };
+    let (counts, _) = Box::pin(preview(&mut db, &checked, overwrite, &around, &links)).await?;
     Ok((checked, counts))
 }
 
@@ -1521,12 +1587,16 @@ pub struct Import {
     pub held_why: Vec<String>,
     pub chosen: Option<Chosen>,
     pub last_for: Option<Uuid>,
+    /// Clubs of this source where Harbor charges nobody, because the system before still does until somebody switches.
+    pub charged_there: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub finished_at: Option<DateTime<Utc>>,
 }
 
 const COLUMNS: &str =
-    "SELECT b.*, (SELECT count(*) FROM platform.import_problem WHERE batch_id = b.id AND severity = 'warning') AS warnings FROM platform.import_batch b";
+    "SELECT b.*, (SELECT count(*) FROM platform.import_problem WHERE batch_id = b.id AND severity = 'warning') AS warnings,
+       ARRAY(SELECT c.name FROM platform.import_record r JOIN platform.club c ON c.id = r.target_id JOIN platform.run_by p ON p.club_id = c.id AND p.area = 'payments' AND p.runner = 'there'
+         WHERE r.file = 'clubs' AND r.source = b.source AND b.state = 'done' ORDER BY 1) AS charged_there FROM platform.import_batch b";
 
 pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
     let counts: Value = r.get("counts");
@@ -1550,6 +1620,7 @@ pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
         held_why: r.get("held_why"),
         chosen: r.get::<Option<Value>, _>("chosen").map(serde_json::from_value).transpose()?,
         last_for: r.get("last_for"),
+        charged_there: r.get("charged_there"),
         created_at: r.get("created_at"),
         finished_at: r.get("finished_at"),
     })
@@ -1835,4 +1906,38 @@ pub async fn template(caller: Caller) -> Result<Response> {
     caller.need("imports.run")?;
     Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"harbor-blank-files.zip\"")], zip_up(&blank())?)
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[sqlx::test(migrator = "crate::db::MIGRATIONS")]
+    async fn problems_keep_their_order_and_are_said_once(pool: sqlx::PgPool) {
+        let mut db = pool.acquire().await.unwrap();
+        // Enough of another import for the database to choose its own way through them.
+        let batch = |n: u128| Uuid::from_u128(n);
+        for n in 1..=2 {
+            sqlx::query("INSERT INTO platform.import_batch (id, name, state, started_by, counts) VALUES ($1, 'Old', 'checking', '{}', '[]')")
+                .bind(batch(n))
+                .execute(&mut *db)
+                .await
+                .unwrap();
+        }
+        let all: Vec<Value> = (0..3_000)
+            .map(|n| json!({ "severity": "refused", "file": "people", "line": n, "old_id": format!("P{n}"), "message": format!("Row {n} is wrong.") }))
+            .collect();
+        save_problems(&mut db, batch(1), &all).await.unwrap();
+        sqlx::query("ANALYZE platform.import_problem").execute(&mut *db).await.unwrap();
+        for _ in 0..2 {
+            save_problems(&mut db, batch(2), &all[..300]).await.unwrap();
+            let lines: Vec<i64> = sqlx::query_scalar("SELECT line FROM platform.import_problem WHERE batch_id = $1 ORDER BY id")
+                .bind(batch(2))
+                .fetch_all(&mut *db)
+                .await
+                .unwrap();
+            assert_eq!(lines, (0..300).collect::<Vec<_>>());
+        }
+    }
 }
