@@ -9413,7 +9413,7 @@ export interface components {
         Move: components["schemas"]["MoveRow"] & {
             dates: components["schemas"]["Planned"][];
             gates: components["schemas"]["Gate"][];
-            /** @description The first step that is not done. */
+            /** @description The first step with a fault in it, else the first that is not done. */
             next?: string | null;
             notes: string[];
             steps: components["schemas"]["StepNow"][];
@@ -13062,7 +13062,7 @@ export interface components {
             key: string;
             /** @description What shows that it is done. */
             proof: string;
-            /** @description `done`, `doing` or `waiting`. */
+            /** @description `done`, `doing`, `waiting`, or `wrong` when Harbor has seen a fault in it that somebody has to deal with. A step that was done can become `wrong` with a newer file. */
             state: string;
             title: string;
             todo: string;

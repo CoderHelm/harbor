@@ -29506,7 +29506,7 @@
                   "string",
                   "null"
                 ],
-                "description": "The first step that is not done."
+                "description": "The first step with a fault in it, else the first that is not done."
               },
               "notes": {
                 "type": "array",
@@ -40632,7 +40632,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`done`, `doing` or `waiting`."
+            "description": "`done`, `doing`, `waiting`, or `wrong` when Harbor has seen a fault in it that somebody has to deal with. A step that was done can become `wrong` with a newer file."
           },
           "title": {
             "type": "string"
