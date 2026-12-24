@@ -54,7 +54,7 @@ function General({ all }: Shown) {
       <Facts rows={[
         ["Made out by", s.legal_name ?? all.club], ["Address", s.address && <span className="lines">{s.address}</span>], ["Tax number", s.tax_number], ["Numbers", `${s.invoice_prefix}00001 and ${s.credit_prefix}00001`], ["At the end", s.invoice_note],
         ["Time to pay", s.terms_days ? many(s.terms_days, "day") : "At once"], ["Days of grace", many(s.grace_days, "day")], ["Prices", s.prices_include_tax ? "Include tax" : "Are before tax"],
-        ["Booking fees are sold as", all.products.find((p) => p.product_id === s.fee_product_id)?.product], ["Booking fees go to", !s.fee_product_id && all.accounts.find((a) => a.code === s.fee_ledger_code)?.name ?? s.fee_ledger_code], ["Tax on booking fees", !s.fee_product_id && all.tax_categories.find((t) => t.code === (s.fee_tax ?? s.default_tax))?.name],
+        ["Booking fees are sold as", all.products.find((p) => p.product_id === s.fee_product_id)?.product], ["Booking fees go to", !s.fee_product_id && (all.accounts.find((a) => a.code === s.fee_ledger_code)?.name ?? s.fee_ledger_code)], ["Tax on booking fees", !s.fee_product_id && all.tax_categories.find((t) => t.code === (s.fee_tax ?? s.default_tax))?.name],
         ["Refunds by staff", `Up to ${money(s.refund_limit_minor, all.currency)} for each payment`], ["Billing runs", s.approve_runs ? "Somebody else approves each one" : "Start without approval"],
       ]} />
       {editing && <EditGeneral all={all} onClose={() => setEditing(false)} />}
