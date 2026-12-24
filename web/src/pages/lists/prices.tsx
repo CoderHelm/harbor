@@ -25,7 +25,7 @@ const columns: Col<Priced>[] = [
   { key: "missing", name: "Clubs without a price", width: 175, right: true, sort: "missing", cell: (r) => (r.missing ? <span className="problem">{count(r.missing)}</span> : "0"), phone: "below", small: (r) => (r.missing ? `${many(r.missing, "club")} without a price` : null) },
   { key: "next_on", name: "Next change", width: 130, sort: "next_on", cell: (r) => r.next_on && soon(r.next_on) },
 ];
-const views: View[] = [{ id: "products", name: "By product" }, { id: "missing", name: "Without a price", where: ["missing:over:0"], sort: "-missing,name" }, { id: "changing", name: "Changing soon", where: ["next_on:empty:no"], sort: "next_on,name" }];
+const views: View[] = [{ id: "products", name: "By product" }, { id: "missing", name: "Without a price", where: ["missing:over:0"], sort: "-missing,name", order: ["club", "missing", "lowest", "highest", "clubs", "next_on", "prices"] }, { id: "changing", name: "Changing soon", where: ["next_on:empty:no"], sort: "next_on,name" }];
 const besides = [{ name: "All prices", to: "/prices/all" }];
 
 export function Prices() {

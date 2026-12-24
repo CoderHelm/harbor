@@ -220,7 +220,10 @@ test("a product, its price and its clubs are columns, and each kind is a view", 
     for (const name of heads) await expect(page.getByRole("columnheader", { name, exact: true })).toBeVisible();
     expect(await page.locator(".row:not(.wait)").count()).toBeGreaterThanOrEqual(20);
   }
+  await page.goto("/plans");
+  await expect(page.locator(".how-many")).toHaveText(/ plans$/);
   await page.goto("/plans?view=all");
+  await expect(page.locator(".how-many")).toHaveText(/ products$/);
   await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Members", exact: true })).toHaveCount(0);
   await page.goto("/prices/all");
@@ -259,11 +262,16 @@ test("prices are one row a product, and the clubs without one are named", async 
   await page.getByRole("button", { name: "Without a price", exact: true }).click();
   const first = page.locator(".row:not(.wait)").first();
   await expect(first.locator(".problem")).toBeVisible();
+  // The view says it already, so no filter stands there, and its column is in sight beside the panel.
+  await expect(page.getByRole("button", { name: "Remove Clubs without a price" })).toHaveCount(0);
+  const heads = (await page.getByRole("columnheader").allTextContents()).map((t) => t.trim());
+  expect(heads.slice(0, 3)).toEqual([expect.stringMatching(/^Product/), "Sold at", expect.stringMatching(/^Clubs without a price/)]);
   const missing = Number(await first.locator(".problem").textContent());
   await first.locator(".lead a").click();
   const panel = page.locator(".panel"), clubs = panel.locator(".at-clubs li");
   await expect(clubs.filter({ hasText: "No price" })).toHaveCount(missing);
   await expect(clubs.first()).toContainText("No price");
+  expect(await panel.locator(".at-clubs li > :first-child").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1).length)).toBe(0);
   const all = await clubs.count();
   await panel.getByLabel("Find a club").fill("lakeside");
   await expect(clubs).not.toHaveCount(all);

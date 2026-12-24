@@ -33,6 +33,9 @@ const ends: Col<Its>[] = [
 type Told = Col<Its> & { only?: string };
 type Asks = { page: string; title: string; noun: [string, string]; /** What the first column holds. */ first?: string; /** The kind the page opens on. Its other kinds follow, and all of them come last. */ opens?: string; ahead?: { name: string; to: string }[]; /** The button, where the word for one is not enough. */ add?: string; columns: Told[]; /** Views beside those of its kinds. */ views?: View[]; /** The kinds of the first view. All of them when it is left out. */ usual?: (k: Kind) => boolean; empty?: string };
 
+/** What the rows of one kind are called: 400 plans, 30 cancellation rules. */
+const called = (k: Kind, noun: [string, string]): [string, string] => { const one = k.name.toLowerCase(); return /^what|[ys]$/.test(one) ? noun : [one, `${one}s`]; };
+
 /** The records of every kind that belongs on a page. An address from before a kind moved leads to where it is now. */
 function Records(its: Asks) {
   const { kind: code } = useParams(), kinds = useKinds();
@@ -67,7 +70,7 @@ function Rows({ page, title, noun, first = "Name", add: button = `New ${noun[0]}
   return (
     <>
       <ListPage<Its>
-        key={page} list="content" title={title} noun={noun} hint={first} sort="name,club" ahead={ahead} always={always} views={line} fields={fields} actions={add} first={{ name: first, width: 250, sort: "name", cell: (r) => r.name || `Unnamed ${words.get(r.kind)?.toLowerCase() ?? ""}` }}
+        key={page} list="content" title={title} noun={several && kind ? called(kind, noun) : noun} hint={first} sort="name,club" ahead={ahead} always={always} views={line} fields={fields} actions={add} first={{ name: first, width: 250, sort: "name", cell: (r) => r.name || `Unnamed ${words.get(r.kind)?.toLowerCase() ?? ""}` }}
         columns={all} to={(r) => address(r.kind, r.id)} empty={{ title: `No ${noun[1]} yet`, children: empty ?? kind?.about, action: add }}
         panel={(r, close) => <Panel key={r.id} title={r.name} about={words.get(r.kind)} to={address(r.kind, r.id)} follows onClose={close} foot={<LinkButton to={address(r.kind, r.id)}>{writes ? "Edit" : "Open"}</LinkButton>}><dl className="sheet-facts">{facts(r).filter(([, v]) => v).map(([name, v]) => <div key={name}><dt>{name}</dt><dd>{v}</dd></div>)}</dl></Panel>}
       />

@@ -20,7 +20,7 @@ import { toast } from "./toast";
 
 /** What is only estimated is said in three digits. */
 const round = (n: number) => { const by = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 2); return Math.round(n / by) * by; };
-export type View = { id: string; name: string; where?: string[]; sort?: string; search?: string; /** How many wait, only where that is work. */ waits?: number };
+export type View = { id: string; name: string; where?: string[]; sort?: string; search?: string; /** How many wait, only where that is work. */ waits?: number; /** The columns in the order this view needs them, while nobody has put them in another. */ order?: string[] };
 type Saved = { id: string; name: string; shared: boolean; mine: boolean; query: string };
 /** What is to be done to the chosen rows. It opens a dialog with the count, the list and what will happen. */
 export type Bulk<T> = { name: string; /** What the server calls it. No button without it. */ action: string; /** Also done to one row, by this key and by a button under the mouse. */ key?: string; run: (what: Chosen<T>) => void };
@@ -74,6 +74,9 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   const list = useList<T>(name, question);
   // What the list is filtered by is seen in it, also when its column is off.
   const by = where.map((w) => w.split(":")[0]), shown = layout.layout.order.flatMap((k) => columns.find((c) => c.key === k && (!layout.layout.hidden.includes(k) || by.includes(k))) ?? []);
+  if (view.order && layout.layout.order.join() === columns.map((c) => c.key).join()) { const at = (k: string) => { const n = view.order!.indexOf(k); return n < 0 ? columns.length : n; }; shown.sort((a, b) => at(a.key) - at(b.key)); }
+  // What makes a view the view it is, is said by its name.
+  const meant = views.includes(view) ? view.where ?? [] : [], said = where.filter((w) => !meant.includes(w));
   const [selected, setSelected] = useState<Selected>(nobody);
   useEffect(() => setSelected(nobody), [list.answers]);
   const total = list.total?.count ?? 0, n = howMany(selected, total), some = !("all" in selected);
@@ -122,7 +125,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
         ) : (
           <>
             <span className="search-in"><Icon name="search" size={16} /><input ref={field} type="search" aria-label={`Search ${noun[1]}`} placeholder={hint} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); box.current?.querySelector<HTMLElement>("[role=grid]")?.focus(); } }} /></span>
-            <Conditions fields={fields} value={where} onChange={(w) => set({ where: w })} />
+            <Conditions fields={fields} value={said} onChange={(w) => { const keys = w.map((x) => x.split(":")[0]); set({ where: [...where.filter((x) => meant.includes(x) && !keys.includes(x.split(":")[0])), ...w] }); }} />
             <span className="how-many" role="status">{list.total ? `${list.total.exact ? count(total) : `About ${count(round(total))}`} ${total === 1 ? noun[0] : noun[1]}` : "\u00a0"}</span><Slow waits={!list.ready && !list.error} />
             {Boolean(list.error) && list.ready && <span role="alert"><span className="problem">Not renewed.</span> <button type="button" className="link" onClick={list.again}>Try again</button></span>}
             <span className="right-tools">
