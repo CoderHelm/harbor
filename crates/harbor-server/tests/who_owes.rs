@@ -281,3 +281,34 @@ async fn every_table_the_rules_read_renews_the_rows(pool: PgPool) {
     ];
     assert_eq!(without, known);
 }
+
+/// What is posted is added to the kept sum and not summed up again, so several payers in one posting, and a payer
+/// without a row, have to come out right too.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn postings_for_many_at_once_reach_each_of_them(pool: PgPool) {
+    filled(&pool).await;
+    let gone: Uuid = sqlx::query_scalar("DELETE FROM billing.owing WHERE account_id = (SELECT account_id FROM billing.owing WHERE open_minor > 0 ORDER BY account_id LIMIT 1) RETURNING account_id")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let sums = "SELECT coalesce(sum(open_minor), 0)::bigint FROM billing.owing";
+    let owed: i64 =
+        sqlx::query_scalar("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_entry WHERE account_id = $1 AND ledger_code = 'receivable'")
+            .bind(gone)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let before: i64 = sqlx::query_scalar(sums).fetch_one(&pool).await.unwrap();
+    // Two lines for each payer, one line of the club beside each, and all of it in one statement.
+    let post = "INSERT INTO billing.ledger_entry (id, txn_id, club_id, entry_date, ledger_code, account_id, amount_minor, currency, actor)
+        SELECT gen_random_uuid(), a.id, a.club_id, platform.today(a.club_id), v.code, CASE v.code WHEN 'receivable' THEN a.id END, v.minor, a.currency, '{}'
+        FROM billing.account a, (VALUES ('receivable', 700), ('receivable', -200), ('income', -500)) v (code, minor)";
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(post).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(off(&pool).await, 0);
+    let payers: i64 = sqlx::query_scalar("SELECT count(*) FROM billing.account").fetch_one(&pool).await.unwrap();
+    assert!(payers > 2);
+    let after: i64 = sqlx::query_scalar(sums).fetch_one(&pool).await.unwrap();
+    assert_eq!(after, before + owed + 500 * payers);
+}

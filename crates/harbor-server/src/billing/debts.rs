@@ -381,7 +381,7 @@ fn rows() -> String {
            a.collect = 'invoice' AS by_invoice, d.opened_on, t.today - d.opened_on AS days, d.promised_on, d.promised_minor, d.promise_note, coalesce(d.promises_broken, 0) AS promises_broken,
            a.blocked_since, m.label AS method, coalesce(m.expires_on < t.today, false) AS method_expired, l.state AS last_state, l.text AS last_text, l.created_at AS last_at, v.in_flight,
            (SELECT count(*) FROM billing.payment WHERE account_id = a.id AND created_at >= d.created_at - interval '1 minute' AND how IN ('card', 'bank')) AS tries,
-           d.id IS NOT NULL AND billing.needs_person(d) AS needs_person, coalesce(w.not_tried IN ('none', 'elsewhere', 'another', 'rest', 'bank_limit'), false) AS ask_for_card,
+           d.id IS NOT NULL AND billing.needs_person(d, y.why) AS needs_person, coalesce(w.not_tried IN ('none', 'elsewhere', 'another', 'rest', 'bank_limit'), false) AS ask_for_card,
            w.not_tried, w.cause, coalesce(m.kind, 'card') AS kind, CASE WHEN w.allowed THEN 'retry' ELSE n.action END AS next_action, h.waits,
            CASE WHEN d.id IS NOT NULL THEN greatest(d.promised_on + 1, CASE WHEN w.allowed THEN t.today ELSE d.opened_on + n.after_days END) WHEN h.waits = 'not_due' THEN f.due_on
              WHEN h.waits = 'grace' AND f.due_on + g.days >= t.today THEN f.due_on + g.days + 1 END AS next_on,
@@ -395,8 +395,9 @@ fn rows() -> String {
          LEFT JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL
          LEFT JOIN LATERAL billing.last_try(a.id) l ON true
          CROSS JOIN LATERAL (SELECT billing.overdue(a.id, t.today + 1) AS due_minor, coalesce(l.state IN ('sent', 'unknown', 'pending'), false) AS in_flight) v
-         LEFT JOIN LATERAL (SELECT (billing.last_failure(a.id, d.created_at)).cause, billing.try_allowed(a.id) AS allowed, billing.not_tried(d) AS not_tried) w ON d.id IS NOT NULL
-         LEFT JOIN LATERAL (SELECT s.action, s.after_days FROM billing.steps_left(d) s WHERE s.action <> 'retry' OR billing.cannot_charge(a.id, NULL, 'retry') IS NULL
+         LEFT JOIN LATERAL (SELECT billing.cannot_charge(a.id, NULL, 'retry') AS why OFFSET 0) y ON d.id IS NOT NULL
+         LEFT JOIN LATERAL (SELECT (billing.last_failure(a.id, d.created_at)).cause, billing.try_allowed(a.id, y.why) AS allowed, billing.not_tried(d, y.why) AS not_tried) w ON d.id IS NOT NULL
+         LEFT JOIN LATERAL (SELECT s.action, s.after_days FROM billing.steps_left(d) s WHERE s.action <> 'retry' OR y.why IS NULL
            ORDER BY s.after_days, s.place, s.id LIMIT 1) n ON d.id IS NOT NULL
          CROSS JOIN LATERAL (SELECT CASE WHEN d.id IS NOT NULL THEN NULL WHEN v.in_flight THEN 'payment' WHEN NOT platform.may_charge(a.club_id, a.person_id) THEN 'not_ours'
            WHEN EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE i.account_id = a.id AND r.state IN ('running', 'paused') AND i.state IN ('new', 'invoiced', 'charging')) THEN 'run'
@@ -404,13 +405,14 @@ fn rows() -> String {
          LEFT JOIN LATERAL (SELECT min(x.due_on) AS due_on FROM (
              SELECT i.due_on FROM billing.invoice_standing i WHERE i.account_id = a.id AND i.open_minor > 0
              UNION SELECT e.due_on FROM billing.invoice_standing i JOIN billing.installment_plan q ON q.invoice_id = i.id JOIN billing.installment e ON e.plan_id = q.id WHERE i.account_id = a.id AND i.open_minor > 0) x
-           WHERE billing.overdue(a.id, x.due_on + 1) > 0) f ON h.waits IN ('not_due', 'grace')"
+           WHERE h.waits IN ('not_due', 'grace') AND billing.overdue(a.id, x.due_on + 1) > 0) f ON true"
     )
 }
 
 /// Whether a person has to do something about debt `d` of kept row `a`, where `r` counts the changes to the rules of its
 /// club. Asked again where time or the rules may have changed the answer.
-pub const NEEDS_PERSON: &str = "CASE WHEN a.sure_until > now() AND a.rules = coalesce(r.number, 0) THEN a.needs_person ELSE billing.needs_person(d) END";
+pub const NEEDS_PERSON: &str =
+    "CASE WHEN a.sure_until > now() AND a.rules = coalesce(r.number, 0) THEN a.needs_person ELSE billing.case_needs_person(d.id) END";
 
 /// Works out again what time or new rules may have changed, for a minute at most. What is left waits for the next time,
 /// and whoever reads before that asks for each one.
@@ -475,16 +477,20 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<DebtFi
     };
     // Worked out for all of them only where the order asks for it.
     let needs = if order.contains("needs_person") { &format!("d.id IS NOT NULL AND {NEEDS_PERSON}") } else { "false" };
+    // The name is wide, and only one order asks for it.
+    let name = if order == "payer" { "a.payer" } else { "NULL::text" };
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
     let sql = format!(
         "WITH k AS MATERIALIZED (
-           SELECT a.account_id, a.person_id, a.company_id, a.currency::text AS currency, a.open_minor, d.id, d.opened_on, d.promised_on, {NO_METHOD} AS no_method, {WRITE_OFF} AS write_off, {needs} AS needs_person, a.payer
+           SELECT a.account_id, a.person_id, a.company_id, a.currency, a.open_minor, d.id, d.opened_on, d.promised_on, {NO_METHOD} AS no_method, {WRITE_OFF} AS write_off, {needs} AS needs_person, {name} AS payer
            FROM billing.owing a JOIN (SELECT id, (now() AT TIME ZONE time_zone)::date AS today FROM platform.club OFFSET 0) c ON c.id = a.club_id
-             LEFT JOIN billing.owing_rules r ON r.club_id = a.club_id LEFT JOIN billing.debt_case d ON d.account_id = a.account_id AND d.state = 'open'
-           WHERE a.open_minor > 0 AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND ($2::uuid IS NULL OR a.club_id = $2) AND ($3::text IS NULL OR a.payer LIKE $3) AND {filter})
-         SELECT ARRAY(SELECT account_id FROM k ORDER BY {order}, account_id LIMIT $4 OFFSET $5), (SELECT count(*) FROM k),
+             LEFT JOIN billing.owing_rules r ON r.club_id = a.club_id
+             LEFT JOIN (SELECT id, account_id, opened_on, promised_on FROM billing.debt_case WHERE state = 'open') d ON d.account_id = a.account_id
+           WHERE a.open_minor > 0 AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND ($2::uuid IS NULL OR a.club_id = $2) AND ($3::text IS NULL OR a.payer LIKE $3) AND {filter}),
+         s AS (SELECT currency::text AS currency, count(*) AS n, sum(open_minor)::bigint AS minor FROM k GROUP BY 1)
+         SELECT ARRAY(SELECT account_id FROM k ORDER BY {order}, account_id LIMIT $4 OFFSET $5), (SELECT coalesce(sum(n), 0)::bigint FROM s),
            (SELECT count(*) FROM (SELECT FROM k WHERE person_id IS NOT NULL GROUP BY person_id) x), (SELECT count(*) FROM (SELECT FROM k WHERE company_id IS NOT NULL GROUP BY company_id) x),
-           ARRAY(SELECT currency FROM k GROUP BY currency ORDER BY currency), ARRAY(SELECT sum(open_minor)::bigint FROM k GROUP BY currency ORDER BY currency)"
+           ARRAY(SELECT currency FROM s ORDER BY currency), ARRAY(SELECT minor FROM s ORDER BY currency)"
     );
     type Found = (Vec<Uuid>, i64, i64, i64, Vec<String>, Vec<i64>);
     // Read for the filters it has: a plan that is kept for all of them is a slow one for some.

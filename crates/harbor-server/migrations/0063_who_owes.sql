@@ -22,25 +22,40 @@ BEGIN
       LEFT JOIN billing.provider_account o ON o.club_id = a.club_id AND o.provider = m.provider AND o.state = 'on' AND m.kind = ANY (o.kinds)
     WHERE a.id = payer);
 END $$;
-CREATE OR REPLACE FUNCTION billing.try_allowed(payer uuid) RETURNS boolean LANGUAGE plpgsql STABLE AS $$
+-- Why a payer cannot be charged takes the longest to find out, so whoever needs it for several questions asks once and
+-- gives it as `why`.
+CREATE FUNCTION billing.try_allowed(payer uuid, why text) RETURNS boolean LANGUAGE plpgsql STABLE AS $$
 BEGIN
-  RETURN EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.account_id = payer AND f.next IN ('person', 'stop') AND f.lifted_by ->> 'kind' <> 'harbor'
+  RETURN why IS NULL AND EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.account_id = payer AND f.next IN ('person', 'stop') AND f.lifted_by ->> 'kind' <> 'harbor'
       AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = payer AND p.tried_on IS NOT NULL AND p.created_at > f.lifted_at))
-    AND EXISTS (SELECT 1 FROM billing.account a WHERE a.id = payer AND a.collect = 'charge') AND billing.cannot_charge(payer, NULL, 'retry') IS NULL;
+    AND EXISTS (SELECT 1 FROM billing.account a WHERE a.id = payer AND a.collect = 'charge');
 END $$;
-CREATE OR REPLACE FUNCTION billing.not_tried(d billing.debt_case) RETURNS text LANGUAGE plpgsql STABLE AS $$
+CREATE OR REPLACE FUNCTION billing.try_allowed(payer uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT billing.try_allowed(payer, billing.cannot_charge(payer, NULL, 'retry'))
+$$;
+CREATE FUNCTION billing.not_tried(d billing.debt_case, why text) RETURNS text LANGUAGE plpgsql STABLE AS $$
 BEGIN
-  RETURN (SELECT billing.cannot_charge(a.id, NULL, 'retry') FROM billing.account a WHERE a.id = d.account_id AND a.collect = 'charge' AND d.promised_on IS NULL
+  RETURN (SELECT why FROM billing.account a WHERE a.id = d.account_id AND a.collect = 'charge' AND d.promised_on IS NULL
     AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = a.id AND p.state IN ('sent', 'unknown', 'pending')));
 END $$;
-CREATE OR REPLACE FUNCTION billing.needs_person(d billing.debt_case) RETURNS boolean LANGUAGE plpgsql STABLE AS $$
+CREATE OR REPLACE FUNCTION billing.not_tried(d billing.debt_case) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT billing.not_tried(d, billing.cannot_charge(d.account_id, NULL, 'retry'))
+$$;
+CREATE FUNCTION billing.needs_person(d billing.debt_case, why text) RETURNS boolean LANGUAGE plpgsql STABLE AS $$
 BEGIN
   RETURN EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.account_id = d.account_id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop'))
-    OR billing.not_tried(d) IS NOT NULL
-    OR (NOT billing.try_allowed(d.account_id) AND (d.promises_broken > 0
+    OR billing.not_tried(d, why) IS NOT NULL
+    OR (NOT billing.try_allowed(d.account_id, why) AND (d.promises_broken > 0
       OR EXISTS (SELECT 1 FROM billing.debt_step_done x WHERE x.case_id = d.id AND x.action = 'person')
       OR (d.promised_on IS NULL AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = d.account_id AND p.state IN ('sent', 'unknown', 'pending'))
         AND NOT EXISTS (SELECT 1 FROM billing.steps_left(d)))));
+END $$;
+CREATE OR REPLACE FUNCTION billing.needs_person(d billing.debt_case) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT billing.needs_person(d, billing.cannot_charge(d.account_id, NULL, 'retry'))
+$$;
+CREATE FUNCTION billing.case_needs_person(debt uuid) RETURNS boolean LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  RETURN (SELECT billing.needs_person(d) FROM billing.debt_case d WHERE d.id = debt);
 END $$;
 
 CREATE OR REPLACE FUNCTION billing.first_try(payer uuid, method uuid) RETURNS uuid LANGUAGE plpgsql STABLE AS $$
@@ -163,27 +178,46 @@ CREATE FUNCTION billing.owing_off(club uuid) RETURNS SETOF uuid LANGUAGE sql STA
       OR (o.sure_until > now() AND o.rules = n.rules AND o.needs_person <> n.needs_person) END
 $$;
 
--- The first argument finds the payers in the rows that came. After an update, only rows count of which a column in the
--- second argument is another one, as they are and as they were.
-CREATE FUNCTION billing.owing_changed() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE payers uuid[]; find text := replace(TG_ARGV[0], 'ROWS', 'came'); changed text;
+-- What is posted moves the sum of a payer, and nothing else in the row depends on it.
+CREATE FUNCTION billing.owing_posted() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE payers uuid[]; sums bigint[]; found int;
 BEGIN
-  IF TG_OP = 'UPDATE' THEN
-    SELECT format('FROM came c JOIN was w ON w.id = c.id WHERE (%s) IS DISTINCT FROM (%s)', string_agg('c.' || x, ', '), string_agg('w.' || x, ', ')) INTO changed
-      FROM string_to_table(TG_ARGV[1], ' ') x;
-    find := replace(TG_ARGV[0], 'ROWS', format('(SELECT c.* %1$s UNION ALL SELECT w.* %1$s)', changed));
+  SELECT array_agg(x.account_id ORDER BY x.account_id), array_agg(x.minor ORDER BY x.account_id) INTO payers, sums
+    FROM (SELECT account_id, sum(amount_minor)::bigint AS minor FROM came WHERE ledger_code = 'receivable' GROUP BY account_id) x WHERE x.account_id IS NOT NULL;
+  IF payers IS NULL THEN
+    RETURN NULL;
   END IF;
-  EXECUTE format('SELECT array_agg(DISTINCT x.id) FROM (%s) x (id) WHERE x.id IS NOT NULL', find) INTO payers;
-  PERFORM billing.keep_owing(payers);
+  -- Held for the same reason as in keep_owing. Whoever posts has them already.
+  PERFORM 1 FROM billing.account a WHERE a.id = ANY (payers) ORDER BY a.id FOR NO KEY UPDATE;
+  IF cardinality(payers) = 1 THEN
+    UPDATE billing.owing SET open_minor = open_minor + sums[1] WHERE account_id = payers[1];
+  ELSE
+    UPDATE billing.owing o SET open_minor = o.open_minor + x.minor FROM unnest(payers, sums) x (id, minor) WHERE o.account_id = x.id;
+  END IF;
+  GET DIAGNOSTICS found = ROW_COUNT;
+  IF found < cardinality(payers) THEN
+    PERFORM billing.keep_owing(ARRAY(SELECT x.id FROM unnest(payers) x (id) WHERE NOT EXISTS (SELECT 1 FROM billing.owing o WHERE o.account_id = x.id)));
+  END IF;
   RETURN NULL;
 END $$;
+CREATE TRIGGER owing_came AFTER INSERT ON billing.ledger_entry REFERENCING NEW TABLE AS came FOR EACH STATEMENT EXECUTE FUNCTION billing.owing_posted();
 
+-- For each table a function that finds the payers in the rows that came, and one that finds them in the rows of which one
+-- of the columns is another one, as they are and as they were. Each is a function of its own, so that its plan is kept.
 -- What became of payments counts only once there is a debt. Opening one holds the payer, and reads what is there then.
 DO $$
-DECLARE t record;
+DECLARE t record; body text := $f$CREATE FUNCTION billing.%I() RETURNS trigger LANGUAGE plpgsql AS $b$
+DECLARE payers uuid[];
 BEGIN
-  FOR t IN SELECT * FROM (VALUES
-      ('ledger_entry', 'SELECT r.account_id FROM ROWS r WHERE r.ledger_code = ''receivable''', NULL),
+  SELECT array_agg(DISTINCT x.id) INTO payers FROM (%s) x (id) WHERE x.id IS NOT NULL;
+  IF payers IS NOT NULL THEN
+    PERFORM billing.keep_owing(payers);
+  END IF;
+  RETURN NULL;
+END $b$ $f$;
+BEGIN
+  FOR t IN SELECT x.*, (SELECT format('(SELECT c.* %1$s UNION ALL SELECT w.* %1$s)', format('FROM came c JOIN was w ON w.id = c.id WHERE (%s) IS DISTINCT FROM (%s)', string_agg('c.' || y, ', '), string_agg('w.' || y, ', ')))
+        FROM string_to_table(x.columns, ' ') y) AS changed FROM (VALUES
       ('debt_step_done', 'SELECT d.account_id FROM ROWS r JOIN billing.debt_case d ON d.id = r.case_id', NULL),
       ('payment', 'SELECT r.account_id FROM ROWS r JOIN billing.debt_case d ON d.account_id = r.account_id AND d.state = ''open''', 'account_id state how cause method_id tried_on created_at retry_of'),
       ('payment_failure', 'SELECT r.account_id FROM ROWS r JOIN billing.debt_case d ON d.account_id = r.account_id AND d.state = ''open'' UNION SELECT m.account_id FROM ROWS r JOIN billing.payment_method m ON m.id = r.method_id JOIN billing.debt_case d ON d.account_id = m.account_id AND d.state = ''open''',
@@ -193,10 +227,11 @@ BEGIN
       ('debt_case', 'SELECT r.account_id FROM ROWS r', 'account_id club_id state opened_on promised_on promises_broken created_at'),
       ('old_payment', 'SELECT r.account_id FROM ROWS r JOIN billing.debt_case d ON d.account_id = r.account_id AND d.state = ''open'' WHERE r.heard_by = ''notice''', 'account_id heard_by decided_at')) x (name, find, columns)
   LOOP
-    EXECUTE format('CREATE TRIGGER owing_came AFTER INSERT ON billing.%I REFERENCING NEW TABLE AS came FOR EACH STATEMENT EXECUTE FUNCTION billing.owing_changed(%L)', t.name, t.find);
+    EXECUTE format(body, 'owing_came_' || t.name, replace(t.find, 'ROWS', 'came'));
+    EXECUTE format('CREATE TRIGGER owing_came AFTER INSERT ON billing.%I REFERENCING NEW TABLE AS came FOR EACH STATEMENT EXECUTE FUNCTION billing.%I()', t.name, 'owing_came_' || t.name);
     CONTINUE WHEN t.columns IS NULL;
-    EXECUTE format('CREATE TRIGGER owing_changed AFTER UPDATE ON billing.%I REFERENCING OLD TABLE AS was NEW TABLE AS came FOR EACH STATEMENT EXECUTE FUNCTION billing.owing_changed(%L, %L)',
-      t.name, t.find, t.columns);
+    EXECUTE format(body, 'owing_changed_' || t.name, replace(t.find, 'ROWS', t.changed));
+    EXECUTE format('CREATE TRIGGER owing_changed AFTER UPDATE ON billing.%I REFERENCING OLD TABLE AS was NEW TABLE AS came FOR EACH STATEMENT EXECUTE FUNCTION billing.%I()', t.name, 'owing_changed_' || t.name);
   END LOOP;
 END $$;
 
