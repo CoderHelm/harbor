@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
+import { placeOf } from "../../areas";
 import { useClub } from "../../club";
 import { ago, date, local, many } from "../../format";
 import { useSession } from "../../session";
@@ -22,14 +23,14 @@ type Open = "send" | "back" | "publish" | "release" | "drop" | "retire" | { add:
 
 /** One record: the form, and beside it what people would see. */
 export function Entry() {
-  const { id = "", "*": view = "" } = useParams();
+  const { id = "", "*": view = "" } = useParams(), { pathname } = useLocation();
   const kinds = useKinds();
   const d = useDraft(id);
   const { item } = d;
   const kind = kinds.data?.find((k) => k.code === item?.kind);
   const error = d.error ?? kinds.error;
   if (!item && error instanceof Failure && [400, 404].includes(error.status)) return <Page title="Not found"><Empty title="There is no such record" action={<LinkButton to="/plans">Go to what you sell</LinkButton>} /></Page>;
-  if ((!item || !kind) && error) return <Page title="Content"><Failed error={error} again={() => { void d.again(); void kinds.refetch(); }} /></Page>;
+  if ((!item || !kind) && error) return <Page title={placeOf(pathname)?.name ?? "Products"}><Failed error={error} again={() => { void d.again(); void kinds.refetch(); }} /></Page>;
   if (!item || !kind) return <Page title={"\u00a0"}><Loading rows={8} /></Page>;
   return <Opened item={item} kind={kind} d={d} view={view} />;
 }
