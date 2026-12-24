@@ -39,7 +39,7 @@ async function works(name: string) {
 }
 /** The server's answer to somebody who wants to come in. */
 const answers = (status: number, state: string, next_at: string | null = null) =>
-  page.route("**/v1/demo", (r) => (r.request().method() === "POST" ? r.fulfill({ status, json: { state, next_at } }) : r.continue()));
+  page.route(/\/v1\/demo(\?|$)/, (r) => (r.request().method() === "POST" ? r.fulfill({ status, json: { state, next_at } }) : r.continue()));
 
 test("two visitors work apart, and each sees what this is", async ({ browser }) => {
   await page.goto("/members");
