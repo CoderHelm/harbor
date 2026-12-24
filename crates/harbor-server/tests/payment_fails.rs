@@ -31,7 +31,7 @@ async fn pass(w: &World, days: i32) {
     sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
     sqlx::query("UPDATE billing.payment SET tried_on = tried_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
     for _ in 0..2 {
-        debts::daily(&w.app, w.club).await.unwrap();
+        debts::daily(&crate::common::program(&w.app).await, w.club).await.unwrap();
     }
 }
 
@@ -319,7 +319,7 @@ async fn what_waits_for_an_earlier_failure_to_be_read_goes_on_by_itself(pool: Pg
 
     // One of them cannot be read. The other is, and its bill is charged without anybody doing anything.
     harbor::db::migrate(&w.pool).await.unwrap();
-    harbor::billing::daily(&w.app).await;
+    harbor::billing::daily(&crate::common::program(&w.app).await).await;
     assert_eq!((tries(&w, 0).await, tries(&w, 1).await), (2, 1));
     w.notice(paid(w.last(0).await.0, PRICE), "paid").await;
     assert_eq!((w.owes(0).await, items().await[0].0.as_str()), (0, "paid"));
@@ -335,7 +335,7 @@ async fn what_waits_for_an_earlier_failure_to_be_read_goes_on_by_itself(pool: Pg
 
     // Once it can be read, it goes on by itself as well.
     sqlx::raw_sql("DROP TRIGGER cannot ON billing.payment_failure").execute(&w.pool).await.unwrap();
-    harbor::billing::daily(&w.app).await;
+    harbor::billing::daily(&crate::common::program(&w.app).await).await;
     assert_eq!(tries(&w, 1).await, 2);
     w.notice(paid(w.last(1).await.0, PRICE), "paid too").await;
     assert_eq!((w.owes(1).await, tries(&w, 1).await), (0, 2), "each month is charged once");
@@ -354,7 +354,7 @@ async fn a_debit_that_was_sent_again_twice_before_an_update_is_not_sent_after_it
     assert_eq!(tries(&w, 0).await, 3);
     as_before(&w).await;
     // The daily work reads it as well, for what the earlier version wrote while the database was changed.
-    harbor::billing::daily(&w.app).await;
+    harbor::billing::daily(&crate::common::program(&w.app).await).await;
     pass(&w, 14).await;
     assert_eq!((tries(&w, 0).await, staff_charge(&w, 0).await), (3, StatusCode::CONFLICT));
     w.sound().await;
@@ -553,11 +553,11 @@ async fn a_debit_that_hangs_is_shown_once_and_charged_once(pool: PgPool) {
     let w = waiting(pool, 1, "bank").await;
     let payment = w.last(0).await.0;
     let look = async || w.get(&format!("/v1/payments/{payment}")).await["look"].as_str().map(String::from);
-    harbor::billing::daily(&w.app).await;
+    harbor::billing::daily(&crate::common::program(&w.app).await).await;
     assert_eq!(look().await, None);
     sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '11 days'").execute(&w.pool).await.unwrap();
     for _ in 0..2 {
-        harbor::billing::daily(&w.app).await;
+        harbor::billing::daily(&crate::common::program(&w.app).await).await;
     }
     assert!(look().await.unwrap().contains("longer than usual"));
     assert_eq!((tries(&w, 0).await, w.last(0).await.1.as_str()), (1, "pending"));
@@ -601,7 +601,7 @@ async fn a_run_stops_when_the_trouble_is_not_the_members(pool: PgPool) {
     for (name, behaves, least) in [("quiet", "timeout", 5), ("same", "stolen", 10)] {
         let w = billing_help::club(app(pool.clone()), name, &[behaves; 40]).await;
         let run = w.started().await;
-        harbor::billing::runs::bill(&w.app, run, None).await.unwrap();
+        harbor::billing::runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap();
         let paused = w.get(&format!("/v1/billing/runs/{run}")).await;
         assert_eq!((paused["state"].as_str(), paused["failure"].is_string()), (Some("paused"), true), "{name}: {paused}");
         let first = w.number(made).await;
@@ -610,7 +610,7 @@ async fn a_run_stops_when_the_trouble_is_not_the_members(pool: PgPool) {
         let on = json!({ "action": "resume" });
         let on = billing_help::send(&w.desk, "POST", &format!("/v1/billing/runs/{run}"), on, paused["version"].as_i64()).await;
         assert_eq!((on.status, on.body["failure"].is_null()), (StatusCode::OK, true), "{}", on.body);
-        harbor::billing::runs::bill(&w.app, run, None).await.unwrap();
+        harbor::billing::runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap();
         assert!(w.number(made).await > first, "{name}");
         let twice = "SELECT count(*) - count(DISTINCT account_id) FROM billing.payment WHERE club_id = $1";
         assert_eq!(w.number(twice).await, 0, "{name}: nobody is charged twice");
@@ -838,8 +838,8 @@ async fn the_daily_work_hears_what_was_left_waiting_and_counts_it_once(pool: PgP
     sqlx::query("UPDATE billing.payment SET cause = 'history' WHERE id = $1").bind(theirs).execute(&w.pool).await.unwrap();
     let about = serde_json::to_value(news(theirs, "disputed", false)).unwrap();
     sqlx::query(keep).bind(provider).bind("of theirs").bind(about).execute(&w.pool).await.unwrap();
-    tokio::join!(billing::daily(&w.app), billing::daily(&w.app));
-    billing::daily(&w.app).await;
+    tokio::join!(async { billing::daily(&crate::common::program(&w.app).await).await }, async { billing::daily(&crate::common::program(&w.app).await).await });
+    billing::daily(&crate::common::program(&w.app).await).await;
     for (n, what) in NEWS.into_iter().enumerate() {
         assert_eq!(not_heard(&w, w.last(n).await.0, what).await, None);
     }
