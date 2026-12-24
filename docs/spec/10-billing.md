@@ -248,7 +248,7 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 | 0 | Message `payment_failed` |
 | 3, 7 | Try again |
 | 8 | Message `still_owed` |
-| 14 | Ask first at the door |
+| 14 | Check first at the door |
 | 21 | Hand it to a person |
 
 - Each step is taken once. That stays so when the steps are changed: a step that is moved, or taken out and put back, is still the same step, and whoever had it does not get it again.
@@ -265,7 +265,7 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 
 - A payment that did not work has a message of its own, sent when the bank says so. On the later days for a message Harbor writes the event `debt.message_due` with the cause, and the message Still owed starts from it. A debt that no payment opened gets Still owed on the first day too. Both go out once the club sends messages, and say what the payer can do in the words that staff see as `to_say`. The bank's own words are shown to staff and never sent.
 - A promise to pay holds the steps back until its day has passed.
-- From the step `block` on, the door answers `owes` and the desk says "Ask first" with the sum. Staff let the person in with a reason, which is logged as `door.opened_by_hand`. A door without staff stays closed and sends the person to the desk. A club without that step does not ask, also for debts that reached it before.
+- From the step `block` on, the door answers `owes` and the desk says "Check first" with the sum. Staff let the person in with a reason, which is logged as `door.opened_by_hand`. A door without staff stays closed and sends the person to the desk. A club without that step does not ask, also for debts that reached it before.
 - Paying ends the debt and what the door asks at once.
 - A debt is written off only when somebody other than the person who asked approves it.
 

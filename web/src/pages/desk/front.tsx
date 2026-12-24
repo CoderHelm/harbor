@@ -2,77 +2,150 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { type KeyboardEvent as Press, useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, once, type Schemas } from "../../api";
-import { age, count, date, money, weekdayDate } from "../../format";
+import { count } from "../../format";
+import { useMay } from "../../session";
 import { applyTheme, theme } from "../../theme";
-import { Button, Failed, LinkButton, Loading, Logo, Menu, TextButton } from "../../ui";
-import { clockThere, dayThere, type Once, todayThere, useChange, useOneClub, usePoints } from "./common";
+import { Button, Failed, Icon, Loading, Menu, toast } from "../../ui";
+import { NextClasses } from "./classes";
+import { clockThere, type Once, useOneClub, usePoints } from "./common";
 import { DrawerDialog } from "./drawer";
-import { GuestDialog, PersonNow } from "./person-now";
-import { type Cart, Sell } from "./sell";
+import { Found, guestHit, type Hit, itemHit, personHit } from "./found";
+import { EndFreeze, FreezeNow } from "./freeze";
+import { useDeskKeys } from "./keys";
+import { Line, useFloor } from "./line";
+import { JoinNow, NewMember } from "./new-member";
+import { type Answer, GuestDialog, type Panel, PersonNow } from "./person-now";
+import { TakePhoto } from "./photo";
+import { type Line as Taken, oneMore, Sell } from "./sell";
+import { shortWhy } from "./why";
 import "../desk.css";
 
-type Answer = Schemas["ScanAnswer"];
+type Club = Schemas["Club"];
 const POINT = "harbor-desk-point";
 /** Nobody's page stays open to the lobby for longer than this. */
 const LEFT_ALONE = 120_000;
+const dialogOpen = () => document.querySelector("dialog[open]") !== null;
 
-/** Full screen, for someone with a line in front of them. A scan or a name can be typed at any moment, wherever the focus is. */
+/** Full screen, for somebody with a line in front of them. A scan or a name can be typed at any moment, wherever the focus is. */
 export function FrontDesk() {
   const { clubs, club, choose } = useOneClub();
-  useEffect(() => { document.title = "Front desk · Harbor"; }, []);
+  useEffect(() => { document.title = "Check in · Harbor"; }, []);
   if (!clubs.length) return <div className="desk"><Loading rows={4} /></div>;
-  if (!club) return (
-    <div className="desk choosing">
-      <h1 tabIndex={-1}>Which club is this desk at?</h1>
-      <ul>{clubs.map((c) => <li key={c.id}><Button onClick={() => choose(c.id)}>{c.name}</Button></li>)}</ul>
-      <Link className="link" to="/">Leave front desk</Link>
-    </div>
-  );
-  return <Desk key={club.id} club={club} />;
+  if (!club) return <WhichClub clubs={clubs} onChoose={choose} />;
+  return <Desk key={club.id} club={club} onLeave={clubs.length > 1 ? () => choose("") : undefined} />;
 }
 
-function Desk({ club }: { club: Schemas["Club"] }) {
+/** Asked once on a computer, which then keeps it. */
+function WhichClub({ clubs, onChoose }: { clubs: Club[]; onChoose: (id: string) => void }) {
+  const [text, setText] = useState("");
+  const [hand, setHand] = useState(0);
+  const wanted = text.trim().toLowerCase(), all = clubs.filter((c) => c.name.toLowerCase().includes(wanted));
+  const hits: Hit[] = all.slice(0, 10).map((c) => ({ id: c.id, do: () => onChoose(c.id), row: <strong>{c.name}</strong> }));
+  return (
+    <div className="desk choosing">
+      <h1 tabIndex={-1}>Which club is this desk at?</h1>
+      <input
+        type="search" role="combobox" autoFocus aria-label="Club" aria-expanded aria-controls="found" aria-activedescendant={hits.length ? `found-${hand}` : undefined} placeholder="Name of the club" autoComplete="off" spellCheck={false} value={text}
+        onChange={(e) => { setText(e.target.value); setHand(0); }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") { e.preventDefault(); setHand(Math.min(hand + 1, hits.length - 1)); }
+          if (e.key === "ArrowUp") { e.preventDefault(); setHand(Math.max(hand - 1, 0)); }
+          if (e.key === "Enter") hits[hand]?.do();
+        }}
+      />
+      <Found hits={hits} hand={hand} onHand={setHand} none="No club by that name." />
+      {all.length > hits.length && <p className="quiet">{count(all.length - hits.length)} more. Type a few letters.</p>}
+      <Link className="link" to="/">Leave the front desk</Link>
+    </div>
+  );
+}
+
+function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const client = useQueryClient();
   const points = (usePoints(club.id).data ?? []).filter((p) => p.kind === "desk");
   const [kept, setKept] = useState(() => localStorage.getItem(POINT));
   const point = points.find((p) => p.id === kept) ?? points[0];
   const [text, setText] = useState("");
   const [now, setNow] = useState<Answer>();
-  const [cart, setCart] = useState<Cart>();
-  const [open, setOpen] = useState<"guest" | "drawer">();
+  /** Whose card is on its way. Nobody else's stands there meanwhile, so no key reaches the wrong person. */
+  const [opening, setOpening] = useState<string>();
+  const [error, setError] = useState<unknown>();
+  /** A card that was scanned and is nobody's yet. It stays in hand until somebody else is scanned. */
+  const [stray, setStray] = useState<string>();
+  const [adding, setAdding] = useState(false);
+  const [panel, setPanel] = useState<Panel | "drawer">();
+  const [basket, setBasket] = useState<Taken[]>([]);
+  const [selling, setSelling] = useState(false);
   const [dark, setDark] = useState(() => theme() === "dark" || (theme() === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches));
-  const field = useRef<HTMLInputElement>(null);
+  const adds = useMay("people.write");
+  const field = useRef<HTMLInputElement>(null), turn = useRef(0);
   const typed = useDeferredValue(text.trim());
+  const card = now?.card, person = card?.person_id;
 
-  const refresh = useCallback(() => { for (const k of ["entries", "guests"]) client.invalidateQueries({ queryKey: [k] }); }, [client]);
-  const clear = useCallback(() => { setText(""); setNow(undefined); field.current?.focus(); }, []);
-  const add = (item: Schemas["Shelf"]) => setCart((c) => {
-    const had = c?.lines.find((l) => l.item.id === item.id);
-    const lines = c?.lines ?? [];
-    return { person: c?.person, lines: had ? lines.map((l) => (l === had ? { ...l, quantity: l.quantity + 1 } : l)) : [...lines, { item, quantity: 1 }] };
+  const refresh = useCallback(() => { for (const k of ["floor", "entries", "guests"]) client.invalidateQueries({ queryKey: [k] }); }, [client]);
+  /** Puts somebody else at the desk, or nobody. The basket belongs to one person and is never handed on. */
+  const show = useCallback((answer?: Answer) => {
+    turn.current++;
+    setNow(answer); setOpening(undefined); setError(undefined); setText(""); setAdding(false); setPanel(undefined); setBasket([]); setSelling(false);
+    if (!answer) field.current?.focus();
+  }, []);
+  const clear = useCallback(() => { show(); setStray(undefined); }, [show]);
+  const read = useCallback(async (id: string, name = "", came?: Schemas["CameIn"]) => {
+    const same = person === id, mine = same ? turn.current : (show(), ++turn.current);
+    if (!same) setOpening(name || "Opening");
+    try {
+      const fresh = await ask(api.GET("/v1/desk/people/{id}", { params: { path: { id }, query: { club_id: club.id } } }));
+      if (mine !== turn.current) return;
+      setOpening(undefined);
+      // A refusal is settled by what is read now. That somebody came in stays said.
+      setNow((was) => (same && was?.entry?.let_in ? { ...was, card: fresh } : { kind: "person", card: fresh, again: false, entry: came && { id: came.entry_id, happened_at: came.happened_at, let_in: true, overruled: Boolean(came.note), note: came.note } }));
+    } catch (e) {
+      if (mine === turn.current) { setOpening(undefined); setError(e); }
+    }
+    refresh();
+  }, [club.id, person, refresh, show]);
+
+  // Who waits is seen to by one desk at a time.
+  const floor = useFloor(club.id), row = floor.data?.waiting.find((w) => w.person_id === person);
+  const elsewhere = row?.taken_by && !row.mine ? row.taken_by : undefined;
+  const take = useCallback((id: string, over: boolean) => ask(api.POST("/v1/desk/waiting/take", { headers: once(), body: { club_id: club.id, person_id: id, over } })).then(refresh, refresh), [club.id, refresh]);
+  const free = row !== undefined && !row.taken_by;
+  useEffect(() => { if (person && free) take(person, false); }, [person, free, take]);
+  const held = useRef<string>(undefined), passed = useRef<string>(undefined);
+  if (row?.mine) held.current = person;
+  useEffect(() => {
+    passed.current = undefined;
+    if (!person) return;
+    return () => { if (held.current === person && passed.current !== person) ask(api.POST("/v1/desk/waiting/leave", { headers: once(), body: { club_id: club.id, person_id: person } })).then(refresh, () => undefined); };
+  }, [person, club.id, refresh]);
+  const next = useMutation({
+    mutationFn: (leaving?: string) => ask(api.POST("/v1/desk/waiting/take", { headers: once(), body: { club_id: club.id, leaving, over: false } })),
+    onSuccess: ({ person: w }, leaving) => { passed.current = leaving; if (w) read(w.person_id, w.name); else { clear(); refresh(); } },
+    onError: setError,
   });
+  const goNext = () => { if (!next.isPending) next.mutate(person); };
 
+  const add = (item: Schemas["Shelf"]) => { setBasket((b) => oneMore(b, item)); setSelling(true); };
   const scan = useMutation({
     mutationFn: ({ value, key }: { value: string; key: Once }) => ask(api.POST("/v1/desk/scan", { headers: key, body: { club_id: club.id, point_id: point?.id, text: value } })),
     onSuccess: (answer, { value }) => {
-      if (answer.kind === "item" && answer.item) { add(answer.item); return; }
-      setNow(answer);
-      // A card nobody knows stays in the field, so it can be read and put right.
-      if (answer.kind !== "unknown") { setCart(undefined); refresh(); } else setText((t) => t || value);
+      refresh();
+      const a = answer.card, who = a ? `${a.first_name} ${a.last_name}` : answer.guest?.name;
+      // What is being filled in stays. The scan is still done, and is said.
+      if (dialogOpen() || adding || panel === "join") {
+        toast(answer.item ? `${answer.item.name} was not added. Finish this first.` : !who ? answer.words ?? "This card is not assigned to anyone." : answer.entry?.let_in ? `${who} is checked in.` : `${who}: ${a ? shortWhy(a.decision.reason).toLowerCase() : "expected guest"}.`);
+      } else if (answer.item) add(answer.item);
+      else if (answer.kind === "unknown") { show(answer); setText(value); setStray(value); } else { show(answer); setStray(undefined); }
     },
-    onError: (_, { value }) => setText((t) => t || value),
+    onError: (e, { value }) => { setError(e); setText((t) => t || value); },
   });
   // Things are scanned faster than they are answered. Each waits for the one before, and none is lost.
-  const line = useRef<Promise<unknown>>(Promise.resolve());
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
   const send = (value: string) => {
     const key = once();
-    line.current = line.current.then(() => scan.mutateAsync({ value, key }).catch(() => undefined));
-    setText("");
+    queue.current = queue.current.then(() => scan.mutateAsync({ value, key }).catch(() => undefined));
+    setText(""); setError(undefined);
   };
-  const look = useChange((id: string) => ask(api.GET("/v1/desk/people/{id}", { params: { path: { id }, query: { club_id: club.id } } })), {
-    done: (card) => { setText(""); setCart(undefined); setNow({ kind: "person", card, again: false }); },
-  });
-  const read = (id: string) => look.go(id);
 
   const found = useQuery({
     queryKey: ["desk-find", club.id, typed], enabled: typed.length > 1, placeholderData: keepPreviousData,
@@ -80,91 +153,98 @@ function Desk({ club }: { club: Schemas["Club"] }) {
   });
   // What was found for the letters before is shown, but Enter never opens it.
   const ready = Boolean(found.data) && !found.isPlaceholderData && typed === text.trim();
-  const results = typed.length > 1 && found.data ? [
-    ...found.data.people.map((p, _, all) => ({ id: p.person_id, name: p.name, note: [p.birth_date && (age(p.birth_date) < 18 ? `${age(p.birth_date)} years old` : all.some((o) => o !== p && o.name === p.name) && `Born ${date(p.birth_date)}`), p.plan ?? "No membership", p.home_club].filter(Boolean).join(", "), do: () => read(p.person_id) })),
-    ...found.data.guests.map((g) => ({ id: g.id, name: g.name, note: g.host ? `Guest of ${g.host}` : "Guest", do: () => { setText(""); setNow({ kind: "guest", guest: g, again: false }); } })),
-    ...found.data.items.map((i) => ({ id: i.id, name: i.name, note: money(i.price_minor, i.currency), do: () => { add(i); setText(""); } })),
+  const hits: Hit[] = typed.length > 1 && found.data ? [
+    ...found.data.people.map((p) => personHit(p, () => read(p.person_id, p.name))),
+    ...found.data.guests.map((g) => guestHit(g, () => show({ kind: "guest", guest: g, again: false }))),
+    ...found.data.items.map((i) => itemHit(i, () => { add(i); setText(""); })),
   ] : [];
   const [at, setAt] = useState(0);
   const [eager, setEager] = useState("");
   useEffect(() => { setAt(0); }, [typed]);
-  const hand = Math.min(at, results.length - 1);
+  const hand = Math.max(0, Math.min(at, hits.length - 1));
   // A name has no digits, and every card, code and barcode has some.
   const isName = !/\d/.test(text);
   const press = (e: Press) => {
-    const to = { ArrowDown: Math.min(hand + 1, results.length - 1), ArrowUp: Math.max(hand - 1, 0) }[e.key];
+    const to = { ArrowDown: Math.min(hand + 1, hits.length - 1), ArrowUp: Math.max(hand - 1, 0) }[e.key];
     if (to !== undefined) { e.preventDefault(); setAt(to); return; }
-    if (e.key !== "Enter" || !text.trim()) return;
+    if (e.key !== "Enter") return;
     e.preventDefault();
-    if (!isName && at === 0) { send(text.trim()); } else if (ready) results[hand]?.do(); else setEager(text.trim());
+    if (!text.trim()) { if (!now && !adding) goNext(); } else if (!isName && at === 0) send(text.trim()); else if (ready) hits[hand]?.do(); else setEager(text.trim());
   };
   // Enter was pressed before the answer came.
   useEffect(() => {
     if (!eager) return;
     if (eager !== text.trim()) setEager("");
-    else if (ready) { setEager(""); results[0]?.do(); }
+    else if (ready) { setEager(""); hits[0]?.do(); }
   });
-
-  // Whatever has the focus, typing goes to the field: a scanner is a keyboard that types very fast.
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      const over = document.querySelector("dialog[open], [popover]:popover-open"), from = e.target as HTMLElement;
-      if (over || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "F2") { e.preventDefault(); setCart((c) => (c ? undefined : { lines: [] })); return; }
-      if (e.key === "Escape" && !e.defaultPrevented) { clear(); return; }
-      if (e.key.length === 1 && e.key !== " " && !from.closest("input, textarea, select")) field.current?.focus();
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [clear]);
+  useDeskKeys({
+    search: () => field.current, live: Boolean(opening || (now && now.kind !== "unknown")) && !typed && !adding && panel !== "join", onScan: send, onEscape: clear,
+    onType: (letters) => { if (adding || panel === "join") return; setText((t) => t + letters); field.current?.focus(); },
+  });
   useEffect(() => {
     if (!now) return;
-    const t = setTimeout(() => { if (!document.querySelector("dialog[open]")) setNow(undefined); }, LEFT_ALONE);
+    const t = setTimeout(() => { if (!dialogOpen()) clear(); }, LEFT_ALONE);
     return () => clearTimeout(t);
-  }, [now]);
+  }, [now, clear]);
 
-  const error = scan.error ?? look.error;
+  const whole = card && { id: card.person_id, first_name: card.first_name };
+  const close = () => setPanel(undefined), again = () => { close(); if (card) read(card.person_id); };
+  const centre = () => {
+    if (typed.length > 1) return (
+      <Found hits={hits} hand={hand} onHand={setAt} none={!ready ? null : now?.kind === "unknown" ? <><strong>{now.words ?? "This card is not assigned to anyone."}</strong> Type a name to give it to somebody.</> : isName ? "Nobody by that name." : "Press Enter to look it up as a card."} />
+    );
+    if (adding) return <NewMember club={club} onRead={(id) => read(id)} onGuest={() => { setAdding(false); setPanel("guest"); }} onClose={clear} />;
+    if (opening) return <div className="desk-opening" aria-busy="true"><h2>{opening}</h2><Loading rows={4} /></div>;
+    if (panel === "join" && card) return <JoinNow club={club} card={card} onClose={close} onDone={again} />;
+    if (now && now.kind !== "unknown") return (
+      <PersonNow
+        answer={now} club={club} point={point?.id} stray={stray} onAssigned={() => setStray(undefined)} elsewhere={elsewhere} onTakeOver={() => person && take(person, true)} onRead={(id) => read(id)} onOpen={setPanel}
+        onNext={goNext} onDone={(answer) => { setNow(answer); refresh(); }} onClear={clear}
+      />
+    );
+    return <Ready club={club} onGuest={(guest) => show({ kind: "guest", guest, again: false })} onAddGuest={() => setPanel("guest")} onNext={floor.data?.waiting.length ? goNext : undefined} />;
+  };
   return (
     <div className="desk">
       <header className="desk-bar">
-        <Link to="/" aria-label="Harbor, today"><Logo /></Link>
-        <h1 className="hidden" tabIndex={-1}>Front desk</h1>
-        {points.length > 1
-          ? <Menu label={`Desk: ${point?.name}. Change`} words={`${club.name}, ${point?.name}`} look="quiet" end={false} items={points.map((p) => ({ name: p.name, on: p === point, do: () => { localStorage.setItem(POINT, p.id); setKept(p.id); } }))} />
-          : <span className="quiet">{club.name}</span>}
-        <Clock zone={club.time_zone} />
-        <Menu words="More" items={[
-          { name: "Cash drawer", do: () => setOpen("drawer") }, { name: "Sales and returns", to: "/sales" },
-          { name: dark ? "Light screen" : "Dark screen", line: true, do: () => { applyTheme(dark ? "light" : "dark"); setDark(!dark); } },
-          { name: "Leave front desk", to: "/", line: true },
-        ]} />
-      </header>
-      <div className="desk-find" role="search">
-        <input
-          ref={field} autoFocus type="search" role="combobox" aria-label="Scan a card or type a name" placeholder="Scan a card or type a name" autoComplete="off" spellCheck={false}
-          aria-expanded={results.length > 0} aria-controls="found" aria-activedescendant={results.length ? `found-${hand}` : undefined} value={text}
-          onChange={(e) => { setText(e.target.value); scan.reset(); look.clear(); }} onKeyDown={press}
-        />
-        <Button onClick={() => setCart(cart ? undefined : { lines: [] })} aria-pressed={Boolean(cart)}>Sell</Button>
-        <Button onClick={() => setOpen("guest")}>Add a guest</Button>
-      </div>
-      <div className="desk-body">
-        <div className="desk-now" aria-live="polite">
-          {error && <Failed error={error} />}
-          {typed.length > 1 ? (
-            <ul id="found" role="listbox" aria-label="Found" className="found">
-              {results.map((r, n) => <li key={r.id} id={`found-${n}`} role="option" aria-selected={n === hand} onMouseMove={() => setAt(n)} onClick={r.do}><strong>{r.name}</strong><span className="quiet">{r.note}</span></li>)}
-              {now?.kind === "unknown" && ready && !results.length ? <li className="none"><strong>{now.words ?? "This card is not assigned to anyone."}</strong><span className="quiet">Type a name to assign it.</span></li>
-                : ready && !results.length && <li className="none quiet">{isName ? "No one matches." : "Press Enter to look it up as a card."}</li>}
-            </ul>
-          ) : cart ? <Sell club={club} point={point?.id} cart={cart} onChange={setCart} onAdd={add} onClose={() => { setCart(undefined); field.current?.focus(); }} onDrawer={() => setOpen("drawer")} />
-            : now && now.kind !== "unknown" ? <PersonNow answer={now} club={club} point={point?.id} onRead={read} onSell={(person) => setCart({ person, lines: [] })} onDone={(answer) => { setNow(answer); refresh(); field.current?.focus(); }} onClear={clear} />
-              : <Waiting club={club.id} onGuest={(guest) => setNow({ kind: "guest", guest, again: false })} />}
+        <h1 tabIndex={-1}>Check in</h1>
+        <div className="desk-search" role="search">
+          <Icon name="search" size={18} />
+          <input
+            ref={field} autoFocus type="search" role="combobox" aria-label="Scan a card or type a name" placeholder="Scan a card or type a name" autoComplete="off" spellCheck={false}
+            aria-expanded={hits.length > 0} aria-controls="found" aria-activedescendant={hits.length ? `found-${hand}` : undefined} value={text}
+            onChange={(e) => { setText(e.target.value); setError(undefined); }} onKeyDown={press}
+          />
+          <kbd aria-hidden="true">Esc</kbd>
         </div>
-        <Recent club={club} onRead={read} />
+        {adds && <Button data-key="N" onClick={() => { show(); setAdding(true); }}>New member</Button>}
+        <div className="desk-where">
+          <span className="when-narrow"><Button data-key="V" onClick={() => setSelling(true)}>Sell</Button></span>
+          {points.length > 1
+            ? <Menu label={`Desk: ${point?.name}. Change`} words={`${club.name}, ${point?.name}`} look="quiet" items={points.map((p) => ({ name: p.name, on: p === point, do: () => { localStorage.setItem(POINT, p.id); setKept(p.id); } }))} />
+            : <span className="quiet">{club.name}</span>}
+          <Clock zone={club.time_zone} />
+          <Menu words="More" items={[
+            { name: "Cash drawer", do: () => setPanel("drawer") }, { name: "Check ins", to: "/entries" }, { name: "Sales", to: "/sales" },
+            { name: dark ? "Light screen" : "Dark screen", line: true, do: () => { applyTheme(dark ? "light" : "dark"); setDark(!dark); } },
+            ...(onLeave ? [{ name: "Another club", do: onLeave }] : []),
+            { name: "Leave the front desk", to: "/", line: true },
+          ]} />
+        </div>
+      </header>
+      <div className={selling ? "desk-body selling" : "desk-body"}>
+        <Line club={club} open={person} onOpen={read} />
+        <div className="desk-now">
+          {Boolean(error) && <Failed error={error} />}
+          {centre()}
+        </div>
+        <Sell club={club} point={point?.id} card={card ?? undefined} lines={basket} onChange={setBasket} onClose={() => setSelling(false)} onDrawer={() => setPanel("drawer")} onSold={() => { if (person) read(person); }} key={person ?? "nobody"} />
       </div>
-      {open === "guest" && <GuestDialog club={club} host={now?.card ? { id: now.card.person_id, name: `${now.card.first_name} ${now.card.last_name}` } : null} onClose={() => setOpen(undefined)} onDone={(guest) => { setOpen(undefined); refresh(); setNow({ kind: "guest", guest, again: false }); }} />}
-      {open === "drawer" && <DrawerDialog club={club} point={point} onClose={() => setOpen(undefined)} />}
+      {panel === "guest" && <GuestDialog club={club} host={card ? { id: card.person_id, name: `${card.first_name} ${card.last_name}` } : null} onClose={close} onDone={(guest) => { refresh(); show({ kind: "guest", guest, again: false }); }} />}
+      {panel === "drawer" && <DrawerDialog club={club} point={point} onClose={close} />}
+      {panel === "freeze" && whole && <FreezeNow person={whole} club={club.id} onClose={close} onDone={again} />}
+      {panel === "unfreeze" && whole && <EndFreeze person={whole} onClose={again} />}
+      {panel === "photo" && whole && <TakePhoto person={whole} onClose={close} onDone={again} />}
     </div>
   );
 }
@@ -175,47 +255,21 @@ function Clock({ zone }: { zone: string }) {
   return <time className="desk-clock">{clockThere(now, zone)}</time>;
 }
 
-/** Between two people: who is expected. */
-function Waiting({ club, onGuest }: { club: string; onGuest: (g: Schemas["Guest"]) => void }) {
-  const guests = useQuery({ queryKey: ["guests", club], queryFn: () => ask(api.GET("/v1/desk/guests", { params: { query: { club_id: club } } })) });
+/** Between two people: who is expected, and what is on next. */
+function Ready({ club, onGuest, onAddGuest, onNext }: { club: Club; onGuest: (g: Schemas["Guest"]) => void; onAddGuest: () => void; onNext?: () => void }) {
+  const guests = useQuery({ queryKey: ["guests", club.id], queryFn: () => ask(api.GET("/v1/desk/guests", { params: { query: { club_id: club.id } } })) });
   const expected = guests.data?.filter((g) => !g.used_at && !g.cancelled_at) ?? [];
   return (
-    <div className="desk-wait">
-      <p className="desk-ready">Ready to scan</p>
+    <div className="desk-ready">
+      <h2>Ready to scan</h2>
+      <div className="desk-acts">{onNext && <Button kind="main" onClick={onNext}>Next in line</Button>}<Button onClick={onAddGuest}>Add a guest</Button></div>
+      <NextClasses club={club} most={8} onFresh={() => undefined} />
       {expected.length > 0 && (
-        <section className="section"><header><h2>Guests expected today</h2></header>
-          <ul className="lines">{expected.map((g) => <li key={g.id}><span><strong>{g.name}</strong>{g.host && <small>Guest of {g.host}</small>}</span><Button small onClick={() => onGuest(g)}>Check in</Button></li>)}</ul>
+        <section className="desk-expected" aria-label="Guests expected today">
+          <h2>Guests expected today</h2>
+          <ul>{expected.map((g) => <li key={g.id}><span><strong>{g.name}</strong>{g.host && <small>Guest of {g.host}</small>}</span><Button small onClick={() => onGuest(g)}>Open</Button></li>)}</ul>
         </section>
       )}
     </div>
-  );
-}
-
-function Recent({ club, onRead }: { club: Schemas["Club"]; onRead: (id: string) => void }) {
-  const entries = useQuery({ queryKey: ["entries", "desk", club.id], refetchInterval: 15_000, queryFn: () => ask(api.GET("/v1/desk/entries", { params: { query: { club_id: club.id, limit: 12 } } })) });
-  const undo = useChange((id: string, key) => ask(api.POST("/v1/desk/entries/{id}/undo", { params: { path: { id } }, headers: key })), { fresh: ["entries", "guests"] });
-  const dayOf = (e?: Schemas["EntryRow"]) => (e ? dayThere(e.happened_at, club.time_zone) : todayThere(club.time_zone));
-  const fresh = (e: Schemas["EntryRow"]) => !e.undone && !e.offline && Date.now() - new Date(e.happened_at).getTime() < 9 * 60_000;
-  return (
-    <aside className="desk-recent" aria-label="Latest">
-      <header><h2>Latest</h2>{entries.data?.in_today != null && <span className="quiet">{entries.data.in_today ? `${count(entries.data.in_today)} in today` : "No one in today"}</span>}</header>
-      {entries.error && <Failed error={entries.error} again={() => entries.refetch()} />}
-      {undo.error && <Failed error={undo.error} />}
-      <ul>
-        {entries.data?.entries.flatMap((e, n, all) => [
-          // Rows of another day stand under that day.
-          dayOf(e) !== dayOf(all[n - 1]) && <li key={dayOf(e)} className="of-day">{weekdayDate(dayOf(e))}</li>,
-          <li key={e.id}>
-            <time>{clockThere(e.happened_at, club.time_zone)}</time>
-            <div>
-              {e.person_id ? <button type="button" onClick={() => onRead(e.person_id!)}>{e.name}</button> : <strong>{e.name ?? "Unknown card"}</strong>}
-              {e.undone ? <small>Undone</small> : !e.let_in ? <small className="problem">Not let in</small> : e.overruled ? <small>Let in: {e.note}</small> : e.how === "guest" && <small>Guest</small>}
-            </div>
-            {fresh(e) && <TextButton aria-label={`Undo ${e.name ?? "this entry"}`} disabled={undo.busy} onClick={() => undo.go(e.id)}>Undo</TextButton>}
-          </li>,
-        ])}
-      </ul>
-      {entries.data && entries.data.entries.length > 0 && <LinkButton small to="/entries">See all</LinkButton>}
-    </aside>
   );
 }

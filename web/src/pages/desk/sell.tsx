@@ -1,73 +1,90 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, Failure, type Schemas } from "../../api";
-import { money } from "../../format";
-import { Button, Empty, Failed, IconButton, LinkButton, Loading, PersonField, type Someone, Sum, TextButton } from "../../ui";
+import { count, money } from "../../format";
+import { Button, Dialog, Failed, IconButton, LinkButton, Loading, TextButton } from "../../ui";
 import { useChange } from "./common";
 import { useWay, WayFields } from "./pay";
 
-export type Cart = { person?: Someone; lines: { item: Schemas["Shelf"]; quantity: number }[] };
+type Item = Schemas["Shelf"];
+export type Line = { item: Item; quantity: number };
+
+/** So many things are a press away. The rest is found by its name. */
+const SHOWN = 8;
 
 /** Rounded half up for each line, the way the server does it. */
-const taxOf = (l: Cart["lines"][number]) => Math.floor((l.item.price_minor * l.quantity * l.item.tax_rate + 5_000) / 10_000);
+const taxOf = (l: Line) => Math.floor((l.item.price_minor * l.quantity * l.item.tax_rate + 5_000) / 10_000);
 
-/** What the club sells at the left, and what this person takes at the right. */
-export function Sell({ club, point, cart, onChange, onAdd, onClose, onDrawer }: { club: Schemas["Club"]; point?: string; cart: Cart; onChange: (cart: Cart) => void; onAdd: (item: Schemas["Shelf"]) => void; onClose: () => void; onDrawer: () => void }) {
+export const oneMore = (lines: Line[], item: Item) =>
+  lines.some((l) => l.item.id === item.id) ? lines.map((l) => (l.item.id === item.id ? { ...l, quantity: l.quantity + 1 } : l)) : [...lines, { item, quantity: 1 }];
+
+/** At the right of the desk: what is sold most, and what this person takes. */
+export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, onSold }: {
+  club: Schemas["Club"]; point?: string; card?: Schemas["DeskCard"]; lines: Line[]; onChange: (lines: Line[]) => void; onClose: () => void; onDrawer: () => void; onSold: () => void;
+}) {
   const items = useQuery({ queryKey: ["stock", club.id], queryFn: () => ask(api.GET("/v1/stock", { params: { query: { club_id: club.id } } })) });
-  const card = useQuery({ queryKey: ["desk-card", club.id, cart.person?.id], enabled: Boolean(cart.person), queryFn: () => ask(api.GET("/v1/desk/people/{id}", { params: { path: { id: cart.person!.id }, query: { club_id: club.id } } })) });
-  const its = useWay(club.id, cart.person ? card.data?.payers ?? [] : []);
+  const [text, setText] = useState("");
+  const [asking, setAsking] = useState(false);
   const [sold, setSold] = useState<{ sale: Schemas["Sale"]; change: number }>();
-  const net = cart.lines.reduce((sum, l) => sum + l.item.price_minor * l.quantity, 0), tax = cart.lines.reduce((sum, l) => sum + taxOf(l), 0), total = net + tax;
-  const sell = useChange((sum: number, key) => ask(api.POST("/v1/desk/sales", { headers: key, body: { club_id: club.id, point_id: point, person_id: cart.person?.id, lines: cart.lines.map((l) => ({ item_id: l.item.id, quantity: l.quantity, unit_minor: l.item.price_minor, off_minor: 0 })), payments: sum ? its.payment(sum) ?? [] : [] } })), {
+  const payers = card?.payers ?? [], its = useWay(club.id, payers, false), all = useWay(club.id, payers);
+  const net = lines.reduce((sum, l) => sum + l.item.price_minor * l.quantity, 0), tax = lines.reduce((sum, l) => sum + taxOf(l), 0), total = net + tax;
+  const sell = useChange((payments: Schemas["NewSale"]["payments"], key) => ask(api.POST("/v1/desk/sales", { headers: key, body: { club_id: club.id, point_id: point, person_id: card?.person_id, lines: lines.map((l) => ({ item_id: l.item.id, quantity: l.quantity, unit_minor: l.item.price_minor, off_minor: 0 })), payments } })), {
     fresh: ["stock", "sales", "drawers", "person"],
-    done: (sale) => { setSold({ sale, change: its.method?.code === "cash" && its.way.given ? Math.max(0, its.way.given - sale.total_minor) : 0 }); its.setWay({ method: "", reference: "", payer: "", given: null }); onChange({ lines: [] }); },
+    done: (sale) => {
+      setSold({ sale, change: asking && its.method?.code === "cash" && its.way.given ? Math.max(0, its.way.given - sale.total_minor) : 0 });
+      its.setWay({ method: "", reference: "", payer: "", given: null });
+      setAsking(false);
+      onChange([]);
+      onSold();
+    },
   });
-  const set = (id: string, quantity: number) => onChange({ ...cart, lines: quantity < 1 ? cart.lines.filter((l) => l.item.id !== id) : cart.lines.map((l) => (l.item.id === id ? { ...l, quantity } : l)) });
-  const add = (item: Schemas["Shelf"]) => { setSold(undefined); onAdd(item); };
+  const set = (id: string, quantity: number) => { sell.clear(); onChange(quantity < 1 ? lines.filter((l) => l.item.id !== id) : lines.map((l) => (l.item.id === id ? { ...l, quantity } : l))); };
+  const add = (item: Item) => { setSold(undefined); sell.clear(); onChange(oneMore(lines, item)); };
   const noDrawer = sell.error instanceof Failure && sell.error.field === "drawer";
-  const groups = [...new Set((items.data ?? []).map((i) => i.category ?? "Other"))].map((name) => [name, (items.data ?? []).filter((i) => (i.category ?? "Other") === name)] as const);
+  const wanted = text.trim().toLowerCase(), every = items.data ?? [];
+  const matches = wanted ? every.filter((i) => `${i.name} ${i.category ?? ""}`.toLowerCase().includes(wanted)) : every.toSorted((a, b) => b.sold_lately - a.sold_lately || a.name.localeCompare(b.name));
+  const account = all.ways.some((w) => w.code === "on_account"), payer = payers[0];
+  const problem = sell.error && !asking && <><Failed error={sell.error} />{noDrawer && <TextButton onClick={onDrawer}>Open the drawer</TextButton>}</>;
   return (
-    <div className="sell">
-      <section aria-label="Items">
-        {items.error ? <Failed error={items.error} again={() => items.refetch()} /> : !items.data ? <Loading rows={5} /> : !items.data.length ? <Empty title="Nothing to sell yet" action={<LinkButton to="/stock">Add an item</LinkButton>} /> : groups.map(([name, all]) => (
-          <div key={name} className="shelf"><h2>{name}</h2>
-            <ul>{all.map((i) => <li key={i.id}><button type="button" onClick={() => add(i)}><span>{i.name}{i.counted && i.on_hand <= 0 && <small className="problem">None left</small>}</span><span>{money(i.price_minor, i.currency)}</span></button></li>)}</ul>
-          </div>
-        ))}
-      </section>
-      <section className="slip" aria-label="This sale">
-        {sold && !cart.lines.length ? (
-          <div className="sold" role="status">
-            <h2>{sold.change > 0 ? `Change ${money(sold.change, club.currency)}` : `Paid ${money(sold.sale.total_minor, club.currency)}`}</h2>
-            <p className="quiet">Receipt {sold.sale.number}</p>
-            <Button kind="main" autoFocus onClick={onClose}>Done</Button>
-          </div>
-        ) : (
-          <form onSubmit={(e) => { e.preventDefault(); if (cart.lines.length) sell.go(total); }} noValidate>
-            <PersonField label="Member" optional value={cart.person ?? null} onChange={(p) => onChange({ ...cart, person: p ?? undefined })} />
-            {cart.lines.length > 0 && (
-              <ul className="lines">
-                {cart.lines.map((l) => (
-                  <li key={l.item.id}>
-                    <span><strong>{l.item.name}</strong><small>{money(l.item.price_minor * l.quantity, club.currency)}</small></span>
-                    <span className="amount"><button type="button" aria-label={`Remove one ${l.item.name}`} onClick={() => set(l.item.id, l.quantity - 1)}>&minus;</button><b>{l.quantity}</b><button type="button" aria-label={`Add one ${l.item.name}`} onClick={() => set(l.item.id, l.quantity + 1)}>+</button></span>
-                    <IconButton icon="close" size={16} label={`Remove ${l.item.name}`} onClick={() => set(l.item.id, 0)} />
-                  </li>
-                ))}
-              </ul>
-            )}
-            {!cart.lines.length ? <p className="quiet">Scan an item or choose one from the list.</p> : (
-              <>
-                <Sum lines={tax ? [["Items", money(net, club.currency)], ["Tax", money(tax, club.currency)]] : []} total={["Total", money(total, club.currency)]} />
-                {total > 0 && <WayFields its={its} club={club} due={total} wrong={sell.wrong} />}
-                {sell.error && !sell.wrong("reference") && <Failed error={sell.error} />}
-                {noDrawer && <TextButton onClick={onDrawer}>Open the drawer</TextButton>}
-              </>
-            )}
-            <div className="actions"><Button type="submit" kind="blue" disabled={!cart.lines.length || (total > 0 && !its.method)} busy={sell.busy}>Take {money(total, club.currency)}</Button><Button onClick={onClose}>Cancel</Button></div>
+    <aside className="desk-sell" aria-label="Sell">
+      <header><h2>{card ? `Sell to ${card.first_name}` : "Sell"}</h2><span className="when-narrow"><IconButton icon="close" label="Close" onClick={onClose} /></span></header>
+      {items.error && !items.data ? <Failed error={items.error} again={() => items.refetch()} /> : !items.data ? <Loading rows={4} /> : !every.length ? <p className="quiet">Nothing is for sale yet. <LinkButton small to="/stock">Add an item</LinkButton></p> : (
+        <>
+          {every.length > SHOWN && <input type="search" aria-label="Find an item" placeholder={`Find one of ${count(every.length)} items`} autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />}
+          <ul className="goods">{matches.slice(0, SHOWN).map((i) => <li key={i.id}><button type="button" onClick={() => { add(i); setText(""); }}><span>{i.name}</span><small>{money(i.price_minor, i.currency)}{i.counted && i.on_hand <= 0 && <span className="problem">, none left</span>}</small></button></li>)}</ul>
+          {!matches.length && <p className="quiet" role="status">Nothing by that name.</p>}
+          {wanted && matches.length > SHOWN && <p className="quiet">{count(matches.length - SHOWN)} more. Type more letters.</p>}
+        </>
+      )}
+      {lines.length > 0 && (
+        <section className="basket" aria-label="Basket">
+          <ul>
+            {lines.map((l) => (
+              <li key={l.item.id}>
+                <span>{l.item.name}</span>
+                <span className="amount"><button type="button" aria-label={`One ${l.item.name} less`} onClick={() => set(l.item.id, l.quantity - 1)}>&minus;</button><b>{l.quantity}</b><button type="button" aria-label={`One more ${l.item.name}`} onClick={() => set(l.item.id, l.quantity + 1)}>+</button></span>
+                <span>{money(l.item.price_minor * l.quantity, club.currency)}</span>
+                <IconButton icon="close" size={14} label={`Remove ${l.item.name}`} onClick={() => set(l.item.id, 0)} />
+              </li>
+            ))}
+          </ul>
+          <dl>{tax > 0 && <div><dt>Tax</dt><dd>{money(tax, club.currency)}</dd></div>}<div className="total"><dt>Total</dt><dd>{money(total, club.currency)}</dd></div></dl>
+          {total > 0 ? <Button kind="blue" onClick={() => { sell.clear(); setAsking(true); }}>Take {money(total, club.currency)}</Button> : <Button kind="blue" busy={sell.busy} onClick={() => sell.go([])}>Hand out</Button>}
+          {account && payer && total > 0 && <Button busy={sell.busy && !asking} onClick={() => sell.go([{ method: "on_account", amount_minor: total, payer_id: payer.person_id }])}>Put on {payer.person_id === card?.person_id ? "the membership" : `${payer.name}'s`} bill</Button>}
+          {problem}
+        </section>
+      )}
+      {sold && !lines.length && <p className="desk-sold" role="status"><strong>{sold.change > 0 ? `Change ${money(sold.change, club.currency)}` : `Sold for ${money(sold.sale.total_minor, club.currency)}`}</strong><small>Receipt {sold.sale.number}</small></p>}
+      {asking && (
+        <Dialog title={`Take ${money(total, club.currency)}`} onClose={() => { setAsking(false); sell.clear(); }}>
+          <form noValidate onSubmit={(e) => e.preventDefault()}>
+            <WayFields its={its} club={club} due={total} wrong={sell.wrong} />
+            {sell.error && !sell.wrong("reference") && <Failed error={sell.error} />}
+            {noDrawer && <TextButton onClick={onDrawer}>Open the drawer</TextButton>}
+            <footer><Button onClick={() => { setAsking(false); sell.clear(); }}>Cancel</Button><Button kind="blue" disabled={!its.method} busy={sell.busy} onClick={() => sell.go(its.payment(total) ?? [])}>Take {money(total, club.currency)}</Button></footer>
           </form>
-        )}
-      </section>
-    </div>
+        </Dialog>
+      )}
+    </aside>
   );
 }

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import api, { ask, Failure, once } from "../../api";
 import { useClub } from "../../club";
 import { moment } from "../../format";
@@ -11,14 +11,16 @@ export type Once = ReturnType<typeof once>;
 export function useChange<I, O>(send: (input: I, key: Once) => Promise<O>, { fresh = [], done }: { fresh?: string[]; done?: (answer: O, input: I) => void } = {}) {
   const client = useQueryClient();
   const [key, setKey] = useState(once);
+  // Two presses can come before the page has drawn the first.
+  const sending = useRef(false);
   const change = useMutation({
     mutationFn: (input: I) => send(input, key),
     // Done, or refused and then put right: either way the next press is a new request. Without an answer it is the same one.
-    onSettled: (_, error) => { if (!error || (error instanceof Failure && error.status > 0)) setKey(once()); },
+    onSettled: (_, error) => { sending.current = false; if (!error || (error instanceof Failure && error.status > 0)) setKey(once()); },
     onSuccess: (answer, input) => { for (const k of fresh) client.invalidateQueries({ queryKey: [k] }); done?.(answer, input); },
   });
   const wrong = (field: string) => (change.error instanceof Failure && change.error.field === field ? change.error.message : undefined);
-  const go = (input: I) => { if (!change.isPending) change.mutate(input); };
+  const go = (input: I) => { if (sending.current) return; sending.current = true; change.mutate(input); };
   return { go, busy: change.isPending, error: change.error, wrong, clear: change.reset };
 }
 

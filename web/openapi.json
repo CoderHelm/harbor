@@ -40199,6 +40199,178 @@
           }
         ]
       }
+    },
+    "/v1/desk/floor": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "operationId": "readFloor",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Floor"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/desk/waiting/take": {
+      "post": {
+        "tags": [
+          "Front desk"
+        ],
+        "operationId": "takeWaiting",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakenWaiting"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakeWaiting"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/desk/waiting/leave": {
+      "post": {
+        "tags": [
+          "Front desk"
+        ],
+        "operationId": "leaveWaiting",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "Done"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaveWaiting"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/desk/loans": {
+      "post": {
+        "tags": [
+          "Front desk"
+        ],
+        "operationId": "lendItem",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Loan"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewLoan"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/desk/loans/{id}/return": {
+      "post": {
+        "tags": [
+          "Front desk"
+        ],
+        "operationId": "takeLoanBack",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          }
+        }
+      }
+    },
+    "/v1/desk/charges": {
+      "post": {
+        "tags": [
+          "Front desk"
+        ],
+        "operationId": "chargeAtDesk",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDeskCharge"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -46632,7 +46804,9 @@
           "household",
           "payers",
           "visits_this_month",
-          "guests_left"
+          "guests_left",
+          "loans",
+          "classes"
         ],
         "properties": {
           "age": {
@@ -46717,6 +46891,24 @@
           "visits_this_month": {
             "type": "integer",
             "format": "int64"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "loans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Loan"
+            }
+          },
+          "classes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TodayClass"
+            }
           }
         }
       },
@@ -48838,7 +49030,10 @@
         "type": "object",
         "required": [
           "person_id",
-          "name"
+          "name",
+          "allowed",
+          "reason",
+          "words"
         ],
         "properties": {
           "birth_date": {
@@ -48879,6 +49074,15 @@
               "string",
               "null"
             ]
+          },
+          "allowed": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "words": {
+            "type": "string"
           }
         }
       },
@@ -59766,6 +59970,31 @@
           "person_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "method_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "declined_on": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "declined_why": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -66218,7 +66447,8 @@
           "tax_rate",
           "counted",
           "on_hand",
-          "version"
+          "version",
+          "sold_lately"
         ],
         "properties": {
           "barcodes": {
@@ -66274,6 +66504,9 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          },
+          "sold_lately": {
+            "type": "integer"
           }
         }
       },
@@ -70231,6 +70464,307 @@
           "version": {
             "type": "string",
             "description": "Sent back to say that the payer agreed to these words and no others."
+          }
+        }
+      },
+      "InLine": {
+        "type": "object",
+        "required": [
+          "person_id",
+          "name",
+          "reason",
+          "words",
+          "since",
+          "mine"
+        ],
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "photo": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "words": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string"
+          },
+          "taken_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mine": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CameIn": {
+        "type": "object",
+        "required": [
+          "entry_id",
+          "happened_at",
+          "how",
+          "fresh"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "happened_at": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "photo": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "how": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "class": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "class_starts_local": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fresh": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Floor": {
+        "type": "object",
+        "required": [
+          "waiting",
+          "came_in",
+          "in_today"
+        ],
+        "properties": {
+          "waiting": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InLine"
+            }
+          },
+          "came_in": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CameIn"
+            }
+          },
+          "in_today": {
+            "type": "integer"
+          }
+        }
+      },
+      "TakeWaiting": {
+        "type": "object",
+        "required": [
+          "club_id"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "leaving": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "over": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TakenWaiting": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "person": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InLine"
+              }
+            ]
+          }
+        }
+      },
+      "LeaveWaiting": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "person_id"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "Loan": {
+        "type": "object",
+        "required": [
+          "id",
+          "item",
+          "lent_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "item": {
+            "type": "string"
+          },
+          "lent_at": {
+            "type": "string"
+          }
+        }
+      },
+      "NewLoan": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "person_id",
+          "item"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "item": {
+            "type": "string"
+          }
+        }
+      },
+      "TodayClass": {
+        "type": "object",
+        "required": [
+          "booking_id",
+          "session_id",
+          "name",
+          "starts_local",
+          "state"
+        ],
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "space": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "starts_local": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
+      "NewDeskCharge": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "person_id",
+          "method_id",
+          "amount_minor",
+          "owed_minor"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "method_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_minor": {
+            "type": "integer"
+          },
+          "owed_minor": {
+            "type": "integer"
+          },
+          "again": {
+            "type": "boolean"
           }
         }
       }

@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
-import { money } from "../../format";
-import { Button, Choose, Dialog, Failed, Field, MoneyField, TextButton, toast } from "../../ui";
+import { date, money } from "../../format";
+import { Button, Choose, Dialog, Failed, Field, MoneyField, Problem, TextButton, toast } from "../../ui";
 import { useChange } from "./common";
 
 type Club = Schemas["Club"];
@@ -44,31 +44,58 @@ export function WayFields({ its, club, due, back, wrong }: { its: ReturnType<typ
   );
 }
 
-/** Money toward what someone owes. */
+const ended: Record<string, string> = { declined: "The payment was declined", pending: "The payment is on its way", missed: "Nothing was taken" };
+
+/** What somebody owes, from the card on file or another way. Enter takes nothing here: money moves by its own button only. */
 export function DeskPayment({ club, point, payer, onClose, onPaid }: { club: Club; point?: string; payer: Schemas["Payer"]; onClose: () => void; onPaid: () => void }) {
   const [amount, setAmount] = useState<number | null>(payer.owes_minor);
+  // A card that was just declined is not the first thing to try again.
+  const [stored, setStored] = useState(Boolean(payer.method_id) && !payer.declined_on);
   const its = useWay(club.id, [], false);
+  const fresh = ["person", "people", "sales", "drawers", "floor"];
   const pay = useChange(({ sum, again }: { sum: number; again?: boolean }, key) => ask(api.POST("/v1/desk/payments", { headers: key, body: { club_id: club.id, point_id: point, person_id: payer.person_id, payments: its.payment(sum) ?? [], owed_minor: payer.owes_minor, again } })), {
-    fresh: ["person", "people", "sales", "drawers"], done: (sale) => { toast(`${money(sale.total_minor, club.currency)} taken. Receipt ${sale.number}.`); onPaid(); },
+    fresh, done: (sale) => { toast(`${money(sale.total_minor, club.currency)} taken. Receipt ${sale.number}.`); onPaid(); },
   });
-  const twice = pay.wrong("again");
+  const charge = useChange(({ sum, again }: { sum: number; again?: boolean }, key) => ask(api.POST("/v1/desk/charges", { headers: key, body: { club_id: club.id, person_id: payer.person_id, method_id: payer.method_id!, amount_minor: sum, owed_minor: payer.owes_minor, again } })), {
+    fresh, done: (p) => { if (p.state === "paid") { toast(`${money(p.amount_minor, club.currency)} taken from ${payer.method}.`); onPaid(); } else setAsked(p); },
+  });
+  const [asked, setAsked] = useState<Schemas["Payment"]>();
+  const now = stored ? charge : pay, twice = now.wrong("again"), sum = amount ?? 0, busy = pay.busy || charge.busy;
   // After a refusal someone else was faster, so the card behind this is read again.
-  const close = () => (pay.error ? onPaid() : onClose());
+  const close = () => (pay.error || charge.error || asked ? onPaid() : onClose());
+  if (asked) {
+    return (
+      <Dialog title={ended[asked.state] ?? "No answer yet"} onClose={close}>
+        <p role="alert">{asked.state === "declined" || asked.state === "missed" ? `${asked.decline_text ?? "The bank said no."} Nothing was taken.` : asked.state === "pending" ? `${money(asked.amount_minor, club.currency)} is on its way from the bank. This takes some days.` : "The payment provider has not answered. Take nothing else until it is known how this one ended."}</p>
+        <footer><Button data-first kind="main" onClick={close}>Close</Button></footer>
+      </Dialog>
+    );
+  }
   if (twice) {
     return (
       <Dialog title="Payment already taken" onClose={close}>
         <p role="alert">{twice}</p>
-        <footer><Button busy={pay.busy} onClick={() => pay.go({ sum: amount ?? 0, again: true })}>Take {money(amount ?? 0, club.currency)} again</Button><Button data-first onClick={close}>Close</Button></footer>
+        <footer><Button busy={now.busy} onClick={() => now.go({ sum, again: true })}>Take {money(sum, club.currency)} again</Button><Button data-first onClick={close}>Close</Button></footer>
       </Dialog>
     );
   }
   return (
     <Dialog title={`Payment from ${payer.name}`} onClose={close}>
-      <form onSubmit={(e) => { e.preventDefault(); if (amount) pay.go({ sum: amount }); }} noValidate>
+      <form onSubmit={(e) => e.preventDefault()} noValidate>
+        {payer.declined_on && <p><Problem>{payer.method ?? "The last payment"} was declined on {date(payer.declined_on)}.</Problem>{payer.declined_why && <small>{payer.declined_why}</small>}</p>}
         <MoneyField label="Amount" currency={club.currency} value={amount} onChange={setAmount} hint={<>Owes {money(payer.owes_minor, club.currency)}. {amount !== payer.owes_minor && <TextButton onClick={() => setAmount(payer.owes_minor)}>Full amount</TextButton>}</>} />
-        <WayFields its={its} club={club} due={amount ?? 0} wrong={pay.wrong} />
-        {pay.error && !pay.wrong("reference") && <Failed error={pay.error} />}
-        <footer><Button onClick={close}>Cancel</Button><Button type="submit" kind="blue" disabled={!amount || !its.method} busy={pay.busy}>Take {amount ? money(amount, club.currency) : "payment"}</Button></footer>
+        {payer.method_id && (
+          <fieldset className="ways"><legend>From</legend>
+            <label><input type="radio" name="from" checked={stored} onChange={() => setStored(true)} />{payer.method}, on file</label>
+            <label><input type="radio" name="from" checked={!stored} onChange={() => setStored(false)} />Other way</label>
+          </fieldset>
+        )}
+        {!stored && <WayFields its={its} club={club} due={sum} wrong={pay.wrong} />}
+        {now.error && !now.wrong("reference") && <Failed error={now.error} />}
+        <footer>
+          <Button onClick={close}>Cancel</Button>
+          <Button kind="blue" disabled={!amount || (!stored && !its.method)} busy={busy} onClick={() => now.go({ sum })}>{stored ? `Charge ${payer.method}, ${money(sum, club.currency)}` : `Take ${money(sum, club.currency)}`}</Button>
+        </footer>
       </form>
     </Dialog>
   );

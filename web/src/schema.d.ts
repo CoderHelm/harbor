@@ -7704,6 +7704,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/desk/floor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readFloor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/waiting/take": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["takeWaiting"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/waiting/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["leaveWaiting"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/loans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["lendItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/loans/{id}/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["takeLoanBack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/charges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["chargeAtDesk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -9888,6 +9984,9 @@ export interface components {
             todos: components["schemas"]["Todo"][];
             /** Format: int64 */
             visits_this_month: number;
+            phone?: string | null;
+            loans: components["schemas"]["Loan"][];
+            classes: components["schemas"]["TodayClass"][];
         };
         DeskFound: {
             guests: components["schemas"]["Guest"][];
@@ -10668,6 +10767,9 @@ export interface components {
             photo?: number | null;
             plan?: string | null;
             state?: string | null;
+            allowed: boolean;
+            reason: string;
+            words: string;
         };
         FoundThere: {
             /** @description The provider's own number for the payment. None when it turned out to be another one. */
@@ -14316,6 +14418,11 @@ export interface components {
             owes_minor: number;
             /** Format: uuid */
             person_id: string;
+            /** Format: uuid */
+            method_id?: string | null;
+            method?: string | null;
+            declined_on?: string | null;
+            declined_why?: string | null;
         };
         /** @description Whether Harbor can collect from one payer after the switch. */
         PayerReady: {
@@ -16403,6 +16510,7 @@ export interface components {
             tax_rate: number;
             /** Format: int32 */
             version: number;
+            sold_lately: number;
         };
         Side: {
             address?: string | null;
@@ -17746,6 +17854,88 @@ export interface components {
             text: string;
             /** @description Sent back to say that the payer agreed to these words and no others. */
             version: string;
+        };
+        InLine: {
+            /** Format: uuid */
+            person_id: string;
+            name: string;
+            photo?: number | null;
+            reason: string;
+            words: string;
+            since: string;
+            taken_by?: string | null;
+            mine: boolean;
+        };
+        CameIn: {
+            /** Format: uuid */
+            entry_id: string;
+            happened_at: string;
+            /** Format: uuid */
+            person_id?: string | null;
+            name?: string | null;
+            photo?: number | null;
+            how: string;
+            note?: string | null;
+            class?: string | null;
+            class_starts_local?: string | null;
+            fresh: boolean;
+        };
+        Floor: {
+            waiting: components["schemas"]["InLine"][];
+            came_in: components["schemas"]["CameIn"][];
+            in_today: number;
+        };
+        TakeWaiting: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            person_id?: string | null;
+            /** Format: uuid */
+            leaving?: string | null;
+            over?: boolean;
+        };
+        TakenWaiting: {
+            person?: null | components["schemas"]["InLine"];
+        };
+        LeaveWaiting: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            person_id: string;
+        };
+        Loan: {
+            /** Format: uuid */
+            id: string;
+            item: string;
+            lent_at: string;
+        };
+        NewLoan: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            person_id: string;
+            item: string;
+        };
+        TodayClass: {
+            /** Format: uuid */
+            booking_id: string;
+            /** Format: uuid */
+            session_id: string;
+            name: string;
+            space?: string | null;
+            starts_local: string;
+            state: string;
+        };
+        NewDeskCharge: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            person_id: string;
+            /** Format: uuid */
+            method_id: string;
+            amount_minor: number;
+            owed_minor: number;
+            again?: boolean;
         };
     };
     responses: never;
@@ -44950,6 +45140,142 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readFloor: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Floor"];
+                };
+            };
+        };
+    };
+    takeWaiting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakeWaiting"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TakenWaiting"];
+                };
+            };
+        };
+    };
+    leaveWaiting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveWaiting"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    lendItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewLoan"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Loan"];
+                };
+            };
+        };
+    };
+    takeLoanBack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    chargeAtDesk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDeskCharge"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
                 };
             };
         };

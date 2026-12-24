@@ -3,19 +3,19 @@ menu: Unpaid bills at the door
 description: Have the desk speak about money that is owed, after two weeks or from the first day.
 order: 50
 who: Any role that can manage doors and entry, such as Club manager
-also: owe debt overdue balance door ask first block entry unpaid suspend access
+also: owe debt overdue balance door check first block entry unpaid suspend access
 ---
 
 # Speak about unpaid bills at the door
 
-When a bill has stayed unpaid for two weeks, the desk says **Ask first** in place of **Come in**, with what is owed.
+When a bill has stayed unpaid for two weeks, the desk says **Check first** in place of **Checked in**, with what is owed.
 
 Staff can take the payment there, or press **Let in anyway** and write why. The reason stays with their name. A door without staff stays closed and sends the person to the desk. Paying ends it at once.
 
 ## Choose another day
 
 1. Open **Billing**, **Setup**.
-2. Find the step **Ask first at the door**.
+2. Find the step **Check first at the door**.
 3. Move it to another day, or take it out and nobody is asked.
 
 ## Ask from the first day

@@ -2,39 +2,73 @@
 description: Scan a card or type a name, and read what Harbor says before somebody walks in.
 order: 10
 who: Any role that can check members in, such as Front desk or Club manager
-also: check in scan card barcode code phone entry visit gate reception come in ask first please wait turn away
+also: check in scan card barcode code phone entry visit gate reception come in check first no entry turn away scanner keyboard keys line queue lend towel photo
 ---
 
 # Let somebody in
 
 You see at once whether somebody may come in, and the visit is written down.
 
-1. Open **Today**, **Front desk**. The first time, choose the club this desk is in.
-2. Scan the card, or the code on the phone. You do not have to click anywhere first.
-3. Without a card, type a few letters of the name and press Enter.
-4. Read the words below the name.
+1. Open **Front desk**. The first time, type the name of the club this desk is in. This computer keeps it.
+2. Scan the card, or the code on the phone. You do not have to click anywhere first, and a scan works at any moment.
+3. Without a card, type a few letters of the name and press Enter. The photo, the birth date and the plan tell two people with one name apart.
+4. Read the band below the name.
 
-![Somebody has scanned a card: the photo, the name, the plan and the words Come in, with the latest entries beside it](../images/desk-light.webp)
+![Somebody was found by name: the name, the plan, the green band May come in and the button Check in, with who waits and who came in at the left](../images/desk-light.webp)
 
 | The desk says | What to do |
 | --- | --- |
-| **Come in** | Nothing. The visit is written down. |
-| **Ask first** | Something has to be settled, such as a paper to sign, a bill that is not paid or a plan for other hours. The black button settles it, such as **Sign here** or **Take payment**. To let the person in without that, press **Let in anyway** and write why. |
-| **Please wait** | No plan opens this club now, or somebody at the club blocked the person. The reason is below. |
+| **Checked in** | Nothing. The visit is written down. |
+| **May come in** | You found them by name. Press **Check in**, or Enter. |
+| **Check first** | Something has to be settled: a paper to sign, a bill that is not paid or a plan for other hours. The black button settles it, such as **Sign here** or **Charge** with the name of the card. |
+| **No entry** | No plan opens this club now, or somebody at the club blocked the person. The reason is there, and the button that solves it, such as **Renew** or **End the freeze**. |
 
-What else needs doing stands under **To do**: a note, a paper to sign, a sum to take. Each has the button that does it.
+To let somebody in although Harbor says no, press **Let in anyway** and choose the reason. Your name stays with it. It takes the right to make exceptions. Without it the desk says to ask a manager.
+
+## When there is a line
+
+Whoever is refused stands at the left under **At the desk**, the longest wait first. Press **Next in line**, or Enter, for the next one. When many wait, they stand together by reason.
+
+With two desks in one club, the other desk sees **With** and your first name beside the person you are seeing to, and gets somebody else. **Take over** is there for when a colleague is called away.
+
+## Work with the keyboard
+
+Every button on the card of a person names its key. `Esc` always goes back to the search.
+
+| Key | What it does |
+| --- | --- |
+| Enter | Checks in, or goes to the next in line |
+| P | Take a payment |
+| L | Let in anyway |
+| S, M | Sign here, or send the link by email |
+| C | Check in to the class they are booked into |
+| F | Freeze, or end the freeze |
+| R | A membership, new or renewed |
+| G | Add a guest |
+| N | New member |
+
+No key takes money by itself. A payment always needs a press on the button with the sum.
+
+## Lend a towel or a lock
+
+Press **Lend** beside **From the desk** and write what they take along. It stands on their card until somebody presses **Give back**.
+
+## Take a photo
+
+Press **Take a photo** under the letters of the name. The browser asks once whether Harbor may use the camera. A computer without one takes a file.
 
 ## What can go wrong
 
 | What you see | What to do |
 | --- | --- |
-| This card is not assigned to anyone. | Type the name, open the person and give them the card there. |
-| The wrong person was let in | Press **Undo** beside the entry under **Latest**. It works for ten minutes. |
-| **Please wait**, because of a block | The desk cannot get past a block. Somebody who may edit members [lifts it](../members/block.md). |
+| This card is not assigned to anyone. | Type the name, open the person and press **Give it to** and their name. |
+| The wrong person was let in | Open them under **Came in** and press **Undo**. It works for ten minutes. |
+| **No entry**, because of a block | The desk cannot get past a block. Somebody who may edit members [lifts it](../members/block.md). |
 
-**See all** under **Latest** opens the list of everybody who came in, with who let them in and why.
+**More**, **Check ins** opens the list of everybody who came in, with who let them in and why.
 
 ## Next
 
+- [Add a new member at the desk](new-member.md)
 - [Bring a guest in](guests.md)
 - [Sell something](sell-something.md)
