@@ -276,12 +276,11 @@ fn what_a_key_can_do_with_money_is_named() {
 }
 
 /// Harmless for a program: it reads what the desk sees, or changes what a member can undo.
-const HARMLESS: [&str; 12] = [
+const HARMLESS: [&str; 11] = [
     "people.read",
     "content.read",
     "content.write",
     "memberships.read",
-    "billing.books",
     "schedule.read",
     "schedule.write",
     "bookings.write",

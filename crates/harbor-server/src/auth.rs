@@ -57,6 +57,7 @@ pub const SENSITIVE: &[&str] = &[
     "people.write",
     "content.publish",
     "billing.read",
+    "billing.books",
     "billing.write",
     "access.manage",
     "imports.run",
