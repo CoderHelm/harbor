@@ -18,7 +18,7 @@ A role is a list of things a person can do, at every club or at the ones you nam
 | Coach | Sees the classes they teach and who is booked, checks people in and takes cover |
 | Finance | Follows the money: invoices, payments, refunds and unpaid balances |
 | Content editor | Writes plans, prices, policies and pages, for someone else to approve |
-| Content approver | Approves and publishes what editors write |
+| Content approver | Approves and publishes what editors write, and sees documents |
 | Read only | Sees members, memberships, balances and the timetable, and changes nothing |
 
 All but Administrator can be changed. Open **Settings**, **Roles** to see and change what each can do.

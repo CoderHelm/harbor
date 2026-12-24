@@ -95,3 +95,7 @@ CREATE TRIGGER text_is_approved BEFORE INSERT OR UPDATE ON documents.template_ve
 
 -- A stop on booking begins today unless it says otherwise, also under the old name, which was a table once.
 ALTER VIEW bookings.booking_block ALTER COLUMN starts_on SET DEFAULT platform.today(NULL);
+
+-- Who approves a paper or a signature rule has to be able to open it. A role somebody already works with stays as it is.
+UPDATE platform.role SET permissions = permissions || '{documents.read}'
+WHERE name = 'Content approver' AND NOT 'documents.read' = ANY(permissions) AND NOT EXISTS (SELECT 1 FROM platform.staff_user);

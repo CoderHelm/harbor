@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { type Browser, type BrowserContext, expect, type Page, type Request, type Response, test } from "@playwright/test";
 import { link, signIn } from "./sign-in";
 
 type Card = { person_id: string; first_name: string; last_name: string; age: number; decision: { allowed: boolean; reason: string } };
@@ -127,6 +127,89 @@ test("a scan shows the person at once, wherever the focus is", async () => {
   await expect(page.getByText(/^Already checked in, /)).toBeVisible();
 });
 
+test("a code is one code, whatever happens while it arrives, and a name typed by hand is none", async () => {
+  const code = await codeOf(member), sent: string[] = [];
+  const heard = (r: Request) => void (r.url().endsWith("/v1/desk/scan") && sent.push((r.postDataJSON() as { text: string }).text));
+  page.on("request", heard);
+  const paused = async (parts: string[]) => {
+    for (const [n, part] of parts.entries()) { if (n) await page.waitForTimeout(150); await page.keyboard.type(part); }
+    await page.waitForTimeout(100);
+    await page.keyboard.press("Enter");
+  };
+  for (const cut of [3, 40]) {
+    sent.length = 0;
+    await openDesk();
+    await paused([code.slice(0, cut), code.slice(cut, 80), code.slice(80)]);
+    await expect(personAt(nameOf(member))).toBeVisible();
+    // The same with somebody open, where the focus is in no field.
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await paused([code.slice(0, cut), code.slice(cut)]);
+    await expect.poll(() => sent).toEqual([code, code]);
+  }
+  // The card of the one before opens in the middle of a scan and takes the focus. Or the field takes it.
+  sent.length = 0;
+  await openDesk();
+  await page.keyboard.type(code.slice(0, 57));
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await scan(code.slice(57));
+  await expect(personAt(nameOf(member))).toBeVisible();
+  await expect(field()).toHaveValue("");
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.type(code.slice(0, 57));
+  await field().evaluate((f) => (f as HTMLElement).focus());
+  await scan(code.slice(57));
+  await expect.poll(() => sent).toEqual([code, code]);
+  await expect(field()).toHaveValue("");
+  sent.length = 0;
+  await openDesk();
+  await page.keyboard.type(member.last_name, { delay: 60 });
+  await page.keyboard.press("Enter");
+  await expect(field()).not.toHaveValue(code);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await openDesk();
+  await page.keyboard.type("Ann", { delay: 90 });
+  await scan(code);
+  await expect.poll(() => sent, "what was typed before a scan is no part of it").toEqual([code]);
+  page.off("request", heard);
+});
+
+test("ten scanned one behind the other all arrive whole, also with slow answers and while something is filled in", async () => {
+  test.setTimeout(300_000);
+  const who = [...(await refused("no_membership", 10)), ...(await refused("ended", 10))].slice(0, 10), codes: string[] = [];
+  expect(who).toHaveLength(10);
+  for (const p of who) codes.push((await get<{ code: string }>(`/v1/people/${p.id}/entry-code`)).code);
+  const sent: string[] = [], heard = (r: Request) => void (r.url().endsWith("/v1/desk/scan") && sent.push((r.postDataJSON() as { text: string }).text));
+  page.on("request", heard);
+  const all = async (note: string) => {
+    sent.length = 0;
+    for (const c of codes) await scan(c);
+    await expect.poll(() => sent, { message: note, timeout: 30_000 }).toEqual(codes);
+  };
+  for (let n = 1; n <= 10; n++) { await openDesk(); await all(`round ${n}`); }
+
+  // Each answer takes another while, so the cards open at any place in a later code.
+  let turn = 0;
+  await page.route("**/v1/desk/scan", async (route) => { await new Promise((go) => setTimeout(go, [40, 700, 5, 260, 1_500][turn++ % 5])); await route.continue(); });
+  for (let n = 1; n <= 3; n++) { await openDesk(); await all(`round ${n} with slow answers`); }
+
+  // What somebody is filling in keeps its words, and the scan goes past it.
+  await openDesk();
+  await page.getByRole("button", { name: "Add a guest" }).click();
+  const name = page.getByRole("dialog").getByLabel("Name", { exact: true });
+  await name.fill("Bram");
+  await all("with a dialog open");
+  await expect(name).toHaveValue("Bram");
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).focus();
+  await all("with a button of the dialog in focus");
+  await expect(name).toHaveValue("Bram");
+  await page.unrouteAll({ behavior: "wait" });
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  page.off("request", heard);
+  const { waiting } = await get<{ waiting: { person_id: string }[] }>(`/v1/desk/floor?club_id=${club}`);
+  expect(waiting.map((w) => w.person_id)).toEqual(expect.arrayContaining(who.map((p) => p.id)));
+});
+
 test("a code made of the letters of the buttons opens its person and presses nothing", async () => {
   const letters = "PLBGNFSV";
   const given = await page.request.post(`/v1/people/${member.person_id}/cards`, { headers: { "x-harbor-request": "1", "Idempotency-Key": crypto.randomUUID() }, data: { value: letters, kind: "card" } });
@@ -224,7 +307,7 @@ test("somebody another desk has is not taken by accident, and can be taken over"
   await expect(page.getByText("With Priya Santoro.")).toBeVisible();
   const [taken] = await Promise.all([page.waitForRequest("**/v1/desk/waiting/take"), page.getByRole("button", { name: "Take over" }).click()]);
   expect(taken.postDataJSON()).toMatchObject({ person_id: first!.person_id, over: true });
-  await page.unroute("**/v1/desk/floor?*");
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("forty in line are grouped by what is in the way", async () => {
@@ -540,17 +623,23 @@ test("a whole morning at the desk, from the first scan to a line of ten", async 
   for (const p of ten) await expect(line().getByRole("button", { name: new RegExp(p.name) }).first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(field()).toBeFocused();
+  // Nobody who was passed over stays with this desk, or another one would leave them standing.
+  await expect.poll(async () => (await get<{ waiting: { mine: boolean }[] }>(`/v1/desk/floor?club_id=${club}`)).waiting.filter((w) => w.mine).length).toBe(0);
   await axe();
   await pictures("desk-line-of-ten", page, large);
   const heard = changes(), seen = new Set<string>();
   const { waiting } = await get<{ waiting: unknown[] }>(`/v1/desk/floor?club_id=${club}`);
+  // The desk also marks whoever stands open as its own. That names the person, and calling the next one does not.
+  const called = (r: Response) => r.url().includes("/v1/desk/waiting/take") && r.ok() && !(r.request().postDataJSON() as { person_id?: string }).person_id;
   for (let n = 0; n < waiting.length; n++) {
     // Two people can have the same name, so they are told apart by who they are.
-    const [took, card] = await Promise.all([
-      page.waitForResponse((r) => r.url().includes("/v1/desk/waiting/take") && r.ok()), page.waitForResponse((r) => r.url().includes("/v1/desk/people/") && r.ok()), page.keyboard.press("Enter"),
-    ]);
+    const cards: string[] = [], read = (r: Response) => void (r.url().includes("/v1/desk/people/") && r.ok() && cards.push(r.url()));
+    page.on("response", read);
+    const [took] = await Promise.all([page.waitForResponse(called), page.keyboard.press("Enter")]);
     const { person } = (await took.json()) as { person: { person_id: string; name: string } };
-    expect(card.url()).toContain(person.person_id);
+    // The card of the person before may be read again in the same moment, so this waits for the right one.
+    await expect.poll(() => cards.some((url) => url.includes(person.person_id)), { message: `the card of ${person.name} is read` }).toBe(true);
+    page.off("response", read);
     expect(seen).not.toContain(person.person_id);
     await expect(personAt(person.name)).toBeVisible();
     seen.add(person.person_id);
@@ -699,6 +788,49 @@ test("a club chooses how its papers are signed and how long they are kept", asyn
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Only after staff record proof")).toBeVisible();
   await expect(page.getByText("Waivers", { exact: true })).toBeVisible();
+});
+
+test("a rule shows the people behind its numbers, and offers only what it does", async () => {
+  type Row = { id: string; document: string; must_sign: number; signed: number; when: string };
+  const { rows } = await get<{ rows: Row[] }>("/v1/signature-rules/page");
+  const rule = rows.find((r) => r.must_sign > r.signed)!;
+  expect(rule, "the demo has a rule somebody has not signed for").toBeTruthy();
+  await page.goto(`/documents?rule=${rule.id}`);
+  const views = page.getByRole("navigation", { name: "People of this rule" });
+  await expect(page.getByRole("table", { name: "Have not signed" }).getByRole("row").nth(1)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: rule.document })).toBeVisible();
+  await axe();
+  await pictures("rule-people", page, large);
+  await views.getByRole("link", { name: "Must sign" }).click();
+  await expect(page.getByRole("table", { name: "Must sign" })).toBeVisible();
+  await views.getByRole("link", { name: "Age not known" }).click();
+  await expect(page.getByRole("table", { name: "Age not known" }).or(page.getByText("Every age is known"))).toBeVisible();
+  await pictures("rule-ages");
+  // The page of the rule itself promises only what the desk does.
+  await page.getByRole("link", { name: "Signature rule", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/signature-rules/${rule.id}$`));
+  await expect(page.getByLabel("Up to age")).toHaveValue("17");
+  const when = page.getByLabel("When it must be signed");
+  await expect(when).toBeVisible();
+  const offered = await when.locator("option").allTextContents();
+  expect(offered.filter((o) => o !== "Before the first visit" && o !== "Reminder only")).toEqual([]);
+  await axe();
+  await pictures("rule-page", page, large);
+  // A new rule is asked for beside the list, and opens once it is there.
+  await page.goto("/signature-rules");
+  await page.getByRole("button", { name: "New rule" }).click();
+  const dialog = page.getByRole("dialog", { name: "Require a signature" });
+  await dialog.getByLabel("Up to age").fill("17");
+  await axe();
+  await pictures("rule-new");
+  await dialog.getByLabel("Up to age").fill("170");
+  await dialog.getByRole("button", { name: "Require it" }).click();
+  await expect(dialog.getByText("Use an age from 0 to 150.")).toBeVisible();
+  await dialog.getByLabel("Up to age").fill("17");
+  await dialog.getByLabel("From age").fill("16");
+  await dialog.getByRole("button", { name: "Require it" }).click();
+  await expect(page).toHaveURL(/\/signature-rules\/[0-9a-f-]{36}$/);
+  await expect(page.getByRole("heading", { level: 1 })).not.toHaveText("\u00a0");
 });
 
 test("a new text says who has to sign again before it is published", async () => {

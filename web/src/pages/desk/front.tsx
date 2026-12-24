@@ -116,19 +116,24 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   // Who waits is seen to by one desk at a time.
   const floor = useFloor(club.id), row = floor.data?.waiting.find((w) => w.person_id === person);
   const elsewhere = row?.taken_by && !row.mine ? row.taken_by : undefined;
-  const take = useCallback((id: string, over: boolean) => ask(api.POST("/v1/desk/waiting/take", { headers: once(), body: { club_id: club.id, person_id: id, over } })).then(refresh, refresh), [club.id, refresh]);
   const free = row !== undefined && !row.taken_by;
+  /** Everybody this desk has taken. Whoever does not stand here any more is left, also when the answer to taking them came late. */
+  const holds = useRef(new Set<string>()), here = useRef<string>(undefined), coming = useRef<string>(undefined);
+  here.current = person;
+  const leave = useCallback((id: string) => { holds.current.delete(id); ask(api.POST("/v1/desk/waiting/leave", { headers: once(), body: { club_id: club.id, person_id: id } })).then(refresh, () => undefined); }, [club.id, refresh]);
+  const take = useCallback((id: string, over: boolean) => ask(api.POST("/v1/desk/waiting/take", { headers: once(), body: { club_id: club.id, person_id: id, over } }))
+    .then(() => { holds.current.add(id); if (here.current !== id && coming.current !== id) leave(id); else refresh(); }, refresh), [club.id, leave, refresh]);
   useEffect(() => { if (person && free) take(person, false); }, [person, free, take]);
-  const held = useRef<string>(undefined), passed = useRef<string>(undefined);
-  if (row?.mine) held.current = person;
+  const mine = row?.mine === true;
   useEffect(() => {
-    passed.current = undefined;
-    if (!person) return;
-    return () => { if (held.current === person && passed.current !== person) ask(api.POST("/v1/desk/waiting/leave", { headers: once(), body: { club_id: club.id, person_id: person } })).then(refresh, () => undefined); };
-  }, [person, club.id, refresh]);
+    if (person && mine) holds.current.add(person);
+    if (person === coming.current) coming.current = undefined;
+    for (const id of [...holds.current]) if (id !== person && id !== coming.current) leave(id);
+  }, [person, mine, leave]);
+  useEffect(() => () => { for (const id of [...holds.current]) leave(id); }, [leave]);
   const next = useMutation({
     mutationFn: (leaving?: string) => ask(api.POST("/v1/desk/waiting/take", { headers: once(), body: { club_id: club.id, leaving, over: false } })),
-    onSuccess: ({ person: w }, leaving) => { passed.current = leaving; if (w) read(w.person_id, w.name); else { clear(); refresh(); } },
+    onSuccess: ({ person: w }, leaving) => { if (leaving) holds.current.delete(leaving); if (w) { coming.current = w.person_id; holds.current.add(w.person_id); } if (w) read(w.person_id, w.name); else { clear(); refresh(); } },
     onError: setError,
   });
   const goNext = () => { if (!next.isPending) safely(() => next.mutate(person)); };

@@ -860,6 +860,28 @@ async fn a_member_is_found_where_their_plan_works(pool: PgPool) {
     assert_eq!(finds(&at_west).await, (404, 0));
 }
 
+/// Whether an approver may open a paper, once the step that gives papers one home ran.
+async fn approver_opens_papers(pool: &PgPool, people: &str) -> bool {
+    let one_home = harbor::db::MIGRATIONS.iter().find(|m| m.description == "one home").unwrap().version;
+    for m in harbor::db::MIGRATIONS.iter() {
+        if m.version == one_home {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(people.to_string())).execute(pool).await.unwrap();
+        }
+        sqlx::raw_sql(m.sql.clone()).execute(pool).await.unwrap();
+    }
+    sqlx::query_scalar("SELECT 'documents.read' = ANY(permissions) FROM platform.role WHERE name = 'Content approver'").fetch_one(pool).await.unwrap()
+}
+
+#[sqlx::test(migrations = false)]
+async fn who_approves_papers_can_open_them_in_a_new_organization(pool: PgPool) {
+    assert!(approver_opens_papers(&pool, "").await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_role_people_already_have_gets_nothing_from_an_update(pool: PgPool) {
+    assert!(!approver_opens_papers(&pool, "INSERT INTO platform.staff_user (id, email, name) VALUES (gen_random_uuid(), 'ada@example.com', 'Ada')").await);
+}
+
 /// Papers and messages were once written as content too. What a club wrote then is still there to read.
 #[sqlx::test(migrations = false)]
 async fn what_was_written_about_papers_and_messages_stays_readable(pool: PgPool) {
