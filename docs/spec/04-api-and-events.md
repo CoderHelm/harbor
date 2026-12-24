@@ -42,6 +42,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `imports.run` | Checking and running imports |
 | `export.read` | Taking all data out |
 | `audit.read` | Reading the audit log |
+| `reports.read` | Reading reports, which count whole clubs, beside the permission for what they count: `memberships.read` or `schedule.read`. Rows about members also take `people.read` |
 | `staff.manage` | Inviting staff and giving roles, never more than one holds |
 | `settings.manage` | Sign-in providers, keys, session times, updates and how a club bills |
 

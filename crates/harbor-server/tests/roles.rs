@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use common::{Browser, Client, actor, app, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Any, Bills, Both, May, Nothing, PersonOnly, SignedIn};
+use routes::Asks::{Any, Bills, Both, May, Nothing, PersonOnly, Report, SignedIn};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -73,12 +73,13 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         May(p, _) => vec![*p],
         Both(p, q) => vec![*p, *q],
         Bills(_) => vec!["billing.write", "billing.read"],
+        Report(p) => vec!["reports.read", *p],
         Any(list) => list.to_vec(),
         _ => vec![],
     };
     // Everything a route needs at once, or each thing that is enough by itself.
     let ways = |a: &Asks| match inside(a) {
-        Both(..) | Bills(_) => vec![needs(a)],
+        Both(..) | Bills(_) | Report(_) => vec![needs(a)],
         _ => needs(a).into_iter().map(|p| vec![p]).collect(),
     };
     let needed: BTreeSet<&str> = table.iter().flat_map(|r| needs(&r.1)).collect();
@@ -154,7 +155,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             // The same at one club only. What names a club names another one here.
             let r = ask(at_one).await;
             let refused = (r.status.as_u16(), &r.body["type"]) == (403, &json!("forbidden"));
-            let passes = matches!(asks, May(_, Its) | Bills(Its) | Any(_));
+            let passes = matches!(asks, May(_, Its) | Bills(Its) | Report(_) | Any(_));
             assert_eq!(refused, !passes, "{name} with {way:?} at one club: {} {}", r.status, r.body);
         }
     }

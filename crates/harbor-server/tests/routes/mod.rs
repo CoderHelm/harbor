@@ -28,6 +28,8 @@ pub enum Asks {
     Both(&'static str, &'static str),
     /// Billing a whole club: `billing.write` there, and for a person `billing.read` as well.
     Bills(Where),
+    /// A report: `reports.read` and this, at the clubs somebody has both for.
+    Report(&'static str),
     /// One of these is enough, at the club of the record.
     Any(&'static [&'static str]),
     /// The same as the line inside, and never for a key, whatever it was given.

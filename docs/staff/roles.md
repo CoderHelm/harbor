@@ -38,6 +38,8 @@ Two permissions share the look at money:
 | See one member's balance, bills and payments | The **Payments** page of a member, and their invoices | Front desk, Member services, Read only, Finance, Club manager |
 | See billing for the whole club | Everything under **Billing**, lists of who owes, and totals. It includes the first one | Finance, Club manager |
 
+See reports about whole clubs lets somebody read how many joined, cancelled and came to classes. Each report also takes the permission for what it counts, so Finance sees memberships, Schedule manager sees class attendance, and Club manager sees both.
+
 An update of Harbor never changes what your people can do without asking. When a new permission would suit a role, or a role can do more than its work needs, **Roles** asks you once. Until you answer, the role stays as it is.
 
 ## Create a role

@@ -165,11 +165,15 @@ async fn an_update_leaves_everybody_what_they_could_do(pool: PgPool) {
         }
         if may.contains("billing.read") {
             may.insert("accounts.read".into());
+            if name.starts_with("role ") {
+                may.insert("reports.read".into());
+            }
         }
         assert_eq!(has, &may, "{name}");
     }
-    let offered: Vec<(String, Vec<String>)> = sqlx::query_as("SELECT name, offered FROM platform.role WHERE offered <> '{}'").fetch_all(&pool).await.unwrap();
-    assert_eq!(offered, [("Front desk".to_string(), vec!["memberships.sell".to_string()])]);
+    let offered: Vec<(String, Vec<String>)> =
+        sqlx::query_as("SELECT name, offered FROM platform.role WHERE offered <> '{}' ORDER BY name").fetch_all(&pool).await.unwrap();
+    assert_eq!(offered, [("Front desk".to_string(), vec!["memberships.sell".to_string()]), ("Schedule manager".to_string(), vec!["reports.read".to_string()])]);
     let away: Vec<(String, String)> =
         sqlx::query_as("SELECT name, array_to_string(offered_away, ' ') FROM platform.role WHERE offered_away <> '{}' ORDER BY name")
             .fetch_all(&pool)
@@ -179,9 +183,9 @@ async fn an_update_leaves_everybody_what_they_could_do(pool: PgPool) {
     assert_eq!(
         away,
         [
-            ("Front desk", "billing.read content.read"),
-            ("Member services", "billing.read billing.books content.read"),
-            ("Read only", "billing.read"),
+            ("Front desk", "billing.read reports.read content.read"),
+            ("Member services", "billing.read billing.books reports.read content.read"),
+            ("Read only", "billing.read reports.read"),
             ("Schedule manager", "content.read"),
         ]
     );
@@ -191,7 +195,7 @@ async fn an_update_leaves_everybody_what_they_could_do(pool: PgPool) {
     let ada = Browser::staff(&app, "ada@example.com", &[("Administrator", None)]).await;
     let roles = ada.get("/v1/roles").await.body;
     let desk = roles["roles"].as_array().unwrap().iter().find(|r| r["name"] == "Front desk").unwrap().clone();
-    assert_eq!((&desk["offered"], &desk["offered_away"]), (&json!(["memberships.sell"]), &json!(["billing.read", "content.read"])));
+    assert_eq!((&desk["offered"], &desk["offered_away"]), (&json!(["memberships.sell"]), &json!(["billing.read", "reports.read", "content.read"])));
     let same = json!({ "name": desk["name"], "about": desk["about"], "permissions": desk["permissions"] });
     let kept = ada.send("PUT", &format!("/v1/roles/{}", desk["id"].as_str().unwrap()), desk["version"].as_i64(), Some(same)).await;
     assert_eq!((kept.status.as_u16(), &kept.body["offered"], &kept.body["offered_away"]), (200, &json!([]), &json!([])), "{}", kept.body);
@@ -210,6 +214,8 @@ async fn a_new_organization_begins_with_a_desk_that_sells(pool: PgPool) {
         let has = &has[&format!("role {name}")];
         assert!(has.contains("accounts.read") && !has.contains("billing.read"), "{name}");
     }
+    let reports: BTreeSet<&str> = has.iter().filter(|(_, may)| may.contains("reports.read")).map(|(name, _)| name.as_str()).collect();
+    assert_eq!(reports, BTreeSet::from(["role Club manager", "role Finance", "role Schedule manager"]));
     let offered: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.role WHERE offered <> '{}' OR offered_away <> '{}'").fetch_one(&pool).await.unwrap();
     assert_eq!(offered, 0);
 }
