@@ -23239,6 +23239,13 @@
           "updated_at"
         ],
         "properties": {
+          "cadence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How often it is paid, for a plan and for the price of one: `monthly`, `yearly` or `once`."
+          },
           "clubs": {
             "type": "array",
             "items": {

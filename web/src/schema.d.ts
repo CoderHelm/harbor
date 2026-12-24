@@ -7179,6 +7179,8 @@ export interface components {
             note?: string | null;
         };
         ContentRow: {
+            /** @description How often it is paid, for a plan and for the price of one: `monthly`, `yearly` or `once`. */
+            cadence?: string | null;
             /** @description None is every club. */
             clubs: string[];
             draft?: components["schemas"]["ContentStatus"] | null;

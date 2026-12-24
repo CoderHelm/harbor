@@ -107,6 +107,10 @@ test("the menu shows a role what the server lets it read, and nothing else", asy
       const answer = await theirs.request.get(path);
       if (answer.ok()) expect.soft(amounts(await answer.json()), `${role}: ${path}`).toEqual([]);
     }
+    if (role.startsWith("Content")) for (const to of ["/plans", "/prices"]) {
+      await theirs.goto(to);
+      await expect.soft(theirs.getByRole("table").getByText(/\$[\d,.]+ a month/).first(), `${role}: ${to}`).toBeVisible();
+    }
     for (const to of ["/settings/clubs", "/settings/clubs/new"]) {
       await reads(theirs, to);
       await expect.soft(barred(theirs), `${role}: ${to}`).toBeVisible();
