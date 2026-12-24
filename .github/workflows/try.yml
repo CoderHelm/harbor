@@ -1,0 +1,244 @@
+name: Whole
+
+on:
+  push:
+    branches: ["try-roles-and-money-all"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: whole-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  DATABASE_URL: postgres://harbor:harbor@127.0.0.1:5432/harbor
+
+jobs:
+  workflows:
+    name: Workflow security
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # Actions pinned by commit, no untrusted text in scripts, no more permission than needed.
+      - name: zizmor
+        run: |
+          pip install --quiet zizmor==1.33.1
+          zizmor --offline .github
+      - name: actionlint
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          curl --proto =https -fsSL -o "$RUNNER_TEMP/al.tgz" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/al.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/al.tgz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+  rust-checks:
+    name: Rust, before the tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services: &database
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: harbor
+          POSTGRES_PASSWORD: harbor
+        ports: ["5432:5432"]
+        # The usual 64 MB ran out in a run where many tests failed, and hid why they did.
+        options: --shm-size 256m --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      # HEAD^1 is main before this change, for a pull request and for a merge alike.
+      - name: An updated Harbor has the database of a new one
+        run: bash crates/harbor-server/migrations.sh HEAD^1
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets --features aws -- -D warnings
+      - name: The written format and the API description are current
+        if: ${{ !cancelled() }}
+        run: |
+          cargo run --locked --features aws -- import format > docs/import-format-v1.md
+          cargo run --locked --features aws -- openapi > web/openapi.json
+          git diff --exit-code
+      - name: Both as this change makes them
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api
+          path: |
+            web/openapi.json
+            docs/import-format-v1.md
+          retention-days: 7
+
+  rust-tests:
+    name: Rust tests, part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    services: *database
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # What a test writes is gone with the machine, so nothing waits for the disk.
+      - name: A database that is not kept
+        run: |
+          for off in fsync full_page_writes synchronous_commit; do psql "$DATABASE_URL" -qc "ALTER SYSTEM SET $off = off"; done
+          psql "$DATABASE_URL" -qc "SELECT pg_reload_conf()"
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust-tests
+          save-if: ${{ matrix.part == 1 }}
+      - run: .github/rust-tests.sh ${{ matrix.part }} 4
+
+  # The one name that has to be green before a change goes into main.
+  rust:
+    name: Rust
+    needs: [rust-checks, rust-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part is green
+        env:
+          CHECKS: ${{ needs.rust-checks.result }}
+          TESTS: ${{ needs.rust-tests.result }}
+        run: |
+          echo "before the tests: $CHECKS, tests: $TESTS"
+          [ "$CHECKS" = success ] && [ "$TESTS" = success ]
+
+  web:
+    name: Web
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services: *database
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # What a test writes is gone with the machine, so nothing waits for the disk.
+      - name: A database that is not kept
+        run: |
+          for off in fsync full_page_writes synchronous_commit; do psql "$DATABASE_URL" -qc "ALTER SYSTEM SET $off = off"; done
+          psql "$DATABASE_URL" -qc "SELECT pg_reload_conf()"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+        working-directory: web
+      - name: Types come from the API description
+        working-directory: web
+        run: npm run api && git diff --exit-code src/schema.d.ts
+      - run: npm run build
+        working-directory: web
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: In a browser, with the invented demo club
+        run: |
+          ./target/debug/harbor demo
+          ./target/debug/harbor serve > "$RUNNER_TEMP/harbor.log" 2>&1 &
+          curl --retry 20 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4600/v1/health
+          psql "$DATABASE_URL" -qc "CREATE DATABASE harbor_demo"
+          DATABASE_URL="${DATABASE_URL%/*}/harbor_demo" HARBOR_FILES="$RUNNER_TEMP/demo-files" ./target/debug/harbor serve --demo --listen 127.0.0.1:4617 > "$RUNNER_TEMP/demo.log" 2>&1 &
+          curl --retry 90 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4617/v1/health
+          psql "$DATABASE_URL" -qc "CREATE DATABASE harbor_teams"
+          export HARBOR_TEAMS_FILES="$RUNNER_TEMP/teams-files"
+          DATABASE_URL="${DATABASE_URL%/*}/harbor_teams" HARBOR_FILES="$HARBOR_TEAMS_FILES" ./target/debug/harbor serve --teams teams.localhost:4627 --sign-up https://example.com/terms --listen 127.0.0.1:4627 > "$RUNNER_TEMP/teams.log" 2>&1 &
+          curl --retry 90 --retry-delay 1 --retry-connrefused -fsS -H "Host: teams.localhost:4627" http://127.0.0.1:4627/v1/health
+          npm --prefix web test
+      - name: Every page as a picture
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens
+          path: web/shots
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: What the browser did
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: traces
+          path: web/test-results
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: What Harbor said
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP/harbor.log" "$RUNNER_TEMP/demo.log" "$RUNNER_TEMP/teams.log"
+
+  infra:
+    name: Infrastructure
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: npm test
+        working-directory: infra
+      - run: npm test
+        working-directory: installer
+      - run: shellcheck install.sh infra/package.sh infra/fetch-release.sh .github/rust-tests.sh
+      - name: CloudFormation accepts the template
+        run: |
+          pip install --quiet cfn-lint==1.64.0
+          printf 'not a program' > "$RUNNER_TEMP/harbor.zip"
+          node infra/build.mjs --version v0.0.0 --program "$RUNNER_TEMP/harbor.zip" --out "$RUNNER_TEMP/dist"
+          cfn-lint -r us-east-1 -r eu-west-1 -t "$RUNNER_TEMP/dist/harbor.json"
+          cfn-lint -r us-east-1 -t infra/deploys/template.yaml
+
+  site:
+    name: Website
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: npm ci
+        working-directory: site
+      - run: npx playwright install --with-deps chromium
+        working-directory: site
+      - name: Links, pages, accessibility and the front door
+        run: npm test
+        working-directory: site
+      - run: shellcheck site/infra/deploy.sh
+      - name: CloudFormation accepts the template
+        run: |
+          pip install --quiet cfn-lint==1.64.0
+          cfn-lint -t site/infra/template.yaml
