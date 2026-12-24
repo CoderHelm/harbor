@@ -113,6 +113,8 @@ if [ "${PROOF_PATH:-}" = aws ]; then
   # A server of several teams has another way in there, for which there is no stand-in, and the program
   # from before is only told of as a server. tally.py knows the same names.
   set -- --skip power_was_cut --skip the_preview_did_not_show --skip at_stripe
+  # Nothing waits on its way to a provider where the server asks by itself.
+  prove stopped
   prove functions
 else
   set --
@@ -131,7 +133,6 @@ prove waiting "$@"
 prove changed "$@"
 prove crossed "$@"
 prove settlement "$@"
-prove stopped "$@"
 prove worlds "$@"
 prove beside "$@"
 prove companies_beside "$@"

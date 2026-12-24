@@ -26,7 +26,7 @@ def meant_for(path, part, story):
         return False
     if path == "aws":
         return part not in ("teams", "updated") and not any(word in story for word in ("power_was_cut", "the_preview_did_not_show", "at_stripe"))
-    return part != "functions"
+    return part not in ("functions", "stopped")
 
 
 def there_are():
