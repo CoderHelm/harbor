@@ -19,6 +19,7 @@ pub fn routes() -> Vec<Route> {
         ("tracePayout", May("billing.read", Its), none()),
         ("listOpenMoney", May("billing.read", Its), none()),
         ("takeCareOfOpenMoney", May("billing.write", Its), json!({})),
+        ("closeOpenMoney", person(May("billing.write", Its)), x.clone()),
         ("listMoneyLines", May("billing.read", Its), json!("number=billed&from=2030-01-01&to=2030-01-31")),
         ("readLedger", May("billing.read", Named), club()),
         ("readJournal", May("billing.read", Named), days()),

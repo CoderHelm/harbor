@@ -23,7 +23,7 @@ async fn paid_out(w: &World, name: &str, day: u64, lines: Vec<PayoutLine>) {
 }
 
 fn sum(rows: &Value, field: &str) -> i64 {
-    rows.as_array().unwrap().iter().map(|r| r[field].as_i64().unwrap()).sum()
+    rows.as_array().unwrap().iter().map(|r| r[field].as_i64().unwrap_or(0)).sum()
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -55,10 +55,11 @@ async fn a_payout_is_the_sum_of_its_lines(pool: PgPool) {
     assert_eq!(w.get(&format!("/v1/money/payouts?from={}", month().0 + Days::new(3))).await["total"], 1);
 
     let path = format!("/v1/money/payouts/{}", first["id"].as_str().unwrap());
-    let (mut net, mut seen, mut after) = (0, 0, String::new());
+    let (mut net, mut seen, mut unnamed, mut after) = (0, 0, false, String::new());
     loop {
         let page = w.get(&format!("{path}?limit=2{after}")).await;
         net += sum(&page["rows"], "gross_minor") - sum(&page["rows"], "fee_minor");
+        unnamed |= page["rows"].as_array().unwrap().iter().any(|r| r["gross_minor"] == 700 && r["fee_minor"].is_null());
         seen += page["rows"].as_array().unwrap().len() as i64;
         for row in page["rows"].as_array().unwrap().iter().filter(|r| r["payment_id"].is_string()) {
             assert!(row["invoice"].is_string() && row["payer"].is_string(), "from the payout to the bill: {row}");
@@ -68,6 +69,7 @@ async fn a_payout_is_the_sum_of_its_lines(pool: PgPool) {
             None => break,
         }
     }
+    assert!(unnamed, "a fee nobody named is not shown as nothing");
     assert_eq!((net, json!(seen)), (number("net_minor"), first["lines"].clone()));
 
     Browser::staff(&app, "ada@example.com", &[]).await;

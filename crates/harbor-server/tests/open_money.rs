@@ -5,8 +5,8 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{World, month, world};
-use common::{app, with_person};
+use billing_help::{World, club, month, world};
+use common::{Browser, app, with_person};
 use harbor::billing::provider::{About, Payout, PayoutLine};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -106,4 +106,52 @@ async fn somebody_takes_care_and_everybody_sees_who(pool: PgPool) {
     let reader = with_person(&w.app, &["billing.read"]).await;
     assert_eq!(billing_help::send(&reader, "POST", &path, json!({}), None).await.status, StatusCode::FORBIDDEN);
     assert_eq!(reader.get("/v1/money/open?scope=club:nowhere").await.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_is_closed_keeps_the_reason_and_the_name(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    w.billed().await;
+    days_pass(&w, 8).await;
+    let id = w.last(0).await.0;
+    let path = format!("/v1/money/open/on_its_way/{id}/close");
+    let entries = "SELECT count(*) FROM billing.ledger_line WHERE club_id = $1";
+    let (before, owed) = (w.number(entries).await, w.owes(0).await);
+    assert_eq!(w.ask("POST", &path, json!({ "reason": " " })).await.status, StatusCode::UNPROCESSABLE_ENTITY, "why has to be said");
+    w.done("POST", &path, json!({ "reason": "Paid out by check in May" })).await;
+    assert_eq!(kinds(&open(&w).await), [("on_its_way", 1)]);
+    let closed = w.get("/v1/money/open?closed=true").await;
+    let row = &closed["rows"][0];
+    assert_eq!((&closed["total"], &row["closed_why"]), (&json!(1), &json!("Paid out by check in May")));
+    assert!(row["closed_by"].as_str().is_some_and(|by| !by.is_empty()) && row["closed_at"].is_string());
+    assert_eq!((w.number(entries).await, w.owes(0).await), (before, owed), "no money moved");
+    let said: Value = sqlx::query_scalar("SELECT after FROM platform.audit_log WHERE action = 'open_money.closed'").fetch_one(&w.pool).await.unwrap();
+    assert_eq!((&said["reason"], &said["amount_minor"]), (&json!("Paid out by check in May"), &json!(12_900)));
+
+    // It was closed for this sum and no other.
+    w.done("POST", &format!("/v1/payments/{id}/refunds"), json!({ "amount_minor": 900, "reason": "Closed pool" })).await;
+    assert_eq!(kinds(&open(&w).await), [("on_its_way", 2)]);
+
+    let wire = json!({ "club_id": w.club, "kind": "wire", "amount_minor": 900, "received_on": month().0, "payment_ids": [] });
+    let wire = w.done("POST", "/v1/billing/deposits", wire).await["id"].as_str().unwrap().to_string();
+    let r = w.ask("POST", &format!("/v1/money/open/deposit/{wire}/close"), json!({ "reason": "Fine" })).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "money without an owner needs one");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_sees_or_closes_what_is_open_at_another_club(pool: PgPool) {
+    let app = app(pool);
+    let (here, there) = (world(app.clone(), &["good"]).await, club(app.clone(), "b", &["good", "good"]).await);
+    here.billed().await;
+    there.billed().await;
+    days_pass(&here, 8).await;
+    Browser::staff(&app, "ada@example.com", &[]).await;
+    let desk = Browser::staff(&app, "grace@example.com", &[("Finance", Some(vec![here.club]))]).await;
+    let mine = desk.get("/v1/money/open").await.body;
+    assert_eq!((&mine["total"], kinds(&mine), &mine["rows"][0]["club_id"]), (&json!(1), vec![("on_its_way", 1)], &json!(here.club)));
+    assert_eq!(here.get("/v1/money/open").await["total"], 3);
+    assert_eq!(desk.get(&format!("/v1/money/open?scope=club:{}", there.club)).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let theirs = format!("/v1/money/open/on_its_way/{}", there.last(0).await.0);
+    assert_eq!(desk.post(&theirs, json!({})).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(desk.post(&format!("{theirs}/close"), json!({ "reason": "Fine" })).await.status, StatusCode::NOT_FOUND);
 }

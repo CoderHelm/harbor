@@ -157,7 +157,8 @@ pub struct PaidOutLine {
     pub kind: String,
     pub provider_ref: Option<String>,
     pub gross_minor: i64,
-    pub fee_minor: i64,
+    /// Empty when the payout names none for this line.
+    pub fee_minor: Option<i64>,
     /// The payment, also for a refund or a dispute of it.
     pub payment_id: Option<Uuid>,
     pub payer: Option<String>,
@@ -190,7 +191,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     caller.need_of("billing.read", payout.club_id, "payout")?;
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let mut rows: Vec<PaidOutLine> = sqlx::query_as(fixed(format!(
-        "SELECT l.id, l.kind, l.provider_ref, l.gross_minor, l.fee_minor, p.id AS payment_id, {PAYER} AS payer, i.id AS invoice_id, i.prefix || lpad(i.number::text, 5, '0') AS invoice,
+        "SELECT l.id, l.kind, l.provider_ref, l.gross_minor, nullif(l.fee_minor, 0) AS fee_minor, p.id AS payment_id, {PAYER} AS payer, i.id AS invoice_id, i.prefix || lpad(i.number::text, 5, '0') AS invoice,
            l.problem, l.unmatched_minor, l.settled_note, l.settled_by ->> 'name' AS settled_by
          FROM (SELECT * FROM billing.payout_line WHERE payout_id = $1 AND ($2::uuid IS NULL OR id > $2) ORDER BY id LIMIT $3) l
          LEFT JOIN billing.payment p ON p.id = coalesce(l.payment_id, (SELECT payment_id FROM billing.refund WHERE id = l.refund_id))
