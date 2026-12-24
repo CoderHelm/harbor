@@ -66,7 +66,7 @@ The sums are kept by day and by month. Whoever posts a line only adds a row besi
 
 `GET /v1/money/payouts` lists what the providers paid out over all clubs, and `GET /v1/money/payouts/{id}` opens one to the payments, refunds, disputes and fees it is made of, each with its payer and invoice.
 
-`GET /v1/money/open` lists what does not add up, the oldest first: money at the provider that fits nobody here, payout lines that do not match, payments without an answer after an hour, deposits without an owner, payments that are in no payout or deposit after a week, and a provider that has sent no payout for longer than between any of its last ones. `POST /v1/money/open/{kind}/{id}` says who takes care of one. Each is settled where it was before, and leaves the list by itself.
+`GET /v1/money/open` lists what does not add up, the oldest first: money at the provider that fits nobody here, payout lines that do not match, payments without an answer after an hour, deposits without an owner, payments that are in no payout or deposit after a week, and a provider that has sent no payout for longer than between any of its last ones. `POST /v1/money/open/{kind}/{id}` says who takes care of one, and `/close` closes one that has turned out to be fine, with a reason and the name of the person. Neither moves any money. Where money has to be put somewhere, it is settled where it was before and leaves the list by that. `closed=true` lists what was closed, and one whose sum or day has changed since is open again.
 
 The payment providers' side of this, such as fees and payouts, has been tried with the practice provider and not yet with a real account at Stripe or Adyen.
 
