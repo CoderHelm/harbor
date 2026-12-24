@@ -575,8 +575,8 @@ fn any_sequence_of_changes_keeps_its_promises() {
         assert_eq!(asked, paid_once, "seed {seed}");
         let by_month: i64 = (0..14)
             .map(|n| {
-                let m = from + Months::new(n);
-                once(l, m, before(m + Months::new(1))).iter().map(|x| x.amount_minor).sum::<i64>()
+                let m = from + chrono::Months::new(n);
+                once(l, m, before(m + chrono::Months::new(1))).iter().map(|x| x.amount_minor).sum::<i64>()
             })
             .sum();
         assert_eq!(by_month, once(l, from, to).iter().map(|x| x.amount_minor).sum::<i64>(), "seed {seed}");

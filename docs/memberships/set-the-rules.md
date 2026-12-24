@@ -9,7 +9,7 @@ also: rules policy terms freeze fee days cooling off early leaving reasons commi
 
 What is published under **Plans**, **Rules** is what Harbor does, from its day on. A freeze or a cancellation that somebody makes the next minute goes by it.
 
-1. Open **Plans**, then **Rules**, and choose **Freezes**, **Leaving** or **Changing plan**.
+1. Open **Plans**, then **Rules**, and choose **Freezes**, **Leaving**, **Changing plan** or **Exceptions**.
 2. Open the rule, or press **New freeze rule**.
 3. Fill in the form. A change is saved as a draft while you write.
 4. Press **Send for review**. Somebody else approves it.
@@ -23,6 +23,7 @@ What is published under **Plans**, **Rules** is what Harbor does, from its day o
 | Freezes | For one kind: how long, how often, when it may begin, what it costs, and whether the shortest stay gets longer. |
 | Leaving | When the last day is, what it costs to leave before the shortest stay is over, for which reasons it costs nothing, for how many days a purchase can be taken back, and what staff offer first. |
 | Changing plan | Whether a change begins on any day or the first of a month, how often, and whether a cheaper plan has to wait until the shortest stay is over. |
+| Exceptions | From when a second person has to [approve an exception](exceptions.md): above an amount that is not paid, or above some days over the rule. |
 | Reasons | What staff choose from when somebody leaves or freezes. |
 
 The notice and the shortest stay are on the plan. Under **Other terms at some clubs** a plan can have others where a club needs them.

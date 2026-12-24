@@ -299,6 +299,11 @@ impl Shelf {
         Self::best(self.all("plan_change").filter(|v| to(v)), product)
     }
 
+    /// From when a second person has to agree to an exception.
+    pub fn exceptions(&self) -> Option<&Version> {
+        self.all("exception_rule").max_by_key(|v| (!v.clubs.is_empty(), v.starts_on, v.item_id))
+    }
+
     /// Every rule that would be followed for this product, one for each kind of freeze and one for leaving.
     pub fn rules(&self, product: Uuid) -> Vec<&Version> {
         let kinds: BTreeSet<Uuid> = self.all("freeze_policy").flat_map(|v| v.ids("freeze_kind")).collect();
@@ -373,7 +378,7 @@ pub async fn entitlements(db: &mut PgConnection, product: Uuid, club: Uuid, on: 
 
 /// The rules for freezes, for leaving and for changing plan at a club on a day.
 pub async fn rules(db: &mut PgConnection, club: Uuid, on: NaiveDate) -> Result<Shelf> {
-    Shelf::of(db, &["freeze_policy", "cancel_policy", "plan_change"], club, on).await
+    Shelf::of(db, &["freeze_policy", "cancel_policy", "plan_change", "exception_rule"], club, on).await
 }
 
 /// Who has to sign what for this product. `document` points at the document or the form.

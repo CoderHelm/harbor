@@ -501,7 +501,7 @@ async fn one(
         )));
     }
     let what = What::Price { plan_id, amount_minor: to, reason: "scheduled_increase".into(), note: Some(reason.into()), approved_by: None, until: None };
-    let p = place(tx, r, before, Worked { on, what, says: vec![] }, reason, actor).await?;
+    let p = place(tx, r, before, Worked { on, what, says: vec![], given: Default::default() }, reason, actor).await?;
     save(tx, actor, &p, Some(increase)).await?;
     Ok(())
 }

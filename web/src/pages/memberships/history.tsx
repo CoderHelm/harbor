@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { date, dayOf, local, moment } from "../../format";
-import { useMay } from "../../session";
+import { may, useSession } from "../../session";
 import { Empty, Failed, Loading, Section, TextButton } from "../../ui";
-import { type Entry, useTakeBack, useTimeline } from "./data";
+import { type Entry, rightToUndo, useTakeBack, useTimeline } from "./data";
 
 /** Everything that was done for one person, by whom and why, and what is still to come. */
 export function History({ person }: { person: string }) {
@@ -27,7 +27,7 @@ export function History({ person }: { person: string }) {
 export const because = (e: Pick<Entry, "reason" | "reason_name">) => (e.reason_name && e.reason !== e.reason_name ? `${e.reason_name}. ${e.reason}` : e.reason);
 
 function Rows({ entries, when }: { entries: Entry[]; when: string }) {
-  const takeBack = useTakeBack(), writes = useMay("memberships.write");
+  const takeBack = useTakeBack(), session = useSession().data;
   return (
     <table className="log headed">
       <thead><tr><th scope="col">{when}</th><th scope="col">What</th><th scope="col">By</th><th scope="col"><span className="hidden">Undo</span></th></tr></thead>
@@ -44,7 +44,7 @@ function Rows({ entries, when }: { entries: Entry[]; when: string }) {
             </td>
             {/* On the same day the day is said already, and one that comes by itself has no moment. */}
             <td>{e.by}{e.by !== "Moved in" && (when === "When" || e.version != null) && dayOf(e.at) !== e.on && <small>{moment(e.at)}</small>}</td>
-            <td className="right">{writes && e.can_undo && <TextButton aria-label={`Undo ${e.title} on ${date(e.on)}`} onClick={() => takeBack(e)}>Undo</TextButton>}</td>
+            <td className="right">{may(session, [rightToUndo(e.kind)]) && e.can_undo && <TextButton aria-label={`Undo ${e.title} on ${date(e.on)}`} onClick={() => takeBack(e)}>Undo</TextButton>}</td>
           </tr>
         ))}
       </tbody>

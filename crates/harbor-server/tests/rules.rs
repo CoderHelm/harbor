@@ -69,13 +69,14 @@ async fn outcomes(c: &Club, ids: &[String; 2], health: &str) -> Value {
             json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(0), "until": day(39) }),
             json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(-5), "until": day(39) }),
             json!({ "kind": "freeze", "freeze_kind": "medical", "on": day(0), "until": day(39) }),
+            json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(0), "until": day(9), "fee_minor": 0 }),
             json!({ "kind": "buy_out", "last_day": day(30) }),
             json!({ "kind": "buy_out", "last_day": day(30), "reason_id": health }),
             json!({ "kind": "change_plan", "plan_id": FAMILY, "price_minor": 1000, "price_reason": "staff_override", "on": day(3), "reason": "Fewer visits" }),
             json!({ "kind": "change_plan", "plan_id": FAMILY, "price_minor": 1000, "price_reason": "staff_override", "on": day(4), "reason": "Fewer visits" }),
         ] {
             let r = c.desk.send("POST", &format!("/v1/memberships/{id}/changes/preview"), Some(ask)).await;
-            out.push(if r.status == 200 { json!([r.body["fee_minor"], r.body["says"], r.body["after"]]) } else { r.body });
+            out.push(if r.status == 200 { json!([r.body["fee_minor"], r.body["terms"], r.body["after"], r.body["second_person"]]) } else { r.body });
         }
     }
     out.push(ok(c.desk.get("/v1/membership-choices").await)["reasons"].clone());
@@ -111,6 +112,9 @@ async fn every_field_under_rules_changes_what_happens(pool: PgPool) {
     let changing = json!({ "kind": "plan_change", "values": { "name": "Changing", "begins": "month", "times_a_year": 1 } });
     let changing = ok(office.ada.post("/v1/content", changing).await)["id"].as_str().unwrap().to_string();
     office.publish(&changing, json!({})).await;
+    let second = json!({ "name": "Second person", "second_amount": { "amount_minor": 500, "currency": "USD" }, "second_days": 5 });
+    let second = ok(office.ada.post("/v1/content", json!({ "kind": "exception_rule", "values": second })).await)["id"].as_str().unwrap().to_string();
+    office.publish(&second, json!({})).await;
     // One of them leaves and owes something, for the rules that look at that.
     c.made(&members[1], json!({ "kind": "cancel", "last_day": day(150) })).await;
     let owes = "INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor)
@@ -152,6 +156,10 @@ async fn every_field_under_rules_changes_what_happens(pool: PgPool) {
         ("plan_change", "begins") => json!("any"),
         ("plan_change", "times_a_year") => json!(3),
         ("plan_change", "no_cheaper") => json!(true),
+        ("exception_rule", "name") => json!("Another name"),
+        ("exception_rule", "clubs") => json!([SOUTH]),
+        ("exception_rule", "second_amount") => json!({ "amount_minor": 50_000, "currency": "USD" }),
+        ("exception_rule", "second_days") => json!(300),
         ("cancel_policy", "cooling_days") => json!(3),
         ("reason", "name") => json!("Illness or injury"),
         ("reason", "for_leaving" | "for_freezing" | "about_health") => json!(false),
@@ -166,6 +174,7 @@ async fn every_field_under_rules_changes_what_happens(pool: PgPool) {
             "reason" => health.clone(),
             "cancel_policy" => item(&c.pool, code, "Leaving").await,
             "plan_change" => changing.clone(),
+            "exception_rule" => second.clone(),
             _ => item(&c.pool, code, "Ordinary freeze").await,
         };
         for f in k["fields"].as_array().unwrap() {
@@ -193,7 +202,7 @@ async fn every_field_under_rules_changes_what_happens(pool: PgPool) {
             seen += 1;
         }
     }
-    assert!(seen >= 39, "{seen}");
+    assert!(seen >= 43, "{seen}");
 }
 
 /// What was set before the rules were published ones is what holds after, to the cent and to the day.
@@ -406,6 +415,64 @@ async fn a_paper_and_a_late_payment_stand_in_the_way(pool: PgPool) {
         FROM billing.account a, (VALUES ('receivable', 2500), ('opening', -2500)) x(code, amount) WHERE a.person_id = $1::uuid";
     sqlx::query(owes).bind(ADA).execute(&c.pool).await.unwrap();
     c.refused(&id, json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(60), "until": day(70) }), "is owed and late").await;
+}
+
+/// Above the limit of a club it takes somebody else to say yes, and nothing changes before.
+#[sqlx::test]
+async fn far_against_the_rules_takes_a_second_person(pool: PgPool) {
+    let c = open(pool).await;
+    let office = Office::open(&c).await;
+    ruled(&c.pool, "freeze_policy", Some("ordinary"), json!({ "max_days": 30 })).await;
+    let limit = json!({ "name": "Second person", "second_days": 5 });
+    let limit = ok(office.ada.post("/v1/content", json!({ "kind": "exception_rule", "values": limit })).await)["id"].as_str().unwrap().to_string();
+    office.publish(&limit, json!({})).await;
+    let id = c.old(SOLO, ADA, 4900, -200, None).await;
+    let path = format!("/v1/memberships/{id}/changes");
+    let ask = |until: i64| json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(1), "until": day(until), "reason": "Works abroad", "waive": true });
+    let by = async |who: &Browser, body: Value| {
+        let v = c.read(&id).await["version"].as_i64();
+        who.send("POST", &path, v, Some(body)).await
+    };
+    let list = async |who: &Browser| ok(who.get("/v1/membership-exceptions").await);
+
+    // Three days over is within the limit: done, and on the list.
+    let small = by(&office.ada, ask(33)).await;
+    assert_eq!((small.status.as_u16(), &small.body["state"]), (201, &json!("scheduled")), "{}", small.body);
+    let v = c.read(&id).await["version"].as_i64();
+    ok(office.ada.send("POST", &format!("/v1/membership-changes/{}/undo", small.body["id"].as_str().unwrap()), v, Some(json!({}))).await);
+
+    // Ten days over waits, and nothing about the membership is another way.
+    let before = c.read(&id).await;
+    let seen = ok(office.ada.send("POST", &format!("{path}/preview"), None, Some(ask(40))).await);
+    assert_eq!((&seen["needs_waiver"], &seen["second_person"]), (&json!(true), &json!("Second person")), "{seen}");
+    let waits = by(&office.ada, ask(40)).await;
+    assert_eq!((waits.status.as_u16(), &waits.body["state"]), (202, &json!("waiting")), "{}", waits.body);
+    assert_eq!(c.read(&id).await, before);
+    assert_eq!(by(&office.ada, ask(40)).await.status, 409, "one at a time");
+    let mine = list(&office.ada).await;
+    assert_eq!((&mine["waiting"], &mine["exceptions"][0]["yours_to_answer"]), (&json!(1), &json!(false)), "{mine}");
+    assert_eq!((&mine["exceptions"][0]["over_days"], &mine["exceptions"][1]["over_days"]), (&json!(10), &json!(3)), "{mine}");
+    assert_eq!(list(&office.ben).await["exceptions"][0]["yours_to_answer"], json!(true));
+
+    let answer = format!("/v1/membership-exceptions/{}/answer", waits.body["id"].as_str().unwrap());
+    assert_eq!(office.ada.post(&answer, json!({ "approved": true })).await.status, 403, "nobody answers their own");
+    assert_eq!(office.ben.post(&answer, json!({ "approved": false })).await.status, 422, "a no has a reason");
+    let yes = ok(office.ben.post(&answer, json!({ "approved": true })).await);
+    assert_eq!((&yes["state"], &yes["asked_by"], &yes["answered_by"]), (&json!("made"), &json!("ada"), &json!("ben")), "{yes}");
+    assert_eq!(office.ben.post(&answer, json!({ "approved": true })).await.status, 409, "answered once");
+    let planned = "SELECT count(*) FROM memberships.membership_change WHERE state = 'scheduled' AND kind = 'freeze' AND waived";
+    assert_eq!(c.count(planned).await, 1);
+
+    // What is refused never happens.
+    let other = c.old(SOLO, BEN, 4900, -200, None).await;
+    let v = c.read(&other).await["version"].as_i64();
+    let waits = office.ben.send("POST", &format!("/v1/memberships/{other}/changes"), v, Some(ask(50))).await;
+    assert_eq!(waits.status, 202, "{}", waits.body);
+    let answer = format!("/v1/membership-exceptions/{}/answer", waits.body["id"].as_str().unwrap());
+    let no = ok(office.ada.post(&answer, json!({ "approved": false, "note": "Thirty days is enough" })).await);
+    assert_eq!((&no["state"], &no["note"]), (&json!("refused"), &json!("Thirty days is enough")), "{no}");
+    assert_eq!(c.count(planned).await, 1);
+    assert_eq!(c.count("SELECT count(*) FROM platform.audit_log WHERE action LIKE 'membership.exception_%'").await, 4);
 }
 
 #[sqlx::test]

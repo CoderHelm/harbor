@@ -14,7 +14,7 @@ const statuses = [["", "Any status"], ["active", "Active"], ["frozen", "Frozen"]
 
 export function Members() {
   const [query, setQuery] = useSearchParams();
-  const writes = useMay("people.write"), sells = useMay("memberships.write");
+  const writes = useMay("people.write"), sells = useMay("memberships.sell");
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState(query.get("search") ?? "");
   const search = useDeferredValue(text.trim());

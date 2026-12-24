@@ -54,6 +54,10 @@ export const REFERENCE = [
       ["changeMembership", "Change a membership", "Makes a change or schedules it. Send the version its preview gave. Only a person can change who pays."],
       ["undoMembershipChange", "Undo a change", "Undoes a change that has not taken effect yet, or one made today. Send the version of the membership. Only a person can change who pays."],
     ] },
+    { slug: "membership-exceptions", name: "Membership exceptions", object: "MembershipException", about: "What was done against the rules, and what waits for a second person.", routes: [
+      ["listMembershipExceptions", "List exceptions", "Lists what was done against the rules, latest first, with how far it went and who agreed."],
+      ["answerMembershipException", "Answer an exception", "Says yes or no to an exception that waits. Only a person can, and never the one who asked. A yes makes the change."],
+    ] },
     { slug: "price-increases", name: "Price increases", object: "Increase", about: "A new price for everyone on a plan, drafted first and then scheduled.", routes: [
       ["listPriceIncreases", "List price increases", "Lists the price increases there are."],
       ["readPriceIncrease", "Get a price increase", "Returns one price increase with its totals."],
@@ -637,7 +641,7 @@ export const SAMPLES = {
   "Import.held_why": [], "NewImportFile.name": "members.csv", "SendTo.name": "members.csv", "Feed.full_late": false, "Feed.waiting": 0, "RunBy.waits_to_charge": false, "Refused.rows": 1,
   "AskNow.why": "Everything else points at a person by member number.", "AskNow.holds": "Member number, name and birth date.", "AskNow.state": "here", "AskNow.later": false, "AskNow.from_payments": false, "Asks.cannot_move": [["Passwords", "No system can read them back. Members choose a new one."]],
   "SampleMember.changed_since": false, "SampleMember.why": ["Pays for somebody else"], "PassOver.reason": "One company pays by bank transfer and is checked by hand.", "NewReason.reason": "Test account", "ChangeBack.kind": "changed", "Turn.rehearsal": false, "Turn.state": "switched", "MoveRow.state": "switched", "Move.state": "switched",
-  "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.people": 6,
+  "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.offered": [], "Role.people": 6,
   "DeskStaff.email": "lena.marsh@tidewater.example.com", "DeskStaffChoice.email": "lena.marsh@tidewater.example.com", "StaffProfile.email": "lena.marsh@tidewater.example.com", "OpenSession.locked": false, "Provider.people": 14, "Provider.state": "checked", "Arrived.purpose": "sign_in",
 
   // Payments that failed, card readers and moving payments. A link's secret and a stored card's reference are made up on purpose.

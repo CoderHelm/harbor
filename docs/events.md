@@ -51,7 +51,7 @@ An event has ids and says which fields changed. It has no name, email, address o
 | --- | --- |
 | People | `person.created`, `person.updated`, `person.note_added`, `person.merged`, `person.blocked`, `person.unblocked` |
 | Families and companies | `household.changed`, `relationship.changed`, `company.added`, `company.changed` |
-| Memberships | `membership.joined`, `membership.change_made`, `membership.change_applied`, `membership.change_undone`, `membership.state_changed` |
+| Memberships | `membership.joined`, `membership.change_made`, `membership.change_applied`, `membership.change_undone`, `membership.exception_waits`, `membership.exception_answered`, `membership.state_changed` |
 | Classes | `session.created`, `session.published`, `session.changed`, `session.cancelled` |
 | Bookings | `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled`, `booking.attended`, `booking.missed` |
 | Programs | `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` |

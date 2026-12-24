@@ -31,6 +31,6 @@ A membership that has not started yet can be called off. Nothing is owed.
 
 | What it says | What to do |
 | --- | --- |
-| 30 days of notice, so not before Jan 21, 2027. | The day you chose is too early. Choose **By the terms**, or tick **Do it anyway, against the terms**. |
+| 30 days of notice, so not before Jan 21, 2027. | The day you chose is too early. Choose **By the terms**, or tick **Do it anyway, against the terms**, which takes a role that can make exceptions. |
 | The commitment is over by then. Cancel it instead, which costs nothing. | Under **How**, choose **Cancel with notice**. |
 | It has not started. Cancel it instead, which costs nothing. | Choose **Cancel with notice**. |

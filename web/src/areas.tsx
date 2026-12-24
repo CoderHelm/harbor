@@ -17,6 +17,7 @@ import { Setup } from "./pages/billing/setup";
 import { Member } from "./pages/member";
 import { Members } from "./pages/members";
 import { Coming } from "./pages/memberships/coming";
+import { Exceptions } from "./pages/memberships/exceptions";
 import { Companies, CompanyPage } from "./pages/memberships/companies";
 import { Increase, Increases } from "./pages/memberships/increases";
 import { Join } from "./pages/memberships/join";
@@ -71,6 +72,7 @@ export const places: Place[] = [
   { area: "Schedule", name: "Set up", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications" },
   { area: "Members", name: "Everyone", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find" },
   { area: "Members", name: "Coming changes", to: "/coming", page: Coming, needs: ["memberships.read"], also: "planned freezes leaving upcoming" },
+  { area: "Members", name: "Exceptions", to: "/exceptions", page: Exceptions, needs: ["memberships.read"], also: "approve against rules waived second person" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["people.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
   { area: "Billing", name: "Runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage, "pretend-pay/:id": PretendToPay }, also: "bill month charge" },
   { area: "Billing", name: "Owed", to: "/owed", page: Owed, needs: ["billing.read"], also: "debt late failed payments declined" },

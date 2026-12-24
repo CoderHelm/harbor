@@ -42,6 +42,8 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "image.described": return "Changed the words for an image";
     case "membership.joined": return `Sold ${after.plan ?? "a membership"} to`;
     case "membership.changed": return "Changed the membership of";
+    case "membership.exception_asked": return "Asked for an exception for";
+    case "membership.exception_answered": return `${after.approved ? "Approved" : "Refused"} an exception for`;
     case "membership.change_undone": return "Took back a change for";
     case "membership.state_changed": return `Membership ${String(after.state) === "frozen" ? "frozen" : after.state === "ended" ? "ended" : "active"} for`;
     case "price_increase.drafted": return `Prepared a price increase for ${after.plan}`;

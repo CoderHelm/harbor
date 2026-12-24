@@ -7,6 +7,7 @@ import { Choose, DateField, Dialog, Failed, Field, Loading, MoneyField, PersonFi
 import { addDays, addMonths } from "../../ui/dates";
 import { Change, From, noPrice, OwnPrice, priced, type Wish } from "./ask";
 import { covered, type Held, holds, price, useChoices, useFamily, usePlans } from "./data";
+import { useCan } from "../billing/shared";
 
 type Its = { held: Held; onClose: () => void };
 const first = (m: Held) => (m.today < m.starts_on ? m.starts_on : m.today);
@@ -32,6 +33,7 @@ export function Freeze({ held, onClose }: Its) {
   const [free, setFree] = useState(false);
   const [seen, setSeen] = useState(false);
   const [beyond, setBeyond] = useState(false);
+  const excepts = useCan(held.club_id)("memberships.except");
   const ways = useQuery({
     queryKey: ["preview", held.id, "freezes", chosen ?? null], placeholderData: keepPreviousData,
     queryFn: () => ask(api.GET("/v1/memberships/{id}/freezes", { params: { path: { id: held.id }, query: { on: chosen ?? undefined } } })),
@@ -65,9 +67,9 @@ export function Freeze({ held, onClose }: Its) {
               </div>
             )}
           </div>
-          {!beyond && <div><TextButton onClick={() => setBeyond(true)}>Choose something the rule does not allow</TextButton></div>}
+          {!beyond && excepts && <div><TextButton onClick={() => setBeyond(true)}>Choose something the rule does not allow</TextButton></div>}
           {kind.paper && <Tick label={`${kind.paper}: I have seen it`} checked={seen} onChange={(e) => setSeen(e.target.checked)} />}
-          {kind.fee_minor > 0 && <Tick label="Without the fee" checked={free} onChange={(e) => setFree(e.target.checked)} />}
+          {kind.fee_minor > 0 && excepts && <Tick label="Without the fee" checked={free} onChange={(e) => setFree(e.target.checked)} />}
         </>
       )}
     </Change>

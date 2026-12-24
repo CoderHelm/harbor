@@ -10,6 +10,7 @@ import { AddPerson } from "../members";
 import { noPrice, OwnPrice, priced } from "./ask";
 import { useAgreements } from "./changes";
 import { committed, price, useFamily, usePlans, useSettled } from "./data";
+import { useCan } from "../billing/shared";
 import { NextPayment } from "./effect";
 import { useSave, wrongIn } from "./saving";
 
@@ -48,7 +49,8 @@ export function Join() {
   const pays = payer ?? (young ? guardian && { id: guardian.person_id, name: guardian.name } : holder) ?? null;
   const choose = (p: Someone | null) => { setHolder(p); setCovers([]); setPayer(null); setAgreement(""); };
   const room = (plan?.people_covered ?? 1) - 1;
-  const set = by ? priced(own) : {};
+  const prices = useCan(club?.id ?? "")("memberships.write");
+  const set = by && prices ? priced(own) : {};
   const wish = holder && club && plan && pays && from && set
     ? { plan_id: plan.id, club_id: club.id, holder_id: holder.id, covers: covers.slice(0, room).map((p) => p.id), payer_id: pays.id, starts_on: from, agreement_id: agreements.some((a) => a.id === agreement) ? agreement : null, ...set } : null;
   const text = wish && JSON.stringify(wish), settled = useSettled(text);
@@ -107,8 +109,8 @@ export function Join() {
             )}
             {holder && <PersonField label="Who pays" value={pays} onChange={(p) => setPayer(p)} first={home.map((p) => ({ id: p.person_id, name: p.name }))} error={wrong("payer_id")} hint={young && !guardian ? `${holder.name} is under 18.` : undefined} />}
             {agreements.length > 0 && <Choose label="A company pays a part" value={agreement} onChange={(e) => setAgreement(e.target.value)}><option value="">No</option>{agreements.map((a) => <option key={a.id} value={a.id}>{a.name}, {a.percent}%</option>)}</Choose>}
-            {plan && club && <Tick label="Another price than the plan has" checked={by} onChange={(e) => setBy(e.target.checked)} />}
-            {by && club && <OwnPrice value={own} onChange={setOwn} currency={club.currency} wrong={wrong} />}
+            {plan && club && prices && <Tick label="Another price than the plan has" checked={by} onChange={(e) => setBy(e.target.checked)} />}
+            {by && prices && club && <OwnPrice value={own} onChange={setOwn} currency={club.currency} wrong={wrong} />}
             <Field label="Why they join" value={reason} onChange={(e) => setReason(e.target.value)} hint="Such as a visit, a friend, or coming back." error={wrong("reason")} autoComplete="off" maxLength={500} />
           </div>
         </Columns>

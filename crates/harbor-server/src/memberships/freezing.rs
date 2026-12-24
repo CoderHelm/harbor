@@ -117,6 +117,20 @@ impl Standing<'_> {
         last
     }
 
+    /// How many days it goes over what the rule allows, by the part that is furthest over.
+    pub fn over(&self, f: &FreezeTerms, on: NaiveDate, until: Option<NaiveDate>) -> i64 {
+        let soon = |first: NaiveDate| (first - on).num_days();
+        let mut over = vec![0, soon(self.life.starts_on + Duration::days(f.not_first_days))];
+        if f.notice_days > 0 {
+            over.push(soon(self.today + Duration::days(f.notice_days)));
+        }
+        // Without an end it is over by a whole year at least.
+        let long = until.map_or(366, |u| (u - on).num_days() + 1);
+        over.extend(f.max_days.map(|most| long - most));
+        over.extend(f.days_a_year.map(|most| self.in_a_year(f, on, until.unwrap_or(year_from(on))).0 - most));
+        over.into_iter().max().unwrap_or(0)
+    }
+
     /// What the rule says about one that begins and ends on these days.
     pub fn says(&self, f: &FreezeTerms, on: NaiveDate, until: Option<NaiveDate>) -> Vec<Says> {
         let mut out = Vec::new();

@@ -1,7 +1,7 @@
 ---
 description: Pause a membership for some weeks or months, and see what the member pays meanwhile.
 order: 20
-who: Any role that can change memberships, such as Member services or Club manager
+who: Any role that can freeze memberships, such as Front desk or Member services
 also: pause hold suspend break medical injury travel stop for a while unfreeze
 ---
 
@@ -36,7 +36,7 @@ If you do not know the last day, tick **No last day yet**. The member then shows
 
 | What it says | What to do |
 | --- | --- |
-| The rule allows 90 days in twelve months, and this makes 120. | Choose fewer days. If you have to, tick **Do it anyway, against the terms**. The history keeps your name. |
+| The rule allows 90 days in twelve months, and this makes 120. | Choose fewer days. If you have to, tick **Do it anyway, against the terms**. It takes a role that can make exceptions, such as Club manager. See [Go against a rule](exceptions.md). |
 | It is asked for 14 days ahead, so not before 2027-03-01. | Choose that day or a later one. |
 | $49.00 is owed and late. | The payer pays it first. See [When a payment fails](../payments/when-a-payment-fails.md). |
 | Doctor's note: nobody has seen it yet. | Look at the paper, then tick that you have seen it. |

@@ -275,7 +275,7 @@ impl Rules {
 
 /// The day they signed for the plan they have on a day: when they joined, chose it, or were moved in.
 pub fn signed_on(r: &Record, day: NaiveDate) -> NaiveDate {
-    let chosen = r.changes.iter().filter(|c| c.state != "undone" && c.effective_on <= day && matches!(c.details.0, What::ChangePlan { .. })).next_back();
+    let chosen = r.changes.iter().rfind(|c| c.state != "undone" && c.effective_on <= day && matches!(c.details.0, What::ChangePlan { .. }));
     let joined = r.row.began_at.filter(|_| r.row.how.as_deref() == Some("joined"));
     store::today_in(&r.row.time_zone, chosen.map(|c| c.made_at).or(joined).unwrap_or(r.row.added_at))
 }

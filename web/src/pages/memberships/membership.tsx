@@ -2,10 +2,10 @@ import { type ComponentType, type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { useClub } from "../../club";
 import { date, local, many, money } from "../../format";
-import { useMay, useSession } from "../../session";
+import { useMay } from "../../session";
 import { type Action, Facts, Failed, List, Loading, Menu, Problem, Section, TextButton } from "../../ui";
 import { AddExtra, AddPerson, ChangePayer, ChangePlan, ChangePrice, CompanyPays, CompanyStops, End, EndExtra, extras, FreeDays, Freeze, GiveTo, LastDay, MoveClub, RemovePerson, Unfreeze } from "./changes";
-import { covered, type Entry, type Held, holds, price, useHeld, useTakeBack } from "./data";
+import { covered, type Entry, type Held, holds, price, rightToUndo, useHeld, useTakeBack } from "./data";
 import { NextPayment } from "./effect";
 import { useCan } from "../billing/shared";
 import "./memberships.css";
@@ -14,7 +14,7 @@ type Doing = ComponentType<{ held: Held; onClose: () => void }>;
 
 /** The memberships of one person, with everything that can be done to them. */
 export function Memberships({ person }: { person: string }) {
-  const q = useHeld(person), sells = useMay("memberships.write");
+  const q = useHeld(person), sells = useMay("memberships.sell");
   if (q.error) return <Section title="Membership"><Failed error={q.error} again={() => q.refetch()} /></Section>;
   if (!q.data) return <Section title="Membership"><Loading rows={5} /></Section>;
   const now = q.data.filter((m) => m.state !== "ended"), over = q.data.filter((m) => m.state === "ended");
@@ -36,9 +36,7 @@ export function Memberships({ person }: { person: string }) {
 
 function Membership({ held: m, person }: { held: Held; person: string }) {
   const [doing, setDoing] = useState<{ it: Doing }>();
-  const clubs = useClub().clubs, writes = useSession().data?.permissions["memberships.write"];
-  // Null is every club, and no entry at all is none.
-  const mine = writes === null || writes?.includes(m.club_id), can = useCan(m.club_id);
+  const clubs = useClub().clubs, can = useCan(m.club_id), freezes = can("memberships.sell"), changes = can("memberships.write");
   const go = (it: Doing) => () => setDoing({ it });
   const people = covered(m), share = m.shares.find((s) => holds(s, m.today));
   const more = ([
@@ -56,12 +54,12 @@ function Membership({ held: m, person }: { held: Held; person: string }) {
     clubs.length > 1 && { name: "Move to another club", line: true, do: go(MoveClub) },
   ] as (Action | false)[]).filter((a) => a !== false);
   return (
-    <Section title="Membership" aside={mine && (
+    <Section title="Membership" aside={(freezes || changes) && (
       <>
-        {m.state === "frozen" ? <TextButton onClick={go(Unfreeze)}>End the freeze</TextButton> : <TextButton onClick={go(Freeze)}>Freeze</TextButton>}
-        <TextButton onClick={go(ChangePlan)}>Change plan</TextButton>
-        <TextButton onClick={go(End)}>End</TextButton>
-        <Menu words="More" label="More changes to this membership" look="link" items={more} />
+        {freezes && (m.state === "frozen" ? <TextButton onClick={go(Unfreeze)}>End the freeze</TextButton> : <TextButton onClick={go(Freeze)}>Freeze</TextButton>)}
+        {changes && <TextButton onClick={go(ChangePlan)}>Change plan</TextButton>}
+        {changes && <TextButton onClick={go(End)}>End</TextButton>}
+        {changes && <Menu words="More" label="More changes to this membership" look="link" items={more} />}
       </>
     )}>
       <Facts rows={rows(m, person, can("billing.read"))} />
@@ -95,11 +93,11 @@ function rows(m: Held, person: string, bills: boolean): [string, ReactNode][] {
 
 /** One thing that is still to come, and the way to stop it. */
 function Planned({ entry: e }: { entry: Entry }) {
-  const takeBack = useTakeBack(), writes = useMay("memberships.write");
+  const takeBack = useTakeBack(), undoes = useMay(rightToUndo(e.kind));
   return (
     <li>
       <div>{date(e.on)}: {e.title}<small>{local(e.text)}</small>{e.why_not && <small>Will not happen. {local(e.why_not)}</small>}</div>
-      {writes && e.can_undo && <TextButton aria-label={`Undo ${e.title} on ${date(e.on)}`} onClick={() => takeBack(e)}>Undo</TextButton>}
+      {undoes && e.can_undo && <TextButton aria-label={`Undo ${e.title} on ${date(e.on)}`} onClick={() => takeBack(e)}>Undo</TextButton>}
     </li>
   );
 }

@@ -121,6 +121,45 @@ INSERT INTO catalog.kind (code, sort, needs_review, definition) VALUES
     { "name": "no_cheaper", "label": "Not to a cheaper plan before the shortest stay is over", "type": "yes_no", "start": false }
   ] }$j$);
 
+INSERT INTO catalog.kind (code, sort, needs_review, definition) VALUES
+('exception_rule', 113, true, $j${
+  "name": "Rule for exceptions", "plural": "Exceptions", "section": "rules", "public": false, "sold": false, "title_from": "name", "summary_from": ["second_amount", "second_days", "clubs"],
+  "about": "From when a second person has to agree to something that goes against the rules.",
+  "fields": [
+    { "name": "name", "label": "Name", "type": "text", "required": true },
+    { "name": "clubs", "label": "At", "type": "clubs" },
+    { "name": "second_amount", "label": "A second person when more is given up than", "type": "money", "help": "Leave it empty to never ask for one because of money." },
+    { "name": "second_days", "label": "A second person when it is over by more than", "type": "number", "min": 0, "max": 366, "unit": "days", "help": "Leave it empty to never ask for one because of days." }
+  ] }$j$);
+
+-- What goes against the rules. One that needs a second person waits here and changes nothing until somebody else says yes.
+CREATE TABLE memberships.exception (
+  id              uuid PRIMARY KEY,
+  membership_id   uuid NOT NULL REFERENCES memberships.membership (id),
+  club_id         uuid NOT NULL REFERENCES platform.club (id),
+  ask             jsonb NOT NULL,
+  title           text NOT NULL,
+  text            text NOT NULL,
+  broken          text[] NOT NULL,
+  gives_up_minor  bigint NOT NULL CHECK (gives_up_minor >= 0),
+  over_days       int NOT NULL CHECK (over_days >= 0),
+  currency        char(3) NOT NULL,
+  state           text NOT NULL CHECK (state IN ('waiting', 'made', 'refused')),
+  change_id       uuid REFERENCES memberships.membership_change (id),
+  asked_by        jsonb NOT NULL,
+  asked_by_id     uuid NOT NULL REFERENCES platform.staff_user (id),
+  asked_at        timestamptz NOT NULL DEFAULT now(),
+  answered_by     jsonb,
+  answered_by_id  uuid REFERENCES platform.staff_user (id),
+  answered_at     timestamptz,
+  note            text,
+  CHECK (answered_by_id <> asked_by_id),
+  CHECK ((state = 'made') = (change_id IS NOT NULL))
+);
+CREATE INDEX exception_club ON memberships.exception (club_id, id);
+CREATE INDEX exception_waiting ON memberships.exception (club_id) WHERE state = 'waiting';
+CREATE INDEX exception_membership ON memberships.exception (membership_id);
+
 -- The kinds of freeze are records now. The row stays for the code that freezes are kept under, with a copy of the name.
 -- What it says about fees and days is no longer read, and neither is memberships.policy. Both are kept for a program that goes back one version.
 ALTER TABLE memberships.freeze_kind ADD COLUMN item_id uuid UNIQUE REFERENCES catalog.item (id);

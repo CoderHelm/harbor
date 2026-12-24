@@ -28,7 +28,7 @@ export const seen = (id: string, version: number) => ({ path: { id }, header: { 
 /** Everything that shows people or memberships is read again. */
 export function useFresh() {
   const client = useQueryClient();
-  return () => { for (const key of ["person", "people", "held", "family", "timeline", "coming", "audit", "overview", "increases", "companies", "preview"]) void client.invalidateQueries({ queryKey: [key] }); };
+  return () => { for (const key of ["person", "people", "held", "family", "timeline", "coming", "audit", "overview", "increases", "companies", "preview", "exceptions"]) void client.invalidateQueries({ queryKey: [key] }); };
 }
 
 export function useUndo() {
@@ -63,3 +63,6 @@ export const price = (minor: number, currency: string, cadence: string) => (mino
 export const holds = (r: { from: string; to?: string | null }, day: string) => r.from <= day && (!r.to || r.to >= day);
 export const covered = (m: Held) => m.people.filter((p) => holds(p, m.today < m.starts_on ? m.starts_on : m.today));
 export const list = new Intl.ListFormat(undefined, { type: "conjunction" });
+
+/** What it takes to take a planned change back: the same as to make it. */
+export const rightToUndo = (kind: string) => (["freeze", "unfreeze"].includes(kind) ? "memberships.sell" : "memberships.write");

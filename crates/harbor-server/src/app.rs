@@ -320,6 +320,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(memberships::reading::endless))
         .routes(routes!(memberships::reading::one))
         .routes(routes!(memberships::freezing::ways))
+        .routes(routes!(memberships::exceptions::list))
+        .routes(routes!(memberships::exceptions::answer))
         .routes(routes!(memberships::join::join))
         .routes(routes!(memberships::join::preview))
         .routes(routes!(memberships::changes::make))

@@ -4,6 +4,7 @@ import api, { ask, Failure, once, spent, type Schemas, sure } from "../../api";
 import { date, local } from "../../format";
 import { Button, Choose, DateField, Dialog, Field, MoneyField, Problem, TextButton, Tick, toast } from "../../ui";
 import { type Held, seen, useChoices, useFresh, useSettled, useUndo, type Wanted } from "./data";
+import { useCan, WhoCan } from "../billing/shared";
 import { WhatChanges } from "./effect";
 
 export type Wish = { on?: string | null; change: Wanted };
@@ -52,6 +53,7 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   const [chosen, setChosen] = useState("");
   const [waive, setWaive] = useState(false);
   const [tried, setTried] = useState(false);
+  const excepts = useCan(held.club_id)("memberships.except");
   const [key] = useState(once);
   const fresh = useFresh();
   const undo = useUndo();
@@ -69,7 +71,12 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   const below = useBelow(form, shown);
   const save = useMutation({
     mutationFn: () => sure(() => api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, shown!.version), headers: key, body: { ...JSON.parse(text!), reason, reason_id: why?.id ?? null, waive } })),
-    onSuccess: (made) => { fresh(); toast(said?.(shown!) ?? `${made.title}, from ${date(made.on)}.`, () => undo(made)); onClose(); },
+    onSuccess: (made) => {
+      fresh();
+      if (made.state === "waiting") toast("Sent for approval. Nothing changes until somebody approves it.");
+      else toast(said?.(shown!) ?? `${made.title}, from ${date(made.on)}.`, () => undo(made));
+      onClose();
+    },
     onError: (e) => { if (spent(e)) Object.assign(key, once()); if (e instanceof Failure && e.status === 412) void effect.refetch(); },
   });
   const failed = (save.error ?? (wish ? effect.error : null)) as Error | null;
@@ -92,10 +99,11 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
           {shown ? <WhatChanges effect={shown} /> : wish && !failed ? <p className="quiet">Working it out...</p> : !wish && <p className="quiet">Fill in the rest to see what it does.</p>}
           {loose && <p role="alert"><Problem>{loose}</Problem></p>}
         </div>
-        {shown?.needs_waiver && <div><Tick label="Do it anyway, against the terms" checked={waive} onChange={(e) => setWaive(e.target.checked)} />{wrong("waive") && <p className="wrong">Tick this to go ahead.</p>}</div>}
+        {shown?.needs_waiver && !excepts && <WhoCan to="do it against the terms" needs={["memberships.except"]} club={held.club_id} />}
+        {shown?.needs_waiver && excepts && <div><Tick label="Do it anyway, against the terms" checked={waive} onChange={(e) => setWaive(e.target.checked)} />{shown.second_person && <p className="quiet">This goes far enough against the rules that somebody else has to approve it first ({shown.second_person}).</p>}{wrong("waive") && <p className="wrong">Tick this to go ahead.</p>}</div>}
         <footer>
           {below.length > 0 && <TextButton onClick={() => form.current!.querySelector(".outcome dl > div:last-child")!.scrollIntoView({ block: "nearest" })}>{moreBelow(below)}</TextButton>}
-          <Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!ready}>{button}</Button>
+          <Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!ready || (shown.needs_waiver && !excepts)}>{shown?.second_person ? "Send for approval" : button}</Button>
         </footer>
       </form>
     </Dialog>
