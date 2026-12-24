@@ -104,7 +104,9 @@ UPDATE catalog.kind SET definition = jsonb_set(definition, '{fields}', (
 -- What an item of the shop is sold as at a club, which says its account and tax. One without keeps the rate it had.
 ALTER TABLE desk.item_club ADD COLUMN product_id uuid REFERENCES catalog.item (id);
 -- A line from the shelf keeps the account it was sold with too. Without one it is desk_sales.
-ALTER TABLE desk.sale_line DROP CONSTRAINT sale_line_check3, ADD CHECK (product_id IS NULL OR income IS NOT NULL);
+ALTER TABLE desk.sale_line DROP CONSTRAINT sale_line_check3, ADD CHECK (product_id IS NULL OR income IS NOT NULL),
+  -- the price was one with tax in it, at a club that writes prices so
+  ADD COLUMN tax_included boolean NOT NULL DEFAULT false;
 
 -- What fees for late cancels and no shows are sold as at a club. Without one the account and tax for fees count.
 ALTER TABLE billing.club_settings ADD COLUMN fee_product_id uuid REFERENCES catalog.item (id);

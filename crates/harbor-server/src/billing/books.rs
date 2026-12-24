@@ -188,6 +188,11 @@ impl Books {
         Ok(all.into_iter().map(row).collect())
     }
 
+    /// Whether the club sells this in its shop today.
+    pub fn in_shop(&self, product: Uuid) -> bool {
+        self.shelf.all("retail").any(|p| p.item_id == product)
+    }
+
     /// The account and the tax of a fee for a late cancel or a no show.
     pub fn fee(&self) -> (String, String) {
         match self.fee_product.map(|p| self.of(p)) {

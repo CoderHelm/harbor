@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { count, money } from "../../format";
 import { Button, Dialog, Failed, IconButton, LinkButton, Loading, TextButton } from "../../ui";
@@ -12,24 +12,31 @@ export type Line = { item: Item; quantity: number };
 /** So many things are a press away. The rest is found by its name. */
 const SHOWN = 8;
 
-/** Rounded half up for each line, the way the server does it. */
-const taxOf = (l: Line) => Math.floor((l.item.price_minor * l.quantity * l.item.tax_ppm + 500_000) / 1_000_000);
+/** Rounded half up for each line and each rate, the way the server does it. */
+const taxOf = ({ item: i, quantity }: Line) => {
+  const price = i.price_minor * quantity, part = (rate: number, of: number) => Math.floor((2 * price * rate + of) / (2 * of));
+  return i.tax_included ? price - part(1_000_000, 1_000_000 + i.tax_ppm) : i.tax_rates.reduce((sum, rate) => sum + part(rate, 1_000_000), 0);
+};
+const sumOf = (lines: Line[], of: (l: Line) => number) => lines.reduce((sum, l) => sum + of(l), 0);
 
 /** Something that nobody has settled the tax of stays out of the basket, also when it is scanned. */
 export const oneMore = (lines: Line[], item: Item) =>
   item.not_yet ? lines : lines.some((l) => l.item.id === item.id) ? lines.map((l) => (l.item.id === item.id ? { ...l, quantity: l.quantity + 1 } : l)) : [...lines, { item, quantity: 1 }];
 
 /** At the right of the desk: what is sold most, and what this person takes. */
-export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, onSold }: {
+export function Sell({ club, point, card, lines: taken, onChange, onClose, onDrawer, onSold }: {
   club: Schemas["Club"]; point?: string; card?: Schemas["DeskCard"]; lines: Line[]; onChange: (lines: Line[]) => void; onClose: () => void; onDrawer: () => void; onSold: () => void;
 }) {
   const items = useQuery({ queryKey: ["stock", club.id], queryFn: () => ask(api.GET("/v1/stock", { params: { query: { club_id: club.id } } })) });
+  // What is in the basket costs what the shelf says now.
+  const lines = taken.map((l) => ({ ...l, item: items.data?.find((i) => i.id === l.item.id) ?? l.item }));
   const [text, setText] = useState("");
   const [asking, setAsking] = useState(false);
   const [sold, setSold] = useState<{ sale: Schemas["Sale"]; change: number }>();
   const payers = card?.payers ?? [], its = useWay(club.id, payers, false), all = useWay(club.id, payers);
-  const net = lines.reduce((sum, l) => sum + l.item.price_minor * l.quantity, 0), tax = lines.reduce((sum, l) => sum + taxOf(l), 0), total = net + tax;
-  const sell = useChange((payments: Schemas["NewSale"]["payments"], key) => ask(api.POST("/v1/desk/sales", { headers: key, body: { club_id: club.id, point_id: point, person_id: card?.person_id, lines: lines.map((l) => ({ item_id: l.item.id, quantity: l.quantity, unit_minor: l.item.price_minor, off_minor: 0 })), payments } })), {
+  const added = lines.filter((l) => !l.item.tax_included), within = lines.filter((l) => l.item.tax_included);
+  const total = sumOf(lines, (l) => l.item.price_minor * l.quantity) + sumOf(added, taxOf);
+  const sell = useChange((payments: Schemas["NewSale"]["payments"], key) => ask(api.POST("/v1/desk/sales", { headers: key, body: { club_id: club.id, point_id: point, person_id: card?.person_id, lines: lines.map((l) => ({ item_id: l.item.id, quantity: l.quantity, unit_minor: l.item.price_minor, off_minor: 0, tax_minor: taxOf(l) })), payments } })), {
     fresh: ["stock", "sales", "drawers", "person"],
     done: (sale) => {
       setSold({ sale, change: asking && its.method?.code === "cash" && its.way.given ? Math.max(0, its.way.given - sale.total_minor) : 0 });
@@ -39,6 +46,8 @@ export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, on
       onSold();
     },
   });
+  const { refetch } = items;
+  useEffect(() => { if (sell.error) void refetch(); }, [sell.error, refetch]);
   const set = (id: string, quantity: number) => { sell.clear(); onChange(quantity < 1 ? lines.filter((l) => l.item.id !== id) : lines.map((l) => (l.item.id === id ? { ...l, quantity } : l))); };
   const add = (item: Item) => { setSold(undefined); sell.clear(); onChange(oneMore(lines, item)); };
   const noDrawer = sell.error instanceof Failure && sell.error.field === "drawer";
@@ -69,12 +78,12 @@ export function Sell({ club, point, card, lines, onChange, onClose, onDrawer, on
               </li>
             ))}
           </ul>
-          <dl>{tax > 0 && (
-            <div className="taxed" tabIndex={0} aria-describedby="taxed">
-              <dt>Tax</dt><dd>{money(tax, club.currency)}</dd>
-              <dd id="taxed" role="tooltip">{lines.map((l) => <span key={l.item.id}><span>{l.item.name}, {l.item.tax_ppm ? `${l.item.tax_ppm / 10_000}%` : "no tax"}</span><span>{l.item.tax_ppm > 0 && money(taxOf(l), club.currency)}</span></span>)}</dd>
+          <dl>{([["Tax", added], ["Tax in the price", within]] as const).filter(([, some]) => sumOf(some, taxOf) > 0).map(([name, some], n) => (
+            <div key={name} className="taxed" tabIndex={0} aria-describedby={`taxed-${n}`}>
+              <dt>{name}</dt><dd>{money(sumOf(some, taxOf), club.currency)}</dd>
+              <dd id={`taxed-${n}`} role="tooltip">{some.map((l) => <span key={l.item.id}><span>{l.item.name}, {l.item.tax_ppm ? `${l.item.tax_ppm / 10_000}%` : "no tax"}</span><span>{l.item.tax_ppm > 0 && money(taxOf(l), club.currency)}</span></span>)}</dd>
             </div>
-          )}<div className="total"><dt>Total</dt><dd>{money(total, club.currency)}</dd></div></dl>
+          ))}<div className="total"><dt>Total</dt><dd>{money(total, club.currency)}</dd></div></dl>
           {total > 0 ? <Button kind="main" onClick={() => { sell.clear(); setAsking(true); }}>Take {money(total, club.currency)}</Button> : <Button kind="main" busy={sell.busy} onClick={() => sell.go([])}>Hand out</Button>}
           {account && payer && total > 0 && <Button busy={sell.busy && !asking} onClick={() => sell.go([{ method: "on_account", amount_minor: total, payer_id: payer.person_id }])}>Put on {payer.person_id === card?.person_id ? "the membership" : `${payer.name}'s`} bill</Button>}
           {problem}

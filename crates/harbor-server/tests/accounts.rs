@@ -223,3 +223,89 @@ async fn what_is_not_settled_is_not_sold(pool: PgPool) {
     assert!(shelf[0]["not_yet"].is_string(), "{shelf}");
     assert_eq!(ledger(&p, "desk_sales").await, 0);
 }
+
+async fn an_item(p: &Place, product: Uuid) -> Uuid {
+    let terms = json!({ "club_id": p.club, "name": "Cap", "barcodes": ["BC-CAP"], "price_minor": 400, "product_id": product, "counted": true, "on_hand": 20 });
+    id(&p.made("/v1/stock", terms).await)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_price_with_tax_in_it_is_what_is_paid(pool: PgPool) {
+    let p = place(pool).await;
+    p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 10_000 })).await;
+    let cap = an_item(&p, shop(&p.app.pool, 200_000).await).await;
+    sqlx::query(
+        "INSERT INTO billing.club_settings (club_id, prices_include_tax) VALUES ($1, true) ON CONFLICT (club_id) DO UPDATE SET prices_include_tax = true",
+    )
+    .bind(p.club)
+    .execute(&p.app.pool)
+    .await
+    .unwrap();
+    assert_eq!(sell(&p, cap, 1, 400, 80).await.status, 422, "nothing is added to it");
+    let one = sell(&p, cap, 1, 400, 0).await;
+    assert_eq!((one.status.as_u16(), &one.body["net_minor"], &one.body["tax_minor"], &one.body["total_minor"]), (201, &json!(333), &json!(67), &json!(400)));
+    let three = sell(&p, cap, 3, 400, 0).await;
+    assert_eq!((&three.body["net_minor"], &three.body["tax_minor"], &three.body["total_minor"]), (&json!(1_000), &json!(200), &json!(1_200)));
+    assert_eq!((ledger(&p, "desk_sales").await, ledger(&p, "tax").await), (1_333, 267));
+
+    // Back in two parts, also after the club began to add its tax.
+    sqlx::query("UPDATE billing.club_settings SET prices_include_tax = false").execute(&p.app.pool).await.unwrap();
+    for (n, back) in [(1, 400), (2, 800)] {
+        let body = json!({ "point_id": p.desk, "reason": "Wrong size", "lines": [{ "line_id": three.body["lines"][0]["id"], "quantity": n, "to_shelf": true }], "payments": [{ "method": "cash", "amount_minor": back }] });
+        let r = p.post(&format!("/v1/desk/sales/{}/returns", id(&three.body)), body).await;
+        assert_eq!((r.status.as_u16(), &r.body["total_minor"]), (201, &json!(back)), "{}", r.body);
+    }
+    assert_eq!((ledger(&p, "desk_sales").await, ledger(&p, "tax").await), (333, 67));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_item_is_sold_only_where_its_product_is(pool: PgPool) {
+    let p = place(pool).await;
+    p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 10_000 })).await;
+    let product = shop(&p.app.pool, 0).await;
+    let cap = an_item(&p, product).await;
+    // Somebody chose what is usual at both, so only the product itself is missing.
+    sqlx::query("INSERT INTO billing.club_settings (club_id, default_chosen_by, default_chosen_at) SELECT id, '{}', now() FROM platform.club ON CONFLICT (club_id) DO UPDATE SET default_chosen_by = '{}', default_chosen_at = now()")
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM billing.product_account").execute(&p.app.pool).await.unwrap();
+    sqlx::query("INSERT INTO catalog.version (id, item_id, number, title, body, clubs, origin, written_by, published_by) SELECT gen_random_uuid(), item_id, 2, title, body, ARRAY[$2], 'import', '{}', '{}' FROM catalog.version WHERE item_id = $1")
+        .bind(product)
+        .bind(p.club)
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
+    p.made(&format!("/v1/stock/{cap}/movements"), json!({ "club_id": p.club, "kind": "transfer", "quantity": 3, "to_club_id": p.other_club })).await;
+    assert_eq!(sell(&p, cap, 1, 400, 0).await.status, 201);
+    let cart = json!({ "club_id": p.other_club, "lines": [{ "item_id": cap, "quantity": 1, "unit_minor": 400 }], "payments": [{ "method": "check", "reference": "1042", "amount_minor": 400 }] });
+    let r = p.post("/v1/desk/sales", cart).await;
+    assert!(r.status == 409 && r.body["detail"].as_str().unwrap().contains("is not sold at"), "{}", r.body);
+
+    // One that ended is not in the way of a new price, and cannot be chosen again.
+    sqlx::query("INSERT INTO catalog.version (id, item_id, number, title, body, retires, origin, written_by, published_by) SELECT gen_random_uuid(), item_id, 3, title, body, true, 'import', '{}', '{}' FROM catalog.version WHERE item_id = $1 AND number = 1")
+        .bind(product)
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
+    assert_eq!(sell(&p, cap, 1, 400, 0).await.status, 409);
+    let version = p.staff.get(&format!("/v1/stock?club_id={}", p.club)).await.body[0]["version"].as_i64();
+    let terms = json!({ "club_id": p.club, "name": "Cap", "barcodes": ["BC-CAP"], "price_minor": 500, "product_id": product, "counted": true });
+    let r = send(&p.staff, "PUT", &format!("/v1/stock/{cap}"), terms.clone(), version).await;
+    assert_eq!((r.status.as_u16(), &r.body["price_minor"]), (200, &json!(500)), "{}", r.body);
+    let mut another = terms;
+    another["name"] = json!("Bag");
+    another["barcodes"] = json!([]);
+    assert_eq!(p.post("/v1/stock", another).await.status, 422);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_tax_that_changed_since_it_was_shown_is_said(pool: PgPool) {
+    let p = place(pool).await;
+    p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 10_000 })).await;
+    let cap = an_item(&p, shop(&p.app.pool, 100_000).await).await;
+    let cart = |tax: i64| json!({ "club_id": p.club, "point_id": p.desk, "lines": [{ "item_id": cap, "quantity": 1, "unit_minor": 400, "tax_minor": tax }], "payments": [{ "method": "cash", "amount_minor": 400 + tax }] });
+    let r = p.post("/v1/desk/sales", cart(36)).await;
+    assert!(r.status == 409 && r.body["detail"].as_str().unwrap().starts_with("The tax on Cap is now 0.40 USD."), "{}", r.body);
+    assert_eq!(p.post("/v1/desk/sales", cart(40)).await.status, 201);
+}

@@ -7,6 +7,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
+use harbor_core::tax::taxes;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -39,11 +40,6 @@ async fn account(tx: &mut PgConnection, payer: Uuid, club: &Club) -> Result<Uuid
     .bind(&club.currency)
     .fetch_one(tx)
     .await?)
-}
-
-/// Tax on an amount, half a unit up.
-fn tax_on(net: i64, ppm: i64) -> i64 {
-    (net * ppm + 500_000) / 1_000_000
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
@@ -135,6 +131,8 @@ pub struct CartLine {
     #[serde(default)]
     pub off_minor: i64,
     pub off_reason: Option<String>,
+    /// The tax the clerk saw for the whole line. The sale is refused if it has changed since.
+    pub tax_minor: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -176,6 +174,8 @@ pub struct SaleLine {
     pub off_minor: i64,
     pub off_reason: Option<String>,
     pub tax_minor: i64,
+    /// The price has the tax in it. Otherwise it is added.
+    pub tax_included: bool,
     /// How many of them came back since.
     pub returned: i64,
 }
@@ -184,6 +184,10 @@ impl SaleLine {
     /// The account the line was sold to, where its return goes too.
     fn income(&self) -> &str {
         self.income.as_deref().unwrap_or(stock::SHOP_INCOME)
+    }
+    /// What a price of this line comes to before tax.
+    fn net(&self, price: i64, tax: i64) -> i64 {
+        if self.tax_included { price - tax } else { price }
     }
 }
 
@@ -240,7 +244,7 @@ async fn read_sale(db: &mut PgConnection, id: Uuid) -> Result<Sale> {
     let head: Option<SaleHead> = sqlx::query_as(crate::db::fixed(format!("{HEAD} WHERE s.id = $1"))).bind(id).fetch_optional(&mut *db).await?;
     let head = head.ok_or_else(|| Error::not_found("sale"))?;
     let lines = sqlx::query_as(
-        "SELECT l.id, l.item_id, l.product_id, l.income, k.id AS pack_id, k.sessions AS pack_sessions, k.used AS pack_used, l.name, l.quantity, l.unit_minor, l.off_minor, l.off_reason, l.tax_minor,
+        "SELECT l.id, l.item_id, l.product_id, l.income, k.id AS pack_id, k.sessions AS pack_sessions, k.used AS pack_used, l.name, l.quantity, l.unit_minor, l.off_minor, l.off_reason, l.tax_minor, l.tax_included,
            coalesce((SELECT sum(quantity) FROM desk.sale_line WHERE returns_line_id = l.id), 0)::bigint AS returned
          FROM desk.sale_line l LEFT JOIN bookings.pack k ON k.sale_line_id = coalesce(l.returns_line_id, l.id) AND l.product_id IS NOT NULL WHERE l.sale_id = $1 ORDER BY l.id",
     )
@@ -448,9 +452,12 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     }
     let mut lines = Vec::new();
     let (mut net, mut tax) = (0i64, 0i64);
+    let mut incomes: BTreeMap<String, i64> = BTreeMap::new();
     let packs = Box::pin(pack_sales::wanted(tx, &caller, &club, body.person_id, &body.lines)).await?;
+    let wanted: Vec<Uuid> = body.lines.iter().filter_map(|l| l.item_id).collect();
+    let mut shelves: HashMap<Uuid, stock::Shelf> = stock::shelves(tx, &wanted, club.id).await?.into_iter().map(|i| (i.id, i)).collect();
     for (l, id) in body.lines.iter().filter_map(|l| Some((l, l.item_id?))) {
-        let item = stock::shelf(tx, id, club.id).await?;
+        let item = shelves.remove(&id).ok_or_else(|| Error::not_found("item at this club"))?;
         if !(1..=10_000).contains(&l.quantity) {
             return Err(Error::invalid("quantity", "Sell between 1 and 10,000."));
         }
@@ -469,14 +476,16 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         if let Some(why) = &item.not_yet {
             return Err(Error::conflict(format!("{} cannot be sold yet. {why}", item.name)));
         }
-        let line_tax = tax_on(full - l.off_minor, item.tax_ppm);
-        net += full - l.off_minor;
+        let (line_net, taxes) = taxes(full - l.off_minor, &item.tax_rates, item.tax_included);
+        let line_tax: i64 = taxes.iter().sum();
+        if l.tax_minor.is_some_and(|shown| shown != line_tax) {
+            let now = harbor_core::money::format(line_tax, &item.currency);
+            return Err(Error::conflict(format!("The tax on {} is now {now} {}. Check the cart and try again.", item.name, item.currency)));
+        }
+        net += line_net;
         tax += line_tax;
+        *incomes.entry(item.income.clone()).or_default() += line_net;
         lines.push((l, id, item, why.map(String::from), line_tax));
-    }
-    let mut incomes: BTreeMap<&str, i64> = BTreeMap::new();
-    for (l, _, item, ..) in &lines {
-        *incomes.entry(&item.income).or_default() += l.unit_minor * i64::from(l.quantity) - l.off_minor;
     }
     net += packs.iter().map(|p| p.net).sum::<i64>();
     tax += packs.iter().map(|p| p.tax).sum::<i64>();
@@ -484,7 +493,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         NewSaleRow { id: Uuid::now_v7(), club: &club, point: body.point_id, kind: "sale", returns: None, person: body.person_id, net, tax, reason: None };
     insert_sale(tx, &sale, &actor).await?;
     for (l, id, item, why, line_tax) in &lines {
-        sqlx::query("INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, off_minor, off_reason, tax_minor, income) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)")
+        sqlx::query("INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, off_minor, off_reason, tax_minor, income, tax_included) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)")
             .bind(Uuid::now_v7())
             .bind(sale.id)
             .bind(id)
@@ -495,6 +504,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             .bind(why)
             .bind(line_tax)
             .bind(item.product_id.is_some().then_some(&item.income))
+            .bind(item.tax_included)
             .execute(&mut **tx)
             .await?;
         if item.counted {
@@ -506,7 +516,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     }
     let paid = settle(tx, &sale, &body.payments, None).await?;
     let mut entries: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, *n)).collect();
-    entries.extend(incomes.iter().map(|(income, amount)| (*income, None, -amount)));
+    entries.extend(incomes.iter().map(|(income, amount)| (income.as_str(), None, -amount)));
     entries.extend(packs.iter().map(|p| (p.income(), None, -p.net)));
     entries.push(("tax", None, -tax));
     post(tx, sale.post("desk_sale", "Desk sale", &actor), &entries).await?;
@@ -601,8 +611,9 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         }
         let part = |of| share(of, l.quantity.into(), was.quantity.into(), was.returned);
         let (off, line_tax) = (part(was.off_minor), part(was.tax_minor));
-        net += was.unit_minor * i64::from(l.quantity) - off;
-        *incomes.entry(was.income()).or_default() += was.unit_minor * i64::from(l.quantity) - off;
+        let back = was.net(was.unit_minor * i64::from(l.quantity) - off, line_tax);
+        net += back;
+        *incomes.entry(was.income()).or_default() += back;
         tax += line_tax;
         lines.push((l, was, off, line_tax));
     }
@@ -627,7 +638,7 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     for (l, was, off, line_tax) in &lines {
         let line = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, off_minor, off_reason, tax_minor, returns_line_id, product_id, income) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+            "INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, off_minor, off_reason, tax_minor, returns_line_id, product_id, income, tax_included) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
         )
         .bind(line)
         .bind(sale.id)
@@ -641,6 +652,7 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         .bind(was.id)
         .bind(was.product_id)
         .bind(&was.income)
+        .bind(was.tax_included)
         .execute(&mut **tx)
         .await
         .map_err(refused("sale_line_returned", "Someone else has just returned this."))?;
@@ -996,6 +1008,8 @@ mod tests {
         for (of, quantity) in [(100, 3), (7, 5), (0, 2), (999, 7)] {
             assert_eq!((0..quantity).map(|n| share(of, 1, quantity, n)).sum::<i64>(), of);
         }
-        assert_eq!((tax_on(1000, 88_800), tax_on(1, 500_000), tax_on(0, 88_800), tax_on(400, 88_750), tax_on(1200, 88_750)), (89, 1, 0, 36, 107));
+        let line = |price, rate, included| taxes(price, &[rate], included);
+        assert_eq!((line(400, 88_750, false), line(1200, 88_750, false)), ((400, vec![36]), (1200, vec![107])));
+        assert_eq!((line(400, 200_000, true), line(1200, 200_000, true)), ((333, vec![67]), (1000, vec![200])));
     }
 }

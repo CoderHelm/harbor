@@ -199,6 +199,10 @@ pub async fn wanted(tx: &mut PgConnection, caller: &Caller, club: &Club, person:
             }
             tax = rates.as_ref().map_or(0, |r| invoices::price(&[(net, &category)], r, false).tax);
         }
+        if l.tax_minor.is_some_and(|shown| shown != tax) {
+            let now = harbor_core::money::format(tax, &pack.currency);
+            return Err(Error::conflict(format!("The tax on {} is now {now} {}. Check the cart and try again.", pack.name, pack.currency)));
+        }
         out.push(InCart { off: l.off_minor, why, net, tax, income, code, pack });
     }
     Ok(out)

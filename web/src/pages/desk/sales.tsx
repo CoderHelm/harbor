@@ -62,7 +62,7 @@ function SalePanel({ id, club, onOpen, onClose }: { id: string; club: Schemas["C
     <SidePanel title={h ? `${kinds[h.kind]} ${h.number}` : "Receipt"} about={h && when(h.created_at, club.time_zone)} onClose={onClose} foot={h?.kind === "sale" && left && <Button onClick={() => setReturning(true)}>Return items</Button>}>
       {sale.error ? <Failed error={sale.error} again={() => sale.refetch()} /> : !s || !h ? <Loading rows={3} /> : (
         <>
-          <Sum lines={[...s.lines.map((l): [React.ReactNode, string] => [<>{l.quantity > 1 && `${l.quantity} `}{l.name}{l.off_reason && <small>{money(l.off_minor, h.currency)} off. {l.off_reason}</small>}{l.returned > 0 && <small>{many(l.returned, "returned", "returned")}</small>}</>, money(l.unit_minor * l.quantity - l.off_minor, h.currency)]), ...(h.tax_minor ? [["Tax", money(h.tax_minor, h.currency)] as [string, string]] : [])]} total={[h.kind === "return" ? "Given back" : "Total", money(h.total_minor, h.currency)]} />
+          <Sum lines={[...s.lines.map((l): [React.ReactNode, string] => [<>{l.quantity > 1 && `${l.quantity} `}{l.name}{l.off_reason && <small>{money(l.off_minor, h.currency)} off. {l.off_reason}</small>}{l.returned > 0 && <small>{many(l.returned, "returned", "returned")}</small>}</>, money(l.unit_minor * l.quantity - l.off_minor, h.currency)]), ...([["Tax", false], ["Tax in the price", true]] as const).map(([name, within]) => [name, s.lines.reduce((sum, l) => sum + (l.tax_included === within ? l.tax_minor : 0), 0)] as const).filter(([, tax]) => tax > 0).map(([name, tax]): [string, string] => [name, money(tax, h.currency)])]} total={[h.kind === "return" ? "Given back" : "Total", money(h.total_minor, h.currency)]} />
           <Section title="Details"><Facts rows={[[h.kind === "return" ? "Given back as" : "Paid with", s.payments.map((p) => <span key={p.method + p.payer_id}>{p.name}{p.reference && ` ${p.reference}`}{p.payer && `, ${p.payer}`}</span>)], ["Member", h.person_id && <Link className="link" to={`/members/${h.person_id}`}>{h.person}</Link>], ["Reason", h.reason], ["By", h.by], ["Original sale", h.returns_id && <TextButton onClick={() => onOpen(h.returns_id!)}>Receipt {count(h.returns_number!)}</TextButton>]]} /></Section>
         </>
       )}
@@ -81,8 +81,8 @@ function Return({ sale, club, onClose }: { sale: Schemas["Sale"]; club: Schemas[
   const its = useWay(club.id, sale.payments.filter((p) => p.payer_id).map((p) => ({ person_id: p.payer_id!, name: p.payer ?? "" })));
   // The part of a line that is left takes what rounding left over, so nothing is given back twice.
   const worth = (l: Schemas["SaleLine"]) => {
-    const all = l.unit_minor * l.quantity - l.off_minor + l.tax_minor, part = (n: number) => Math.floor((all * n) / l.quantity);
-    return part(l.returned + (back[l.id] ?? 0)) - part(l.returned);
+    const n = back[l.id] ?? 0, part = (of: number) => Math.floor((of * (l.returned + n)) / l.quantity) - Math.floor((of * l.returned) / l.quantity);
+    return l.unit_minor * n - part(l.off_minor) + (l.tax_included ? 0 : part(l.tax_minor));
   };
   const total = sale.lines.reduce((sum, l) => sum + worth(l), 0);
   // The way it was paid, as far as that goes, first to last.

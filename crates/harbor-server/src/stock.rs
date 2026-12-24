@@ -36,8 +36,14 @@ pub struct Shelf {
     /// What has to be chosen before it can be sold.
     #[sqlx(default)]
     pub not_yet: Option<String>,
-    /// Millionths, added to the price. 88750 is 8.875 percent.
+    /// All rates together in millionths. 88750 is 8.875 percent.
     pub tax_ppm: i64,
+    /// Each rate in millionths. The tax of a line is worked out for each of them.
+    #[sqlx(default)]
+    pub tax_rates: Vec<i32>,
+    /// The price has the tax in it. Otherwise it is added.
+    #[sqlx(default)]
+    pub tax_included: bool,
     /// The account its income goes to.
     #[sqlx(default)]
     #[serde(skip)]
@@ -62,14 +68,21 @@ const SHELF: &str =
   FROM desk.item i JOIN desk.item_club c ON c.item_id = i.id";
 
 pub async fn shelf(db: &mut PgConnection, item: Uuid, club: Uuid) -> Result<Shelf> {
-    let found = sqlx::query_as(crate::db::fixed(format!("{SHELF} WHERE i.id = $1 AND c.club_id = $2"))).bind(item).bind(club).fetch_optional(&mut *db).await?;
-    let found = found.ok_or_else(|| Error::not_found("item at this club"))?;
-    Ok(booked(db, club, vec![found]).await?.remove(0))
+    shelves(db, &[item], club).await?.pop().ok_or_else(|| Error::not_found("item at this club"))
+}
+
+/// These items at a club, all read at once. One that the club does not have is left out.
+pub async fn shelves(db: &mut PgConnection, items: &[Uuid], club: Uuid) -> Result<Vec<Shelf>> {
+    let found = sqlx::query_as(crate::db::fixed(format!("{SHELF} WHERE i.id = ANY($1) AND c.club_id = $2"))).bind(items).bind(club).fetch_all(&mut *db).await?;
+    booked(db, club, found).await
 }
 
 /// The account and the tax of each item, from the product it is sold as.
 async fn booked(db: &mut PgConnection, club: Uuid, mut items: Vec<Shelf>) -> Result<Vec<Shelf>> {
-    items.iter_mut().for_each(|i| i.income = SHOP_INCOME.into());
+    for i in &mut items {
+        i.income = SHOP_INCOME.into();
+        i.tax_rates = i32::try_from(i.tax_ppm).into_iter().filter(|r| *r > 0).collect();
+    }
     if items.iter().all(|i| i.product_id.is_none()) {
         return Ok(items);
     }
@@ -78,9 +91,16 @@ async fn booked(db: &mut PgConnection, club: Uuid, mut items: Vec<Shelf>) -> Res
     for i in &mut items {
         let Some(product) = i.product_id else { continue };
         let as_sold = books.of(product);
-        i.tax_ppm = rates.get(&as_sold.tax_category).into_iter().flatten().map(|r| i64::from(r.1)).sum();
+        i.tax_rates = rates.get(&as_sold.tax_category).into_iter().flatten().map(|r| r.1).collect();
+        i.tax_ppm = i.tax_rates.iter().map(|r| i64::from(*r)).sum();
+        i.tax_included = club.settings.prices_include_tax;
         i.income = as_sold.ledger_code;
-        i.not_yet = as_sold.not_yet.map(|n| n.say(&club.name));
+        i.not_yet = if books.in_shop(product) {
+            as_sold.not_yet.map(|n| n.say(&club.name))
+        } else {
+            let product = i.product.as_deref().unwrap_or("What it was sold as");
+            Some(format!("{product} is not sold at {}. Choose what it is sold as.", club.name))
+        };
     }
     Ok(items)
 }
@@ -172,7 +192,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<StockF
 pub struct ShopProduct {
     pub id: Uuid,
     pub name: String,
-    /// Millionths, added to the price.
+    /// All rates together in millionths.
     pub tax_ppm: i64,
     /// What has to be chosen before anything can be sold as this.
     pub not_yet: Option<String>,
@@ -275,7 +295,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
         .execute(&mut **tx)
         .await?;
     set_barcodes(tx, id, &barcodes).await?;
-    put_on_shelf(tx, id, &club, &body).await?;
+    put_on_shelf(tx, id, &club, &body, None).await?;
     if let Some(n) = body.on_hand.filter(|n| *n > 0 && body.counted) {
         move_stock(tx, (id, club.id), "delivery", n, Some("First count"), (None, None), &actor).await?;
     }
@@ -285,14 +305,15 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     change.finish(&app, Answer::new(StatusCode::CREATED, made.version, &made)?).await
 }
 
-async fn put_on_shelf(tx: &mut PgConnection, item: Uuid, club: &Club, terms: &ItemTerms) -> Result<()> {
-    if let Some(product) = terms.product_id {
+/// `was` is what it is sold as already, which nobody has to choose again to change a price.
+async fn put_on_shelf(tx: &mut PgConnection, item: Uuid, club: &Club, terms: &ItemTerms, was: Option<Uuid>) -> Result<()> {
+    if let Some(product) = terms.product_id.filter(|p| Some(*p) != was) {
         let club = settings::as_it_is(&mut *tx, club.id).await?;
-        let shop = catalog::for_booking(&mut *tx, club.id, club.today).await?;
-        if shop.item(product).is_none_or(|p| p.kind != "retail") {
+        let books = Books::read(&mut *tx, &club, club.today).await?;
+        if !books.in_shop(product) {
             return Err(Error::invalid("product_id", "Choose one of the shop items that are published at this club."));
         }
-        if let Some(why) = Books::read(&mut *tx, &club, club.today).await?.of(product).not_yet {
+        if let Some(why) = books.of(product).not_yet {
             return Err(Error::invalid("product_id", why.say(&club.name)));
         }
     }
@@ -348,7 +369,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .execute(&mut **tx)
         .await?;
     set_barcodes(tx, id, &barcodes).await?;
-    put_on_shelf(tx, id, &club, &body).await?;
+    put_on_shelf(tx, id, &club, &body, before.product_id).await?;
     let after = shelf(tx, id, club.id).await?;
     let actor = caller.actor();
     let (action, price) =
