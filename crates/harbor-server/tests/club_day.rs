@@ -401,6 +401,12 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/overview.rs", &[]),
     ("src/people.rs", &["$5 = 'no_guardian'", "to_person_id = p.id AND 'sign_for'", "$5 = 'ending_soon'", "Duration::hours(14)"]),
     ("src/plans.rs", &["LEFT JOIN memberships.membership_price_line l"]),
+    // Days that are over everywhere with room to spare, and a day for when there is no club at all.
+    ("src/reports/mend.rs", &["let today = now.date_naive();"]),
+    ("src/reports/overview.rs", &["c.today).max().unwrap_or_else("]),
+    ("src/reports/span.rs", &["let over = today.unwrap_or_else("]),
+    ("src/reports/staying.rs", &["c.1).min().unwrap_or_else("]),
+    ("src/reports/sums.rs", &["let today = now.date_naive();"]),
     ("src/schedule/demo.rs", &[]),
     ("src/schedule/instructors.rs", &["SET warned_at = now()"]),
     ("migrations/0026_club_day.sql", &["platform.club c WHERE at_club IS NULL"]),

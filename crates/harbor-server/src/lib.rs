@@ -54,6 +54,7 @@ pub mod people;
 pub mod plans;
 pub mod providers;
 pub mod ready;
+pub mod reports;
 pub mod routing;
 pub mod sales;
 pub mod schedule;
