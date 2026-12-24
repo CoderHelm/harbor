@@ -9,7 +9,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::App;
-use crate::auth::Caller;
+use crate::auth::{Caller, overlap};
 use crate::db::fixed;
 use crate::error::{Problem, Result};
 use crate::lists::{Ask, Choice, ChoiceList, Field, Holds, List, ListMarks, ListPlace, Seek};
@@ -163,7 +163,7 @@ pub struct MemberRow {
     pub club: Option<String>,
     pub phone: Option<String>,
     pub email: Option<String>,
-    /// What they owe in `currency`, at the clubs you asked for. For somebody who owes in several currencies this is the largest.
+    /// What they owe in `currency`, at the clubs you asked for whose billing you see. For somebody who owes in several currencies this is the largest.
     pub owes_minor: i64,
     pub currency: Option<String>,
     pub joined: Option<NaiveDate>,
@@ -207,12 +207,20 @@ pub struct UnpaidPage {
     pub place: ListPlace,
 }
 
-/// The rows of a page. $1 is the ids, $2 the clubs, $3 the currency and $4 the day.
+/// The clubs a question about members is answered for. What they owe, and who has no way to pay, is about the money of a club,
+/// so a question about that is only answered for those whose billing the caller sees.
+fn answers_for(caller: &Caller, ask: &Ask) -> Result<Option<Vec<Uuid>>> {
+    let mine = caller.clubs("people.read")?;
+    let missing = |w: &String| w.starts_with("needs:") && (w.contains("way_to_pay") || w.starts_with("needs:empty"));
+    if ask.uses(&["owes", "way_to_pay"]) || ask.filters.iter().any(missing) { Ok(overlap(mine, caller.clubs("billing.read")?)) } else { Ok(mine) }
+}
+
+/// The rows of a page. $1 is the ids, $2 the clubs whose money is shown, $3 the currency and $4 the day.
 fn rows(more: &str, from: &str) -> String {
     let needs = concat!(
         "CASE WHEN ",
         no_guardian!("$4"),
-        " THEN 'guardian' WHEN r.lacks_way THEN 'way_to_pay' WHEN r.pays_for_nobody THEN 'nobody_covered'
+        " THEN 'guardian' WHEN r.lacks_way AND ($2::uuid[] IS NULL OR r.home_club_id = ANY($2)) THEN 'way_to_pay' WHEN r.pays_for_nobody THEN 'nobody_covered'
           WHEN EXISTS (SELECT 1 FROM memberships.endless_freeze WHERE person_id = r.id AND membership_id = ANY (ARRAY(
             SELECT membership_id FROM memberships.membership_person WHERE person_id = r.id
             UNION SELECT m.id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = r.id))) THEN 'no_end' END"
@@ -252,9 +260,10 @@ pub async fn later(app: &App) -> Result<()> {
 #[utoipa::path(get, path = "/v1/people/page", operation_id = "pagePeople", tag = "People", params(Ask),
     responses((status = 200, body = MemberPage), (status = 422, body = Problem)))]
 pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<MemberPage>> {
-    let asked = PEOPLE.read(&mut *app.pool.acquire().await?, &ask, caller.clubs("people.read")?).await?;
+    let asked = PEOPLE.read(&mut *app.pool.acquire().await?, &ask, answers_for(&caller, &ask)?).await?;
     let (ids, place) = asked.page(&app.pool).await?;
-    let rows = sqlx::query_as(fixed(rows("", ""))).bind(ids).bind(asked.clubs()).bind(asked.currency()).bind(asked.today()).fetch_all(&app.pool).await?;
+    let bills = overlap(asked.clubs().cloned(), caller.clubs_or_none("billing.read"));
+    let rows = sqlx::query_as(fixed(rows("", ""))).bind(ids).bind(bills).bind(asked.currency()).bind(asked.today()).fetch_all(&app.pool).await?;
     Ok(Json(MemberPage { rows, place }))
 }
 
@@ -262,7 +271,7 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
 #[utoipa::path(get, path = "/v1/people/marks", operation_id = "markPeople", tag = "People", params(Ask),
     responses((status = 200, body = ListMarks), (status = 422, body = Problem)))]
 pub async fn marks(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListMarks>> {
-    let asked = PEOPLE.read(&mut *app.pool.acquire().await?, &ask, caller.clubs("people.read")?).await?;
+    let asked = PEOPLE.read(&mut *app.pool.acquire().await?, &ask, answers_for(&caller, &ask)?).await?;
     Ok(Json(asked.marks(&app.pool).await?))
 }
 

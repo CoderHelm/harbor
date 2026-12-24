@@ -94,6 +94,15 @@ impl<S: Send + Sync> FromRequestParts<S> for Ask {
     }
 }
 
+impl Ask {
+    /// Whether it filters or sorts by one of these fields.
+    pub fn uses(&self, fields: &[&str]) -> bool {
+        let filters = self.filters.iter().filter_map(|w| w.split(':').next());
+        let sort = self.sort.iter().flat_map(|s| s.split(',')).map(|s| s.trim().trim_start_matches('-'));
+        filters.chain(sort).any(|name| fields.contains(&name))
+    }
+}
+
 /// What a field holds, which decides the questions that can be asked about it.
 pub enum Holds {
     Id,

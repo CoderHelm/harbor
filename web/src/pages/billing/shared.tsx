@@ -33,10 +33,10 @@ export type Can = ReturnType<typeof useCan>;
 /** The words of the roles page for some rights. */
 export const rightsOf = (needs: string[]) => needs.map((n) => `"${right(n)}"`).join(" and ");
 
-/** Says who may do something, where somebody would look for the button. Nothing for whoever has the button. */
+/** Says who may do something, where somebody would look for the button. Nothing for whoever has the button, or whose work is not the billing. */
 export function WhoCan({ to, needs, club }: { to: string; needs: string[]; club: string | null }) {
   const known = useSession().data !== undefined, can = useCan(club);
-  if (!known || needs.every(can)) return null;
+  if (!known || needs.every(can) || (needs.some((n) => n.startsWith("billing.")) && !can("billing.read"))) return null;
   return <p className="quiet">To {to}, ask somebody whose role has {rightsOf(needs)}{club === null && " at every club"}.</p>;
 }
 
@@ -75,7 +75,6 @@ export function Sure({ title, children, button, busy, error, blue, onYes, onClos
 
 /** A change with its sign, so that a list of them reads as a sum. */
 export const signed = (minor: number, currency: string) => (minor > 0 ? `+${money(minor, currency)}` : money(minor, currency));
-export const sums = (all: Sum[]) => all.map((s) => money(s.amount_minor, s.currency)).join(" and ");
 
 export const how: Record<string, string> = { card: "Card", bank: "Bank account", cash: "Cash", check: "Check", wire: "Wire", invoice: "Sent an invoice", none: "No way to pay" };
 export const paymentWord: Record<string, string> = { sent: "Being charged", unknown: "No answer yet", pending: "On its way", paid: "Paid", declined: "Refused", missed: "Never charged" };

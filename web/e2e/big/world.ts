@@ -146,10 +146,26 @@ export const teachers = byName(Array.from({ length: 4200 }, (_, n): Row & { name
   };
 }));
 
+/** How each club stands. */
+const standing = clubs.map(({ region: _, ...c }, n): Row => { const active = 900 + (h(n, 81) % 5200); return { ...c, club_id: c.id, country: regions[Number(c.id.split("-")[1])]![1], active, frozen: h(n, 82) % 190, owing: Math.round((active * (h(n, 83) % 60)) / 1000), no_way_to_pay: h(n, 84) % 4 ? h(n, 85) % 130 : 0, monthly_minor: active * (6400 + (h(n, 86) % 3000)) }; });
+
+/** Two bills of a hundred thousand people. Who owes has not paid the newer one. */
+const INVOICES = 200_000;
+function invoice(i: number): Row {
+  const p = person(i % (INVOICES / 2)), newer = i < INVOICES / 2, credit = i % 211 === 17, owes = newer && !credit && Number(p.owes_minor) > 0, total = owes ? Number(p.owes_minor) : 4900 + (h(i, 91) % 140) * 100, due = owes && Number(p.late_days) > 0;
+  const issued_on = newer ? (owes && due ? day(Number(p.late_days)) : day(h(i, 92) % 9)) : day(31 + (h(i, 92) % 30));
+  return {
+    id: `inv-${i}`, number: `TW-${String(84_200 - (i % 60_000)).padStart(5, "0")}`, club_id: p.club_id, club: p.club, account_id: `acc-${i}`, person_id: p.id, company_id: null, payer: p.name, issued_on, due_on: owes && !due ? day(-9) : issued_on,
+    total_minor: total, open_minor: owes ? total : 0, currency: p.currency, status: credit ? "credit_note" : owes ? (due ? "overdue" : "open") : i % 307 === 5 ? "credited" : "paid",
+  };
+}
+
 /** One list: how many there are, the row of a number, and the words that are looked in. */
 const lists: Record<string, { n: number; row: (i: number) => Row; sorted?: string; words: (r: Row) => string; sums?: string[] }> = {
   people: { n: PEOPLE, row: person, sorted: "name", words: (r) => `${r.name} ${r.number} ${r.phone} ${r.email} ${r.club}` },
   unpaid: { n: PEOPLE, row: person, sorted: "name", words: (r) => `${r.name} ${r.number} ${r.club}`, sums: ["owes_minor"] },
+  invoices: { n: INVOICES, row: invoice, words: (r) => `${r.payer} ${r.number}`, sums: ["open_minor"] },
+  clubs: { n: standing.length, row: (i) => standing[i]!, words: (r) => String(r.name) },
   "signature-rules": { n: rules.length, row: (i) => rules[i]!, words: (r) => `${r.document} ${r.where ?? "all clubs"}` },
   plans: { n: plans.length, row: (i) => plans[i]!, words: (r) => `${r.name} ${r.number} ${r.where}`, sums: ["billed_minor"] },
   content: { n: records.length, row: (i) => records[i]!, words: (r) => String(r.name) },
@@ -158,7 +174,7 @@ const lists: Record<string, { n: number; row: (i: number) => Row; sorted?: strin
   instructors: { n: teachers.length, row: (i) => teachers[i]!, sorted: "name", words: (r) => `${r.name} ${r.number}` },
   "club-hours": { n: hours.length, row: (i) => hours[i]!, words: (r) => String(r.name) },
 };
-const fieldOf: Record<string, string> = { lowest: "lowest_minor", highest: "highest_minor", owes: "owes_minor", price: "amount_minor", last_visit: "visit", billed: "billed_minor" };
+const fieldOf: Record<string, string> = { lowest: "lowest_minor", highest: "highest_minor", owes: "owes_minor", price: "amount_minor", last_visit: "visit", billed: "billed_minor", open: "open_minor", total: "total_minor" };
 const kept = new Map<string, Int32Array>();
 
 function test(where: string) {
@@ -220,7 +236,7 @@ function page(name: string, part: string, q: URLSearchParams, may: Set<string> |
   const after = q.get("after"), before = q.get("before"), end = before ? Number(before.slice(1)) : undefined, top = !after && !before;
   const from = end !== undefined ? Math.max(0, end - limit) : after ? Number(after.slice(1)) : Math.max(0, begins), to = Math.min(all.length, end ?? from + limit);
   const sums = top && list.sums && all.length ? Object.fromEntries(list.sums.map((s) => { const by_ = new Map<string, number>(); for (const i of all) { const r = list.row(i), c = String(r.currency); by_.set(c, (by_.get(c) ?? 0) + Number(r[s])); } return [s, [...by_].map(([currency, amount_minor]) => ({ currency, amount_minor }))]; })) : null;
-  return ok({ rows: Array.from(all.slice(from, to), list.row), next: to < all.length ? `c${to}` : null, prev: from > 0 ? `c${from}` : null, total: top ? { count: all.length, exact } : null, sums: exact || name === "unpaid" ? sums : null });
+  return ok({ rows: Array.from(all.slice(from, to), list.row), next: to < all.length ? `c${to}` : null, prev: from > 0 ? `c${from}` : null, total: top ? { count: all.length, exact } : null, sums: exact || ["unpaid", "invoices"].includes(name) ? sums : null });
 }
 
 /** What somebody who owes is collected for, as the pages of billing ask for it. */
@@ -336,6 +352,15 @@ export function answer(method: string, address: string, body: string | null, rol
   if (path === "session") return ok({ id: `staff-${role}`, kind: "staff", name: who.name, email: `${who.name.split(" ")[0]!.toLowerCase()}@example.com`, expires_at: null, idle_minutes: null, proved_until: null, team: null, way: null, permissions: Object.fromEntries(who.permissions.map((p) => [p, who.at])) });
   if (path === "clubs") return ok(seen.map(({ region: _, ...c }) => c));
   if (path === "regions") return ok(regionRows.map((r) => ({ ...r, clubs: r.clubs.filter((c) => !may || may.has(c)) })).filter((r) => r.clubs.length));
+  if (path === "overview") {
+    const its = standing.filter((c) => seen.some((s) => s.id === c.id) && (!q.get("club_id") || c.id === q.get("club_id"))), sum = (f: string) => its.reduce((n, c) => n + Number(c[f]), 0), all = standing.filter((c) => seen.some((s) => s.id === c.id)), bills = who.permissions.includes("billing.read");
+    return ok({
+      totals: { people: sum("active") + sum("frozen"), households: 1, active: sum("active"), frozen: sum("frozen"), pending: 214, ending_soon: 8120 }, clubs: all, nobody_charges: [],
+      months: Array.from({ length: 12 }, (_, n) => ({ month: `2026-${String(n + 1).padStart(2, "0")}-01`, started: 21_000 + (h(n, 87) % 9000), ended: 17_000 + (h(n, 88) % 7000) })),
+      attention: [...(bills ? [{ code: "owes", count: sum("owing") }, { code: "no_payment_method", count: sum("no_way_to_pay") }] : []), { code: "nobody_covered", count: 212 }, { code: "no_guardian", count: 1081 }, { code: "endless_freeze", count: 96 }, { code: "ending_soon", count: 8120 }],
+    });
+  }
+  if (path === "audit-log") return ok({ entries: [], next: null });
   if (path === "views") return ok(method === "POST" ? { id: "v-new", mine: true, ...sent() } : []);
   if (path === "jobs") return ok(desk ? [] : [{ id: "j1", name: "Reminder to 1,204 members", state: "running", done: 412, total: 1204, failed: 0 }, { id: "j2", name: "Members, Northeast", state: "done", done: 118_204, total: 118_204, failed: 0, file: "/v1/jobs/j2/file" }]);
   if (path === "content/reviews") return ok(desk ? [] : Array.from({ length: 6 }, (_, n) => ({ id: `w${n}`, kind: "price", title: `Price ${n}`, draft: { changes: [] } })));

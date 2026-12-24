@@ -154,6 +154,9 @@ export function Table<T extends { id: string }>({ label, list, first, columns, l
   const width = (choose ? 44 : 0) + lead + columns.reduce((n, c) => n + wide(c), 0) + 16;
   const n = selected ? howMany(selected, total) : 0;
   const rows = Array.from({ length: Math.max(0, Math.min(view.last, total - 1) - view.first + 1) }, (_, i) => view.first + i);
+  const sumOf = (c: Col<T>) => (c.sum && list.sums?.[c.sum]) || [], summed = columns.filter((c) => sumOf(c).length > 0);
+  // One amount stands under its column. Several currencies are read along one line.
+  const several = summed.length === 1 && sumOf(summed[0]!).length > 1 ? summed[0] : undefined;
   const right = columns.find((c) => c.phone === "right"), below = columns.filter((c) => c.phone === "below");
   const waits = { row, track, columns, choose, phone };
 
@@ -201,11 +204,12 @@ export function Table<T extends { id: string }>({ label, list, first, columns, l
             );
           })}
         </div>
-        {!phone && list.sums && columns.some((c) => c.sum && list.sums?.[c.sum]?.length) && (
+        {!phone && summed.length > 0 && (
           <div role="row" className="table-foot" style={{ gridTemplateColumns: track }}>
             {choose && <span role="gridcell" />}
             <span role="gridcell" className="lead">Sum of {count(total)}</span>
-            {columns.map((c) => <span key={c.key} role="gridcell" className="right">{(c.sum ? list.sums?.[c.sum] : undefined)?.map((m) => <span key={m.currency}>{money(m.amount_minor, m.currency)}</span>)}</span>)}
+            {several ? <span role="gridcell" className="sums" style={{ gridColumn: `${choose ? 3 : 2} / -1` }}><small>{several.name}</small>{sumOf(several).map((m) => <span key={m.currency}>{money(m.amount_minor, m.currency)}</span>)}</span>
+              : columns.map((c) => <span key={c.key} role="gridcell" className="right">{sumOf(c).map((m) => <span key={m.currency}>{money(m.amount_minor, m.currency)}</span>)}</span>)}
           </div>
         )}
       </div>

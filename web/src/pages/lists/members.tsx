@@ -77,7 +77,7 @@ function Everyone() {
 
 /** What one asks about a person who calls: are they in order, and if not, why. */
 function Beside({ row: r, onClose }: { row: Person; onClose: () => void }) {
-  const bills = useMay("accounts.read", "billing.read");
+  const bills = useMay("accounts.read");
   return (
     <Panel title={r.name} about={[r.number, r.club].filter(Boolean).join(", ")} to={`/members/${r.id}`} follows onClose={onClose}>
       {r.owes_minor > 0 && r.currency && (bills ? <Balances person={r.id} /> : <div className="owing"><b>Owes {money(r.owes_minor, r.currency)}</b></div>)}

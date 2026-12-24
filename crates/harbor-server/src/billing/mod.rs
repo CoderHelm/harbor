@@ -11,6 +11,7 @@ pub mod demo;
 pub mod elsewhere;
 pub mod failures;
 pub mod fees;
+pub mod invoice_find;
 pub mod invoices;
 pub mod ledger;
 pub mod matching;

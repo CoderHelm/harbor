@@ -22,7 +22,7 @@ type Person = Schemas["Person"];
 const list = new Intl.ListFormat(undefined, { type: "conjunction" });
 
 /** What one member owes and paid. Whoever sees the billing of the club sees that as well. */
-const account = ["accounts.read", "billing.read"];
+const account = ["accounts.read"];
 
 export function Member() {
   const { id = "", "*": view = "" } = useParams();
@@ -62,14 +62,13 @@ export function Member() {
   if (view === "merge") return <Merge person={p.id} name={name} />;
   return (
     <Page title={name} initials={name} about={<>{standing.filter(Boolean).map((s, n) => <span key={n}>{s}</span>)}</>} actions={<>{more.length > 0 && <Menu label={`More for ${name}`} look="button plain icon-only dots" words={<Icon name="more" size={18} />} items={more} />}{(owing || joins) && book(false)}{owing ? <>{join(false)}<TakeOwed main person={id} account={owing.id} /></> : next}</>}>
-      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", on: !view || view === "household" }, ...(may(session, ["schedule.read"]) ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(may(session, account) ? [{ to: `/members/${id}/payments`, name: "Payments" }] : []), ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
+      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", on: !view || view === "household" }, ...(sees && may(session, ["schedule.read"]) ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(may(session, account) ? [{ to: `/members/${id}/payments`, name: "Payments" }] : []), ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
       {!view && may(session, ["imports.run"]) && <RunBy person={id} club={p.home_club_id} />}
       {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view === "payments" ? <MemberPayments person={p.id} /> : view ? <Empty title="There is nothing at this address" /> : (
         <Columns aside={<Beside person={p} onEdit={writes ? () => setDoing("edit") : undefined} />}>
           <Blocked person={p.id} />
           <Attention person={p} />
-          {sees && <Memberships person={p.id} ending={ending && !owing} />}
-          {may(session, ["schedule.read"]) && <NextBookings person={p.id} />}
+          {sees ? <><Memberships person={p.id} ending={ending && !owing} />{may(session, ["schedule.read"]) && <NextBookings person={p.id} />}</> : may(session, ["schedule.read"]) && <MemberBookings person={p} />}
         </Columns>
       )}
       {doing === "edit" && <Edit person={p} onClose={() => setDoing(undefined)} />}

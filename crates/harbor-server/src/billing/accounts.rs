@@ -199,10 +199,21 @@ pub struct AccountFind {
     pub company_id: Option<Uuid>,
 }
 
-/// The accounts of a person or a company, at each club.
+/// What shows an account: the one for a single member, or the one for all of billing when a company owes it for its people.
+pub async fn shown_by(db: &mut PgConnection, account: Uuid) -> Result<&'static str> {
+    let company: Option<bool> = sqlx::query_scalar("SELECT company_id IS NOT NULL FROM billing.account WHERE id = $1").bind(account).fetch_optional(db).await?;
+    Ok(if company == Some(true) { "billing.read" } else { "accounts.read" })
+}
+
+/// The accounts of a person or a company, at each club. Those of a person take `accounts.read`, those of a company `billing.read`.
 #[utoipa::path(get, path = "/v1/billing/accounts", operation_id = "findAccounts", tag = "Billing", params(AccountFind), responses((status = 200, body = [BillingAccount])))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<AccountFind>) -> Result<Json<Vec<BillingAccount>>> {
-    let clubs = caller.clubs("billing.read")?;
+    if q.person_id.is_none() && q.company_id.is_none() {
+        // Nobody named is no way to ask for everybody.
+        caller.need_any(&["accounts.read"])?;
+        return Err(Error::invalid("person_id", "Say whose accounts: a person or a company."));
+    }
+    let clubs = caller.clubs(if q.company_id.is_some() { "billing.read" } else { "accounts.read" })?;
     let mut db = app.pool.acquire().await?;
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM billing.account WHERE (person_id = $1 OR company_id = $2) AND ($3::uuid[] IS NULL OR club_id = ANY($3)) ORDER BY created_at, id LIMIT 20",
@@ -298,10 +309,10 @@ pub(crate) async fn account_for(tx: &mut PgConnection, (club, currency): (Uuid, 
 /// One account with its balance, ways to pay and history.
 #[utoipa::path(get, path = "/v1/billing/accounts/{id}", operation_id = "readAccount", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = BillingAccount), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<BillingAccount>> {
-    caller.need_any(&["billing.read"])?;
+    caller.need_any(&["accounts.read"])?;
     let mut db = app.pool.acquire().await?;
     let account = one(&mut db, id).await?;
-    caller.need_of("billing.read", account.club_id, "account")?;
+    caller.need_of(shown_by(&mut db, id).await?, account.club_id, "account")?;
     Ok(Json(account))
 }
 
@@ -551,11 +562,11 @@ pub(crate) async fn begin_store(tx: &mut PgConnection, payer: &Payer, kind: &str
 /// How far storing a way to pay is.
 #[utoipa::path(get, path = "/v1/billing/setups/{id}", operation_id = "readSetup", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = StoreSetup), (status = 404, body = Problem)))]
 pub async fn setup(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<StoreSetup>> {
-    caller.need_any(&["billing.read"])?;
+    caller.need_any(&["accounts.read"])?;
     let mut db = app.pool.acquire().await?;
     let row = setup_row(&mut db, id).await?;
     let club: Uuid = sqlx::query_scalar("SELECT club_id FROM billing.account WHERE id = $1").bind(row.account_id).fetch_one(&mut *db).await?;
-    caller.need_of("billing.read", club, "page")?;
+    caller.need_of(shown_by(&mut db, row.account_id).await?, club, "page")?;
     Ok(Json(row))
 }
 

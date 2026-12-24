@@ -4,8 +4,8 @@ import api, { ask, type Schemas } from "../api";
 import { useClub } from "../club";
 import { count, many, money, month } from "../format";
 import { HOSTED } from "../hosting";
-import { may, useSession } from "../session";
-import { Empty, Failed, LinkButton, List, Loading, Page, Section } from "../ui";
+import { may, useMay, useSession } from "../session";
+import { type Col, Empty, Failed, LinkButton, ListPart, Loading, Page, Section } from "../ui";
 import { Entries } from "./activity";
 import { Largest, NobodyCharges } from "./billing/nobody";
 import { FirstSteps } from "./team";
@@ -38,9 +38,12 @@ export function Today() {
     <Page title={title()} about={`${count(now.active)} active and ${count(now.frozen)} frozen memberships ${one ? `at ${one.name}` : `in ${many(clubs.length, "club")}`}.`}>
       <Largest clubs={q.data.nobody_charges.filter((n) => !id || n.club_id === id)} size={(n) => n.memberships} most={1} each={(n) => <NobodyCharges key={n.club_id} of={n} />} />
       <Attention needs={q.data.attention} />
-      {!one && <Section title="Clubs"><Clubs clubs={clubs} /></Section>}
-      {!one && <Section title="Memberships started and ended"><Months months={months} /></Section>}
-      {logs && <Latest q={log} />}
+      {one ? logs && <Latest q={log} /> : (
+        <div className="with-clubs">
+          <Clubs />
+          <div><Section title="Memberships started and ended"><Months months={months} /></Section>{logs && <Latest q={log} />}</div>
+        </div>
+      )}
     </Page>
   );
 }
@@ -50,23 +53,36 @@ function Attention({ needs }: { needs: Schemas["Attention"][] }) {
   return (
     <Section title="Needs attention">
       {!rows.length ? <p className="quiet">Nothing right now.</p> : (
-        <List label="Needs attention" rows={rows} id={(r) => r.code} name={(r) => problemOf(r.code, r.count)} to={(r) => `/members?standing=${r.code}`} columns={[{ name: "Open", quiet: true, right: true, phone: true, cell: () => <span className="link" aria-hidden="true">View</span> }]} />
+        <ul className="needs" aria-label="Needs attention">{rows.map((r) => { const { count: n, what } = problemOf(r.code, r.count); return <li key={r.code}><Link to={`/members?standing=${r.code}`}><b>{n}</b> <span>{what}</span></Link></li>; })}</ul>
       )}
     </Section>
   );
 }
 
-function Clubs({ clubs }: { clubs: Schemas["ClubStanding"][] }) {
+type Club = Schemas["ClubRow"];
+const number = (n?: number | null) => (n ? count(n) : <span className="quiet">{n === 0 ? "0" : ""}</span>);
+const waits: Col<Club>[] = [
+  { key: "owing", name: "Owe money", width: 130, right: true, sort: "owing", cell: (c) => number(c.owing), phone: "right", small: (c) => (c.owing ? `${count(c.owing)} owe` : null) },
+  { key: "no_way_to_pay", name: "No way to pay", width: 140, right: true, sort: "no_way_to_pay", cell: (c) => number(c.no_way_to_pay) },
+];
+const members: Col<Club>[] = [
+  { key: "active", name: "Active", width: 110, right: true, sort: "active", cell: (c) => number(c.active), phone: "below", small: (c) => `${count(c.active ?? 0)} active` },
+  { key: "frozen", name: "Frozen", width: 110, right: true, sort: "frozen", cell: (c) => number(c.frozen), phone: "below", small: (c) => `${count(c.frozen ?? 0)} frozen` },
+];
+const billed: Col<Club>[] = [{ key: "monthly", name: "Memberships a month", width: 190, right: true, cell: (c) => typeof c.monthly_minor === "number" && money(c.monthly_minor, c.currency) }];
+const withMoney = [...waits, ...members, ...billed];
+
+/** The clubs, first those with the most to do. */
+function Clubs() {
+  const bills = useMay("billing.read");
   return (
-    <>
-      <table className="headed few">
-        <thead><tr><th scope="col">Club</th><th scope="col" className="right">Active</th><th scope="col" className="right">Frozen</th><th scope="col" className="right">Memberships a month</th></tr></thead>
-        <tbody>{clubs.map((c) => <tr key={c.id}><th scope="row"><Link to={`/members?club=${c.id}`} className="plain">{c.name}</Link></th><td className="right">{count(c.active)}</td><td className="right">{count(c.frozen)}</td><td className="right">{money(c.monthly_minor, c.currency)}</td></tr>)}</tbody>
-      </table>
-      <p className="hint">Yearly prices count as a twelfth. Frozen memberships are included.</p>
-    </>
+    <Section title="Clubs">
+      <ListPart<Club> list="clubs" title="Clubs" noun={["club", "clubs"]} hint="Name of a club" first={{ name: "Club", width: 300, sort: "name", cell: (c) => c.name }} columns={bills ? withMoney : members} always={open} sort={bills ? "-owing" : "-active"} to={(c) => `/members?club=${c.id}`} />
+      {bills && <p className="hint">A yearly price counts as a twelfth. Frozen memberships are not in the amount.</p>}
+    </Section>
   );
 }
+const open = ["state:none:closed"];
 
 function Months({ months }: { months: Schemas["Month"][] }) {
   return (

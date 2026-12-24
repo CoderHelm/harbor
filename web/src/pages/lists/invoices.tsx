@@ -1,0 +1,43 @@
+import { Link, Navigate, useSearchParams } from "react-router";
+import type { Schemas } from "../../api";
+import { date, money } from "../../format";
+import { type Col, type FilterField, ListPage, type View } from "../../ui";
+import { club, options, useColumns, useCurrency } from "./shared";
+
+type Invoice = Schemas["ListedInvoice"];
+const statuses: Record<string, string> = { open: "Not due yet", overdue: "Overdue", paid: "Paid", credited: "Taken back", credit_note: "Credit note" };
+
+/** Most are paid, so that is said quietly. An overdue one says since when, which is what one asks next. */
+function Standing({ row: r }: { row: Invoice }) {
+  if (r.status === "overdue") return <span className="late">Overdue since {date(r.due_on)}</span>;
+  return r.status === "open" ? <span className="stands">Due {date(r.due_on)}</span> : <span className="quiet">{statuses[r.status]}</span>;
+}
+const payerPage = (r: Invoice) => (r.person_id ? `/members/${r.person_id}/payments` : r.company_id ? `/companies/${r.company_id}` : null);
+const all: Col<Invoice>[] = [
+  { key: "payer", name: "Billed to", width: 220, cell: (r) => { const to = payerPage(r); return to ? <Link className="who" to={to}>{r.payer}</Link> : r.payer; }, phone: "below", small: (r) => r.payer },
+  { key: "club", name: "Club", width: 210, cell: (r) => r.club },
+  { key: "status", name: "Status", width: 210, cell: (r) => <Standing row={r} />, phone: "below" },
+  { key: "open", name: "Not paid", width: 130, right: true, sort: "open", sum: "open_minor", cell: (r) => (r.open_minor > 0 ? money(r.open_minor, r.currency) : null) },
+  { key: "total", name: "Total", width: 130, right: true, cell: (r) => money(r.total_minor, r.currency), phone: "right" },
+  { key: "issued_on", name: "Date", width: 130, sort: "issued_on", cell: (r) => date(r.issued_on) },
+];
+const views: View[] = [
+  { id: "all", name: "All" }, { id: "open", name: "Not paid", where: ["status:any:open,overdue"], sort: "due_on" }, { id: "overdue", name: "Overdue", where: ["status:any:overdue"], sort: "due_on" },
+  { id: "paid", name: "Paid", where: ["status:any:paid"] }, { id: "credit_notes", name: "Credit notes", where: ["status:any:credit_note"], later: true },
+];
+
+/** Every invoice and credit note. */
+export function Invoices() {
+  const [params] = useSearchParams(), currency = useCurrency(), columns = useColumns(all), before = params.get("state");
+  if (before) return <Navigate to={`/invoices?view=${before}`} replace />;
+  const fields: FilterField[] = [
+    club, { key: "status", name: "Status", kind: "choice", options: options(statuses) }, { key: "issued_on", name: "Date", kind: "day" }, { key: "due_on", name: "Due", kind: "day" },
+    { key: "open", name: `Not paid, in ${currency}`, kind: "money", currency, say: (m) => money(m, currency) }, { key: "total", name: `Total, in ${currency}`, kind: "money", currency, say: (m) => money(m, currency) },
+  ];
+  return (
+    <ListPage<Invoice>
+      list="invoices" title="Invoices" noun={["invoice", "invoices"]} hint="Number, member or company" sort="-issued_on" first={{ name: "Number", width: 150, cell: (r) => r.number }} columns={columns} views={views} fields={fields} to={(r) => `/invoices/${r.id}`}
+      empty={{ title: "No invoices yet", children: "A billing run makes them." }}
+    />
+  );
+}

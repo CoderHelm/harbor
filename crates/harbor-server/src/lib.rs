@@ -14,6 +14,7 @@ pub mod aws;
 pub mod blocks;
 pub mod catalog;
 pub mod change;
+pub mod club_find;
 pub mod companies;
 pub mod content;
 pub mod copy;

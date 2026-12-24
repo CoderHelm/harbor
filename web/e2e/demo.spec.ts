@@ -233,7 +233,7 @@ test("the invented export is moved in, from its own headings to its members", as
   await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 30_000 });
 });
 
-const roles = [["Regional manager", "Nora Whitfield", "/"], ["Club manager", "Maya Lund", "/"], ["Front desk", "Jo Ek", "/"], ["Billing", "Ines Duarte", "/owed"], ["Coach", "Priya Santoro", "/my-day"], ["Administrator", "Grace Lin", "/"]] as const;
+const roles = [["Regional manager", "Nora Whitfield", "/"], ["Club manager", "Maya Lund", "/"], ["Front desk", "Jo Ek", "/members"], ["Billing", "Ines Duarte", "/owed"], ["Coach", "Priya Santoro", "/my-day"], ["Administrator", "Grace Lin", "/"]] as const;
 const become = async (from: string, to: string) => {
   await page.getByRole("button", { name: `Viewing as ${from}. Change` }).click();
   await page.getByRole("menuitemradio", { name: to }).click();
@@ -252,6 +252,14 @@ test("a visitor can take every role, and each opens on its own first page", asyn
       await expect(page.getByRole("link", { name: "Members", exact: true })).toHaveCount(0);
       // On any day of the week.
       await expect(page.getByRole("table", { name: "Your classes" }).getByRole("button", { name: /Boxing Basics/ }).first()).toBeVisible();
+    }
+    if (job === "Front desk") {
+      const menu = page.getByRole("navigation", { name: "Menu" });
+      await expect(menu.getByText("Members", { exact: true }).first()).toBeVisible();
+      for (const area of ["Overview", "My day", "Billing", "Products", "Settings"]) await expect(menu.getByText(area, { exact: true }), area).toHaveCount(0);
+      await page.goto("/invoices");
+      await expect(page.getByRole("main").getByRole("table")).toHaveCount(0);
+      await page.goto(first);
     }
     await works(job.toLowerCase().replace(" ", "-"));
     was = job;
