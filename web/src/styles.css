@@ -81,18 +81,8 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; font-weight: 400; }
 thead th { padding: 0 16px 8px 0; border-bottom: 1px solid var(--ink); font-size: .8125rem; font-weight: 500; color: var(--mute); white-space: nowrap; }
 tbody > tr > * { padding: var(--row) 16px var(--row) 0; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: break-word; } tbody > tr:has(small) > * { padding-block: var(--row-two); }
-/* A list of a few columns keeps them together. The first is as wide on every page, the others as what is in them, and the room left over is at the end */
-@media (min-width: 1300px) {
-  body:not(:has(.drawer)) main.wide .few:not(.narrow *, dialog *) {
-    > * > tr > * { padding-right: 48px; }
-    &.log > * > tr > * { white-space: nowrap; } .cell { width: max-content; max-width: min(16.5vw, 320px); } .columns & .cell { max-width: 10.5vw; } .right > .cell { margin-left: auto; } > * > tr > :first-child { min-width: clamp(300px, 25vw, 400px); white-space: normal; } > * > tr > .right + .right { padding-left: 0; }
-    > * > tr::after { content: ""; display: table-cell; width: 100%; border-bottom: 1px solid var(--line); } > thead > tr::after { border-color: var(--head, var(--ink)); }
-    > * > tr > .wraps, > * > tr > .wraps small { width: 100%; white-space: normal; } .wraps > .cell { width: auto; max-width: none; } > * > tr:has(> .wraps)::after { content: none; } > * > tr:has(> .wraps) > :last-child { padding-right: 0; }
-    .opens { display: inline-block; width: max-content; max-width: min(34vw, 520px); } .columns & .opens { max-width: 18vw; } .even & :is(.cell, .opens) { max-width: 100%; }
-    .columns & > * > tr > :first-child { min-width: 310px; }
-    .halves & > * > tr::after { content: none; } .halves & > * > tr > :last-child { padding-right: 0; }
-  }
-}
+/* The columns of a list share the room there is. The first, which says what a row is, takes the most of it */
+@media (min-width: 1300px) { main.wide .few:not(.narrow *, dialog *, .columns *, .halves *) > * > tr > :first-child { width: 36%; } }
 /* When something was done takes little room */
 @media (min-width: 1300px) { .log:not(.few) thead th { &:nth-child(1) { width: 200px; } &:nth-child(2) { width: 50%; } } }
 /* A button in a row stands on the line of its words and does not make the row taller */
@@ -149,7 +139,7 @@ dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px);
 .leaving { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 16px 28px; border-top: 1px solid var(--ink); background: var(--raised); } .leaving p { flex: 1; font-weight: 600; }
 .keys { margin-bottom: 12px; } .keys > div { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--line); } kbd { font: inherit; font-weight: 600; color: var(--ink); }
 .palette { width: min(640px, calc(100vw - 32px)); margin-top: 12vh; overflow: hidden; } .palette > input:not([type="checkbox"], [type="radio"]) { height: 60px; padding: 0 20px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; outline: 0; background: none; font-size: 1.0625rem; } .palette ul { max-height: 52vh; overflow-y: auto; padding: 8px; } .palette .name { color: var(--ink); font-weight: 600; } .palette .note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .palette .none { padding: 14px 20px 20px; }
-.drawer { position: fixed; z-index: 5; inset: 0 0 0 auto; width: 480px; display: grid; grid-template-rows: auto 1fr auto; border-left: 1px solid var(--edge); background: var(--raised); } .drawer > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 28px 20px 0 28px; } .drawer > div { padding: 24px 28px; overflow-y: auto; } .drawer > footer { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 28px; border-top: 1px solid var(--line); } .drawer .full { margin-top: 24px; }
+.drawer { position: fixed; z-index: 5; inset: var(--under, 0) 0 0 auto; width: 480px; display: grid; grid-template-rows: auto 1fr auto; border-left: 1px solid var(--edge); background: var(--raised); } .drawer > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 28px 20px 0 28px; } .drawer > div { padding: 24px 28px; overflow-y: auto; } .drawer > footer { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 28px; border-top: 1px solid var(--line); } .drawer .full { margin-top: 24px; }
 /* The page makes room, so the list beside a panel stays whole */
 @media (min-width: 1101px) { body:has(.drawer) main.wide { max-width: none; padding-right: 520px; } }
 .toast { position: fixed; left: 50%; bottom: 24px; z-index: 6; translate: -50% 0; display: flex; align-items: center; gap: 16px; max-width: calc(100vw - 32px); min-height: 48px; padding: 4px 6px 4px 20px; border-radius: 8px; background: var(--main); color: var(--on-main); } .toast button { color: inherit; font-weight: 600; } .toast button:not(.icon-button) { min-height: 40px; text-decoration: underline; text-underline-offset: 3px; } .toast .icon-button:hover { background: none; } .toast :focus-visible { outline-color: currentColor; } .toast.none { visibility: hidden; }
@@ -199,7 +189,7 @@ input[list]:not([type="checkbox"], [type="radio"]) { padding-right: 36px; backgr
   .list :is(td, thead th):not(:first-child, .phone) { display: none; } .list tbody > tr > * { padding-block: 14px; } .list tbody th { min-width: 0; } .list .phone { text-align: right; padding-right: 0; white-space: nowrap; } .list .phone small { white-space: normal; } .list .phone.wraps { width: 50%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
   .log tr > :last-child { display: none; } .log .by { display: block; }
   dialog, dialog.large { width: 100%; max-width: none; margin: auto 0 0; border-width: 1px 0 0; border-radius: 8px 8px 0 0; } .dialog > header { padding: 20px 12px 0 20px; } .dialog-body { padding: 16px 20px 20px; } .dialog footer { flex-direction: column-reverse; } .dialog-body .actions:last-child { flex-flow: column-reverse; align-items: stretch; } .palette { width: 100%; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; } .palette ul { max-height: calc(100dvh - 60px); }
-  .drawer { width: 100%; border: 0; z-index: 7; } .toast { width: calc(100vw - 32px); } .toast p { flex: 1; } .finish { flex-direction: column; align-items: stretch; gap: 10px; } .finish .button { flex: 1; } body:has(.finish) .toast { bottom: 128px; }
+  .drawer { inset: 0; width: 100%; border: 0; z-index: 7; } .toast { width: calc(100vw - 32px); } .toast p { flex: 1; } .finish { flex-direction: column; align-items: stretch; gap: 10px; } .finish .button { flex: 1; } body:has(.finish) .toast { bottom: 128px; }
 }
 @media (max-width: 480px) { .two { grid-template-columns: minmax(0, 1fr); } .date-field { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; transition: none !important; } .spinner { animation-duration: 2s !important; } }
