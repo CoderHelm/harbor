@@ -339,6 +339,26 @@ test("only the payments function reads the payment keys, and it cannot reach the
   assert.equal(t.Resources.PaymentKeys.Properties.SecretString, "{}");
 });
 
+test("the bucket of signed papers refuses to set a day aside, but for the program that deletes a team", () => {
+  const ARN = "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-${Stage}-keeper", action = "s3:BypassGovernanceRetention";
+  const locks = (kind) => where(t.Resources.KeptPolicy, kind).Properties.PolicyDocument.Statement.filter((s) => s.Effect === "Deny" && s.Action === action);
+  for (const kind of ["HoldsOne", "HoldsMany"]) {
+    assert.equal(locks(kind).length, 1, kind);
+    assert.equal(locks(kind)[0].Principal, "*");
+    assert.match(text(locks(kind)[0].Resource), /-kept-[^/]*\/\*"/, "every paper and every seal");
+  }
+  assert.equal(locks("HoldsOne")[0].Condition, undefined, "nobody at all where one organization is");
+  assert.deepEqual(locks("HoldsMany")[0].Condition, { ArnNotEquals: { "aws:PrincipalArn": { "Fn::Sub": ARN } } });
+  assert.deepEqual(t.Resources.KeeperRole.Properties.RoleName, { "Fn::Sub": "harbor-${Stage}-keeper" });
+  // The limit of all roles, and the network's way to the storage, name the same one program.
+  const allows = [t.Resources.Boundary, t.Resources.BucketDoor].flatMap((r) => where(r, "HoldsMany").Properties.PolicyDocument.Statement).filter((s) => s.Action === action);
+  assert.equal(allows.length, 2);
+  for (const s of allows) assert.deepEqual(s.Condition, { ArnEquals: { "aws:PrincipalArn": { "Fn::Sub": ARN } } });
+  // What refuses it could be taken away by whoever writes the policy of the bucket, so nothing that runs may.
+  const all = of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole").flatMap(([, r]) => statements(r)).concat(["HoldsOne", "HoldsMany"].flatMap((k) => where(t.Resources.Boundary, k).Properties.PolicyDocument.Statement));
+  for (const a of all.filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat())) assert.ok(!/^(\*|s3:(\*|Put\*|Delete\*|PutBucket.*|DeleteBucketPolicy|PutObject\*|Bypass\*))$/.test(a), a);
+});
+
 test("only the courier sends messages, and a signed copy cannot be deleted before its day", () => {
   const actions = (id) => statements(t.Resources[`${id}Role`]).filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat().map((a) => [a, text(s.Resource)]));
   // The mailer is only for the codes that somebody asks for at the front door of many teams.
@@ -349,7 +369,8 @@ test("only the courier sends messages, and a signed copy cannot be deleted befor
   assert.equal(Kept.Properties.VersioningConfiguration.Status, "Enabled");
   assert.deepEqual([Kept.DeletionPolicy, Kept.UpdateReplacePolicy], ["RetainExceptOnCreate", "Retain"]);
   // Only what throws a whole team away may set a day aside, and only where teams are.
-  assert.ok(!JSON.stringify(where(t.Resources, "HoldsOne")).includes("BypassGovernanceRetention"));
+  const inOne = where(t.Resources, "HoldsOne");
+  assert.deepEqual(Object.keys(inOne).filter((id) => JSON.stringify(inOne[id]).includes("BypassGovernanceRetention")), ["KeptPolicy"]);
   const may = Object.entries(t.Resources).filter(([, r]) => r.Type === "AWS::IAM::Role" && JSON.stringify(r).includes("BypassGovernanceRetention")).map(([id]) => id);
   assert.deepEqual(may, ["KeeperRole"]);
   assert.match(text(statements(t.Resources.KeeperRole).find((s) => [s.Action].flat().includes("s3:BypassGovernanceRetention")).Resource), /-kept-[^"]*\/kept\/\*/);

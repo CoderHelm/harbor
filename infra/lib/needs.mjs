@@ -74,7 +74,8 @@ export function toRun(template, { name, account, host, secret }, stage) {
     const on = text.includes("MasterUserSecret") ? secret : resource === "*" ? "*" : text.includes('"People"') ? at("cognito-idp", "userpool/x")
       : text.includes('"Bus"') ? at("events", `event-bus/${name}`) : resource["Fn::GetAtt"] ? at("sqs", `${name}-jobs`)
         : word.replace("${AWS::Partition}", "aws").replace("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", account).replaceAll("${Stage}", stage).replace(/\$\{(Hostname|Domain)\}/, host).replace(/\$\{\w+\}/, "x");
-    return { type: id, ask: [action, on, { ...tag(name), ...request(name), "kms:ViaService": "ssm.us-east-1.amazonaws.com" }] };
+    const as = role.Properties.RoleName?.["Fn::Sub"]?.replaceAll("${Stage}", stage);
+    return { type: id, ask: [action, on, { "aws:PrincipalArn": as && `arn:aws:iam::${account}:role/${as}`, ...tag(name), ...request(name), "kms:ViaService": "ssm.us-east-1.amazonaws.com" }] };
   }))));
 }
 

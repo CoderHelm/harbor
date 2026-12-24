@@ -19,7 +19,7 @@ import { allow, arn, assumedBy, att, bucketName, iam, NAME, policy, ref, s3, sig
 import { conditions, metadata, parameters, rules } from "./parameters.mjs";
 import { alarms, GATEWAY } from "./alarms.mjs";
 import { dashboard } from "./dashboard.mjs";
-import { access, ifMany, makesPools, PEOPLE } from "./access.mjs";
+import { access, ifMany, isKeeper, makesPools, PEOPLE } from "./access.mjs";
 
 const POSTGRES = "16.8";
 const DAY = 86400;
@@ -96,7 +96,15 @@ export function template({ version, files, source, helper, updater, mailer }) {
   add("Kept", "AWS::S3::Bucket", {
     BucketName: sub(bucketName("kept")), ...locked, ObjectLockEnabled: true, VersioningConfiguration: { Status: "Enabled" },
   }, { DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
-  add("KeptPolicy", "AWS::S3::BucketPolicy", tlsOnly("kept"), { DependsOn: "Kept", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
+  // Nobody sets the day of a paper aside, whatever their own rights say. Where teams are, only the program that deletes
+  // a team for good may. Nothing in a stack needs it to be deleted, since the bucket stays.
+  const keptUntilItsDay = {
+    Effect: "Deny", Principal: "*", Action: "s3:BypassGovernanceRetention", Resource: sub(s3("kept", "/*")),
+    Condition: ifMany({ ArnNotEquals: isKeeper.Condition.ArnEquals }),
+  };
+  const keptPolicy = tlsOnly("kept");
+  keptPolicy.PolicyDocument.Statement.push(keptUntilItsDay);
+  add("KeptPolicy", "AWS::S3::BucketPolicy", keptPolicy, { DependsOn: "Kept", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
 
   // ------------------------------------------------------------------- queues
   const queue = (id, name, visible, tries, rest = {}, more = []) => {
@@ -155,7 +163,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     VpcId: ref("Network"), VpcEndpointType: "Gateway", ServiceName: sub("com.amazonaws.${AWS::Region}.s3"), RouteTableIds: [ref("Routes")], Tags: tags,
     PolicyDocument: policy({ Effect: "Allow", Principal: "*", Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"], Resource: [sub(s3("files")), sub(s3("files", "/*"))] },
       { Effect: "Allow", Principal: "*", Action: ["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ListBucket", "s3:ListBucketVersions"], Resource: [sub(s3("kept")), sub(s3("kept", "/*"))] },
-      ifMany({ Effect: "Allow", Principal: "*", Action: "s3:BypassGovernanceRetention", Resource: sub(s3("kept", "/kept/*")) })),
+      ifMany({ Effect: "Allow", Principal: "*", Action: "s3:BypassGovernanceRetention", Resource: sub(s3("kept", "/kept/*")), ...isKeeper })),
   });
   add("FunctionGroup", "AWS::EC2::SecurityGroup", {
     GroupDescription: "Harbor functions", VpcId: ref("Network"), Tags: tags,

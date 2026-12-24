@@ -7,7 +7,8 @@ const holds = {
   StringLike: (has, want) => has !== undefined && list(has).some((h) => want.some((w) => like(w, h))), "ForAllValues:StringLike": (has, want) => list(has ?? []).every((h) => want.some((w) => like(w, h))),
   Null: (has, want) => String(has === undefined) === want[0],
 };
-holds.ArnLike = holds.StringLike;
+holds.ArnLike = holds.ArnEquals = holds.StringLike;
+holds.ArnNotEquals = (has, want) => !holds.ArnEquals(has, want);
 const covers = (s, action, resource, has) => list(s.Action).some((a) => like(a.toLowerCase(), action.toLowerCase())) && list(s.Resource).some((r) => like(r, resource))
   && Object.entries(s.Condition ?? {}).every(([op, keys]) => Object.entries(keys).every(([key, want]) => (holds[op] ?? unread(op))(has[key], list(want))));
 /** What AWS answers: a refusal wins, and then something has to allow it. */

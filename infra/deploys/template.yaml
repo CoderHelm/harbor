@@ -664,7 +664,10 @@ Resources:
           - { Effect: Allow, Action: "rds-db:connect", Resource: [!Sub "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_team_*"] }
           - { Effect: Allow, Action: "sts:AssumeRole", Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-hosted-team-files"] }
           - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-helper"] }
-          - { Effect: Allow, Action: "s3:BypassGovernanceRetention", Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-hosted-kept-*/kept/*"] }
+          - Effect: Allow
+            Action: "s3:BypassGovernanceRetention"
+            Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-hosted-kept-*/kept/*"]
+            Condition: { ArnEquals: { "aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-hosted-keeper" } }
           - Effect: Allow
             Action: ["cognito-idp:CreateUserPool", "cognito-idp:TagResource"]
             Resource: ["*"]
