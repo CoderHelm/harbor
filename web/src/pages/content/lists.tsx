@@ -49,7 +49,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
     ...(pictures ? [{ name: "Image", quiet: true, cell: (r: Row) => r.image && <img src={image(r.image, 320)} alt="" loading="lazy" /> }] : []),
     ...(kind.code === "freeze_policy" ? [
       { name: "Plans", cell: (r: Row) => r.says.products ?? "All plans" },
-      { name: "Clubs", cell: (r: Row) => r.says.clubs ?? "All clubs" },
+      { name: "Clubs", cell: (r: Row) => (r.clubs.length ? r.says.clubs : "All clubs") },
       { name: "Limit", cell: (r: Row) => <>{r.says.days_a_year ? `${r.says.days_a_year} a year` : "None in a year"}{r.says.max_days && <small>{r.says.max_days} at a time</small>}</> },
       { name: "Fee", right: true, cell: (r: Row) => r.says.monthly_fee ? <>{local(r.says.monthly_fee)}<small>{r.says.fee_once === "Yes" ? "once" : "a month"}</small></> : "None" },
     ] : []),
