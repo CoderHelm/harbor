@@ -383,3 +383,38 @@ async fn an_appointment_is_offered_only_where_it_can_be_kept(pool: PgPool) {
     let other = t.get(&format!("/v1/people/{}/bookings", p[1])).await;
     assert_eq!(mine["upcoming"].as_array().unwrap().len() + other["upcoming"].as_array().unwrap().len(), 1);
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_person_sees_what_comes_next_and_the_last_twenty(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let (s, p) = (t.add(&at(30, "18:00"), json!({})).await, t.members(2).await);
+    // 60 days back and 60 ahead of now, one session a day, and both of them in each.
+    let days = format!(
+        "INSERT INTO bookings.session (id, activity_id, club_id, starts_at, ends_at, on_date, capacity, waitlist_size, state, published_at)
+           SELECT gen_random_uuid(), activity_id, club_id, x.at, x.at + interval '1 hour', x.at::date, capacity, waitlist_size, state, published_at
+           FROM bookings.session, generate_series(-60, 60) n, LATERAL (SELECT now() + make_interval(days => n, hours => 2) AS at) x WHERE id = '{}' AND n <> 0;
+         INSERT INTO bookings.booking (id, session_id, person_id, state, covered_by)
+           SELECT gen_random_uuid(), s.id, p, CASE WHEN s.ends_at > now() THEN 'booked' ELSE 'attended' END, 'membership'
+           FROM bookings.session s, unnest(ARRAY['{}', '{}']::uuid[]) p WHERE s.id <> '{}';
+         UPDATE bookings.booking b SET state = 'cancelled', late = s.on_date = (now() + interval '3 days 2 hours')::date FROM bookings.session s
+           WHERE s.id = b.session_id AND b.person_id = '{}' AND s.on_date IN ((now() + interval '1 day 2 hours')::date, (now() + interval '3 days 2 hours')::date)",
+        id(&s),
+        p[0],
+        p[1],
+        id(&s),
+        p[0]
+    );
+    t.sql(&days).await.unwrap();
+    let seen = t.get(&format!("/v1/people/{}/bookings", p[0])).await;
+    let starts = |list: &str| -> Vec<chrono::DateTime<chrono::Utc>> {
+        seen[list].as_array().unwrap().iter().map(|b| b["starts_at"].as_str().unwrap().parse().unwrap()).collect()
+    };
+    let from_today = |d: &chrono::DateTime<chrono::Utc>| (*d - chrono::Utc::now()).num_days();
+    // What they cancelled in time is gone. What they cancelled late stays, as the newest of the past.
+    let (next, past) = (starts("upcoming"), starts("past"));
+    assert_eq!((next.len(), past.len()), (50, 20));
+    assert_eq!(next.iter().take(3).map(from_today).collect::<Vec<_>>(), [2, 4, 5]);
+    assert_eq!(past.iter().take(3).map(from_today).collect::<Vec<_>>(), [3, 0, -1]);
+    assert!(next.is_sorted() && past.iter().rev().is_sorted());
+    assert_eq!((seen["past"][0]["late"].clone(), seen["past"][1]["name"].clone()), (json!(true), s["name"].clone()));
+}
