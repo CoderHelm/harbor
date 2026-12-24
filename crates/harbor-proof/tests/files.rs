@@ -149,3 +149,86 @@ async fn a_yes_holds_for_the_same_file() -> Result<()> {
     w.is_loaded(MANAGER, &path).await?;
     w.children_are_billed_once().await
 }
+
+// ----------------------------------------------------------------- a membership that is there is changed by a file
+
+/// Dee's membership is in Harbor, and Ada2 pays 129.00 a month for it. Before March is billed another file has it
+/// otherwise. That waits for a person who sees the old and the new, and until then Harbor charges what it did.
+/// These wait for the change that asks about it.
+async fn changed_by_a_file(row: &str, was: &str, is: &str) -> Result<()> {
+    for over in [false, true] {
+        let w = World::with_three_payers().await?;
+        let path = w.children_are_agreed_to().await?;
+        ensure!(w.presses_load(FINANCE, &path).await?, "the load did not begin");
+        w.is_loaded(FINANCE, &path).await?;
+        let path = w.sends(MANAGER, w.export_with_another_dee(row)?).await?;
+        let waits = w.waits_in(&path).await?;
+        // Nobody answers, and the rest is loaded.
+        let began = if over { w.presses_load_over(MANAGER, &path).await? } else { w.presses_load(MANAGER, &path).await? };
+        if began {
+            w.is_loaded(MANAGER, &path).await?;
+        }
+        w.nothing_came_twice(6).await?;
+        let place = || format!("CHANGED WITHOUT A YES, from {was} to {is}, with{} overwrite", if over { "" } else { "out" });
+        w.children_are_billed_once().await.with_context(place)?;
+        let asked = waits.iter().find(|a| a["number"] == "M-Dee").with_context(|| format!("NOBODY IS ASKED about {is} in place of {was}: {waits:?}"))?;
+        let shown = asked.to_string();
+        ensure!(shown.contains(was) && shown.contains(is), "THE OLD AND THE NEW are not both shown, {was} and {is}: {shown}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_changes_no_price_without_a_yes() -> Result<()> {
+    // Written as Harbor keeps them, in cents.
+    changed_by_a_file("L1,C1,P2,active,2030-08-01,2031-02-28,1291.00,USD", "12900", "129100").await
+}
+
+#[tokio::test]
+async fn a_file_changes_no_currency_without_a_yes() -> Result<()> {
+    changed_by_a_file("L1,C1,P2,active,2030-08-01,2031-02-28,129.00,EUR", "USD", "EUR").await
+}
+
+#[tokio::test]
+async fn a_file_changes_no_plan_without_a_yes() -> Result<()> {
+    changed_by_a_file("L2,C1,P2,active,2030-08-01,2031-02-28,129.00,USD", "One Club", "All Clubs").await
+}
+
+/// Billed by the year from now on, for the same amount.
+#[tokio::test]
+async fn a_file_changes_no_cadence_without_a_yes() -> Result<()> {
+    changed_by_a_file("L3,C1,P2,active,2030-08-01,2031-02-28,129.00,USD", "monthly", "yearly").await
+}
+
+#[tokio::test]
+async fn a_file_changes_no_payer_without_a_yes() -> Result<()> {
+    changed_by_a_file("L1,C1,P0,active,2030-08-01,2031-02-28,129.00,USD", "Ada2", "Ada0").await
+}
+
+/// It would begin in the middle of March, so a part of the month would be left out.
+#[tokio::test]
+async fn a_file_changes_no_first_day_without_a_yes() -> Result<()> {
+    changed_by_a_file("L1,C1,P2,active,2031-03-20,2031-03-19,129.00,USD", "2030-08-01", "2031-03-20").await
+}
+
+/// March would count as billed over there, and nobody would ever take it.
+#[tokio::test]
+async fn a_file_changes_no_last_billed_day_without_a_yes() -> Result<()> {
+    changed_by_a_file("L1,C1,P2,active,2030-08-01,2031-03-31,129.00,USD", "2031-02-28", "2031-03-31").await
+}
+
+/// Somebody sees both prices and says yes. Then the new one is charged, once, from the first month nobody billed.
+#[tokio::test]
+async fn a_new_price_is_charged_after_a_yes() -> Result<()> {
+    let mut w = World::with_three_payers().await?;
+    let path = w.children_are_agreed_to().await?;
+    ensure!(w.presses_load(FINANCE, &path).await?, "the load did not begin");
+    w.is_loaded(FINANCE, &path).await?;
+    let path = w.sends(MANAGER, w.export_with_another_dee("L1,C1,P2,active,2030-08-01,2031-02-28,139.00,USD")?).await?;
+    w.says_yes(MANAGER, &path).await.context("NOBODY IS ASKED about a new price")?;
+    ensure!(w.presses_load(MANAGER, &path).await?, "the load did not begin");
+    w.is_loaded(MANAGER, &path).await?;
+    w.bills_unless_told_to_wait().await?;
+    w.everybody_paid([MARCH[0], MARCH[1], MARCH[2] + 1_000]).await?;
+    w.nothing_came_twice(6).await
+}
