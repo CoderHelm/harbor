@@ -21,7 +21,7 @@ impl World {
         let known: Option<(String,)> = sqlx::query_as("SELECT id::text FROM people.company WHERE name = $1").bind(&name).fetch_optional(&self.pool).await?;
         let company = match known {
             Some((id,)) => id,
-            None => string(&self.post("/v1/companies", json!({ "name": name })).await?.done()?, "/id"),
+            None => string(&self.post_as(FINANCE, "/v1/companies", json!({ "name": name })).await?.done()?, "/id"),
         };
         let (membership,): (String,) = sqlx::query_as("SELECT id::text FROM memberships.membership WHERE account_id = $1::uuid")
             .bind(self.account(member))
