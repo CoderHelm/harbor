@@ -196,8 +196,8 @@ test("a team is made, and whoever made it is in it", async () => {
 
 test("the first club is added", async () => {
   // What the people who run the server look after is no step here.
-  await expect(page.getByRole("table", { name: "Steps" })).not.toContainText("Backups");
-  await page.getByRole("table", { name: "Steps" }).getByRole("link", { name: "Your first club" }).click();
+  await expect(page.locator(".guide h2")).toHaveText(["Your people", "Your club"]);
+  await page.getByRole("button", { name: /Your first club/ }).click();
   await page.getByRole("link", { name: "Add a club" }).click();
   await expect(page.getByLabel("Time zone")).toHaveValue("Europe/Amsterdam");
   await page.getByLabel("Name").fill("Tidewater North");
@@ -219,8 +219,8 @@ test("the first club is added", async () => {
   await expect(bar.getByRole("link", { name: "Your organization" })).toBeVisible();
   // What is still missing at the club is said, and the rest is there to do.
   await page.goto(at("tidewater"));
-  await expect(page.getByRole("row", { name: /^Your first club/ })).toContainText("No opening hours yet: Tidewater North.");
-  await expect(page.getByRole("row", { name: /^Your data/ })).toContainText("To do");
+  await expect(page.getByRole("button", { name: /Your first club/ })).toContainText("No opening hours yet: Tidewater North.");
+  await expect(page.getByRole("button", { name: /Your data/ })).toContainText("To do");
   await works("one-step-done");
 });
 

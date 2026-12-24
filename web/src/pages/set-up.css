@@ -8,6 +8,8 @@
 .guide .inside { display: grid; gap: 12px; max-width: 760px; padding: 4px 0 24px 40px; } .guide .inside > .actions { justify-content: flex-start; align-items: center; gap: 12px 20px; margin-top: 4px; }
 .guide .to-copy { display: grid; gap: 12px; padding: 16px; background: var(--soft); } .guide .inside [role="status"]:empty { display: none; }
 .bar a.steps-left { padding: 5px 10px; border: 1px solid var(--on-bar); border-radius: 6px; color: #fff; font-size: .875rem; font-weight: 600; white-space: nowrap; }
+/* The bar has no room for it here. Settings still leads to the steps. */
+@media (min-width: 821px) and (max-width: 920px) { .bar a.steps-left { display: none; } }
 @media (max-width: 1100px) { .guide > section { grid-template-columns: minmax(0, 1fr); } .guide > section > header { display: flex; justify-content: space-between; align-items: baseline; border-top: 0; padding-bottom: 8px; } }
 .columns .guide > section { grid-template-columns: minmax(0, 1fr); } .columns .guide > section > header { display: flex; justify-content: space-between; align-items: baseline; border-top: 0; padding-bottom: 8px; }
 @media (max-width: 700px) { .guide .name { flex: 1; width: auto; } .guide .found { display: none; } .guide .inside { padding-left: 0; } }

@@ -217,8 +217,8 @@ test("an install on AWS shows what to copy, says more when it takes long, and lo
   await ada.route("**/v1/setup", (route) => route.fulfill({ json: now }));
   await ada.route("**/v1/setup/look", (route) => { looked++; return route.fulfill({ status: 202 }); });
   await opens("Address and certificate", "does not point to Harbor yet");
-  await expect(ada.getByLabel("Name")).toHaveValue("harbor.example.com");
-  await expect(ada.getByLabel("Value")).toHaveValue("d1.example.net");
+  await expect(ada.getByRole("textbox", { name: "Name" })).toHaveValue("harbor.example.com");
+  await expect(ada.getByRole("textbox", { name: "Value" })).toHaveValue("d1.example.net");
   await ada.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await ada.getByRole("button", { name: "Copy value" }).click();
   expect(await ada.evaluate(() => navigator.clipboard.readText())).toBe("d1.example.net");
