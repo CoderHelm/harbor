@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use chrono::{Months, NaiveDate};
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
@@ -129,7 +129,7 @@ impl World {
     }
 
     /// One of the two at the desk sends files and has them checked. Gives where the import is.
-    pub async fn sends(&self, who: usize, files: Vec<(&'static str, String)>) -> Result<String> {
+    pub async fn sends_files(&self, who: usize, files: Vec<(&'static str, String)>) -> Result<String> {
         let named: Vec<Value> = files.iter().map(|(name, text)| json!({ "name": name, "size": text.len() })).collect();
         let import = self.post_as(who, "/v1/imports", json!({ "files": named })).await?.done()?;
         for (name, text) in files {
@@ -238,7 +238,7 @@ impl World {
 
     /// The children of the club are sent, and somebody agrees to their price. Gives the import, which waits for its load.
     pub async fn children_are_agreed_to(&self) -> Result<String> {
-        let path = self.sends(FINANCE, self.export(&CHILDREN)).await?;
+        let path = self.sends_files(FINANCE, self.export(&CHILDREN)).await?;
         let waits = self.waits_in(&path).await?;
         ensure!(waits.len() == CHILDREN.len(), "three children are new, and these wait for a person: {waits:?}");
         self.says_yes(FINANCE, &path).await?;
