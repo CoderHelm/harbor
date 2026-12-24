@@ -18,6 +18,7 @@ use crate::error::{Error, Problem, Result};
 use crate::outside::check_url;
 use crate::people;
 
+pub mod coaches;
 pub mod editor;
 pub mod facts;
 pub mod kinds;

@@ -10,8 +10,10 @@ use crate::app::{App, Work};
 use crate::documents;
 use crate::error::Result;
 use crate::hosted::teams::allowance;
-use crate::messages::{self, facts, prepare};
+use crate::messages::kinds::About;
+use crate::messages::{self, coaches, facts, prepare};
 use crate::outside::{End, Outcome, Parcel, Way, sign};
+use crate::schedule::uncovered;
 use crate::webhooks;
 
 /// Minutes to wait before each new try. After the last one it has failed.
@@ -30,7 +32,10 @@ const CLEARED: &str = "body = CASE WHEN kind IN ('sign_code', 'sign_in_code') TH
 /// Passes over what nobody waits for, and says whether anything is left to look at.
 pub async fn anything_wanted(app: &App) -> Result<bool> {
     let kinds = prepare::live(&mut *app.pool.acquire().await?).await?;
-    let events: Vec<String> = kinds.into_iter().filter(|k| k.on && !k.event.is_empty()).map(|k| k.event).collect();
+    let mut events: Vec<String> = kinds.iter().filter(|k| k.on && !k.event.is_empty()).map(|k| k.event.clone()).collect();
+    if kinds.iter().any(|k| k.on && k.about == About::Cover) {
+        events.push(coaches::SETTLED.into());
+    }
     sqlx::query(crate::db::fixed(format!("UPDATE platform.outbox_event e SET routed_at = now() WHERE routed_at IS NULL AND NOT ({WANTED})")))
         .bind(events)
         .execute(&app.pool)
@@ -65,7 +70,7 @@ pub async fn route(app: &App) -> Result<()> {
 
 /// In a copy of the demo events become messages too, to be read there. None of them ever waits to go out.
 pub async fn stay(app: &App) -> Result<()> {
-    if anything_wanted(app).await? {
+    if uncovered::end_sets_left_open(app).await? | anything_wanted(app).await? {
         each(app).await?;
     }
     would_send(&mut *app.pool.acquire().await?).await
@@ -137,6 +142,9 @@ async fn sets_off(tx: &mut PgConnection, app: &App, e: &Happened, copy: bool) ->
 
 /// Sends everything that is due, and arranges to be woken for what is due later.
 pub async fn send(app: &App) -> Result<()> {
+    if uncovered::end_sets_left_open(app).await? {
+        each(app).await?;
+    }
     if stays(app).await? {
         return would_send(&mut *app.pool.acquire().await?).await;
     }
@@ -168,7 +176,8 @@ pub async fn send(app: &App) -> Result<()> {
     let next: Option<DateTime<Utc>> = sqlx::query_scalar(
         "SELECT min(at) FROM (SELECT CASE m.state WHEN 'sending' THEN m.sending_since + make_interval(mins => $1) ELSE m.due_at END AS at FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
              WHERE m.state IN ('sending', 'kept') OR (m.state = 'waiting' AND (a.switched_on OR m.notice))
-           UNION ALL SELECT CASE state WHEN 'waiting' THEN due_at ELSE sending_since + make_interval(mins => $1) END FROM platform.webhook_delivery WHERE state IN ('waiting', 'sending')) x",
+           UNION ALL SELECT CASE state WHEN 'waiting' THEN due_at ELSE sending_since + make_interval(mins => $1) END FROM platform.webhook_delivery WHERE state IN ('waiting', 'sending')
+           UNION ALL SELECT touched_at + interval '5 minutes' FROM bookings.settling WHERE ended_at IS NULL) x",
     )
     .bind(LOST_MINUTES as i32)
     .fetch_one(&app.pool)
