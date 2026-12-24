@@ -284,6 +284,11 @@ test("the front desk opens with people in line, and a sample card is scanned lik
     await page.keyboard.press("Escape");
     await expect(page.getByRole("heading", { name: "Ready to scan" })).toBeVisible();
   }
+  // What was tried is ticked off in the list of things to try.
+  await page.getByRole("button", { name: "Try this, 4 left" }).click();
+  await expect(page.getByRole("menuitem", { name: /Scan a member/ })).toContainText("Done");
+  await works("desk-try-this");
+  await page.keyboard.press("Escape");
   await page.goto("/members?as=administrator");
   await expect(page.getByRole("button", { name: "Viewing as Administrator. Change" })).toBeVisible();
 });
