@@ -137,7 +137,7 @@ def settle(status):
 
 def address():
     host = os.environ["HOST"]
-    found = {"host": host, "answers": False, "certificate_until": None}
+    found = {"host": host, "target": os.environ.get("TARGET") or None, "answers": False, "certificate_until": None}
     line = http.client.HTTPSConnection(host, timeout=20, context=ssl.create_default_context())
     try:
         line.connect()
@@ -156,7 +156,7 @@ def address():
 def alarms():
     pages = boto3.client("sns").get_paginator("list_subscriptions_by_topic").paginate(TopicArn=os.environ["ALERTS"])
     states = [s["SubscriptionArn"] for page in pages for s in page["Subscriptions"]]
-    return {"confirmed": sum(s.startswith("arn:") for s in states), "waiting": states.count("PendingConfirmation")}
+    return {"topic": os.environ["ALERTS"].split(":")[-1], "confirmed": sum(s.startswith("arn:") for s in states), "waiting": states.count("PendingConfirmation")}
 
 
 def backups():
@@ -165,15 +165,25 @@ def backups():
     return {"oldest": first and first.isoformat(), "newest": last and last.isoformat(), "days": cluster["BackupRetentionPeriod"]}
 
 
+def read_install():
+    try:
+        return json.loads(s3.get_object(Bucket=os.environ["FILES"], Key=INSTALL)["Body"].read())
+    except (s3.exceptions.ClientError, ValueError):
+        return {}
+
+
 def look():
     """Each part on its own, so that one AWS does not answer hides nothing else. What is not known is said as a problem."""
-    found = {"checked_at": now().isoformat(timespec="seconds")}
-    for name, ask in (("address", address), ("alarms", alarms), ("backups", backups)):
+    found, before = {"checked_at": now().isoformat(timespec="seconds")}, read_install()
+    for name, ask, good in (("address", address, "answers"), ("alarms", alarms, "confirmed"), ("backups", backups, "newest")):
         try:
             found[name] = {"problem": None, **ask()}
         except Exception as error:
             print(json.dumps({"failed": name, "why": str(error)}))
             found[name] = {"problem": str(error)[:300]}
+        if not found[name].get(good):
+            # The guide says more about a step that has waited longer than usual.
+            found[name]["since"] = before.get(name, {}).get("since") or found["checked_at"]
     s3.put_object(Bucket=os.environ["FILES"], Key=INSTALL, Body=json.dumps(found).encode(), ContentType="application/json")
 
 

@@ -12,13 +12,47 @@ These steps put Harbor in your own AWS account, at an address of its own, with y
 
 Everything Harbor makes is in one CloudFormation stack, named `harbor-<name>`. Use an account that holds nothing else you need. When you delete the stack, Harbor is gone from the account, and [a last copy of the database is kept](uninstalling.md).
 
+## Before you start
+
+- The AWS account is on the paid plan. The Free plan [does not allow this database](running/when-the-install-stops.md#your-aws-account).
+- You can sign in to it as an administrator, and not as the root user.
+- If Harbor gets your own address, you know where its domain is managed.
+
 ## Install from a browser
 
-1. Download `harbor.json` from the [newest release](https://github.com/CoderHelm/harbor/releases). If that page has none, [run Harbor on your machine](try-it.md) instead.
-2. Open [CloudFormation](https://console.aws.amazon.com/cloudformation/home#/stacks/create) in the region you want. `us-east-1` is the only one where the firewall can be on. Choose **Upload a template file** and pick `harbor.json`.
-3. Name the stack `harbor-prod` and type your email. Everything else has a good answer already.
-4. Agree that the stack makes named roles, and create it.
-5. When the stack says `CREATE_COMPLETE`, open **Outputs** and follow **Address**. AWS has emailed you a first password. You choose your own and set up an authenticator app, such as the one in your password manager or phone.
+1. Open [Install Harbor on AWS](https://harborforclubs.com/install/) and answer the questions: region, address, size, standby copy and updates. The page shows what the fixed parts cost in a month. Nothing you choose is sent to us.
+2. Press **Launch stack**. AWS opens with the template, the name of the stack and every setting filled in.
+3. Type your email in **AdminEmail**.
+4. Tick **I acknowledge that AWS CloudFormation might create IAM resources with custom names**, and press **Create stack**.
+5. Follow the link in the email **AWS Notification - Subscription Confirmation**. Until you do, no alarm reaches you.
+6. When the stack says **CREATE_COMPLETE**, open **Outputs** and follow **Address**. Another email has your first password. You choose your own and set up an authenticator app, such as the one in your password manager or phone.
+7. If your domain is not in Route 53, add a CNAME record for your address where it is managed. Its value is the output **HostnameTarget**.
+
+![The questions of the install page, with the cost of a month and the button Launch stack beside them](images/install-page-light.webp)
+
+If the stack says **ROLLBACK_COMPLETE**, see [When the install stops](running/when-the-install-stops.md).
+
+## Set up Harbor
+
+After your first sign-in, Harbor opens **Set up Harbor**. It has three parts: your AWS account, your people and your club. Harbor checks each step against your install while the page is open, says what to do, and shows what you have to copy. A step can be left for later. Until all are done, the top bar shows how many are left, and you find the page under **Settings**, **Set up Harbor**.
+
+![Set up Harbor, with the steps that are done, the one that is open and what it checks](images/set-up-light.webp)
+
+## Check the signature
+
+CloudFormation fetches the template from Amazon S3, at an address that holds the version. A file there is written once and never replaced. To check it before you launch, compare its hash with the one in the release on GitHub, which the release workflow signed. It needs [cosign](https://docs.sigstore.dev/cosign/system_config/installation/).
+
+```sh
+V=v1.2.3
+S3=https://harborforclubs-releases.s3.us-east-1.amazonaws.com/$V
+curl -fsSO $S3/harbor.json -fsSO $S3/SHA256SUMS -fsSO $S3/SHA256SUMS.sigstore.json
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity https://github.com/CoderHelm/harbor/.github/workflows/release.yml@refs/tags/$V \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+grep harbor.json SHA256SUMS | shasum -a 256 -c
+```
+
+The template holds the hash of the program. The stack compares it while it is made, and stops if the program is another one.
 
 ## Install from a terminal
 
@@ -66,7 +100,5 @@ Begin with a test account of the provider, and take a payment and give it back. 
 
 ## Next steps
 
-1. [Connect the way your staff sign in](sign-in.md), and [invite a colleague](staff/invite.md).
-2. [Import data](moving-in.md).
-3. Set a budget with an alert, as [AWS costs](costs.md#set-a-budget) says.
-4. [Restore a backup once](backups.md#test-a-restore), before you rely on it.
+1. Set a budget with an alert, as [AWS costs](costs.md#set-a-budget) says.
+2. [Restore a backup once](backups.md#test-a-restore), before you rely on it.

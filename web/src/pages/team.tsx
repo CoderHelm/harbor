@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { ask, type Schemas, sure } from "../api";
+import { ask, sure } from "../api";
 import { date } from "../format";
 import { frontDoor, HOSTED } from "../hosting";
 import { may, useSession } from "../session";
@@ -66,12 +66,12 @@ export function TeamBar() {
 }
 
 /** What there is to do first. A new team can also look around among invented people. */
-export function FirstDayOf({ setup, clubs }: { setup: Schemas["Setup"]; clubs: number }) {
+export function FirstDayOf({ clubs }: { clubs: number }) {
   const team = useTeam();
   const look = useInvented(true);
   return (
     <FirstDay
-      name={team.data?.name ?? "Harbor"} setup={setup}
+      name={team.data?.name ?? "Harbor"}
       beside={HOSTED && !clubs && !team.data?.doing && (
         <Aside title="Or look around first">
           <p>Fill Harbor with invented clubs and members. One press takes them out again.</p>

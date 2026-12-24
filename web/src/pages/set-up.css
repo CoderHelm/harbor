@@ -1,3 +1,13 @@
-aside > .set-up-steps > .list { border-top: 1px solid var(--ink); } aside > .set-up-steps > .list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.columns > aside > .set-up-steps { margin-top: 4px; } .columns > aside > .set-up-steps th { min-width: 0; }
-.set-up-about { margin-bottom: 12px; }
+/* A group of steps: its name at the left, its steps beside it, each opening in its place. */
+.guide > section { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 0 40px; padding-bottom: 40px; } .guide > section > header { padding: 16px 0; border-top: 1px solid var(--ink); }
+.guide > section > ol { border-top: 1px solid var(--ink); } .guide li { border-bottom: 1px solid var(--line); }
+.guide h3 button { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 8px 4px 8px 0; text-align: left; font-weight: 400; } .guide h3 button:hover { background: var(--soft); }
+.guide .name { flex: none; width: 220px; color: var(--ink); font-weight: 600; } .guide .found { flex: 1; min-width: 0; overflow: hidden; color: var(--mute); text-overflow: ellipsis; white-space: nowrap; }
+.guide .standing { margin-left: auto; white-space: nowrap; } .guide h3 button > .icon { color: var(--mute); } .guide .open h3 button > .icon { transform: rotate(180deg); }
+.guide .mark { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--edge); border-radius: 50%; font-size: .8125rem; font-weight: 600; } .guide .mark.done { border-color: var(--main); background: var(--main); color: var(--on-main); }
+.guide .inside { display: grid; gap: 12px; max-width: 760px; padding: 4px 0 24px 40px; } .guide .inside > .actions { justify-content: flex-start; align-items: center; gap: 12px 20px; margin-top: 4px; }
+.guide .to-copy { display: grid; gap: 12px; padding: 16px; background: var(--soft); } .guide .inside [role="status"]:empty { display: none; }
+.bar a.steps-left { padding: 5px 10px; border: 1px solid var(--on-bar); border-radius: 6px; color: #fff; font-size: .875rem; font-weight: 600; white-space: nowrap; }
+@media (max-width: 1100px) { .guide > section { grid-template-columns: minmax(0, 1fr); } .guide > section > header { display: flex; justify-content: space-between; align-items: baseline; border-top: 0; padding-bottom: 8px; } }
+.columns .guide > section { grid-template-columns: minmax(0, 1fr); } .columns .guide > section > header { display: flex; justify-content: space-between; align-items: baseline; border-top: 0; padding-bottom: 8px; }
+@media (max-width: 700px) { .guide .name { flex: 1; width: auto; } .guide .found { display: none; } .guide .inside { padding-left: 0; } }

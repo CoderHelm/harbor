@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type ComponentType, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useParams } from "react-router";
 import { Failure } from "./api";
-import { areasFor, placeOf, places } from "./areas";
+import { areasFor, placeOf, places, useMenu } from "./areas";
 import { KnownClubs, useClubList, useShown } from "./club";
 import { frontDoor, HOSTED, HOSTING } from "./hosting";
 import { Palette } from "./palette";
@@ -15,7 +15,7 @@ import { Needs, NoRole } from "./pages/settings/entry";
 import { Profile } from "./pages/settings/profile";
 import { SignIn, signOut } from "./pages/sign-in";
 import { TeamBar } from "./pages/team";
-import { SettingUp } from "./pages/set-up";
+import { SettingUp, StepsLeft } from "./pages/set-up";
 import { type Session, useSession } from "./session";
 import { applyTheme, type Theme, theme } from "./theme";
 import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Loading, Logo, Menu, Offline, Options, Page, Toasts, useLine } from "./ui";
@@ -119,7 +119,7 @@ function Bars({ session, onFind }: { session: Session; onFind: () => void }) {
   useEffect(() => { setOpen(false); }, [pathname]);
   const here = placeOf(pathname);
   const { name } = session;
-  const areas = areasFor(session);
+  const areas = useMenu(session, here?.to);
   const area = areas.find((a) => a.name === here?.area);
   const link = (a: (typeof areas)[number]) => <Link key={a.name} to={a.pages[0]!.to} aria-current={a === area ? "page" : undefined}>{a.name}</Link>;
   const colors: [Theme, string][] = [["system", "Colors of this device"], ["light", "Light"], ["dark", "Dark"]];
@@ -130,6 +130,7 @@ function Bars({ session, onFind }: { session: Session; onFind: () => void }) {
         <div className="wide">
           <Link to="/" className="home" aria-label="Harbor, today"><Logo /></Link>
           <nav aria-label="Areas">{areas.filter((a) => a.name !== "Settings").map(link)}</nav>
+          <StepsLeft />
           <button type="button" onClick={onFind}>Search</button>
           <span className="only-large">{areas.filter((a) => a.name === "Settings").map(link)}</span>
           <span className="only-large"><Menu label={`Account of ${name}`} words={lettersOf(name)} look="account" items={account} /></span>

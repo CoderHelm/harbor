@@ -39,7 +39,7 @@ import { Check, RolePage, Roles } from "./pages/settings/roles";
 import { Invite, User, Users } from "./pages/settings/users";
 import { Way, Ways } from "./pages/settings/ways";
 import { DEMO } from "./pages/demo";
-import { SetUp } from "./pages/set-up";
+import { SetUp, useLeft } from "./pages/set-up";
 import { YourTeam } from "./pages/team";
 import { Today } from "./pages/today";
 import { Updates } from "./pages/updates";
@@ -107,3 +107,10 @@ export const places: Place[] = [
 export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && may(session, p.needs)) })).filter((a) => a.pages.length > 0);
 /** The page an address belongs to. */
 export const placeOf = (path: string) => places.find((p) => p.to === path || (p.to !== "/" && path.startsWith(`${p.to}/`)));
+
+/** The same for the menu, which the steps of setting up leave once all are done. */
+export function useMenu(session: Session | undefined, here?: string) {
+  const left = useLeft();
+  const stays = here === "/set-up" || (left && !left.finished);
+  return areasFor(session).map((a) => ({ ...a, pages: a.pages.filter((p) => stays || p.to !== "/set-up") }));
+}

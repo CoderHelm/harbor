@@ -5,3 +5,5 @@ CREATE TABLE platform.setup_later (
   by     jsonb NOT NULL,
   at     timestamptz NOT NULL DEFAULT now()
 );
+-- The guide asks for the last answer of every provider account.
+CREATE INDEX provider_ask_answered ON billing.provider_ask (provider_account_id, answered_at DESC) WHERE answered_at IS NOT NULL;

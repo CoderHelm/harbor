@@ -64,7 +64,7 @@ const loaded = async () => { const all = await get("/v1/imports"); return (Array
 /** The page to open, what to do there, and what to show: a part, or the page to a height. */
 const SHOTS = {
   today: { at: "/", high: 480 },
-  "set-up": { at: "/set-up/payments", high: 760 },
+  "set-up": { at: "/set-up", high: 900 },
   /** This one is a page of the website, from `npm run dev` beside it. */
   "install-page": { at: `${process.env.HARBOR_SITE ?? "http://127.0.0.1:4720"}/install/`, high: 900, wide: 1100 },
   search: { at: "/", go: async (p) => { await p.keyboard.press("ControlOrMeta+k"); await box(p).getByRole("combobox").or(box(p).getByRole("searchbox")).first().fill(family.last_name); }, show: box },

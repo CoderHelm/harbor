@@ -3,13 +3,13 @@ import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { useClub } from "../club";
 import { count, many, money, month } from "../format";
-import { HOSTED } from "../hosting";
 import { may, useSession } from "../session";
 import { Empty, Failed, LinkButton, List, Loading, Page, Section } from "../ui";
 import { Entries } from "./activity";
 import { NobodyCharges } from "./billing/nobody";
 import { WhoCharges } from "./who-charges";
-import { FirstSteps } from "./team";
+import { SetUpToday, useSetup } from "./set-up";
+import { FirstDayOf } from "./team";
 import { known, problemOf, useOverview } from "./people";
 
 const title = () => new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" }).format(new Date());
@@ -19,16 +19,18 @@ export function Today() {
   const { id } = useClub();
   const q = useOverview(id);
   const session = useSession().data;
+  const setup = useSetup();
   // Asked for at once and not after the numbers, so the page fills in one go.
   const logs = may(session, ["audit.read"]);
   const log = useQuery({ ...latest, enabled: logs });
   if (q.error) return <Page title={title()}><Failed error={q.error} again={() => q.refetch()} /></Page>;
-  if (!q.data || (logs && log.isPending)) return <Page title={title()} about={<span className="soon" aria-hidden="true" />}><Section title="Needs attention"><Loading rows={5} low /></Section></Page>;
+  if (!q.data || setup.isLoading || (logs && log.isPending)) return <Page title={title()} about={<span className="soon" aria-hidden="true" />}><Section title="Needs attention"><Loading rows={5} low /></Section></Page>;
   const { totals, clubs, months } = q.data;
-  if (HOSTED && (!clubs.length || (!totals.people && may(session, ["settings.manage"])))) return <FirstSteps clubs={clubs.length} />;
+  if (setup.data?.next && (!clubs.length || !totals.people)) return <FirstDayOf clubs={clubs.length} />;
   if (!clubs.length) {
     return (
       <Page title={title()}>
+        <SetUpToday />
         <Empty title="Nothing here yet" action={<div className="actions"><LinkButton kind="main" to="/move">Move your data in</LinkButton>{may(session, ["settings.manage"]) && <LinkButton to="/settings/clubs/new">Add a club</LinkButton>}</div>}>Bring your clubs, people and memberships from your old system. Nothing is saved until you have checked it. Or start with an empty club.</Empty>
       </Page>
     );
@@ -39,6 +41,7 @@ export function Today() {
     <Page title={title()} about={`${count(now.active)} active and ${count(now.frozen)} frozen memberships ${one ? `at ${one.name}` : `in ${many(clubs.length, "club")}`}.`}>
       {q.data.nobody_charges.filter((n) => !id || n.club_id === id).map((n) => <NobodyCharges key={n.club_id} of={n} />)}
       <WhoCharges alarms />
+      <SetUpToday />
       <Attention needs={q.data.attention} />
       {!one && <Section title="Clubs"><Clubs clubs={clubs} /></Section>}
       {!one && <Section title="Memberships started and ended"><Months months={months} /></Section>}
