@@ -26,7 +26,7 @@ export function Closures() {
   const writes = useMay("schedule.write"), books = useMay("bookings.write");
   return (
     <Page title={asks ? "Requests to rent" : "Closures"} about={asks ? undefined : club && `When rooms at ${club.name} are closed or kept for something else, in the next six weeks.`} actions={(asks ? books : writes) && <Button kind="main" onClick={() => setAdding(true)}>{asks ? "Add a request" : "Close a room"}</Button>}>
-      <Views label="Closures" items={[{ to: "/closures", name: "Closed rooms", end: true }, { to: "/closures/requests", name: "Requests to rent", count: waiting || undefined }]} />
+      <Views label="Closures" items={[{ to: "/closures", name: "Closed rooms", end: true }, { to: "/closures/requests", name: "Requests to rent", waits: { count: waiting ?? 0, words: "to answer" } }]} />
       {asks ? (rentals.error ? <Failed error={rentals.error} again={() => rentals.refetch()} /> : !rentals.data ? <Loading rows={5} /> : <Rentals rows={rentals.data} />) : <Closed club={id} from={today} onAdd={writes ? () => setAdding(true) : undefined} />}
       {adding && (asks ? <AskForm club={id} day={shift(today, 7)} onClose={() => setAdding(false)} /> : <NewHold club={id} local={`${today}T09:00`} onClose={() => setAdding(false)} />)}
     </Page>

@@ -12,7 +12,7 @@ What Harbor does by itself, what waits for you, and what to say to the member. F
 
 ## Find out what happened
 
-Open the member and press **Payments**. The balance says why the last payment did not work, when the next try is, and what to tell the member. All payments that wait for you are under **Owed**, **To decide**, the ones with the soonest deadline first.
+Open the member and press **Payments**. The balance says why the last payment did not work, when the next try is, and what to tell the member. All payments that wait for you are under **Billing**, **Unpaid**, **To decide**, the ones with the soonest deadline first.
 
 ## What to do
 
@@ -68,7 +68,7 @@ Harbor counts the last 60 days for each club and warns you before a limit is rea
 When payment after payment meets the same trouble, Harbor stops the run and says so. It is most likely the provider and not your members.
 
 1. Look whether your payment provider reports a problem.
-2. Try the connection in **Billing**, **Setup**.
+2. Try the connection in **Settings**, **Billing setup**.
 3. When it works, press **Go on billing**. Nobody who was charged is charged again.
 
 ## When Harbor itself could not write something down

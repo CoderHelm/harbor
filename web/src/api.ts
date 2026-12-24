@@ -78,3 +78,11 @@ export const queries = new QueryClient({
     mutations: { retry: false },
   },
 });
+
+/** Asks an address that has no types yet, with the same failures as `ask`. */
+export async function read<T>(path: string, query: Record<string, string | number | string[] | undefined> = {}, body?: unknown, method = body === undefined ? "GET" : "POST", headers: Record<string, string> = {}): Promise<T> {
+  const q = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) for (const v of Array.isArray(value) ? value : [value]) if (v !== undefined && v !== "") q.append(name, String(v));
+  const sent = fetch(`${path}${q.size ? `?${q}` : ""}`, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { "x-harbor-request": "1", ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers } });
+  return ask(sent.then(async (response) => { const said = (await response.json().catch(() => undefined)) as T; return response.ok ? { data: said, response } : { error: said, response }; }));
+}

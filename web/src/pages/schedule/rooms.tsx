@@ -46,9 +46,9 @@ export function Rooms() {
     }
   };
   const inside = span.data?.sessions.filter((s) => s.state !== "cancelled" && s.space_id) ?? [];
-  if (lists.ready && !lists.spaces.length) return <Page title="Courts and pools"><Empty title="No rooms yet" action={writes && <LinkButton to="/schedule-setup/rooms">Add a room</LinkButton>}>Add the rooms, courts and pools of {club?.name}, and nothing can be planned twice in one place.</Empty></Page>;
+  if (lists.ready && !lists.spaces.length) return <Page title="Room bookings"><Empty title="No rooms yet" action={writes && <LinkButton to="/schedule-setup/rooms">Add a room</LinkButton>}>Add the rooms, courts and pools of {club?.name}, and nothing can be planned twice in one place.</Empty></Page>;
   return (
-    <Page title={longDay(day)} about={span.data && `${many(inside.length, "class", "classes")} in ${many(new Set(inside.map((s) => s.space_id)).size, "room")}.`} actions={<>
+    <Page title={longDay(day)} about={span.data && `${many(inside.length, "class", "classes")} in ${many(new Set(inside.map((s) => s.space_id)).size, "room")}.`} actions={<><LinkButton to="/closures">Closures</LinkButton>
       {writes && <Button onClick={() => setClosing({ local: `${day}T09:00` })}>Close a room</Button>}
       {writes && <Button kind="main" onClick={() => setAdding({ local: `${day}T09:00` })}>Add a class</Button>}
     </>}>

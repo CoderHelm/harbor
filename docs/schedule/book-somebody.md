@@ -9,7 +9,7 @@ also: reserve reservation booking place spot waitlist full cancel booking late
 
 Before you book, Harbor says at once whether the member may come.
 
-1. Open **Schedule** and press **View** beside the class.
+1. Open **Calendar** and press **View** beside the class.
 2. Press **Book someone** and find the person by name, phone, email or card.
 3. Read the line under the name. **Covered by** a plan means that the membership is good for this class.
 

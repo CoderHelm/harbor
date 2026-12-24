@@ -11,7 +11,7 @@ You can find any member from any page, by name, email, phone or card number.
 
 ## Search from any page
 
-1. Press `Ctrl K`, or `Cmd K` on a Mac. Or press **Search** in the black bar.
+1. Press `Ctrl K`, or `Cmd K` on a Mac. Or press the search field at the top.
 2. Type a part of the name. A phone number, an email or a card number works too, and so does the number somebody had in your old system.
 3. Move with the arrow keys and press Enter.
 

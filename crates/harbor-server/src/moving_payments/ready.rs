@@ -17,10 +17,11 @@ use uuid::Uuid;
 use super::last_run;
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::accounts::{account_for, to_come};
 use crate::billing::invoices::reason;
 use crate::billing::ledger::PAYER;
 use crate::change::{Answer, audit, begin_change};
-use crate::db::fixed;
+use crate::db::{fixed, one_moment};
 use crate::error::{Error, Problem, Result};
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -259,7 +260,10 @@ async fn look(db: &mut PgConnection, club: Uuid, payers: Option<&[Uuid]>) -> Res
     .fetch_all(&mut *db)
     .await?;
     found.extend(twice.into_iter().map(|(a, m)| Found::new("days_billed_twice", Some(a), Some(m))));
-    let accounts: HashSet<Uuid> = accounts.into_iter().collect();
+    let mut accounts: HashSet<Uuid> = accounts.into_iter().collect();
+    if payers.is_none() {
+        accounts.extend(to_come(db, club).await?.into_keys());
+    }
     found.retain(|f| f.account.is_none_or(|a| accounts.contains(&a)));
     // Rows of the last files that were not taken. Nobody can say what they would have changed.
     let refused: Vec<(String, i64, DateTime<Utc>)> = sqlx::query_as(
@@ -365,7 +369,7 @@ async fn of_turn(db: &mut PgConnection, club: Uuid, turn: Option<Uuid>) -> Resul
 #[utoipa::path(get, path = "/v1/clubs/{id}/moving/ready", operation_id = "readPaymentsReady", tag = "Moving payments", params(("id" = Uuid, Path), ReadyFind), responses((status = 200, body = PaymentsReady)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<ReadyFind>) -> Result<Json<PaymentsReady>> {
     caller.need_at("billing.read", id)?;
-    let mut db = app.pool.acquire().await?;
+    let mut db = one_moment(&app.pool).await?;
     let payers = of_turn(&mut db, id, q.turn).await?;
     Ok(Json(payments_ready(&mut db, id, payers.as_deref()).await?))
 }
@@ -396,13 +400,14 @@ pub struct OpenFind {
 #[utoipa::path(get, path = "/v1/clubs/{id}/moving/open", operation_id = "listOpenPayments", tag = "Moving payments", params(("id" = Uuid, Path), OpenFind), responses((status = 200, body = [Open])))]
 pub async fn open(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<OpenFind>) -> Result<Json<Vec<Open>>> {
     caller.need_at("billing.read", id)?;
-    let mut db = app.pool.acquire().await?;
+    let mut db = one_moment(&app.pool).await?;
     let payers = of_turn(&mut db, id, q.turn).await?;
     let (_, found) = look(&mut db, id, payers.as_deref()).await?;
     let taken = accepted(&mut db, id, payers.as_deref()).await?;
     let sql = format!("SELECT a.id, a.person_id, {PAYER} FROM billing.account a WHERE a.club_id = $1");
     let rows: Vec<(Uuid, Option<Uuid>, Option<String>)> = sqlx::query_as(fixed(sql)).bind(id).fetch_all(&mut *db).await?;
-    let names: HashMap<Uuid, (Option<Uuid>, Option<String>)> = rows.into_iter().map(|(a, p, n)| (a, (p, n))).collect();
+    let new = to_come(&mut db, id).await?.into_iter().map(|(a, c)| (a, (None, Some(c.name))));
+    let names: HashMap<Uuid, (Option<Uuid>, Option<String>)> = rows.into_iter().map(|(a, p, n)| (a, (p, n))).chain(new).collect();
     let plans: HashMap<Uuid, String> =
         sqlx::query_as("SELECT m.id, p.name FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE m.club_id = $1")
             .bind(id)
@@ -499,10 +504,15 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let (_, found) = look(tx, id, payers.as_deref()).await?;
     let actor = caller.actor();
     let part = (body.accept.len() > 1).then(Uuid::now_v7);
+    let new = to_come(tx, id).await?;
     for a in &body.accept {
         let Some(open) = found.iter().find(|f| key(f) == (a.account_id, a.membership_id, a.problem.clone())) else {
             return Err(Error::invalid("accept", "One of these is not on the list any more. Load it again."));
         };
+        // What is taken on about a company is kept with its account, so it needs one now.
+        if let Some(c) = a.account_id.and_then(|a| new.get(&a)) {
+            account_for(tx, (id, &c.currency), None, Some(c.company)).await?;
+        }
         let covers = if early && a.account_id.is_none() { "people" } else { "club" };
         sqlx::query(
             "INSERT INTO billing.switch_exception (id, club_id, account_id, membership_id, problem, note, accepted_by, said, covers, turn_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
