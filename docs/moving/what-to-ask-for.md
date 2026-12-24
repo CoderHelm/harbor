@@ -1,10 +1,16 @@
+---
+description: Every kind of data to ask your current provider and your payment provider for, and a letter you can send today.
+order: 20
+also: export list letter request report names token cards data provider
+---
+
 # What to ask for
 
-Everything worth asking your current provider and your payment provider for, and a letter you can send today. In Harbor the same list is on the first step of your move. It ticks itself off as files arrive, and writes the letter with only what is still missing.
+Every kind of data to ask your current provider and your payment provider for, with [a letter](#letter-to-your-provider) you can send today. Your move in Harbor has the same list under **Data request**, and marks what has arrived.
 
-**Before you ask, look for yourself.** Most systems let an administrator export lists. Look for a page called Reports, Export or Data. You will find more than half of this in an afternoon.
+Before you ask, look in your current system. Most systems let an administrator export lists, on a page called Reports, Export or Data.
 
-## The list
+## Data Harbor loads
 
 | What | Usually called | Needed |
 | --- | --- | --- |
@@ -21,12 +27,19 @@ Everything worth asking your current provider and your payment provider for, and
 | [Entry cards and barcodes](#entry-cards-and-barcodes) | Key tags, access cards, barcode list | If you have it |
 | [Notes staff wrote](#notes-staff-wrote) | Member notes, comments, contact log | If you have it |
 | [The class schedule, and bookings already made](#the-class-schedule-and-bookings-already-made) | Reservations, rosters, class schedule | If you have it |
-| [Signed contracts and waivers](#signed-contracts-and-waivers) | Document export, signed waivers, contract archive | Keep the file for later |
-| [Visits](#visits) | Check in history, attendance | Keep the file for later |
-| [Packs and lessons left](#packs-and-lessons-left) | Session packs, credits, unused visits | Keep the file for later |
-| [Gift cards](#gift-cards) | Gift card balances, stored value | Keep the file for later |
 
-**Keep the file for later** means that Harbor has no place to load it yet. Ask for it all the same. Once your contract ends you may never get it again.
+## Data to keep outside Harbor
+
+Harbor does not load these. Ask your current provider for them all the same, because you may not get them once your contract has ended.
+
+| What | Usually called |
+| --- | --- |
+| [Signed contracts and waivers](#signed-contracts-and-waivers) | Document export, signed waivers, contract archive |
+| [Visits](#visits) | Check in history, attendance |
+| [Packs and lessons left](#packs-and-lessons-left) | Session packs, credits, unused visits |
+| [Gift cards](#gift-cards) | Gift card balances, stored value |
+
+## What each export should hold
 
 ### Everyone you have a record of
 
@@ -48,9 +61,11 @@ A family number for each member, the role of each person in the family, and the 
 
 ### Memberships and contracts
 
-Member number, plan, club, status, start and end dates, end of the commitment, the price this member really pays, how often it is billed, who pays, and the last day already billed.
+Member number, plan, club, status, start and end dates, end of the commitment, the price this member really pays, how often it is billed, who pays, and the last day already billed, or the word never when nobody was billed for it yet.
 
-**Why:** The price each member pays often differs from the price list. The last day already billed is what keeps anybody from being charged twice.
+**Why:** The price each member pays often differs from the price list. The last day already billed tells Harbor where to begin. Without it a person has to look up each membership before Harbor may charge. When nothing was billed yet, ask for the day before the membership began.
+
+Every membership that costs money needs that day. When nobody was ever billed for one, ask for the word `never` there. Harbor [refuses](matching.md#the-last-day-already-billed) an empty one.
 
 ### Who shares a bill
 
@@ -82,7 +97,7 @@ For each payer: member number, the provider's reference for the stored card or b
 
 **Why:** With the references nobody types a card again. Who holds them, and whether they may move, is a matter between payment providers, and it can take weeks.
 
-Ask your payment provider for this, and not only the club system. [Moving payments](payments.md) says how, and what to do when cards cannot be moved.
+Ask your payment provider for this, and not only the club system. If you stay with the provider, ask for a list of the references in your account. If you change it, ask both how one passes the cards to the other. Some cards and many bank debits cannot move, and those members give you a new one.
 
 ### What was billed in the last two months
 
@@ -132,7 +147,7 @@ The code, what is left on it, and when it expires.
 
 **Why:** It is money you owe to whoever holds the card.
 
-## The letter
+## Letter to your provider
 
 Copy it, or take the one Harbor writes, which leaves out what you have already.
 
@@ -148,7 +163,7 @@ We need:
 1. Everyone you have a record of. Member number, first and last name, birth date, home club, status and joining date. Include children, people who left and people who only pay.
 2. Emails, phones and addresses. Member number with every email, phone and address, and which one is used first.
 3. Families, and who looks after whom. A family number for each member, the role of each person in the family, and the member number of a child's parent or guardian.
-4. Memberships and contracts. Member number, plan, club, status, start and end dates, end of the commitment, the price this member really pays, how often it is billed, who pays, and the last day already billed.
+4. Memberships and contracts. Member number, plan, club, status, start and end dates, end of the commitment, the price this member really pays, how often it is billed, who pays, and the last day already billed, or the word never when nobody was billed for it yet.
 5. Who shares a bill. Membership number, the member number or the company of everybody who pays a part, the amount or the percent each pays, and from when to when. If no bill is shared, please say so in writing.
 6. Freezes, with their dates. Member number, first day, last day and reason, for current and coming freezes.
 7. Plans and prices. Name, price, how often it is billed, the commitment, the notice, and how many people it covers.
@@ -215,26 +230,6 @@ Then follow [Connect your current system](connect.md).
 - **Approvals given to your current provider by name.** Some bank debit agreements name who collects. Ask your bank whether yours carry over.
 - **Reports and screens.** Their figures move. The reports themselves do not, so save the ones finance needs as files.
 
-## When they only give you a PDF
+## If your provider withholds data
 
-Ask once more, and say what you want: "the same report as Excel or CSV". Many people at a help desk do not know that their system can do it.
-
-If the answer stays no:
-
-1. Look for the report on the screen. A table in a browser can often be selected, copied and pasted into a spreadsheet, page by page.
-2. If the PDF was made by a computer and not scanned, a spreadsheet program can usually open its tables. Compare the number of rows with the number of members at the end. A PDF loses rows where a page breaks.
-3. For a small club, type in the memberships and the last day billed. For three hundred members that is two days of work. It is dull, and it is safer than a list nobody can trust.
-
-Never load a list that was scanned and read by a machine without comparing every amount.
-
-## When they refuse, or do not answer
-
-- Read your contract. Look for the words data, export, return and termination.
-- Ask in writing, name a date, and say that you will need it again on the day of the move.
-- In many countries people have a right to their own data, and you are responsible for the data of your members. A lawyer can tell you what applies to you. This guide cannot.
-- Do not end the old contract before you have the files and have loaded them once.
-- Export what you can yourself today. If it comes to a quarrel, access is the first thing to go.
-
-## What it costs
-
-Some providers charge for an export, and some charge for each time. Ask before you order. You will need at least five: one to try with, one after each of the two billing months you prove, one for the rehearsal, and one on the day of the switch. Regular updates are more, so ask for a price that covers them all.
+[Get data your provider withholds](when-they-refuse.md) says what to do about a PDF, a refusal or a bill for each export.

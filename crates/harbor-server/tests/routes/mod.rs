@@ -8,6 +8,7 @@ mod desk;
 mod developer;
 mod memberships;
 mod moves;
+mod payments;
 mod schedule;
 
 use serde_json::Value;
@@ -64,6 +65,7 @@ pub fn all() -> Vec<Route> {
         developer::routes(),
         memberships::routes(),
         moves::routes(),
+        payments::routes(),
         schedule::routes(),
     ]
     .into_iter()

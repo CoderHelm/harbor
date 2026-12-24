@@ -1528,25 +1528,6 @@
   "path": "/v1/imports/template",
   "status": 200
  },
- "joinMembership": {
-  "method": "POST",
-  "path": "/v1/memberships",
-  "body": {
-   "plan_id": "{plan}",
-   "club_id": "{club}",
-   "holder_id": "{person}",
-   "payer_id": "{person}",
-   "reason": "Came for a visit"
-  },
-  "key": true,
-  "status": 201,
-  "answer": {
-   "id": "01a2a01f-e19e-77ee-9712-88fd365e584d",
-   "starts_on": "2026-12-22",
-   "state": "active",
-   "version": 1
-  }
- },
  "liftBlock": {
   "method": "POST",
   "path": "/v1/blocks/{block}/lift",
@@ -2837,66 +2818,6 @@
    "tax_minor": 0,
    "total_minor": 0,
    "version": 1
-  }
- },
- "previewMembership": {
-  "method": "POST",
-  "path": "/v1/memberships/preview",
-  "body": {
-   "plan_id": "{plan}",
-   "club_id": "{club}",
-   "holder_id": "{person}",
-   "payer_id": "{person}",
-   "reason": "Came for a visit"
-  },
-  "key": true,
-  "status": 200,
-  "answer": {
-   "plan": "One Club",
-   "cadence": "monthly",
-   "starts_on": "2026-12-22",
-   "currency": "USD",
-   "price_minor": 12900,
-   "list_minor": 12900,
-   "first_minor": 4162,
-   "first_until": "2026-12-31",
-   "company_minor": 0,
-   "company": null,
-   "outlook": {
-    "moments": [
-     {
-      "on": "2026-12-22",
-      "state": "active",
-      "plan": "One Club",
-      "pays_minor": 12900,
-      "cadence": "monthly",
-      "free": false
-     }
-    ],
-    "ends_on": null,
-    "commitment_ends_on": null,
-    "next_payment": {
-     "on": "2026-12-22",
-     "amount_minor": 4515,
-     "parts": [
-      {
-       "text": "One Club",
-       "from": "2026-12-22",
-       "to": "2026-12-31",
-       "days": 10,
-       "of_days": 31,
-       "amount_minor": 4162,
-       "company_minor": 0
-      }
-     ]
-    }
-   },
-   "commitment_ends_on": null,
-   "notice_days": 30,
-   "cool_off_until": "2027-01-05",
-   "warnings": [
-    "No way to pay is chosen for the payer at this club."
-   ]
   }
  },
  "previewMembershipChange": {

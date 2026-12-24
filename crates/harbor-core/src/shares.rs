@@ -9,9 +9,11 @@ use serde_json::json;
 
 use crate::check::{CheckedFile, Known, Problem, Row, Severity, clip};
 use crate::format::Kind;
-use crate::membership::company_side;
+use crate::membership::{State, company_side, within};
 use crate::money;
 use crate::tax::part;
+
+pub mod billed;
 
 pub const MILLION: i64 = 1_000_000;
 
@@ -62,31 +64,120 @@ pub fn share<T: Copy>(amount: i64, own: T, parts: &[Part<T>], day: NaiveDate) ->
 /// What each payer pays on one side and on the other.
 pub type Sides<T> = Vec<(T, i64, i64)>;
 
-/// What one side says about a membership: its own payer, the parts, and what it costs on a day.
+/// How a membership stands on one day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OnDay {
+    pub state: State,
+    /// The price of a whole period, also while nobody is charged.
+    pub price: i64,
+    /// What is charged for a period that begins on this day.
+    pub charged: i64,
+}
+
+/// What one side says about a membership: its own payer, the parts, and how it stands on a day.
 pub struct Side<'a, T> {
     pub own: T,
     pub parts: &'a [Part<T>],
-    pub price: &'a dyn Fn(NaiveDate) -> i64,
-    /// The days on which that price may change.
+    pub on: &'a dyn Fn(NaiveDate) -> OnDay,
+    /// The days on which that may change.
     pub turns: &'a [NaiveDate],
 }
 
-/// The first day from `from` on that two sides do not ask the same people for the same amounts. Each is worked out
-/// from its own price.
-pub fn apart<T: Copy + Ord>(one: &Side<T>, other: &Side<T>, from: NaiveDate, until: Option<NaiveDate>) -> Option<(NaiveDate, Sides<T>)> {
-    let parts = one.parts.iter().chain(other.parts).flat_map(|p| [p.from, p.to.and_then(|d| d.checked_add_days(Days::new(1)))]).flatten();
-    let turns = parts.chain(one.turns.iter().chain(other.turns).copied());
-    let days: BTreeSet<NaiveDate> = turns.filter(|d| *d > from).chain([from]).filter(|d| until.is_none_or(|u| *d <= u)).collect();
-    days.into_iter().map(|day| (day, both(one, other, day))).find(|(_, sides)| sides.iter().any(|(_, a, b)| a != b))
+/// Why an import and Harbor would not charge the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Cause {
+    Currency,
+    /// It has ended in the import and goes on in Harbor.
+    Ended,
+    /// It ends in Harbor, and the import goes on.
+    EndsHere,
+    Starts,
+    FrozenThere,
+    FrozenHere,
+    Price,
+    Payer,
 }
 
-/// What everybody pays on a day, by one side and by the other.
-pub fn both<T: Copy + Ord>(one: &Side<T>, other: &Side<T>, day: NaiveDate) -> Sides<T> {
+impl Cause {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Currency => "currency",
+            Self::Ended => "ended",
+            Self::EndsHere => "ends_here_only",
+            Self::Starts => "starts",
+            Self::FrozenThere => "frozen_there",
+            Self::FrozenHere => "frozen_here",
+            Self::Price => "price",
+            Self::Payer => "payer",
+        }
+    }
+}
+
+/// The first day on which an import and Harbor differ, every cause from then on, and what each payer pays on that day.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Differ<T> {
+    pub day: NaiveDate,
+    pub causes: Vec<Cause>,
+    pub sides: Sides<T>,
+}
+
+/// What is not the same from `from` on. Every day on which something changes is looked at, so that an answer about
+/// one cause never hides another. Prices in two currencies are not compared.
+pub fn apart<T: Copy + Ord>(import: &Side<T>, harbor: &Side<T>, from: NaiveDate, one_currency: bool) -> Option<Differ<T>> {
+    let parts = import.parts.iter().chain(harbor.parts).flat_map(|p| [p.from, p.to.and_then(|d| d.checked_add_days(Days::new(1)))]).flatten();
+    let turns = parts.chain(import.turns.iter().chain(harbor.turns).copied());
+    let days: BTreeSet<NaiveDate> = turns.filter(|d| *d > from).chain([from]).collect();
+    let mut first = None;
+    let mut causes = BTreeSet::new();
+    for day in days {
+        let now = causes_on(import, harbor, day, one_currency);
+        if first.is_none() && !now.is_empty() {
+            first = Some(day);
+        }
+        causes.extend(now);
+    }
+    let day = first?;
+    let sides = both((import, (import.on)(day).charged), (harbor, (harbor.on)(day).charged), day);
+    Some(Differ { day, causes: causes.into_iter().collect(), sides })
+}
+
+fn causes_on<T: Copy + Ord>(import: &Side<T>, harbor: &Side<T>, day: NaiveDate, one_currency: bool) -> Vec<Cause> {
+    let (there, here) = ((import.on)(day), (harbor.on)(day));
+    // What costs nothing on the side that would charge it is no question.
+    let one = |costs: i64, cause: Cause| if costs == 0 { Vec::new() } else { vec![cause] };
+    let mut out = match (there.state, here.state) {
+        (State::Ended | State::Pending, State::Ended | State::Pending) => return Vec::new(),
+        (State::Ended, _) => return one(here.price, Cause::Ended),
+        (_, State::Ended) => return one(there.price, Cause::EndsHere),
+        (State::Pending, _) => return one(here.price, Cause::Starts),
+        (_, State::Pending) => return one(there.price, Cause::Starts),
+        (State::Frozen, State::Active) => one(here.price, Cause::FrozenThere),
+        (State::Active, State::Frozen) => one(there.price, Cause::FrozenHere),
+        _ => Vec::new(),
+    };
+    if (there.price, here.price) == (0, 0) {
+        return out;
+    }
+    if !one_currency {
+        out.push(Cause::Currency);
+    } else if there.price != here.price {
+        out.push(Cause::Price);
+    }
+    // Worked out from one price, so that another price alone is not another payer.
+    let price = if here.price == 0 { there.price } else { here.price };
+    if both((import, price), (harbor, price), day).iter().any(|(_, a, b)| a != b) {
+        out.push(Cause::Payer);
+    }
+    out
+}
+
+/// What everybody pays of these amounts on a day, by one side and by the other.
+fn both<T: Copy + Ord>(one: (&Side<T>, i64), other: (&Side<T>, i64), day: NaiveDate) -> Sides<T> {
     let mut sums: BTreeMap<T, (i64, i64)> = BTreeMap::new();
-    for (who, n) in share((one.price)(day), one.own, one.parts, day) {
+    for (who, n) in share(one.1, one.0.own, one.0.parts, day) {
         sums.entry(who).or_default().0 += n;
     }
-    for (who, n) in share((other.price)(day), other.own, other.parts, day) {
+    for (who, n) in share(other.1, other.0.own, other.0.parts, day) {
         sums.entry(who).or_default().1 += n;
     }
     sums.into_iter().filter(|(_, s)| *s != (0, 0)).map(|(who, (a, b))| (who, a, b)).collect()
@@ -165,6 +256,7 @@ pub(crate) struct Seen {
     pub strangers: Vec<(&'static str, String, String)>,
     /// Refused rows of memberships.csv that somebody pays for, as far as can be told.
     pub broken: Vec<Unbilled>,
+    pub owing: Vec<Owing>,
     /// Refused rows of membership_people.csv: the membership and the person.
     pub covered: Vec<(String, String)>,
     /// Memberships that refused rows of price_changes.csv are about.
@@ -278,45 +370,80 @@ fn listed(p: Payer) -> Listed {
     }
 }
 
-/// Who pays for one membership, and how much.
+/// Who pays for one membership, how much, and on which days.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Paying {
     pub own: Listed,
     pub parts: Vec<Part<Listed>>,
     pub currency: String,
     pub prices: Prices,
+    pub first: NaiveDate,
     /// The last day it costs anything.
     pub last: Option<NaiveDate>,
+    /// First and last day of each freeze.
+    pub freezes: Vec<(NaiveDate, Option<NaiveDate>)>,
+    /// The last day that was billed there.
+    pub billed: Option<NaiveDate>,
 }
 
 impl Paying {
-    pub fn price_on(&self, day: NaiveDate) -> i64 {
-        if self.last.is_some_and(|last| last < day) { 0 } else { self.prices.on(day) }
+    pub fn on(&self, day: NaiveDate) -> OnDay {
+        let state = if self.last.is_some_and(|last| last < day) {
+            State::Ended
+        } else if day < self.first {
+            State::Pending
+        } else if self.freezes.iter().any(|f| within(f.0, f.1, day)) {
+            State::Frozen
+        } else {
+            State::Active
+        };
+        let price = self.prices.on(day);
+        OnDay { state, price, charged: if state == State::Active { price } else { 0 } }
     }
 
     pub fn turns(&self) -> Vec<NaiveDate> {
-        self.prices.turns().chain(self.last.and_then(|d| d.checked_add_days(Days::new(1)))).collect()
+        let after = |d: Option<NaiveDate>| d.and_then(|d| d.checked_add_days(Days::new(1)));
+        let freezes = self.freezes.iter().flat_map(|f| [Some(f.0), after(f.1)]).flatten();
+        self.prices.turns().chain(freezes).chain([self.first]).chain(after(self.last)).collect()
     }
 }
 
-/// What the files say about who pays, by the membership's id.
-pub fn paying(files: &[CheckedFile]) -> HashMap<&str, Paying> {
+/// What the files say about who pays, by the membership's id. The state in a file is that of `today`.
+pub fn paying(files: &[CheckedFile], today: NaiveDate) -> HashMap<&str, Paying> {
     let about = About::read(files);
+    let mut frozen: HashMap<&str, Vec<(NaiveDate, Option<NaiveDate>)>> = HashMap::new();
+    for r in rows(files, "freezes") {
+        if let (Some(id), Some(from)) = (r.text("membership_id"), day(r, "starts_on")) {
+            frozen.entry(id).or_default().push((from, day(r, "ends_on")));
+        }
+    }
     let one = |m: &Row| {
         let mut prices = about.prices(m);
         prices.changes.sort_unstable();
         let parts = about.payers(m).iter().filter_map(|r| part_of(r));
+        let first = day(m, "starts_on")?;
         // One that has ended without a last day costs nothing any more.
-        let ended = || day(m, "starts_on").filter(|_| m.text("state") == Some("ended")).and_then(|d| d.pred_opt());
-        Paying {
+        let ended = || (m.text("state") == Some("ended")).then(|| first.pred_opt()).flatten();
+        let mut freezes = frozen.get(m.id.as_str()).cloned().unwrap_or_default();
+        // Frozen now and no dates that say so: it lies between the freezes that have some.
+        if m.text("state") == Some("frozen") && !freezes.iter().any(|f| within(f.0, f.1, today)) {
+            let since = freezes.iter().filter_map(|f| f.1?.succ_opt()).filter(|d| *d <= today).fold(first, NaiveDate::max);
+            let until = freezes.iter().filter(|f| f.0 > today).filter_map(|f| f.0.pred_opt()).min();
+            freezes.push((since, until));
+        }
+        freezes.sort_unstable();
+        Some(Paying {
             own: listed(Payer::Person(m.text("payer_person_id").unwrap_or_default())),
             parts: parts.map(|p| Part { who: listed(p.who), pays: p.pays, from: p.from, to: p.to }).collect(),
             currency: m.text("currency").unwrap_or_default().into(),
             prices,
+            first,
             last: day(m, "ends_on").or_else(ended),
-        }
+            freezes,
+            billed: day(m, "billed_through"),
+        })
     };
-    rows(files, "memberships").iter().map(|m| (m.id.as_str(), one(m))).collect()
+    rows(files, "memberships").iter().filter_map(|m| Some((m.id.as_str(), one(m)?))).collect()
 }
 
 fn first_of<'a>(about: &About<'a>, membership: &'a Row) -> Vec<(Payer<'a>, i64)> {
@@ -403,7 +530,7 @@ fn problem(severity: Severity, file: &str, row: Option<&Row>, column: Option<&st
     Problem { severity, file: file.into(), line: row.map(|r| r.line), old_id: row.map(|r| r.id.clone()), column: column.map(Into::into), message }
 }
 
-/// A membership that is not loaded because nobody can say who pays how much of it. Nobody bills it.
+/// A membership that is not loaded because nobody can say who pays how much of it, or what was billed. Nobody bills it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unsettled {
     pub id: String,
@@ -432,6 +559,20 @@ pub struct Unbilled {
     pub covers: Vec<String>,
     /// The first day that is not billed yet.
     pub from: Option<NaiveDate>,
+}
+
+/// What a refused row of balances.csv says. What it does not say is empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Owing {
+    pub line: u64,
+    pub id: String,
+    pub payer: Option<Listed>,
+    pub club: String,
+    pub currency: String,
+    /// As it was sent.
+    pub amount: String,
+    /// Negative for credit. Nothing when it cannot be read.
+    pub amount_minor: Option<i64>,
 }
 
 /// Whether an accepted row costs anything after the last day that was billed.

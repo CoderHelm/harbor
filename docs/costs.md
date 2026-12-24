@@ -2,7 +2,7 @@
 also: price money aws bill month cheap expensive sleep budget
 ---
 
-# What it costs
+# AWS costs
 
 Harbor is free. You pay AWS for what your install uses, in your own account, and nothing goes to this project.
 
@@ -10,7 +10,7 @@ This page gives the parts, the price AWS lists for each, and the sums you can ch
 
 With the database always awake, the fixed parts come to about **$53 a month**. What it stores, and what your club uses, come on top.
 
-## The database is most of it
+## Database
 
 Aurora Serverless is billed by capacity units and by the hour. A unit is [$0.12 an hour](https://aws.amazon.com/rds/aurora/pricing/), and storage is $0.10 for each GB a month.
 
@@ -27,7 +27,7 @@ An update keeps the choice an install was made with. To change an older one, set
 
 It grows with use, up to `DatabaseMax`, and you pay for the hours it does. `Standby` keeps a second copy, which costs as much again.
 
-## What costs something each month even when idle
+## Other fixed costs
 
 | Part | Price | Why Harbor has it |
 | --- | --- | --- |
@@ -52,14 +52,14 @@ A club that moves in may need [one address](moving/connect.md#an-address-of-your
 
 That is **$36.50 a month** and a little for the data. Harbor removes it two weeks after nothing uses it.
 
-## What costs almost nothing until you are busy
+## Costs that grow with use
 
 Functions, the gateway, queues and events are billed for each request: see [Lambda](https://aws.amazon.com/lambda/pricing/), [API Gateway](https://aws.amazon.com/api-gateway/pricing/), [SQS](https://aws.amazon.com/sqs/pricing/), [EventBridge](https://aws.amazon.com/eventbridge/pricing/) and [CloudFront](https://aws.amazon.com/cloudfront/pricing/). Staff sign-in uses Amazon Cognito, which is [free for the first 10,000 people a month](https://aws.amazon.com/cognito/pricing/).
 
-## What Harbor leaves out on purpose
+## No NAT gateway or load balancer
 
 There is no load balancer, and no NAT gateway unless you ask for one as above. Both charge by the hour whether or not anybody comes. The functions that hold your data have no route to the internet, so they do not need one.
 
-## Keep an eye on it
+## Set a budget
 
 Set a budget with an alert in [AWS Budgets](https://aws.amazon.com/aws-cost-management/aws-budgets/) on the day you install. The database, functions, buckets and most other parts carry the tag `harbor:install`, so you can see their cost apart from the rest of the account.

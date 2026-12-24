@@ -10,6 +10,8 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Result};
+use crate::moves::again::{self, StandsStill};
+use crate::moving_payments::nobody::{self, NobodyCharges};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Totals {
@@ -53,6 +55,10 @@ pub struct Overview {
     pub months: Vec<Month>,
     /// Only what needs someone. Empty when all is well.
     pub attention: Vec<Attention>,
+    /// Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well.
+    pub nobody_charges: Vec<NobodyCharges>,
+    /// Switches to Harbor, or back, that do not come to their end by themselves. Empty when all is well.
+    pub stands_still: Vec<StandsStill>,
 }
 
 /// How the clubs stand today.
@@ -100,7 +106,10 @@ pub async fn overview(State(app): State<App>, caller: Caller) -> Result<Json<Ove
          UNION ALL SELECT 'ending_soon', count(*) FROM memberships.membership WHERE state = 'active' AND ends_on BETWEEN current_date AND current_date + 30 AND ($1::uuid[] IS NULL OR club_id = ANY($1))",
     ).bind(&mine).fetch_all(&app.pool).await?;
     let attention = counts.into_iter().filter(|c| c.1 > 0).map(|(code, count)| Attention { code, count }).collect();
-    Ok(Json(Overview { totals, clubs, months, attention }))
+    let mut db = app.pool.acquire().await?;
+    let nobody_charges = nobody::found(&mut db, mine.as_deref()).await?;
+    let stands_still = again::standing(&mut db, mine.as_deref()).await?;
+    Ok(Json(Overview { totals, clubs, months, attention, nobody_charges, stands_still }))
 }
 
 #[derive(Serialize, FromRow, ToSchema)]

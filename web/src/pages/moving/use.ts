@@ -45,7 +45,7 @@ export function useMove(id: string) {
 
 /** Where a step is worked on. */
 const views: Record<string, string> = { collect: "/ask", match: "/files", check: "/files", trial: "/files", look: "/look", current: "/files", billing: "/billing", rehearse: "/switch", switch: "/switch", close: "/after" };
-export const viewOf = (move: string, step: string) => `/move/club/${move}${views[step] ?? ""}`;
+export const viewOf = (move: string, step: string) => (step === "prices" ? "/prices/new-members" : `/move/club/${move}${views[step] ?? ""}`);
 
 export const stateWords: Record<string, string> = { preparing: "Getting ready", switched: "Run by Harbor", closed: "Moved", dropped: "Given up" };
 export const turnWords: Record<string, string> = { switching: "Switching", switched: "Run by Harbor", returning: "Going back", back: "Went back", stopped: "Stopped", closed: "Moved" };

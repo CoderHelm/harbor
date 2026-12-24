@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
+import { today } from "../../format";
 import { Button, Dialog, Failed, List, Loading, Menu, Problem, Section, toast } from "../../ui";
+import { Actions } from "./actions";
 import { type Move, useDo } from "./use";
 import { Why } from "./why";
 
@@ -16,26 +18,29 @@ export function Ask({ move: m }: { move: Move }) {
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={10} />;
   const { asks, letter, cannot_move } = q.data;
-  const word = (a: Asked) => (a.state === "here" ? "Here" : a.state === "asked" ? "Asked" : a.state === "none" ? "Doing without" : a.needed ? <Problem>Needed</Problem> : a.later ? "Keep for later" : "If you have it");
+  const due = m.dates.find((d) => d.key === "collect")?.to, late = m.state === "preparing" && due !== undefined && due < today();
+  const word = (a: Asked) => (a.state === "here" ? "Here" : a.state === "asked" ? "Asked" : a.state === "none" ? "Doing without" : a.needed ? (late ? <Problem>Still needed</Problem> : "Needed") : a.later ? "Keep for later" : "If you have it");
   const copy = async () => { try { await navigator.clipboard.writeText(letter); toast("The letter is copied."); } catch { setReading(true); } };
   return (
     <>
-      <div className="lead">
-        <p>Ask first for whatever takes longest, which is nearly always the payment references. The letter asks for everything that is not here yet.</p>
-        <div className="actions"><Button onClick={() => setReading(true)}>Read the letter</Button><Button kind="main" onClick={copy}>Copy the letter</Button></div>
-      </div>
-      <Section title="What to ask for">
+      <Actions><Button onClick={() => setReading(true)}>Read the letter</Button><Button kind="main" onClick={copy}>Copy the letter</Button></Actions>
+      <p className="lead">Ask first for whatever takes longest, which is nearly always the payment references. The letter asks for everything that is not here yet.</p>
+      <Section title="Data to request">
         <List
-          label="What to ask for" first="Kind of data" rows={asks} id={(a) => a.key} name={(a) => a.label} sub={(a) => a.holds}
+          headed label="Data to request" first="Kind of data" rows={asks} id={(a) => a.key} name={(a) => a.label} sub={(a) => a.holds}
           columns={[
             { name: "Why", cell: (a) => <>{a.why}<small>Usually called {a.called}{a.from_payments && ". From your payment provider"}</small></> },
-            { name: "Status", phone: true, cell: (a) => <>{word(a)}{a.note && <small>{a.note}</small>}{a.measured && <small>Seen in your files</small>}</> },
-            { name: "Change", quiet: true, right: true, cell: (a) => !a.measured && m.state === "preparing" && (
-              <Menu words="Change" look="link" label={`Change ${a.label}`} items={[
-                { name: "Asked for", on: a.state === "asked", do: () => save.mutate({ kind: a.key, state: "asked" }) },
-                { name: "It is here", on: a.state === "here", do: () => save.mutate({ kind: a.key, state: "here" }) },
-                { name: "Do without it", on: a.state === "none", do: () => setWithout(a) },
-              ]} />
+            { name: "Status", phone: true, cell: (a) => (
+              <>
+                {word(a)}{a.note && <small>{a.note}</small>}{a.measured && <small>Seen in your files</small>}
+                {!a.measured && m.state === "preparing" && (
+                  <span className="line"><Menu words="Change" look="link" label={`Change ${a.label}`} items={[
+                    { name: "Asked for", on: a.state === "asked", do: () => save.mutate({ kind: a.key, state: "asked" }) },
+                    { name: "It is here", on: a.state === "here", do: () => save.mutate({ kind: a.key, state: "here" }) },
+                    { name: "Skip", on: a.state === "none", do: () => setWithout(a) },
+                  ]} /></span>
+                )}
+              </>
             ) },
           ]}
         />
@@ -44,9 +49,9 @@ export function Ask({ move: m }: { move: Move }) {
       <Section title="What cannot be moved">
         <dl className="told">{cannot_move.map(([what, why]) => <div key={String(what)}><dt>{String(what)}</dt><dd>{String(why)}</dd></div>)}</dl>
       </Section>
-      {reading && <Dialog title="The letter" onClose={() => setReading(false)} wide><pre className="letter" tabIndex={0}>{letter}</pre><div className="actions"><Button kind="main" onClick={copy}>Copy</Button></div></Dialog>}
+      {reading && <Dialog title="Request letter" onClose={() => setReading(false)} wide><pre className="letter" tabIndex={0}>{letter}</pre><div className="actions"><Button kind="main" onClick={copy}>Copy</Button></div></Dialog>}
       {without && (
-        <Why title={`Do without: ${without.label}`} does="Do without" busy={save.isPending} error={save.error} onClose={() => setWithout(undefined)} onSay={(note) => save.mutate({ kind: without.key, state: "none", note })}>
+        <Why title={`Skip: ${without.label}`} does="Skip" busy={save.isPending} error={save.error} onClose={() => setWithout(undefined)} onSay={(note) => save.mutate({ kind: without.key, state: "none", note })}>
           <p>{without.why}</p>
         </Why>
       )}

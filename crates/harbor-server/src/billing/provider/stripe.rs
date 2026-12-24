@@ -1,46 +1,45 @@
 //! Stripe, written against its public documentation for the API version below.
 //! It has not been tried with a real account.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Mutex;
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    About, Answer, Charge, Keys, Notice, Outcome, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage, hmac_sha256, same, send, text,
+    About, Answer, Charge, Keys, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage, hmac_sha256, same,
+    send, text,
 };
+use crate::files::Files;
 
 const VERSION: &str = "2026-12-16.endive";
-const HOST: &str = "https://api.stripe.com/v1";
-/// Stripe forgets a key after 24 hours. Before that, asking again is always safe.
+pub const HOST: &str = "https://api.stripe.com/v1";
+/// Stripe forgets a key after 24 hours. Before that, the same charge sent again is taken once at most. Whether it may still
+/// be taken at all is asked before a question leaves.
 const KEY_LASTS: Duration = Duration::hours(23);
 /// How old a signed notice may be.
 const TOLERANCE: i64 = 300;
-/// Reasons for which a card will not work later either.
-const FINAL: &[&str] = &[
-    "authentication_required",
-    "card_not_supported",
-    "do_not_try_again",
-    "expired_card",
-    "fraudulent",
-    "incorrect_number",
-    "invalid_account",
-    "invalid_number",
-    "lost_card",
-    "no_account",
-    "pickup_card",
-    "restricted_card",
-    "revocation_of_all_authorizations",
-    "revocation_of_authorization",
-    "security_violation",
-    "stolen_card",
-    "stop_payment_order",
-];
 
-pub struct Stripe {
+pub struct Stripe<'a> {
     pub keys: Keys,
     pub http: reqwest::Client,
+    pub host: String,
+    pub files: &'a Files,
+}
+
+/// Where money was asked for, kept from before the first request. Accounts of one organization can share payers and
+/// their cards, and none knows what another was asked: the same question there would take the money again.
+#[derive(Serialize, Deserialize)]
+struct AskedAt {
+    /// A print of the key, which cannot be turned back into it.
+    key: String,
+    /// Stripe's own id for the account, with live or test. None when the key may not read it.
+    account: Option<String>,
+    /// Whether nothing was asked before this was written down.
+    from_the_start: bool,
 }
 
 type Form = Vec<(&'static str, String)>;
@@ -66,6 +65,34 @@ fn refund_form(r: &Refund) -> Form {
     vec![("payment_intent", r.payment_ref.clone()), ("amount", r.amount_minor.to_string()), ("metadata[harbor_refund]", r.reference.to_string())]
 }
 
+/// What Stripe calls a card, or a debit from a bank account in this currency.
+fn allowed(kind: &str, currency: &str) -> &'static str {
+    match (kind, currency) {
+        ("bank", "USD") => "us_bank_account",
+        ("bank", "GBP") => "bacs_debit",
+        ("bank", "CAD") => "acss_debit",
+        ("bank", _) => "sepa_debit",
+        _ => "card",
+    }
+}
+
+fn pay_form(p: &PayPage) -> Form {
+    let id = p.reference.to_string();
+    vec![
+        ("mode", "payment".into()),
+        ("line_items[0][quantity]", "1".into()),
+        ("line_items[0][price_data][currency]", p.currency.to_lowercase()),
+        ("line_items[0][price_data][unit_amount]", p.amount_minor.to_string()),
+        ("line_items[0][price_data][product_data][name]", "What you owe your club".into()),
+        ("payment_method_types[0]", allowed(&p.kind, &p.currency).into()),
+        ("payment_intent_data[metadata][harbor_payment]", id.clone()),
+        ("metadata[harbor_payment]", id),
+        ("expires_at", p.ends_at().timestamp().to_string()),
+        ("success_url", p.return_url.clone()),
+        ("cancel_url", p.return_url.clone()),
+    ]
+}
+
 fn page_form(p: &StorePage) -> Form {
     let id = p.reference.to_string();
     let mut form = vec![
@@ -76,13 +103,7 @@ fn page_form(p: &StorePage) -> Form {
         ("success_url", p.return_url.clone()),
         ("cancel_url", p.return_url.clone()),
     ];
-    let bank = match p.currency.as_str() {
-        "USD" => "us_bank_account",
-        "GBP" => "bacs_debit",
-        "CAD" => "acss_debit",
-        _ => "sepa_debit",
-    };
-    form.push(("payment_method_types[0]", if p.kind == "bank" { bank } else { "card" }.into()));
+    form.push(("payment_method_types[0]", allowed(&p.kind, &p.currency).into()));
     form.push(match &p.payer {
         Some(payer) => ("customer", payer.clone()),
         None => ("customer_creation", "always".into()),
@@ -96,8 +117,23 @@ fn our(v: &Value, name: &str) -> Option<Uuid> {
 
 fn declined(error: &Value, provider_ref: Option<String>) -> Outcome {
     let code = text(error, "/decline_code").or_else(|| text(error, "/code")).unwrap_or_else(|| "declined".into());
-    let try_again = !FINAL.contains(&code.as_str());
-    Outcome::Declined { provider_ref, text: text(error, "/message").unwrap_or_else(|| "The bank said no.".into()), code, try_again }
+    Outcome::Declined { provider_ref, text: text(error, "/message").unwrap_or_else(|| "The bank said no.".into()), code }
+}
+
+/// How a page stands, by the session with its payment in it.
+fn page_now(session: &Value) -> Answer {
+    match (text(session, "/status").as_deref(), session.get("payment_intent").filter(|v| v.is_object()).map(intent)) {
+        (_, Some(Answer::Charge(paid @ Outcome::Paid { .. }))) => Answer::Charge(paid),
+        (_, Some(Answer::Charge(Outcome::Pending { .. }))) => Answer::PageNow(PageNow::Paying),
+        (Some("open"), _) => Answer::PageNow(PageNow::Open),
+        (Some("expired"), _) => Answer::PageNow(PageNow::Closed),
+        // A bank account can still wait for its owner to confirm it, and be charged then.
+        (Some("complete"), Some(Answer::Charge(Outcome::Declined { code, .. }))) if code == "authentication_required" => Answer::PageNow(PageNow::Paying),
+        // The page is over, and the bank turned the payment down afterwards.
+        (Some("complete"), Some(Answer::Charge(Outcome::Declined { .. }))) => Answer::PageNow(PageNow::Closed),
+        (Some("complete"), _) => Answer::PageNow(PageNow::Done),
+        _ => Answer::Unknown { why: "Stripe did not say how the page stands.".into() },
+    }
 }
 
 /// How a PaymentIntent stands.
@@ -114,7 +150,6 @@ fn intent(v: &Value) -> Answer {
             provider_ref: Some(provider_ref),
             code: "authentication_required".into(),
             text: "The bank wants the card holder to confirm this in person.".into(),
-            try_again: false,
         },
         _ => return Answer::Unknown { why: "Stripe has not settled this yet.".into() },
     })
@@ -179,6 +214,7 @@ fn payout_line(v: &Value) -> Option<PayoutLine> {
         line_ref: text(v, "/id")?,
         kind: kind.into(),
         provider_ref: source.or_else(|| text(v, "/source/id")).or_else(|| text(v, "/source")),
+        payment_ref: text(v, "/source/payment_intent"),
         gross_minor: v.get("amount")?.as_i64()?,
         fee_minor: v.get("fee")?.as_i64()?,
     })
@@ -195,6 +231,14 @@ fn signed(header: &str, body: &[u8], secret: &str, now: i64) -> bool {
     parts.iter().any(|p| p.0 == "v1" && same(p.1.as_bytes(), expected.as_bytes()))
 }
 
+fn page(r: Reply) -> Answer {
+    match (r.status, text(&r.body, "/url"), text(&r.body, "/id")) {
+        (200, Some(url), Some(provider_ref)) => Answer::Page { url, provider_ref },
+        (200, ..) => Answer::Unknown { why: "Stripe did not give a page.".into() },
+        _ => trouble(&r),
+    }
+}
+
 fn method_label(m: &Value) -> Option<(String, String, Option<NaiveDate>)> {
     if let Some(card) = m.get("card").filter(|c| c.is_object()) {
         let brand = text(card, "/display_brand").or_else(|| text(card, "/brand")).unwrap_or_else(|| "card".into()).replace('_', " ");
@@ -208,16 +252,66 @@ fn method_label(m: &Value) -> Option<(String, String, Option<NaiveDate>)> {
     Some(("bank".into(), format!("Bank account ending {}", text(bank, "/last4")?), None))
 }
 
-impl Stripe {
+/// Where that is kept. On AWS the bucket throws it away after some days.
+pub fn place(reference: Uuid) -> String {
+    format!("payments/begun/{reference}.stripe.json")
+}
+
+impl Stripe<'_> {
     async fn post(&self, path: &str, form: &Form, key: String) -> Result<Reply, Answer> {
         send(
-            self.http.post(format!("{HOST}{path}")).bearer_auth(&self.keys.api_key).header("Stripe-Version", VERSION).header("Idempotency-Key", key).form(form),
+            self.http
+                .post(format!("{}{path}", self.host))
+                .bearer_auth(&self.keys.api_key)
+                .header("Stripe-Version", VERSION)
+                .header("Idempotency-Key", key)
+                .form(form),
         )
         .await
     }
     async fn get(&self, path: &str, query: &[(&str, String)]) -> Result<Reply, Answer> {
         let query: Vec<String> = query.iter().map(|(k, v)| format!("{k}={v}")).collect();
-        send(self.http.get(format!("{HOST}{path}?{}", query.join("&"))).bearer_auth(&self.keys.api_key).header("Stripe-Version", VERSION)).await
+        send(self.http.get(format!("{}{path}?{}", self.host, query.join("&"))).bearer_auth(&self.keys.api_key).header("Stripe-Version", VERSION)).await
+    }
+
+    /// The account the key belongs to, with live or test, since both can go by one id.
+    async fn account(&self, key: &str) -> Option<String> {
+        static KNOWN: Mutex<BTreeMap<String, Option<String>>> = Mutex::new(BTreeMap::new());
+        let known = |k: &str| KNOWN.lock().ok()?.get(k).cloned();
+        if let Some(account) = known(key) {
+            return account;
+        }
+        let reply = self.get("/account", &[]).await.ok()?;
+        let mode = self.keys.api_key.split('_').nth(1).unwrap_or_default();
+        let account = if reply.status == 200 { text(&reply.body, "/id").map(|id| format!("{id} {mode}")) } else { None };
+        if let (200 | 403, Ok(mut known)) = (reply.status, KNOWN.lock()) {
+            known.insert(key.into(), account.clone());
+        }
+        account
+    }
+
+    /// Makes sure that money is only ever asked for, and looked for, at one account. Says whether everything that was
+    /// ever asked for under this reference was asked there, so that what is not there never happened.
+    async fn at_its_account(&self, reference: Uuid, first: bool) -> Result<bool, Answer> {
+        let unsure = |_| Answer::Refused { why: "Harbor could not write down which Stripe account this is asked at, so it was not sent.".into() };
+        let place = place(reference);
+        let key = hex::encode(hmac_sha256(self.keys.api_key.as_bytes(), b"harbor"));
+        if self.files.get(&place).await.map_err(unsure)?.is_none() {
+            let now = AskedAt { key: key.clone(), account: self.account(&key).await, from_the_start: first };
+            let bytes = serde_json::to_vec(&now).map_err(|e| unsure(e.into()))?;
+            if self.files.put_new(&place, bytes).await.map_err(unsure)? {
+                return Ok(first);
+            }
+        }
+        let kept = self.files.get(&place).await.map_err(unsure)?.unwrap_or_default();
+        let kept: AskedAt = serde_json::from_slice(&kept).map_err(|e| unsure(e.into()))?;
+        if kept.key == key || (kept.account.is_some() && kept.account == self.account(&key).await) {
+            return Ok(kept.from_the_start);
+        }
+        let there = kept.account.as_deref().and_then(|a| a.split(' ').next()).unwrap_or("that is not known");
+        Err(Answer::Refused {
+            why: format!("This was asked at the Stripe account {there}, and the key in Harbor may belong to another one. Nothing was asked again."),
+        })
     }
 
     /// Every item of a list, page after page.
@@ -241,6 +335,32 @@ impl Stripe {
                 return Ok(out);
             }
         }
+    }
+
+    async fn take(&self, c: &Charge) -> Answer {
+        or(self.post("/payment_intents", &charge_form(c), c.reference.to_string()).await, |r| read_charge(&r))
+    }
+
+    async fn look_for_charge(&self, c: &Charge, sure: bool) -> Answer {
+        let mut query = vec![("created[gte]", (c.asked_at - Duration::hours(1)).timestamp().to_string())];
+        if let Some(payer) = &c.payer {
+            query.push(("customer", payer.clone()));
+        }
+        or(self.all("/payment_intents", &query).await, |list| {
+            let never = || if sure { Answer::Charge(Outcome::Never) } else { not_there() };
+            list.iter().find(|v| our(v, "harbor_payment") == Some(c.reference)).map_or_else(never, intent)
+        })
+    }
+
+    async fn look_for_refund(&self, r: &Refund, sure: bool) -> Answer {
+        or(self.all("/refunds", &[("payment_intent", r.payment_ref.clone())]).await, |list| {
+            let never = || if sure { Answer::Refund(RefundOutcome::Never) } else { not_there() };
+            list.iter().find(|v| our(v, "harbor_refund") == Some(r.reference)).map_or_else(never, refund_outcome)
+        })
+    }
+
+    async fn give_back(&self, r: &Refund) -> Answer {
+        or(self.post("/refunds", &refund_form(r), r.reference.to_string()).await, |r| read_refund(&r))
     }
 
     async fn find_payouts(&self, since: NaiveDate, until: NaiveDate) -> Result<Vec<Payout>, Answer> {
@@ -275,7 +395,15 @@ impl Stripe {
         let (Some(token), Some((kind, label, expires_on))) = (text(method, "/id"), method_label(method)) else {
             return Err(Answer::Unknown { why: "The way to pay that was stored could not be read.".into() });
         };
-        Ok(About::Stored { reference, token, payer: text(session, "/customer"), kind, label, expires_on })
+        Ok(About::Stored {
+            reference,
+            token,
+            payer: text(session, "/customer"),
+            kind,
+            label,
+            expires_on,
+            same_account: text(method, "/us_bank_account/fingerprint"),
+        })
     }
 
     async fn about(&self, kind: &str, object: &Value) -> Result<About, Answer> {
@@ -295,7 +423,15 @@ impl Stripe {
                     Some("won" | "warning_closed" | "prevented") => "won",
                     Some("lost") => "lost",
                     // A warning takes no money yet.
-                    Some("warning_needs_response" | "warning_under_review") => return Ok(About::Other),
+                    Some("warning_needs_response" | "warning_under_review") => {
+                        let answer_by = object.pointer("/evidence_details/due_by").and_then(Value::as_i64).and_then(|t| chrono::DateTime::from_timestamp(t, 0));
+                        return Ok(text(object, "/payment_intent").map_or(About::Other, |payment_ref| About::Warned {
+                            payment_ref,
+                            kind: "inquiry".into(),
+                            code: text(object, "/reason"),
+                            answer_by,
+                        }));
+                    }
                     _ => "open",
                 };
                 match (text(object, "/payment_intent"), text(object, "/id"), object.get("amount").and_then(Value::as_i64)) {
@@ -305,6 +441,7 @@ impl Stripe {
                         amount_minor,
                         state: state.into(),
                         reason: text(object, "/reason").map(|r| r.replace('_', " ")),
+                        code: text(object, "/reason"),
                     },
                     _ => About::Other,
                 }
@@ -316,6 +453,11 @@ impl Stripe {
     }
 }
 
+/// Not in the list of an account, when it is not certain that it was only ever asked for there.
+fn not_there() -> Answer {
+    Answer::Unknown { why: "It is not at the Stripe account Harbor has a key for, and Harbor cannot show that it was asked for nowhere else.".into() }
+}
+
 fn or<T>(result: Result<T, Answer>, then: impl FnOnce(T) -> Answer) -> Answer {
     match result {
         Ok(v) => then(v),
@@ -323,44 +465,79 @@ fn or<T>(result: Result<T, Answer>, then: impl FnOnce(T) -> Answer) -> Answer {
     }
 }
 
-impl Provider for Stripe {
+impl Provider for Stripe<'_> {
     async fn charge(&self, c: &Charge) -> Answer {
-        or(self.post("/payment_intents", &charge_form(c), c.reference.to_string()).await, |r| read_charge(&r))
+        match self.at_its_account(c.reference, true).await {
+            Ok(_) => self.take(c).await,
+            Err(answer) => answer,
+        }
     }
 
     async fn charge_state(&self, c: &Charge) -> Answer {
+        let sure = match self.at_its_account(c.reference, false).await {
+            Ok(sure) => sure,
+            Err(answer) => return answer,
+        };
         if Utc::now() - c.asked_at < KEY_LASTS {
             // The same key gives the first answer again, or charges now if the first never arrived.
-            return self.charge(c).await;
+            return self.take(c).await;
         }
-        let mut query = vec![("created[gte]", (c.asked_at - Duration::hours(1)).timestamp().to_string())];
-        if let Some(payer) = &c.payer {
-            query.push(("customer", payer.clone()));
+        self.look_for_charge(c, sure).await
+    }
+
+    async fn find_charge(&self, c: &Charge) -> Answer {
+        match self.at_its_account(c.reference, false).await {
+            Ok(sure) => self.look_for_charge(c, sure).await,
+            Err(answer) => answer,
         }
-        or(self.all("/payment_intents", &query).await, |list| {
-            list.iter().find(|v| our(v, "harbor_payment") == Some(c.reference)).map_or(Answer::Charge(Outcome::Never), intent)
-        })
     }
 
     async fn refund(&self, r: &Refund) -> Answer {
-        or(self.post("/refunds", &refund_form(r), r.reference.to_string()).await, |r| read_refund(&r))
+        match self.at_its_account(r.reference, true).await {
+            Ok(_) => self.give_back(r).await,
+            Err(answer) => answer,
+        }
     }
 
     async fn refund_state(&self, r: &Refund) -> Answer {
+        let sure = match self.at_its_account(r.reference, false).await {
+            Ok(sure) => sure,
+            Err(answer) => return answer,
+        };
         if Utc::now() - r.asked_at < KEY_LASTS {
-            return self.refund(r).await;
+            return self.give_back(r).await;
         }
-        or(self.all("/refunds", &[("payment_intent", r.payment_ref.clone())]).await, |list| {
-            list.iter().find(|v| our(v, "harbor_refund") == Some(r.reference)).map_or(Answer::Refund(RefundOutcome::Never), refund_outcome)
-        })
+        self.look_for_refund(r, sure).await
+    }
+
+    async fn find_refund(&self, r: &Refund) -> Answer {
+        match self.at_its_account(r.reference, false).await {
+            Ok(sure) => self.look_for_refund(r, sure).await,
+            Err(answer) => answer,
+        }
     }
 
     async fn store_page(&self, p: &StorePage) -> Answer {
-        or(self.post("/checkout/sessions", &page_form(p), p.reference.to_string()).await, |r| match (r.status, text(&r.body, "/url"), text(&r.body, "/id")) {
-            (200, Some(url), Some(provider_ref)) => Answer::Page { url, provider_ref },
-            (200, ..) => Answer::Unknown { why: "Stripe did not give a page.".into() },
-            _ => trouble(&r),
+        or(self.post("/checkout/sessions", &page_form(p), p.reference.to_string()).await, page)
+    }
+
+    async fn pay_page(&self, p: &PayPage) -> Answer {
+        or(self.post("/checkout/sessions", &pay_form(p), p.reference.to_string()).await, page)
+    }
+
+    async fn pay_page_state(&self, p: &PayPage) -> Answer {
+        let Some(page) = &p.page_ref else { return Answer::Unknown { why: "Stripe has not named the page yet.".into() } };
+        or(self.get(&format!("/checkout/sessions/{page}"), &[("expand[]", "payment_intent".into())]).await, |r| {
+            if r.status == 200 { page_now(&r.body) } else { trouble(&r) }
         })
+    }
+
+    /// What Stripe answers to the closing is not relied on. Only asking afterwards says how the page stands.
+    async fn pay_page_close(&self, p: &PayPage) -> Answer {
+        if let Some(page) = &p.page_ref {
+            let _ = self.post(&format!("/checkout/sessions/{page}/expire"), &Vec::new(), format!("close-{}", Uuid::now_v7())).await;
+        }
+        self.pay_page_state(p).await
     }
 
     async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer {
@@ -374,7 +551,9 @@ impl Provider for Stripe {
         }
         let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::Refused { why: "The notice could not be read.".into() } };
         let (Some(id), Some(kind)) = (text(&v, "/id"), text(&v, "/type")) else { return Answer::Refused { why: "The notice has no id.".into() } };
-        or(self.about(&kind, v.pointer("/data/object").unwrap_or(&Value::Null)).await, |about| Answer::Notices(vec![Notice { id, kind, about }]))
+        or(self.about(&kind, v.pointer("/data/object").unwrap_or(&Value::Null)).await, |about| {
+            Answer::Notices(vec![Notice { id, kind, about, seen: Default::default() }])
+        })
     }
 }
 
@@ -383,6 +562,47 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use serde_json::json;
+
+    #[test]
+    fn a_page_to_pay_on_names_the_payment_in_what_it_takes() {
+        let opened_at = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let reference = Uuid::from_u128(7);
+        let page = PayPage {
+            reference,
+            amount_minor: 12_900,
+            currency: "USD".into(),
+            country: "US".into(),
+            kind: "bank".into(),
+            return_url: "https://harbor.example.com/pay".into(),
+            opened_at,
+            page_ref: None,
+        };
+        let form: HashMap<_, _> = pay_form(&page).into_iter().collect();
+        assert_eq!(form["payment_intent_data[metadata][harbor_payment]"], reference.to_string());
+        assert_eq!(form["line_items[0][price_data][unit_amount]"], "12900");
+        assert_eq!(form["payment_method_types[0]"], "us_bank_account");
+        assert_eq!(form["expires_at"], "1800086400");
+    }
+
+    #[test]
+    fn a_page_is_only_closed_when_nothing_can_come_of_it() {
+        let now = |status: &str, intent: Value| match page_now(&json!({ "status": status, "payment_intent": intent })) {
+            Answer::PageNow(now) => Some(now),
+            _ => None,
+        };
+        let intent = |status: &str| json!({ "id": "pi_1", "status": status });
+        assert_eq!(now("open", Value::Null), Some(PageNow::Open));
+        assert_eq!(now("open", intent("requires_payment_method")), Some(PageNow::Open));
+        assert_eq!(now("expired", Value::Null), Some(PageNow::Closed));
+        assert_eq!(now("expired", intent("processing")), Some(PageNow::Paying));
+        assert_eq!(now("complete", intent("processing")), Some(PageNow::Paying));
+        assert_eq!(now("complete", intent("requires_action")), Some(PageNow::Paying));
+        assert_eq!(now("complete", intent("requires_payment_method")), Some(PageNow::Closed));
+        assert_eq!(now("complete", Value::Null), Some(PageNow::Done));
+        assert_eq!(now("something new", Value::Null), None);
+        let paid = json!({ "id": "pi_1", "status": "succeeded", "amount_received": 12_900, "currency": "usd" });
+        assert!(matches!(page_now(&json!({ "status": "complete", "payment_intent": paid })), Answer::Charge(Outcome::Paid { .. })));
+    }
 
     fn charge() -> Charge {
         Charge {
@@ -393,6 +613,7 @@ mod tests {
             currency: "USD".into(),
             kind: "card".into(),
             asked_at: Utc::now(),
+            scheduled: true,
         }
     }
 
@@ -409,16 +630,16 @@ mod tests {
 
     #[test]
     fn only_a_clear_no_is_a_no() {
-        let reply = |status, body| read_charge(&Reply { status, body });
+        let reply = |status, body| read_charge(&Reply { status, body, retry: false });
         let paid = reply(200, json!({ "id": "pi_1", "status": "succeeded", "amount_received": 12_900, "currency": "usd" }));
         assert_eq!(paid, Answer::Charge(Outcome::Paid { provider_ref: "pi_1".into(), amount_minor: 12_900, currency: "USD".into() }));
         let no = reply(
             402,
             json!({ "error": { "code": "card_declined", "decline_code": "insufficient_funds", "message": "Your card has insufficient funds.", "payment_intent": { "id": "pi_2" } } }),
         );
-        assert!(matches!(no, Answer::Charge(Outcome::Declined { try_again: true, provider_ref: Some(r), .. }) if r == "pi_2"));
+        assert!(matches!(no, Answer::Charge(Outcome::Declined { code, provider_ref: Some(r), .. }) if r == "pi_2" && code == "insufficient_funds"));
         let lost = reply(402, json!({ "error": { "code": "card_declined", "decline_code": "lost_card" } }));
-        assert!(matches!(lost, Answer::Charge(Outcome::Declined { try_again: false, .. })));
+        assert!(matches!(lost, Answer::Charge(Outcome::Declined { code, .. }) if code == "lost_card"));
         assert!(matches!(reply(200, json!({ "id": "pi_3", "status": "processing" })), Answer::Charge(Outcome::Pending { .. })));
         // A clash of keys, a limit or a failure over there says nothing about the money.
         for status in [409, 429, 500, 502] {

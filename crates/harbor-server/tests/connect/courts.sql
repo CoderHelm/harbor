@@ -5,7 +5,11 @@ CREATE TABLE deal (ref INT PRIMARY KEY, player INT NOT NULL, venue VARCHAR(8) NO
 CREATE TABLE remark (ref INT PRIMARY KEY, player INT NOT NULL, words TEXT NOT NULL, said_at DATETIME NOT NULL);
 INSERT INTO venue VALUES ('N', 'Tidewater Courts North'), ('S', 'Tidewater Courts South');
 -- 23:00 the evening before is midnight in Lisbon in summer, on this server's clock
-INSERT INTO player SELECT seq, CONCAT('Zoë ', seq), 'O''Moss', DATE_ADD('1980-06-01 23:00:00', INTERVAL seq DAY), IF(seq MOD 2, CONCAT('p', seq, '@courts.example'), NULL),
-  UTC_TIMESTAMP() - INTERVAL 40 DAY FROM seq_1_to_90;
-INSERT INTO deal SELECT seq, seq, IF(seq MOD 2, 'N', 'S'), IF(seq MOD 5, 'gold', 'junior'), seq MOD 10 = 0, DATE_ADD('2024-01-10 00:00:00', INTERVAL seq DAY),
-  IF(seq MOD 10 = 0, DATE_ADD('2024-02-10 00:00:00', INTERVAL seq DAY), NULL), 49.90 + seq / 100, UTC_TIMESTAMP() - INTERVAL 40 DAY FROM seq_1_to_90;
+INSERT INTO player
+  WITH RECURSIVE n (seq) AS (SELECT 1 UNION ALL SELECT seq + 1 FROM n WHERE seq < 90)
+  SELECT seq, CONCAT('Zoë ', seq), 'O''Moss', DATE_ADD('1980-06-01 23:00:00', INTERVAL seq DAY), IF(seq MOD 2, CONCAT('p', seq, '@courts.example'), NULL),
+  UTC_TIMESTAMP() - INTERVAL 40 DAY FROM n;
+INSERT INTO deal
+  WITH RECURSIVE n (seq) AS (SELECT 1 UNION ALL SELECT seq + 1 FROM n WHERE seq < 90)
+  SELECT seq, seq, IF(seq MOD 2, 'N', 'S'), IF(seq MOD 5, 'gold', 'junior'), seq MOD 10 = 0, DATE_ADD('2024-01-10 00:00:00', INTERVAL seq DAY),
+  IF(seq MOD 10 = 0, DATE_ADD('2024-02-10 00:00:00', INTERVAL seq DAY), NULL), 49.90 + seq / 100, UTC_TIMESTAMP() - INTERVAL 40 DAY FROM n;

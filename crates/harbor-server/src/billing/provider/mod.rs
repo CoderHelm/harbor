@@ -2,6 +2,7 @@
 //! own calls. An adapter knows nothing of the database: it is given a question and gives an
 //! answer, so on AWS it runs in a function outside the database's network.
 
+mod adyen;
 mod demo;
 mod stripe;
 
@@ -11,10 +12,12 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, Utc};
+use harbor_core::paying::Listed;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::app::App;
 use crate::files::Files;
 
 /// The name of each setting, with the words for it.
@@ -23,13 +26,33 @@ pub type Fields = &'static [(&'static str, &'static str)];
 /// The provider that takes no real money.
 pub const PRETEND: &str = "demo";
 
-pub const ONLY_PRETEND: &str = "The demo takes no real money, so only the pretend provider works in it. Your own Harbor can use the others.";
+const ONLY_PRETEND: &str = "The demo takes no real money, so only the pretend provider works in it. Your own Harbor can use the others.";
+
+const NOT_YET: &str = "Payment providers are not switched on here yet. Cash, checks and wires can be written down.";
+
+/// Why this Harbor may not use a provider, if it may not.
+pub fn refused(app: &App, provider: &str) -> Option<&'static str> {
+    match provider {
+        _ if app.team.is_some() => Some(NOT_YET),
+        PRETEND => None,
+        _ => app.place.is_some().then_some(ONLY_PRETEND),
+    }
+}
+
+/// The setting that holds the merchant accounts used before, with commas between them. Harbor writes it by itself.
+pub const EARLIER: &str = "/earlier_accounts";
 
 /// Where a question that brings a notice of the pretend provider has the key to check it with.
 pub const PRETEND_KEY: &str = "pretend_key";
 
 /// The adapters there are, with the settings each one needs besides its keys.
-pub const PROVIDERS: &[(&str, &str, Fields)] = &[(PRETEND, "Demo, with no real money", &[]), ("stripe", "Stripe", &[])];
+pub const PROVIDERS: &[(&str, &str, Fields)] =
+    &[("adyen", "Adyen", &[("merchant_account", "Merchant account")]), (PRETEND, "Demo, with no real money", &[]), ("stripe", "Stripe", &[])];
+
+/// What people call a provider.
+pub fn name(id: &str) -> &str {
+    if id == PRETEND { "The pretend provider" } else { PROVIDERS.iter().find(|p| p.0 == id).map_or(id, |p| p.1) }
+}
 
 /// A question for a provider. `reference` is always Harbor's own id for the thing, and is
 /// also the key that makes the provider do it once however often it is asked.
@@ -50,14 +73,32 @@ pub enum What {
     Charge(Charge),
     /// What became of a charge nobody heard back about.
     ChargeState(Charge),
+    /// Looks for a charge without sending it, once it may no longer be taken.
+    FindCharge(Charge),
     Refund(Refund),
     RefundState(Refund),
+    FindRefund(Refund),
     /// The provider's own page for storing a way to pay.
     StorePage(StorePage),
+    /// The provider's own page for paying one amount.
+    PayPage(PayPage),
+    /// What became of such a page.
+    PayPageState(PayPage),
+    /// Closes such a page, and then asks what became of it.
+    PayPageClose(PayPage),
     Payouts {
         since: NaiveDate,
         until: NaiveDate,
     },
+    /// Asks whether the provider can still stop a charge nobody heard back about.
+    Cancel(Charge),
+    /// Which ways to pay the provider holds for some payers. Charges nothing.
+    Look(Look),
+    /// Whether the keys and the account work. Charges nothing.
+    Works,
+    /// A charge by whoever holds a card to the reader at the desk.
+    DeskCharge(AtDesk),
+    DeskState(AtDesk),
     /// Something the provider sent. The signature has not been checked yet.
     Notice {
         headers: HashMap<String, String>,
@@ -76,6 +117,32 @@ pub struct Charge {
     /// `card` or `bank`.
     pub kind: String,
     pub asked_at: DateTime<Utc>,
+    /// Part of an agreed schedule, and not something charged on its own.
+    #[serde(default)]
+    pub scheduled: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct AtDesk {
+    pub device: String,
+    pub charge: Charge,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Look {
+    /// The references the provider knows the payers by.
+    pub payers: Vec<String>,
+    /// The club's other accounts with the provider, tried when the right one holds nothing.
+    #[serde(default)]
+    pub other_accounts: Vec<String>,
+}
+
+/// What a provider holds for one payer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Held {
+    pub payer: String,
+    pub account: String,
+    pub methods: Vec<Listed>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -101,6 +168,39 @@ pub struct StorePage {
     pub return_url: String,
 }
 
+/// A page on which a payer pays one amount by themselves.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PayPage {
+    /// The payment, which every notice about it names.
+    pub reference: Uuid,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub country: String,
+    pub kind: String,
+    pub return_url: String,
+    pub opened_at: DateTime<Utc>,
+    /// How the provider knows the page, once it does.
+    pub page_ref: Option<String>,
+}
+
+impl PayPage {
+    /// When the provider ends the page by itself. Harbor closes it long before that.
+    pub fn ends_at(&self) -> DateTime<Utc> {
+        self.opened_at + chrono::TimeDelta::hours(24)
+    }
+}
+
+/// How a page to pay on stands at the provider.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageNow {
+    Open,
+    /// Somebody is paying, and it may still go either way.
+    Paying,
+    Done,
+    Closed,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
@@ -112,6 +212,12 @@ pub enum Answer {
     },
     Payouts(Vec<Payout>),
     Notices(Vec<Notice>),
+    /// Payers that are not in here have not been looked up yet.
+    Held(Vec<Held>),
+    Works {
+        note: String,
+    },
+    PageNow(PageNow),
     /// The question itself could not be asked, such as with a key that is wrong. Nothing was done.
     Refused {
         why: String,
@@ -120,6 +226,29 @@ pub enum Answer {
     Unknown {
         why: String,
     },
+}
+
+impl Answer {
+    /// Why nothing was done, when the provider or Harbor itself turned a question down.
+    pub fn turned_down(&self) -> Option<&str> {
+        match self {
+            Answer::Refused { why } | Answer::Refund(RefundOutcome::Failed { provider_ref: None, why }) => Some(why),
+            _ => None,
+        }
+    }
+
+    /// What an answer says when the same was asked before. That a repeat was turned down says nothing of the first time.
+    pub fn for_a_repeat(self) -> Answer {
+        match self.turned_down() {
+            Some(why) => Answer::Unknown { why: why.into() },
+            None => self,
+        }
+    }
+
+    /// Whether it leaves open what became of the money.
+    pub fn leaves_open(&self) -> bool {
+        matches!(self, Answer::Unknown { .. } | Answer::Refused { .. } | Answer::Charge(Outcome::Begun | Outcome::NotKnown))
+    }
 }
 
 /// What became of a charge.
@@ -139,17 +268,29 @@ pub enum Outcome {
         provider_ref: Option<String>,
         code: String,
         text: String,
-        try_again: bool,
     },
     /// The provider has never heard of it, so no money moved.
     Never,
+    /// A card reader has it, and is not done.
+    Begun,
+    /// A card reader does not know it. It may never have begun, or the reader was reset after money moved.
+    NotKnown,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RefundOutcome {
-    Done { provider_ref: String },
-    Failed { provider_ref: Option<String>, why: String },
+    /// The provider took the request, and says later what came of it.
+    Accepted {
+        provider_ref: String,
+    },
+    Done {
+        provider_ref: String,
+    },
+    Failed {
+        provider_ref: Option<String>,
+        why: String,
+    },
     Never,
 }
 
@@ -159,7 +300,27 @@ pub struct Notice {
     pub id: String,
     pub kind: String,
     pub about: About,
+    /// What it says besides, for a payment another system made.
+    #[serde(default)]
+    pub seen: Seen,
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Seen {
+    /// How the provider knows the payer.
+    pub payer: Option<String>,
+    /// `card` or `bank`.
+    pub kind: Option<String>,
+    /// The payment that a refund is for.
+    pub payment_ref: Option<String>,
+    pub amount_minor: Option<i64>,
+    pub at: Option<DateTime<Utc>>,
+    /// Taken without the payer being there. None when the notice does not say.
+    pub on_file: Option<bool>,
+}
+
+/// In the code of a payment that was allowed and then could not be collected, after the bank's own code if there is one.
+pub const CAPTURE_FAILED: &str = "capture_failed";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -178,9 +339,22 @@ pub enum About {
         payment_ref: String,
         provider_ref: String,
         amount_minor: i64,
-        /// `open`, `won` or `lost`.
+        /// `open`, `won` or `lost`. `back` when the money came back and the bank can still object,
+        /// `lost_again` when it had come back before it was lost, or `ended` when only the time to
+        /// answer is over.
         state: String,
         reason: Option<String>,
+        #[serde(default)]
+        code: Option<String>,
+    },
+    /// The payer or the bank questions a payment, and no money has left yet.
+    Warned {
+        payment_ref: String,
+        /// `inquiry`, `fraud_report`, or `incoming` for a dispute or return that is on its way.
+        kind: String,
+        code: Option<String>,
+        /// Until when the provider takes an answer.
+        answer_by: Option<DateTime<Utc>>,
     },
     Stored {
         reference: Uuid,
@@ -189,6 +363,27 @@ pub enum About {
         kind: String,
         label: String,
         expires_on: Option<NaiveDate>,
+        /// The same for everybody who pays with this bank account.
+        #[serde(default)]
+        same_account: Option<String>,
+    },
+    /// A stored way to pay that the provider no longer has.
+    Gone {
+        token: String,
+        payer: Option<String>,
+    },
+    /// The network or the bank replaced a stored card, which keeps its reference.
+    Renewed {
+        token: String,
+        label: Option<String>,
+        last_four: Option<String>,
+        expires_on: Option<NaiveDate>,
+    },
+    /// A bank says that the details of an account have changed, and still takes debits for a while.
+    NewDetails {
+        payment_ref: Option<String>,
+        payer: Option<String>,
+        code: String,
     },
     /// A payout is ready to be matched.
     PayoutReady,
@@ -213,6 +408,9 @@ pub struct PayoutLine {
     pub kind: String,
     /// The payment, refund or dispute the line is for.
     pub provider_ref: Option<String>,
+    /// The payment that was refunded or disputed, when the provider says so.
+    #[serde(default)]
+    pub payment_ref: Option<String>,
     /// What it added to the payout before fees. Negative for a refund.
     pub gross_minor: i64,
     pub fee_minor: i64,
@@ -225,6 +423,12 @@ pub struct Keys {
     pub api_key: String,
     #[serde(default)]
     pub notice_secret: String,
+    /// For providers that sign notices about stored cards with a key of their own.
+    #[serde(default)]
+    pub token_secret: String,
+    /// For providers that give reports to another key.
+    #[serde(default)]
+    pub report_key: String,
 }
 
 /// What an adapter has to be able to do.
@@ -234,18 +438,55 @@ pub(crate) trait Provider {
     async fn refund(&self, refund: &Refund) -> Answer;
     async fn refund_state(&self, refund: &Refund) -> Answer;
     async fn store_page(&self, page: &StorePage) -> Answer;
+    async fn pay_page(&self, page: &PayPage) -> Answer;
+    async fn pay_page_state(&self, page: &PayPage) -> Answer;
+    async fn pay_page_close(&self, page: &PayPage) -> Answer;
     async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer;
     /// Checks the signature, then reads the notice. `Refused` when the signature is not right.
     async fn notice(&self, headers: &HashMap<String, String>, body: &[u8]) -> Answer;
+
+    /// Looks for a charge and never sends it.
+    async fn find_charge(&self, _: &Charge) -> Answer {
+        only_by_sending()
+    }
+    /// Looks for a refund and never sends it.
+    async fn find_refund(&self, _: &Refund) -> Answer {
+        only_by_sending()
+    }
+    async fn cancel(&self, _: &Charge) -> Answer {
+        cannot()
+    }
+    async fn look(&self, _: &Look) -> Answer {
+        cannot()
+    }
+    async fn works(&self) -> Answer {
+        cannot()
+    }
+    async fn desk_charge(&self, _: &AtDesk) -> Answer {
+        cannot()
+    }
+    async fn desk_state(&self, _: &AtDesk) -> Answer {
+        cannot()
+    }
 
     async fn ask(&self, what: &What) -> Answer {
         match what {
             What::Charge(c) => self.charge(c).await,
             What::ChargeState(c) => self.charge_state(c).await,
+            What::FindCharge(c) => self.find_charge(c).await,
             What::Refund(r) => self.refund(r).await,
             What::RefundState(r) => self.refund_state(r).await,
+            What::FindRefund(r) => self.find_refund(r).await,
             What::StorePage(p) => self.store_page(p).await,
+            What::PayPage(p) => self.pay_page(p).await,
+            What::PayPageState(p) => self.pay_page_state(p).await,
+            What::PayPageClose(p) => self.pay_page_close(p).await,
             What::Payouts { since, until } => self.payouts(*since, *until).await,
+            What::Cancel(c) => self.cancel(c).await,
+            What::Look(l) => self.look(l).await,
+            What::Works => self.works().await,
+            What::DeskCharge(d) => self.desk_charge(d).await,
+            What::DeskState(d) => self.desk_state(d).await,
             What::Notice { headers, body } => {
                 use base64::Engine;
                 match base64::prelude::BASE64_STANDARD.decode(body) {
@@ -257,49 +498,182 @@ pub(crate) trait Provider {
     }
 }
 
+fn only_by_sending() -> Answer {
+    Answer::Unknown { why: "This provider can only be asked by sending the same once more, so it was not asked.".into() }
+}
+
+/// Whether a provider can look for a charge without sending it. A person looks at the others.
+pub fn looks(provider: &str) -> bool {
+    matches!(provider, PRETEND | "stripe")
+}
+
+fn cannot() -> Answer {
+    Answer::Refused { why: "This payment provider cannot do that.".into() }
+}
+
 /// How long the same charge may be sent again under its key. Providers forget keys after some
 /// days, the soonest after one, and a charge sent then would be taken a second time.
 pub const KEYS_LAST: chrono::TimeDelta = chrono::TimeDelta::hours(20);
 
+/// For this long a question that was sent before can still arrive and move money.
+const MAY_ARRIVE: chrono::TimeDelta = chrono::TimeDelta::hours(24);
+
+/// For this long a payment can still be on its way to a card reader.
+pub const READER_HEARS: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
+
+const DESK_WAITS: chrono::TimeDelta = chrono::TimeDelta::minutes(2);
+
+/// Money that a question can move.
+pub enum Moves<'a> {
+    Charge(&'a Charge),
+    Refund(&'a Refund),
+    Nothing,
+}
+
+impl What {
+    /// What can move because of this question, at any provider. Asking what became of something counts, since a provider
+    /// may only be able to say it when the same is sent once more.
+    pub fn moves(&self) -> Moves<'_> {
+        match self {
+            What::Charge(c) | What::ChargeState(c) => Moves::Charge(c),
+            What::Refund(r) | What::RefundState(r) => Moves::Refund(r),
+            What::FindCharge(_) | What::FindRefund(_) | What::Cancel(_) | What::Look(_) | What::Works | What::Payouts { .. } | What::Notice { .. } => {
+                Moves::Nothing
+            }
+            // Only the person in front of the page or the reader pays there. A reader is asked once, minutes after the checks at most.
+            What::StorePage(_) | What::PayPage(_) | What::PayPageState(_) | What::PayPageClose(_) | What::DeskCharge(_) | What::DeskState(_) => Moves::Nothing,
+        }
+    }
+
+    /// The same question without anything that could move money.
+    pub fn only_find(self) -> What {
+        match self {
+            What::Charge(c) | What::ChargeState(c) => What::FindCharge(c),
+            What::Refund(r) | What::RefundState(r) => What::FindRefund(r),
+            other => other,
+        }
+    }
+
+    /// Whether this asks what became of money that may have moved already.
+    pub fn only_asks(&self) -> bool {
+        matches!(
+            self,
+            What::ChargeState(_)
+                | What::FindCharge(_)
+                | What::RefundState(_)
+                | What::FindRefund(_)
+                | What::DeskState(_)
+                | What::PayPageState(_)
+                | What::PayPageClose(_)
+        )
+    }
+
+    /// Whether this asks for money to move, for the first time as far as whoever asks knows.
+    pub fn moves_money(&self) -> bool {
+        matches!(self, What::Charge(_) | What::Refund(_) | What::DeskCharge(_))
+    }
+
+    /// The question to put when this one may have been put before.
+    pub fn once_more(&self) -> What {
+        match self {
+            What::Charge(c) => What::ChargeState(c.clone()),
+            What::Refund(r) => What::RefundState(r.clone()),
+            What::DeskCharge(d) => What::DeskState(d.clone()),
+            other => other.clone(),
+        }
+    }
+}
+
 /// What to ask in place of a question that waited too long on its way.
 fn in_time(what: &What) -> What {
-    match what {
-        What::Charge(c) if Utc::now() - c.asked_at > KEYS_LAST => What::ChargeState(c.clone()),
-        What::Refund(r) if Utc::now() - r.asked_at > KEYS_LAST => What::RefundState(r.clone()),
-        other => other.clone(),
-    }
+    let late = match what {
+        What::Charge(c) => Utc::now() - c.asked_at > KEYS_LAST,
+        What::Refund(r) => Utc::now() - r.asked_at > KEYS_LAST,
+        // Nobody stands at a reader for long, so a late question must not start a payment there.
+        What::DeskCharge(d) => Utc::now() - d.charge.asked_at > DESK_WAITS,
+        _ => false,
+    };
+    if late { what.once_more() } else { what.clone() }
 }
 
 /// Puts a question to its provider. An unclear answer to a charge or refund is followed up
 /// by asking what became of it. It is never guessed.
+///
+/// A question that is refused, such as for want of a key, leaves the money where it may be.
 pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
     let ask = &Ask { what: in_time(&ask.what), ..ask.clone() };
-    let first = once(files, keys, ask).await;
-    let again = match (&first, &ask.what) {
-        (Answer::Unknown { .. }, What::Charge(c)) => What::ChargeState(c.clone()),
-        (Answer::Unknown { .. }, What::Refund(r)) => What::RefundState(r.clone()),
-        _ => return first,
+    let said = asked(files, keys, ask).await;
+    let young = match &ask.what {
+        What::FindCharge(c) => Utc::now() - c.asked_at < MAY_ARRIVE,
+        What::FindRefund(r) => Utc::now() - r.asked_at < MAY_ARRIVE,
+        _ => false,
     };
-    if ask.provider == "demo" {
+    match said {
+        Answer::Charge(Outcome::Never) | Answer::Refund(RefundOutcome::Never) if young && ask.provider != PRETEND => {
+            Answer::Unknown { why: "The provider does not have it, and the first question may still arrive there.".into() }
+        }
+        said if ask.what.only_asks() => said.for_a_repeat(),
+        said => said,
+    }
+}
+
+/// Forgets where money was asked for, once it is certain how that ended and nobody asks again.
+pub async fn over(files: &Files, ask: &Ask, said: &Answer) -> anyhow::Result<()> {
+    let ended = matches!(
+        said,
+        Answer::Charge(Outcome::Paid { .. } | Outcome::Declined { .. })
+            | Answer::Refund(RefundOutcome::Done { .. } | RefundOutcome::Failed { provider_ref: Some(_), .. })
+    );
+    match &ask.what {
+        What::Charge(Charge { reference, .. })
+        | What::ChargeState(Charge { reference, .. })
+        | What::FindCharge(Charge { reference, .. })
+        | What::Refund(Refund { reference, .. })
+        | What::RefundState(Refund { reference, .. })
+        | What::FindRefund(Refund { reference, .. })
+            if ended && ask.provider == "stripe" =>
+        {
+            files.remove(&stripe::place(*reference)).await
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn asked(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
+    let first = once(files, keys, ask).await;
+    if !matches!(first, Answer::Unknown { .. }) || !ask.what.moves_money() || ask.provider == PRETEND {
         return first;
     }
+    let again = ask.what.once_more();
     let mut last = first;
     for wait in [2, 6] {
         tokio::time::sleep(Duration::from_secs(wait)).await;
-        last = once(files, keys, &Ask { what: again.clone(), ..ask.clone() }).await;
-        if !matches!(last, Answer::Unknown { .. }) {
-            break;
+        match once(files, keys, &Ask { what: again.clone(), ..ask.clone() }).await.for_a_repeat() {
+            unclear @ (Answer::Unknown { .. } | Answer::Charge(Outcome::Begun)) => last = unclear,
+            clear => return clear,
         }
     }
     last
 }
 
+/// Each provider is boxed, so that what waits for an answer is no larger for having several.
 async fn once(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
     let with_keys = |name: &str| keys.get(name).filter(|k| !k.api_key.is_empty()).cloned();
     match ask.provider.as_str() {
-        "demo" => demo::Demo { files, key: ask.settings.get(PRETEND_KEY).and_then(Value::as_str).unwrap_or_default() }.ask(&ask.what).await,
-        "stripe" => match with_keys(&ask.key_name) {
-            Some(keys) => stripe::Stripe { keys, http: http() }.ask(&ask.what).await,
+        "demo" => {
+            let key = ask.settings.get(PRETEND_KEY).and_then(Value::as_str).unwrap_or_default();
+            Box::pin(demo::Demo { files, key }.ask(&ask.what)).await
+        }
+        "adyen" => match (with_keys(&ask.key_name).or_else(|| pretend_keys(&ask.settings)), adyen::Place::read(&ask.settings)) {
+            (Some(keys), Some(place)) => Box::pin(adyen::Adyen { keys, http: http(), place }.ask(&ask.what)).await,
+            (None, _) => no_keys(&ask.key_name),
+            (_, None) => Answer::Refused { why: "The merchant account is missing, or the prefix of the live address is not right.".into() },
+        },
+        "stripe" => match with_keys(&ask.key_name).or_else(|| pretend_keys(&ask.settings)) {
+            Some(keys) => {
+                let host = pretend_host(&ask.settings).unwrap_or_else(|| stripe::HOST.into());
+                Box::pin(stripe::Stripe { keys, http: http(), host, files }.ask(&ask.what)).await
+            }
             None => no_keys(&ask.key_name),
         },
         other => Answer::Refused { why: format!("There is no payment provider called {other}.") },
@@ -340,22 +714,81 @@ fn http() -> reqwest::Client {
 struct Reply {
     status: u16,
     body: Value,
+    /// It said that the same request may work a little later.
+    retry: bool,
+}
+
+/// A stand-in for a provider on this machine, for tests. A built release has none.
+fn pretend_host(settings: &Value) -> Option<String> {
+    text(settings, "/test_host").filter(|h| cfg!(debug_assertions) && h.starts_with("http://127.0.0.1:"))
+}
+
+fn pretend_keys(settings: &Value) -> Option<Keys> {
+    pretend_host(settings)?;
+    serde_json::from_value(settings.get("test_keys")?.clone()).ok()
+}
+
+/// Whether an address belongs to a payment provider. Nothing else is ever called with a key.
+fn known(url: &reqwest::Url) -> bool {
+    const HOSTS: &[&str] = &["api.stripe.com", "checkout-test.adyen.com", "ca-test.adyen.com", "ca-live.adyen.com", "device-api-test.adyen.com"];
+    let host = url.host_str().unwrap_or_default();
+    let ours = HOSTS.contains(&host)
+        || host.ends_with("-checkout-live.adyenpayments.com")
+        || (host.starts_with("device-api-live") && host.ends_with(".adyen.com") && host.matches('.').count() == 2);
+    (url.scheme() == "https" && url.port().is_none() && ours) || (cfg!(debug_assertions) && host == "127.0.0.1")
+}
+
+async fn reply(request: reqwest::RequestBuilder) -> Result<reqwest::Response, Answer> {
+    let (client, request) = request.build_split();
+    let request = request.map_err(|_| Answer::Refused { why: "The request could not be written.".into() })?;
+    if !known(request.url()) {
+        return Err(Answer::Refused { why: "This address does not belong to a payment provider.".into() });
+    }
+    client.execute(request).await.map_err(unheard)
+}
+
+fn unheard(e: reqwest::Error) -> Answer {
+    Answer::Unknown { why: if e.is_timeout() { "The provider did not answer in time.".into() } else { "The provider could not be reached.".into() } }
+}
+
+/// The most a report may weigh.
+const REPORT: usize = 64 * 1024 * 1024;
+
+/// Fetches a file as it is.
+async fn fetch(request: reqwest::RequestBuilder) -> Result<Vec<u8>, Answer> {
+    let mut reply = reply(request).await?;
+    match reply.status().as_u16() {
+        200 => {}
+        status @ (401 | 403 | 404) => return Err(Answer::Refused { why: format!("The provider would not give the report. It answered {status}.") }),
+        status => return Err(Answer::Unknown { why: format!("The provider answered {status}.") }),
+    }
+    let mut out = Vec::new();
+    while let Some(part) = reply.chunk().await.map_err(unheard)? {
+        out.extend_from_slice(&part);
+        if out.len() > REPORT {
+            return Err(Answer::Refused { why: "The report is too large to read.".into() });
+        }
+    }
+    Ok(out)
 }
 
 /// Sends a request. No reply, or one that breaks off, is an unknown and never a no.
 async fn send(request: reqwest::RequestBuilder) -> Result<Reply, Answer> {
-    let unknown = |e: reqwest::Error| Answer::Unknown {
-        why: if e.is_timeout() { "The provider did not answer in time.".into() } else { "The provider could not be reached.".into() },
-    };
-    let reply = request.send().await.map_err(unknown)?;
+    let reply = reply(request).await?;
     let status = reply.status().as_u16();
-    let text = reply.text().await.map_err(unknown)?;
-    Ok(Reply { status, body: serde_json::from_str(&text).unwrap_or(Value::Null) })
+    let retry = reply.headers().get("transient-error").is_some_and(|v| v == "true");
+    let text = reply.text().await.map_err(unheard)?;
+    Ok(Reply { status, body: serde_json::from_str(&text).unwrap_or(Value::Null), retry })
 }
 
 /// Compares in the same time whatever is given, so a signature cannot be found letter by letter.
 fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// What a bank account is known by here, so that its number is kept nowhere.
+fn account_print(key: &str, parts: &[&str]) -> String {
+    hex::encode(hmac_sha256(key.as_bytes(), parts.join("\n").as_bytes()))
 }
 
 fn hmac_sha256(key: &[u8], text: &[u8]) -> Vec<u8> {
@@ -383,8 +816,35 @@ mod tests {
             currency: "USD".into(),
             kind: "card".into(),
             asked_at: Utc::now() - chrono::TimeDelta::hours(hours),
+            scheduled: false,
         };
         assert!(matches!(in_time(&What::Charge(charge(1))), What::Charge(_)));
         assert!(matches!(in_time(&What::Charge(charge(21))), What::ChargeState(_)));
+        let desk = |hours| What::DeskCharge(AtDesk { device: "S1".into(), charge: charge(hours) });
+        assert!(matches!(in_time(&desk(0)), What::DeskCharge(_)));
+        assert!(matches!(in_time(&desk(1)), What::DeskState(_)));
+    }
+
+    #[test]
+    fn a_key_is_only_ever_sent_to_a_provider() {
+        let ok = |url: &str| known(&url.parse().unwrap());
+        for good in [
+            "https://api.stripe.com/v1/x",
+            "https://checkout-test.adyen.com/v72/payments",
+            "https://1797a841fbb37ca7-Tidewater-checkout-live.adyenpayments.com/checkout/v72/payments",
+            "https://device-api-live-us.adyen.com/v1",
+        ] {
+            assert!(ok(good), "{good}");
+        }
+        for bad in [
+            "http://api.stripe.com/v1/x",
+            "https://api.stripe.com.example.com/",
+            "https://example.com/?https://api.stripe.com",
+            "https://checkout-test.adyen.com:8443/v72",
+            "https://device-api-live.example.com.adyen.com/",
+            "https://x-checkout-live.adyenpayments.com.example.com/",
+        ] {
+            assert!(!ok(bad), "{bad}");
+        }
     }
 }

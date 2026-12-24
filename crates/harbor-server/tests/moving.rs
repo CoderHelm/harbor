@@ -98,6 +98,8 @@ async fn a_row_the_database_refuses_does_not_hold_back_the_rest(pool: PgPool) {
     run_folder(&app, &folder(&[("payment_methods", "id,payer_person_id,club_id,provider,token_ref,kind\nT1,P1,C1,demo,tok_1,card\n")]), "one", false, &actor())
         .await
         .unwrap();
+    // Files say how payers pay only while another system charges them.
+    common::charged_elsewhere(&pool, true).await;
     // T2 repeats a reference that is only known to the database.
     let next = folder(&[("payment_methods", "id,payer_person_id,club_id,provider,token_ref,kind\nT2,P1,C1,demo,tok_1,card\nT3,P1,C1,demo,tok_3,card\n")]);
     let done = run_folder(&app, &next, "two", false, &actor()).await.unwrap();
@@ -215,7 +217,7 @@ async fn a_new_primary_takes_over_and_events_go_out_once(pool: PgPool) {
     let primary: String = sqlx::query_scalar("SELECT value FROM people.person_contact WHERE is_primary").fetch_one(&pool).await.unwrap();
     assert_eq!(primary, "b@example.com");
     assert_eq!(number(&pool, "SELECT count(*) FROM platform.outbox_event WHERE type = 'import.finished' AND published_at IS NOT NULL").await, 2);
-    assert_eq!(harbor::events::publish(&pool, &app.files).await.unwrap(), 0);
+    assert_eq!(harbor::events::publish(&pool, &app.files, None).await.unwrap(), 0);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -234,7 +236,7 @@ async fn uploaded_files_go_after_a_week(pool: PgPool) {
 async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: PgPool) {
     let app = app(pool.clone());
     let boss = with_key(&app, &["imports.run", "people.read"]).await;
-    let text = "Member ID,First Name,Last Name,Email,Membership Type,Start Date,Dues,Membership Status\n1,Ada,Moss,ada@example.com,Swim,01/15/2030,$80.00,Active\n2,Ben,Reed,,Swim,02/01/2030,free,Active\n3,Cy,Ito,,Swim,02/01/2030,$80.00,Trial\n";
+    let text = "Member ID,First Name,Last Name,Email,Membership Type,Start Date,Dues,Membership Status,Paid Through\n1,Ada,Moss,ada@example.com,Swim,01/15/2030,$80.00,Active,02/14/2030\n2,Ben,Reed,,Swim,02/01/2030,free,Active,\n3,Cy,Ito,,Swim,02/01/2030,$80.00,Trial,\n";
     let bring = async |name: &str| {
         let made = boss.send("POST", "/v1/imports", Some(json!({ "files": [{ "name": name, "size": text.len() }] }))).await;
         assert_eq!(made.status, 201, "{}", made.body);

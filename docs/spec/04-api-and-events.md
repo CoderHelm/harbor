@@ -8,7 +8,7 @@
 | Who is calling | A staff session cookie, a secret key in `X-Api-Key`, a publishable key in `X-Harbor-Key` for `/v1/public`, or a member's token for `/v1/me`. See [developers](11-developers.md) |
 | Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer. Whatever moves money or changes what somebody owes is refused with `400` and `key_needed` when it has no key. The answer is kept for a day without its secrets: a gift card's code, an address to store a card or a link to sign is in the first answer only, and a repeat says so |
 | Record versions | A read returns `ETag`. A change sends it back in `If-Match`. A stale version gets `412` |
-| Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault |
+| Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault. When another request holds the same records for ten seconds, the answer is `409` and nothing was changed: send it again |
 | Lists | `limit` and `after`. The answer carries `next` when there is more |
 | Formats | Times in ISO 8601 UTC, dates as `YYYY-MM-DD`, money as `amount_minor` and `currency` |
 | Limits | Routes for other sites count requests and answer with `RateLimit` and `RateLimit-Policy`, and `429` with `Retry-After` over the limit |
@@ -56,7 +56,7 @@ Writing down an agreement with a company takes such a person, and so does making
 
 With `billing.write` a key sends bills, works out runs and takes payments, and gives nothing back. With `billing.refund` it gives back up to the club's limit, and no key goes above it. What a key does is in the audit log with its name and `made_by`, the person who made it.
 
-In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, saying that nobody shares a bill or that Harbor is right about a payer or a price, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
+In a move, a key delivers files and reads. Switching, going back, saying that the other system stopped, letting Harbor charge, saying that nobody shares a bill, that somebody was never billed or that Harbor is right about a payer or a price, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
 
 A machine beside a desk or a door has its own key. It can open only `/v1/machine`, for its own club, until it is switched off.
 
@@ -80,10 +80,15 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 - Delivery is at least once. A reader ignores an `id` it has handled.
 - Order is not promised. A reader keeps the highest `sequence` it has applied for a subject and drops anything older.
 - An event carries ids and the names of fields that changed. It carries no name, email, address or card detail. A reader that needs more asks the API with its own key.
+- The kind of `actor` is `provider` when a payment provider reported what happened, and `harbor` when Harbor did it by itself. Neither has an id. The audit log has the name of the provider.
 - A version of an event only gains optional fields.
 - An import writes one `import.finished` event, and not one per row. A reader that needs the rows asks for an export or reads the API.
 
 - `content.published` says that a version was published and from which date. `content.in_effect` says, once for each club, that its day has come there. A website that keeps its own copy listens for the second.
+
+### The price of a sale
+
+A preview of a sale, of a change of plan or of a move that takes the price of the new club gives a `plan_price`: the published price from that day on, any lower price at first and until when, and the versions it was taken from. Send it back as `shown` to save. It is compared with what is published at that moment. If what somebody would pay is not the same, nothing is saved, and the answer is a 409 of the type `price_changed`. A plan with no published price for the club and day is a 409 of the type `no_price`. `GET /v1/plans-for-sale` lists the plans of a club on a day with their prices, and says why one has none. The versions stay with the membership.
 
 ### Published content
 
@@ -108,18 +113,19 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 
 A reader that keeps its own copy of members needs `person.merged`.
 
-### What a move tells
+### Events about migration
 
 | Event | Written when |
 | --- | --- |
-| `import.held`, `import.late` | A delivery looks odd and waits for a person, or none came in twice the expected time. The second is written once for each silence |
+| `import.held`, `import.late` | A delivery looks odd and waits for a person, or none was loaded in twice the expected time. The second is written once for each silence, and `why` says `none_came`, `not_checked` when one came whose check or load did not come to its end, or `waits` for a person |
 | `move.started`, `move.closed` | A club's move begins and ends |
 | `move.gate_passed_over` | A club may switch without one of the five gates |
 | `move.billing_compared` | A month was compared |
 | `move.switched`, `move.rehearsed`, `move.returned` | Harbor runs a club, some people or some classes, practised it, or gave them back |
-| `move.off_billing_confirmed` | Somebody confirmed that the old system bills these payers no more. Harbor may charge from here |
+| `move.stands_still` | A switch or a way back was cut off three times, and a person has to go on with it |
+| `move.off_billing_confirmed` | Somebody let Harbor charge these payers, after the old system stopped and a later import agreed. Harbor may charge from here |
 
-### What the schedule tells
+### Events about the schedule
 
 | Event | Written when |
 | --- | --- |

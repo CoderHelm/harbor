@@ -1,16 +1,21 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, Fragment, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, once, type Schemas, sure } from "../api";
 import { ago, count, local, many, money, size } from "../format";
 import { DEMO, InventedFiles, NoRealPeople } from "./demo";
 import { may, useSession } from "../session";
+import { useNewMemberPrices } from "./content/new-members";
+import { Outcome } from "./left-out";
+import { LostBalances } from "./lost-balances";
 import { Match } from "./match";
 import { Moves } from "./moving/list";
+import { NeverBilled } from "./never-billed";
 import { SharedBills } from "./shared-bills";
 import { useMoves } from "./moving/use";
 import { send } from "./send";
 import { Button, Empty, Failed, LinkButton, List, Loading, More, Now, Page, Problem, Section } from "../ui";
+import { plainly } from "./plainly";
 import "./move.css";
 
 type Import = Schemas["Import"];
@@ -23,7 +28,7 @@ const words: Record<string, string> = { receiving: "Not finished", checking: "Ch
 export function MoveData() {
   const session = useSession().data;
   const [bring, take] = [may(session, ["imports.run"]), may(session, ["export.read"])];
-  const imports = useQuery({ enabled: bring, queryKey: ["imports"], queryFn: () => ask(api.GET("/v1/imports")), refetchInterval: (q) => (q.state.data?.some((i) => ["checking", "loading"].includes(i.state)) ? 2000 : false) });
+  const imports = useQuery({ enabled: bring, queryKey: ["imports"], queryFn: () => ask(api.GET("/v1/imports")), refetchInterval: (q) => (q.state.data?.some((i) => i.loads_itself || ["checking", "loading"].includes(i.state)) ? 2000 : false) });
   return (
     <Page title="Move data" about="Bring your data in from another system, or take all of it out.">
       <div className="both">
@@ -34,7 +39,7 @@ export function MoveData() {
       {bring && <Section title="Earlier imports">
         {imports.error ? <Failed error={imports.error} again={() => imports.refetch()} /> : !imports.data ? <Loading rows={3} /> : !imports.data.length ? <p className="quiet">None yet.</p> : (
           <List
-            label="Earlier imports" rows={imports.data} id={(i) => i.id} to={(i) => `/move/${i.id}`} name={(i) => i.name} sub={(i) => i.source && `From ${i.source}`}
+            headed label="Earlier imports" rows={imports.data} id={(i) => i.id} to={(i) => `/move/${i.id}`} name={(i) => i.name} sub={(i) => i.source && `From ${i.source}`}
             columns={[
               { name: "Rows", cell: (i) => { const counts = i.state === "done" ? i.counts : i.preview ?? []; return counts.length > 0 && <>{count(sum(counts, "rows"))}<small>{count(sum(counts, "refused"))} refused</small></>; } },
               { name: "Sent by", cell: (i) => <>{i.started_by}<small>{ago(i.created_at)}</small></> },
@@ -110,11 +115,16 @@ export function Import() {
   const client = useQueryClient();
   const [overwrite, setOverwrite] = useState(false);
   const [again, setAgain] = useState(false);
-  const q = useQuery({ queryKey: ["import", id], queryFn: () => ask(api.GET("/v1/imports/{id}", { params: { path: { id } } })), refetchInterval: (x) => (["checking", "loading"].includes(x.state.data?.state ?? "") ? 1000 : false) });
+  const q = useQuery({ queryKey: ["import", id], queryFn: () => ask(api.GET("/v1/imports/{id}", { params: { path: { id } } })), refetchInterval: (x) => (x.state.data?.loads_itself || ["checking", "loading"].includes(x.state.data?.state ?? "") ? 1000 : false) });
   const [last, setLast] = useState(false);
   const moves = useMoves();
+  const prices = useNewMemberPrices(undefined, id, q.data?.state === "done");
+  const check = useMutation({
+    mutationFn: () => sure(() => api.POST("/v1/imports/{id}/check", { params: { path: { id } } })),
+    onSuccess: (now) => client.setQueryData(["import", id], now),
+  });
   const load = useMutation({
-    mutationFn: () => ask(api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite, last_for: last ? ending?.id : undefined } })),
+    mutationFn: () => sure(() => api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite, last_for: last ? ending?.id : undefined } })),
     onSuccess: (i) => { client.setQueryData(["import", id], i); for (const key of ["overview", "people", "plans", "clubs", "person", "audit", "imports", "moves", "move", "feeds"]) client.invalidateQueries({ queryKey: [key] }); },
   });
   if (q.error) return <Page title="Import"><Failed error={q.error} again={() => q.refetch()} /></Page>;
@@ -126,33 +136,41 @@ export function Import() {
   const at = i.state === "done" ? steps.length : steps.indexOf(matching ? "Match" : i.state === "failed" && i.rows_done > 0 ? "Load" : reached[i.state] ?? "Send");
   const counts = i.state === "done" || i.rows_done > 0 ? i.counts : i.preview ?? [];
   const refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept");
+  const writes = fresh + changed + (overwrite ? kept : 0);
   return (
     <Page title={i.name} about={<>{i.source && `From ${i.source}. `}{i.started_by}, {ago(i.created_at)}</>}>
-      <ol className="steps" aria-label="Progress">{steps.map((s, n) => <li key={s} className={n < at ? "done" : undefined} aria-current={n === at ? "step" : undefined}>{n + 1}. {s}{n < at && <span className="hidden">, done</span>}</li>)}</ol>
+      <ol className="steps" aria-label="Progress">{steps.map((s, n) => <li key={s} className={n < at ? "done" : undefined} aria-current={n === Math.min(at, steps.length - 1) ? "step" : undefined}>{n + 1}. {s}{n < at && <span className="hidden">, done</span>}</li>)}</ol>
       {matching && <Match id={id} onSaved={(saved) => { setAgain(false); client.setQueryData(["import", id], saved); }} />}
       {i.state === "checking" && <Working text="Reading every row and every link between files." />}
+      {i.loads_itself && <Working text="Harbor looks for anything odd, and loads this delivery by itself if there is nothing." />}
       {i.state === "loading" && <Working text={`${count(i.rows_done)} of ${count(i.rows_total)} rows. You can leave this page.`} value={i.rows_done} max={i.rows_total} />}
-      {i.state === "receiving" && <Empty title="The files did not all arrive" action={<LinkButton kind="main" to="/move">Send them again</LinkButton>} />}
-      {i.state === "failed" && <Now problem title="The import stopped" action={i.rows_done > 0 ? <Button kind="blue" busy={load.isPending} onClick={() => load.mutate()}>Carry on</Button> : <LinkButton to="/move">Send files again</LinkButton>}><p role="alert">{i.failure}</p></Now>}
-      {load.error && <Failed error={load.error} />}
-      {i.state === "ready" && !matching && (
+      {i.state === "receiving" && <Empty title="Upload incomplete" action={<LinkButton kind="main" to="/move">Send them again</LinkButton>} />}
+      {i.state === "failed" && <Now problem title="The import stopped" action={i.rows_done > 0 ? <Button kind="blue" busy={load.isPending} onClick={() => load.mutate()}>Carry on</Button> : <><LinkButton to="/move">Send files again</LinkButton><Button busy={check.isPending} onClick={() => check.mutate()}>Check again</Button></>}><p role="alert">{i.failure}</p></Now>}
+      {(load.error ?? check.error) && <Failed error={load.error ?? check.error} />}
+      {i.state === "ready" && !i.loads_itself && !matching && (
         <Now
-          title={fresh + changed === 0 ? "There is nothing new to load" : refused ? `${many(fresh + changed, "row is", "rows are")} ready, ${count(refused)} ${refused === 1 ? "is" : "are"} refused` : `All ${count(fresh + changed + same + kept)} rows are good`}
+          title={fresh + changed === 0 ? "Nothing is new or changed" : refused ? `${many(fresh + changed, "row is", "rows are")} ready, ${count(refused)} ${refused === 1 ? "is" : "are"} refused` : `All ${count(fresh + changed + same + kept)} rows are good`}
           action={<>
             {i.mapped && <Button onClick={() => setAgain(true)}>Change the matching</Button>}
-            {(fresh + changed + (overwrite ? kept : 0) > 0 || last) && <Button kind="blue" busy={load.isPending} onClick={() => load.mutate()}>Load {many(fresh + changed + (overwrite ? kept : 0), "row")}</Button>}
+            <Button kind="blue" busy={load.isPending} onClick={() => load.mutate()}>{writes > 0 ? `Load ${many(writes, "row")}` : "Load and compare"}</Button>
           </>}
         >
-          <p>{[fresh && `${count(fresh)} new`, changed && `${count(changed)} changed`, same && `${count(same)} the same as before`, kept && `${count(kept)} changed in Harbor since`].filter(Boolean).join(", ")}.{refused > 0 && " Refused rows are listed below with the reason. Fix them in your old system's export and send it again, or load the rest now."}</p>
+          <p>{[fresh && `${count(fresh)} new`, changed && `${count(changed)} changed`, same && `${count(same)} the same as before`, kept && `${count(kept)} changed in Harbor since`].filter(Boolean).join(", ")}.{refused > 0 && " Refused rows are listed below with the reason. Fix them in your old system's export and send it again, or load the rest now."}{writes === 0 && " Loading changes no record. Harbor compares everything again, and lists what did not come in."}</p>
           {i.held_why.map((w) => <p key={w}><Problem>{local(w)}</Problem></p>)}
           {ending && <label className="tick"><input type="checkbox" checked={last} onChange={(e) => setLast(e.target.checked)} />This is the last import for {ending.name} before the switch</label>}
           {kept > 0 && <label className="tick"><input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />Replace the {many(kept, "record")} that staff changed in Harbor</label>}
         </Now>
       )}
       {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
-      {["ready", "done"].includes(i.state) && !matching && <SharedBills import={i} />}
-      {counts.length > 0 && !matching && <Section title={i.state === "done" ? "What was done" : "File by file"}><Files counts={counts} /></Section>}
-      {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <Problems import={i} />}
+      {i.state === "done" && <LostBalances import={i} />}
+      {["ready", "done"].includes(i.state) && !matching && <><NeverBilled import={i} /><SharedBills import={i} /></>}
+      {i.state === "done" && prices && prices.total > 0 && !prices.done && (
+        <Section title="Prices for new members" aside={<Link className="link" to={prices.page}>Look at them</Link>}>
+          <p>{count(prices.published)} of {count(prices.total)} published. Harbor took a price for each plan from what its members pay. Nobody can join at one until you publish it, and the members you brought in keep the price they pay.</p>
+        </Section>
+      )}
+      {counts.length > 0 && !matching && <Section title={i.state === "done" ? "Results" : "Files"}><Files counts={counts} /></Section>}
+      {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <div id="rows"><Problems import={i} /></div>}
     </Page>
   );
 }
@@ -164,18 +182,11 @@ function Working({ text, value, max }: { text: string; value?: number; max?: num
 function Proof({ import: i, refused }: { import: Import; refused: number }) {
   const r = i.reconcile!;
   const off = r.files.filter((f) => f.unaccounted > 0);
-  const unbilled = sum(i.counts.filter((c) => c.file === "memberships"), "refused");
   return (
     <>
-      <div role="status">
-        {unbilled > 0
-          ? <Now problem title={`${many(unbilled, "membership")} did not come in`}><p>Harbor would not bill {unbilled === 1 ? "it" : "them"}. The reasons are listed below. Fix {unbilled === 1 ? "it" : "them"} in your old system's export and send the files again.</p></Now>
-          : r.agrees
-          ? <Now title={`Every row is accounted for${r.money.length > 0 ? " and all money agrees" : ""}`} action={<LinkButton to="/members">See your members</LinkButton>}><p>{refused ? `${many(refused, "row was", "rows were")} refused. They are listed below.` : "Nothing was refused."}</p></Now>
-          : <Now problem title="Harbor does not agree with your files"><p>{off.map((f) => `${title(f.file)}: ${many(f.unaccounted, "row")} missing. `)}Load again, and ask for help if it stays.</p></Now>}
-      </div>
+      <div role="status"><Outcome import={i} refused={refused} missing={off.map((f) => `${title(f.file)}: ${many(f.unaccounted, "row")} missing. `).join("")} /></div>
       {r.money.length > 0 && (
-        <Section title="Money, in your files and in Harbor">
+        <Section title="Totals">
           <div className="scroll"><table className="headed">
             <thead><tr><th scope="col">Club</th><th scope="col" className="right">Your files</th><th scope="col" className="right">Harbor</th><th scope="col"><span className="hidden">Result</span></th></tr></thead>
             <tbody>
@@ -212,10 +223,10 @@ function Problems({ import: i }: { import: Import }) {
   });
   const rows = q.data?.pages.flat() ?? [];
   return (
-    <Section title="Rows to look at" aside={<a href={`/v1/imports/${i.id}/problems.csv`} download>Download as a spreadsheet</a>}>
+    <Section title="Rows to review" aside={<a href={`/v1/imports/${i.id}/problems.csv`} download>Download as a spreadsheet</a>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : (
         <List
-          label="Rows to look at" first="What" rows={rows} id={(p) => String(p.id)} name={(p) => p.message}
+          headed label="Rows to review" first="What" rows={rows} id={(p) => String(p.id)} name={(p) => plainly(p.message)}
           columns={[
             { name: "Where", cell: (p) => <>{p.their_file ?? (p.file.includes(".") ? p.file : `${p.file}.csv`)}{(p.their_line ?? p.line) != null && `, line ${count(p.their_line ?? p.line!)}`}{p.old_id && <small className="code">{p.old_id}</small>}</> },
             { name: "Result", right: true, phone: true, cell: (p) => (p.severity === "refused" ? <Problem>Refused</Problem> : "Loaded") },

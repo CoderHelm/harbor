@@ -56,7 +56,7 @@ pub const ASKS: &[Ask] = &[
     needed(ask_for(
         "memberships",
         "Memberships and contracts",
-        "Member number, plan, club, status, start and end dates, end of the commitment, the price this member really pays, how often it is billed, who pays, and the last day already billed.",
+        "Member number, plan, club, status, start and end dates, end of the commitment, the price this member really pays, how often it is billed, who pays, and the last day already billed, or the word never when nobody was billed for it yet.",
         "The price each member pays often differs from the price list. The last day already billed is what keeps anybody from being charged twice.",
         "Agreement report, active memberships, contract export, subscriptions",
         &["memberships"],

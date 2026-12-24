@@ -8,6 +8,10 @@ use harbor::developer::sample::Sample;
 use harbor::directory::{Accounts, Directory, Keep, Question};
 use harbor::files::Files;
 use harbor::hosted::front::{self, Demo};
+use harbor::hosted::teams::address::Base;
+use harbor::hosted::teams::front::Hostname;
+use harbor::hosted::teams::operator::Ask;
+use harbor::hosted::teams::{self, Login, Parts, Teams};
 use harbor::hosted::{Limits, keeper};
 use harbor::imports::{self, Counts};
 use harbor::reader::outside::Outside;
@@ -15,6 +19,7 @@ use harbor::signin::Install;
 use harbor::{auth, db, demo, export, seal};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
 use harbor_core::format;
+use harbor_core::shares::billed;
 use serde_json::json;
 
 #[derive(Parser)]
@@ -48,10 +53,28 @@ enum Command {
         /// Answer a club's website with invented classes, prices and bills. For building a website, never for a club.
         #[arg(long, conflicts_with = "demo")]
         sample_parts: bool,
+        /// The address people open Harbor at, such as https://harbor.example.com. Links are built from it.
+        #[arg(long, env = "HARBOR_URL")]
+        url: Option<String>,
         /// Run as a public demo: every visitor gets a copy of Tidewater, thrown away after three hours.
         /// Refused when the database holds a real club.
         #[arg(long)]
         demo: bool,
+        /// Hold many teams, each with a database of its own, below this address: teams.localhost:4600.
+        #[arg(long, value_name = "ADDRESS", conflicts_with = "demo")]
+        teams: Option<String>,
+        /// Let anybody make a team, who agrees to the terms at this address.
+        #[arg(long, value_name = "TERMS", requires = "teams")]
+        sign_up: Option<String>,
+    },
+    /// Look after a server that holds many teams. Never shows what is in one.
+    Teams {
+        #[command(flatten)]
+        store: Store,
+        #[arg(long, value_name = "ADDRESS", default_value = "teams.localhost:4600")]
+        base: String,
+        #[command(subcommand)]
+        what: OfTeams,
     },
     /// Apply database changes.
     Migrate {
@@ -122,6 +145,29 @@ enum Command {
 }
 
 #[derive(Subcommand)]
+enum OfTeams {
+    /// Which teams there are, their version, size and last use.
+    List,
+    /// Let nobody into a team any more. Nothing is thrown away.
+    Close { team: String, by: String },
+    /// Open a closed team again.
+    Open { team: String, by: String },
+    /// A link into a team that lets support in now.
+    Help { team: String, by: String },
+    /// Let somebody make a team while sign up is closed.
+    Invite { email: String, by: String },
+    /// The copies of a team, and the restores there were.
+    Copies { team: String },
+    /// Put one team back as it was. The others are not touched.
+    Restore {
+        team: String,
+        by: String,
+        /// The id of a copy, `before` to take back the last restore, or the address of a server AWS brought back.
+        from: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum Import {
     /// Print the format reference.
     Format,
@@ -160,7 +206,7 @@ enum Import {
         /// The folder holds only what changed since the delivery before.
         #[arg(long)]
         changes: bool,
-        /// When the export was made, such as 2030-01-15T14:00:00Z. Now when left out.
+        /// When the export was made, such as 2030-01-15T14:00:00Z. Leave it out when you do not know.
         #[arg(long)]
         taken_at: Option<chrono::DateTime<chrono::Utc>>,
     },
@@ -172,57 +218,69 @@ enum Import {
     },
 }
 
+/// Reads other systems. `local` lets it reach a database on this machine or in its network.
+fn reader_of(store: &Store, local: bool) -> Outside {
+    Outside::new(Keep::Folder(store.files.join("secrets/connections")), store.files.join("reading/work"), local)
+}
+
 async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
     let pool = db::connect(store.database_url.parse().context("DATABASE_URL is not a PostgreSQL address")?, 10).await?;
     // Secrets stay beside the files, and never among what can be downloaded.
     let directory = Directory::new(Keep::Folder(store.files.join("secrets")), Accounts::None, None, true)?;
-    let reader = Outside::new(Keep::Folder(store.files.join("secrets/connections")), store.files.join("reading/work"), true);
     let sign_in = Install { links: true, ..Install::default() };
     Ok(App {
         sign_in: Arc::new(sign_in),
         directory: Some(Arc::new(directory)),
-        reader: Some(Arc::new(reader)),
+        reader: Some(Arc::new(reader_of(store, true))),
         ..App::new(pool, Files::Folder(store.files.clone()), work)
     })
 }
 
+/// What every thread gets, the same as in the tests: .cargo/config.toml. The longest calls, such
+/// as an answer about a payment that settles a debt, need more than the usual 2 MB in a debug build.
+const STACK: usize = 8 * 1024 * 1024;
+
 fn main() -> anyhow::Result<()> {
+    std::thread::Builder::new().stack_size(STACK).spawn(start)?.join().map_err(|_| anyhow::anyhow!("Harbor stopped because of a fault"))?
+}
+
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(STACK).build()
+}
+
+fn start() -> anyhow::Result<()> {
     let logs = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("HARBOR_LOG").unwrap_or_else(|_| "info,sqlx=warn".into()))
         .with_writer(std::io::stderr);
     #[cfg(feature = "aws")]
     if std::env::var_os("AWS_LAMBDA_RUNTIME_API").is_some() {
         logs.json().without_time().init();
-        return tokio::runtime::Runtime::new()?.block_on(harbor::aws::run());
+        return runtime()?.block_on(harbor::aws::run());
     }
     logs.init();
-    tokio::runtime::Runtime::new()?.block_on(run(Cli::parse().command))
+    runtime()?.block_on(run(Cli::parse().command))
 }
 
 async fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve { store, listen, allow_private_webhooks, sample_parts, demo } => {
+        Command::Serve { store, listen, allow_private_webhooks, sample_parts, url, demo, teams, sign_up } => {
             harbor::outside::ALLOW_PRIVATE.store(allow_private_webhooks, std::sync::atomic::Ordering::Relaxed);
-            let app = open(&store, Work::Here).await?;
+            let mut app = open(&store, Work::Here).await?;
+            app.address = url.map(|u| Arc::from(u.trim_end_matches('/'))).filter(|u: &Arc<str>| !u.is_empty());
             db::migrate(&app.pool).await?;
             if demo {
                 return serve_demo(app, &listen).await;
+            }
+            if let Some(base) = teams {
+                return serve_teams(app, &store, &base, sign_up, &listen).await;
             }
             // Members' tokens are tied to an address. On a developer's machine it is this one, until staff save another.
             let here = format!("http://localhost:{}", listen.rsplit(':').next().unwrap_or("4600"));
             sqlx::query("UPDATE members.setting SET address = $1 WHERE address IS NULL").bind(here).execute(&app.pool).await?;
             // A load cut off by a stop carries on where it was.
-            let left: Vec<(uuid::Uuid, String)> =
-                sqlx::query_as("SELECT id, state FROM platform.import_batch WHERE state IN ('checking', 'loading')").fetch_all(&app.pool).await?;
-            for (id, state) in left {
-                app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
-            }
+            harbor::imports::take_up(&app, std::time::Duration::ZERO).await?;
+            harbor::moves::again::take_up(&app, true).await?;
             tokio::spawn(app.clone().keep_sending());
-            let turns: Vec<uuid::Uuid> =
-                sqlx::query_scalar("SELECT id FROM platform.move_turn WHERE state IN ('switching', 'returning')").fetch_all(&app.pool).await?;
-            for id in turns {
-                app.start(Job::Turn(id)).await?;
-            }
             if let Some(reader) = &app.reader {
                 reader.clean()?;
             }
@@ -236,7 +294,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
                     }
                 }
             });
-            harbor::billing::runs::carry_on(&app).await?;
+            harbor::moving_payments::proving::carry_on(&app).await?;
             // A version published for a later day starts at midnight at its club, whether or not anybody is working then.
             let clock = app.clone();
             tokio::spawn(async move {
@@ -282,13 +340,26 @@ async fn run(command: Command) -> anyhow::Result<()> {
                 .with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() })
                 .await?;
         }
+        Command::Teams { store, base, what } => {
+            let ask = match what {
+                OfTeams::List => Ask::List,
+                OfTeams::Close { team, by } => Ask::Close { team, by },
+                OfTeams::Open { team, by } => Ask::Open { team, by },
+                OfTeams::Help { team, by } => Ask::Help { team, by },
+                OfTeams::Invite { email, by } => Ask::Invite { email, by },
+                OfTeams::Copies { team } => Ask::Copies { team },
+                OfTeams::Restore { team, by, from } => Ask::Restore { team, by, from },
+            };
+            let told = teams_of(open(&store, Work::Caller).await?, &store, &base, None)?.operate(ask).await?;
+            println!("{}", serde_json::to_string_pretty(&told)?);
+        }
         Command::Migrate { store } => {
             db::migrate(&open(&store, Work::Caller).await?.pool).await?;
             println!("The database is up to date.");
         }
         Command::Demo { store, write, people, moving, mistakes } => {
             if let Some(path) = write {
-                write_folder(&path, &demo::tidewater(people, mistakes, chrono::Utc::now().date_naive()))?;
+                write_folder(&path, &demo::tidewater_now(people, mistakes))?;
                 println!("Wrote the files to {}.", path.display());
                 return Ok(());
             }
@@ -364,6 +435,78 @@ async fn serve_demo(app: App, listen: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn teams_of(mut app: App, store: &Store, base: &str, terms: Option<String>) -> anyhow::Result<Arc<Teams>> {
+    // Whoever makes a team may not reach what is on this machine or in its network.
+    app.reader = Some(Arc::new(reader_of(store, false)));
+    // What the passwords of the teams' database users are worked out from. Only this server can read it.
+    let (folder, kept) = (store.files.join("secrets"), store.files.join("secrets/team-logins"));
+    if !kept.exists() {
+        std::fs::create_dir_all(&folder)?;
+        let mut how = std::fs::OpenOptions::new();
+        how.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o600);
+        std::io::Write::write_all(&mut how.open(&kept)?, auth::secret().as_bytes())?;
+    }
+    let login = Login::Secret(std::fs::read_to_string(&kept)?);
+    let directory = app.directory.clone();
+    let files_of = teams::one_store(app.files.clone());
+    Ok(Teams::new(Parts {
+        main: app,
+        base: Base::new(base)?,
+        login,
+        files_of,
+        directory,
+        connections: 4,
+        most: 20,
+        other_server: None,
+        jobs: true,
+        sign_up: terms.is_some(),
+        terms,
+    }))
+}
+
+async fn serve_teams(app: App, store: &Store, base: &str, terms: Option<String>, listen: &str) -> anyhow::Result<()> {
+    reader_of(store, false).clean()?;
+    let teams = teams_of(app, store, base, terms)?;
+    teams.update_all(&db::MIGRATIONS, None, true).await?;
+    teams.keep().await?;
+    let keeper = teams.clone();
+    tokio::spawn(async move {
+        let mut tidied: Option<std::time::Instant> = None;
+        loop {
+            let done = async {
+                keeper.keep().await?;
+                keeper.copy_all(None).await?;
+                if tidied.is_none_or(|t| t.elapsed().as_secs() >= 3600) {
+                    tidied = Some(std::time::Instant::now());
+                    keeper.tidy_all().await?;
+                }
+                anyhow::Ok(())
+            };
+            if let Err(e) = done.await {
+                tracing::error!(error = %format!("{e:#}"), "the teams could not be looked after");
+            }
+            keeper.asked().await;
+        }
+    });
+    let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("could not listen on {listen}"))?;
+    tracing::info!("Teams come in at {}. Emails are written to {}.", teams.base().front(), store.files.join("mail").display());
+    let routes = teams::front::router(teams).layer(axum::middleware::from_fn(
+        |axum::extract::ConnectInfo(from): axum::extract::ConnectInfo<std::net::SocketAddr>,
+         mut request: axum::extract::Request,
+         next: axum::middleware::Next| async move {
+            let host = request.headers().get("host").and_then(|h| h.to_str().ok()).unwrap_or_default().to_string();
+            request.extensions_mut().insert(Hostname(host));
+            request.extensions_mut().insert(Address(from.ip().to_string()));
+            next.run(request).await
+        },
+    ));
+    let service = routes.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    axum::serve(listener, service).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
+    Ok(())
+}
+
 async fn run_import(import: Import) -> anyhow::Result<()> {
     match import {
         Import::Format => print!("{}", format::reference()),
@@ -377,7 +520,9 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
         }
         Import::Check { folder } => {
             let (files, told) = imports::read_own(&folder)?;
-            let checked = check::check(&files, &Known::new())?;
+            let mut known = Known::new();
+            billed::made_on(&mut known, chrono::Local::now().date_naive());
+            let checked = check::check(&files, &known)?;
             show_problems(&checked, &told);
             println!("{:<20}{:>10}{:>10}{:>10}{:>10}", "File", "Rows", "Good", "Refused", "Warnings");
             for f in checked.summary() {
@@ -402,7 +547,6 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
         }
         Import::Deliver { store, folder, source, changes, taken_at } => {
             let app = open(&store, Work::Caller).await?;
-            let taken_at = taken_at.unwrap_or_else(chrono::Utc::now);
             let name = harbor::moves::feeds::put(&app, &source, &imports::read_folder(&folder)?, !changes, taken_at).await?;
             println!("Delivered as {name}. Move data shows what became of it.");
         }
@@ -468,7 +612,11 @@ fn show_proof(proof: &imports::Reconcile) -> anyhow::Result<()> {
     if !proof.agrees {
         bail!("Harbor does not agree with the files");
     }
-    println!("Every row is accounted for and all money agrees.");
+    if proof.files.iter().any(|f| f.refused > 0) {
+        println!("Every row that came in is accounted for, and its money agrees. The refused rows are in no sum.");
+    } else {
+        println!("Every row is accounted for and all money agrees.");
+    }
     Ok(())
 }
 

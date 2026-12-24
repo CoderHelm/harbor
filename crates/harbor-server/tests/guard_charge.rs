@@ -44,7 +44,19 @@ fn the_last_text_of_each_rule_keeps_what_every_step_before_it_asked() {
     for name in ["guard_charge", "may_charge", "may_charge_for", "why_not_charged"] {
         let mut all = written(name);
         let (last, body) = all.pop().unwrap();
-        let now = goes_by(&body);
+        // What a rule leaves to another one counts as well.
+        let (mut now, mut next) = (goes_by(&body), vec![body]);
+        while let Some(body) = next.pop() {
+            for asked in goes_by(&body).iter().filter_map(|w| w.strip_prefix("platform.")).filter(|w| *w != name) {
+                if let Some((_, body)) = written(asked).pop() {
+                    let more = goes_by(&body);
+                    if !more.is_subset(&now) {
+                        next.push(body);
+                    }
+                    now.extend(more);
+                }
+            }
+        }
         for (step, before) in all {
             let gone: Vec<String> = goes_by(&before).difference(&now).cloned().collect();
             assert!(gone.is_empty(), "step {last} writes platform.{name} anew and forgets what step {step} asked: {gone:?}");

@@ -4,7 +4,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::{Connection, PgPool};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{Limits, Staff};
@@ -78,8 +78,10 @@ pub async fn keep(main: &App, limits: &Limits, afresh: bool) -> Result<Next> {
     let mut lock = main.pool.acquire().await?.detach();
     sqlx::query("SELECT pg_advisory_lock($1)").bind(db::lock_key("demo keeper")).execute(&mut lock).await?;
     let kept = keep_held(main, limits, afresh).await;
-    lock.close().await?;
-    kept
+    let free = db::let_go(lock, db::lock_key("demo keeper")).await;
+    let kept = kept?;
+    free?;
+    Ok(kept)
 }
 
 async fn keep_held(main: &App, limits: &Limits, afresh: bool) -> Result<Next> {
@@ -143,6 +145,7 @@ async fn clear(main: &App) -> Result<()> {
 
 /// Makes the database all copies are made from, and puts it in place of the one before.
 async fn template(main: &App, limits: &Limits, day: NaiveDate) -> Result<String> {
+    let began = std::time::Instant::now();
     let name = begin(&main.pool, day).await?;
     sqlx::query(db::fixed(format!("CREATE DATABASE {name}"))).execute(&main.pool).await?;
     let pool = db::connect(main.pool.connect_options().as_ref().clone().database(&name), 4).await?;
@@ -157,13 +160,14 @@ async fn template(main: &App, limits: &Limits, day: NaiveDate) -> Result<String>
     sqlx::query("UPDATE platform.place SET state = 'ending' WHERE state IN ('template', 'spare')").execute(&mut *tx).await?;
     sqlx::query("UPDATE platform.place SET state = 'template', staff = $2 WHERE name = $1").bind(&name).bind(json!(staff)).execute(&mut *tx).await?;
     tx.commit().await?;
+    tracing::info!(seconds = began.elapsed().as_secs(), "the invented data for the day is made");
     Ok(name)
 }
 
 async fn fill(main: &App, pool: &PgPool, files: Files, limits: &Limits) -> Result<Vec<Staff>> {
     db::migrate(pool).await?;
     db::grant(pool).await?;
-    let app = App { pool: pool.clone(), files, work: Work::Caller, place: None, ..main.clone() };
+    let app = App { pool: pool.clone(), files, work: Work::Caller, place: None, team: None, ..main.clone() };
     demo::fill(&app, limits.people, false).await?;
     demo::only_invented(pool).await?;
     let staff = staff(&app).await?;

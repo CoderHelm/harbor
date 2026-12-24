@@ -1,6 +1,8 @@
 //! A club's move from another system: where it stands, what is next, and the way back.
 
 pub mod after;
+pub mod again;
+pub mod balances;
 pub mod choose;
 pub mod classes;
 pub mod connections;
@@ -213,7 +215,7 @@ pub struct Move {
     #[serde(flatten)]
     pub about: MoveRow,
     pub steps: Vec<steps::StepNow>,
-    /// The first step that is not done.
+    /// The first step with a fault in it, else the first that is not done.
     pub next: Option<String>,
     pub gates: Vec<steps::Gate>,
     pub dates: Vec<Planned>,
@@ -230,7 +232,7 @@ pub(crate) async fn whole(db: &mut PgConnection, about: MoveRow) -> Result<Move>
     let (steps, gates) = steps::now(db, &about).await?;
     let day = today(db, about.club_id).await?;
     let (dates, notes) = moving::plan(size(&about.size), about.switch_on, about.billing_day.unsigned_abs(), day);
-    let next = steps.iter().find(|s| s.state != "done").map(|s| s.key.clone());
+    let next = steps.iter().find(|s| s.state == "wrong").or_else(|| steps.iter().find(|s| s.state != "done")).map(|s| s.key.clone());
     let turns = turn::of(db, about.id).await?;
     Ok(Move { steps, next, gates, dates, notes, turns, about })
 }
@@ -313,7 +315,7 @@ async fn write(db: &mut PgConnection, id: Uuid, body: &MoveChoice) -> Result<()>
 async fn begin_move(db: &mut PgConnection, actor: &Value, id: Uuid, body: &MoveChoice) -> Result<()> {
     write(db, id, body).await?;
     sheet::seed(db, id, body.switch_on).await?;
-    audit(db, actor, "move.started", ("move", id), None, None, Some(json!(body))).await?;
+    noted(db, actor, "move.started", id, None, None, Some(json!(body))).await?;
     event(db, actor, "move.started", ("move", id), 1, json!({ "club_id": body.club_id })).await
 }
 
@@ -357,7 +359,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .bind(before.switch_on)
         .execute(&mut **tx)
         .await?;
-    audit(tx, &caller.actor(), "move.changed", ("move", id), None, Some(json!(before)), Some(json!(body))).await?;
+    noted(tx, &caller.actor(), "move.changed", id, None, Some(json!(before)), Some(json!(body))).await?;
     let about = one(tx, &caller, "imports.run", id).await?;
     let answer = Answer::new(StatusCode::OK, about.version, &whole(tx, about).await?)?;
     change.finish(&app, answer).await
@@ -379,6 +381,7 @@ impl Why {
 #[utoipa::path(post, path = "/v1/moves/{id}/drop", operation_id = "dropMove", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Why, responses((status = 200, body = Move), (status = 409, body = Problem)))]
 pub async fn drop_move(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Why>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    caller.proved_person()?;
     let Json(body) = body?;
     let why = body.text()?.to_string();
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/drop"));
@@ -397,7 +400,7 @@ pub async fn drop_move(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         .bind(id)
         .execute(&mut **tx)
         .await?;
-    audit(tx, &caller.actor(), "move.dropped", ("move", id), None, None, Some(json!({ "reason": why }))).await?;
+    noted(tx, &caller.actor(), "move.dropped", id, None, None, Some(json!({ "reason": why }))).await?;
     let about = one(tx, &caller, "settings.manage", id).await?;
     let answer = Answer::new(StatusCode::OK, about.version, &whole(tx, about).await?)?;
     change.finish(&app, answer).await
@@ -514,7 +517,7 @@ pub async fn save_ask(
     .bind(caller.actor())
     .execute(&mut **tx)
     .await?;
-    audit(tx, &caller.actor(), "move.asked", ("move", id), None, None, Some(json!({ "kind": kind, "state": body.state }))).await?;
+    noted(tx, &caller.actor(), "move.asked", id, None, None, Some(json!({ "kind": kind, "state": body.state }))).await?;
     let answer = Answer::new(StatusCode::OK, 1, &body)?;
     change.finish(&app, answer).await
 }
@@ -551,6 +554,16 @@ pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<U
     change.finish(&app, answer).await
 }
 
+/// The line in the audit log about something done to a move. It names the club, so that it is found there too.
+async fn noted(db: &mut PgConnection, actor: &Value, action: &str, id: Uuid, person: Option<Uuid>, before: Option<Value>, after: Option<Value>) -> Result<()> {
+    let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM platform.move WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
+    let mut after = after.unwrap_or_else(|| json!({}));
+    if let (Some(club), Some(told)) = (club, after.as_object_mut()) {
+        told.insert("club_id".into(), json!(club));
+    }
+    audit(db, actor, action, ("move", id), person, before, Some(after)).await
+}
+
 /// Keeps what somebody said about one thing in place of an earlier answer. `why` is what it is about, its key and the reason.
 async fn explain(db: &mut PgConnection, id: Uuid, why: (&str, &str, &str), person: Option<Uuid>, actor: &Value, what: Value) -> Result<()> {
     let (about, key, reason) = why;
@@ -569,7 +582,19 @@ async fn explain(db: &mut PgConnection, id: Uuid, why: (&str, &str, &str), perso
         .bind(actor)
         .execute(&mut *db)
         .await?;
-    audit(db, actor, "move.explained", ("move", id), person, None, Some(what)).await
+    let person = match (about, person) {
+        // Whoever pays is a person or a company, and only a person has a record of their own.
+        ("payer", None) => sqlx::query_scalar("SELECT id FROM people.person WHERE id::text = $1").bind(key).fetch_optional(&mut *db).await?,
+        _ => person,
+    };
+    let action = match about {
+        "refused" => "move.refused_row_excused",
+        "gone" => "move.missing_row_excused",
+        "billing" => "move.bill_difference_excused",
+        "payer" => "move.payer_excused",
+        _ => "move.said_harbor_is_right",
+    };
+    noted(db, actor, action, id, person, None, Some(what)).await
 }
 
 /// Reasons of all moves from the same system, by what they are about.

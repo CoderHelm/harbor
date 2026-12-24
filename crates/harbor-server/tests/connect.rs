@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use common::{Browser, Client, app};
-use harbor::app::{App, Job, router};
+use harbor::app::{App, Job, Work, router};
 use harbor::files::Files;
 use rcgen::{CertifiedKey, generate_simple_self_signed};
 use serde_json::{Value, json};
@@ -119,7 +119,8 @@ async fn beside(pool: PgPool, source: &str, recipe: &str, desk: Desk, database: 
     let key = made.body["key"].as_str().unwrap().to_string();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let harbor = listener.local_addr().unwrap();
-    let served = router(app.clone());
+    // The program asks again until its files are loaded, so this side does its own work.
+    let served = router(App { work: Work::Here, ..app.clone() });
     tokio::spawn(async move { axum::serve(listener, served).await });
     let dir = tempfile::tempdir().unwrap().keep();
     std::fs::write(dir.join("recipe.toml"), recipe).unwrap();
@@ -147,17 +148,28 @@ impl Place {
         c
     }
 
-    /// Runs it to the end, and gives its last line. No secret is ever in what it says.
+    /// Runs it to the end, and gives the line that says how it went. No secret is ever in what it says.
     async fn run(&self, change: impl FnOnce(&mut Command) -> &mut Command) -> (bool, String) {
         let mut command = self.command();
         change(&mut command);
-        let out = tokio::task::spawn_blocking(move || command.output().unwrap()).await.unwrap();
-        let said = String::from_utf8([out.stdout.clone(), out.stderr.clone()].concat()).unwrap();
+        let log = self.dir.join(format!("said-{}.txt", uuid::Uuid::now_v7()));
+        let file = std::fs::File::create(&log).unwrap();
+        command.stdout(file.try_clone().unwrap()).stderr(file);
+        let mut runs = tokio::process::Command::from(command).kill_on_drop(true).spawn().unwrap();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(60), runs.wait()).await;
+        let said = std::fs::read_to_string(&log).unwrap();
+        let Ok(ended) = ended else {
+            let states: Vec<(String, i32, Option<String>)> =
+                sqlx::query_as("SELECT state, rows_done, failure FROM platform.import_batch").fetch_all(&self.pool).await.unwrap();
+            panic!("it did not end within a minute. The imports: {states:?}\n{said}");
+        };
+        let good = ended.unwrap().success();
         for secret in [PASSWORD, &self.key] {
             assert!(!said.contains(secret), "{said}");
         }
-        let last = String::from_utf8(if out.status.success() { out.stdout } else { out.stderr }).unwrap();
-        (out.status.success(), last.lines().last().unwrap_or_default().to_string())
+        // The smallest lines of the log can still come after it.
+        let last = said.lines().rfind(|l| l.contains("  Done. ") || l.contains("  Failed. ")).unwrap_or(&said).to_string();
+        (good, last)
     }
 
     async fn bring(&self) -> String {
@@ -402,7 +414,7 @@ async fn the_key_hands_over_one_system_and_nothing_else(pool: PgPool) {
     assert_eq!(key.get("/v1/feeds/harbour-desk/next").await.status, 401);
 }
 
-/// Tables in a new MariaDB database, and a user who may read them. `connect/mariadb.sh` starts the server.
+/// Tables in a new MariaDB or MySQL database, and a user who may read them. `connect/mariadb.sh` starts the server.
 async fn courts(pool: PgPool) -> (Place, sqlx::MySqlPool) {
     let port = std::env::var("HARBOR_TEST_MARIADB_PORT").map_or(53306, |p| p.parse().unwrap());
     let dir = std::env::var("HARBOR_TEST_MARIADB_DIR").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/test-mariadb").into());
@@ -428,8 +440,8 @@ async fn courts(pool: PgPool) -> (Place, sqlx::MySqlPool) {
 }
 
 #[sqlx::test]
-#[ignore = "needs MariaDB: run connect/mariadb.sh first"]
-async fn a_mariadb_is_read_the_same_way(pool: PgPool) {
+#[ignore = "needs MariaDB or MySQL: run connect/mariadb.sh first"]
+async fn mariadb_and_mysql_are_read_the_same_way(pool: PgPool) {
     let (p, theirs) = courts(pool).await;
     p.bring().await;
     assert_eq!((p.count("people.person").await, p.count("memberships.membership").await, p.count("people.person_note").await), (90, 90, 0));
@@ -522,9 +534,11 @@ impl std::io::Write for Log {
 }
 
 impl Log {
-    fn start(&self) -> tracing::subscriber::DefaultGuard {
-        let log = self.clone();
-        tracing::subscriber::set_default(tracing_subscriber::fmt().with_max_level(tracing::Level::TRACE).with_writer(move || log.clone()).finish())
+    /// With a single listener, a line that another test's thread reaches first would be switched off for all. The second one prevents that.
+    fn start(&self) -> (tracing::Dispatch, tracing::dispatcher::DefaultGuard) {
+        let listener =
+            |log: Self| tracing::Dispatch::new(tracing_subscriber::fmt().with_max_level(tracing::Level::TRACE).with_writer(move || log.clone()).finish());
+        (listener(Self::default()), tracing::dispatcher::set_default(&listener(self.clone())))
     }
     fn said(&self) -> String {
         String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
@@ -620,7 +634,7 @@ async fn a_saved_password_is_never_seen_again(pool: PgPool) {
     said.push(activity.bytes);
     drop(listening);
     let log = log.said();
-    assert!(log.len() > 1000);
+    assert!(log.len() > 1000, "{log}");
     let mut everywhere: Vec<(String, String)> = said.into_iter().map(|b| ("an answer".into(), String::from_utf8(b).unwrap())).collect();
     everywhere.push(("the log".into(), log));
     let tables: Vec<String> = sqlx::query_scalar(

@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::Asks::{Any, May};
-use super::Where::{Every, Its};
+use super::Where::Every;
 use super::{Route, none, person};
 
 /// Moving a club reaches what every club shares, so all of it takes the permission at every club.
@@ -13,6 +13,9 @@ pub fn routes() -> Vec<Route> {
         ("makeDeliveryKey", person(May("imports.run", Every)), none()),
         // A key made for the source is enough as well, and only for that source.
         ("nextDelivery", May("imports.run", Every), none()),
+        ("listBalancesOut", May("imports.run", Every), none()),
+        ("decideBalanceOut", person(May("billing.write", Every)), json!({"decision": "left_out", "reason": "x"})),
+        ("sayNeverBilled", person(May("imports.run", Every)), json!({"name": "x", "memberships": ["x"]})),
         ("listConnections", May("imports.run", Every), none()),
         ("saveConnection", person(May("imports.run", Every)), json!({"engine": "postgres", "host": "x", "port": 0, "database": "x", "user": "x"})),
         ("useConnection", May("imports.run", Every), json!({"do": "stop"})),
@@ -29,10 +32,10 @@ pub fn routes() -> Vec<Route> {
         ("saveAsk", May("imports.run", Every), json!({"state": "x"})),
         ("settleChangeBack", May("people.write", Every), json!({"state": "x"})),
         ("listMoveClasses", May("schedule.read", Every), none()),
-        ("closeMove", May("settings.manage", Every), json!({"reason": "x"})),
+        ("closeMove", person(May("settings.manage", Every)), json!({"reason": "x"})),
         ("listMoveDays", May("imports.run", Every), none()),
         ("lookAtDay", May("imports.run", Every), none()),
-        ("dropMove", May("settings.manage", Every), json!({"reason": "x"})),
+        ("dropMove", person(May("settings.manage", Every)), json!({"reason": "x"})),
         ("freezeMove", May("imports.run", Every), json!({"frozen": true})),
         ("passGateOver", person(May("settings.manage", Every)), json!({"reason": "x"})),
         ("keepGate", May("settings.manage", Every), none()),
@@ -65,11 +68,13 @@ pub fn routes() -> Vec<Route> {
         ("listChangesBack", May("people.read", Every), none()),
         ("changesBackList", May("people.read", Every), none()),
         ("changesBackFile", May("export.read", Every), none()),
+        ("sayBillingIsOff", person(May("billing.write", Every)), json!({"payers": 1})),
         ("confirmOffBilling", person(May("billing.write", Every)), json!({"payers": 1})),
         ("listPayersToTakeOff", May("billing.read", Every), none()),
         ("payersToTakeOffFile", May("billing.read", Every), none()),
         ("listSharedBills", May("billing.read", Every), none()),
         ("sharedBillsFile", May("billing.read", Every), none()),
+        ("goOnWithSwitch", person(May("imports.run", Every)), none()),
         ("stopSwitch", person(May("imports.run", Every)), none()),
         ("listPayersApart", May("billing.read", Every), none()),
         ("sayHarborIsRight", person(May("billing.write", Every)), json!({"keys": [], "reason": "x"})),
@@ -77,6 +82,6 @@ pub fn routes() -> Vec<Route> {
         ("sayLastCharge", person(May("billing.write", Every)), json!({"payers": [], "settled": true, "reason": "x"})),
         ("sayWhoBilled", person(May("billing.write", Every)), json!({"memberships": [], "reason": "x"})),
         // Who runs a club is shown to whoever works there.
-        ("listRunBy", May("people.read", Its), none()),
+        ("listRunBy", Any(&["people.read", "billing.read"]), none()),
     ]
 }

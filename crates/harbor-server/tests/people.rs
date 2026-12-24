@@ -143,13 +143,17 @@ async fn a_company_pays_its_part_for_who_qualifies(pool: PgPool) {
     let again = ok(&c, "POST", &format!("{path}/people"), None, json!({ "people": [{ "email": "ADA@example.com" }] })).await;
     assert_eq!((again["added"].as_i64(), again["already"].as_i64()), (Some(0), Some(1)));
 
-    let ada = ok(&c, "POST", "/v1/memberships", None, ask(ADA)).await;
+    let ada = c.sell(ask(ADA)).await;
+    assert_eq!(ada.status, 201, "{}", ada.body);
+    let ada = ada.body;
     no(&c, "POST", "/v1/memberships", None, ask(BEN), "nobody in their household").await;
     let home = ok(&c, "POST", "/v1/households", None, json!({ "name": "Moss", "person_id": ADA })).await;
     let home =
         ok(&c, "POST", &format!("/v1/households/{}/people", home["id"].as_str().unwrap()), v(&home), json!({ "person_id": BEN, "role": "partner" })).await;
     ok(&c, "POST", &format!("/v1/households/{}/people", home["id"].as_str().unwrap()), v(&home), json!({ "person_id": CAM, "role": "other" })).await;
-    let ben = ok(&c, "POST", "/v1/memberships", None, ask(BEN)).await;
+    let ben = c.sell(ask(BEN)).await;
+    assert_eq!(ben.status, 201, "{}", ben.body);
+    let ben = ben.body;
     no(&c, "POST", "/v1/memberships", None, ask(CAM), "used up").await;
 
     // Ada leaves the job. Both lose the company's part tomorrow.

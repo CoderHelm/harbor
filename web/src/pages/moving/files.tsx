@@ -1,10 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, local, many, moment } from "../../format";
+import { HOSTED } from "../../hosting";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Problem, Section, TextButton } from "../../ui";
+import { columnOf, plainly } from "../plainly";
 import { send } from "../send";
+import { Actions } from "./actions";
 import { Connect } from "./connect";
 import { failure, match, type Move, other, useDo, viewOf } from "./use";
 import { Why } from "./why";
@@ -24,6 +27,8 @@ export function Files({ move: m }: { move: Move }) {
   return <Follow move={m} source={m.source} feed={feeds.data.find((f) => f.source === m.source)} />;
 }
 
+const late: Record<string, string> = { none_came: "None came.", not_checked: "One came, and Harbor did not come to the end of checking or loading it.", waits: "One came and needs attention." };
+
 function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: Feed }) {
   const go = useNavigate();
   const picker = useRef<HTMLInputElement>(null);
@@ -34,28 +39,30 @@ function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: 
     if (!files.length) return;
     setError(undefined);
     setSending(many(files.length, "file"));
-    try { go(`/move/${await send(files, () => {}, feed && !feed.stopped_at ? { source, whole: true, taken_at: new Date().toISOString() } : undefined)}`); } catch (e) { setError(e); setSending(undefined); }
+    try { go(`/move/${await send(files, () => {}, feed && !feed.stopped_at ? { source, whole: true } : undefined)}`); } catch (e) { setError(e); setSending(undefined); }
   };
   return (
     <>
-      <div className="lead">
-        <p>{!feed ? "Until the switch Harbor can follow your current system by itself, so that the copy is never old." : feed.stopped_at ? <Problem>Regular updates are stopped.</Problem> : <>{feed.data_from ? <>The newest data is from {moment(feed.data_from)}, {ago(feed.data_from)}. </> : "Nothing came yet. "}{feed.late && <Problem>The next delivery is overdue. </Problem>}{feed.full_late && <Problem>A complete delivery is overdue, so a deleted member may still be shown.</Problem>}</>}</p>
-        <div className="actions">
-          <Button onClick={() => setEditing(true)}>{feed ? "Change the updates" : "Set up regular updates"}</Button>
-          <Button kind="main" busy={Boolean(sending)} onClick={() => picker.current?.click()}>{sending ? `Sending ${sending}` : "Send files now"}</Button>
-          <input ref={picker} type="file" multiple hidden data-testid="delivery" onChange={(e) => { deliver([...(e.target.files ?? [])]); e.target.value = ""; }} />
-        </div>
-      </div>
+      <Actions>
+        <Button onClick={() => setEditing(true)}>{feed ? "Change the updates" : "Set up regular updates"}</Button>
+        <Button kind="main" busy={Boolean(sending)} onClick={() => picker.current?.click()}>{sending ? `Sending ${sending}` : "Send files now"}</Button>
+        <input ref={picker} type="file" multiple hidden data-testid="delivery" onChange={(e) => { deliver([...(e.target.files ?? [])]); e.target.value = ""; }} />
+      </Actions>
+      <p className="lead">{!feed ? "Until the switch Harbor can follow your current system by itself, so that the copy is never old." : feed.stopped_at ? <Problem>Regular updates are stopped.</Problem> : <>{feed.data_from ? <>The newest data is from {moment(feed.data_from)}, {ago(feed.data_from)}. </> : "Nothing came yet. "}{feed.late && <Problem>The next delivery is overdue. {late[feed.late_why ?? ""]} {feed.not_taken} </Problem>}{feed.full_late && <Problem>A complete delivery is overdue, so a deleted member may still be shown.</Problem>}</>}</p>
       {error !== undefined && <Failed error={error} />}
       {feed && (
-        <Section title="How the updates come">
+        <Section title="Update schedule">
           <Facts rows={[
             ["Expected", everyWord(feed.every_minutes)],
             ["All of it", `${feed.full_every_days === 1 ? "Every day" : `Every ${many(feed.full_every_days, "day")}`}${feed.last_whole ? `, last ${ago(feed.last_whole)}` : ", none yet"}`],
             ["Held when", `More than ${feed.shrink_percent}% of a file is gone, it is older than what is here, or it has a word nobody has seen`],
-            ["Who comes", feed.chosen ? [feed.chosen.people?.length && many(feed.chosen.people.length, "member"), feed.chosen.plans?.length && many(feed.chosen.plans.length, "plan"), feed.chosen.clubs?.length && many(feed.chosen.clubs.length, "club")].filter(Boolean).join(", ") + ", with everyone who has to come along" : "Everyone"],
-            ["By command", <code key="c">harbor import deliver &lt;folder&gt; --source {source}</code>],
-            ["Into storage", <code key="s">incoming/{source}/&lt;new folder&gt;/, ready.json last</code>],
+            ["People included", feed.chosen ? [feed.chosen.people?.length && many(feed.chosen.people.length, "member"), feed.chosen.plans?.length && many(feed.chosen.plans.length, "plan"), feed.chosen.clubs?.length && many(feed.chosen.clubs.length, "club")].filter(Boolean).join(", ") + ", with everyone who has to come along" : "Everyone"],
+            // One team of many reaches neither the server nor its storage.
+            ...(HOSTED ? [] : [
+              ["By command", <code key="c">harbor import deliver &lt;folder&gt; --source {source}</code>],
+              ["Into storage", <code key="s">incoming/{source}/&lt;new folder&gt;/, ready.json last</code>],
+            ] as [string, ReactNode][]),
+            ["By a program", <a key="p" href="https://github.com/CoderHelm/harbor/blob/main/docs/moving/by-a-program.md" target="_blank" rel="noreferrer">A key and a few requests</a>],
           ]} />
         </Section>
       )}
@@ -68,15 +75,15 @@ function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: 
 }
 
 function Deliveries({ source, feed }: { source: string; feed?: Feed }) {
-  const q = useQuery({ queryKey: ["feeds", source, "deliveries"], queryFn: () => ask(api.GET("/v1/feeds/{source}/deliveries", { params: { path: { source } } })), refetchInterval: (x) => (x.state.data?.some((i) => ["checking", "loading"].includes(i.state)) ? 2000 : 60_000), enabled: Boolean(feed) });
+  const q = useQuery({ queryKey: ["feeds", source, "deliveries"], queryFn: () => ask(api.GET("/v1/feeds/{source}/deliveries", { params: { path: { source } } })), refetchInterval: (x) => (x.state.data?.some((i) => i.loads_itself || ["checking", "loading"].includes(i.state)) ? 2000 : 60_000), enabled: Boolean(feed) });
   if (!feed) return null;
   const held = q.data?.filter((i) => i.state === "ready" && i.held_why.length > 0) ?? [];
   const sum = (i: Import, of: "created" | "updated" | "missing") => i.counts.reduce((n, c) => n + c[of], 0);
-  const words: Record<string, string> = { checking: "Checking", mapping: "Has a question", loading: "Loading", done: "Loaded", failed: "Stopped", ready: "Waits for you", receiving: "Not finished" };
+  const words: Record<string, string> = { checking: "Checking", mapping: "Has a question", loading: "Loading", done: "Loaded", failed: "Stopped", ready: "Needs attention", receiving: "Not finished" };
   return (
     <>
       {held[0] && (
-        <Now problem title={held.length === 1 ? "A delivery waits for you" : `${count(held.length)} deliveries wait for you`} action={<LinkButton to={`/move/${held[0].id}`}>Open it</LinkButton>}>
+        <Now problem title={held.length === 1 ? "A delivery needs attention" : `${count(held.length)} deliveries need attention`} action={<LinkButton to={`/move/${held[0].id}`}>Open it</LinkButton>}>
           {held[0].held_why.map((w) => <p key={w}>{local(w)}</p>)}
           <p>Nothing of it was loaded.</p>
         </Now>
@@ -88,7 +95,7 @@ function Deliveries({ source, feed }: { source: string; feed?: Feed }) {
             columns={[
               { name: "What changed", cell: (i) => (i.state !== "done" ? null : [sum(i, "created") && `${count(sum(i, "created"))} new`, sum(i, "updated") && `${count(sum(i, "updated"))} changed`, i.whole && sum(i, "missing") && `${count(sum(i, "missing"))} missing there`].filter(Boolean).join(", ") || "Nothing") },
               { name: "Refused", right: true, cell: (i) => count(i.counts.reduce((n, c) => n + c.refused, 0)) },
-              { name: "Status", phone: true, right: true, cell: (i) => (["failed", "ready", "mapping"].includes(i.state) ? <Problem>{words[i.state]}</Problem> : words[i.state] ?? i.state) },
+              { name: "Status", phone: true, right: true, cell: (i) => (i.state === "failed" ? <Problem>{words[i.state]}</Problem> : i.loads_itself ? words.checking : words[i.state] ?? i.state) },
             ]}
           />
         )}
@@ -107,17 +114,21 @@ function Refusals({ move: m }: { move: Move }) {
       {nobody && <p><Problem>{nobody.message}</Problem> <Link className="link" to={viewOf(m.id, "switch")}>Go to Switch</Link></p>}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.length ? <p className="quiet">{nobody ? "No other rows in the last complete import." : "None in the last complete import."}</p> : (
         <List
-          label="Refused rows" first="What is wrong" rows={q.data} id={(r) => r.key} name={(r) => r.message} sub={(r) => `${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}`}
+          headed label="Refused rows" first="What is wrong" rows={q.data} id={(r) => r.key} name={(r) => plainly(r.message)} sub={(r) => [`${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}`, columnOf(r.message)].filter(Boolean).join(", ")}
           columns={[
             { name: "Rows", right: true, cell: (r) => count(r.rows) },
-            { name: "Reason", phone: true, wraps: true, cell: (r) => (r.reason ? <>{r.reason}<small>{r.reason_by}</small></> : <Problem>None yet</Problem>) },
-            { name: "Say why", quiet: true, right: true, cell: (r) => <TextButton onClick={() => setAbout(r)}>{r.reason ? "Change" : "Say why"}<span className="hidden"> {r.message}</span></TextButton> },
+            { name: "Reason", phone: true, wraps: true, cell: (r) => (
+              <>
+                {r.reason ? <>{r.reason}<small>{r.reason_by}</small></> : "None yet"}
+                <span className="line"><TextButton onClick={() => setAbout(r)}>{r.reason ? "Change" : "Add reason"}<span className="hidden"> {plainly(r.message)}</span></TextButton></span>
+              </>
+            ) },
           ]}
         />
       )}
       {about && (
         <Why title={`Leave ${many(about.rows, "row")} out`} does="Leave out" busy={say.isPending} error={say.error} onClose={() => setAbout(undefined)} onSay={(r) => say.mutate(r)}>
-          <p>{about.message}</p>
+          <p>{plainly(about.message)}</p>
           <p>If it can be corrected, correct it in your current system and export again. A reason is for what should stay out.</p>
         </Why>
       )}
@@ -150,7 +161,7 @@ function FeedForm({ source, feed, onClose }: { source: string; feed?: Feed; onCl
           <Field label="Days between complete ones" name="full" type="number" min={1} max={31} required defaultValue={feed?.full_every_days ?? 7} error={at("full_every_days")} />
           <Field label="Hold it when this much is gone, %" name="shrink" type="number" min={1} max={99} required defaultValue={feed?.shrink_percent ?? 10} error={at("shrink_percent")} />
         </div>
-        <Choose label="Who comes" value={some ? "some" : "all"} onChange={(e) => setSome(e.target.value === "some")} hint={some ? "A copy to try with. They stay with your current system, and nobody is charged by Harbor." : undefined} error={at("chosen")}>
+        <Choose label="People included" value={some ? "some" : "all"} onChange={(e) => setSome(e.target.value === "some")} hint={some ? "A copy to try with. They stay with your current system, and nobody is charged by Harbor." : undefined} error={at("chosen")}>
           <option value="all">Everyone in the files</option><option value="some">Only some</option>
         </Choose>
         {some && (

@@ -174,7 +174,7 @@ impl Recipe {
                 format!("{at}: there is no such file in the import format. There are {}.", known.join(", "))
             })?;
             let kind = |column: &str| spec.columns.iter().find(|c| c.name == column).map(|c| c.kind);
-            let timed = |c: &str| c == "_changed" || matches!(kind(c), Some(Kind::Date | Kind::Timestamp));
+            let timed = |c: &str| c == "_changed" || matches!(kind(c), Some(Kind::Date | Kind::DateOrNever | Kind::Timestamp));
             if let Some(odd) = pull.minor.iter().find(|c| kind(c) != Some(Kind::Money)) {
                 return Err(format!("{at}.minor: {odd} is not an amount in this file."));
             }
@@ -183,7 +183,7 @@ impl Recipe {
                 spec: Some(spec),
                 select: select(&at, &pull.select)?,
                 clocks: clocks(&format!("{at}.clocks"), pull.clocks, timed)?,
-                days: clocks(&format!("{at}.days"), pull.days, |c| kind(c) == Some(Kind::Date))?,
+                days: clocks(&format!("{at}.days"), pull.days, |c| matches!(kind(c), Some(Kind::Date | Kind::DateOrNever)))?,
                 minor: pull.minor,
             });
         }

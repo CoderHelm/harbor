@@ -10,10 +10,10 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{hold, one};
+use super::{hold, noted, one};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin_change, expected_version};
+use crate::change::{Answer, begin_change, expected_version};
 use crate::error::{Error, Problem, Result, Sent};
 
 /// Two of each. These are the cases that go wrong first.
@@ -223,7 +223,7 @@ pub async fn pick(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
             .execute(&mut **tx)
             .await?;
     }
-    audit(tx, &caller.actor(), "move.sample_picked", ("move", id), None, None, Some(json!({ "people": picked.len() }))).await?;
+    noted(tx, &caller.actor(), "move.sample_picked", id, None, None, Some(json!({ "people": picked.len() }))).await?;
     let answer = Answer::new(StatusCode::OK, 1, &sample(tx, id, None).await?)?;
     change.finish(&app, answer).await
 }
@@ -266,7 +266,7 @@ pub async fn mark(State(app): State<App>, caller: Caller, Path((id, person)): Pa
         .bind(seen(&before.facts))
         .execute(&mut **tx)
         .await?;
-    audit(tx, &caller.actor(), "move.looked", ("move", id), Some(person), None, Some(json!({ "state": body.state }))).await?;
+    noted(tx, &caller.actor(), "move.looked", id, Some(person), None, Some(json!({ "state": body.state }))).await?;
     let now = sample(tx, id, Some(person)).await?.pop().ok_or_else(missing)?;
     let answer = Answer::new(StatusCode::OK, now.version, &now)?;
     change.finish(&app, answer).await

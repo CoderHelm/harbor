@@ -14,10 +14,10 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{MoveRow, hold, joins, one, reasons};
+use super::{MoveRow, hold, joins, noted, one, reasons};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin_change, event};
+use crate::change::{Answer, begin_change, event};
 use crate::error::{Error, Problem, Result, Sent};
 
 const MOST: usize = 200_000;
@@ -308,16 +308,7 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .bind(caller.actor())
         .execute(&mut **tx)
         .await?;
-    audit(
-        tx,
-        &caller.actor(),
-        "move.billing_compared",
-        ("move", id),
-        None,
-        None,
-        Some(json!({ "month": body.month, "same": sums.same, "differ": sums.differ })),
-    )
-    .await?;
+    noted(tx, &caller.actor(), "move.billing_compared", id, None, None, Some(json!({ "month": body.month, "same": sums.same, "differ": sums.differ }))).await?;
     event(tx, &caller.actor(), "move.billing_compared", ("move", id), 1, json!({ "month": body.month, "same": sums.same, "differ": sums.differ })).await?;
     let made = latest(tx, &about).await?.into_iter().find(|p| p.id == new).ok_or_else(|| Error::not_found("month"))?;
     let answer = Answer::new(StatusCode::CREATED, 1, &made)?;

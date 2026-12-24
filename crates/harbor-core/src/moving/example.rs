@@ -98,6 +98,7 @@ mod tests {
     use super::*;
     use crate::bring::{self, Recipe};
     use crate::check::{Known, Severity, check};
+    use crate::shares::billed;
 
     fn exports(folder: &Folder, part: &str) -> Folder {
         folder.iter().filter_map(|(n, b)| Some((n.strip_prefix(part)?.to_string(), b.clone()))).collect()
@@ -129,6 +130,8 @@ mod tests {
     fn the_guide_can_be_followed_with_the_example() {
         for today in [WRITTEN, NaiveDate::from_ymd_opt(2031, 1, 31).unwrap(), NaiveDate::from_ymd_opt(2028, 2, 29).unwrap()] {
             let all = example(today);
+            let mut known = Known::new();
+            billed::made_on(&mut known, today);
             let settled: Recipe = serde_json::from_slice(&all["mapping.json"]).unwrap();
             let mut folder = exports(&all, "exports/");
             let classes = bring::own(&mut folder);
@@ -151,7 +154,7 @@ mod tests {
             assert_eq!(made.left.len(), 1, "the one who only asked for a price");
             let mut whole = made.folder;
             whole.extend(classes);
-            let checked = check(&whole, &Known::new()).unwrap();
+            let checked = check(&whole, &known).unwrap();
             let refused = |file: &str| -> Vec<&str> {
                 checked.problems.iter().filter(|p| p.file == file && p.severity == Severity::Refused).filter_map(|p| p.old_id.as_deref()).collect()
             };
@@ -165,7 +168,7 @@ mod tests {
             let fixed = String::from_utf8(folder["Member List.csv"].clone()).unwrap().replace("13/32/1986", "11/12/1986");
             folder.insert("Member List.csv".into(), fixed.into_bytes());
             let made = bring::convert(&bring::read(&folder).unwrap(), &settled, today);
-            let checked = check(&made.folder, &Known::new()).unwrap();
+            let checked = check(&made.folder, &known).unwrap();
             let left: Vec<_> =
                 checked.problems.iter().filter(|p| p.severity == Severity::Refused && p.file == "memberships").map(|p| p.old_id.clone()).collect();
             assert_eq!(left, [Some("A-599".to_string())]);

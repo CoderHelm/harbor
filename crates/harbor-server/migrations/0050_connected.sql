@@ -269,19 +269,21 @@ CREATE FUNCTION platform.last_charge_open(account uuid) RETURNS boolean LANGUAGE
   SELECT EXISTS (SELECT 1 FROM platform.last_charge_now l WHERE l.account_id = account AND l.open)
 $$;
 
--- As in the migration of the switch, and nobody while their last payment in the other system has no certain end.
+-- The same for everything a person has at a club.
+CREATE FUNCTION platform.last_charge_waits(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM platform.last_charge_now l JOIN billing.account a ON a.id = l.account_id WHERE l.open AND a.person_id = person AND a.club_id = club)
+$$;
+
+-- As before, and nobody while their last payment in the other system has no certain end. That is a reason to wait, so it is
+-- not in platform.billed_by_harbor or platform.harbor_began.
 CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT CASE
-    WHEN EXISTS (SELECT 1 FROM platform.person_here WHERE person_id = person AND club_id = club AND ended_at IS NULL AND since IS NOT NULL)
-      THEN EXISTS (SELECT 1 FROM platform.person_here WHERE person_id = person AND club_id = club AND ended_at IS NULL AND charge_from <= now())
-    ELSE coalesce((SELECT runner = 'here' AND charge_from IS NOT NULL AND charge_from <= now() FROM platform.run_by WHERE club_id = club AND area = 'payments'), true)
-  END AND NOT EXISTS (SELECT 1 FROM platform.last_charge_now l JOIN billing.account a ON a.id = l.account_id WHERE l.open AND a.person_id = person AND a.club_id = club)
+  SELECT platform.harbor_began(club, person) AND NOT platform.credit_waits(club, person, NULL) AND NOT platform.last_charge_waits(club, person)
 $$;
 
 -- What a payer owes to Harbor alone, or null when nothing is billed elsewhere. A debt that the other system bills came over
 -- as the opening balance. It has to be paid there, or it is charged again.
 CREATE FUNCTION platform.owes_here(account uuid) RETURNS bigint LANGUAGE sql STABLE AS $$
-  SELECT CASE WHEN platform.may_charge(a.club_id, a.person_id) AND NOT platform.last_charge_open(a.id) THEN NULL
+  SELECT CASE WHEN platform.harbor_began(a.club_id, a.person_id) AND NOT platform.last_charge_waits(a.club_id, a.person_id) AND NOT platform.last_charge_open(a.id) THEN NULL
     ELSE greatest(0, (SELECT coalesce(sum(amount_minor), 0) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable')
       - greatest(0, coalesce((SELECT amount_minor FROM billing.opening_balance WHERE account_id = a.id), 0)))::bigint END
   FROM billing.account a WHERE a.id = account
@@ -306,7 +308,7 @@ $$;
 -- The rules of every step before this one hold, but one: money in the hand is not always taken. Written down only here, the
 -- other system would charge for it again. The same goes for a card at the desk, which is written down before the reader asks.
 CREATE OR REPLACE FUNCTION platform.guard_charge() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE payer uuid; r jsonb := to_jsonb(NEW);
+DECLARE payer record; r jsonb := to_jsonb(NEW);
 BEGIN
   IF TG_TABLE_NAME = 'invoice' AND (r ->> 'kind' <> 'invoice' OR r ->> 'period_start' IS NULL AND r ->> 'run_id' IS NULL) THEN
     RETURN NEW;
@@ -326,8 +328,11 @@ BEGIN
     END IF;
     RETURN NEW;
   END IF;
-  SELECT person_id INTO payer FROM billing.account WHERE id = NEW.account_id;
-  IF NOT platform.may_charge(NEW.club_id, payer) THEN
+  SELECT person_id, company_id INTO payer FROM billing.account WHERE id = NEW.account_id;
+  IF platform.credit_waits(NEW.club_id, payer.person_id, payer.company_id) THEN
+    RAISE EXCEPTION 'credit of this payer did not come in' USING ERRCODE = 'HB027';
+  END IF;
+  IF NOT platform.may_charge(NEW.club_id, payer.person_id) THEN
     RAISE EXCEPTION 'this payer may still be billed by the current system' USING ERRCODE = 'HB014';
   END IF;
   RETURN NEW;

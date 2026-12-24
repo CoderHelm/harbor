@@ -1,11 +1,11 @@
 ---
-menu: Errors and what to do
+menu: Errors
 description: Every kind of refusal the API can answer with, why it comes, and what your program should do.
 order: 40
 also: error status code problem json 400 401 403 404 409 412 422 428 429 500 rate limit too many requests failure
 ---
 
-# Errors, and what to do
+# Errors
 
 Every refusal has the same shape. `detail` is a sentence you can show to a person. `type` is for your program and does not change. `field` names the field at fault, when there is one.
 
@@ -45,6 +45,10 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 `conflict`: it cannot be done as things are now, such as booking somebody twice. `detail` says why. Show it. Do not repeat the request without a change.
 
+`no_price`: the plan has no published price for that club on that day, so it cannot be sold there. `GET /v1/plans-for-sale` lists the ones that can.
+
+`price_changed`: a newer price was published since you looked at a sale, a change of plan or a move to another club. Ask for the preview again, show the new price, and send its `plan_price` back as `shown`.
+
 `terms`: the terms of the plan say no. A person can decide to do it anyway.
 
 ## 412
@@ -59,7 +63,7 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 ## 428
 
-`version_needed`: the route needs `If-Match`. Read the record first and send its `version`. [How](keys-and-rules.md#change-only-what-you-have-read).
+`version_needed`: the route needs `If-Match`. Read the record first and send its `version`. [How](keys-and-rules.md#avoid-overwriting-changes).
 
 ## 429
 

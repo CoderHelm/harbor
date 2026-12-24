@@ -15,12 +15,12 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::turn::{Turn, turn};
-use super::{MoveRow, Why, csv_file, hold, joins, one};
+use super::{MoveRow, Why, csv_file, hold, joins, noted, one};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::invoices::{self, Invoice, Line, New};
 use crate::billing::{payments, settings};
-use crate::change::{Answer, audit, begin_change};
+use crate::change::{Answer, begin_change};
 use crate::error::{Error, Problem, Result, Sent};
 
 /// The shared bills of a switch, and a mark that is another one as soon as anything on the list is.
@@ -228,6 +228,17 @@ pub(super) async fn unsettled(db: &mut PgConnection, source: Option<&str>) -> Re
     }))
 }
 
+/// The import under which a person can write that nobody shares a bill, when that is what is missing.
+pub(super) async fn where_to_say(db: &mut PgConnection, source: Option<&str>) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole AND platform.shares_open($1) = 'not_said'
+         ORDER BY finished_at DESC, id DESC LIMIT 1",
+    )
+    .bind(source)
+    .fetch_optional(db)
+    .await?)
+}
+
 /// Refuses until it is settled who shares a bill. After the switch no file changes who pays any more.
 pub(super) async fn settled(db: &mut PgConnection, about: &MoveRow) -> Result<()> {
     unsettled(db, about.source.as_deref()).await?.map_or(Ok(()), |why| Err(Error::conflict(why)))
@@ -431,8 +442,9 @@ pub async fn bill(
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    let what = json!({ "part": part, "invoice_id": made.id, "membership_id": open.membership_id });
-    audit(tx, &actor, "move.part_billed", ("move", id), open.person_id, None, Some(what)).await?;
+    let what =
+        json!({ "part": part, "invoice_id": made.id, "membership_id": open.membership_id, "amount_minor": open.amount_minor, "currency": open.currency });
+    noted(tx, &actor, "move.part_billed", id, open.person_id, None, Some(what)).await?;
     let invoice = invoices::one(tx, made.id).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &invoice)?;
     change.finish(&app, answer).await
@@ -457,8 +469,8 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path((id, part)): Pat
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    let what = json!({ "part": part, "reason": why, "amount_minor": open.amount_minor, "membership_id": open.membership_id });
-    audit(tx, &actor, "move.part_waived", ("move", id), open.person_id, None, Some(what)).await?;
+    let what = json!({ "part": part, "reason": why, "amount_minor": open.amount_minor, "currency": open.currency, "membership_id": open.membership_id });
+    noted(tx, &actor, "move.part_waived", id, open.person_id, None, Some(what)).await?;
     let now: OpenPart = sqlx::query_as(crate::db::fixed(format!("{PARTS} AND x.id = $2"))).bind(id).bind(part).fetch_one(&mut **tx).await?;
     let answer = Answer::new(StatusCode::OK, 1, &now)?;
     change.finish(&app, answer).await

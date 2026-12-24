@@ -41,12 +41,12 @@ async fn joining_shows_the_price_first_and_then_sells_it(pool: PgPool) {
     let ask = json!({ "plan_id": FAMILY, "club_id": NORTH, "holder_id": ADA, "covers": [BEN, DOT], "payer_id": ADA, "starts_on": day(0), "reason": "Moved to the area" });
     let quote = c.desk.send("POST", "/v1/memberships/preview", Some(ask.clone())).await;
     assert_eq!(quote.status, 200, "{}", quote.body);
-    assert_eq!((quote.body["price_minor"].as_i64(), quote.body["list_minor"].as_i64()), (Some(12900), Some(12900)));
+    assert_eq!((quote.body["price_minor"].as_i64(), quote.body["plan_price"]["price_minor"].as_i64()), (Some(12900), Some(12900)));
     assert!(quote.body["warnings"].to_string().contains("Dot Moss is under 18 and nobody"), "{}", quote.body);
     assert_eq!(c.count("SELECT count(*) FROM memberships.membership").await, 3, "a preview saves nothing");
     assert_eq!(c.count("SELECT count(*) FROM billing.account").await, 1, "not even an account");
 
-    let r = c.post("/v1/memberships", None, ask).await;
+    let r = c.sell(ask).await;
     assert_eq!((r.status.as_u16(), r.body["state"].as_str()), (201, Some("active")), "{}", r.body);
     let held = c.read(r.body["id"].as_str().unwrap()).await;
     assert_eq!(held["people"].as_array().unwrap().len(), 3);
@@ -310,7 +310,7 @@ async fn only_a_person_changes_whose_card_is_charged(pool: PgPool) {
     // A key sells with a payer who is not the holder only when they pay for the holder already. Ada pays for Ben.
     let sell = |payer: &str| json!({ "plan_id": SOLO, "club_id": NORTH, "holder_id": BEN, "payer_id": payer, "starts_on": day(0), "reason": "Walked in" });
     refused(c.post("/v1/memberships", None, sell(EVE)).await);
-    let r = c.post("/v1/memberships", None, sell(ADA)).await;
+    let r = c.sell(sell(ADA)).await;
     assert_eq!(r.status, 201, "{}", r.body);
 }
 
@@ -759,7 +759,12 @@ async fn an_import_never_undoes_what_was_changed_here(pool: PgPool) {
     let files = |price: &str| {
         folder(&[
             ("plans", "id,name,billing_cadence,people_covered\nL1,Family,monthly,4\n"),
-            ("memberships", &format!("id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency\nM1,P1,C1,L1,active,2024-01-01,{price},USD\n")),
+            (
+                "memberships",
+                &format!(
+                    "id,payer_person_id,club_id,plan_id,state,starts_on,billed_through,amount,currency\nM1,P1,C1,L1,active,2024-01-01,2024-01-31,{price},USD\n"
+                ),
+            ),
             ("membership_people", "id,membership_id,person_id,role\nX1,M1,P1,holder\n"),
         ])
     };
@@ -771,7 +776,10 @@ async fn an_import_never_undoes_what_was_changed_here(pool: PgPool) {
     assert_eq!(c.read(&id.to_string()).await["price_minor"], json!(9900));
     let more = folder(&[
         ("plans", "id,name,billing_cadence,people_covered\nL1,Family,monthly,4\n"),
-        ("memberships", "id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency\nM1,P1,C1,L1,active,2024-01-01,129.00,USD\n"),
+        (
+            "memberships",
+            "id,payer_person_id,club_id,plan_id,state,starts_on,billed_through,amount,currency\nM1,P1,C1,L1,active,2024-01-01,2024-01-31,129.00,USD\n",
+        ),
         ("membership_people", "id,membership_id,person_id,role\nX1,M1,P1,holder\nX2,M1,P2,covered\n"),
     ]);
     let done = run_folder(&a, &more, "new person", true, &actor()).await.unwrap();

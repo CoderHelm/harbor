@@ -184,6 +184,7 @@ pub async fn look(app: &App) -> Result<()> {
     if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock($1)").bind(lock_key("look for deliveries")).fetch_one(&mut *tx).await? {
         return Ok(());
     }
+    imports::take_up(app, imports::STILL).await?;
     connections::settle(app).await?;
     connections::upkeep(app).await?;
     collect(app).await?;
@@ -205,7 +206,8 @@ pub async fn look(app: &App) -> Result<()> {
     .await?;
     let actor = json!({ "kind": "system", "name": "Harbor" });
     for (id, source) in late {
-        event(&mut tx, &actor, "import.late", ("feed", id), 1, json!({ "source": source })).await?;
+        let why = fetch(&mut tx, &source).await?.and_then(|f| f.late_why).unwrap_or_else(|| "none_came".into());
+        event(&mut tx, &actor, "import.late", ("feed", id), 1, json!({ "source": source, "why": why })).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -232,32 +234,44 @@ pub fn key(source: &str, name: &str, file: &str) -> String {
 }
 
 /// Says that every file of a delivery is there. Only then is it taken.
-pub async fn ready(files: &Files, source: &str, name: &str, ready: &Ready) -> anyhow::Result<()> {
-    files.put(&key(source, name, READY), serde_json::to_vec(ready)?).await
+pub async fn ready(files: &Files, source: &str, name: &str, ready: &Ready) -> anyhow::Result<String> {
+    let key = key(source, name, READY);
+    files.put(&key, serde_json::to_vec(ready)?).await?;
+    Ok(key)
 }
 
-/// Puts a delivery where the next look finds it. What says that it is complete goes last.
-pub async fn put(app: &App, source: &str, files: &Folder, whole: bool, taken_at: DateTime<Utc>) -> Result<String> {
+/// Puts a delivery where the next look finds it. When nobody says when it was made, that stays open. What says that it is complete goes last.
+pub async fn put(app: &App, source: &str, files: &Folder, whole: bool, taken_at: Option<DateTime<Utc>>) -> Result<String> {
     let followed: Option<i32> =
         sqlx::query_scalar("SELECT 1 FROM platform.feed WHERE source = $1 AND stopped_at IS NULL").bind(source).fetch_optional(&app.pool).await?;
     if followed.is_none() {
         return Err(Error::invalid("source", format!("Nobody set up regular updates from {source} yet, or they were stopped.")));
     }
-    let name = taken_at.format("%Y%m%dT%H%M%S%3fZ").to_string();
+    let name = taken_at.unwrap_or_else(Utc::now).format("%Y%m%dT%H%M%S%3fZ").to_string();
     for (file, bytes) in files.iter().filter(|f| f.0 != READY) {
         app.files.put(&key(source, &name, file), bytes.clone()).await?;
     }
-    ready(&app.files, source, &name, &Ready { whole, taken_at: Some(taken_at), refreshed: false }).await?;
+    ready(&app.files, source, &name, &Ready { whole, taken_at, refreshed: false }).await?;
     Ok(name)
 }
 
 async fn collect(app: &App) -> Result<()> {
+    // A copy of the demo has no such folder, and nobody sends it anything.
+    if app.place.is_some() {
+        return Ok(());
+    }
     let mut folders: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for key in app.files.list(INCOMING).await? {
+    let there: Vec<String> = match &app.team {
+        None => app.files.list(INCOMING).await?,
+        // A team on a server with others has no such folder, and may not look through one. It has what the reader brought it.
+        Some(_) => sqlx::query_scalar("SELECT unnest(brought) FROM platform.connection").fetch_all(&app.pool).await?,
+    };
+    for key in there {
         if let Some((folder, _)) = key.rsplit_once('/') {
             folders.entry(folder.into()).or_default().push(key);
         }
     }
+    let mut not_taken: BTreeMap<String, String> = BTreeMap::new();
     for (folder, mut keys) in folders {
         let ready = format!("{folder}/{READY}");
         let mut parts = folder[INCOMING.len() - 1..].trim_start_matches('/').split('/');
@@ -270,6 +284,7 @@ async fn collect(app: &App) -> Result<()> {
             Ok(told) => told,
             Err(e) => {
                 tracing::warn!(%folder, error = %e, "a delivery says something that cannot be read");
+                not_taken.insert(source.into(), format!("The file {READY} in {name} cannot be read: {e}."));
                 continue;
             }
         };
@@ -291,20 +306,42 @@ async fn collect(app: &App) -> Result<()> {
         let id = Uuid::new_v8(id);
         let delivery = Delivery { source: source.into(), whole: told.whole, taken_at: told.taken_at, refreshed: told.refreshed };
         match take(app, id, name, &delivery, files).await {
-            Ok(true) => app.start(Job::Check(id)).await?,
+            Ok(true) => {
+                app.start(Job::Check(id)).await?;
+                continue;
+            }
+            // Nothing is removed before the import has come to an end or a person has to look at it.
+            Ok(false) if at_work(app, id).await? => continue,
             Ok(false) => {}
             // Left where it is, so nothing is lost while nobody follows this source.
             Err(Error::Told(p)) => {
                 tracing::warn!(%folder, why = %p.detail, "a delivery was not taken");
+                not_taken.insert(source.into(), p.detail);
                 continue;
             }
             Err(e) => return Err(e),
         }
-        for key in keys.iter().chain([&ready]) {
+        keys.push(ready);
+        for key in &keys {
             app.files.remove(key).await?;
         }
+        if app.team.is_some() {
+            sqlx::query("UPDATE platform.connection SET brought = ARRAY(SELECT k FROM unnest(brought) k WHERE k <> ALL($1)) WHERE brought && $1")
+                .bind(&keys)
+                .execute(&app.pool)
+                .await?;
+        }
     }
+    sqlx::query("UPDATE platform.feed SET not_taken = $1 ->> source WHERE not_taken IS DISTINCT FROM ($1 ->> source)")
+        .bind(json!(not_taken))
+        .execute(&app.pool)
+        .await?;
     Ok(())
+}
+
+async fn at_work(app: &App, batch: Uuid) -> Result<bool> {
+    let open = "SELECT state IN ('checking', 'loading') OR state = 'ready' AND held_why = '{}' FROM platform.import_batch WHERE id = $1";
+    Ok(sqlx::query_scalar(open).bind(batch).fetch_one(&app.pool).await?)
 }
 
 /// Stores a delivery as an import. False when it was taken before.
@@ -367,6 +404,11 @@ pub struct Feed {
     pub last_whole: Option<DateTime<Utc>>,
     /// No delivery was loaded for more than twice the expected time.
     pub late: bool,
+    /// Why it is late: `none_came`, `not_checked` when one came whose check or load did not come to its end, or `waits` when one
+    /// waits for a person.
+    pub late_why: Option<String>,
+    /// Why a delivery that lies in the folder could not be taken.
+    pub not_taken: Option<String>,
     /// A full comparison is overdue, so a deleted member may still be shown.
     pub full_late: bool,
     /// Deliveries that wait for a person.
@@ -376,11 +418,15 @@ pub struct Feed {
 
 const FEEDS: &str = "SELECT f.id, f.source, f.every_minutes, f.full_every_days, f.shrink_percent, f.chosen, f.stopped_at, f.version, l.data_from, l.last_whole,
       f.stopped_at IS NULL AND coalesce(l.loaded, f.created_at) < now() - make_interval(mins => f.every_minutes * 2) AS late,
+      CASE WHEN f.stopped_at IS NULL AND coalesce(l.loaded, f.created_at) < now() - make_interval(mins => f.every_minutes * 2)
+        THEN coalesce(n.why, CASE WHEN f.not_taken IS NOT NULL THEN 'not_checked' END, 'none_came') END AS late_why, f.not_taken,
       f.stopped_at IS NULL AND coalesce(l.last_whole, f.created_at) < now() - make_interval(days => f.full_every_days, mins => f.every_minutes) AS full_late,
       (SELECT count(*) FROM platform.import_batch w WHERE w.feed_id = f.id AND (w.state IN ('mapping', 'failed') OR w.state = 'ready' AND w.held_why <> '{}')
          AND w.created_at > coalesce(l.loaded, '-infinity')) AS waiting
     FROM platform.feed f LEFT JOIN LATERAL (SELECT max(b.finished_at) AS loaded, max(coalesce(b.taken_at, b.created_at)) AS data_from,
-      max(coalesce(b.taken_at, b.created_at)) FILTER (WHERE b.whole) AS last_whole FROM platform.import_batch b WHERE b.source = f.source AND b.state = 'done') l ON true";
+      max(coalesce(b.taken_at, b.created_at)) FILTER (WHERE b.whole) AS last_whole FROM platform.import_batch b WHERE b.source = f.source AND b.state = 'done') l ON true
+    LEFT JOIN LATERAL (SELECT CASE WHEN w.state = 'mapping' OR w.state = 'ready' AND w.held_why <> '{}' THEN 'waits' ELSE 'not_checked' END AS why FROM platform.import_batch w
+      WHERE w.feed_id = f.id AND w.state NOT IN ('receiving', 'done') AND w.created_at > coalesce(l.loaded, '-infinity') ORDER BY w.created_at DESC LIMIT 1) n ON true";
 
 pub(crate) async fn fetch(db: &mut PgConnection, source: &str) -> Result<Option<Feed>> {
     Ok(sqlx::query_as(crate::db::fixed(format!("{FEEDS} WHERE f.source = $1"))).bind(source).fetch_optional(db).await?)

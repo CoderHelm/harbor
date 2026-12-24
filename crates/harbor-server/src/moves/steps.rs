@@ -11,10 +11,11 @@ use sqlx::{FromRow, PgConnection, Row as _};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{MoveRow, asks_now, feeds, hold, joins, one, payers, proof, reasons, shares};
+use super::{MoveRow, asks_now, balances, feeds, hold, joins, noted, one, payers, proof, reasons, shares};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin_change, event};
+use crate::change::{Answer, begin_change, event};
+use crate::content::new_member_prices_step;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::Reconcile;
 
@@ -23,6 +24,8 @@ pub struct InTheWay {
     pub message: String,
     /// Where to deal with it: the key of a step.
     pub step: String,
+    /// The import to open, when it is dealt with there.
+    pub import_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -33,11 +36,13 @@ pub struct StepNow {
     pub who: String,
     /// What shows that it is done.
     pub proof: String,
-    /// `done`, `doing` or `waiting`.
+    /// `done`, `doing`, `waiting`, or `wrong` when Harbor has seen a fault in it that somebody has to deal with. A step that was done can become `wrong` with a newer file.
     pub state: String,
     /// What Harbor sees now.
     pub evidence: String,
     pub in_the_way: Vec<InTheWay>,
+    /// What to know before this step. None of it stops you.
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -52,13 +57,8 @@ pub struct Gate {
     pub passed_over_by: Option<String>,
 }
 
-const GATES: &[(&str, &str)] = &[
-    ("data", "The data agrees"),
-    ("billing", "Billing matches"),
-    ("payments", "Every payer can be charged"),
-    ("staff", "Desk staff are trained and signed in"),
-    ("back", "Going back was rehearsed"),
-];
+const GATES: &[(&str, &str)] =
+    &[("data", "Data comparison"), ("billing", "Billing comparison"), ("payments", "Payment methods"), ("staff", "Desk staff ready"), ("back", "Rehearsal")];
 
 /// Rows refused for the same reason.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
@@ -78,14 +78,14 @@ pub struct Refused {
     pub reason_by: Option<String>,
 }
 
-/// Refused rows by what is wrong, without the rows of `apart`, which are answered there membership by membership.
+/// Refused rows by what is wrong, without the rows of `apart` and the balances, which are answered one by one.
 pub(crate) async fn refused_groups(db: &mut PgConnection, about: &MoveRow, apart: &[payers::PayersApart]) -> Result<Vec<Refused>> {
     let (files, lines): (Vec<&str>, Vec<i64>) = apart.iter().flat_map(|a| &a.rows).map(|r| (r.file.as_str(), r.line as i64)).unzip();
     let mut groups: Vec<Refused> = sqlx::query_as(
         "SELECT coalesce(their_file, file) AS file, column_name AS \"column\", message, count(*) AS rows, coalesce((array_agg(coalesce(their_line, line) ORDER BY line) FILTER (WHERE line IS NOT NULL))[1:10], '{}') AS lines
          -- A person who is refused takes the phone number on the same line along. That is one thing to look at, and the first problem is the cause.
          FROM (SELECT DISTINCT ON (coalesce(their_file, file), coalesce(their_line, line, -id)) * FROM platform.import_problem
-           WHERE severity = 'refused' AND batch_id = (SELECT id FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC, id DESC LIMIT 1)
+           WHERE severity = 'refused' AND file <> 'balances' AND batch_id = (SELECT id FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC, id DESC LIMIT 1)
              AND NOT EXISTS (SELECT 1 FROM unnest($2::text[], $3::bigint[]) a(file, line) WHERE a.file = coalesce(import_problem.their_file, import_problem.file) AND a.line = coalesce(import_problem.their_line, import_problem.line))
            ORDER BY coalesce(their_file, file), coalesce(their_line, line, -id), id) p
          GROUP BY 1, 2, 3 ORDER BY 4 DESC, 1, 3",
@@ -107,16 +107,19 @@ pub(crate) async fn refused_groups(db: &mut PgConnection, about: &MoveRow, apart
 
 struct Found {
     done: bool,
+    /// A fault that Harbor has seen, and not only something still to do.
+    wrong: bool,
     evidence: String,
     way: Vec<InTheWay>,
+    warnings: Vec<String>,
 }
 
 fn found(done: bool, evidence: impl Into<String>) -> Found {
-    Found { done, evidence: evidence.into(), way: Vec::new() }
+    Found { done, wrong: false, evidence: evidence.into(), way: Vec::new(), warnings: Vec::new() }
 }
 
 fn way(found: &mut Found, step: &str, message: impl Into<String>) {
-    found.way.push(InTheWay { message: message.into(), step: step.into() });
+    found.way.push(InTheWay { message: message.into(), step: step.into(), import_id: None });
 }
 
 fn count(n: i64, one: &str, many: &str) -> String {
@@ -134,8 +137,16 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     let asks = asks_now(db, about).await?;
     let wanted: Vec<&str> = asks.iter().filter(|a| a.needed && !matches!(a.state.as_str(), "here" | "none")).map(|a| a.label.as_str()).collect();
     let here = asks.iter().filter(|a| a.state == "here").count();
-    let mut collect =
-        found(wanted.is_empty(), if here == 0 { "Nothing has come in yet.".into() } else { format!("{here} of {} kinds of data are here.", asks.len()) });
+    let optional = asks.iter().filter(|a| !a.needed && !matches!(a.state.as_str(), "here" | "none")).count() as i64;
+    let mut collect = found(
+        wanted.is_empty(),
+        match (here, wanted.len(), optional) {
+            (0, 1.., _) => "Nothing has come in yet.".into(),
+            (_, 0, 0) => "Everything needed is here.".into(),
+            (_, 0, n) => format!("Everything needed is here. {} missing.", count(n, "optional kind is", "optional kinds are")),
+            (_, n, _) => format!("{here} of {} kinds of data are here. {} missing.", asks.len(), count(n as i64, "needed one is", "needed ones are")),
+        },
+    );
     if !wanted.is_empty() {
         way(&mut collect, "collect", format!("Still needed: {}.", wanted.join(", ")));
     }
@@ -163,8 +174,10 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     steps.push(matched);
 
     let apart = payers::all(db, about, None).await?;
-    let nobody = apart.iter().filter(|a| a.says == "nobody" && a.reason.is_none()).count() as i64;
+    let nobody = apart.iter().filter(|a| a.nobody_pays() && a.reason.is_none()).count() as i64;
     let refused = refused_groups(db, about, &apart).await?;
+    let lost = balances::waits(db, about, None).await?;
+    let decide = if lost.is_some() { balances::where_to_decide(db, about.source.as_deref()).await? } else { None };
     let open: Vec<&Refused> = refused.iter().filter(|r| r.reason.is_none()).collect();
     let last = sqlx::query(
         "SELECT reconcile, finished_at FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC LIMIT 1",
@@ -172,9 +185,12 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     .bind(&about.source)
     .fetch_optional(&mut *db)
     .await?;
+    // Files that were loaded before make this a step that was done.
+    steps[1].wrong = last.is_some() && matches!(state.as_str(), "failed" | "mapping");
     let mut check = match (&last, open.len()) {
         (None, _) => found(false, "Nothing was loaded yet."),
-        (_, 0) if nobody > 0 => found(false, format!("{} would be billed by nobody.", count(nobody, "membership", "memberships"))),
+        (_, 0) if nobody > 0 => found(false, format!("{} would not be billed by either system.", count(nobody, "membership", "memberships"))),
+        (_, 0) if lost.is_some() => found(false, "Balances did not come in."),
         (_, 0) if refused.is_empty() => found(true, "No row was refused."),
         (_, 0) => found(true, format!("{} refused, each with a reason.", count(refused.iter().map(|r| r.rows).sum(), "row was", "rows were"))),
         (_, n) => found(
@@ -182,12 +198,18 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
             format!(
                 "{} refused for {}.",
                 count(open.iter().map(|r| r.rows).sum(), "row was", "rows were"),
-                count(n as i64, "reason nobody has looked at", "reasons nobody has looked at")
+                count(n as i64, "reason not reviewed", "reasons not reviewed")
             ),
         ),
     };
     if nobody > 0 && last.is_some() {
-        way(&mut check, "switch", format!("{} would be billed by nobody. Look at each under Switch.", count(nobody, "membership", "memberships")));
+        way(&mut check, "switch", format!("{} would not be billed by either system. Look at each under Switch.", count(nobody, "membership", "memberships")));
+    }
+    if let Some(why) = lost.as_ref().filter(|_| last.is_some()) {
+        way(&mut check, "balances", why.clone());
+        if let Some(w) = check.way.last_mut() {
+            w.import_id = decide;
+        }
     }
     for r in open.iter().take(3) {
         way(&mut check, "check", format!("{}: {} ({}).", r.file, r.message.trim_end_matches('.'), count(r.rows, "row", "rows")));
@@ -196,6 +218,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         check.evidence += &format!(" {}", s.in_words());
     }
     let check_done = check.done;
+    check.wrong = last.is_some() && !check_done;
     steps.push(check);
 
     let proof: Option<Reconcile> = last.as_ref().and_then(|r| r.get::<Option<Value>, _>("reconcile")).map(serde_json::from_value).transpose()?;
@@ -207,6 +230,9 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     let mut trial = match (&proof, &club) {
         (None, _) => found(false, "Nothing was loaded yet."),
         (_, None) => found(false, format!("No club called {} was in the files.", about.name)),
+        (Some(p), _) if agrees && p.files.iter().any(|f| f.refused > 0) => {
+            found(true, "Every row that came in is accounted for, and its money is the same on both sides.")
+        }
         _ if agrees => found(true, "Every row is accounted for and the money is the same on both sides."),
         _ => found(false, "Harbor and the files do not agree."),
     };
@@ -214,6 +240,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         way(&mut trial, "trial", "Correct the name of this move, or choose its club.");
     }
     let trial_done = trial.done;
+    trial.wrong = proof.is_some() && club.is_some() && !agrees;
     steps.push(trial);
 
     let (picked, right, wrong): (i64, i64, i64) = sqlx::query_as(
@@ -223,6 +250,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     .fetch_one(&mut *db)
     .await?;
     let mut look = found(picked > 0 && right == picked, if picked == 0 { "Nobody was picked yet.".into() } else { format!("{right} of {picked} are right.") });
+    look.wrong = wrong > 0;
     if wrong > 0 {
         way(&mut look, "look", format!("{} still wrong.", count(wrong, "member is", "members are")));
     }
@@ -232,6 +260,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
 
     let billing = proof::standing(db, about).await?;
     let mut prove = found(billing.proved, billing.evidence);
+    prove.wrong = !billing.open.is_empty();
     for m in billing.open {
         way(&mut prove, "billing", m);
     }
@@ -247,6 +276,21 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     }
     steps.push(prove);
 
+    let sale = match about.club_id {
+        Some(club) => Some(new_member_prices_step(db, Some(&[club])).await?),
+        None => None,
+    };
+    let mut prices = match &sale {
+        Some(s) if s.total == 0 => found(false, "No plan has members here yet."),
+        Some(s) => found(s.done, format!("{} of {} published. Members who came along keep their own price.", s.published, s.total)),
+        None => found(false, "Nothing was loaded yet."),
+    };
+    let no_price = sale.and_then(|s| s.warning);
+    if let Some(why) = no_price.as_ref().filter(|_| !prices.done) {
+        way(&mut prices, "prices", why.clone());
+    }
+    steps.push(prices);
+
     let (rehearsed, unsettled): (bool, i64) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM platform.move_turn WHERE move_id = $1 AND rehearsal AND what = 'club' AND state = 'back'),
            (SELECT count(*) FROM platform.move_change c JOIN platform.move_turn t ON t.id = c.turn_id WHERE c.move_id = $1 AND c.state = 'open' AND t.rehearsal)",
@@ -255,10 +299,11 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     .fetch_one(&mut *db)
     .await?;
     let mut rehearse = match (rehearsed, unsettled) {
-        (false, _) => found(false, "No rehearsal went there and back yet."),
+        (false, _) => found(false, "No completed rehearsal."),
         (_, 0) => found(true, "A rehearsal went there and back, and every change made in it is dealt with."),
         (_, n) => found(false, format!("A rehearsal went there and back. {} not in your current system yet.", count(n, "change is", "changes are"))),
     };
+    rehearse.wrong = unsettled > 0;
     if unsettled > 0 {
         way(&mut rehearse, "rehearse", "Type the changes into your current system, or mark them as only for Harbor.");
     }
@@ -279,7 +324,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     let listed = payers.iter().filter(|p| !p.ready()).count() as i64;
     let payments = match (payers.len(), listed) {
         (0, _) => found(club.is_some() && trial_done, "Nobody here pays by the month or the year."),
-        (n, 0) => found(true, format!("All {n} payers are matched with the payment provider, pay by invoice or are excused by name.")),
+        (n, 0) => found(true, format!("All {n} payers are matched with the payment provider, pay by invoice or are exempt, each by name.")),
         (n, _) => found(false, format!("{listed} of {n} payers cannot be charged yet. They are not matched with the payment provider.")),
     };
     let (staff, ready): (i64, i64) = sqlx::query_as(
@@ -289,11 +334,8 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     .bind(about.id)
     .fetch_one(&mut *db)
     .await?;
-    let staff = if staff == 0 {
-        found(false, "Nobody is on the list of desk staff yet.")
-    } else {
-        found(staff == ready, format!("{ready} of {staff} are trained and have signed in."))
-    };
+    let staff =
+        if staff == 0 { found(false, "No desk staff listed.") } else { found(staff == ready, format!("{ready} of {staff} are trained and have signed in.")) };
     let passes: Vec<(String, String, Value)> =
         sqlx::query_as("SELECT gate, reason, actor FROM platform.move_pass WHERE move_id = $1 AND ended_at IS NULL").bind(about.id).fetch_all(&mut *db).await?;
     let gates: Vec<Gate> = GATES
@@ -318,11 +360,21 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         None => found(switched, "Your current system is still in charge."),
     };
     if !switched {
+        switch.warnings.extend(no_price);
         for g in gates.iter().filter(|g| !g.passed && g.passed_over.is_none()) {
             way(&mut switch, "switch", format!("{}: {}", g.title, g.evidence));
         }
+        if let Some(why) = lost {
+            way(&mut switch, "balances", why);
+            if let Some(w) = switch.way.last_mut() {
+                w.import_id = decide;
+            }
+        }
         if let Some(why) = shares::unsettled(db, about.source.as_deref()).await? {
             way(&mut switch, "check", why);
+            if let Some(w) = switch.way.last_mut() {
+                w.import_id = shares::where_to_say(db, about.source.as_deref()).await?;
+            }
         } else if let Some(why) = payers::changes_since(db, about.source.as_deref(), true).await? {
             way(&mut switch, "check", why);
         } else if let Some(why) = payers::in_words(&apart) {
@@ -346,6 +398,8 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
             // Steps after the first open one can be worked on already, but only that one is called next.
             let state = if f.done {
                 "done"
+            } else if f.wrong && about.state != "closed" {
+                "wrong"
             } else if reached {
                 "waiting"
             } else {
@@ -361,6 +415,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
                 state: state.into(),
                 evidence: f.evidence,
                 in_the_way: f.way,
+                warnings: f.warnings,
             }
         })
         .collect();
@@ -390,7 +445,15 @@ async fn current(db: &mut PgConnection, about: &MoveRow, explained: bool) -> Res
         format!("{good} of the last three deliveries went through. {old}"),
     );
     if feed.late {
-        way(&mut out, "current", "The next delivery is overdue.");
+        way(
+            &mut out,
+            "current",
+            match feed.late_why.as_deref() {
+                Some("waits") => "The next delivery is overdue. One came and needs attention.",
+                Some("not_checked") => "The next delivery is overdue. One came, and Harbor did not come to the end of checking or loading it.",
+                _ => "The next delivery is overdue. None came.",
+            },
+        );
     }
     if feed.full_late {
         way(&mut out, "current", "A complete delivery is overdue, so somebody who was deleted there may still be shown.");
@@ -398,6 +461,8 @@ async fn current(db: &mut PgConnection, about: &MoveRow, explained: bool) -> Res
     if feed.waiting > 0 {
         way(&mut out, "current", format!("{} for you to look at.", count(feed.waiting, "delivery waits", "deliveries wait")));
     }
+    // The files of a club that is held for its switch stop on purpose.
+    out.wrong = !out.way.is_empty() && about.frozen_at.is_none() && about.state == "preparing";
     if feed.stopped_at.is_some() {
         way(&mut out, "current", "Regular updates are stopped.");
     }
@@ -455,7 +520,7 @@ pub async fn pass(State(app): State<App>, caller: Caller, Path((id, gate)): Path
         .bind(caller.actor())
         .execute(&mut **tx)
         .await?;
-    audit(tx, &caller.actor(), "move.gate_passed_over", ("move", id), None, None, Some(json!({ "gate": gate, "reason": body.reason.trim() }))).await?;
+    noted(tx, &caller.actor(), "move.gate_passed_over", id, None, None, Some(json!({ "gate": gate, "reason": body.reason.trim() }))).await?;
     event(tx, &caller.actor(), "move.gate_passed_over", ("move", id), 1, json!({ "gate": gate })).await?;
     let answer = Answer::new(StatusCode::OK, 1, &body)?;
     change.finish(&app, answer).await
@@ -472,7 +537,7 @@ pub async fn unpass(State(app): State<App>, caller: Caller, Path((id, gate)): Pa
         .execute(&mut *tx)
         .await?;
     if ended.rows_affected() > 0 {
-        audit(&mut tx, &caller.actor(), "move.gate_kept", ("move", id), None, None, Some(json!({ "gate": gate }))).await?;
+        noted(&mut tx, &caller.actor(), "move.gate_kept", id, None, None, Some(json!({ "gate": gate }))).await?;
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -540,11 +605,11 @@ pub async fn save_staff(State(app): State<App>, caller: Caller, Path(id): Path<U
         .execute(&mut **tx)
         .await?;
     }
-    audit(
+    noted(
         tx,
         &caller.actor(),
         "move.staff_listed",
-        ("move", id),
+        id,
         None,
         None,
         Some(json!({ "people": body.len(), "trained": body.iter().filter(|s| s.trained).count() })),

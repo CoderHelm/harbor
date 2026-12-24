@@ -92,14 +92,14 @@ export const Finish = ({ children, actions }: { children: ReactNode; actions: Re
 /** Nothing here yet, or nothing that fits a search: what it is, and the way on. */
 export const Empty = ({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) => <div className="empty"><h2>{title}</h2>{children && <p>{children}</p>}{action}</div>;
 
-/** What went wrong and what to do now, where it happened. Someone who may not see a thing is not told to try again. */
+/** What went wrong and what to do now, where it happened. A page somebody may not see is no error, and is not tried again. */
 export function Failed({ error, again }: { error: unknown; again?: () => void }) {
   const refused = error instanceof Failure && error.status === 403;
   // Nobody knows yet is not a failure, and doing it again may do it twice.
   const calm = refused || (error instanceof Failure && ["still_checking", "done_there"].includes(error.kind ?? ""));
   return (
     <div className="failed" role="alert">
-      <p className={calm ? undefined : "problem"}>{error instanceof Failure ? error.message : "Something went wrong. Try again."}</p>
+      <p className={calm && (again || !refused) ? undefined : "problem"}>{error instanceof Failure ? error.message : "Something went wrong. Try again."}</p>
       {again && !calm && <Button small onClick={again}>Try again</Button>}
     </div>
   );

@@ -94,8 +94,8 @@ pub async fn snapshot(db: &mut PgConnection, scope: &Scope, source: &str, before
             "relationships" => ("q.to_person_id = ANY($1)", &people),
             "old_ids" => ("q.person_id = ANY($1) AND q.system <> $2", &people),
             "memberships" => ("q.id = ANY($1)", &memberships),
-            "membership_people" | "freezes" => ("q.membership_id = ANY($1)", &memberships),
-            "payment_methods" => ("q.payer_person_id || ' ' || q.club_id = ANY($1)", &pays),
+            "membership_people" | "freezes" | "price_changes" => ("q.membership_id = ANY($1)", &memberships),
+            "payment_methods" | "invoices" | "payments" => ("q.payer_person_id || ' ' || q.club_id = ANY($1)", &pays),
             "balances" => ("q.person_id || ' ' || q.club_id = ANY($1)", &pays),
             _ => ("q.person_id = ANY($1)", &people),
         };
@@ -238,7 +238,7 @@ pub async fn owed_from_outside(db: &mut PgConnection, turn: Uuid) -> Result<Vec<
            JOIN billing.invoice_standing i ON i.club_id = v.club_id AND i.created_at >= t.switched_at AND i.open_minor > 0 JOIN billing.account a ON a.id = i.account_id
            LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
            WHERE t.id = $1 AND (t.what = 'club' AND a.person_id IS NULL OR t.what = 'people' AND (a.person_id = ANY(g.people)) IS NOT TRUE
-             AND NOT platform.may_charge(i.club_id, a.person_id) AND a.id IN (SELECT account_id FROM platform.pays_for(i.club_id, g.people)))) x
+             AND NOT platform.harbor_began(i.club_id, a.person_id) AND a.id IN (SELECT account_id FROM platform.pays_for(i.club_id, g.people)))) x
          WHERE x.minor > 0 ORDER BY x.id",
     )
     .bind(turn)
@@ -264,7 +264,7 @@ pub async fn keep(db: &mut PgConnection, move_id: Uuid, turn: Uuid, source: &str
             let row = if c.after.is_empty() { &c.before } else { &c.after };
             let person = match c.file.as_str() {
                 "people" => Some(json!(c.id)),
-                "freezes" => payer(row.get("membership_id")),
+                "freezes" | "price_changes" => payer(row.get("membership_id")),
                 _ => ["person_id", "payer_person_id", "to_person_id", "primary_person_id"].iter().find_map(|k| row.get(*k)).cloned(),
             };
             json!({ "file": c.file, "id": c.id, "kind": c.kind, "person": person, "before": c.before, "after": c.after })
@@ -412,8 +412,9 @@ fn natural(file: &str) -> &'static [&'static str] {
         "plans" => &["name"],
         "memberships" => &["payer_person_id", "club_id", "plan_id", "starts_on"],
         "membership_people" => &["membership_id", "person_id"],
-        "freezes" => &["membership_id", "starts_on"],
+        "freezes" | "price_changes" => &["membership_id", "starts_on"],
         "payment_methods" => &["provider", "token_ref"],
+        "payments" => &["provider", "payment_ref"],
         "balances" => &["person_id", "club_id", "currency"],
         "notes" => &["person_id", "body"],
         "class_series" => &["class_type_id", "club_id", "weekdays", "at_time"],

@@ -12,11 +12,23 @@
  * With RolesBoundary filled in, a pipeline outside the stack does the updates (infra/deploys). Then
  * the stack makes neither: its roles carry that boundary, and nothing in it can start an update.
  */
-import { allow, arn, assumedBy, iam, NAME, policy, ref, s3, sub, tags } from "./names.mjs";
+import { allow, arn, assumedBy, iam, NAME, policy, ref, s3, sub, tags, when } from "./names.mjs";
+
+/** Only on a server with many teams. Elsewhere it is not part of the policy at all. */
+export const ifMany = (statement) => when("HoldsMany", statement);
+/** What makes and looks after a team's own pool of accounts. Each pool carries the install's tag. */
+export const POOLS = ["cognito-idp:SetUserPoolMfaConfig", "cognito-idp:CreateUserPoolDomain", "cognito-idp:ListUserPoolClients", "cognito-idp:CreateUserPoolClient", "cognito-idp:CreateManagedLoginBranding", "cognito-idp:DeleteUserPoolDomain", "cognito-idp:DeleteUserPool"];
+export const PEOPLE = ["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"];
+const tagged = { StringEquals: { "aws:ResourceTag/harbor:install": sub(NAME) } };
+/** Making a pool. AWS names no pool before it exists, so the tag it must carry is the limit. */
+export const makesPools = () => [
+  allow(["cognito-idp:CreateUserPool", "cognito-idp:TagResource"], "*", { Condition: { StringEquals: { "aws:RequestTag/harbor:install": sub(NAME) } } }),
+  allow(["cognito-idp:ListUserPools", "cognito-idp:DescribeUserPoolDomain"], "*"),
+  allow([...PEOPLE, ...POOLS], arn("cognito-idp", "userpool/*"), { Condition: tagged }),
+];
 
 const own = (service, kind) => arn(service, `${kind}${NAME}*`);
 const ZONE = "arn:${AWS::Partition}:route53:::hostedzone/${HostedZone}";
-const tagged = { StringEquals: { "aws:ResourceTag/harbor:install": sub(NAME) } };
 
 export function access() {
   const boundaryArn = ref("Boundary");
@@ -41,6 +53,11 @@ export function access() {
     allow(["cloudformation:DescribeStacks", "cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
     allow("cloudformation:GetTemplateSummary", "*"),
     allow("iam:PassRole", deployRole),
+    ifMany(allow("rds-db:connect", arn("rds-db", "dbuser:*/harbor_team_*"))),
+    ifMany(allow("sts:AssumeRole", iam(`role/${NAME}-team-files`))),
+    ifMany(allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))),
+    ifMany(allow("ses:SendEmail", arn("ses", "identity/*"))),
+    ...makesPools().map(ifMany),
   );
 
   const deploy = policy(
@@ -83,6 +100,10 @@ export function access() {
     allow(["iam:CreateRole", "iam:PutRolePolicy", "iam:PutRolePermissionsBoundary", "iam:UpdateAssumeRolePolicy"], iam(`role/${NAME}-*`), { Condition: { StringEquals: { "iam:PermissionsBoundary": boundaryArn } } }),
     allow("iam:PassRole", iam(`role/${NAME}-*`), { Condition: { StringEquals: { "iam:PassedToService": "lambda.amazonaws.com" } } }),
     allow(["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions"], boundaryArn),
+    ifMany(allow(["ses:CreateEmailIdentity", "ses:DeleteEmailIdentity", "ses:GetEmailIdentity", "ses:PutEmailIdentity*", "ses:TagResource", "ses:UntagResource", "ses:ListTagsForResource"], arn("ses", "identity/${Hostname}"))),
+    ifMany(allow(["cloudfront:CreateCachePolicy", "cloudfront:GetCachePolicy", "cloudfront:UpdateCachePolicy", "cloudfront:DeleteCachePolicy"], iam("cache-policy/*").replace(":iam:", ":cloudfront:"))),
+    ifMany(allow(["logs:PutMetricFilter", "logs:DeleteMetricFilter"], arn("logs", `log-group:/aws/lambda/${NAME}-*`))),
+    ifMany(allow("logs:DescribeMetricFilters", "*")),
     // It can change neither itself nor the boundary. Only an administrator of the account can.
     { Effect: "Deny", Action: ["iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary", "iam:DeleteRole", "iam:PassRole"], Resource: sub(deployRole) },
     { Effect: "Deny", Action: ["iam:DeleteRolePermissionsBoundary", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"], Resource: "*" },

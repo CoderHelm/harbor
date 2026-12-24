@@ -1,7 +1,7 @@
 use super::*;
 use crate::check::{Checked, Folder, check};
 use crate::format;
-use crate::membership::{Cadence, Life, Price, Share, Term, due};
+use crate::membership::{Cadence, Life, Price, Share, State, Term, due};
 
 fn d(text: &str) -> NaiveDate {
     text.parse().unwrap()
@@ -385,42 +385,128 @@ fn the_first_bill_of_everybody_to_the_cent() {
     assert_eq!(share(12_900, "ada", &[part("quayside", Pays::Share(255_500), "", "")], d("2030-04-01")), [("quayside", 3_296), ("ada", 9_604)]);
 }
 
+type Parts<'a> = &'a [Part<&'static str>];
+
+fn side_of(own: &str, parts: Parts, prices: &Prices) -> Paying {
+    let who = |key: &str| Listed { file: "people".into(), key: key.into() };
+    Paying {
+        own: who(own),
+        parts: parts.iter().map(|p| Part { who: who(p.who), pays: p.pays, from: p.from, to: p.to }).collect(),
+        currency: "USD".into(),
+        prices: prices.clone(),
+        first: d("2030-01-01"),
+        last: None,
+        freezes: Vec::new(),
+        billed: None,
+    }
+}
+
+/// The first day on which two sides differ after March, all causes, and who pays what by the import and by Harbor.
+fn between(import: &Paying, harbor: &Paying) -> Option<(NaiveDate, Vec<&'static str>, Vec<(String, i64, i64)>)> {
+    let (a, b) = (import.turns(), harbor.turns());
+    let names = |p: &Paying| p.parts.iter().map(|x| Part { who: name(&x.who.key), pays: x.pays, from: x.from, to: x.to }).collect::<Vec<_>>();
+    let (theirs, ours) = (names(import), names(harbor));
+    let (import_on, harbor_on) = (|day| import.on(day), |day| harbor.on(day));
+    let there = Side { own: name(&import.own.key), parts: &theirs, on: &import_on, turns: &a };
+    let here = Side { own: name(&harbor.own.key), parts: &ours, on: &harbor_on, turns: &b };
+    let found = apart(&there, &here, d("2030-04-01"), import.currency == harbor.currency)?;
+    let sides = found.sides.into_iter().map(|(who, x, y)| (who.to_string(), x, y)).collect();
+    Some((found.day, found.causes.into_iter().map(Cause::text).collect(), sides))
+}
+
+fn name(key: &str) -> &'static str {
+    ["ada", "ben", "cy"].into_iter().find(|n| *n == key).unwrap()
+}
+
+fn says(day: &str, causes: &[&'static str], sides: &[(&str, i64, i64)]) -> Option<(NaiveDate, Vec<&'static str>, Vec<(String, i64, i64)>)> {
+    Some((d(day), causes.to_vec(), sides.iter().map(|s| (s.0.to_string(), s.1, s.2)).collect()))
+}
+
 #[test]
 fn two_sides_are_apart_from_the_first_day_that_somebody_pays_another_amount() {
     let part = |who, pays, from: &str, to: &str| Part { who, pays, from: (!from.is_empty()).then(|| d(from)), to: (!to.is_empty()).then(|| d(to)) };
     let half = [part("ben", Pays::Share(500_000), "", "")];
-    let first = d("2030-04-01");
-    type One<'a> = (&'static str, &'a [Part<&'static str>], &'a Prices);
-    let between = |one: One, other: One, until| {
-        let (a, b): (Vec<_>, Vec<_>) = (one.2.turns().collect(), other.2.turns().collect());
-        let (one_on, other_on) = (|day| one.2.on(day), |day| other.2.on(day));
-        let one = Side { own: one.0, parts: one.1, price: &one_on, turns: &a };
-        apart(&one, &Side { own: other.0, parts: other.1, price: &other_on, turns: &b }, first, until)
-    };
     let price = Prices { usual: 10_000, changes: Vec::new() };
-    let differ = |one: (&'static str, &[Part<&'static str>]), other: (&'static str, &[Part<&'static str>]), until| {
-        between((one.0, one.1, &price), (other.0, other.1, &price), until)
-    };
-    assert_eq!(differ(("ada", &half), ("ada", &half), None), None);
+    let of = |own, parts: Parts| side_of(own, parts, &price);
+    let (both, alone) = (of("ada", &half), of("ada", &[]));
+    assert_eq!(between(&both, &both), None);
     // The same said in another way.
-    assert_eq!(differ(("ada", &half), ("ben", &[part("ada", Pays::Amount(5_000), "", "")]), None), None);
-    assert_eq!(differ(("ada", &half), ("ada", &[]), None), Some((first, vec![("ada", 5_000, 10_000), ("ben", 5_000, 0)])));
-    assert_eq!(differ(("ada", &[]), ("ben", &[]), None), Some((first, vec![("ada", 10_000, 0), ("ben", 0, 10_000)])));
-    // One that ended before the first day, one that ends after it, and one that begins after the membership has ended.
-    assert_eq!(differ(("ada", &[part("ben", Pays::Rest, "", "2030-03-31")]), ("ada", &[]), None), None);
-    let ends = [part("ben", Pays::Share(500_000), "", "2030-05-31")];
-    assert_eq!(differ(("ada", &half), ("ada", &ends), None).unwrap().0, d("2030-06-01"));
-    assert_eq!(differ(("ada", &half), ("ada", &ends), Some(d("2030-05-31"))), None);
+    assert_eq!(between(&both, &of("ben", &[part("ada", Pays::Amount(5_000), "", "")])), None);
+    assert_eq!(between(&both, &alone), says("2030-04-01", &["payer"], &[("ada", 5_000, 10_000), ("ben", 5_000, 0)]));
+    assert_eq!(between(&alone, &of("ben", &[])), says("2030-04-01", &["payer"], &[("ada", 10_000, 0), ("ben", 0, 10_000)]));
+    // One that ended before the first day, and one that ends after it.
+    assert_eq!(between(&of("ada", &[part("ben", Pays::Rest, "", "2030-03-31")]), &alone), None);
+    let ends = of("ada", &[part("ben", Pays::Share(500_000), "", "2030-05-31")]);
+    assert_eq!(between(&both, &ends).unwrap().0, d("2030-06-01"));
     // Half of the price and 50.00 are the same until the price changes.
     let fixed = [part("ben", Pays::Amount(5_000), "", "")];
     let rises = Prices { usual: 10_000, changes: vec![(d("2030-07-01"), None, 11_000)] };
-    let apart_then = Some((d("2030-07-01"), vec![("ada", 5_500, 6_000), ("ben", 5_500, 5_000)]));
-    assert_eq!(between(("ada", &half, &rises), ("ada", &fixed, &rises), None), apart_then);
+    let then = says("2030-07-01", &["payer"], &[("ada", 5_500, 6_000), ("ben", 5_500, 5_000)]);
+    assert_eq!(between(&side_of("ada", &half, &rises), &side_of("ada", &fixed, &rises)), then);
     // Another price on one side is as wrong as another payer, and each side is divided from its own.
     let more = Prices { usual: 12_000, changes: Vec::new() };
-    assert_eq!(between(("ada", &half, &more), ("ada", &half, &price), None), Some((first, vec![("ada", 6_000, 5_000), ("ben", 6_000, 5_000)])));
-    assert_eq!(between(("ada", &[], &rises), ("ada", &[], &price), None), Some((d("2030-07-01"), vec![("ada", 11_000, 10_000)])));
-    assert_eq!(between(("ada", &[], &rises), ("ada", &[], &price), Some(d("2030-06-30"))), None);
+    assert_eq!(between(&side_of("ada", &half, &more), &both), says("2030-04-01", &["price"], &[("ada", 6_000, 5_000), ("ben", 6_000, 5_000)]));
+    assert_eq!(between(&side_of("ada", &[], &rises), &alone), says("2030-07-01", &["price"], &[("ada", 11_000, 10_000)]));
+    // Another price later on is named beside another payer now.
+    assert_eq!(between(&side_of("ada", &half, &rises), &alone).unwrap().1, ["price", "payer"]);
+    let euros = Paying { currency: "EUR".into(), ..side_of("ada", &[], &more) };
+    assert_eq!(between(&euros, &alone), says("2030-04-01", &["currency"], &[("ada", 12_000, 10_000)]));
+}
+
+#[test]
+fn days_on_which_only_one_side_would_charge_have_causes_of_their_own() {
+    let price = Prices { usual: 10_000, changes: Vec::new() };
+    let runs = side_of("ada", &[], &price);
+    let with = |change: &dyn Fn(&mut Paying)| {
+        let mut p = runs.clone();
+        change(&mut p);
+        p
+    };
+    let (may, end) = (d("2030-05-01"), d("2030-04-30"));
+    let ends = with(&|p| p.last = Some(end));
+    assert_eq!(between(&ends, &ends), None);
+    assert_eq!(between(&ends, &runs), says("2030-05-01", &["ended"], &[("ada", 0, 10_000)]));
+    assert_eq!(between(&runs, &ends), says("2030-05-01", &["ends_here_only"], &[("ada", 10_000, 0)]));
+    let later = with(&|p| p.first = may);
+    assert_eq!(between(&later, &runs), says("2030-04-01", &["starts"], &[("ada", 0, 10_000)]));
+    assert_eq!(between(&runs, &later), says("2030-04-01", &["starts"], &[("ada", 10_000, 0)]));
+
+    let frozen = with(&|p| p.freezes = vec![(may, None)]);
+    let back = with(&|p| p.freezes = vec![(may, Some(d("2030-05-31")))]);
+    assert_eq!(between(&frozen, &frozen), None);
+    assert_eq!(between(&frozen, &runs), says("2030-05-01", &["frozen_there"], &[("ada", 0, 10_000)]));
+    assert_eq!(between(&runs, &frozen), says("2030-05-01", &["frozen_here"], &[("ada", 10_000, 0)]));
+    assert_eq!(between(&back, &frozen), says("2030-06-01", &["frozen_here"], &[("ada", 10_000, 0)]), "they end on another day");
+    assert_eq!(between(&with(&|p| p.freezes = vec![(d("2030-01-01"), Some(d("2030-03-31")))]), &runs), None, "it is over");
+    // Two freezes end before the price does, and nobody may answer for one and not see the other.
+    let dearer = with(&|p| (p.freezes, p.prices.usual) = (vec![(may, None)], 12_000));
+    assert_eq!(between(&dearer, &runs).unwrap().1, ["frozen_there", "price"]);
+
+    let free = Prices { usual: 0, changes: Vec::new() };
+    let nothing = side_of("ada", &[], &free);
+    for one in [Paying { last: Some(end), ..nothing.clone() }, Paying { freezes: vec![(may, None)], ..nothing.clone() }] {
+        assert_eq!((between(&one, &nothing), between(&nothing, &one)), (None, None), "it costs nothing");
+    }
+}
+
+#[test]
+fn a_freeze_without_dates_goes_on_until_the_next_one_that_has_some() {
+    let state = |freezes: &str, today: &str| {
+        let c = with(&[("freezes", &format!("id,membership_id,starts_on,ends_on\n{freezes}"))], &Known::new());
+        let mut files = c.files;
+        let m = files.iter_mut().find(|f| f.spec.name == "memberships").unwrap().rows.iter_mut().find(|r| r.id == "M1").unwrap();
+        m.values.insert("state".into(), json!("frozen"));
+        paying(&files, d(today))["M1"].clone()
+    };
+    let on = |p: &Paying, day: &str| p.on(d(day)).state;
+    let undated = state("", "2030-04-10");
+    assert_eq!((on(&undated, "2030-04-10"), on(&undated, "2031-04-10")), (State::Frozen, State::Frozen));
+    let next = state("F1,M1,2030-06-01,2030-06-30\n", "2030-04-10");
+    assert_eq!((on(&next, "2030-05-31"), on(&next, "2030-06-30"), on(&next, "2030-07-01")), (State::Frozen, State::Frozen, State::Active));
+    let again = state("F1,M1,2030-02-01,2030-02-28\nF2,M1,2030-06-01,2030-06-30\n", "2030-04-10");
+    assert_eq!((on(&again, "2030-01-31"), on(&again, "2030-03-01"), on(&again, "2030-07-01")), (State::Active, State::Frozen, State::Active));
+    let dated = state("F1,M1,2030-04-01,2030-04-30\n", "2030-04-10");
+    assert_eq!((on(&dated, "2030-04-30"), on(&dated, "2030-05-01")), (State::Frozen, State::Active));
 }
 
 /// An agreement counts from its own day, also inside a month, and a whole month is the same either way.
@@ -443,7 +529,15 @@ fn an_agreement_comes_to_the_same_on_the_bill() {
             account_id: id(3),
             currency: "USD".into(),
         }],
-        prices: vec![Price { from: d("2030-01-01"), to: None, amount_minor: 12_900, reason: "imported".into(), note: None, approved_by: None }],
+        prices: vec![Price {
+            from: d("2030-01-01"),
+            to: None,
+            amount_minor: 12_900,
+            reason: "imported".into(),
+            note: None,
+            approved_by: None,
+            versions: vec![],
+        }],
         extras: vec![],
         freezes: vec![],
         people: vec![],
@@ -456,4 +550,72 @@ fn an_agreement_comes_to_the_same_on_the_bill() {
         |from: &str| -> Vec<(i64, i64)> { due(&life(from), d("2030-04-01"), d("2030-04-30"), 1).iter().map(|l| (l.amount_minor, l.company_minor)).collect() };
     assert_eq!(april("2030-04-01"), [(9_605, 3_295)]);
     assert_eq!(april("2030-04-16"), [(6_450, 0), (4_802, 1_648)]);
+}
+
+/// The check of one membership on 15 March 2030, with its amount, state, first day, last day and last billed day.
+fn billed(amount: &str, state: &str, starts: &str, ends: &str, through: &str, more: &[(&str, &str)]) -> Checked {
+    let row = format!(
+        "id,payer_person_id,club_id,plan_id,state,amount,currency,starts_on,ends_on,billed_through\nM1,ada,C1,L1,{state},{amount},USD,{starts},{ends},{through}\n"
+    );
+    let mut known = Known::new();
+    billed::made_on(&mut known, d("2030-03-15"));
+    with(&[&[("memberships", row.as_str())][..], more].concat(), &known)
+}
+
+#[test]
+fn an_empty_last_billed_day_is_never_taken_for_nothing_billed() {
+    let c = billed("129.00", "active", "2030-01-01", "", "", &[("membership_people", "id,membership_id,person_id\nX1,M1,ada\n")]);
+    let p = c.problems.iter().find(|p| p.file == "memberships").unwrap();
+    assert_eq!((p.severity, p.line, p.column.as_deref(), p.old_id.as_deref()), (Severity::Refused, Some(2), Some("billed_through"), Some("M1")));
+    assert!(p.message.contains("Send the last day your current system billed") && p.message.contains("or never"), "{}", p.message);
+    assert_eq!((c.unsettled.len(), c.unsettled[0].amount_minor, c.never_billed.len()), (1, 12_900, 0));
+    assert_eq!((rows(&c.files, "memberships").len(), rows(&c.files, "membership_people").len()), (0, 0));
+    // Nobody would bill it, so it stands among those that hold a switch.
+    let left = &c.unbilled[0];
+    assert_eq!((c.unbilled.len(), left.id.as_str(), left.prices.as_slice(), left.from), (1, "M1", [12_900].as_slice(), None));
+    assert_eq!((left.cause.as_deref(), left.covers.as_slice()), (Some("billed_through is empty."), ["ada".to_string()].as_slice()));
+
+    let free = billed("0.00", "active", "2020-01-01", "", "", &[]);
+    assert_eq!((free.problems.len(), rows(&free.files, "memberships").len()), (0, 1), "{:?}", free.problems);
+}
+
+#[test]
+fn one_that_has_ended_is_billed_to_its_last_day() {
+    let c = billed("129.00", "ended", "2029-01-01", "2030-03-10", "", &[]);
+    assert_eq!(rows(&c.files, "memberships")[0].text("billed_through"), Some("2030-03-10"));
+    assert_eq!((c.problems.len(), c.problems[0].severity), (1, Severity::Warning));
+    assert!(c.problems[0].message.contains("M1") && c.problems[0].message.contains("balances.csv"));
+}
+
+#[test]
+fn never_billed_is_believed_of_a_new_membership_and_asked_about_an_old_one() {
+    for new in ["2030-02-12", "2030-03-15", "2030-05-01"] {
+        let c = billed("129.00", "active", new, "", "Never", &[]);
+        let m = &rows(&c.files, "memberships")[0];
+        assert_eq!((c.problems.len(), m.text("billed_through"), next_day(m)), (0, None, Some(d(new))), "{new}: {:?}", c.problems);
+    }
+    let old = billed("129.00", "active", "2030-02-11", "", "never", &[]);
+    assert_eq!((old.unsettled.len(), old.never_billed.len(), old.unbilled.len()), (1, 1, 1));
+    assert_eq!((old.never_billed[0].payer.as_str(), old.never_billed[0].starts_on), ("Ada Moss", d("2030-02-11")));
+    assert!(old.problems[0].message.contains("Ada Moss") && old.problems[0].message.contains("2030-02-11"), "{}", old.problems[0].message);
+    // Nobody bills back that far.
+    assert_eq!(billed("129.00", "ended", "2029-01-01", "2029-12-31", "never", &[]).never_billed, []);
+    // Without a day to go by, everybody is asked about.
+    let row = MEMBERSHIPS.replace("2030-03-31", "never");
+    assert_eq!(with(&[("memberships", &row)], &Known::new()).never_billed.len(), 1);
+
+    // An answer is for this first day and no other.
+    for (starts_on, open) in [("2030-01-01", 0), ("2029-01-01", 1)] {
+        let mut known = Known::from([(billed::ANSWERED.to_string(), HashSet::from([billed::answer("M1", d(starts_on))]))]);
+        billed::made_on(&mut known, d("2030-03-15"));
+        assert_eq!(with(&[("memberships", &row)], &known).never_billed.len(), open, "{starts_on}");
+    }
+    // One that Harbor knows to be billed is a question however new it is.
+    let new = MEMBERSHIPS.replace("2030-01-01,2030-03-31", "2030-03-10,never");
+    assert_ne!(new, MEMBERSHIPS);
+    for (before, open) in [("M2", 0), ("M1", 1)] {
+        let mut known = Known::from([(billed::BILLED.to_string(), HashSet::from([before.to_string()]))]);
+        billed::made_on(&mut known, d("2030-03-15"));
+        assert_eq!(with(&[("memberships", &new)], &known).never_billed.len(), open, "{before}");
+    }
 }

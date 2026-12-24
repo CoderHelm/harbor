@@ -1,13 +1,16 @@
 use axum::Json;
 use axum::extract::State;
-use serde::Serialize;
+use axum::http::{HeaderMap, StatusCode};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sqlx::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
-use crate::error::Result;
+use crate::change::{self, Answer, Begin, audit, event};
+use crate::error::{Error, Problem, Result};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Club {
@@ -23,6 +26,62 @@ pub async fn clubs(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Cl
     // Names of clubs, for whoever has anything to do there.
     let sql = "SELECT id, name, time_zone, currency::text AS currency, state FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1) ORDER BY name, id";
     Ok(Json(sqlx::query_as(sql).bind(caller.any_clubs()).fetch_all(&app.pool).await?))
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct NewClub {
+    pub name: String,
+    /// Such as Europe/Amsterdam. Days begin and end by it.
+    pub time_zone: String,
+    /// Three letters, such as EUR.
+    pub currency: String,
+    /// Two letters, such as NL.
+    pub country: String,
+}
+
+/// Add a club. The first one is how a new Harbor begins when nothing is brought from another system.
+#[utoipa::path(post, path = "/v1/clubs", operation_id = "addClub", tag = "Clubs", request_body = NewClub,
+    responses((status = 201, body = Club), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn add_club(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewClub>) -> Result<Answer> {
+    caller.need("settings.manage")?;
+    let name = body.name.trim();
+    if name.is_empty() || name.chars().count() > 200 {
+        return Err(Error::invalid("name", "Give the club a name."));
+    }
+    if body.time_zone.parse::<chrono_tz::Tz>().is_err() {
+        return Err(Error::invalid("time_zone", "Choose a time zone, such as Europe/Amsterdam."));
+    }
+    let letters = |text: &str, n: usize| text.len() == n && text.bytes().all(|b| b.is_ascii_uppercase());
+    if !letters(&body.currency, 3) {
+        return Err(Error::invalid("currency", "Choose a currency, such as EUR."));
+    }
+    if !letters(&body.country, 2) {
+        return Err(Error::invalid("country", "Choose a country."));
+    }
+    let mut c = match change::begin(&app, &caller, &headers, &body, "addClub").await? {
+        Begin::New(c) => c,
+        Begin::Repeat(a) => return Ok(a),
+    };
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key("clubs")).execute(&mut *c.tx).await?;
+    let (there,): (bool,) =
+        sqlx::query_as("SELECT EXISTS (SELECT 1 FROM platform.club WHERE lower(name) = lower($1))").bind(name).fetch_one(&mut *c.tx).await?;
+    if there {
+        return Err(Error::conflict("There is already a club with that name."));
+    }
+    let club: Club = sqlx::query_as(
+        "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, $2, $3, $4, $5) RETURNING id, name, time_zone, currency::text AS currency, state",
+    )
+    .bind(Uuid::now_v7())
+    .bind(name)
+    .bind(&body.time_zone)
+    .bind(&body.currency)
+    .bind(&body.country)
+    .fetch_one(&mut *c.tx)
+    .await?;
+    audit(&mut c.tx, &caller.actor(), "club.added", ("club", club.id), None, None, Some(serde_json::to_value(&body)?)).await?;
+    event(&mut c.tx, &caller.actor(), "club.added", ("club", club.id), 1, json!({})).await?;
+    let answer = Answer::new(StatusCode::CREATED, 1, &club)?;
+    c.finish(&app, answer).await
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -41,6 +100,8 @@ pub struct Plan {
     /// The price most live memberships pay.
     pub usual_minor: Option<i64>,
     pub currency: Option<String>,
+    /// Its number in the system it came from.
+    pub old_id: Option<String>,
 }
 
 #[utoipa::path(get, path = "/v1/plans", operation_id = "listPlans", tag = "Catalog", responses((status = 200, body = [Plan])))]
@@ -55,7 +116,8 @@ pub async fn plans(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Pl
                  count(*) FILTER (WHERE state = 'ended') AS ended FROM memberships.membership
                WHERE $1::uuid[] IS NULL OR club_id = ANY($1) GROUP BY plan_id)
          SELECT p.id, p.name, p.description, p.billing_cadence, p.commitment_months, p.notice_days, p.people_covered,
-           coalesce(n.live, 0) AS live, coalesce(n.frozen, 0) AS frozen, coalesce(n.ended, 0) AS ended, u.amount_minor AS usual_minor, u.currency::text AS currency
+           coalesce(n.live, 0) AS live, coalesce(n.frozen, 0) AS frozen, coalesce(n.ended, 0) AS ended, u.amount_minor AS usual_minor, u.currency::text AS currency,
+           (SELECT min(r.source_key) FROM platform.import_record r WHERE r.target_id = p.id AND r.file = 'plans') AS old_id
          FROM catalog.plan p LEFT JOIN n ON n.plan_id = p.id
          LEFT JOIN LATERAL (SELECT amount_minor, currency FROM held WHERE plan_id = p.id AND state IN ('active', 'frozen') AND amount_minor IS NOT NULL
            GROUP BY amount_minor, currency ORDER BY count(*) DESC, amount_minor LIMIT 1) u ON true

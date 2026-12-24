@@ -166,15 +166,25 @@ impl Demo<'_> {
     }
 }
 
-/// Fills an empty content area. Does nothing when there is anything in it beyond what an import brought.
-pub async fn tidewater(app: &App) -> Result<()> {
-    let mut tx = app.pool.begin().await?;
-    let kofi = json!({ "id": ensure_staff(&mut tx, "kofi.mensah@tidewater.example.com", "Kofi Mensah").await?, "kind": "staff", "name": "Kofi Mensah" });
-    let petra = json!({ "id": ensure_staff(&mut tx, "petra.novak@tidewater.example.com", "Petra Novak").await?, "kind": "staff", "name": "Petra Novak" });
-    let begun: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM catalog.item WHERE kind <> 'plan')").fetch_one(&mut *tx).await?;
-    if begun {
-        return Ok(());
-    }
+/// What the plans cost, by the word for the price and the one for the plan.
+const PLAN_PRICES: [(&str, &str, i64); 6] = [
+    ("p_all", "all", 18_900),
+    ("p_one", "one", 12_900),
+    ("p_family", "family", 28_900),
+    ("p_offpeak", "offpeak", 7_900),
+    ("p_annual", "annual", 189_000),
+    ("p_swim", "swim", 14_500),
+];
+
+/// The two who write and approve.
+async fn staff(db: &mut PgConnection) -> Result<(Value, Value)> {
+    let kofi = json!({ "id": ensure_staff(db, "kofi.mensah@tidewater.example.com", "Kofi Mensah").await?, "kind": "staff", "name": "Kofi Mensah" });
+    let petra = json!({ "id": ensure_staff(db, "petra.novak@tidewater.example.com", "Petra Novak").await?, "kind": "staff", "name": "Petra Novak" });
+    Ok((kofi, petra))
+}
+
+/// The clubs and plans that an import brought.
+async fn brought(tx: &mut PgConnection) -> Result<HashMap<&'static str, Uuid>> {
     let mut ids = HashMap::new();
     for (word, name) in [("harbour", "Harbour"), ("north", "North Shore"), ("lakeside", "Lakeside"), ("foundry", "Foundry")] {
         let id = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater ' || $1").bind(name).fetch_one(&mut *tx).await?;
@@ -184,6 +194,43 @@ pub async fn tidewater(app: &App) -> Result<()> {
         [("all", "All Clubs"), ("one", "One Club"), ("family", "Family"), ("offpeak", "Off Peak"), ("annual", "Annual"), ("swim", "Junior Swim Team")]
     {
         ids.insert(word, sqlx::query_scalar("SELECT id FROM catalog.plan WHERE name = $1").bind(name).fetch_one(&mut *tx).await?);
+    }
+    Ok(ids)
+}
+
+/// Publishes what the plans cost. Does nothing when any price is published.
+pub async fn prices(app: &App) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let begun: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM catalog.standing_version WHERE kind = 'price')").fetch_one(&mut *tx).await?;
+    if begun {
+        return Ok(());
+    }
+    let (writer, second) = staff(&mut tx).await?;
+    let ids = brought(&mut tx).await?;
+    let kinds = by_code(&mut tx).await?;
+    let today = super::today(&mut tx, &[]).await?;
+    let mut d = Demo { db: &mut tx, kinds, ids, writer, second, today };
+    for (word, plan, minor) in PLAN_PRICES {
+        d.live(word, "price", 139, json!({ "product": d.id(plan), "amount": usd(minor) })).await?;
+    }
+    d.live("p_one_foundry", "price", 60, json!({ "product": d.id("one"), "amount": usd(9_900), "clubs": [d.id("foundry")] })).await?;
+    super::new_members::tidy(&mut tx).await?;
+    Ok(tx.commit().await?)
+}
+
+/// Fills an empty content area. Does nothing when there is more in it than an import brought and the plans cost.
+pub async fn tidewater(app: &App) -> Result<()> {
+    prices(app).await?;
+    let mut tx = app.pool.begin().await?;
+    let begun: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM catalog.item WHERE kind NOT IN ('plan', 'price'))").fetch_one(&mut *tx).await?;
+    if begun {
+        return Ok(());
+    }
+    let (kofi, petra) = staff(&mut tx).await?;
+    let mut ids = brought(&mut tx).await?;
+    for (word, plan, _) in PLAN_PRICES {
+        let price = "SELECT item_id FROM catalog.standing_version WHERE kind = 'price' AND body ->> 'product' = $1 AND clubs = '{}' LIMIT 1";
+        ids.insert(word, sqlx::query_scalar(price).bind(ids[plan].to_string()).fetch_one(&mut *tx).await?);
     }
     for (id, photo) in photos::all() {
         let size = image::whole(photo.bytes)?;
@@ -219,7 +266,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
     for (word, picture, name, about, terms, more) in [
         (
             "all",
-            "dusk",
+            "courts",
             "All Clubs",
             "Every club, every day, with pool and courts.",
             ("monthly", 1, Some(12), 30),
@@ -235,7 +282,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         ),
         (
             "family",
-            "morning",
+            "water",
             "Family",
             "Two adults and their children at one club.",
             ("monthly", 5, Some(12), 30),
@@ -260,7 +307,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
     let courts = d.all(&["lakeside", "foundry"]);
     for (word, picture, name, about, minutes, people, clubs) in [
         ("lesson", "hall", "Swim lesson, one to one", "Half an hour in the teaching pool with a coach.", 30, 1, None),
-        ("training", "studio", "Personal training", "An hour with a coach who knows your plan.", 60, 1, None),
+        ("training", "weights", "Personal training", "An hour with a coach who knows your plan.", 60, 1, None),
         ("court", "court_photo", "Tennis court", "An indoor court, rackets included.", 60, 4, Some(courts)),
     ] {
         let image = d.id(picture);
@@ -268,7 +315,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
             .await?;
     }
     for (word, picture, name, about, sessions, service, days, share) in [
-        ("pack10", "studio", "Ten training sessions", "One to one, at times you agree with your coach.", 10, "training", 180, false),
+        ("pack10", "weights", "Ten training sessions", "One to one, at times you agree with your coach.", 10, "training", 180, false),
         ("pack5", "pool", "Five swim lessons", "Enough to go from the steps to the deep end.", 5, "lesson", 90, true),
     ] {
         let values = json!({ "name": name, "description": about, "image": d.id(picture), "sessions": sessions, "services": [d.id(service)], "good_for_days": days, "can_share": share });
@@ -284,12 +331,6 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
     d.live("goggles", "retail", 140, json!({ "name": "Swim goggles", "description": "Clear or smoked.", "code": "0400000004608", "stock_kept": true })).await?;
     d.live("towel", "retail", 140, json!({ "name": "Towel to take home", "code": "0400000004615", "stock_kept": true })).await?;
     for (word, product, minor) in [
-        ("p_all", "all", 18_900),
-        ("p_one", "one", 12_900),
-        ("p_family", "family", 28_900),
-        ("p_offpeak", "offpeak", 7_900),
-        ("p_annual", "annual", 189_000),
-        ("p_swim", "swim", 14_500),
         ("p_lesson", "lesson", 4_500),
         ("p_training", "training", 9_500),
         ("p_court", "court", 4_000),
@@ -303,7 +344,6 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
     ] {
         d.live(word, "price", 139, json!({ "product": d.id(product), "amount": usd(minor) })).await?;
     }
-    d.live("p_one_foundry", "price", 60, json!({ "product": d.id("one"), "amount": usd(9_900), "clubs": [d.id("foundry")] })).await?;
     d.live(
         "senior",
         "offer",
@@ -489,7 +529,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
         (
             "c_harbour",
             "harbour",
-            "dusk",
+            "hall",
             "Tidewater Harbour",
             "Our first club, in the old customs house. A 25 meter pool, two studios and a gym.",
             "12 Quay Road\nTidewater, NY 10004",
@@ -500,7 +540,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
         (
             "c_north",
             "north",
-            "morning",
+            "rowers",
             "Tidewater North Shore",
             "Down by the ferry. Rowing on the water from April to October.",
             "3 Pilot Lane\nTidewater, NY 10310",
@@ -522,7 +562,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
         (
             "c_foundry",
             "foundry",
-            "lockers",
+            "weights",
             "Tidewater Foundry",
             "Free weights, racks and a studio in the old iron works.",
             "77 Saltbox Way\nFoundry, CO 80202",
@@ -546,7 +586,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
         "holiday",
         "news",
         6,
-        json!({ "title": "Holiday opening hours", "summary": "We close early on Christmas Eve and take one day off.", "image": d.id("dusk"), "pinned": true,
+        json!({ "title": "Holiday opening hours", "summary": "We close early on Christmas Eve and take one day off.", "image": d.id("water"), "pinned": true,
             "ends_on": holiday + Days::new(2), "body": body }),
     )
     .await?;
@@ -565,7 +605,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
             "About Tidewater",
             "about",
             "Four clubs and one membership.",
-            Some("morning"),
+            Some("gym"),
             vec![
                 "Tidewater began in 1998 with one pool in an old customs house. There are four clubs now, and that pool is still in use every day.",
                 "# How we run things",
@@ -577,7 +617,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
             "Swim school",
             "swim-school",
             "From first splash to a racing dive.",
-            Some("pool"),
+            Some("water"),
             vec![
                 "Lessons run every day after school and on Saturday mornings, with four children to a coach.",
                 "# Where to start",
@@ -609,7 +649,7 @@ async fn under_way(d: &mut Demo<'_>) -> Result<()> {
         "spring",
         "news",
         -until,
-        json!({ "title": "Rowing is back in April", "summary": "Boats, coaches and a warm boathouse at North Shore.", "image": d.id("morning"), "clubs": [d.id("north")],
+        json!({ "title": "Rowing is back in April", "summary": "Boats, coaches and a warm boathouse at North Shore.", "image": d.id("rowers"), "clubs": [d.id("north")],
             "body": text(&["Learn in a week of evenings, then row with the crew on Sundays. No need to have been in a boat before."]) }),
     )
     .await?;

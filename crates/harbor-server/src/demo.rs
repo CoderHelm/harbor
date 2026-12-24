@@ -4,12 +4,14 @@
 use chrono::{Datelike, Days, Months, NaiveDate};
 use harbor_core::check::Folder;
 use harbor_core::format::{self, FILES};
+use harbor_core::shares::billed::NEVER;
 use serde_json::json;
 use sqlx::PgPool;
 
 use crate::app::App;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
+use crate::memberships::today_in;
 use crate::{billing, content, demo_desk, demo_memberships, demo_staff, developer, schedule};
 
 /// What the invented files say they come from.
@@ -88,20 +90,42 @@ const NOTES: &[&str] = &[
 
 /// Puts all of Tidewater into this database.
 pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
-    let folder = tidewater(people, mistakes, chrono::Utc::now().date_naive());
+    let import = clubs(app, people, mistakes, true).await?;
+    if import.state == "done" {
+        demo_staff::coach(&app.pool).await?;
+    }
+    Ok(import)
+}
+
+/// Whether Tidewater's clubs are in this database.
+pub async fn was_filled(pool: &PgPool) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.import_record WHERE source = $1 AND file = 'clubs')").bind(SOURCE).fetch_one(pool).await?)
+}
+
+/// Its clubs and members, and its staff where they are wanted.
+pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Result<Import> {
+    let folder = tidewater_now(people, mistakes);
     // Each step is on the heap, so whoever waits for all of them does not carry the largest on the stack.
     let actor = json!({ "kind": "command", "name": "Command line" });
     let import = Box::pin(imports::run_folder(app, &folder, "Tidewater demo", false, &actor)).await?;
-    demo_staff::load(&app.pool).await?;
+    if import.state != "done" {
+        return Ok(import);
+    }
+    if staff {
+        demo_staff::load(&app.pool).await?;
+    }
+    // Before the stories of the members, because a plan without a published price cannot be sold or changed to.
+    Box::pin(content::demo::prices(app)).await?;
     if !mistakes {
-        Box::pin(demo_memberships::more(app)).await?;
+        Box::pin(demo_memberships::more(app, staff)).await?;
     }
     Box::pin(demo_desk::front_desk(app)).await?;
     Box::pin(billing::demo::fill(app)).await?;
     Box::pin(schedule::demo::seed(app)).await?;
-    Box::pin(developer::demo::add(&app.pool)).await?;
-    demo_staff::coach(&app.pool).await?;
-    // The editor and the approver in it are staff that were loaded above.
+    if staff {
+        Box::pin(developer::demo::add(&app.pool)).await?;
+    }
+    // It adds its editor and its approver where they are not among the staff.
     Box::pin(content::demo::tidewater(app)).await?;
     // What the invented past holds sets nothing off. What happens from here on does.
     sqlx::query("UPDATE platform.outbox_event SET routed_at = now() WHERE routed_at IS NULL").execute(&app.pool).await?;
@@ -163,12 +187,15 @@ impl Files {
             .collect();
         Self { csv }
     }
-    /// Adds a row and gives it the next id. Values follow the format's columns after the id.
+    /// Adds a row and gives it the next id. Values follow the format's columns after the id, and
+    /// those left out at the end stay empty.
     fn add(&mut self, file: &str, prefix: &str, values: &[&str]) -> String {
         let (_, w, n) = self.csv.iter_mut().find(|f| f.0 == file).expect("a file in the format");
         *n += 1;
         let id = format!("{prefix}-{:05}", *n);
-        w.write_record(std::iter::once(id.as_str()).chain(values.iter().copied())).expect("as many values as columns");
+        let columns = format::FILES.iter().find(|f| f.name == file).map_or(0, |f| f.columns.len());
+        let empty = columns.saturating_sub(values.len() + 1);
+        w.write_record(std::iter::once(id.as_str()).chain(values.iter().copied()).chain(std::iter::repeat_n("", empty))).expect("as many values as columns");
         id
     }
     fn folder(self) -> Folder {
@@ -184,6 +211,16 @@ struct Person {
 }
 
 pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
+    written(people, mistakes, |_| today)
+}
+
+/// The same as of this moment, where each club has its own day.
+pub fn tidewater_now(people: usize, mistakes: bool) -> Folder {
+    let now = chrono::Utc::now();
+    written(people, mistakes, |zone| today_in(zone, now))
+}
+
+fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) -> Folder {
     let mut d = Dice(4_600);
     let mut f = Files::new();
     let clubs: Vec<String> = CLUBS.iter().map(|(name, zone)| f.add("clubs", "C", &[name, zone, "USD", "US"])).collect();
@@ -208,7 +245,8 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
     let mut shared: Vec<(String, String, String, String)> = Vec::new();
     while made < people {
         homes += 1;
-        let club = &clubs[[0, 0, 0, 1, 1, 2, 2, 3][d.roll(8)]];
+        let home = [0, 0, 0, 1, 1, 2, 2, 3][d.roll(8)];
+        let (club, today) = (&clubs[home], today_at(CLUBS[home].1));
         let last = d.pick(LAST);
         // More people joined lately than long ago, as in a club that is growing.
         let ago = d.roll(60).min(d.roll(60)) as u32;
@@ -270,7 +308,7 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
             }
         }
 
-        let paid_to = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today) + Months::new(1) - Days::new(1);
+        let paid_to = paid_to(today);
         let holds = |f: &mut Files, d: &mut Dice, plan: usize, covered: &[&Person]| {
             let (plan_id, price, _) = &plans[plan];
             // Some joined when the price was lower and still pay it.
@@ -298,7 +336,8 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
             let billed = match (state, plan) {
                 ("active" | "frozen", 4) => year_to().to_string(),
                 ("active" | "frozen", _) => paid_to.to_string(),
-                _ => String::new(),
+                ("pending", _) => NEVER.into(),
+                _ => ends_text.clone(),
             };
             let m = f.add("memberships", "M", &[plan_id, club, &payer.id, state, &starts.to_string(), &ends_text, &stay, &billed, &amount, "USD"]);
             for (n, p) in covered.iter().enumerate() {
@@ -384,6 +423,11 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
     f.folder()
 }
 
+/// The last day of the month, up to which everybody is billed.
+fn paid_to(today: NaiveDate) -> NaiveDate {
+    NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today) + Months::new(1) - Days::new(1)
+}
+
 /// What a small invented club, Saltmarsh, would get out of its old system: a wide list of
 /// people and a list of agreements, with that system's own headings and a few mistakes.
 pub fn old_system(today: NaiveDate) -> Folder {
@@ -394,7 +438,8 @@ pub fn old_system(today: NaiveDate) -> Folder {
         w
     };
     let mut people = sheet(&["Member No", "First", "Surname", "DOB", "E-mail", "Mobile", "Street", "Town", "Zip", "Joined", "Site", "Key Fob", "T-Shirt Size"]);
-    let mut agreements = sheet(&["Agreement No", "Member No", "Package", "Start", "End", "Agreement Status", "Monthly Rate", "Site", "Sold By"]);
+    let mut agreements =
+        sheet(&["Agreement No", "Member No", "Package", "Start", "End", "Agreement Status", "Monthly Rate", "Paid Through", "Site", "Sold By"]);
     let day = |d: NaiveDate| d.format("%m/%d/%Y").to_string();
     const SITE: &str = "Saltmarsh Swim and Racquet";
     for n in 0..160 {
@@ -419,10 +464,11 @@ pub fn old_system(today: NaiveDate) -> Folder {
             1 => ("On Hold", String::new()),
             _ => ("Active", String::new()),
         };
+        let paid = if end.is_empty() { day(paid_to(today)) } else { end.clone() };
         // One agreement is for a member the list does not have.
         let member = if n == 120 { "99999" } else { &number };
         agreements
-            .write_record([&format!("A{}", 5_000 + n), member, package, &day(joined), &end, status, rate, SITE, "Front desk"])
+            .write_record([&format!("A{}", 5_000 + n), member, package, &day(joined), &end, status, rate, &paid, SITE, "Front desk"])
             .expect("as many values as headings");
     }
     [("Member list.csv", people), ("Agreements.csv", agreements)].map(|(name, w)| (name.to_string(), w.into_inner().expect("writing to memory"))).into()
@@ -432,17 +478,37 @@ pub fn old_system(today: NaiveDate) -> Folder {
 mod tests {
     use super::*;
     use harbor_core::check::{Known, Severity, check};
+    use harbor_core::shares::billed;
+
+    fn known(day: NaiveDate) -> Known {
+        let mut known = Known::new();
+        billed::made_on(&mut known, day);
+        known
+    }
 
     #[test]
     fn the_demo_is_clean_and_repeatable() {
         let day = NaiveDate::from_ymd_opt(2030, 3, 31).unwrap();
         let folder = tidewater(400, false, day);
         assert_eq!(folder, tidewater(400, false, day));
-        let checked = check(&folder, &Known::new()).unwrap();
+        let checked = check(&folder, &known(day)).unwrap();
         assert_eq!(checked.problems, []);
         assert_eq!(checked.files.len(), FILES.len());
         let shared = harbor_core::shares::first_bills(&checked.files).values().filter(|b| b.len() == 2).count();
         assert!(shared > 3, "some families share a bill");
+    }
+
+    #[test]
+    fn what_somebody_owes_is_dated_by_the_day_at_their_club() {
+        let now = "2030-04-01T05:30:00Z".parse().unwrap();
+        let folder = written(1_200, false, |zone| today_in(zone, now));
+        let mut days = std::collections::BTreeSet::new();
+        for row in csv::Reader::from_reader(&folder["balances.csv"][..]).deserialize::<std::collections::BTreeMap<String, String>>() {
+            let row = row.unwrap();
+            days.insert((row["club_id"].clone(), row["as_of"].clone()));
+        }
+        let days: Vec<_> = days.iter().map(|(club, day)| (&**club, &**day)).collect();
+        assert_eq!(days, [("C-00001", "2030-04-01"), ("C-00002", "2030-04-01"), ("C-00003", "2030-04-01"), ("C-00004", "2030-03-31")]);
     }
 
     #[test]
@@ -459,7 +525,7 @@ mod tests {
         assert!(review.needs.iter().all(|n| !n.must), "{:?}", review.needs);
         let made = bring::convert(&tables, &recipe, day);
         assert_eq!(made.left, []);
-        let checked = check(&made.folder, &Known::new()).unwrap();
+        let checked = check(&made.folder, &known(day)).unwrap();
         // Everybody in the old system is loaded or named as a problem, and so is every agreement.
         let refused = |name: &str| {
             let file = checked.files.iter().find(|f| f.spec.name == name).unwrap();
@@ -489,7 +555,8 @@ mod tests {
 
     #[test]
     fn its_mistakes_are_all_found() {
-        let checked = check(&tidewater(50, true, NaiveDate::from_ymd_opt(2030, 3, 31).unwrap()), &Known::new()).unwrap();
+        let day = NaiveDate::from_ymd_opt(2030, 3, 31).unwrap();
+        let checked = check(&tidewater(50, true, day), &known(day)).unwrap();
         assert_eq!(checked.refused(), 7);
         assert_eq!(checked.problems.len(), 8);
     }

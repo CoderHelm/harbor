@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useState } from "react";
-import { useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import api, { ask } from "../../api";
 import { useClub } from "../../club";
 import { ago, count, every, local } from "../../format";
@@ -8,6 +8,7 @@ import { useMay } from "../../session";
 import { Button, type Column, Empty, Failed, List, Loading, Page, Search, Views } from "../../ui";
 import { image, type Kind, listed, pageOf, range, type Row, standing, useAddress, useKinds } from "./data";
 import { New } from "./dialogs";
+import { useNewMemberPrices } from "./new-members";
 import "../content.css";
 
 const states: [value: string, name: string][] = [["", "Any status"], ["live", "Live"], ["draft", "Has a draft"], ["asked", "Waits for review"], ["approved", "Approved"], ["next", "Starts later"], ["gone", "Not offered any more"]];
@@ -44,14 +45,17 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
   const pictures = kind.section === "say" && rows.some((r) => r.image);
   const columns: Column<Row>[] = [
     ...(kind.sold ? [{ name: "Price", phone: true, cell: (r: Row) => { const cadence = held.data?.find((p) => p.id === r.id)?.billing_cadence; return r.prices.length ? <>{range(r.prices)}{cadence && <small>{every[cadence]}</small>}</> : <span className="quiet">None</span>; } }] : []),
+    ...(pictures ? [{ name: "Image", quiet: true, cell: (r: Row) => r.image && <img src={image(r.image, 320)} alt="" loading="lazy" /> }] : []),
     { name: "Status", phone: !kind.sold, cell: (r) => { const [word, coming] = standing(r); return <>{word}{coming && <small>{coming}</small>}</>; } },
     { name: "Last change", cell: (r) => <>{ago(r.updated_at)}{r.updated_by && <small>{r.updated_by}</small>}</> },
     ...(kind.code === "plan" ? [{ name: "Members", right: true, cell: (r: Row) => { const n = held.data?.find((p) => p.id === r.id)?.live; return n ? count(n) : ""; } }] : []),
   ];
   const narrowed = search || state || club;
+  const after = useNewMemberPrices(club || undefined);
   return (
     <Page title={title} about={about ?? kind.about} actions={(rows.length > 0 || narrowed) && add}>
       {here.length > 1 && <Views label={title} items={here.map((k, n) => ({ to: n ? `${page}/${k.code}` : page, name: k.plural, count: counts[k.code] ? count(counts[k.code]!) : undefined, on: k === kind }))} />}
+      {kind.code === "price" && after && after.total > 0 && !after.done && <p><Link className="link" to={after.page}>{after.text}</Link></p>}
       {(rows.length > 7 || text || state) && (
         <Search label={`Search ${kind.plural.toLowerCase()}`} hint={`Search ${kind.plural.toLowerCase()}`} value={text} onChange={setText}>
           <select aria-label="Status" value={state} onChange={(e) => setState(e.target.value)}>{states.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>
@@ -64,7 +68,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
         <div className={pictures ? "with-pictures" : undefined}>
           <List
             label={kind.plural} rows={rows} old={q.isPlaceholderData} id={(r) => r.id} to={(r) => address(kind.code, r.id)}
-            name={(r) => <>{pictures && r.image && <img src={image(r.image, 320)} alt="" loading="lazy" />}{r.title || `Unnamed ${kind.name.toLowerCase()}`}</>}
+            name={(r) => r.title || `Unnamed ${kind.name.toLowerCase()}`}
             sub={(r) => listed(r.summary.map(local))} columns={columns} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => void q.fetchNextPage() } : undefined}
           />
         </div>

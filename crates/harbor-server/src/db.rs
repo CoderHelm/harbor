@@ -1,15 +1,39 @@
+use std::sync::{PoisonError, RwLock};
+use std::time::Instant;
+
 use anyhow::Context;
 use chrono::NaiveDate;
 use sqlx::migrate::Migrator;
+use sqlx::pool::PoolConnectionMetadata;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{Connection, PgConnection, PgPool};
 use uuid::Uuid;
 
 pub static MIGRATIONS: Migrator = sqlx::migrate!();
 
 pub fn options(connections: u32) -> PgPoolOptions {
     // Long enough for a database that was asleep to wake.
-    PgPoolOptions::new().max_connections(connections).acquire_timeout(std::time::Duration::from_secs(25))
+    PgPoolOptions::new().max_connections(connections).acquire_timeout(std::time::Duration::from_secs(25)).before_acquire(|_, about| {
+        let young = young_enough(&about);
+        Box::pin(async move { Ok(young) })
+    })
+}
+
+/// When a statement was last found to be older than a change of the database.
+static CHANGED: RwLock<Option<Instant>> = RwLock::new(None);
+
+/// A connection keeps how it reads a table. After an update has changed the table, it answers with this error until it is closed.
+pub(crate) fn old_plan(e: &sqlx::Error) -> bool {
+    let old = e.as_database_error().is_some_and(|d| d.code().as_deref() == Some("0A000") && d.message().starts_with("cached plan"));
+    if old {
+        *CHANGED.write().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+    old
+}
+
+/// Whether a connection was made after that. One that was not is closed, and a new one takes its place.
+pub(crate) fn young_enough(about: &PoolConnectionMetadata) -> bool {
+    CHANGED.read().unwrap_or_else(PoisonError::into_inner).is_none_or(|at| about.age < at.elapsed())
 }
 
 pub async fn connect(options: PgConnectOptions, connections: u32) -> anyhow::Result<PgPool> {
@@ -17,19 +41,39 @@ pub async fn connect(options: PgConnectOptions, connections: u32) -> anyhow::Res
 }
 
 pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
-    // An update that is taken back puts the program before it over a database that has already gone on.
-    // Changes always work with the release before, so what that program does not know is left alone.
-    let mut known = Migrator::with_migrations(MIGRATIONS.iter().cloned().collect());
-    known.set_ignore_missing(true);
-    known.run(pool).await.context("the database changes could not be applied")
+    apply(&MIGRATIONS, pool).await
+}
+
+/// Each change is applied whole or not at all. One that is there and not known here was made by a
+/// newer program that has been taken back, and works with this one.
+pub(crate) async fn apply(changes: &Migrator, pool: &PgPool) -> anyhow::Result<()> {
+    let mut changes = Migrator::with_migrations(changes.iter().cloned().collect());
+    changes.set_ignore_missing(true).run(pool).await.context("the database changes could not be applied")?;
+    // The database charges none of them until they are read, and the daily work reads them as well.
+    if let Err(e) = crate::billing::failures::read_earlier(pool).await {
+        tracing::error!(error = %e, "the earlier payments that failed could not be read");
+    }
+    Ok(())
 }
 
 /// Lets the program's own user work in this database. On a developer's machine there is no such user.
 pub async fn grant(pool: &PgPool) -> anyhow::Result<()> {
     let known: Option<(i32,)> = sqlx::query_as("SELECT 1 FROM pg_roles WHERE rolname = 'harbor_app'").fetch_optional(pool).await?;
     if known.is_some() {
-        sqlx::raw_sql(include_str!("grants.sql")).execute(pool).await.context("the program's user could not be let in")?;
+        grant_to(pool, "harbor_app").await?;
     }
+    Ok(())
+}
+
+/// From here on this transaction waits at most ten seconds for what somebody else holds, and then
+/// refuses. A request on AWS ends after half a minute, so without this nobody would hear why.
+pub(crate) async fn not_long(tx: &mut sqlx::PgConnection) -> sqlx::Result<()> {
+    sqlx::query("SET LOCAL lock_timeout = '10s'").execute(tx).await.map(drop)
+}
+
+/// The same for another user, such as the one that belongs to one team. The name comes from this program.
+pub(crate) async fn grant_to(pool: &PgPool, user: &str) -> anyhow::Result<()> {
+    sqlx::raw_sql(fixed(include_str!("grants.sql").replace("harbor_app", user))).execute(pool).await.context("the program's user could not be let in")?;
     Ok(())
 }
 
@@ -45,8 +89,27 @@ pub fn lock_key(name: &str) -> i64 {
     i64::from_be_bytes([hash[0], hash[1], hash[2], hash[3], hash[4], hash[5], hash[6], hash[7]])
 }
 
+/// Frees a lock that belongs to a connection, and closes the connection. Closing alone frees it only a moment later,
+/// and whoever tries for it in between is told that somebody is still at it. If the connection is gone, so is its lock.
+pub(crate) async fn let_go(mut held_by: PgConnection, key: i64) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut held_by).await?;
+    held_by.close().await
+}
+
 /// SQL put together from text written in this program, such as a table name from its own list.
 /// Never pass anything that came from a person or a file: bind those as values.
 pub(crate) fn fixed(sql: String) -> sqlx::AssertSqlSafe<String> {
     sqlx::AssertSqlSafe(sql)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_change_can_stop_halfway() {
+        for change in MIGRATIONS.iter() {
+            assert!(!change.no_tx, "{} would run outside a transaction", change.description);
+        }
+    }
 }

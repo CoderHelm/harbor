@@ -2,13 +2,14 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, SecondsFormat, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Months, NaiveDate, NaiveTime, SecondsFormat, TimeZone, Utc};
 use serde::Serialize;
 
 use super::read::{Sketch, parts};
 use super::{BalanceMeans, DateOrder, FieldKind, Recipe, SKIP, Subject, Table, TableRecipe, choices, field};
 use crate::check::Folder;
 use crate::format::{self, FILES};
+use crate::paying;
 use crate::shares::{Listed, Unbilled};
 
 /// Where a row came from: the table and the line in it.
@@ -54,6 +55,7 @@ struct Sheet {
 struct Club {
     id: String,
     currency: String,
+    zone: String,
 }
 
 struct Making<'a> {
@@ -108,6 +110,21 @@ impl Their<'_> {
             None => v.into(),
         }
     }
+    /// A day in the club, however its time was written. With `exact`, a time that stands for no
+    /// day is passed on as it is and refused, because a guess could be a day off.
+    fn day(&self, field: &str, zone: &str, exact: bool) -> String {
+        let v = self.get(field);
+        let zone: chrono_tz::Tz = zone.parse().unwrap_or(chrono_tz::UTC);
+        match paying::day(v, zone) {
+            Some(Ok(d)) if (1800..2999).contains(&d.year()) => d.to_string(),
+            Some(Err(_)) if exact => v.into(),
+            Some(Err(_)) => match DateTime::parse_from_rfc3339(&v.replacen(' ', "T", 1)) {
+                Ok(t) => t.with_timezone(&zone).date_naive().to_string(),
+                Err(_) => self.date(field),
+            },
+            _ => self.date(field),
+        }
+    }
     fn money(&self, field: &str) -> String {
         let v = self.get(field);
         money(v).unwrap_or_else(|| v.into())
@@ -131,9 +148,21 @@ pub fn convert(tables: &[Table], recipe: &Recipe, today: NaiveDate) -> Converted
         differing: Vec::new(),
     };
     // What others point at comes first.
-    for subject in
-        [Subject::Clubs, Subject::Plans, Subject::Companies, Subject::People, Subject::Memberships, Subject::Payers, Subject::Balances, Subject::Notes]
-    {
+    for subject in [
+        Subject::Clubs,
+        Subject::Plans,
+        Subject::Companies,
+        Subject::People,
+        Subject::Memberships,
+        Subject::PriceChanges,
+        Subject::Freezes,
+        Subject::Payers,
+        Subject::PaymentMethods,
+        Subject::Balances,
+        Subject::Invoices,
+        Subject::Payments,
+        Subject::Notes,
+    ] {
         for t in recipe.tables.iter().filter(|t| t.subject == subject) {
             let Some(table) = tables.iter().find(|x| x.name == t.name) else { continue };
             let at: HashMap<&str, usize> =
@@ -155,6 +184,11 @@ pub fn convert(tables: &[Table], recipe: &Recipe, today: NaiveDate) -> Converted
                         m.balance(&r, &person);
                     }
                     Subject::Notes => m.note(&r),
+                    Subject::PaymentMethods => m.payment_method(&r),
+                    Subject::Payments => m.payment(&r),
+                    Subject::Invoices => m.invoice(&r),
+                    Subject::PriceChanges => m.price_change(&r),
+                    Subject::Freezes => m.freeze(&r),
                     Subject::Ignore => {}
                 }
             }
@@ -164,10 +198,14 @@ pub fn convert(tables: &[Table], recipe: &Recipe, today: NaiveDate) -> Converted
     m.finish()
 }
 
+/// Files where a second row about the same thing has to say exactly the same, blanks too.
+const EXACT: &[&str] = &["payment_methods", "balances", "payments", "invoices", "price_changes", "freezes"];
+
 impl Making<'_> {
     /// Adds a row, or fills the blanks of the one already there with the same id.
     /// A row that says something else is kept beside it, and the check refuses it.
-    fn add(&mut self, file: &'static str, cells: &[(&'static str, &str)], place: Option<Place>, own: bool) {
+    /// False when the row told nothing that was not known.
+    fn add(&mut self, file: &'static str, cells: &[(&'static str, &str)], place: Option<Place>, own: bool) -> bool {
         let sheet = self.out.entry(file).or_default();
         let id = cells[0].1.to_string();
         if let Some(n) = sheet.ids.get(&id).filter(|_| !id.is_empty()) {
@@ -179,6 +217,9 @@ impl Making<'_> {
             };
             let differs = |c: &(&str, &str)| {
                 let old = here.cells.get(c.0).map_or("", String::as_str);
+                if EXACT.contains(&file) {
+                    return old != c.1;
+                }
                 telling.is_none_or(|t| t.contains(&c.0)) && !old.is_empty() && !c.1.is_empty() && !old.eq_ignore_ascii_case(c.1)
             };
             // One row that ends and one that goes on are not the same agreement. Filled in, it would be billed too long or not at all.
@@ -187,17 +228,25 @@ impl Making<'_> {
             let had = |c: &str| here.cells.get(c).is_some_and(|v| !v.is_empty());
             let open = file == "memberships" && ends(&given).zip(ends(&had)).is_some_and(|(a, b)| a != b);
             if own && !open && !cells.iter().any(differs) {
+                let mut news = false;
                 for (c, v) in cells {
                     if !v.is_empty() && here.cells.get(c).is_none_or(String::is_empty) {
                         here.cells.insert(c, (*v).into());
+                        news = true;
                     }
                 }
-                return;
+                return news;
             }
         } else {
             sheet.ids.insert(id, sheet.lines.len());
         }
         sheet.lines.push(Line { cells: cells.iter().map(|(c, v)| (*c, (*v).to_string())).collect(), place });
+        true
+    }
+
+    /// Names a row that only repeats an earlier one, so that every row sent is accounted for.
+    fn repeated(&mut self, r: &Their) {
+        self.left.push((r.place(), "Says the same as an earlier row, so it was not needed.".into()));
     }
 
     fn lines(&self, file: &str) -> usize {
@@ -290,8 +339,12 @@ impl Making<'_> {
         let country = or(&country(r.get("country")), &d.country);
         self.add("clubs", &[("id", &id), ("name", &name), ("time_zone", &zone), ("currency", &currency), ("country", &country)], Some(r.place()), true);
         for key in [id.to_lowercase(), name.to_lowercase()] {
-            self.clubs.entry(key).or_insert(Club { id: id.clone(), currency: currency.clone() });
+            self.clubs.entry(key).or_insert(Club { id: id.clone(), currency: currency.clone(), zone: zone.clone() });
         }
+    }
+
+    fn zone(&self, club: &str) -> String {
+        self.clubs.values().find(|c| c.id == club).map_or_else(|| self.recipe.defaults.time_zone.clone(), |c| c.zone.clone())
     }
 
     /// The club a row names, made from its name when there is no list of clubs.
@@ -309,7 +362,7 @@ impl Making<'_> {
         }
         let (id, name, zone, currency, country) = (slug(value), value.to_string(), d.time_zone.clone(), d.currency.to_uppercase(), d.country.to_uppercase());
         self.add("clubs", &[("id", &id), ("name", &name), ("time_zone", &zone), ("currency", &currency), ("country", &country)], None, true);
-        self.clubs.insert(name.to_lowercase(), Club { id: id.clone(), currency: currency.clone() });
+        self.clubs.insert(name.to_lowercase(), Club { id: id.clone(), currency: currency.clone(), zone });
         (id, currency)
     }
 
@@ -505,7 +558,8 @@ impl Making<'_> {
         let Some(cadence) = self.choice(r, "cadence") else { return };
         let plan = if r.get("plan").is_empty() { String::new() } else { self.plan(r.get("plan"), &cadence) };
         let (club, currency) = self.club(r.get("club"));
-        let (starts, ends) = (r.date("starts_on"), r.date("ends_on"));
+        let zone = self.zone(&club);
+        let (starts, ends) = (r.day("starts_on", &zone, false), r.day("ends_on", &zone, false));
         if state.is_empty() {
             let today = self.today.to_string();
             state = if !ends.is_empty() && ends < today {
@@ -518,13 +572,13 @@ impl Making<'_> {
             .into();
         }
         let id = if r.get("membership_id").is_empty() { slug(&format!("{person} {plan} {starts}")) } else { r.get("membership_id").to_string() };
-        let (commitment, billed, price) = (r.date("commitment_ends_on"), r.date("billed_through"), r.money("price"));
+        let (commitment, billed, price) = (r.day("commitment_ends_on", &zone, false), r.day("billed_through", &zone, true), r.money("price"));
         let place = r.place();
         // The first person listed on a shared membership holds it.
         let holder = !self.out.get("memberships").is_some_and(|m| m.ids.contains_key(&id));
         // Whoever holds it pays, unless a row names somebody else.
         let payer = if r.get("payer_id").is_empty() && holder { person } else { r.get("payer_id") };
-        self.add(
+        let mut news = self.add(
             "memberships",
             &[
                 ("id", &id),
@@ -538,20 +592,23 @@ impl Making<'_> {
                 ("billed_through", &billed),
                 ("amount", &price),
                 ("currency", &currency),
+                ("payment_method_id", r.get("method_id")),
             ],
             Some(place.clone()),
             true,
         );
         let role = if holder { "holder" } else { "covered" };
-        self.add(
-            "membership_people",
-            &[("id", &format!("{id}-{person}")), ("membership_id", &id), ("person_id", person), ("role", role)],
-            Some(place.clone()),
-            true,
-        );
-        let (from, to) = (r.date("frozen_from"), r.date("frozen_to"));
+        let on_it = format!("{id}-{person}");
+        // Listed on it already, and then as what they were first.
+        if !self.out.get("membership_people").is_some_and(|m| m.ids.contains_key(&on_it)) {
+            news |= self.add("membership_people", &[("id", &on_it), ("membership_id", &id), ("person_id", person), ("role", role)], Some(place.clone()), true);
+        }
+        let (from, to) = (r.day("frozen_from", &zone, true), r.day("frozen_to", &zone, true));
         if !from.is_empty() {
-            self.add("freezes", &[("id", &format!("{id}-{from}")), ("membership_id", &id), ("starts_on", &from), ("ends_on", &to)], Some(place), true);
+            news |= self.add("freezes", &[("id", &format!("{id}-{from}")), ("membership_id", &id), ("starts_on", &from), ("ends_on", &to)], Some(place), true);
+        }
+        if !news && r.table.subject == Subject::Memberships {
+            self.repeated(r);
         }
     }
 
@@ -644,17 +701,205 @@ impl Making<'_> {
             amount = amount.strip_prefix('-').map_or_else(|| format!("-{amount}"), Into::into);
         }
         let as_of = Some(r.date("as_of")).filter(|d| !d.is_empty()).unwrap_or_else(|| self.today.to_string());
+        // On a list of people the same balance stands on each row of a person. On a list of
+        // balances two rows may be two amounts.
+        let same = r.table.subject != Subject::Balances;
         self.add(
             "balances",
             &[("id", &format!("{person}-{club}")), ("person_id", person), ("club_id", &club), ("amount", &amount), ("currency", &currency), ("as_of", &as_of)],
             Some(r.place()),
+            same,
+        );
+    }
+
+    /// The time zone and currency of the club a membership is billed at.
+    fn of_membership(&self, id: &str) -> (String, String) {
+        let club = self.out.get("memberships").and_then(|m| Some(m.lines[*m.ids.get(id)?].cells["club_id"].clone())).unwrap_or_default();
+        let currency = self.clubs.values().find(|c| c.id == club).map_or_else(|| self.recipe.defaults.currency.clone(), |c| c.currency.clone());
+        (self.zone(&club), currency.to_uppercase())
+    }
+
+    fn price_change(&mut self, r: &Their) {
+        let membership = r.get("membership_id");
+        let (zone, currency) = self.of_membership(membership);
+        let (from, to, price) = (r.day("starts_on", &zone, true), r.day("ends_on", &zone, true), r.money("price"));
+        let id = if r.get("change_id").is_empty() { format!("{membership}-{from}") } else { r.get("change_id").to_string() };
+        let news = self.add(
+            "price_changes",
+            &[
+                ("id", &id),
+                ("membership_id", membership),
+                ("starts_on", &from),
+                ("ends_on", &to),
+                ("amount", &price),
+                ("currency", &currency),
+                ("reason", r.get("reason")),
+            ],
+            Some(r.place()),
             true,
         );
+        if !news {
+            self.repeated(r);
+        }
+    }
+
+    fn freeze(&mut self, r: &Their) {
+        let membership = r.get("membership_id");
+        let (zone, _) = self.of_membership(membership);
+        let (from, to) = (r.day("starts_on", &zone, true), r.day("ends_on", &zone, true));
+        let id = if r.get("freeze_id").is_empty() { format!("{membership}-{from}") } else { r.get("freeze_id").to_string() };
+        let news = self.add(
+            "freezes",
+            &[("id", &id), ("membership_id", membership), ("starts_on", &from), ("ends_on", &to), ("reason", r.get("reason"))],
+            Some(r.place()),
+            true,
+        );
+        if !news {
+            self.repeated(r);
+        }
+    }
+
+    fn provider(&self, r: &Their) -> String {
+        let theirs = r.get("provider");
+        if theirs.is_empty() { &self.recipe.defaults.provider } else { theirs }.trim().to_lowercase()
+    }
+
+    fn payment_method(&mut self, r: &Their) {
+        let Some(mut kind) = self.choice(r, "method_kind") else { return };
+        let Some(usual) = self.choice(r, "is_default") else { return };
+        let person = self.who(r);
+        let (club, _) = self.club(r.get("club"));
+        let zone = self.zone(&club);
+        let expires = read_expiry(r.get("expires_on"), r.table.dates).map_or_else(|| r.get("expires_on").to_string(), |d| d.to_string());
+        if kind.is_empty() && !expires.is_empty() {
+            // Only a card runs out.
+            kind = "card".into();
+        }
+        let four: String = digits(r.get("last_four"));
+        let four = format!("{:0>4}", &four[four.len().saturating_sub(4)..]);
+        let four = if r.get("last_four").is_empty() { "" } else { &four };
+        // Without the provider's reference the old system's own number stands in. Proving the
+        // method finds no such reference and offers what the provider really holds.
+        let token = [r.get("token_ref"), r.get("method_id")].into_iter().find(|v| !v.is_empty()).unwrap_or_default();
+        let id = if r.get("method_id").is_empty() { token } else { r.get("method_id") };
+        let label = match (r.get("label"), four) {
+            (brand, "") => brand.to_string(),
+            ("", four) => format!("Ending {four}"),
+            (brand, four) => format!("{brand} ending {four}"),
+        };
+        let (agreed, ended, provider) = (r.day("agreed_on", &zone, false), r.day("ended_on", &zone, false), self.provider(r));
+        let news = self.add(
+            "payment_methods",
+            &[
+                ("id", id),
+                ("payer_person_id", &person),
+                ("club_id", &club),
+                ("provider", &provider),
+                ("token_ref", token),
+                ("payer_ref", r.get("payer_ref")),
+                ("kind", &kind),
+                ("label", &label),
+                ("expires_on", &expires),
+                ("is_default", &usual),
+                ("last_four", four),
+                ("agreed_on", &agreed),
+                ("ended_on", &ended),
+                ("merchant_account", r.get("merchant_account")),
+            ],
+            Some(r.place()),
+            true,
+        );
+        if !news {
+            self.repeated(r);
+        }
+    }
+
+    fn payment(&mut self, r: &Their) {
+        let Some(kind) = self.choice(r, "method_kind") else { return };
+        let Some(cause) = self.choice(r, "cause") else { return };
+        let Some(result) = self.choice(r, "result") else { return };
+        let Some(dispute) = self.choice(r, "dispute") else { return };
+        let person = self.who(r);
+        let (club, currency) = self.club(r.get("club"));
+        let zone = self.zone(&club);
+        let (on, from, to) = (r.day("paid_on", &zone, false), r.day("period_from", &zone, true), r.day("period_to", &zone, true));
+        let (amount, back) = (r.money("amount"), r.money("refunded"));
+        let id = [r.get("payment_id"), r.get("payment_ref")]
+            .into_iter()
+            .find(|v| !v.is_empty())
+            .map_or_else(|| slug(&format!("{person} {} {on} {from} {amount}", r.get("membership_id"))), Into::into);
+        // Two that look the same and have no number may well be two.
+        let numbered = !r.get("payment_id").is_empty() || !r.get("payment_ref").is_empty();
+        let provider = if r.get("payment_ref").is_empty() { r.get("provider").to_lowercase() } else { self.provider(r) };
+        let news = self.add(
+            "payments",
+            &[
+                ("id", &id),
+                ("payer_person_id", &person),
+                ("club_id", &club),
+                ("membership_id", r.get("membership_id")),
+                ("invoice_id", r.get("invoice_id")),
+                ("paid_on", &on),
+                ("period_from", &from),
+                ("period_to", &to),
+                ("kind", if kind.is_empty() { "other" } else { &kind }),
+                ("cause", &cause),
+                ("result", &result),
+                ("amount", &amount),
+                ("refunded", &back),
+                ("currency", &currency),
+                ("payment_method_id", r.get("method_id")),
+                ("provider", &provider),
+                ("payment_ref", r.get("payment_ref")),
+                ("merchant_account", r.get("merchant_account")),
+                ("dispute", if dispute == "none" { "" } else { &dispute }),
+            ],
+            Some(r.place()),
+            numbered,
+        );
+        if !news {
+            self.repeated(r);
+        }
+    }
+
+    fn invoice(&mut self, r: &Their) {
+        let person = self.who(r);
+        let (club, currency) = self.club(r.get("club"));
+        let zone = self.zone(&club);
+        let (issued, due) = (r.day("issued_on", &zone, false), r.day("due_on", &zone, false));
+        let (from, to) = (r.day("period_from", &zone, true), r.day("period_to", &zone, true));
+        let (amount, open) = (r.money("amount"), r.money("open"));
+        let numbered = !r.get("invoice_id").is_empty();
+        let id = if !numbered { slug(&format!("{person} {} {issued} {due} {amount}", r.get("description"))) } else { r.get("invoice_id").into() };
+        let news = self.add(
+            "invoices",
+            &[
+                ("id", &id),
+                ("payer_person_id", &person),
+                ("club_id", &club),
+                ("membership_id", r.get("membership_id")),
+                ("number", r.get("invoice_id")),
+                ("description", r.get("description")),
+                ("issued_on", &issued),
+                ("due_on", &due),
+                ("period_from", &from),
+                ("period_to", &to),
+                ("amount", &amount),
+                ("open", &open),
+                ("currency", &currency),
+            ],
+            Some(r.place()),
+            numbered,
+        );
+        if !news {
+            self.repeated(r);
+        }
     }
 
     fn note(&mut self, r: &Their) {
         let (person, body) = (self.who(r), r.raw("body"));
         if body.is_empty() {
+            self.left.push((r.place(), "Left out, because the note is empty.".into()));
             return;
         }
         let when = read_time(r.get("written_at"), r.table.dates, &self.recipe.defaults.time_zone);
@@ -663,7 +908,15 @@ impl Making<'_> {
         } else {
             r.get("note_id").to_string()
         };
-        self.add("notes", &[("id", &id), ("person_id", &person), ("body", body), ("author", r.get("author")), ("written_at", &when)], Some(r.place()), true);
+        let news = self.add(
+            "notes",
+            &[("id", &id), ("person_id", &person), ("body", body), ("author", r.get("author")), ("written_at", &when)],
+            Some(r.place()),
+            true,
+        );
+        if !news {
+            self.repeated(r);
+        }
     }
 
     /// The head of each family: whoever is marked so, or whose own number is the family's, or the first listed.
@@ -813,6 +1066,17 @@ pub(super) fn read_date(text: &str, order: DateOrder) -> Option<NaiveDate> {
     ["%b %d %Y", "%B %d %Y", "%d %b %Y", "%d %B %Y"].iter().find_map(|f| NaiveDate::parse_from_str(&words, f).ok())
 }
 
+/// `03/31`, `03/2031` and `2031-03` are the last day of that month.
+pub(super) fn read_expiry(text: &str, order: DateOrder) -> Option<NaiveDate> {
+    let v = text.trim();
+    let pieces: Vec<&str> = v.split(['/', '-', ' ']).filter(|p| !p.is_empty()).collect();
+    let [a, b] = pieces.as_slice() else { return read_date(v, order) };
+    let (month, year) = if a.len() == 4 { (b, a) } else { (a, b) };
+    let year = year.parse::<i32>().ok()?;
+    let first = NaiveDate::from_ymd_opt(if year < 100 { 2000 + year } else { year }, month.parse().ok()?, 1)?;
+    first.checked_add_months(Months::new(1))?.pred_opt()
+}
+
 /// A time in the club's own zone when it names none.
 fn read_time(text: &str, order: DateOrder, zone: &str) -> String {
     let out = |t: DateTime<Utc>| t.to_rfc3339_opts(SecondsFormat::Secs, true);
@@ -946,6 +1210,27 @@ pub fn review(sketches: &[Sketch], recipe: &Recipe, today: NaiveDate) -> Review 
             }
             Subject::Plans | Subject::Clubs | Subject::Companies => ask("name", "Which column is the name?"),
             Subject::Balances => ask("balance", "Which column is the balance?"),
+            Subject::PaymentMethods => {
+                if !has(t, "token_ref") {
+                    ask("payer_ref", "Which column is the provider's reference for the card or for the payer?");
+                }
+            }
+            Subject::Payments => {
+                ask("paid_on", "Which column is the day it was paid?");
+                ask("amount", "Which column is the amount?");
+                ask("result", "Which column says whether it was paid or turned down?");
+            }
+            Subject::Invoices => {
+                ask("issued_on", "Which column is the date of the bill?");
+                ask("amount", "Which column is the amount?");
+            }
+            Subject::PriceChanges | Subject::Freezes => {
+                ask("membership_id", "Which column is the number of the membership?");
+                ask("starts_on", "Which column is the first day?");
+                if t.subject == Subject::PriceChanges {
+                    ask("price", "Which column is the price in that time?");
+                }
+            }
             Subject::Notes => {
                 ask("body", "Which column is the note?");
                 ask("written_at", "Which column says when it was written?");
@@ -956,6 +1241,14 @@ pub fn review(sketches: &[Sketch], recipe: &Recipe, today: NaiveDate) -> Review 
             ask("plan", "Which column is the plan?");
             ask("starts_on", "Which column is the day a membership started?");
             ask("price", "Which column is the price?");
+            if !has(t, "billed_through") {
+                need(
+                    &t.name,
+                    "billed_through",
+                    false,
+                    "Which column is the last day already billed? Without it Harbor cannot know what was paid, and refuses every membership that costs something.",
+                );
+            }
         }
         if t.subject == Subject::People && !has(t, "person_id") {
             need(
@@ -965,7 +1258,24 @@ pub fn review(sketches: &[Sketch], recipe: &Recipe, today: NaiveDate) -> Review 
                 "No column is a member number, so people are told apart by name, birth date and email. If one of these changes, the next import sees a new person.",
             );
         }
-        if matches!(t.subject, Subject::Memberships | Subject::Balances | Subject::Notes) && !has(t, "person_id") && !has(t, "email") {
+        if t.subject == Subject::PaymentMethods && !has(t, "provider") && recipe.defaults.provider.trim().is_empty() {
+            need("", "provider", true, "Which payment provider holds the cards and bank accounts?");
+        }
+        if t.subject == Subject::PaymentMethods && has(t, "token_ref") && !has(t, "payer_ref") {
+            need(&t.name, "payer_ref", false, "No column is the provider's reference for the payer. Some providers need it to charge.");
+        }
+        if t.subject == Subject::Payments && !(has(t, "membership_id") && has(t, "period_from")) {
+            need(
+                &t.name,
+                "membership_id",
+                false,
+                "Without the membership and the days each payment was for, Harbor can compare less, and a payment taken twice is harder to see.",
+            );
+        }
+        if matches!(t.subject, Subject::Memberships | Subject::Balances | Subject::Notes | Subject::PaymentMethods | Subject::Payments | Subject::Invoices)
+            && !has(t, "person_id")
+            && !has(t, "email")
+        {
             need(&t.name, "person_id", true, "Which column says whose it is? A member number is best, and an email works too.");
         }
         if t.subject == Subject::Payers && !["person_id", "email", "company_id", "company"].iter().any(|f| has(t, f)) {
@@ -1046,6 +1356,7 @@ fn examples(sketches: &[Sketch], recipe: &Recipe, today: NaiveDate) -> Vec<Examp
     };
     let (contacts, memberships, covered, plans, clubs, balances) =
         (rows("contacts"), rows("memberships"), rows("membership_people"), rows("plans"), rows("clubs"), rows("balances"));
+    let ways = rows("payment_methods");
     let (families, homes, ties) = (rows("household_members"), rows("households"), rows("relationships"));
     let people = rows("people");
     let name_of = |all: &[HashMap<String, String>], id: &str| all.iter().find(|r| r["id"] == id).map_or_else(|| id.to_string(), |r| r["name"].clone());
@@ -1094,7 +1405,11 @@ fn examples(sketches: &[Sketch], recipe: &Recipe, today: NaiveDate) -> Vec<Examp
                 say("Status", choices("state").iter().find(|c| c.0 == m["state"]).map_or_else(|| m["state"].clone(), |c| c.1.to_string()));
                 say("From", m["starts_on"].clone());
                 say("To", m["ends_on"].clone());
+                say("Paid through", m["billed_through"].clone());
                 say("Price", format!("{} {}", m["amount"], m["currency"]).trim().to_string());
+            }
+            for w in ways.iter().filter(|w| w["payer_person_id"] == *id) {
+                say("Pays with", if w["label"].is_empty() { w["kind"].clone() } else { w["label"].clone() });
             }
             for b in balances.iter().filter(|b| b["person_id"] == *id) {
                 match b["amount"].strip_prefix('-') {

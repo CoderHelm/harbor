@@ -236,8 +236,9 @@ pub const MADE: &[&str] = &[
     "write_off.asked",
 ];
 
-/// Writes out every event not yet handed on. Safe to run twice and at the same time.
-pub async fn publish(pool: &PgPool, files: &Files) -> anyhow::Result<usize> {
+/// Writes out every event not yet handed on. Safe to run twice and at the same time. On a
+/// server with many teams each event says whose it is.
+pub async fn publish(pool: &PgPool, files: &Files, team: Option<Uuid>) -> anyhow::Result<usize> {
     let mut total = 0;
     loop {
         let mut tx = pool.begin().await?;
@@ -255,7 +256,7 @@ pub async fn publish(pool: &PgPool, files: &Files) -> anyhow::Result<usize> {
         let mut ids: Vec<Uuid> = Vec::with_capacity(rows.len());
         for r in &rows {
             let id: Uuid = r.get("id");
-            let event = json!({
+            let mut event = json!({
                 "id": id,
                 "type": r.get::<String, _>("type"),
                 "version": r.get::<i32, _>("version"),
@@ -265,6 +266,9 @@ pub async fn publish(pool: &PgPool, files: &Files) -> anyhow::Result<usize> {
                 "actor": r.get::<Value, _>("actor"),
                 "data": r.get::<Value, _>("data"),
             });
+            if let Some(team) = team {
+                event["team"] = json!(team);
+            }
             lines.push_str(&event.to_string());
             lines.push('\n');
             ids.push(id);
@@ -278,10 +282,21 @@ pub async fn publish(pool: &PgPool, files: &Files) -> anyhow::Result<usize> {
     }
 }
 
+/// The team a file of events belongs to, from its place in the store. Every event in it has to say
+/// the same, or none of them is handed on.
+pub fn of_team(key: &str, event: &Value) -> anyhow::Result<Option<Uuid>> {
+    let place = key.strip_prefix("events/").and_then(|k| k.split('/').next()).and_then(|p| Uuid::parse_str(p).ok());
+    let said = event.get("team").map(|t| serde_json::from_value::<Uuid>(t.clone())).transpose()?;
+    anyhow::ensure!(place == said, "an event is in the wrong place");
+    Ok(place)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
     use std::path::Path;
+
+    use super::*;
 
     fn sources(folder: &Path, out: &mut String) {
         for entry in std::fs::read_dir(folder).unwrap() {
@@ -332,5 +347,16 @@ mod tests {
         let gone: Vec<_> =
             listed.iter().filter(|e| !text.contains(&format!("\"{e}\"")) && !text.contains(&format!("\"{}.{{", e.split('.').next().unwrap()))).collect();
         assert_eq!(gone, Vec::<&String>::new(), "in the list, and never made");
+    }
+
+    #[test]
+    fn an_event_is_only_handed_on_from_where_its_team_keeps_them() {
+        let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
+        let (mine, nobodys) = (json!({ "team": a }), json!({}));
+        assert_eq!(of_team(&format!("events/{a}/2026/01/01/00/x.ndjson"), &mine).unwrap(), Some(a));
+        assert_eq!(of_team("events/2026/01/01/00/x.ndjson", &nobodys).unwrap(), None);
+        assert!(of_team(&format!("events/{b}/2026/01/01/00/x.ndjson"), &mine).is_err());
+        assert!(of_team("events/2026/01/01/00/x.ndjson", &mine).is_err());
+        assert!(of_team(&format!("events/{a}/2026/01/01/00/x.ndjson"), &nobodys).is_err());
     }
 }

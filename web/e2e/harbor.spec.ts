@@ -22,6 +22,25 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(async () => { await context.close(); expect(trouble).toEqual([]); });
 test.describe.configure({ mode: "serial" });
 
+test("the secret of a link to add a card is never part of a request's address", async ({ browser }) => {
+  const visitor = await browser.newPage();
+  const asked: string[] = [];
+  visitor.on("request", (r) => asked.push(r.url()));
+  await visitor.goto("/pay#made-up-secret");
+  await expect(visitor.getByRole("heading", { name: "This link no longer works" })).toBeVisible();
+  await expect(visitor).toHaveURL("/pay");
+  await visitor.goto("/pay?sessionId=CS1");
+  await expect(visitor.getByRole("heading", { name: "This link no longer works" })).toBeVisible();
+  await expect(visitor).toHaveURL("/pay");
+  expect(asked.filter((url) => url.includes("method-links")).length).toBeGreaterThan(1);
+  expect(asked.filter((url) => new URL(url).href.split("#")[0]!.includes("made-up-secret"))).toEqual([]);
+  await visitor.close();
+  const elsewhere = await browser.newPage();
+  await elsewhere.goto("/pay");
+  await expect(elsewhere.getByRole("heading", { name: "Open your link again" })).toBeVisible();
+  await elsewhere.close();
+});
+
 test("a link signs in once, and never stays in the address", async ({ browser }) => {
   const url = link();
   await page.goto(url);
@@ -97,7 +116,8 @@ test("files are checked before anything is saved, and every row is accounted for
   await expect(page.getByRole("heading", { name: /1 is refused/ })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("people.csv, line 3")).toBeVisible();
   await page.getByRole("button", { name: "Load 2 rows" }).click();
-  await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "1 row was refused" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Every other row is accounted for.")).toBeVisible();
 });
 
 test("another system's files are matched, answered and loaded", async () => {
@@ -106,7 +126,7 @@ test("another system's files are matched, answered and loaded", async () => {
   await page.goto("/move");
   await page.getByTestId("files").setInputFiles([
     file("Client List.csv", `Client #,Client Name,Mail,DOB,Acct Bal\n${n}1,"Quill, Ada",ada${n}@example.com,02/13/1980,45.00\n${n}2,"Quill, Cy",cy${n}@example.com,07/04/1975,0.00\n`),
-    file("Active Contracts.csv", `Contract No,Client #,Package,Commenced,Contract Status,Monthly Rate\nK${n}1,${n}1,Quill Swim,01/15/2029,Active,89.00\nK${n}2,${n}2,Quill Swim,03/01/2029,Snoozed,49.00\n`),
+    file("Active Contracts.csv", `Contract No,Client #,Package,Commenced,Contract Status,Paid Through,Monthly Rate\nK${n}1,${n}1,Quill Swim,01/15/2029,Active,02/14/2029,89.00\nK${n}2,${n}2,Quill Swim,03/01/2029,Snoozed,03/31/2029,49.00\n`),
   ]);
   const check = page.getByRole("button", { name: "Check every row" });
   await expect(check).toBeDisabled({ timeout: 20_000 });

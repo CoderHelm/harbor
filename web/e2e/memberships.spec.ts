@@ -4,11 +4,14 @@ import { test } from "./sign-in";
 
 type Row = { id: string; first_name: string; last_name: string };
 const read = async <T>(page: Page, path: string) => (await page.request.get(path)).json() as Promise<T>;
-const accessible = async (page: Page) => {
+async function accessible(page: Page) {
+  // Right after going somewhere there is nothing on the page yet.
   await expect(page.locator("main h1").first()).toBeVisible();
+  await expect(page.locator(".loading")).toHaveCount(0);
+  // A list is paler while it is read again.
   await expect(page.locator(".old")).toHaveCount(0);
   expect.soft((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
-};
+}
 
 /** Adds something, or fails with what Harbor answered. */
 async function add<T>(page: Page, path: string, data: object) {
@@ -40,6 +43,44 @@ async function sell(page: Page, person: Row) {
   await expect(page.getByRole("heading", { level: 1, name: person.last_name })).toBeVisible();
   await expect(page.getByRole("button", { name: "Freeze", exact: true })).toBeVisible();
 }
+
+test("a price that changed while selling is shown before anything is sold", async ({ page }) => {
+  const person = await someone(page, "Price");
+  await page.goto(`/members/join?person=${person.id}`);
+  await page.locator(".plans").getByText("One Club", { exact: true }).click();
+  await page.getByLabel("Why they join").fill("Walked in");
+  const start = page.getByRole("button", { name: "Start the membership" });
+  await expect(start).toBeEnabled();
+  // The page still has a price from before the newest version.
+  await page.route("**/v1/memberships", async (route) => {
+    const body = route.request().postDataJSON() as { shown: { price_minor: number } };
+    body.shown.price_minor -= 100;
+    await route.continue({ postData: body });
+  }, { times: 1 });
+  await start.click();
+  await expect(page.getByText("The price is not the one that was shown any more.")).toBeVisible();
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect(page.getByRole("heading", { level: 1, name: person.last_name })).toBeVisible();
+});
+
+test("a plan without a published price is not for sale, and its page is a click away", async ({ page }) => {
+  const n = Date.now(), name = `Mornings ${n}`;
+  const file = (name: string, text: string) => ({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+  await page.goto("/move");
+  await page.getByTestId("files").setInputFiles([
+    file("harbor.json", JSON.stringify({ format: "harbor-import", version: 1, source: "browser-test" })),
+    file("plans.csv", `id,name,billing_cadence\n${n}-p,${name},monthly\n`),
+  ]);
+  await page.getByRole("button", { name: /^Load 1 row/ }).click();
+  await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 20_000 });
+  await page.goto(`/members/join?person=${(await someone(page, "Early")).id}`);
+  await expect(page.getByText(`${name} has no published price at`)).toBeVisible();
+  await expect(page.locator(".plans").getByRole("radio", { name: new RegExp(name) })).toHaveCount(0);
+  await accessible(page);
+  await page.getByRole("link", { name: `Open ${name}` }).click();
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+});
 
 // One of these is on another day than the club at any hour.
 for (const timezoneId of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
@@ -247,8 +288,10 @@ test("a price increase is looked at, one member is left out, and it is planned",
   await box.getByLabel("Reason").fill("Costs went up");
   await box.getByRole("button", { name: "See who it is for" }).click();
   await expect(page.getByRole("heading", { name: "Who pays what" })).toBeVisible();
+  const sum = page.getByText(/will pay more from their next payment/), before = (await sum.textContent())!;
   await page.getByRole("button", { name: /^Leave out/ }).first().click();
   await expect(page.getByRole("button", { name: /^Put back/ })).toHaveCount(1);
+  await expect(sum).not.toHaveText(before);
   await accessible(page);
   await page.getByRole("button", { name: "Plan the increase" }).click();
   await expect(page.getByText(/^Planned, from/)).toBeVisible({ timeout: 30_000 });

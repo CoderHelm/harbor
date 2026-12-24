@@ -5,9 +5,9 @@ who: Any role that can see members
 also: profile account overview balance owed card on file payment method history
 ---
 
-# Read a member's page
+# The member page
 
-One page has everything about a person: the membership, the family, how they pay, and what was changed.
+The member page has everything about a person: the membership, the family, how they pay, and what was changed.
 
 ![The page of a member with a family membership: plan, status, who it covers, the next payment and who pays](../images/member-light.webp)
 
@@ -22,7 +22,7 @@ Look at the top first. **If something is wrong, it is there in red**, above the 
 | Numbers | The card number, and the numbers the person had in your current system |
 | Notes | What staff wrote, with the name and the date |
 
-## The views
+## Views
 
 - **Overview** is what you see above.
 - **Household** is where you [change the family](../members/households.md) and who may do what.
@@ -34,3 +34,7 @@ Look at the top first. **If something is wrong, it is there in red**, above the 
 - **History** has every change to the membership, when it was made and by whom, and what is planned.
 
 A parent who only pays, or somebody who was a member once, has a page as well.
+
+## Send a link to pay
+
+When somebody owes money and has no way to pay that works, open **More** beside their balance and choose **Make a link to pay**. Harbor shows the link once, so copy it and send it yourself. It opens a page of the payment provider and asks for what is owed on the day it is opened. While somebody is paying there, Harbor charges them nothing else.

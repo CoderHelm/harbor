@@ -20,7 +20,9 @@ pub struct Problem {
     pub field: Option<String>,
 }
 
-const BUSY: &str = "Many people are using Harbor right now. Wait a moment, see whether it was done, and then try again.";
+/// Said when somebody else held a row for too long.
+pub const BUSY: &str = "Somebody is working on this right now. Nothing was changed. Try again in a moment.";
+const NO_ROOM: &str = "Many people are using Harbor right now. Wait a moment, see whether it was done, and then try again.";
 const BROKEN: &str = "Something went wrong in Harbor. See whether it was done before you try again.";
 
 #[derive(Debug)]
@@ -82,6 +84,17 @@ impl Error {
     }
 }
 
+impl Error {
+    /// A statement was older than a change of the database. Its transaction was not saved, and another connection can do it.
+    pub(crate) fn old_plan(&self) -> bool {
+        matches!(self, Error::Broken(e) if e.chain().any(|e| e.downcast_ref::<sqlx::Error>().is_some_and(crate::db::old_plan)))
+    }
+}
+
+/// Marks the answer to a request that another connection may do.
+#[derive(Clone, Copy)]
+pub(crate) struct OldPlan;
+
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -94,13 +107,23 @@ impl std::fmt::Display for Error {
 impl From<sqlx::Error> for Error {
     fn from(e: sqlx::Error) -> Self {
         // The database's own guard, whichever change ran into it.
-        if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("HB001") {
-            return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first.");
+        match e.as_database_error().and_then(|d| d.code()).as_deref() {
+            Some("HB001") => return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first."),
+            Some("55P03") => return Error::conflict(BUSY),
+            _ => {}
+        }
+        // Limits a team can run into on a server that holds many.
+        match e.as_database_error().and_then(|d| d.code()).as_deref() {
+            Some("53300") => return Error::because(503, "busy", "Harbor is doing a lot at once. Try again in a moment."),
+            Some("57014") => {
+                return Error::because(503, "too_long", "That took too long, so Harbor stopped it. Nothing was changed. Try again, or ask for less at once.");
+            }
+            _ => {}
         }
         // This question never got to the database. One before it may have, so nobody is told that nothing was done.
         if matches!(e, sqlx::Error::PoolTimedOut) {
             tracing::warn!("no connection to the database came free in time");
-            return Error::because(503, "busy", BUSY);
+            return Error::because(503, "busy", NO_ROOM);
         }
         match e.as_database_error().and_then(|d| d.constraint()) {
             Some("shared_one_way") => {
@@ -137,6 +160,7 @@ impl From<Error> for anyhow::Error {
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
+        let old = self.old_plan();
         let problem = match self {
             Error::Told(p) => *p,
             Error::Broken(e) => {
@@ -145,7 +169,11 @@ impl IntoResponse for Error {
             }
         };
         let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        (status, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response()
+        let mut answer = (status, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response();
+        if old {
+            answer.extensions_mut().insert(OldPlan);
+        }
+        answer
     }
 }
 
@@ -158,7 +186,7 @@ mod tests {
     fn no_failure_claims_that_nothing_was_done() {
         let busy = Error::from(sqlx::Error::PoolTimedOut);
         assert_eq!(busy.into_response().status(), StatusCode::SERVICE_UNAVAILABLE);
-        for words in [BUSY, BROKEN] {
+        for words in [NO_ROOM, BROKEN] {
             assert!(words.contains("see whether it was done") || words.contains("See whether it was done"), "{words}");
             assert!(!words.to_lowercase().contains("nothing was"), "{words}");
         }

@@ -6,6 +6,7 @@ pub mod front;
 pub mod members;
 pub mod payer;
 pub mod provider;
+pub mod shape;
 
 use std::sync::Arc;
 
@@ -44,6 +45,20 @@ pub fn day() -> chrono::NaiveDate {
     chrono::Utc::now().date_naive()
 }
 
+/// Makes the bills of a club older. They are only added to, so nothing in Harbor can do this.
+pub async fn age_bills(pool: &PgPool, club: uuid::Uuid, days: i32) {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("ALTER TABLE billing.invoice DISABLE TRIGGER invoice_kept").execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE billing.invoice SET issued_on = issued_on - $2::int, due_on = due_on - $2::int WHERE club_id = $1")
+        .bind(club)
+        .bind(days)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE billing.invoice ENABLE TRIGGER invoice_kept").execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
 /// Two clubs' worth of the least a move needs, plus any other files.
 pub fn folder(files: &[(&str, &str)]) -> Folder {
     let mut f = Folder::from([
@@ -55,6 +70,16 @@ pub fn folder(files: &[(&str, &str)]) -> Folder {
         f.insert(format!("{name}.csv"), text.as_bytes().to_vec());
     }
     f
+}
+
+/// Puts the payments of every club in the hands of another system, or gives them back to Harbor.
+pub async fn charged_elsewhere(pool: &PgPool, elsewhere: bool) {
+    let sql = if elsewhere {
+        "INSERT INTO platform.run_by (id, club_id, area, runner) SELECT gen_random_uuid(), id, 'payments', 'there' FROM platform.club ON CONFLICT DO NOTHING"
+    } else {
+        "DELETE FROM platform.run_by WHERE area = 'payments'"
+    };
+    sqlx::query(sql).execute(pool).await.unwrap();
 }
 
 /// As the value of `idempotency-key`: another key for each request.

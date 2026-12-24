@@ -12,10 +12,10 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::{csv_file, hold, one};
+use super::{csv_file, hold, noted, one};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin_change, expected_version};
+use crate::change::{Answer, begin_change, expected_version};
 use crate::error::{Error, Problem, Result, Sent};
 
 /// Fills both sheets with Harbor's own lines. The rehearsal is two days before the switch.
@@ -198,7 +198,7 @@ pub async fn add(
     .bind(body.owner.trim())
     .execute(&mut **tx)
     .await?;
-    audit(tx, &caller.actor(), "move.sheet_changed", ("move", id), None, None, Some(json!(body))).await?;
+    noted(tx, &caller.actor(), "move.sheet_changed", id, None, None, Some(json!(body))).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &line(tx, id, new).await?)?;
     change.finish(&app, answer).await
 }
@@ -244,7 +244,7 @@ pub async fn update(
     .bind(caller.actor())
     .execute(&mut **tx)
     .await?;
-    audit(tx, &caller.actor(), "move.sheet_changed", ("move", id), None, Some(json!(before)), Some(json!(body))).await?;
+    noted(tx, &caller.actor(), "move.sheet_changed", id, None, Some(json!(before)), Some(json!(body))).await?;
     let answer = if body.remove {
         Answer::unversioned(StatusCode::NO_CONTENT, &serde_json::Value::Null)?
     } else {

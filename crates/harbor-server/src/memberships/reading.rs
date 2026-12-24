@@ -64,6 +64,8 @@ pub struct HeldPrice {
     pub for_a_while: bool,
     pub note: Option<String>,
     pub approved_by: Option<String>,
+    /// The published versions it was taken from, the plan's own price first.
+    pub versions: Vec<Uuid>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -337,7 +339,7 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
         ahead.sort_by_key(|e| e.on);
         let state = life.state_on(r.today);
         let ended = state == harbor_core::membership::State::Ended;
-        let allows = terms::of(db, term.plan_id, term.club_id, r.today).await?;
+        let allows = terms::of(db, term.plan_id, term.club_id).await?;
         let bought = match (r.row.how.as_deref(), r.row.began_at) {
             (Some("joined"), Some(at)) => store::today_in(&r.row.time_zone, at),
             _ => r.row.starts_on,
@@ -353,6 +355,7 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
             for_a_while,
             note: p.note.clone(),
             approved_by: p.approved_by.and_then(|a| approvers.get(&a).cloned()),
+            versions: p.versions.clone(),
         };
         out.push(HeldMembership {
             id: r.row.id,

@@ -1,12 +1,12 @@
 ---
-menu: Lost phone, reset the second step
+menu: Reset two step sign-in
 description: Let a colleague set up a new authenticator app after losing a phone.
 order: 30
 who: Any role that can invite people
 also: lost phone two factor 2fa mfa authenticator app locked out password reset
 ---
 
-# Reset the second step after a lost phone
+# Reset two step sign-in
 
 Your colleague signs in with the password as usual and sets up a new authenticator app.
 
@@ -15,7 +15,7 @@ Your colleague signs in with the password as usual and sets up a new authenticat
 3. Press **Reset two step**.
 4. Ask your colleague to sign in with the password. Harbor asks for the new app.
 
-## What can go wrong
+## Troubleshooting
 
 | What it says | What to do |
 | --- | --- |
