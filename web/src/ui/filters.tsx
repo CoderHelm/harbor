@@ -111,7 +111,7 @@ function Editor({ field: f, its, onDone }: { field: FilterField; its: Part[]; on
   else inside = <div className="two"><Field label="Over" inputMode="numeric" value={low} onChange={(e) => setLow(digits(e.target.value))} /><Field label="Under" inputMode="numeric" value={high} onChange={(e) => setHigh(digits(e.target.value))} /></div>;
   return (
     <form ref={form} onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); done(); }}>
-      <h3>{f.name}</h3>
+      <b>{f.name}</b>
       {inside}
       <footer>
         {several && <label className="all-but"><input type="checkbox" checked={not} onChange={(e) => setNot(e.target.checked)} />All but these</label>}

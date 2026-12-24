@@ -180,7 +180,7 @@ export function GiveTo({ held, onClose }: Its) {
   const [from, setFrom] = useState<string | null>(nextTurn(held));
   const near = useNear(held.holder_id ?? "", [held.holder_id ?? ""]);
   return (
-    <Change held={held} title="Give to another person" button={who ? `Give to ${who.name}` : "Give"} wish={who && from ? { on: from, change: { kind: "transfer_person", person_id: who.id, payer_id: null } } : null} onClose={onClose} said={() => `${who!.name} holds it from ${date(from!)}.`}>
+    <Change held={held} title="Transfer membership" button={who ? `Transfer to ${who.name}` : "Transfer"} wish={who && from ? { on: from, change: { kind: "transfer_person", person_id: who.id, payer_id: null } } : null} onClose={onClose} said={() => `${who!.name} holds it from ${date(from!)}.`}>
       {(wrong) => <><PersonField label="Who takes it over" value={who} onChange={setWho} first={near} error={wrong("person_id")} /><From held={held} label="First day" value={from} onChange={setFrom} wrong={wrong} quick={startDays(held)} /></>}
     </Change>
   );
@@ -225,7 +225,7 @@ export function FreeDays({ held, onClose }: Its) {
   const [until, setUntil] = useState<string | null>(addDays(first(held), 6));
   const days = (n: number) => ({ name: `${n} days`, day: addDays(from ?? held.today, n - 1) });
   return (
-    <Change held={held} title="Give free days" button={until ? `Free until ${date(until)}` : "Give free days"} wish={from && until ? { on: from, change: { kind: "free_days", until } } : null} onClose={onClose} said={() => `Nothing to pay from ${date(from!)} to ${date(until!)}.`}>
+    <Change held={held} title="Add free days" button={until ? `Free until ${date(until)}` : "Add free days"} wish={from && until ? { on: from, change: { kind: "free_days", until } } : null} onClose={onClose} said={() => `Nothing to pay from ${date(from!)} to ${date(until!)}.`}>
       {(wrong) => <div className="two"><From held={held} label="First day" value={from} onChange={setFrom} wrong={wrong} /><DateField label="Last day" value={until} onChange={setUntil} from={held.today} min={from ?? held.today} quick={[7, 14, 30].map(days)} error={wrong("until")} /></div>}
     </Change>
   );

@@ -93,6 +93,24 @@ test("on a tablet every setting is in the menu, and nothing moves when one is lo
   }
 });
 
+test("the settings open on something their reader can use, and are not there for whoever has none", async ({ page }) => {
+  const menu = page.getByRole("navigation", { name: "Menu" });
+  await world(page, { role: "finance" });
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { level: 1, name: "Club hours" })).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Images" })).toHaveCount(0);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await world(page, { role: "administrator" });
+  await page.goto("/images");
+  await expect(menu.getByRole("link", { name: "Images" })).toHaveAttribute("aria-current", "page");
+  await expect(menu.getByRole("button", { name: "Products" })).toHaveAttribute("aria-expanded", "true");
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await world(page, { role: "front-desk" });
+  await page.goto("/members");
+  await expect(menu.getByRole("link", { name: "Members" })).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Settings" })).toHaveCount(0);
+});
+
 test("every area opens one after the other", async ({ page }) => {
   await world(page, { role: "administrator" });
   await page.goto("/");

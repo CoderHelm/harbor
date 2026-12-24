@@ -66,7 +66,7 @@ fn one(field: &Field, value: &Value, path: &str) -> Result<Option<Value>, Wrong>
         Ok((!out.is_empty()).then(|| json!(out)))
     };
     match field.kind {
-        FieldType::Text | FieldType::Slug => short(TEXT),
+        FieldType::Text => short(TEXT),
         FieldType::LongText => short(LONG_TEXT),
         FieldType::Rich => {
             let blocks: Vec<Block> = serde_json::from_value(value.clone()).map_err(|_| wrong("This text could not be read."))?;
@@ -193,9 +193,6 @@ fn look(known: &[Field], values: &Values, at: &str, out: &mut Vec<Wrong>) {
             }
         }
         match f.kind {
-            FieldType::Slug if !value.as_str().is_some_and(slug) => {
-                say("Use small letters, numbers and single hyphens, such as opening-hours.".into());
-            }
             FieldType::Rich | FieldType::Text | FieldType::LongText if !f.fill.is_empty() => {
                 let text = if f.kind == FieldType::Rich { rich::plain(value) } else { value.as_str().unwrap_or_default().to_string() };
                 for odd in blanks(&text).into_iter().filter(|b| !f.fill.iter().any(|o| o.value == *b)) {
@@ -212,11 +209,6 @@ fn look(known: &[Field], values: &Values, at: &str, out: &mut Vec<Wrong>) {
             _ => {}
         }
     }
-}
-
-fn slug(text: &str) -> bool {
-    let part = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
-    text.split('/').all(|s| s.split('-').all(part))
 }
 
 /// The words in single braces.

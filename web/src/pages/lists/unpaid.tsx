@@ -48,7 +48,7 @@ function Owing() {
   return (
     <>
       <ListPage<Debt>
-        list="unpaid" title="Unpaid" noun={["person", "people"]} hint="Name, number, phone or email" sort="-owes" first={first} columns={columns} views={views} besides={besides} fields={fields} to={(r) => `/members/${r.id}/payments`} bulk={bulk}
+        jump list="unpaid" title="Unpaid" noun={["person", "people"]} hint="Name, number, phone or email" sort="-owes" first={first} columns={columns} views={views} besides={besides} fields={fields} to={(r) => `/members/${r.id}/payments`} bulk={bulk}
         empty={{ title: "Nobody owes anything", children: "Whoever does not pay on time is listed here the next morning." }}
         panel={(r, close) => <Panel key={r.id} title={r.name} about={[r.number, r.club].filter(Boolean).join(", ")} to={`/members/${r.id}/payments`} follows onClose={close}><Balances person={r.id} full /><Contact row={r} /></Panel>}
       />

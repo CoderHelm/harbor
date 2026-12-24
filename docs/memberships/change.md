@@ -25,10 +25,10 @@ Press **More** above the membership.
 | To | Choose |
 | --- | --- |
 | Give this member another price, or a price for a while | **Change the price** |
-| Let the member have some days without paying | **Give free days** |
+| Let the member have some days without paying | **Add free days** |
 | Move the end | **Change the last day** |
 | Add something paid with it, such as a locker | **Add an extra** |
-| Let another person take it over | **Give to another person** |
+| Let another person take it over | **Transfer membership** |
 | Have somebody else pay | **Change who pays** |
 | Have a company pay a part | **A company pays a part**, see [Companies](../members/companies.md) |
 | Bill it at another club | **Move to another club** |
