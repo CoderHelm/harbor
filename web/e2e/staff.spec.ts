@@ -84,13 +84,13 @@ test("a permission that is new is offered once", async ({ page }) => {
   page.on("request", (r) => { if (r.method() === "PUT") answered = r.postDataJSON().permissions; });
   await page.reload();
   const offer = page.getByRole("group", { name: "New for Front desk" });
-  await expect(offer).toContainText("New: Front desk can sell and freeze memberships. Add it?");
+  await expect(offer).toContainText("Front desk cannot sell or freeze memberships yet. Allow it?");
   await works(page, "roles with an offer");
   for (const width of [390, 1728]) {
     await page.setViewportSize({ width, height: 900 });
     await page.screenshot({ path: `shots/roles-offer-${width}.png` });
   }
-  await offer.getByRole("button", { name: "Add it" }).click();
+  await offer.getByRole("button", { name: "Allow" }).click();
   await expect(page.getByText("Role saved.")).toBeVisible();
   expect(answered).toContain("memberships.sell");
   await expect(offer).toHaveCount(0);
