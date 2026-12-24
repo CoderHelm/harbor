@@ -352,6 +352,10 @@ async fn nothing_is_sent_and_nothing_let_go_while_the_marks_cannot_be_used() -> 
         x.cloud.breaks(names);
         x.cloud.arrives();
         x.w.minutes(4)?;
+        // While the function still tries, its own mark can be there for a moment, and that is a no as well.
+        let (status, said) = x.lets_go().await?;
+        ensure!(status == 503 || status == 409, "without {names} somebody who let go was answered {status}: {said}");
+        x.w.quiet().await?;
         let (status, said) = x.lets_go().await?;
         ensure!(status == 503, "without {names} somebody who let go was answered {status}: {said}");
         ensure!(x.state().await? != "missed", "Harbor said that nothing was changed, and does not wait for the payment any more");
