@@ -63,6 +63,7 @@ export const AREAS = [
       { slug: "contributing", file: "CONTRIBUTING.md", name: "Contribute", about: "How to help, and what never goes in the repository." },
       { slug: "reporting", file: "SECURITY.md", name: "Report a security problem", about: "How to tell us about a security hole, privately." },
       { slug: "contributing/adding-a-route", file: "docs/routes.md", name: "Add a route", about: "How a new route says who may use it, and how that is tested." },
+      { slug: "contributing/testing-payments", file: "docs/testing.md", name: "Test payments", about: "How Harbor is held to never charging twice, what the tests do not show, and what to try with a test account." },
     ] },
     { name: "How Harbor is built", pages: [
       { slug: "architecture", file: "docs/spec/02-architecture.md", name: "Architecture", about: "Rust, PostgreSQL, serverless on AWS, and why." },
