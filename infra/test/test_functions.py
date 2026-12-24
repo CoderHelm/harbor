@@ -242,7 +242,7 @@ class Updater(unittest.TestCase):
     template = b'{"new": "template"}'
 
     def setUp(self):
-        self.it, self.aws = load("updater", STACK="arn:stack", VERSION="v1.0.0", FILES="files", RELEASE="release", DEPLOY_ROLE="arn:role", AUTO="off", DAY="sun", HOUR="3", TIMEZONE="America/New_York", AWS_REGION="us-east-1", NAME="harbor-test", HOST="harbor.example.com", ALERTS="arn:alerts")
+        self.it, self.aws = load("updater", STACK="arn:stack", VERSION="v1.0.0", FILES="files", RELEASE="release", DEPLOY_ROLE="arn:role", AUTO="off", DAY="sun", HOUR="3", TIMEZONE="America/New_York", AWS_REGION="us-east-1", NAME="harbor-test", HOST="harbor.example.com", ALERTS="arn:aws:sns:harbor-alerts", TARGET="d1.cloudfront.net")
         self.cfn = self.aws["cloudformation"]
         self.cfn.describe_stacks.return_value = {"Stacks": [{"StackStatus": "UPDATE_COMPLETE", "Parameters": [{"ParameterKey": "AdminEmail"}], "Outputs": [{"OutputKey": "FailingAlarm", "OutputValue": "arn:alarm"}]}]}
         self.cfn.get_template_summary.return_value = {"Parameters": [{"ParameterKey": "AdminEmail"}, {"ParameterKey": "NewOne"}]}
@@ -270,8 +270,8 @@ class Updater(unittest.TestCase):
     def test_what_aws_knows_about_the_install_is_written_down(self):
         self.it.handler({}, None)
         found = self.installed()
-        self.assertEqual(found["address"], {"problem": None, "host": "harbor.example.com", "answers": True, "certificate_until": "2030-01-31T00:00:00+00:00"})
-        self.assertEqual(found["alarms"], {"problem": None, "confirmed": 1, "waiting": 1})
+        self.assertEqual(found["address"], {"problem": None, "host": "harbor.example.com", "target": "d1.cloudfront.net", "answers": True, "certificate_until": "2030-01-31T00:00:00+00:00"})
+        self.assertEqual(found["alarms"], {"problem": None, "topic": "harbor-alerts", "confirmed": 1, "waiting": 1})
         self.assertEqual(found["backups"], {"problem": None, "oldest": "2030-01-06T08:07:00+00:00", "newest": "2030-01-06T08:07:00+00:00", "days": 35})
         self.assertNotIn("@", json.dumps(found))
 
@@ -280,11 +280,23 @@ class Updater(unittest.TestCase):
         self.line.connect.side_effect = ssl.SSLCertVerificationError("certificate has expired")
         self.it.handler({}, None)
         found = self.installed()
-        self.assertEqual(found["alarms"], {"problem": "AccessDenied"})
+        self.assertEqual(found["alarms"], {"problem": "AccessDenied", "since": found["checked_at"]})
         self.assertFalse(found["address"]["answers"])
         self.assertIn("expired", found["address"]["problem"])
         self.assertEqual(found["backups"]["days"], 35)
         self.assertEqual(self.it.read_status()["state"], "available")
+
+    def test_how_long_a_step_waits_is_kept_until_it_is_done(self):
+        self.subscribed = ["PendingConfirmation"]
+        long_ago = "2020-01-01T00:00:00+00:00"
+        self.it.handler({}, None)
+        self.assertEqual(self.installed()["alarms"]["since"], self.installed()["checked_at"])
+        self.aws["s3"].files[("files", "updates/install.json")] = json.dumps({"alarms": {"since": long_ago}}).encode()
+        self.it.handler({}, None)
+        self.assertEqual(self.installed()["alarms"]["since"], long_ago)
+        self.subscribed = ["arn:aws:sns:one"]
+        self.it.handler({}, None)
+        self.assertNotIn("since", self.installed()["alarms"])
 
     def test_an_address_that_belongs_to_something_else_is_not_harbor(self):
         self.line.getresponse.return_value = types.SimpleNamespace(status=200, read=lambda *_: b"<html>")

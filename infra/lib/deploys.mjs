@@ -8,6 +8,7 @@
  *   website   may write the site's bucket and change the site's stack and distribution.
  *   demo      may start CloudFormation on harbor-demo, and hand it one service role.
  *   hosted    the same for harbor-hosted.
+ *   releases  may add a release's template to its bucket, and nothing else.
  *
  * The service role makes what is in the stack. Two policies hold it:
  *   its limit         what a Harbor stack is made of, by name, by tag or by the exact id
@@ -18,6 +19,7 @@
  */
 import { access } from "./access.mjs";
 import { allow, arn, iam, policy, ref, sub, when } from "./names.mjs";
+import { publisher } from "./releases.mjs";
 
 export const STAGES = ["demo", "hosted"];
 const PATH = "/harbor-deploys/";
@@ -188,6 +190,7 @@ export function deploys() {
       Making: { Type: "String", Default: "none", AllowedValues: ["none", ...STAGES], Description: "The stack GitHub is about to make for the first time. Set it back to none when the stack is there." },
       Zone: text("The id of the Route 53 zone of the addresses below.", "^$|^Z[A-Z0-9]{1,31}$"),
       SiteDistribution: text("The id of the website's CloudFront distribution. Empty: no role for the website.", "^$|^E[A-Z0-9]{5,31}$"),
+      Releases: { Type: "String", Default: "no", AllowedValues: ["no", "yes"], Description: "yes makes the role that puts the template of a release into its bucket (infra/releases)." },
       SiteHeaders: text("The id of the website's policy for headers in CloudFront. Needed with SiteDistribution.", "^$|^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"),
       ...perStage(({ id, name }, stage) => ({
         // AWS makes a certificate for a name of up to 64 characters. The policies have room for that.
@@ -204,6 +207,7 @@ export function deploys() {
     Conditions: {
       MakesProvider: { "Fn::Equals": [ref("MakeProvider"), "yes"] },
       HasWebsite: filled("SiteDistribution"),
+      HasReleases: { "Fn::Equals": [ref("Releases"), "yes"] },
       ...perStage(({ id, making }, stage) => ({
         [`Has${id}`]: filled(`${id}Host`), [`${id}HasGateway`]: filled(`${id}Gateway`), [`${id}HasSecret`]: filled(`${id}Secret`), [making]: { "Fn::Equals": [ref("Making"), stage] },
       })),
@@ -211,6 +215,7 @@ export function deploys() {
     Resources: {
       Provider: { Type: "AWS::IAM::OIDCProvider", Condition: "MakesProvider", DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain", Properties: { Url: `https://${GITHUB}`, ClientIdList: ["sts.amazonaws.com"] } },
       Website: role("HasWebsite", "website-github", "GitHub puts the website up with this.", { AssumeRolePolicyDocument: trust("website"), Policies: [{ PolicyName: "website", PolicyDocument: website }] }),
+      Releases: role("HasReleases", "releases-github", "GitHub adds the template of a release with this.", { AssumeRolePolicyDocument: trust("releases"), Policies: [{ PolicyName: "releases", PolicyDocument: publisher }] }),
       ...perStage(({ id, name }, stage) => ({
         [id]: role(`Has${id}`, `${stage}-github`, `GitHub starts deploys of ${name} with this.`, { MaxSessionDuration: 7200, AssumeRolePolicyDocument: trust(stage), Policies: [{ PolicyName: "start", PolicyDocument: starter(stage) }] }),
         [`${id}Service`]: role(`Has${id}`, `${stage}-service`, `CloudFormation makes ${name} with this.`, {
@@ -223,6 +228,7 @@ export function deploys() {
     },
     Outputs: {
       WebsiteRole: { Condition: "HasWebsite", Description: "AWS_ROLE in the environment website", Value: { "Fn::GetAtt": ["Website", "Arn"] } },
+      ReleasesRole: { Condition: "HasReleases", Description: "AWS_ROLE in the environment releases", Value: { "Fn::GetAtt": ["Releases", "Arn"] } },
       ...perStage(({ id }, stage) => ({
         [`${id}Role`]: { Condition: `Has${id}`, Description: `AWS_ROLE in the environment ${stage}`, Value: { "Fn::GetAtt": [id, "Arn"] } },
         [`${id}ServiceRole`]: { Condition: `Has${id}`, Description: `HARBOR_SERVICE_ROLE in the environment ${stage}`, Value: { "Fn::GetAtt": [`${id}Service`, "Arn"] } },
