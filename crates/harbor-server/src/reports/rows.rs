@@ -18,7 +18,7 @@ use crate::error::{Error, Result};
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ReportRowsAsked {
-    /// The code of the number, such as `joined`, or `left` for the memberships whose last day it was.
+    /// The code of the number, such as `joined`, `left` for the memberships whose last day it was, or `taught` for the classes of one coach.
     pub number: String,
     pub day: NaiveDate,
     /// The first day, when it is about several. Then `day` is the last one.
@@ -86,6 +86,8 @@ pub struct ReportRow {
     pub late_cancellations: Option<i64>,
     /// People booked, and nobody said who came.
     pub not_marked: Option<bool>,
+    /// What the coach did in a class they taught: `lead`, `assistant` or `cover`.
+    pub role: Option<String>,
     /// What it is ordered by.
     #[serde(skip)]
     #[schema(ignore)]
@@ -103,7 +105,11 @@ const PLAN: &str = "coalesce((SELECT (c.details ->> 'from_plan')::uuid FROM memb
     responses((status = 200, body = ReportRows), (status = 422, body = crate::error::Problem)))]
 pub async fn report_rows(State(app): State<App>, caller: Caller, Query(q): Query<ReportRowsAsked>) -> Result<Json<ReportRows>> {
     let number = find(&q.number).ok_or_else(|| Error::invalid("number", "There is no such number."))?;
-    let classes = number.code == ATTENDANCE;
+    let taught = number.code == "taught";
+    let classes = taught || number.code == ATTENDANCE;
+    if taught && (q.by.as_deref() != Some("coach") || q.key.is_none()) {
+        return Err(Error::invalid("by", "Choose coach, and a key."));
+    }
     let only_key = match (q.by.as_deref(), &q.key) {
         (None, None) => None,
         (Some(by), Some(_)) if classes => Some((by, key(by).ok_or_else(|| Error::invalid("by", "Choose class, coach, room, hour, weekday or club."))?)),
@@ -117,7 +123,7 @@ pub async fn report_rows(State(app): State<App>, caller: Caller, Query(q): Query
     }
     let days: Vec<NaiveDate> = from.iter_days().take_while(|d| *d <= q.day).collect();
     let mine = caller.clubs(number.needs)?;
-    let split = if let Some(("coach", _)) = only_key { reach(&caller, "coach")?.1 } else { None };
+    let split = if !taught && let Some(("coach", _)) = only_key { reach(&caller, "coach")?.1 } else { None };
     let people = if classes { None } else { caller.clubs("people.read")? };
     let after: Option<Cursor> = match q.after.as_deref() {
         None => None,
@@ -136,8 +142,10 @@ pub async fn report_rows(State(app): State<App>, caller: Caller, Query(q): Query
     let clubs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.club WHERE $1::uuid IS NULL OR id = $1").bind(only).fetch_all(&mut *tx).await?;
     let clubs: Vec<Uuid> = clubs.into_iter().filter(|c| sees(*c)).collect();
 
+    let coach = "FROM bookings.session_staff st WHERE st.session_id = x.about AND st.removed_at IS NULL AND st.instructor_id::text = $3";
     // The key is $3 in both questions, and always asked for, so that it is never left without a use.
     let those = match only_key {
+        Some(_) if taught => format!("WHERE EXISTS (SELECT 1 {coach})"),
         Some((_, key)) if !classes => format!("WHERE {key}::text = $3"),
         Some((_, key)) => format!(
             "WHERE EXISTS (SELECT 1 FROM bookings.session s JOIN platform.club c ON c.id = s.club_id {} WHERE s.id = x.about AND coalesce({key}, 'none') = $3)",
@@ -154,19 +162,21 @@ pub async fn report_rows(State(app): State<App>, caller: Caller, Query(q): Query
         }
     };
     let shown = if classes {
+        let role = if taught { format!("(SELECT st.role {coach})") } else { "NULL::text".into() };
+        format!(
         "SELECT x.about AS id, coalesce(s.title, a.name) AS name, x.club_id, c.name AS club_name, x.value, NULL::uuid AS person_id, NULL::text AS plan, NULL::date AS last_day,
            NULL::boolean AS taken_back, to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, x.parts[2] AS places, x.parts[3] AS booked,
            x.parts[4] AS no_shows, x.parts[5] AS late_cancellations, x.parts[6] = 1 AS not_marked,
-           NULL::date AS starts_on, NULL::bigint AS price_minor, NULL::text AS currency, NULL::text AS every, NULL::text AS sold_by, NULL::text AS came_by,
+           NULL::date AS starts_on, NULL::bigint AS price_minor, NULL::text AS currency, NULL::text AS every, NULL::text AS sold_by, NULL::text AS came_by, {role} AS role,
            to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD HH24:MI ') || lower(coalesce(s.title, a.name)) AS place
          FROM counted x JOIN platform.club c ON c.id = x.club_id JOIN bookings.session s ON s.id = x.about JOIN bookings.activity a ON a.id = s.activity_id"
-            .to_string()
+        )
     } else {
         format!("SELECT x.about AS id, coalesce(p.first_name || ' ' || p.last_name, '') AS name, x.club_id, c.name AS club_name, x.value, p.id AS person_id, l.name AS plan,
            m.ends_on AS last_day, x.parts[1] = 1 AS taken_back, NULL::text AS starts_local, NULL::bigint AS places, NULL::bigint AS booked, NULL::bigint AS no_shows,
            NULL::bigint AS late_cancellations, NULL::boolean AS not_marked,
            m.starts_on, price.amount_minor AS price_minor, price.currency::text AS currency, l.billing_cadence AS every,
-           CASE WHEN b.how = 'joined' THEN b.made_by ->> 'name' END AS sold_by, CASE WHEN b.how = 'brought_in' THEN 'import' ELSE b.made_by ->> 'kind' END AS came_by, x.day || ' ' || lower(coalesce(p.first_name || ' ' || p.last_name, '')) AS place
+           CASE WHEN b.how = 'joined' THEN b.made_by ->> 'name' END AS sold_by, CASE WHEN b.how = 'brought_in' THEN 'import' ELSE b.made_by ->> 'kind' END AS came_by, NULL::text AS role, x.day || ' ' || lower(coalesce(p.first_name || ' ' || p.last_name, '')) AS place
          FROM counted x JOIN platform.club c ON c.id = x.club_id JOIN memberships.membership m ON m.id = x.about JOIN catalog.plan l ON l.id = {PLAN}
          LEFT JOIN memberships.membership_start b ON b.membership_id = m.id
          LEFT JOIN LATERAL (SELECT amount_minor, currency FROM memberships.membership_price_line WHERE membership_id = m.id AND NOT for_a_while
