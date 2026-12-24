@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::ledger::OWING;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
@@ -73,7 +74,8 @@ pub fn like(text: &str) -> String {
     format!("%{escaped}%")
 }
 
-// $1 to $3 are the search, $4 the club, $5 the standing, $6 the clubs the caller looks after.
+// $1 to $3 are the search, $4 the club, $5 the standing, $6 the clubs the caller looks after. Who owes counts at the
+// club the money is owed to, which need not be their home club.
 const MATCHES: &str = "
   ($1::text IS NULL
     OR lower(p.first_name || ' ' || p.last_name || ' ' || coalesce(p.preferred_name, '')) LIKE $1
@@ -83,12 +85,12 @@ const MATCHES: &str = "
     OR p.id::text = $3 OR p.id = (SELECT merged_into FROM people.person WHERE id::text = $3))
   AND p.merged_into IS NULL
   AND people.at_clubs(p.id, $6::uuid[])
-  AND ($4::uuid IS NULL OR p.home_club_id = $4)
+  AND ($4::uuid IS NULL OR p.home_club_id = $4 OR $5 = 'owes')
   AND ($5::text IS NULL
     OR ($5 = 'none' AND NOT EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.person_id = p.id))
-    OR ($5 = 'owes' AND p.id IN (SELECT a.person_id FROM billing.account a JOIN billing.ledger_entry l ON l.account_id = a.id
-        WHERE l.ledger_code = 'receivable' GROUP BY a.id HAVING sum(l.amount_minor) > 0))
-    OR ($5 = 'no_guardian' AND p.status = 'active' AND p.id IN (SELECT person_id FROM people.adult_now WHERE NOT adult)
+    OR ($5 = 'owes' AND p.id IN (SELECT a.person_id FROM billing.account a JOIN (OWING) o ON o.account_id = a.id
+        WHERE ($4::uuid IS NULL OR a.club_id = $4) AND ($6::uuid[] IS NULL OR a.club_id = ANY($6))))
+    OR ($5 = 'no_guardian' AND p.status = 'active' AND p.birth_date > current_date - interval '18 years'
         AND NOT EXISTS (SELECT 1 FROM people.relationship WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND (ends_on IS NULL OR ends_on >= current_date)))
     OR ($5 IN ('no_payment_method', 'nobody_covered', 'ending_soon') AND p.id IN (SELECT a.person_id FROM billing.account a
         JOIN memberships.membership m ON m.account_id = a.id JOIN catalog.plan pl ON pl.id = m.plan_id
@@ -100,6 +102,25 @@ const MATCHES: &str = "
     OR ($5 = 'endless_freeze' AND p.id IN (SELECT person_id FROM memberships.endless_freeze))
     OR ($5 IN ('active', 'frozen', 'pending', 'ended') AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
         WHERE mp.person_id = p.id AND m.state = $5)))";
+
+fn matches() -> String {
+    MATCHES.replace("OWING", OWING)
+}
+
+/// What needs someone, in the order it is read.
+const NEEDS: &[&str] = &["owes", "no_payment_method", "nobody_covered", "no_guardian", "endless_freeze", "ending_soon"];
+
+/// How many people the list finds for each of `NEEDS`, so that a number and the list behind it are one count.
+/// Each standing is written into its own part, so the database leaves out what the others ask.
+pub async fn count_each(pool: &sqlx::PgPool, club: Option<Uuid>, mine: &Option<Vec<Uuid>>) -> Result<Vec<(String, i64)>> {
+    let part = |code: &&str| {
+        let matches = matches().replace("$5", &format!("'{code}'::text")).replace("$6", "$5");
+        format!("SELECT '{code}', count(*) FROM (SELECT 1 FROM people.person p WHERE {matches} LIMIT 1000) x")
+    };
+    let sql = NEEDS.iter().map(part).collect::<Vec<_>>().join(" UNION ALL ");
+    let none = None::<String>;
+    Ok(sqlx::query_as(fixed(sql)).bind(&none).bind(&none).bind(&none).bind(club).bind(mine).fetch_all(pool).await?)
+}
 
 /// Find people.
 #[utoipa::path(get, path = "/v1/people", operation_id = "findPeople", tag = "People", params(Find), responses((status = 200, body = PersonPage)))]
@@ -126,9 +147,10 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
     };
     let pattern = search.as_deref().map(like);
     let phone = digits.as_deref().map(like);
+    let matches = matches();
     let sql = format!(
         "WITH page AS (
-           SELECT p.* FROM people.person p WHERE {MATCHES}
+           SELECT p.* FROM people.person p WHERE {matches}
              AND ($7::text IS NULL OR (lower(p.last_name), lower(p.first_name), p.id) > ($7, $8, $9))
            ORDER BY lower(p.last_name), lower(p.first_name), p.id LIMIT $10)
          SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.status, c.name AS home_club,
@@ -143,12 +165,14 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
            WHERE mp.person_id = p.id
            ORDER BY array_position(ARRAY['active', 'frozen', 'pending', 'ended'], ms.state), ms.starts_on DESC LIMIT 1) m ON true
          LEFT JOIN LATERAL (
-           SELECT coalesce(sum(l.amount_minor), 0)::bigint AS owes_minor, coalesce(min(l.currency), min(a.currency))::text AS currency
-           FROM billing.account a LEFT JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
-           WHERE a.person_id = p.id AND ($6::uuid[] IS NULL OR a.club_id = ANY($6)) HAVING count(*) > 0 AND count(DISTINCT l.currency) <= 1) owed ON true
+           SELECT coalesce(sum(s.net) FILTER (WHERE s.net > 0), sum(s.net))::bigint AS owes_minor, coalesce(min(s.currency) FILTER (WHERE s.net <> 0), min(s.currency)) AS currency
+           FROM (SELECT a.currency::text AS currency, coalesce(sum(l.amount_minor), 0) AS net
+             FROM billing.account a LEFT JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
+             WHERE a.person_id = p.id AND ($6::uuid[] IS NULL OR a.club_id = ANY($6)) GROUP BY a.id) s
+           HAVING count(*) > 0 AND count(DISTINCT s.currency) FILTER (WHERE s.net <> 0) <= 1) owed ON true
          ORDER BY lower(p.last_name), lower(p.first_name), p.id"
     );
-    let count_sql = format!("SELECT count(*) FROM (SELECT 1 FROM people.person p WHERE {MATCHES} LIMIT 1000) x");
+    let count_sql = format!("SELECT count(*) FROM (SELECT 1 FROM people.person p WHERE {matches} LIMIT 1000) x");
     let mut people: Vec<PersonRow> = sqlx::query_as(fixed(sql))
         .bind(&pattern)
         .bind(&phone)
@@ -276,11 +300,6 @@ pub struct Note {
     pub body: String,
     pub author: Option<String>,
     pub written_at: DateTime<Utc>,
-    pub club_id: Option<Uuid>,
-    /// `everyone`, or `club` for staff of that club only.
-    pub visible_to: String,
-    /// Comes up at the front desk until someone has dealt with it.
-    pub at_desk: bool,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -305,10 +324,6 @@ pub struct Profile {
     pub last_name: String,
     pub preferred_name: Option<String>,
     pub birth_date: Option<NaiveDate>,
-    /// What staff said when there is no birth date. Null when nobody said anything.
-    pub adult_said: Option<bool>,
-    /// Whether they count as an adult today: by the birth date, else by what staff said, else by the rest of the record.
-    pub adult: bool,
     pub category: Option<String>,
     pub home_club_id: Option<Uuid>,
     pub home_club: Option<String>,
@@ -339,7 +354,7 @@ pub async fn now(db: &mut PgConnection, id: Uuid) -> Result<Uuid> {
 
 async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile> {
     let sql = format!(
-        "SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.adult_said, people.is_adult(p) AS adult, p.category, p.home_club_id,
+        "SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.category, p.home_club_id,
            (SELECT name FROM platform.club WHERE id = p.home_club_id) AS home_club, p.status, p.joined_on, p.version
          FROM people.person p WHERE p.id = $1 {}",
         if lock { "FOR UPDATE" } else { "" }
@@ -442,14 +457,10 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
          LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id AND is_default) pm ON true
          WHERE a.person_id = $1 AND ($2::uuid[] IS NULL OR a.club_id = ANY($2)) ORDER BY c.name, a.id",
     ).bind(id).bind(&mine).fetch_all(&mut *db).await?;
-    let notes: Vec<Note> = sqlx::query_as(
-        "SELECT id, body, author, written_at, club_id, visible_to, at_desk FROM people.person_note
-         WHERE person_id = $1 AND (visible_to = 'everyone' OR $2::uuid[] IS NULL OR club_id = ANY($2)) ORDER BY written_at DESC, id DESC",
-    )
-    .bind(id)
-    .bind(&mine)
-    .fetch_all(&mut *db)
-    .await?;
+    let notes: Vec<Note> = sqlx::query_as("SELECT id, body, author, written_at FROM people.person_note WHERE person_id = $1 ORDER BY written_at DESC, id DESC")
+        .bind(id)
+        .fetch_all(&mut *db)
+        .await?;
     let old_ids: Vec<OldId> =
         sqlx::query_as("SELECT system, value FROM people.person_external_ref WHERE person_id = $1 ORDER BY system, value").bind(id).fetch_all(&mut *db).await?;
     let flags = flags(&profile, &memberships, &accounts, &relationships, crate::db::today(&mut db, profile.home_club_id).await?);
@@ -477,8 +488,9 @@ fn flags(who: &Profile, memberships: &[Membership], accounts: &[Account], ties: 
         let amount = harbor_core::money::format(a.owes_minor, &a.currency);
         add("stop", "owes", format!("Owes {amount} {} at {}.", a.currency, a.club));
     }
-    if !who.adult && !ties.iter().any(|t| !t.holds && t.rights.iter().any(|r| r == "sign_for")) {
-        add("warn", "no_guardian", "A child with nobody recorded who can sign for them.".into());
+    let child = who.birth_date.and_then(|b| age(b, today)).is_some_and(|a| a < 18);
+    if child && !ties.iter().any(|t| !t.holds && t.rights.iter().any(|r| r == "sign_for")) {
+        add("warn", "no_guardian", "Under 18 with nobody recorded who can sign for them.".into());
     }
     for m in memberships.iter().map(|m| (&m.terms, &m.freezes)) {
         let (t, freezes) = m;
@@ -699,7 +711,7 @@ fn differences(before: &Profile, after: &Profile) -> Result<(Fields, Fields)> {
     let (Value::Object(a), Value::Object(b)) = (serde_json::to_value(before)?, serde_json::to_value(after)?) else {
         return Ok(Default::default());
     };
-    let differs = |k: &String| !["version", "home_club_id", "adult"].contains(&k.as_str()) && a.get(k) != b.get(k);
+    let differs = |k: &String| k != "version" && k != "home_club_id" && a.get(k) != b.get(k);
     let pick = |m: &Fields| m.iter().filter(|(k, _)| differs(k)).map(|(k, v)| (k.clone(), v.clone())).collect::<Fields>();
     Ok((pick(&a), pick(&b)))
 }
@@ -707,14 +719,6 @@ fn differences(before: &Profile, after: &Profile) -> Result<(Fields, Fields)> {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewNote {
     pub body: String,
-    /// The club it is about.
-    pub club_id: Option<Uuid>,
-    /// Only staff of that club may read it.
-    #[serde(default)]
-    pub club_only: bool,
-    /// Bring it up at the front desk the next time they come in.
-    #[serde(default)]
-    pub at_desk: bool,
 }
 
 /// Write a note about a person.
@@ -732,11 +736,6 @@ pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     if harbor_core::check::holds_card_number(text) {
         return Err(Error::invalid("body", "This seems to hold a card number. Never write one in a note."));
     }
-    match body.club_id {
-        Some(club) => caller.need_at("people.write", club)?,
-        None if body.club_only => return Err(Error::invalid("club_id", "Choose the club whose staff may read it.")),
-        None => {}
-    }
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/notes")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
@@ -745,20 +744,14 @@ pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let id = known_at(tx, id, &mine).await?;
     let actor = caller.actor();
     let author = actor["name"].as_str().unwrap_or_default().to_string();
-    let note: Note = sqlx::query_as(
-        "INSERT INTO people.person_note (id, person_id, body, author, author_id, club_id, visible_to, at_desk) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-             RETURNING id, body, author, written_at, club_id, visible_to, at_desk",
-    )
-    .bind(Uuid::now_v7())
-    .bind(id)
-    .bind(text)
-    .bind(author)
-    .bind(caller.id())
-    .bind(body.club_id)
-    .bind(if body.club_only { "club" } else { "everyone" })
-    .bind(body.at_desk)
-    .fetch_one(&mut **tx)
-    .await?;
+    let note: Note =
+        sqlx::query_as("INSERT INTO people.person_note (id, person_id, body, author) VALUES ($1, $2, $3, $4) RETURNING id, body, author, written_at")
+            .bind(Uuid::now_v7())
+            .bind(id)
+            .bind(text)
+            .bind(author)
+            .fetch_one(&mut **tx)
+            .await?;
     audit(tx, &actor, "note.added", ("person_note", note.id), Some(id), None, None).await?;
     event(tx, &actor, "person.note_added", ("person", id), 1, json!({ "note_id": note.id })).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &note)?;

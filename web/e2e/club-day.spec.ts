@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { test } from "./sign-in";
 
 type Club = { id: string; name: string; time_zone: string };
@@ -83,3 +83,89 @@ for (const timezoneId of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
     });
   });
 }
+
+/** The list of clubs stays away until `arrive`. What a page lets somebody do before that would go by another clock. */
+async function withoutClubs(page: Page) {
+  let arrive!: () => void;
+  const there = new Promise<void>((done) => { arrive = done; });
+  await page.route((url) => url.pathname === "/v1/clubs", async (route) => { await there; await route.continue(); });
+  const offered = async (what: Locator) => {
+    await expect(page.getByRole("navigation", { name: "Menu" }).first()).toBeVisible();
+    return what.first().waitFor({ timeout: 3_000 }).then(() => true, () => false);
+  };
+  /** Presses as early as the page lets somebody. */
+  const press = async (button: Locator) => { if (!(await offered(button))) arrive(); await button.first().click(); };
+  return { arrive, offered, press };
+}
+
+// It is another day there than at a club in New York, at every hour.
+const elsewhere = ["Pacific/Kiritimati", "Pacific/Pago_Pago"].find((zone) => dayAt(zone) !== dayAt("America/New_York"))!;
+
+test.describe("before the clubs are known", () => {
+  test.describe("on another day", () => {
+    test.use({ timezoneId: elsewhere });
+
+    test("a membership begins on the club's day", async ({ page }) => {
+      const all = await get<Club[]>(page, "/v1/clubs"), club = all.find((c) => c.name === "Tidewater Harbour")!;
+      const made = await page.request.post("/v1/people", { headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data: { first_name: "Wren", last_name: `Early ${Date.now()}`, home_club_id: club.id } });
+      expect(made.status()).toBe(201);
+      await page.addInitScript((id) => localStorage.setItem("harbor-club", id), club.id);
+      const clubs = await withoutClubs(page), asked = page.waitForRequest((r) => new URL(r.url()).pathname === "/v1/memberships/preview");
+      await page.goto(`/members/join?person=${((await made.json()) as { id: string }).id}`);
+      // A day that was chosen stays, so it goes away from today and back.
+      await clubs.press(page.locator(".quick button").nth(1));
+      await page.getByRole("button", { name: "Today", exact: true }).click();
+      clubs.arrive();
+      await page.locator(".plans").getByText("One Club", { exact: true }).click();
+      expect((await asked).postDataJSON()).toMatchObject({ club_id: club.id, starts_on: dayAt(club.time_zone) });
+    });
+  });
+
+  test.describe("at another hour", () => {
+    test.use({ timezoneId: "Pacific/Pago_Pago" });
+
+    test("a season opens at the hour of the club", async ({ page }) => {
+      const club = (await get<Club[]>(page, "/v1/clubs")).find((c) => c.name === "Tidewater Harbour")!;
+      await page.addInitScript((id) => localStorage.setItem("harbor-club", id), club.id);
+      const clubs = await withoutClubs(page);
+      await page.goto("/programs");
+      await clubs.press(page.getByRole("button", { name: "Add a season" }));
+      const box = page.getByRole("dialog");
+      await box.getByLabel("Name").fill("Early lessons");
+      await box.getByLabel("First day").fill("2031-01-06");
+      await box.getByLabel("Last day").fill("2031-03-28");
+      await box.getByLabel("Opens for members").fill("2030-12-02");
+      const { members_open_at } = await sent(page, "/v1/seasons", "Add season");
+      clubs.arrive();
+      expect(new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "short", timeZone: club.time_zone }).format(new Date(members_open_at))).toBe("2030-12-02 09:00");
+    });
+
+    test("the history of who pays shows the hour of the club", async ({ page }) => {
+      const { debts } = await get<{ debts: { person_id: string | null }[] }>(page, "/v1/billing/debts?limit=100");
+      const held = (await Promise.all(debts.filter((d) => d.person_id).slice(0, 8).map((d) => get<{ id: string; club_id: string }[]>(page, `/v1/people/${d.person_id}/memberships`)))).flat()[0]!;
+      const zone = (await get<Club[]>(page, "/v1/clubs")).find((c) => c.id === held.club_id)!.time_zone, at = "2030-01-08T02:00:00Z";
+      const hour = (timeZone: string) => new RegExp(`, ${new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone }).format(new Date(at)).slice(0, -3)}`);
+      const shares = await get<object>(page, `/v1/memberships/${held.id}/shares`);
+      await page.route("**/v1/memberships/*/shares", (route) => route.fulfill({ json: { ...shares, changes: [{ at, what: "added", payer: "Wren Tide", amount_minor: 1000, by: "Grace Lin" }] } }));
+      const clubs = await withoutClubs(page);
+      await page.goto(`/billing/share/${held.id}`);
+      expect(await clubs.offered(page.locator("dt", { hasText: hour("Pacific/Pago_Pago") }))).toBe(false);
+      clubs.arrive();
+      await expect(page.locator("dt", { hasText: hour(zone) })).toBeVisible();
+    });
+
+    test("a link to pay ends on the club's day", async ({ page }) => {
+      const { debts } = await get<{ debts: { person_id: string | null; in_flight: boolean }[] }>(page, "/v1/billing/debts?limit=100");
+      const debt = debts.find((d) => d.person_id && !d.in_flight)!;
+      // The evening of January 7 at every club of the demo, and already the next day in UTC.
+      await page.route("**/v1/billing/accounts/*/pay-link", (route) => route.fulfill({ status: 201, json: { url: "https://example.com/pay#secret", amount_minor: 4900, currency: "USD", expires_at: "2031-01-08T02:00:00Z" } }));
+      const clubs = await withoutClubs(page);
+      await page.goto(`/members/${debt.person_id}/payments`);
+      await clubs.press(page.getByRole("button", { name: "More about this balance" }));
+      await page.getByRole("menuitem", { name: "Make a link to pay" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Make the link" }).click();
+      await expect(page.getByRole("dialog")).toContainText("works until Jan 7, 2031");
+      clubs.arrive();
+    });
+  });
+});

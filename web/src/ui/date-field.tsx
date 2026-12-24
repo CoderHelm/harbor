@@ -17,7 +17,7 @@ export function DateField({ label, hint, error, optional, name, value, start, on
   label: ReactNode; hint?: ReactNode; error?: string; optional?: boolean; name?: string; value?: string | null; /** What it holds at first, in a form that keeps its own values. */ start?: string | null;
   onChange?: (day: string | null) => void; known?: boolean; quick?: { name: string; day: string }[]; /** Today at the club it is about, when that is another than the one chosen at the top. */ from?: string;
 }) {
-  const here = useToday(undefined, given === undefined), from = given ?? here;
+  const here = useToday(), from = given ?? here;
   const [own, setOwn] = useState<string | null>(start ?? null);
   const day = value === undefined ? own : value;
   const [text, setText] = useState(day ? date(day) : "");
@@ -29,10 +29,10 @@ export function DateField({ label, hint, error, optional, name, value, start, on
   const set = (next: string | null) => { setOwn(next); if (next !== day) onChange?.(next); };
   const write = (t: string) => { setTyped(true); setText(t); const read = readDate(t, from, known); set(read && !refuse(read, limits) ? read : null); };
   const read = text.trim() ? readDate(text, from, known) : undefined;
-  const wrong = !text.trim() || !typed || !left ? undefined : !read ? "Write a day, such as 3 Jan 2030." : refuse(read, limits);
+  const wrong = !text.trim() || !typed || !left ? undefined : !read ? `Write a day, such as ${date("2030-01-03")}.` : refuse(read, limits);
   const choose = (next: string) => { setTyped(false); setLeft(false); setText(date(next)); set(next); };
   return (
-    <Labelled label={label} optional={optional} error={error ?? wrong} hint={typed && !left && read && !refuse(read, limits) ? weekdayDate(read) : hint ?? (known ? "Such as 3 Jan 1990." : undefined)}>
+    <Labelled label={label} optional={optional} error={error ?? wrong} hint={typed && !left && read && !refuse(read, limits) ? weekdayDate(read) : hint ?? (known ? `Such as ${date("1990-01-03")}.` : undefined)}>
       {(its) => (
         <>
           <span className="date-field" ref={wrap}>
@@ -61,7 +61,7 @@ const firstDay = () => {
 const dayName = (n: number, width: "short" | "long") => new Intl.DateTimeFormat(undefined, { weekday: width, timeZone: "UTC" }).format(Date.UTC(1970, 0, 4 + n));
 
 /** Arrows move a day or a week, Page Up and Page Down a month, Home and End to the ends of the week. */
-function Calendar({ at, day, chosen, today: now, onChoose, onClose, onLeave, ...limits }: Limits & { at: React.RefObject<HTMLElement | null>; day: string; chosen: string | null; today: string; onChoose: (day: string) => void; onClose: () => void; onLeave: () => void }) {
+export function Calendar({ at, day, chosen, today: now, onChoose, onClose, onLeave, ...limits }: Limits & { at: React.RefObject<HTMLElement | null>; day: string; chosen: string | null; today: string; onChoose: (day: string) => void; onClose: () => void; onLeave: () => void }) {
   const [hand, setHand] = useState(day);
   const moved = useRef(true);
   const id = useId();

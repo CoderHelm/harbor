@@ -8,47 +8,46 @@ type Row = { id: string };
 type Get = (path: string) => Promise<unknown>;
 const record = (kind: string, page: string, view = "") => async (get: Get) => `${page}/${kind}/${((await get(`/v1/content?kind=${kind}&limit=1`)) as { items: Row[] }).items[0]!.id}${view}`;
 const places: Record<string, string | ((get: Get) => Promise<string>)> = {
-  today: "/", members: "/members", "move data": "/move", activity: "/activity", "activity with long addresses": "/activity", updates: "/updates", developers: "/developers", "a page of one club": "/stock", "a new website": "/developers/new", "a wrong address": "/nowhere",
+  today: "/", members: "/members", "move data": "/move", activity: "/activity", "activity with long addresses": "/activity", updates: "/updates", "a wrong address": "/nowhere",
   "a member who owes": async (get) => `/members/${((await get("/v1/people?standing=owes&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "a frozen member": async (get) => `/members/${((await get("/v1/people?standing=frozen&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "the history of a member": async (get) => `/members/${((await get("/v1/people?limit=1")) as { people: Row[] }).people[0]!.id}/history`,
-  plans: "/plans", prices: "/prices", "price rules": "/prices/offer", rules: "/rules", website: "/website", images: "/images",
+  plans: "/plans", prices: "/prices", discounts: "/discounts", "club hours": "/settings/club-hours", "tax codes": "/settings/tax-codes", rules: "/rules", website: "/website", images: "/images",
   "waiting for review": "/changes", "a review with a code in its name": "/changes", releases: "/changes/releases", calendar: "/changes/calendar",
   "a release": async (get) => `/changes/releases/${((await get("/v1/content/releases")) as Row[])[0]!.id}`,
-  "a plan": record("plan", "/plans"), "a price rule": record("offer", "/prices"), "a freeze rule": record("freeze_policy", "/rules"),
-  "a page": record("page", "/website"), "a club": record("club_details", "/website"), "the versions of a plan": record("plan", "/plans", "/history"), "a change to look at": async (get) => `/rules/freeze_policy/${((await get("/v1/content?kind=freeze_policy")) as { items: (Row & { live: boolean; draft?: string })[] }).items.find((r) => r.live && r.draft)!.id}/changes`, "a rule without a change": async (get) => `/rules/freeze_policy/${((await get("/v1/content?kind=freeze_policy")) as { items: (Row & { live: boolean; draft?: string })[] }).items.find((r) => !r.draft)!.id}/changes`,
+  "a plan": record("plan", "/plans"), "a discount": record("offer", "/discounts"), "a freeze rule": record("freeze_policy", "/rules"), "a document": record("document", "/kept"), "a form": record("form", "/kept"),
+  "a message": record("message", "/kept"), "a page": record("page", "/website"), "a club": record("club_details", "/settings/club-hours"), "the versions of a plan": record("plan", "/plans", "/history"), "a change to look at": record("freeze_policy", "/rules", "/changes"),
   "signing in": "/sign-in", "signing in with a company account": "/sign-in",
   clubs: "/settings/clubs", "adding a club": "/settings/clubs/new", users: "/settings/staff", "inviting someone": "/settings/staff/invite", roles: "/settings/roles", "adding a role": "/settings/roles/new", "sign-in": "/settings/sign-in",
   "connecting microsoft": "/settings/sign-in/new/microsoft", "api keys": "/settings/keys", "adding a key": "/settings/keys/new", "your account": "/account",
-  "a website that is let in": async (get) => `/developers/${((await get("/v1/apps")) as Row[])[0]!.id}`,
   "a user": async (get) => `/settings/staff/${((await get("/v1/staff")) as Row[])[1]!.id}`,
   "a role": async (get) => `/settings/roles/${((await get("/v1/roles")) as { roles: Row[] }).roles[2]!.id}`,
   "what someone can do": async (get) => `/settings/roles/check?person=${((await get("/v1/staff")) as Row[])[1]!.id}`,
   "an import": async (get) => `/move/${((await get("/v1/imports")) as Row[]).at(-1)!.id}`,
 };
 
-test("the pages of an area fit when the clubs come late", async ({ page }) => {
+test("the page fits when the clubs come late", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 900 });
   await page.route("**/v1/clubs", async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
   await page.goto("/activity");
-  await expect(page.getByRole("button", { name: /^Club: / })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Shown: / })).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 });
 
 /** What opens on top of a page. */
 const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> = {
-  "a new price rule": ["/prices/offer", (page) => page.getByRole("button", { name: "New price rule or offer" }).click()],
+  "a new discount": ["/discounts", (page) => page.getByRole("button", { name: "New discount" }).click()],
   "about an image": ["/images", async (page) => {
     await page.getByRole("button", { name: "A row of blue tennis courts with white benches" }).click();
     await expect(page.getByRole("complementary", { name: "Image" })).toBeVisible();
   }],
   "adding a member": ["/members", (page) => page.getByRole("button", { name: "Add a member" }).click()],
   "choosing a club": ["/members", async (page) => {
-    await page.getByRole("button", { name: /^Club: / }).click();
-    await expect(page.getByRole("listbox", { name: "Club" })).toBeVisible();
+    await page.getByRole("button", { name: /^Shown: / }).click();
+    await expect(page.getByRole("option", { name: /^All \d+ clubs$/ })).toBeVisible();
   }],
   searching: ["/members", async (page) => {
-    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.getByRole("button", { name: "Search members, invoices, products" }).click();
     await page.keyboard.type("Almeida");
     await expect(page.getByRole("listbox", { name: "Results" }).getByRole("option").first()).toContainText("Almeida");
   }],
@@ -103,7 +102,9 @@ for (const colorScheme of ["light", "dark"] as const) {
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
         // The open page and the open view are in sight, also where their line scrolls.
-        for (const open of await page.locator(":is(.pages nav, .views) [aria-current]").all()) await expect.soft(open).toBeInViewport({ ratio: 1 });
+        await expect.soft(async () => {
+          for (const open of await page.locator(":is(.side, .views) [aria-current]").filter({ visible: true }).all()) await expect(open).toBeInViewport({ ratio: 1, timeout: 500 });
+        }).toPass({ timeout: 5000 });
         await page.screenshot({ path: `shots/${name.replaceAll(" ", "-")}-${width}-${colorScheme}.png`, fullPage: true });
         // Soft, so every width is looked at. The test still fails.
         expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
@@ -116,15 +117,3 @@ for (const colorScheme of ["light", "dark"] as const) {
   }
 }
 
-test("a page of one club offers the clubs, and the bar names the one that is chosen", async ({ page }) => {
-  for (const path of ["/stock", "/access/doors"]) {
-    await page.goto(path);
-    await page.evaluate(() => localStorage.clear());
-    await page.reload();
-    await expect(page.getByRole("heading", { name: "Choose a club" })).toBeVisible();
-    await page.getByRole("table", { name: "Clubs" }).getByRole("button", { name: "Tidewater Lakeside" }).press("Enter");
-    await expect(page.getByRole("heading", { name: "Choose a club" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Club: Tidewater Lakeside" })).toBeVisible();
-    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-  }
-});

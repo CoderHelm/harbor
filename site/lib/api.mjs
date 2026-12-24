@@ -207,7 +207,7 @@ export function response(r) {
   const made = isJson(type) && schema ? madeUp(schema, { asks: false }) : undefined, left = (v) => ({ ...v, ...AFTER[r.id] }), value = Array.isArray(AFTER[r.id]) ? AFTER[r.id] : !AFTER[r.id] ? made : Array.isArray(made) ? made.map(left) : left(made);
   return { status, value: takesVersion(r.op) ? raised(value) : value, type };
 }
-const NAMES = { 200: "OK", 201: "Created", 202: "Accepted", 204: "No content", 303: "See other", 304: "Not modified", 400: "Bad request", 401: "Unauthorized", 403: "Forbidden", 404: "Not found", 409: "Conflict", 412: "Precondition failed", 422: "Unprocessable", 428: "Precondition required" };
+const NAMES = { 200: "OK", 201: "Created", 202: "Accepted", 204: "No content", 303: "See other", 304: "Not modified", 400: "Bad request", 401: "Unauthorized", 403: "Forbidden", 404: "Not found", 409: "Conflict", 412: "Precondition failed", 422: "Unprocessable", 428: "Precondition required", 503: "Unavailable" };
 const show = (v) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
 const panel = (title, more, code, lang) => `<section class="panel answer" aria-label="${title}"><p class="panel-name">${title}${more ? ` <span>${more}</span>` : ""}</p>${codeBlock(code, lang)}</section>`;
 
@@ -224,7 +224,7 @@ function refusals({ op, id, method: verb }) {
     400: "The header <code>Idempotency-Key</code> is missing.", 401: asks?.open ? "The sign in did not work or has run out." : own ? `The header <code>${own.header}</code> is missing, or what it holds no longer works.` : "There is no key, or it no longer works.",
     403: asks?.person ? "A key was used, or the person may not do this." : asks?.names.length ? `The key does not have ${code(asks.names).join(asks.all ? " and " : " or ")}, or not at this club.` : "It is not allowed.",
     404: "Nothing has this id, or the key may not see it.", 409: "It cannot be done as things are now. <code>detail</code> says why.", 412: "The record was changed since you read it. Read it again.",
-    422: sends ? "A field is missing or wrong. <code>field</code> says which one." : "A value is missing or wrong. <code>field</code> says which one.", 428: "The header <code>If-Match</code> is missing.",
+    422: sends ? "A field is missing or wrong. <code>field</code> says which one." : "A value is missing or wrong. <code>field</code> says which one.", 428: "The header <code>If-Match</code> is missing.", 503: "The database cannot be read right now. Ask again in a moment.",
   };
   return [...codes].sort(([a], [b]) => a - b).map(([s, own]) => ({ status: s, why: own ? `${words(own)}.` : why[s] ?? NAMES[s] ?? "" }));
 }

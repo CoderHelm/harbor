@@ -8,7 +8,7 @@ import { where } from "./where.mjs";
 
 const ACCOUNT = "111122223333";
 const usual = {
-  "AWS::Partition": "aws", "AWS::AccountId": ACCOUNT, "AWS::Region": "us-east-1", Owner: "CoderHelm@272026698", Repository: "harbor@1506397005", MakeProvider: "no", Making: "none", Zone: "Z0EXAMPLE", SiteDistribution: "E2EXAMPLE",
+  "AWS::Partition": "aws", "AWS::AccountId": ACCOUNT, "AWS::Region": "us-east-1", Owner: "CoderHelm@272026698", Repository: "harbor@1506397005", MakeProvider: "no", Making: "none", Zone: "Z0EXAMPLE", SiteDistribution: "E2EXAMPLE", SiteHeaders: "11111111-2222-3333-4444-555555555555",
   DemoHost: "demo.example.com", DemoGateway: "demogate01", DemoSecret: `arn:aws:secretsmanager:us-east-1:${ACCOUNT}:secret:rds!cluster-demo-abc`,
   HostedHost: "app.example.com", HostedGateway: "hostgate01", HostedSecret: `arn:aws:secretsmanager:us-east-1:${ACCOUNT}:secret:rds!cluster-hosted-abc`,
 };
@@ -73,9 +73,9 @@ function faults(from) {
   for (const id of ["DemoService", "HostedService"]) if (r[id].PermissionsBoundary !== `arn:aws:iam::${ACCOUNT}:policy/harbor-deploys/harbor-deploys-${id.slice(0, -7).toLowerCase()}-service-limit` || r[id].Policies || String(r[id].ManagedPolicyArns) !== r[id].PermissionsBoundary) found.push(`${id} has no limit`);
 
   // A name says harbor-, or the thing has an id. What has an id needs the tag, or is one that was filled in.
-  const ids = Object.entries(usual).filter(([k]) => /Gateway|Secret|Zone|Distribution|Host/.test(k)).map(([, v]) => v);
+  const ids = Object.entries(usual).filter(([k]) => /Gateway|Secret|Zone|Distribution|Headers|Host/.test(k)).map(([, v]) => v);
   const theirs = /default|managedruleset|security-group-rule|route53:::change|harbor-|aws-service-role/;
-  const looks = /^(ec2:(Describe\*|\w*NetworkInterfaces?|\w*PrivateIpAddresses)|rds:Describe\*|logs:Describe\*|cloudwatch:DescribeAlarms|cognito-idp:(DescribeUserPoolDomain|ListUserPools)|logs:(Create|Get|List|Update)LogDeliver(y|ies)|cloudfront:(CreateFunction|CreateCachePolicy|GetCachePolicy\*|GetOriginAccessControl|GetResponseHeadersPolicy)|cloudformation:GetTemplateSummary)$/;
+  const looks = /^(ec2:(Describe\*|\w*NetworkInterfaces?|\w*PrivateIpAddresses)|rds:Describe\*|logs:Describe\*|cloudwatch:DescribeAlarms|lambda:GetAccountSettings|cognito-idp:(DescribeUserPoolDomain|ListUserPools)|logs:(Create|Get|List|Update)LogDeliver(y|ies)|cloudfront:(CreateFunction|CreateCachePolicy|GetCachePolicy\*|GetOriginAccessControl|GetResponseHeadersPolicy)|cloudformation:GetTemplateSummary)$/;
   const documents = Object.entries(r).flatMap(([id, x]) => (x.PolicyDocument ? [[id, x.PolicyDocument]] : (x.Policies ?? []).map((p) => [id, p.PolicyDocument])));
   for (const [id, document] of documents) for (const s of document.Statement.filter((x) => x.Effect === "Allow")) {
     const tied = Object.entries(s.Condition ?? {}).some(([op, keys]) => ["StringEquals", "ArnLike"].includes(op) && Object.entries(keys).some(([k, v]) => /Tag\/harbor:install$|FunctionArn$|ViaService$/.test(k) && list(v).every((x) => x.includes("harbor-") || x.startsWith("ssm."))));
@@ -167,10 +167,33 @@ test("the website's role stops at the site", () => {
   for (const [action, on] of [["cloudfront:UpdateDistribution", "distribution/E2EXAMPLE"], ["cloudfront:GetOriginAccessControl", "origin-access-control/E1"], ["cloudfront:GetResponseHeadersPolicy", "response-headers-policy/1"], ["cloudfront:GetFunction", "function/harbor-site-router"]]) {
     assert.ok(may(p, action, `arn:aws:cloudfront::${ACCOUNT}:${on}`), action);
   }
-  for (const action of ["cloudfront:UpdateOriginAccessControl", "cloudfront:DeleteResponseHeadersPolicy"]) assert.equal(may(p, action), false, action);
+  assert.equal(may(p, "cloudfront:UpdateResponseHeadersPolicy", `arn:aws:cloudfront::${ACCOUNT}:response-headers-policy/99999999-2222-3333-4444-555555555555`), false, "the headers of another product");
+  for (const action of ["cloudfront:UpdateResponseHeadersPolicy", "cloudfront:UpdateOriginAccessControl", "cloudfront:DeleteResponseHeadersPolicy"]) assert.equal(may(p, action), false, action);
   for (const [action, on] of [["s3:DeleteBucket", `arn:aws:s3:::harbor-site-${ACCOUNT}`], ["s3:PutObject", "arn:aws:s3:::harbor-demo-files-x/a"], ["cloudfront:UpdateDistribution", `arn:aws:cloudfront::${ACCOUNT}:distribution/E9`], ["cloudformation:CreateChangeSet", at("cloudformation", "stack/harbor-demo/1")], ["cloudformation:DeleteStack", at("cloudformation", "stack/harbor-site/1")], ["iam:PassRole", `arn:aws:iam::${ACCOUNT}:role/x`]]) {
     assert.equal(may(p, action, on), false, action);
   }
+});
+
+test("whatever the website is made of, its role can change it or the guide says that an administrator does", () => {
+  const p = own(filled().Website), cf = (rest) => `arn:aws:cloudfront::${ACCOUNT}:${rest}`, bucket = `arn:aws:s3:::harbor-site-${ACCOUNT}`;
+  const can = {
+    "AWS::S3::Bucket": ["PutEncryptionConfiguration", "PutBucketOwnershipControls", "PutBucketPublicAccessBlock", "PutBucketVersioning", "PutLifecycleConfiguration"].map((a) => [`s3:${a}`, bucket]),
+    "AWS::S3::BucketPolicy": [["s3:PutBucketPolicy", bucket]],
+    "AWS::CloudFront::Function": [["cloudfront:UpdateFunction", cf("function/harbor-site-router")], ["cloudfront:PublishFunction", cf("function/harbor-site-router")]],
+    "AWS::CloudFront::ResponseHeadersPolicy": [["cloudfront:UpdateResponseHeadersPolicy", cf(`response-headers-policy/${usual.SiteHeaders}`)]],
+    "AWS::CloudFront::Distribution": [["cloudfront:UpdateDistribution", cf("distribution/E2EXAMPLE")]],
+  };
+  // They hardly ever change, and the first two would be made anew.
+  const byHand = {
+    "AWS::CertificateManager::Certificate": ["certificate", "acm:RequestCertificate"], "AWS::Route53::RecordSetGroup": ["DNS records", "route53:ChangeResourceRecordSets"],
+    "AWS::CloudFront::OriginAccessControl": ["origin access control", "cloudfront:UpdateOriginAccessControl"],
+  };
+  const types = [...readFileSync(new URL("../../site/infra/template.yaml", import.meta.url), "utf8").matchAll(/^    Type: (AWS::\S+)$/gm)].map((m) => m[1]);
+  assert.deepEqual([...new Set(types)].sort(), [...Object.keys(can), ...Object.keys(byHand)].sort());
+  const missing = Object.entries(can).flatMap(([type, calls]) => calls.filter(([action, on]) => !may(p, action, on)).map(([action]) => `${type}: ${action}`));
+  assert.deepEqual(missing, []);
+  const said = readFileSync(new URL("../../docs/running/from-github.md", import.meta.url), "utf8").split("## Manual steps")[1].split("\n").find((l) => l.startsWith("- A change to the website's"));
+  for (const [type, [word, action]] of Object.entries(byHand)) assert.ok(said.includes(word) && !may(p, action), type);
 });
 
 const product = build({ version: "v1.2.3", program: "a".repeat(64) });
@@ -190,7 +213,7 @@ test("the service role can make each kind of thing a new stack holds, and change
       "AWS::ApiGatewayV2::Route": { make: [["apigateway:POST", gate(`apis/${apis}/routes`)]] }, "AWS::ApiGatewayV2::Stage": { make: [["apigateway:POST", gate(`apis/${apis}/stages`)], ["logs:CreateLogDelivery"]], change: [["apigateway:PATCH", gate(`apis/${apis}/stages/$default`)]] },
       "AWS::CertificateManager::Certificate": { first: true, make: [["acm:RequestCertificate", "*", request(n)], record], change: [["acm:DescribeCertificate", at("acm", "certificate/x"), tag(n)]] },
       "AWS::CloudFront::Distribution": { first: true, make: [["cloudfront:CreateDistribution", "*", request(n)], ["cloudfront:TagResource", cf("distribution/E1"), request(n)]], change: [["cloudfront:UpdateDistribution", cf("distribution/E1"), tag(n)]] },
-      "AWS::CloudFront::Function": { make: [["cloudfront:CreateFunction"], ["cloudfront:PublishFunction", cf(`function/${n}-address`)]] }, "AWS::CloudWatch::Alarm": { make: [["cloudwatch:PutMetricAlarm", at("cloudwatch", `alarm:${n}-failing`)]] },
+      "AWS::CloudFront::Function": { make: [["cloudfront:CreateFunction"], ["cloudfront:PublishFunction", cf(`function/${n}-address`)]] }, "AWS::CloudWatch::Alarm": { make: [["cloudwatch:PutMetricAlarm", at("cloudwatch", `alarm:${n}-failing`)]] }, "AWS::CloudWatch::Dashboard": { make: [["cloudwatch:PutDashboard", `arn:aws:cloudwatch::${ACCOUNT}:dashboard/${n}`]] },
       "AWS::Cognito::ManagedLoginBranding": { make: [["cognito-idp:CreateManagedLoginBranding", ...pool]] }, "AWS::Cognito::UserPool": { first: true, make: [["cognito-idp:CreateUserPool", "*", request(n)]], change: [["cognito-idp:UpdateUserPool", ...pool]] },
       "AWS::Cognito::UserPoolClient": { make: [["cognito-idp:CreateUserPoolClient", ...pool]] }, "AWS::Cognito::UserPoolDomain": { make: [["cognito-idp:CreateUserPoolDomain", ...pool], ["cognito-idp:DescribeUserPoolDomain"]] }, "AWS::Cognito::UserPoolUser": { make: [["cognito-idp:AdminCreateUser", ...pool]] },
       "AWS::EC2::RouteTable": made("route-table", "RouteTable"), "AWS::EC2::SecurityGroup": made("security-group", "SecurityGroup"), "AWS::EC2::Subnet": made("subnet", "Subnet"), "AWS::EC2::VPC": made("vpc", "Vpc"), "AWS::EC2::VPCEndpoint": made("vpc-endpoint", "VpcEndpoint"),
@@ -203,6 +226,7 @@ test("the service role can make each kind of thing a new stack holds, and change
       "AWS::SES::EmailIdentity": { many: true, make: [["ses:CreateEmailIdentity", at("ses", `identity/${host}`)]] }, "AWS::Logs::MetricFilter": { many: true, make: [["logs:PutMetricFilter", at("logs", `log-group:/aws/lambda/${n}-api`)], ["logs:DescribeMetricFilters"]] },
       "AWS::CloudFront::CachePolicy": { many: true, make: [["cloudfront:CreateCachePolicy"], ["cloudfront:GetCachePolicy"]] },
       "AWS::IAM::Role": { make: [["iam:CreateRole", role(n), limit], ["iam:PutRolePolicy", role(n), limit], ["iam:TagRole", role(n)]], change: [["iam:UpdateAssumeRolePolicy", role(n), limit], ["iam:DeleteRole", role(n)]] },
+      "AWS::IAM::RolePolicy": { make: [["iam:PutRolePolicy", role(n), limit]], change: [["iam:DeleteRolePolicy", role(n)]] },
       "AWS::Lambda::EventSourceMapping": { make: [["lambda:CreateEventSourceMapping", "*", feed]], change: [["lambda:UpdateEventSourceMapping", at("lambda", "event-source-mapping:x"), feed]] },
       "AWS::Lambda::Function": { make: [["lambda:CreateFunction", fn], ["iam:PassRole", role(n), { "iam:PassedToService": "lambda.amazonaws.com" }], ["s3:GetObject", `arn:aws:s3:::${n}-release-x/v1.2.3/harbor.zip`], ["ec2:DescribeSubnets"]] }, "AWS::Lambda::Permission": { make: [["lambda:AddPermission", fn]] },
       "AWS::Logs::LogGroup": { make: [["logs:CreateLogGroup", at("logs", `log-group:/aws/lambda/${n}-api`)], ["logs:CreateLogGroup", at("logs", `log-group:/aws/apigateway/${n}`)]], change: [["logs:PutRetentionPolicy", at("logs", `log-group:/aws/lambda/${n}-api:log-stream:`)]] },
@@ -210,6 +234,7 @@ test("the service role can make each kind of thing a new stack holds, and change
       "AWS::RDS::DBInstance": { make: [["rds:CreateDBInstance", at("rds", `db:${n}-1`)]] }, "AWS::RDS::DBSubnetGroup": { make: [["rds:CreateDBSubnetGroup", at("rds", `subgrp:${n}-databasesubnets-x`)]] },
       "AWS::Route53::RecordSet": { make: [record, ["route53:GetChange", "arn:aws:route53:::change/C1"]] }, "AWS::S3::Bucket": { make: [["s3:CreateBucket", bucket], ["s3:PutBucketNotification", bucket], ["s3:PutLifecycleConfiguration", bucket], ["s3:PutEncryptionConfiguration", bucket], ...["CreateBucket", "PutBucketVersioning", "PutBucketObjectLockConfiguration"].map((a) => [`s3:${a}`, `arn:aws:s3:::${n}-kept-x`])] }, "AWS::S3::BucketPolicy": { make: [["s3:PutBucketPolicy", bucket]] },
       "AWS::SES::ConfigurationSet": { make: [["ses:CreateConfigurationSet", at("ses", `configuration-set/${n}`)]] }, "AWS::SES::ConfigurationSetEventDestination": { make: [["ses:CreateConfigurationSetEventDestination", at("ses", `configuration-set/${n}`)]] },
+      "AWS::SNS::TopicPolicy": { make: [["sns:SetTopicAttributes", at("sns", `${n}-alerts`)]] },
       "AWS::SNS::Topic": { make: [["sns:CreateTopic", at("sns", `${n}-alerts`)], ["sns:Subscribe", at("sns", `${n}-alerts`)]] }, "AWS::SQS::Queue": { make: [["sqs:CreateQueue", queue], ["sqs:TagQueue", queue]] }, "AWS::SQS::QueuePolicy": { make: [["sqs:SetQueueAttributes", queue]] },
       "AWS::WAFv2::WebACL": { make: [["wafv2:CreateWebACL", at("wafv2", `global/webacl/${n}/x`)], ["wafv2:CreateWebACL", at("wafv2", "global/managedruleset/AWS/x")]], change: [["wafv2:UpdateWebACL", at("wafv2", `global/webacl/${n}/x`)]] },
       // The product's own limit and update role, which a stack with RolesBoundary does not make.

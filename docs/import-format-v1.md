@@ -149,7 +149,7 @@ Each membership and who pays for it. Who it covers is in the next file.
 | `starts_on` | Yes | First day | Date, `YYYY-MM-DD` |
 | `ends_on` |  | Last day. Needed when it has ended | Date, `YYYY-MM-DD` |
 | `commitment_ends_on` |  | Last day of the commitment | Date, `YYYY-MM-DD` |
-| `billed_through` |  | Last day already billed | Date, `YYYY-MM-DD` |
+| `billed_through` |  | Last day already billed. A membership that began before today needs it at a club Harbor bills. When nothing was billed yet, the day before it began | Date, `YYYY-MM-DD` |
 | `amount` | Yes | Price each billing period before tax, such as `129.00` | Amount |
 | `currency` | Yes | Currency of the amount | Three letters, such as `USD` |
 | `payment_method_id` |  | The `id` in `payment_methods.csv` it is charged to. Leave it empty when the payer's default is used | Text, up to 200 characters |

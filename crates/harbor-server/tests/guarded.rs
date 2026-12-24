@@ -454,7 +454,10 @@ async fn comes_and_buys(p: &Place, who: Uuid) {
     let racket = thing(p, 1_000).await;
     let sale = json!({ "club_id": p.club, "person_id": who, "lines": [{ "item_id": racket, "quantity": 1, "unit_minor": 1_000 }], "payments": [{ "method": "on_account", "amount_minor": 1_000, "payer_id": who }] });
     p.signed_in().await.made("/v1/desk/sales", sale).await;
-    p.made("/v1/desk/entries", json!({ "club_id": p.club, "point_id": p.desk, "person_id": who, "let_in": true, "note": "Known here" })).await;
+    p.signed_in()
+        .await
+        .made("/v1/desk/entries", json!({ "club_id": p.club, "point_id": p.desk, "person_id": who, "let_in": true, "note": "Known here" }))
+        .await;
 }
 
 async fn signs_a_paper(p: &Place, who: Uuid) {

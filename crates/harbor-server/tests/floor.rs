@@ -205,7 +205,7 @@ async fn the_search_counts_and_puts_who_is_here_first(pool: PgPool) {
 
     // Whoever came in today stands before everybody else, also from another club.
     member(db, away, &[away], p.other_club, p.plan, "active").await;
-    p.made("/v1/desk/entries", json!({ "club_id": p.club, "person_id": away, "let_in": true, "note": "Trial" })).await;
+    p.signed_in().await.made("/v1/desk/entries", json!({ "club_id": p.club, "person_id": away, "let_in": true, "note": "Trial" })).await;
     let first = find(&p.staff, "ha").await["people"][0].clone();
     assert_eq!(
         (&first["name"], &first["here_today"], &first["matched"], &first["birth_date"]),

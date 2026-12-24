@@ -27,7 +27,7 @@ use crate::signin::{self, Install};
 use crate::{access, desk, documents, floor, keeping, machines, messages, routing, sales, seal, signing, stock, texts, webhooks};
 use crate::{
     adults, billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people,
-    plans, providers, schedule, staff, updates, web,
+    plans, providers, ready, schedule, staff, staff_find, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -272,7 +272,7 @@ impl App {
         };
         // A server with many teams has no shorter clock for what others are waited for.
         let follow = async { if self.team.is_some() { self.follow().await } else { Ok(()) } };
-        let steps: [Step<'_>; 11] = [
+        let steps: [Step<'_>; 12] = [
             Box::pin(tidy(self)),
             Box::pin(messages::setup::note_address(self)),
             Box::pin(follow),
@@ -287,6 +287,10 @@ impl App {
                 self.work_on(Job::Route, deadline).await
             }),
             Box::pin(developer::tidy(&self.pool)),
+            Box::pin(async {
+                watch::look(self).await;
+                Ok(())
+            }),
         ];
         let mut done = Ok(());
         for step in steps {
@@ -393,6 +397,7 @@ fn api() -> OpenApiRouter<App> {
 fn staff_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(health))
+        .routes(routes!(ready::read))
         .routes(routes!(signin::options))
         .routes(routes!(signin::current, signin::sign_in, signin::sign_out))
         .routes(routes!(signin::begin))
@@ -408,6 +413,9 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(providers::add_group))
         .routes(routes!(providers::remove_group))
         .routes(routes!(staff::list, staff::invite))
+        .routes(routes!(staff_find::page))
+        .routes(routes!(staff_find::marks))
+        .routes(routes!(staff_find::find))
         .routes(routes!(staff::update))
         .routes(routes!(staff::sign_out))
         .routes(routes!(staff::second_step))
@@ -475,6 +483,7 @@ fn import_routes() -> OpenApiRouter<App> {
         .routes(routes!(imports::read))
         .routes(routes!(imports::start_check))
         .routes(routes!(imports::start_load))
+        .routes(routes!(imports::twice::settle))
         .routes(routes!(mapping::read, mapping::save))
         .routes(routes!(mapping::attempt))
         .routes(routes!(mapping::file))
@@ -578,6 +587,7 @@ fn content_routes() -> OpenApiRouter<App> {
 fn billing_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(billing::overview::read))
+        .routes(routes!(billing::overview::clubs))
         .routes(routes!(billing::runs::list, billing::runs::create))
         .routes(routes!(billing::runs::read, billing::runs::act))
         .routes(routes!(billing::runs::items))
@@ -856,7 +866,13 @@ pub fn router(app: App) -> Router {
 pub fn router_with(app: App, parts: parts::Shared) -> Router {
     let calls = app.may_call.clone();
     let routes = on(routes(), app.clone());
-    dress(routes.layer(axum::middleware::from_fn_with_state(app, developer::door::stand)).layer(axum::Extension(parts)), &calls)
+    dress(
+        routes
+            .layer(axum::middleware::from_fn_with_state(app, developer::door::stand))
+            .layer(axum::Extension(parts))
+            .layer(axum::Extension(ready::Last::default())),
+        &calls,
+    )
 }
 
 /// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
@@ -869,7 +885,7 @@ pub(crate) fn routes() -> Router<App> {
         // Called by payment providers, who sign what they send.
         .route("/v1/payments/notices/{id}", axum::routing::post(billing::payments::notice).layer(DefaultBodyLimit::max(256 * 1024)))
         .route("/v1/openapi.json", get(move || async move { ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], axum::Json(spec)) }))
-        .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
+        .route("/v1/{*rest}", axum::routing::any(|| async { crate::error::Error::not_found("page") }))
         .fallback(web::page)
 }
 

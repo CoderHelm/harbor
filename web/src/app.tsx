@@ -1,30 +1,27 @@
 import { type ComponentType, type ReactNode, useEffect, useRef } from "react";
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { Failure } from "./api";
-import { areasFor, placeOf, places } from "./areas";
+import { areasFor, homeOf, placeOf, places } from "./areas";
+import { KnownClubs, useClubList } from "./club";
 import { Blank, Frame } from "./frame";
 import { HOSTED, HOSTING } from "./hosting";
 import { PayLink } from "./pages/pay-link";
 import { WhoCharges } from "./pages/who-charges";
 import { Asleep, DEMO, DemoBar, Welcome } from "./pages/demo";
-import { Sign } from "./pages/desk/sign";
-import { Stop } from "./pages/desk/stop";
 import { Front, NoTeam } from "./pages/front";
 import { Closed, Door } from "./pages/settings/door";
 import { Needs, NoRole } from "./pages/settings/entry";
 import { Profile } from "./pages/settings/profile";
 import { SignIn } from "./pages/sign-in";
 import { TeamBar } from "./pages/team";
-import { type Session, useSession } from "./session";
-import { Empty, Failed, LinkButton, Offline, Page } from "./ui";
+import { keepSession, type Session, useSession } from "./session";
+import { Empty, Failed, LinkButton, Loading, Offline, Page } from "./ui";
 
 export function App() {
   const { pathname } = useLocation();
   if (HOSTING === "front") return <Front />;
   if (HOSTING && !HOSTED) return <NoTeam />;
   if (pathname === "/sign-in") return DEMO ? <Welcome /> : <SignIn />;
-  if (pathname === "/sign") return <Sign />;
-  if (pathname === "/stop") return <Stop />;
   if (pathname === "/pay") return <PayLink />;
   return <SignedIn />;
 }
@@ -35,11 +32,12 @@ function SignedIn() {
   if (session.error instanceof Failure && (session.error.kind === "locked" || session.error.kind === "checking")) return <Closed kind={session.error.kind} />;
   if (session.error instanceof Failure && session.error.status === 401) {
     localStorage.removeItem("harbor-in");
+    keepSession();
     sessionStorage.setItem("harbor-after", location.pathname + location.search);
     return <Navigate to="/sign-in" replace />;
   }
   if (session.error) return <main className="wide"><Failed error={session.error} again={() => session.refetch()} /></main>;
-  if (session.data) localStorage.setItem("harbor-in", "yes");
+  if (session.data) { localStorage.setItem("harbor-in", "yes"); keepSession(session.data); }
   if (!session.data) return DEMO ? <Asleep>{null}</Asleep> : <Blank />;
   if (!Object.keys(session.data.permissions).length) return <NoRole session={session.data} />;
   return <><Shell session={session.data} above={DEMO ? <DemoBar name={session.data.name} /> : HOSTED && <TeamBar />} /><Door session={session.data} /></>;
@@ -51,12 +49,19 @@ function Fresh({ page: Its }: { page: ComponentType }) {
   return <Its key={id} />;
 }
 
+/** Pages write days and hours of a club, so they wait until the clubs and their clocks are known. */
+function WithClubs({ children }: { children: ReactNode }) {
+  const clubs = useClubList();
+  if (clubs.data) return <KnownClubs value={clubs.data}>{children}</KnownClubs>;
+  return clubs.error ? <Failed error={clubs.error} again={() => clubs.refetch()} /> : <Loading rows={6} />;
+}
+
 function Shell({ session, above }: { session: Session; above?: ReactNode }) {
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
   const first = useRef(true);
   const here = placeOf(pathname);
-  const areas = areasFor(session);
+  const areas = areasFor(session), home = homeOf(session);
   // A view is a part of its page, so going to one moves nothing.
   const page = pathname.split("/").slice(0, 3).join("/");
   useEffect(() => {
@@ -69,16 +74,18 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
     <Frame session={session} above={above} alone={here?.alone}>
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />
-        {pathname === "/billing" && <WhoCharges />}
-        <Routes>
-          {places.filter((p) => !p.part_of).flatMap((p) => [
-            <Route key={p.to} path={p.to} element={p.to === "/" && !areas.some((a) => a.pages.includes(p)) && areas[0] ? <Navigate to={areas[0].pages[0]!.to} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,
-            ...Object.entries(p.inner ?? {}).map(([path, inner]) => <Route key={p.to + path} path={`${p.to}/${path}`} element={<Needs session={session} any={p.needs}><Fresh page={inner} /></Needs>} />),
-          ])}
-          <Route path="/account" element={<Profile />} />
-          <Route path="/settings" element={<Navigate to={areas.find((a) => a.name === "Settings")?.pages[0]?.to ?? "/account"} replace />} />
-          <Route path="*" element={<Page title="Not found"><Empty title="There is nothing at this address" action={<LinkButton to="/">Go to the overview</LinkButton>} /></Page>} />
-        </Routes>
+        {here?.area === "Billing" && <WhoCharges />}
+        <WithClubs>
+          <Routes>
+            {places.flatMap((p) => [
+              <Route key={p.to} path={p.to} element={p.to === "/" && home !== "/" ? <Navigate to={home} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,
+              ...Object.entries(p.inner ?? {}).map(([path, inner]) => <Route key={p.to + path} path={`${p.to}/${path}`} element={<Needs session={session} any={p.needs}><Fresh page={inner} /></Needs>} />),
+            ])}
+            <Route path="/account" element={<Profile />} />
+            <Route path="/settings" element={<Navigate to={areas.find((a) => a.name === "Settings")?.pages[0]?.to ?? "/account"} replace />} />
+            <Route path="*" element={<Page title="Not found"><Empty title="There is nothing at this address" action={<LinkButton to="/">Go to the overview</LinkButton>} /></Page>} />
+          </Routes>
+        </WithClubs>
       </main>
     </Frame>
   );

@@ -21,6 +21,7 @@ ${robots ? `<meta name="robots" content="${robots}">` : `<link rel="canonical" h
 <link rel="preload" href="${asset("inter.woff2")}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${asset("site.css")}">
 <script src="${asset("site.js")}" defer></script>
+<script src="${asset("analytics.js")}" type="module"></script>
 </head>
 <body class="${kind}">
 <a class="skip" href="#main">Skip to the text</a>
@@ -31,8 +32,8 @@ ${inDocs ? find : ""}${inDocs ? git : ""}</header>${inDocs ? strip(path) : ""}
 ${inDocs ? `<div class="frame ${kind.split(" ")[1] ?? "guide"}">${side(path)}<div class="room"><main id="main" tabindex="-1">${body}</main>${end}</div></div>` : `<main id="main" tabindex="-1">${body}</main>`}
 ${inDocs ? "" : `<footer class="foot"><div class="wrap">
 <p class="home">${mark}Harbor</p>
-<nav aria-label="More"><a href="/docs/">Docs</a><a href="${REPO}">GitHub</a><a href="/docs/reporting/">Report a security problem</a><a href="/privacy/">Privacy</a></nav>
-<p class="says">Open source under Apache 2.0. Tidewater and everyone in it are invented. This site does not track you.</p>
+<nav aria-label="More"><a href="/docs/">Docs</a><a href="${REPO}">GitHub</a><a href="/docs/reporting/">Report a security problem</a><a href="/privacy/">Privacy</a><button class="cookies" type="button" hidden>Cookie settings</button></nav>
+<p class="says">Open source under Apache 2.0. Tidewater and everyone in it are invented.</p>
 </div></footer>`}
 </body></html>`;
 }
@@ -56,7 +57,7 @@ const find = `<button class="find" type="button" hidden><span>Search</span><kbd>
 const git = `<a class="git" href="${REPO}">GitHub</a>`;
 const side = (path) => `<nav class="side" aria-label="${esc(current(path).name)}">${menu(current(path), path)}</nav>`;
 /** The end of every page of the docs. */
-const end = `<footer class="end"><nav aria-label="More"><a href="/">Front page</a><a href="${REPO}">GitHub</a><a href="/docs/reporting/">Report a security problem</a><a href="/privacy/">Privacy</a></nav><p>Open source under Apache 2.0. Tidewater and everyone in it are invented.</p></footer>`;
+const end = `<footer class="end"><nav aria-label="More"><a href="/">Front page</a><a href="${REPO}">GitHub</a><a href="/docs/reporting/">Report a security problem</a><a href="/privacy/">Privacy</a><button class="cookies" type="button" hidden>Cookie settings</button></nav><p>Open source under Apache 2.0. Tidewater and everyone in it are invented.</p></footer>`;
 
 /** The bar of a phone with every menu and the search, and the box the search opens at every width. */
 function strip(path) {
@@ -95,7 +96,7 @@ const TASKS = [
   ["Get started", "What Harbor is, and a first look at it.", ["start/what-harbor-does", "start/look-around", "start/first-day", "try-it"]],
   ["Work at the desk", "The things that are done every day.", ["using/find-somebody", "memberships/sell", "memberships/freeze", "schedule/book-somebody", "schedule/check-in"]],
   ["Run a club", "The timetable, prices, and who may do what.", ["schedule/weekly-plan", "schedule/find-cover", "memberships/raise-a-price", "members/companies", "staff/roles"]],
-  ["Migrate to Harbor", "From the first file to the day of the switch.", ["how-a-move-goes", "moving-in", "import-format", "taking-data-out"]],
+  ["Migrate to Harbor", "From the first file to the day of the switch.", ["moving", "moving-in", "import-format", "taking-data-out"]],
   ["Run it yourself", "In your own AWS account.", ["install", "costs", "updating", "backups", "signing-in"]],
   ["Build with the API", "Use members, classes and bookings in your own programs.", ["api", "api/authentication", "developers/first-call", "developers/book-a-class", "events"]],
 ];

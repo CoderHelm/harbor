@@ -12,13 +12,13 @@ On this tour you find a member, try a freeze and see who is booked into a class.
 
 ## 1. Start the demo
 
-Open [demo.harborforclubs.com](https://demo.harborforclubs.com) and press **Start the demo**. You are signed in as Grace Lin, the general manager of Tidewater, a company with four clubs.
+Open [demo.harborforclubs.com](https://demo.harborforclubs.com) and press **Administrator**. You are signed in as Grace Lin of Tidewater, a company with four clubs.
 
 Your copy is deleted after three hours. The bar at the top says when. Do not type or upload real people.
 
 ## 2. Open the Today page
 
-**Today** says what needs somebody, such as people who owe money. Press **View** beside a line to see who is behind it.
+**Overview** says what needs somebody, such as people who owe money. Press **View** beside a line to see who is behind it.
 
 ![The Today page with five things that need attention, each with a link to the people](../images/today-light.webp)
 
@@ -41,11 +41,13 @@ Every change to a membership works like this. You see what it does before you sa
 
 ## 5. Open a class
 
-Open **Schedule** and press **View** beside a class. The panel shows the coach, the room and everybody who is booked. **Book someone** says at once whether a person may come.
+Open **Calendar** and press **View** beside a class. The panel shows the coach, the room and everybody who is booked. **Book someone** says at once whether a person may come.
 
 ## 6. Switch to another role
 
-Press the name in the bar at the top and choose another member of staff, such as a coach or somebody at the front desk. The menu gets shorter, because each role sees only its own work.
+Press **Administrator** in the bar at the top and choose another role, such as **Front desk** or **Coach**. You are signed in as another invented person, and the menu gets shorter, because each role sees only its own work.
+
+To send somebody straight to a role, add it to the address: `https://demo.harborforclubs.com/?as=coach`.
 
 ## Troubleshooting
 
@@ -53,12 +55,12 @@ Press the name in the bar at the top and choose another member of staff, such as
 | --- | --- |
 | The demo is full | Every copy is in use. The page says when the next one is free. |
 | Too many copies are open | Your connection has several copies open already. Use one of those. |
-| Your copy has ended | Three hours have passed. Press **Start a new copy**. |
+| Your copy has ended | Three hours have passed. Choose a role to start a new copy. |
 
 Users, roles, keys, sign-in and updates are only for looking at in the demo. They work in your own Harbor.
 
 ## Next steps
 
 - [Front desk basics](first-day.md), if you will work with Harbor
-- [How migration works](../how-a-move-goes.md), if you are thinking about changing systems
+- [How migration works](../moving/README.md), if you are thinking about changing systems
 - [Run Harbor locally](../try-it.md), to try it with your own files

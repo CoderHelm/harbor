@@ -1,18 +1,33 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { ask, Failure } from "../api";
+import api, { ask, Failure } from "../api";
+import { placeOf } from "../areas";
 import { clock, count } from "../format";
 import { INSTALL } from "../hosting";
-import { Button, Facts, Failed, Logo, Menu, TextButton } from "../ui";
+import { keepSession, may } from "../session";
+import { Button, Facts, Failed, Icon, Logo, Menu, TextButton } from "../ui";
 import "./demo.css";
 
 /** Whether the demo served this page. The server marks the page, so an install never asks. */
 export const DEMO = "demo" in document.documentElement.dataset;
 const ENDS = "harbor-demo-ends";
+/** The page somebody asked for before they were let in. */
+const AFTER = "harbor-after";
 
-type Staff = { id: string; name: string; job: string };
-type Visit = { ends_at: string; staff: Staff[] };
+type Visit = { ends_at: string };
+
+/** Whom a visitor can be. The server has the same people under the same words, and decides. */
+const roles = [
+  { as: "administrator", job: "Administrator", who: "Grace Lin", does: "Everything, with staff, rights and activity", first: "/" },
+  { as: "regional-manager", job: "Regional manager", who: "Nora Whitfield", does: "Three of the four clubs", first: "/" },
+  { as: "club-manager", job: "Club manager", who: "Maya Lund", does: "One club, its people, classes and money", first: "/" },
+  { as: "front-desk", job: "Front desk", who: "Jo Ek", does: "Check in, sales and bookings at one club", first: "/desk" },
+  { as: "coach", job: "Coach", who: "Priya Santoro", does: "Own classes, and who is booked", first: "/my-day" },
+  { as: "billing", job: "Billing", who: "Ines Duarte", does: "Failed payments, invoices and refunds", first: "/owed" },
+] as const;
+type Role = (typeof roles)[number];
+const roleOf = (address: string) => roles.find((r) => r.as === new URL(address, location.origin).searchParams.get("as"));
 type Standing = { state: "ready" | "waking" | "making" | "full" | "enough"; next_at: string | null };
 
 /** These are not in the published API, because only the demo has them. */
@@ -22,12 +37,24 @@ const call = async (path: string, body?: object) => {
 };
 const read = async (path: string, body?: object) => ask(call(path, body).then(({ response, data }) => ({ response, data, error: data })));
 
-/** Above every page: what this is, when it goes, and who the visitor is. */
+/** Where somebody goes on in another role: the same page when they may see it, or the first of the role. */
+async function landing(address: string, role: Role, was?: Role) {
+  const url = new URL(address, location.origin);
+  url.searchParams.delete("as");
+  const session = await ask(api.GET("/v1/session"));
+  const place = placeOf(url.pathname);
+  return url.origin === location.origin && url.pathname !== (was?.first ?? "/") && place && may(session, place.needs) ? url.pathname + url.search : role.first;
+}
+
+/** Above every page: what this is, as whom it is seen, and when it goes. */
 export function DemoBar({ name }: { name: string }) {
   const client = useQueryClient();
   const go = useNavigate();
+  const here = useLocation();
+  const role = roles.find((r) => r.who === name);
+  const asked = roleOf(here.pathname + here.search);
   // Who may come in is the same in every copy, and the server refuses to change it.
-  const looking = /^\/(settings|developers|updates)(\/|$)/.test(useLocation().pathname);
+  const looking = /^\/(settings|developers|updates)(\/|$)/.test(here.pathname);
   const visit = useQuery({ queryKey: ["visit"], queryFn: () => read("/v1/demo") as Promise<Visit>, staleTime: Infinity });
   const [problem, setProblem] = useState<string>();
   const ends = visit.data?.ends_at;
@@ -37,23 +64,32 @@ export function DemoBar({ name }: { name: string }) {
     const over = setTimeout(() => { client.clear(); go("/sign-in", { replace: true }); }, Math.max(0, Date.parse(ends) - Date.now()));
     return () => clearTimeout(over);
   }, [ends, client, go]);
-  const become = async (id: string) => {
+  const become = useCallback(async (next: Role) => {
     setProblem(undefined);
     try {
-      await read("/v1/demo/staff", { id });
-      window.location.assign("/");
+      await read("/v1/demo/staff", { as: next.as });
+      keepSession();
+      // Loaded again, so that nothing the last role saw stays.
+      window.location.replace(await landing(location.pathname + location.search, next, role));
     } catch (e) {
       setProblem(e instanceof Failure ? e.message : "That did not work. Try again.");
     }
-  };
-  const staff = visit.data?.staff ?? [];
+  }, [role]);
+  // A link can name the role to look with.
+  useEffect(() => {
+    if (!asked) return;
+    if (asked !== role) void become(asked);
+    else {
+      const search = new URLSearchParams(here.search);
+      search.delete("as");
+      go({ pathname: here.pathname, search: search.toString() }, { replace: true });
+    }
+  }, [asked, role, become, go, here.pathname, here.search]);
   return (
-    <div className="demo-bar" role="region" aria-label="About this demo">
-      <div className="wide">
-        <p><strong>Demo.</strong>{looking ? <> These settings are to look at only.</> : <span className="if-room"> Everyone here is invented.</span>}{ends && <> Your copy is deleted at {clock(ends)}.</>}{problem && <span role="alert" className="problem"> {problem}</span>}</p>
-        {staff.length > 1 && <span>Signed in as <Menu look="link" label={`Signed in as ${name}. Change`} words={name} items={staff.map((s) => ({ name: `${s.name}, ${s.job.toLowerCase()}`, on: s.name === name, do: () => become(s.id) }))} /></span>}
-        <a className="link" href={INSTALL}>Install Harbor</a>
-      </div>
+    <div className="demo-bar above" role="region" aria-label="About this demo">
+      <p><b>Demo.</b> Viewing as <Menu look="as" label={`Viewing as ${role?.job ?? name}. Change`} words={<>{role?.job ?? name}<Icon name="down" size={14} /></>} end={false} items={roles.map((r) => ({ name: r.job, note: r.does, on: r === role, do: () => { if (r !== role) void become(r); } }))} /></p>
+      {problem ? <span role="alert">{problem}</span> : looking && <span className="if-room">View only on this page</span>}
+      <span className="rest">{ends && <span>Deleted at {clock(ends)}</span>}<a href={INSTALL}>Install Harbor</a></span>
     </div>
   );
 }
@@ -66,25 +102,28 @@ export function Welcome() {
   const [standing, setStanding] = useState<Standing>();
   const [error, setError] = useState<unknown>();
   const [since, setSince] = useState<number>();
+  const [asked] = useState(() => roleOf(sessionStorage.getItem(AFTER) ?? "/"));
+  const [role, setRole] = useState<Role>(asked ?? roles[0]);
   const asking = useRef(0);
   const stop = useCallback(() => { asking.current++; setSince(undefined); }, []);
   useEffect(() => () => { asking.current++; }, []);
-  const enter = async () => {
+  const enter = async (as: Role) => {
+    setRole(as);
     const turn = ++asking.current;
     setError(undefined);
     setStanding(undefined);
     setSince(Date.now());
     let missed = 0;
     while (turn === asking.current) {
-      const { response, data } = await call("/v1/demo", {}).catch(() => ({ response: undefined, data: undefined }));
+      const { response, data } = await call(`/v1/demo?as=${as.as}`, {}).catch(() => ({ response: undefined, data: undefined }));
       if (turn !== asking.current) return;
       const now = data as Standing | undefined;
       if (response?.ok && now?.state === "ready") {
         client.clear();
         sessionStorage.removeItem(ENDS);
-        const after = sessionStorage.getItem("harbor-after");
-        sessionStorage.removeItem("harbor-after");
-        return go(after?.startsWith("/") && !after.startsWith("//") ? after : "/", { replace: true });
+        const after = sessionStorage.getItem(AFTER) ?? "/";
+        sessionStorage.removeItem(AFTER);
+        return go(await landing(after, as).catch(() => as.first), { replace: true });
       }
       if (now?.state) setStanding(now);
       if (now?.state === "full" || now?.state === "enough") return stop();
@@ -99,19 +138,23 @@ export function Welcome() {
   // Most visits are let in at once, and the page stays as it is for them.
   if (since && standing) return <Waiting since={since} making={standing.state === "making"} onStop={stop} />;
   const next = standing?.next_at;
-  const ways = (words: string) => <div className="actions"><Button kind="main" busy={since !== undefined} onClick={enter}>{words}</Button><a className="link" href={INSTALL}>Install Harbor</a></div>;
+  const ways = (words: string) => <div className="actions"><Button kind="main" busy={since !== undefined} onClick={() => enter(role)}>{words}</Button><a className="link" href={INSTALL}>Install Harbor</a></div>;
   if (standing?.state === "full") return <Door title="The demo is full"><p>Every copy is in use.{next && ` The next one is free at ${clock(next)}.`}</p>{ways("Try again")}</Door>;
   if (standing?.state === "enough") return <Door title="Too many copies are open"><p>Your connection has several copies of the demo open already. Use one of those{next && `, or start a new one at ${clock(next)}`}.</p>{ways("Try again")}</Door>;
   const over = had !== null && Date.parse(had) <= Date.now() + 5000;
   return (
     <Door title={over ? "Your copy has ended" : had ? "The demo was updated" : "Try Harbor"}>
-      <p>{over ? "Three hours have passed, and everything in it was deleted." : had ? "A new version was installed, and the open copies were deleted." : "Work in the back office of Tidewater, an invented company with four clubs and 1,200 members."}</p>
+      <p>{over ? "Three hours have passed, and everything in it was deleted." : had ? "A new version was installed, and the open copies were deleted." : "Tidewater is an invented company with four clubs and 1,200 members. Choose whose work you want to see. You can change at any time."}</p>
       {error !== undefined && <Failed error={error} />}
-      {ways(had ? "Start a new copy" : "Start the demo")}
+      {asked && ways(`Start as ${asked.job.toLowerCase()}`)}
+      <ul className="roles" aria-label="Start as">
+        {roles.map((r) => <li key={r.as}><button type="button" aria-disabled={since !== undefined || undefined} onClick={() => { if (since === undefined) void enter(r); }}><b>{r.job}</b><span>{r.does}</span>{since !== undefined && r === role ? <span className="spinner" /> : <Icon name="next" />}</button></li>)}
+      </ul>
       <Facts rows={[
-        ["Account", "None needed. You are signed in as Grace Lin, general manager."],
+        ["Account", "None needed."],
         ["Your copy", "Only you can see it. It is deleted after three hours."],
         ["Real members", "Do not enter or upload real people. This is a public demo."],
+        ["Your own", <a className="link" href={INSTALL}>Install Harbor</a>],
       ]} />
     </Door>
   );
@@ -140,7 +183,7 @@ function Waiting({ since, making, onStop }: { since: number; making?: boolean; o
   const gone = Math.max(0, Math.floor((Date.now() - since) / 1000));
   return (
     <Door title={making ? "Making your copy" : "Starting the demo"}>
-      <p role="status">{gone >= 60 ? "This is taking longer than usual. Harbor is still trying." : making ? "This takes a few seconds, or up to a minute when many people start at once." : "Starting. This takes about 15 seconds, and up to a minute the first time."}</p>
+      <p role="status">{gone >= 60 ? "This is taking longer than usual. Harbor is still trying." : making ? "This takes a few seconds, or up to a minute when many people start at once." : "This takes about 15 seconds, or up to a minute after a quiet day."}</p>
       <div className="so-far"><progress aria-label={making ? "Making your copy" : "Starting"} /><span className="quiet">{count(gone)} s</span></div>
       {onStop && <div className="actions"><Button onClick={onStop}>Stop waiting</Button></div>}
     </Door>

@@ -1,7 +1,8 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
-import api, { Failure, once, sure } from "../../api";
+import api, { Failure, sure } from "../../api";
+import { useKept } from "../../kept";
 import { useClub } from "../../club";
 import { many, moment } from "../../format";
 import { useSession } from "../../session";
@@ -27,13 +28,13 @@ export function Users() {
   const error = staff.error ?? roles.error ?? clubs.error;
   const at = (s: Staff) => (held(s).some((g) => !g.clubs) ? null : [...new Set(held(s).flatMap((g) => g.clubs ?? []))]);
   return (
-    <Page title="Users" about={here && `${many(here.length - count("off"), "person", "people")} can sign in to Harbor${club ? ` at ${club.name}` : ""}.`} actions={<LinkButton to="/settings/staff/invite" kind="main">Invite someone</LinkButton>}>
+    <Page title="Staff" about={here && `${many(here.length - count("off"), "person", "people")} can sign in to Harbor${club ? ` at ${club.name}` : ""}.`} actions={<LinkButton to="/settings/staff/invite" kind="main">Invite someone</LinkButton>}>
       {error ? <Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} /> : !here || !roles.data || !clubs.data ? <Loading rows={8} /> : (
         <>
-          <Views label="Users by state" items={views.filter(([state]) => state === "active" || state === show || count(state)).map(([state, name]) => ({ to: state === "active" ? "?" : `?show=${state}`, name, count: count(state), on: state === show }))} />
+          <Views label="Staff by state" items={views.filter(([state]) => state === "active" || state === show || count(state)).map(([state, name]) => ({ to: state === "active" ? "?" : `?show=${state}`, name, on: state === show }))} />
           {!rows.length ? <Empty title="Nobody here" /> : (
             <div className="tidy people"><List
-              label="Users" rows={rows} id={(s) => s.id} to={(s) => `/settings/staff/${s.id}`} name={(s) => s.name} sub={(s) => <><Email at={s.email} />{s.problem && <span className="problem own-line">{s.problem}</span>}</>}
+              label="Staff" rows={rows} id={(s) => s.id} to={(s) => `/settings/staff/${s.id}`} name={(s) => s.name} sub={(s) => <><Email at={s.email} />{s.problem && <span className="problem own-line">{s.problem}</span>}</>}
               columns={[
                 { name: "Role", phone: true, cell: (s) => roleNames(s, roles.data.roles) },
                 { name: "Clubs", cell: (s) => held(s).length > 0 && shortClubs(at(s), clubs.data) },
@@ -60,12 +61,10 @@ export function Invite() {
   const [checked, setChecked] = useState(false);
   const ways = [...(options.data?.ways ?? []), ...(options.data?.links ? [{ id: "link", name: "A one time link", kind: "link" }] : [])];
   const way = form.way || ways[0]?.id || "";
-  const [key] = useState(once);
-  const send = useMutation({
-    mutationFn: () => sure(() => api.POST("/v1/staff", { headers: key, body: { ...form, way, roles: grants } })),
-    onSuccess: (made) => { client.invalidateQueries({ queryKey: ["staff"] }); toast(`${made.name} is invited.`); go(`/settings/staff/${made.id}`); },
-    onError: () => Object.assign(key, once()),
-  });
+  const send = useKept(
+    (_: void, key) => sure(() => api.POST("/v1/staff", { headers: key, body: { ...form, way, roles: grants } })),
+    (made) => { client.invalidateQueries({ queryKey: ["staff"] }); toast(`${made.name} is invited.`); go(`/settings/staff/${made.id}`); },
+  );
   const wrong = (field: string) => (send.error instanceof Failure && send.error.field === field ? send.error.message : undefined);
   const error = roles.error ?? clubs.error ?? options.error;
   if (error) return <Page title="Invite someone"><Failed error={error} again={() => { roles.refetch(); clubs.refetch(); options.refetch(); }} /></Page>;
@@ -97,9 +96,9 @@ export function User() {
   const [staff, roles, clubs] = [useStaff(), useRoles(), useClubs()];
   const who = staff.data?.find((s) => s.id === id);
   const error = staff.error ?? roles.error ?? clubs.error;
-  if (error) return <Page title="User"><Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} /></Page>;
-  if (!staff.data || !roles.data || !clubs.data) return <Page title="User"><Loading /></Page>;
-  if (!who) return <Page title="User"><Empty title="Nobody here has this address" action={<LinkButton to="/settings/staff">See all users</LinkButton>} /></Page>;
+  if (error) return <Page title="Staff"><Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} /></Page>;
+  if (!staff.data || !roles.data || !clubs.data) return <Page title="Staff"><Loading /></Page>;
+  if (!who) return <Page title="Staff"><Empty title="Nobody here has this address" action={<LinkButton to="/settings/staff">See all staff</LinkButton>} /></Page>;
   return <One key={`${who.id}-${who.version}`} who={who} roles={roles.data.roles} every={roles.data.permissions} clubs={clubs.data} />;
 }
 
@@ -113,12 +112,12 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
   const [asking, setAsking] = useState<"off" | "step">();
   const settle = () => { for (const key of ["staff", "roles", "audit"]) client.invalidateQueries({ queryKey: [key] }); };
   const path = { path: { id: who.id } };
-  const change = useMutation({
-    mutationFn: (body: { roles?: Grant[]; off?: boolean }) => { const key = once(); return sure(() => api.PATCH("/v1/staff/{id}", { params: { ...path, header: { "If-Match": `"${who.version}"` } }, headers: key, body })); },
-    onSuccess: (_, body) => { setAsking(undefined); settle(); toast(body.off === undefined ? "Role saved." : body.off ? `Access is off for ${who.name}.` : `Access is back on for ${who.name}.`); },
-  });
-  const out = useMutation({ mutationFn: () => { const key = once(); return sure(() => api.DELETE("/v1/staff/{id}/sessions", { params: path, headers: key })); }, onSuccess: () => { settle(); toast(`${who.name} is signed out everywhere.`); } });
-  const step = useMutation({ mutationFn: () => { const key = once(); return sure(() => api.POST("/v1/staff/{id}/second-step", { params: path, headers: key })); }, onSuccess: () => { setAsking(undefined); settle(); toast("Two step is reset."); } });
+  const change = useKept(
+    (body: { roles?: Grant[]; off?: boolean }, key) => sure(() => api.PATCH("/v1/staff/{id}", { params: { ...path, header: { "If-Match": `"${who.version}"` } }, headers: key, body })),
+    (_, body) => { setAsking(undefined); settle(); toast(body.off === undefined ? "Role saved." : body.off ? `Access is off for ${who.name}.` : `Access is back on for ${who.name}.`); },
+  );
+  const out = useKept((_: void, key) => sure(() => api.DELETE("/v1/staff/{id}/sessions", { params: path, headers: key })), () => { settle(); toast(`${who.name} is signed out everywhere.`); });
+  const step = useKept((_: void, key) => sure(() => api.POST("/v1/staff/{id}/second-step", { params: path, headers: key })), () => { setAsking(undefined); settle(); toast("Two step is reset."); });
   const me = session.data?.id === who.id;
   const changed = JSON.stringify(grants) !== JSON.stringify(who.roles);
   const off = who.state === "off";

@@ -1,5 +1,7 @@
 //! What is done, what is next and what is in the way, read from Harbor's own data.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -11,7 +13,7 @@ use sqlx::{FromRow, PgConnection, Row as _};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{MoveRow, asks_now, feeds, hold, joins, one, proof, reasons};
+use super::{MoveRow, asks_now, feeds, hold, joins, one, proof};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
@@ -60,43 +62,141 @@ const GATES: &[(&str, &str)] = &[
     ("back", "Going back was rehearsed"),
 ];
 
-/// Rows refused for the same reason.
-#[derive(Debug, Serialize, FromRow, ToSchema)]
+/// Rows refused for the same reason that hold up a club.
+#[derive(Debug, Serialize, ToSchema)]
 pub struct Refused {
-    /// Stays the same from one import to the next.
-    #[sqlx(skip)]
+    /// Send it back with a reason.
     pub key: String,
     pub file: String,
     pub column: Option<String>,
+    /// Without the values of single rows, which are in `values`.
     pub message: String,
     pub rows: i64,
+    /// Rows whose club cannot be told. They hold up every club that moves from the same system.
+    pub everywhere: i64,
     /// Some of the lines, to find them in the file.
     pub lines: Vec<i64>,
-    #[sqlx(skip)]
+    /// Some of the values that are wrong, when the rows differ.
+    pub values: Vec<String>,
     pub reason: Option<String>,
-    #[sqlx(skip)]
     pub reason_by: Option<String>,
+    /// The sentences in this group, about rows of the club and about rows of no club that can be told.
+    #[serde(skip)]
+    pub(crate) said: (Vec<String>, Vec<String>),
+    /// The reason is from before reasons were kept by club, and counts for its sentence at every club.
+    #[serde(skip)]
+    pub(crate) for_all: bool,
 }
 
+/// A sentence and its column. A file can carry the day in its name, so the name is not part of it.
+fn mark(column: Option<&str>, message: &str) -> String {
+    hex::encode(&Sha256::digest(format!("{}\n{message}", column.unwrap_or_default()))[..12])
+}
+
+/// A reason somebody gave, and what it was given for.
+#[derive(FromRow)]
+struct Given {
+    key: String,
+    reason: String,
+    actor: Value,
+    seen: Option<Vec<String>>,
+    seen_everywhere: Option<Vec<String>>,
+    own: bool,
+}
+
+impl Given {
+    /// Whether it counts for a sentence. What was said of one club says nothing of another one.
+    fn covers(&self, sentence: &String, everywhere: bool) -> bool {
+        let has = |list: &Vec<String>| list.binary_search(sentence).is_ok();
+        match (&self.seen, &self.seen_everywhere) {
+            (Some(seen), Some(all)) => (everywhere || self.own) && has(all) || !everywhere && self.own && has(seen),
+            _ => self.key == *sentence,
+        }
+    }
+}
+
+/// What was refused and holds up this club: rows about it, and rows whose club cannot be told.
 pub(crate) async fn refused_groups(db: &mut PgConnection, about: &MoveRow) -> Result<Vec<Refused>> {
-    let mut groups: Vec<Refused> = sqlx::query_as(
-        "SELECT coalesce(their_file, file) AS file, column_name AS \"column\", message, count(*) AS rows, coalesce((array_agg(coalesce(their_line, line) ORDER BY line) FILTER (WHERE line IS NOT NULL))[1:10], '{}') AS lines
-         -- A person who is refused takes the phone number on the same line along. That is one thing to look at, and the first problem is the cause.
-         FROM (SELECT DISTINCT ON (coalesce(their_file, file), coalesce(their_line, line, -id)) * FROM platform.import_problem
-           WHERE severity = 'refused' AND batch_id = (SELECT id FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC LIMIT 1)
-           ORDER BY coalesce(their_file, file), coalesce(their_line, line, -id), id) p
-         GROUP BY 1, 2, 3 ORDER BY 4 DESC, 1, 3",
+    #[derive(FromRow)]
+    struct Line {
+        file: String,
+        column: Option<String>,
+        message: String,
+        kind: Option<String>,
+        value: Option<String>,
+        everywhere: bool,
+        rows: i64,
+        lines: Vec<i64>,
+    }
+    let found: Vec<Line> = sqlx::query_as(
+        // A person who is refused takes the phone number on the same line along. That is one thing to look at, and the first problem is the cause.
+        "WITH p AS (SELECT DISTINCT ON (coalesce(their_file, file), coalesce(their_line, line, -id)) * FROM platform.import_problem
+             WHERE severity = 'refused' AND batch_id = (SELECT id FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC LIMIT 1)
+             ORDER BY coalesce(their_file, file), coalesce(their_line, line, -id), id),
+           k AS MATERIALIZED (SELECT keys, platform.clubs_of($1, keys) AS clubs FROM (SELECT DISTINCT coalesce(club_keys, '{}') AS keys FROM p) d)
+         SELECT coalesce(their_file, file) AS file, column_name AS \"column\", message, kind, value, k.clubs IS NULL AS everywhere, count(*) AS rows,
+           coalesce((array_agg(coalesce(their_line, line) ORDER BY line) FILTER (WHERE line IS NOT NULL))[1:10], '{}') AS lines
+         FROM p JOIN k ON k.keys = coalesce(p.club_keys, '{}')
+         WHERE $2::uuid IS NULL OR k.clubs IS NULL OR $2 = ANY(k.clubs)
+         GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 7 DESC, 1, 3, 6",
     )
+    .bind(&about.source)
+    .bind(about.club_id)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut given: Vec<Given> = sqlx::query_as(
+        "SELECT r.key, r.reason, r.actor, r.seen, r.seen_everywhere, m.id = $1 AS own FROM platform.move_reason r JOIN platform.move m ON m.id = r.move_id
+         WHERE r.about = 'refused' AND r.ended_at IS NULL AND (m.id = $1 OR m.source = $2) ORDER BY m.id = $1 DESC, r.created_at DESC",
+    )
+    .bind(about.id)
     .bind(&about.source)
     .fetch_all(&mut *db)
     .await?;
-    let reasons = reasons(db, about, "refused").await?;
-    for g in &mut groups {
-        // A file can carry the day in its name, so the name is not part of the key.
-        let hash = Sha256::digest(format!("{}\n{}", g.column.as_deref().unwrap_or_default(), g.message));
-        g.key = hex::encode(&hash[..12]);
-        (g.reason, g.reason_by) = reasons.get(&g.key).cloned().unzip();
+    // There can be thousands of sentences on both sides.
+    given.iter_mut().flat_map(|g| g.seen.iter_mut().chain(&mut g.seen_everywhere)).for_each(|list| list.sort_unstable());
+    let mut groups: Vec<Refused> = Vec::new();
+    let mut at: HashMap<(String, String), usize> = HashMap::new();
+    for l in found {
+        let sentence = mark(l.column.as_deref(), &l.message);
+        let reason = given.iter().find(|g| g.covers(&sentence, l.everywhere));
+        let message = l.kind.unwrap_or(l.message);
+        let key = reason.map_or_else(|| mark(l.column.as_deref(), &message), |g| g.key.clone());
+        let n = *at.entry((l.file.clone(), key.clone())).or_insert_with(|| {
+            groups.push(Refused {
+                key,
+                file: l.file,
+                column: l.column,
+                message,
+                rows: 0,
+                everywhere: 0,
+                lines: Vec::new(),
+                values: Vec::new(),
+                reason: reason.map(|g| g.reason.clone()),
+                reason_by: reason.map(|g| g.actor["name"].as_str().unwrap_or("Harbor").into()),
+                said: Default::default(),
+                for_all: reason.is_some_and(|g| g.seen.is_none()),
+            });
+            groups.len() - 1
+        });
+        let g = &mut groups[n];
+        g.rows += l.rows;
+        g.lines.extend(l.lines);
+        g.values.extend(l.value);
+        if l.everywhere {
+            g.everywhere += l.rows;
+            g.said.1.push(sentence);
+        } else {
+            g.said.0.push(sentence);
+        }
     }
+    for g in &mut groups {
+        g.lines.sort_unstable();
+        g.lines.truncate(10);
+        g.values.sort_unstable();
+        g.values.dedup();
+        g.values.truncate(10);
+    }
+    groups.sort_by(|a, b| b.rows.cmp(&a.rows).then_with(|| (&a.file, &a.message).cmp(&(&b.file, &b.message))));
     Ok(groups)
 }
 
@@ -118,7 +218,16 @@ fn count(n: i64, one: &str, many: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
 }
 
-/// The money of this club and all rows agree. Another club's trouble does not hold this one up.
+/// The first five names, and how many more.
+fn named(mut names: Vec<String>) -> String {
+    names.dedup();
+    let more = if names.len() > 5 { format!(" and {} more", names.len() - 5) } else { String::new() };
+    names.truncate(5);
+    names.join(", ") + &more
+}
+
+/// The money of this club agrees, and no row of the files is missing without a word. Such a row is
+/// lost in Harbor and not wrong in the files, so it holds up every club.
 fn agrees(proof: &Reconcile, club: &str) -> bool {
     proof.files.iter().all(|f| f.unaccounted == 0) && proof.money.iter().filter(|m| m.club == club).all(|m| m.files_minor == m.harbor_minor)
 }
@@ -160,13 +269,15 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     let refused = refused_groups(db, about).await?;
     let open: Vec<&Refused> = refused.iter().filter(|r| r.reason.is_none()).collect();
     let last = sqlx::query(
-        "SELECT reconcile, finished_at FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC LIMIT 1",
+        "SELECT reconcile, more_refused FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC LIMIT 1",
     )
     .bind(&about.source)
     .fetch_optional(&mut *db)
     .await?;
+    let more = last.as_ref().is_some_and(|r| r.get("more_refused"));
     let mut check = match (&last, open.len()) {
         (None, _) => found(false, "Nothing was loaded yet."),
+        _ if more => found(false, "More rows were refused than Harbor lists."),
         (_, 0) if refused.is_empty() => found(true, "No row was refused."),
         (_, 0) => found(true, format!("{} refused, each with a reason.", count(refused.iter().map(|r| r.rows).sum(), "row was", "rows were"))),
         (_, n) => found(
@@ -180,6 +291,20 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     };
     for r in open.iter().take(3) {
         way(&mut check, "check", format!("{}: {} ({}).", r.file, r.message.trim_end_matches('.'), count(r.rows, "row", "rows")));
+    }
+    let everywhere: i64 = open.iter().map(|r| r.everywhere).sum();
+    if everywhere > 0 {
+        way(
+            &mut check,
+            "check",
+            format!(
+                "Harbor cannot tell the club of {}, so every club of this system waits. If the files were loaded before Harbor was updated, load them again.",
+                count(everywhere, "row", "rows")
+            ),
+        );
+    }
+    if more {
+        way(&mut check, "check", "Correct the rows that are listed and load the files again. The others are listed then.");
     }
     let check_done = check.done;
     steps.push(check);
@@ -221,15 +346,24 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     for m in billing.open {
         way(&mut prove, "billing", m);
     }
+    let unsaid = match about.club_id {
+        Some(club) => joins::unanswered(db, club, about.id).await?,
+        None => Vec::new(),
+    };
+    if !unsaid.is_empty() {
+        let names = named(unsaid.iter().map(|u| u.name.clone()).collect());
+        prove.evidence += &format!(
+            " {} no last billed day: {names}. Harbor charges nobody here until somebody says who billed them.",
+            count(unsaid.len() as i64, "membership has", "memberships have")
+        );
+    }
     let (billing_done, billing_evidence) = (prove.done, prove.evidence.clone());
     let endless = match about.club_id {
         Some(club) => joins::endless_freezes(db, club).await?,
         None => Vec::new(),
     };
     if !endless.is_empty() {
-        let more = if endless.len() > 5 { format!(" and {} more", endless.len() - 5) } else { String::new() };
-        let names = endless.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
-        prove.evidence += &format!(" Frozen with no last day, so nobody bills them until somebody ends the freeze: {names}{more}.");
+        prove.evidence += &format!(" Frozen with no last day, so nobody bills them until somebody ends the freeze: {}.", named(endless));
     }
     steps.push(prove);
 
@@ -383,7 +517,7 @@ async fn current(db: &mut PgConnection, about: &MoveRow, explained: bool) -> Res
     Ok(out)
 }
 
-/// What was refused in the last complete import, grouped by reason.
+/// What was refused in the last complete import and holds up this club, grouped by reason. A row whose club cannot be told holds up every club.
 #[utoipa::path(get, path = "/v1/moves/{id}/refused", operation_id = "listRefused", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = [Refused])))]
 pub async fn refused(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<Refused>>> {
     let mut db = app.pool.acquire().await?;

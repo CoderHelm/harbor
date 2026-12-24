@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import api, { ask, once, type Schemas } from "../../api";
+import api, { ask, onceFor, type Schemas } from "../../api";
 import { Button, Dialog, Failed, Loading, TextButton, toast } from "../../ui";
 import { inWords } from "../schedule/data";
 import { clockOf, minutesOf } from "../schedule/plan";
@@ -32,7 +32,7 @@ export function NextClasses({ club, card, most, onFresh }: { club: Schemas["Club
     done: (b, { s }) => {
       setAsking(undefined);
       onFresh();
-      toast(`${b.first_name} is ${b.state === "waiting" ? "on the wait list of" : "booked into"} ${s.name}, ${clockOf(s.starts_local)}.`, async () => { await ask(api.POST("/v1/bookings/{id}/cancel", { params: { path: { id: b.id } }, headers: once(), body: { waive: null } })); onFresh(); });
+      toast(`${b.first_name} is ${b.state === "waiting" ? "on the wait list of" : "booked into"} ${s.name}, ${clockOf(s.starts_local)}.`, async () => { await ask(api.POST("/v1/bookings/{id}/cancel", { params: { path: { id: b.id } }, headers: onceFor(b.id, 1), body: { waive: null } })); onFresh(); });
     },
   });
   const check = useChange((s: Session) => ask(api.GET("/v1/bookings/check", { params: { query: { session_id: s.id, person_id: card!.person_id } } })), {

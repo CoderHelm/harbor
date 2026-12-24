@@ -48,7 +48,7 @@ export function useLine(line: RefObject<HTMLElement | null>) {
 }
 
 /** Views of a list and tabs of a page. Each has its own address, so back works and a link opens the same one. */
-export function Views({ label, items }: { label: string; items: { to: string; name: string; /** Only for work that waits for somebody, with the words for it: 3 to approve. */ waits?: { count: number; words: string }; count?: ReactNode; on?: boolean; end?: boolean }[] }) {
+export function Views({ label, items }: { label: string; items: { to: string; name: string; /** Only for work that waits for somebody, with the words for it: 3 to approve. */ waits?: { count: number; words: string }; on?: boolean; end?: boolean }[] }) {
   const bar = useRef<HTMLElement>(null);
   useLine(bar);
   return (
@@ -105,11 +105,11 @@ export function Failed({ error, again }: { error: unknown; again?: () => void })
 }
 
 /** Holds the place of what is coming, so nothing jumps. Shows only when it takes a moment. */
-export function Loading({ rows = 6, label = "Loading" }: { rows?: number; label?: string }) {
+export function Loading({ rows = 6, label = "Loading", low }: { rows?: number; label?: string; /** For rows of one line. */ low?: boolean }) {
   const [long, setLong] = useState(false);
   useEffect(() => { const t = setTimeout(() => setLong(true), 10_000); return () => clearTimeout(t); }, []);
   return (
-    <div className="loading" role="status" aria-label={label}>
+    <div className={low ? "loading low" : "loading"} role="status" aria-label={label}>
       {long && <p>This takes longer than usual.</p>}
       {Array.from({ length: rows }, (_, n) => <span key={n} />)}
     </div>

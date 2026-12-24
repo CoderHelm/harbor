@@ -1,25 +1,88 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
-import { useNavigate } from "react-router";
-import api, { ask, Failure, once } from "../api";
-import { Button, Choose, DateField, Dialog, Failed, Field } from "../ui";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useDeferredValue, useEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router";
+import api, { ask, Failure } from "../api";
+import { useKept } from "../kept";
+import { useClub } from "../club";
+import { age, count, money, phone } from "../format";
+import { useMay } from "../session";
+import { Button, Choose, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Search, stateWord, Views } from "../ui";
+import { wrongIn } from "./memberships/saving";
+import { howMany, useCount, useOverview } from "./people";
+
+const views = [["", "All"], ["owes", "Owing"], ["frozen", "Frozen"], ["ending_soon", "Leaving soon"]] as const;
+const statuses = [["", "Any status"], ["active", "Active"], ["frozen", "Frozen"], ["endless_freeze", "Frozen with no last day"], ["pending", "Starts soon"], ["ended", "Ended"], ["none", "No membership"], ["owes", "Owing"], ["ending_soon", "Leaving soon"], ["no_payment_method", "No way to pay"], ["no_guardian", "Child without a guardian"], ["nobody_covered", "Membership without people"]];
+
+export function Members() {
+  const [query, setQuery] = useSearchParams();
+  const writes = useMay("people.write"), sells = useMay("memberships.sell");
+  const [adding, setAdding] = useState(false);
+  const [text, setText] = useState(query.get("search") ?? "");
+  const search = useDeferredValue(text.trim());
+  const working = useClub();
+  // A link to the members of one club chooses that club at the top, which is the one place where it is said.
+  const linked = query.get("club"), club = linked ?? working.id, standing = query.get("standing") ?? "";
+  const at = working.clubs.find((c) => c.id === club);
+  const set = (name: string, value: string) => setQuery((q) => { if (value) q.set(name, value); else q.delete(name); q.delete("club"); return q; }, { replace: true });
+  const setRef = useRef(set);
+  setRef.current = set;
+  const { choose } = working;
+  useEffect(() => { if (linked) choose(linked); setRef.current("search", search); }, [search, linked, choose]);
+  const people = useInfiniteQuery({
+    queryKey: ["people", search, club, standing],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => ask(api.GET("/v1/people", { params: { query: { search: search || undefined, club_id: club || undefined, standing: standing || undefined, after: pageParam } } })),
+    getNextPageParam: (last) => last.next ?? undefined,
+    placeholderData: (before) => before,
+  });
+  const totals = useOverview().data?.totals;
+  const everyone = useCount("", club);
+  const rows = people.data?.pages.flatMap((p) => p.people) ?? [];
+  const total = people.data?.pages[0]?.count ?? 0;
+  const address = (value: string) => { const q = new URLSearchParams(query); if (value) q.set("standing", value); else q.delete("standing"); return `/members${q.size ? `?${q}` : ""}`; };
+  const about = at ? everyone && `${everyone} people belong to ${at.name}.` : totals && `${count(totals.people)} people in ${count(working.clubs.length)} clubs.`;
+  const nobody = !rows.length && !search && !standing && !club;
+  return (
+    <Page title="Members" about={!nobody && about} actions={<>{!nobody && sells && <LinkButton to="/members/join">Sell a membership</LinkButton>}{writes && <Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}</>}>
+      <Views label="Views" items={views.map(([value, name]) => ({ to: address(value), name, on: standing === value }))} />
+      <Search label="Search members" hint="Name, email, phone or card number" value={text} onChange={setText} results={total > 0 && (search || standing) && `${howMany(total)} ${total === 1 ? "person" : "people"}`}>
+        <select aria-label="Status" value={standing} onChange={(e) => set("standing", e.target.value)}>{statuses.map(([v, w]) => <option key={v} value={v}>{w}</option>)}</select>
+      </Search>
+      <p className="hidden" role="status">{people.data && `${howMany(total)} ${total === 1 ? "person" : "people"}`}</p>
+      {people.error ? <Failed error={people.error} again={() => people.refetch()} /> : !people.data ? <Loading rows={8} /> : !rows.length ? (
+        nobody
+          ? <Empty title="No members yet" action={<LinkButton to="/move">Move your data in</LinkButton>}>Bring them from your old system, or add one by hand.</Empty>
+          : <Empty title="Nobody matches" action={<Button onClick={() => { setText(""); setQuery({}, { replace: true }); }}>Show everyone</Button>}>{at ? `Only people of ${at.name} are searched. Choose another club at the top, or try part of a name.` : "Try part of a name, or another status."}</Empty>
+      ) : (
+        <List
+          label="Members" rows={rows} old={people.isPlaceholderData} id={(p) => p.id} to={(p) => `/members/${p.id}`} name={(p) => `${p.first_name} ${p.last_name}`}
+          sub={(p) => p.email ?? (p.phone ? phone(p.phone) : p.birth_date && age(p.birth_date) < 18 ? `${age(p.birth_date)} years old` : "No email")}
+          columns={[
+            { name: "Plan", cell: (p) => (p.plan ? <>{p.plan}{p.membership_state !== "active" && <small>{stateWord(p.membership_state ?? "")}</small>}</> : <span className="quiet">None</span>) },
+            ...(at ? [] : [{ name: "Club", cell: (p: (typeof rows)[number]) => p.home_club }]),
+            { name: "Account", right: true, phone: true, cell: (p) => (p.status === "closed" ? "Closed" : p.owes_minor && p.currency ? (p.owes_minor > 0 ? <strong>Owes {money(p.owes_minor, p.currency)}</strong> : `${money(-p.owes_minor, p.currency)} credit`) : p.owes_minor === 0 ? <span className="quiet">Nothing due</span> : null) },
+          ]}
+          more={people.hasNextPage ? { busy: people.isFetchingNextPage, load: () => people.fetchNextPage() } : undefined}
+        />
+      )}
+      {adding && <AddPerson onClose={() => setAdding(false)} clubs={working.clubs} club={club} />}
+    </Page>
+  );
+}
 
 /** `onAdded` takes the person somewhere else than to their page, and `typed` is the name looked for before. */
 export function AddPerson({ onClose, clubs, club, typed = "", onAdded }: { onClose: () => void; clubs: { id: string; name: string }[]; club: string; typed?: string; onAdded?: (person: { id: string; name: string }) => void }) {
   const [first = "", ...last] = typed.split(/\s+/);
   const go = useNavigate();
   const client = useQueryClient();
-  const [key] = useState(once);
-  const add = useMutation({
-    mutationFn: (form: FormData) => {
+  const add = useKept(
+    (form: FormData, key) => {
       const get = (name: string) => String(form.get(name) ?? "").trim() || null;
       return ask(api.POST("/v1/people", { headers: key, body: { first_name: get("first_name") ?? "", last_name: get("last_name") ?? "", birth_date: get("birth_date"), email: get("email"), phone: get("phone"), home_club_id: get("home_club_id") } }));
     },
-    onSuccess: (p) => { client.invalidateQueries({ queryKey: ["people"] }); client.invalidateQueries({ queryKey: ["list", "people"] }); client.invalidateQueries({ queryKey: ["overview"] }); if (onAdded) onAdded({ id: p.id, name: `${p.first_name} ${p.last_name}` }); else go(`/members/${p.id}`); },
-    // Something was put right, so the next press is a new request.
-    onError: () => Object.assign(key, once()),
-  });
-  const wrong = (field: string) => (add.error instanceof Failure && add.error.field === field ? add.error.message : undefined);
+    (p) => { client.invalidateQueries({ queryKey: ["people"] }); client.invalidateQueries({ queryKey: ["overview"] }); if (onAdded) onAdded({ id: p.id, name: `${p.first_name} ${p.last_name}` }); else go(`/members/${p.id}`); },
+  );
+  const wrong = wrongIn(add, ["first_name", "last_name"]);
   const placed = add.error instanceof Failure && ["first_name", "last_name", "birth_date", "email", "phone"].includes(add.error.field ?? "");
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); if (!add.isPending) add.mutate(new FormData(e.currentTarget)); };
   return (

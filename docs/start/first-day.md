@@ -20,7 +20,7 @@ The screen locks when nobody uses it, usually after 30 minutes. Sign in again to
 
 Press **Search** at the top, or `Ctrl K` (`Cmd K` on a Mac), anywhere in Harbor. Type a part of the name, an email, a phone number or a card number, and press Enter.
 
-Read the top of the page first. If something needs you, such as money that is owed, it is there in red. [Find a member](../using/find-somebody.md) has more.
+Read the top of the page first. If something needs you, such as money that is owed, it is there in red. [Find somebody](../using/find-somebody.md) has more.
 
 ## Let people in
 
@@ -32,7 +32,7 @@ Read the top of the page first. If something needs you, such as money that is ow
 
 ## Book a class
 
-1. Open **Schedule** and press **View** beside the class.
+1. Open **Calendar** and press **View** beside the class.
 2. Press **Book someone** and find the person.
 3. Read what Harbor says under the name. If they are covered, press **Book**.
 
@@ -48,7 +48,7 @@ Open the person, press **Add a note** and then **Save note**. Your name and the 
 
 ## Limits of the Front desk role
 
-With the role Front desk you can see a membership and not change it. If somebody wants to freeze or leave, ask a colleague with the role Member services or Club manager. Buttons you may not use are not shown.
+With the role Front desk you can [sell a membership](../memberships/sell.md) at the price of the plan and [freeze](../memberships/freeze.md) one as the terms allow. If somebody wants another plan or price, or wants to leave, ask a colleague with the role Member services or Club manager. When Harbor does not let somebody in, only a colleague who may [make exceptions](../staff/roles.md) can let them in anyway. Buttons you may not use are not shown.
 
 Your administrator can give a role more. [Roles and permissions](../staff/roles.md) has the list.
 

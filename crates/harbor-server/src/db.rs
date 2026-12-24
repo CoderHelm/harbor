@@ -12,11 +12,16 @@ use uuid::Uuid;
 pub static MIGRATIONS: Migrator = sqlx::migrate!();
 
 pub fn options(connections: u32) -> PgPoolOptions {
-    // Long enough for a database that was asleep to wake.
-    PgPoolOptions::new().max_connections(connections).acquire_timeout(std::time::Duration::from_secs(25)).before_acquire(|_, about| {
+    PgPoolOptions::new().max_connections(connections).acquire_timeout(patience(std::env::var("HARBOR_PATIENCE").ok().as_deref())).before_acquire(|_, about| {
         let young = young_enough(&about);
         Box::pin(async move { Ok(young) })
     })
+}
+
+/// How long to wait for a connection. The default is long enough for a database that was asleep to wake.
+/// Where it never sleeps, the pages wait a few seconds and then say that Harbor is busy.
+fn patience(seconds: Option<&str>) -> std::time::Duration {
+    std::time::Duration::from_secs(seconds.and_then(|s| s.parse().ok()).filter(|s| (1..=25).contains(s)).unwrap_or(25))
 }
 
 /// When a statement was last found to be older than a change of the database.
@@ -34,6 +39,16 @@ pub(crate) fn old_plan(e: &sqlx::Error) -> bool {
 /// Whether a connection was made after that. One that was not is closed, and a new one takes its place.
 pub(crate) fn young_enough(about: &PoolConnectionMetadata) -> bool {
     CHANGED.read().unwrap_or_else(PoisonError::into_inner).is_none_or(|at| about.age < at.elapsed())
+}
+
+/// How long one question of a function on AWS may take, by its `HARBOR_ROLE`. A request for a page ends after 29 seconds, and
+/// without this the database would go on with its question long after nobody waits for the answer.
+pub fn within(role: &str, options: PgConnectOptions) -> PgConnectOptions {
+    match role {
+        // Imports, exports, billing runs and the regular work, changes of the database, and what looks after copies and teams.
+        "worker" | "migrate" | "keeper" | "operator" => options,
+        _ => options.options([("statement_timeout", "25s")]),
+    }
 }
 
 pub async fn connect(options: PgConnectOptions, connections: u32) -> anyhow::Result<PgPool> {
@@ -82,6 +97,13 @@ pub async fn today(db: &mut PgConnection, club: Option<Uuid>) -> sqlx::Result<Na
     sqlx::query_scalar("SELECT platform.today($1)").bind(club).fetch_one(db).await
 }
 
+/// What is read in it is from one moment, however many reads it takes and whatever others change meanwhile.
+pub async fn one_moment(pool: &PgPool) -> sqlx::Result<sqlx::PgTransaction<'static>> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    Ok(tx)
+}
+
 /// The advisory lock that keeps two loads from one source apart.
 pub fn lock_key(name: &str) -> i64 {
     use sha2::{Digest, Sha256};
@@ -105,6 +127,13 @@ pub(crate) fn fixed(sql: String) -> sqlx::AssertSqlSafe<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wait_for_a_connection_ends_before_the_request_does() {
+        for (said, seconds) in [(None, 25), (Some("4"), 4), (Some(""), 25), (Some("0"), 25), (Some("90"), 25), (Some("soon"), 25)] {
+            assert_eq!(patience(said).as_secs(), seconds, "{said:?}");
+        }
+    }
 
     #[test]
     fn no_change_can_stop_halfway() {

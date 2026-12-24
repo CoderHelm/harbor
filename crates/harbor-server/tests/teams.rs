@@ -2,6 +2,8 @@
 //! docs/hosted-doors.md names the test for each way in.
 #![allow(clippy::unwrap_used)]
 
+mod adyen_help;
+mod billing_help;
 mod common;
 #[allow(dead_code)]
 mod routes;
@@ -284,6 +286,11 @@ async fn somebody_makes_a_team_and_is_in_it(pool: PgPool) {
         assert_eq!((r.status.as_u16(), &r.body["field"]), (422, &json!(field)), "{}", r.body);
     }
     let r = v.post("/v1/hosting/teams", json!({ "name": "Tidewater", "country": "NL", "address": "tidewater", "your_name": "Ada Moss", "agreed": true })).await;
+    // The answer may be lost on the way. Pressing again leads to the same team, and does not say that somebody has the address.
+    let second =
+        v.post("/v1/hosting/teams", json!({ "name": "Tidewater", "country": "NL", "address": "tidewater", "your_name": "Ada Moss", "agreed": true })).await;
+    assert_eq!((second.status.as_u16(), &second.body["id"]), (201, &r.body["id"]), "{}", second.body);
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.team").fetch_one(&s.main.pool).await.unwrap(), 1);
     assert_eq!((r.status.as_u16(), &r.body["state"], &r.body["host"]), (201, &json!("open"), &json!("tidewater.app.example.com")), "{}", r.body);
     let id = r.body["id"].as_str().unwrap().to_string();
     // The address is taken now, and so is one that looks like it.
@@ -402,7 +409,7 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
     let s = Server::new(pool).await;
     let a = s.team("tidewater", "ada@example.com").await;
     let b = s.team("saltmarsh", "ben@example.com").await;
-    let all: Vec<String> = auth::PERMISSIONS.iter().map(|p| p.to_string()).collect();
+    let all: Vec<String> = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect();
     let key = auth::create_key(&s.app("tidewater").await.pool, "everything", &all).await.unwrap();
 
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
@@ -419,6 +426,16 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
         v.extra = vec![("if-match".into(), "\"1\"".into())];
     }
     by_key.extra.push(("x-api-key".into(), key));
+    // Nobody changes roles here the way a visitor of the demo does, not even an owner of the team.
+    let mut owner = s.visitor();
+    owner.jars.insert(format!("tidewater.{BASE}"), a.cookies_of("tidewater"));
+    for v in [&mut owner, &mut session, &mut by_key] {
+        for team in ["tidewater", "saltmarsh"] {
+            for path in ["/v1/demo", "/v1/demo/staff"] {
+                assert_eq!(v.at(team).post(path, json!({ "as": "administrator" })).await.status, 404, "{path} at {team}");
+            }
+        }
+    }
     let before = everything(&s.app("saltmarsh").await.pool).await;
     let mut asked = 0;
     for (name, asks, body) in routes::all() {
@@ -819,6 +836,7 @@ async fn an_updated_team_has_the_database_of_a_new_one(pool: PgPool) {
          INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind) SELECT gen_random_uuid(), id, 'demo', 'tok_stolen', 'card' FROM billing.account;
          INSERT INTO billing.payment (id, club_id, account_id, method_id, how, amount_minor, currency, state, cause, provider, decline_code, actor, settled_at)
            SELECT gen_random_uuid(), a.club_id, a.id, m.id, 'card', 12900, 'USD', 'declined', 'run', 'demo', '5 raw:41', '{\"kind\": \"harbor\"}', now() FROM billing.account a JOIN billing.payment_method m ON m.account_id = a.id;
+         INSERT INTO billing.provider_account (id, club_id, provider, key_name) VALUES (gen_random_uuid(), gen_random_uuid(), 'adyen', 'cards'), (gen_random_uuid(), gen_random_uuid(), 'demo', 'demo');
          COMMIT;",
     )
     .execute(&older)
@@ -842,6 +860,9 @@ async fn an_updated_team_has_the_database_of_a_new_one(pool: PgPool) {
                 .fetch_all(&pool)
                 .await
                 .unwrap();
+        let on: Vec<String> = sqlx::query_scalar("SELECT provider FROM billing.provider_account WHERE state = 'on'").fetch_all(&pool).await.unwrap();
+        assert_eq!(on, if *address == "tidewater" { vec!["demo"] } else { vec![] }, "{address}");
+        takes_no_provider(&pool).await;
         let stolen = ("another".to_string(), Some("another".to_string()));
         assert_eq!(kept, if *address == "tidewater" { vec![stolen] } else { vec![] }, "{address}");
         // Each has a user of its own, named like its database.
@@ -1141,7 +1162,7 @@ async fn an_install_for_one_team_has_none_of_it(pool: PgPool) {
     let app = common::app(pool);
     let client = Client::new(&app).with("x-harbor-request", "1");
     for (method, path) in [("POST", "/v1/hosting/links"), ("GET", "/v1/hosting/session"), ("POST", "/v1/hosting/teams")] {
-        assert!([404, 405].contains(&client.send(method, path, Some(json!({}))).await.status.as_u16()), "{method} {path}");
+        assert_eq!(client.send(method, path, Some(json!({}))).await.status, 404, "{method} {path}");
     }
     assert!(client.get("/v1/session/options").await.body["team"].is_null());
     let admin = common::with_key(&app, &["settings.manage"]).await;
@@ -1172,6 +1193,7 @@ async fn no_payment_provider_can_be_switched_on_for_a_team(pool: PgPool) {
     assert!(app.files.put("payments/asks/x.json", vec![]).await.is_err());
     let account = Uuid::now_v7();
     let mut b = s.team("lakeside", "ben@example.com").await;
+    past_the_database(&s, "tidewater").await;
     sqlx::query("INSERT INTO billing.provider_account (id, club_id, provider, name, kinds, key_name, settings, state) VALUES ($1, $2::text::uuid, 'adyen', 'Cards', '{card}', 'tidewater', '{\"merchant_account\":\"TidewaterCards\"}', 'on')")
         .bind(account)
         .bind(club.body["id"].as_str().unwrap())
@@ -1190,6 +1212,108 @@ async fn no_payment_provider_can_be_switched_on_for_a_team(pool: PgPool) {
     }
     assert!(said.iter().all(|s| *s == said[0]) && said[0].as_str().unwrap().contains("not switched on here yet"), "{said:?}");
     assert_eq!((everything(&app.pool).await, everything(&other.pool).await), before);
+    s.end().await;
+}
+
+/// The database says no by itself, also to whoever owns it.
+async fn takes_no_provider(pool: &PgPool) {
+    let mut tx = pool.begin().await.unwrap();
+    let club = Uuid::now_v7();
+    sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater Pier', 'Europe/Amsterdam', 'EUR', 'NL')")
+        .bind(club)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let add = "INSERT INTO billing.provider_account (id, club_id, provider, key_name) VALUES (gen_random_uuid(), $1, $2, 'cards')";
+    sqlx::query(add).bind(club).bind("demo").execute(&mut *tx).await.unwrap();
+    for (sql, provider) in [
+        (add, "adyen"),
+        (add, "stripe"),
+        ("UPDATE billing.provider_account SET provider = $2 WHERE club_id = $1", "adyen"),
+        ("UPDATE billing.provider_account SET state = 'on' WHERE $1::uuid IS NOT NULL AND provider = $2", "adyen"),
+    ] {
+        let mut part = tx.begin().await.unwrap();
+        // Where none is there, nothing changes.
+        match sqlx::query(sql).bind(club).bind(provider).execute(&mut *part).await {
+            Err(e) => assert!(e.to_string().contains("no payment provider can be used by a team yet"), "{sql}: {e}"),
+            Ok(done) => assert_eq!(done.rows_affected(), 0, "{sql} with {provider}"),
+        }
+        part.rollback().await.unwrap();
+    }
+    tx.rollback().await.unwrap();
+}
+
+/// New, brought back from a copy, taken back to before that, and filled with invented people.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_database_made_for_a_team_knows_that_it_is_one(pool: PgPool) {
+    let s = Server::new(pool).await;
+    s.team("tidewater", "ada@example.com").await;
+    s.teams.copy_all(None).await.unwrap();
+    let copy = copies_of(&s, "tidewater").await.0[0].id.to_string();
+    let knows = async |pool: &PgPool| sqlx::query_scalar::<_, bool>("SELECT billing.is_of_a_team()").fetch_one(pool).await.unwrap();
+    assert!(knows(&s.app("tidewater").await.pool).await);
+    assert_eq!(put_back(&s, "tidewater", &copy).await.state, "done");
+    assert!(knows(&s.app("tidewater").await.pool).await, "also one that a copy was loaded into");
+    assert!(!knows(&s.main.pool).await);
+    s.end().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_database_of_a_team_takes_no_real_payment_provider(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut b = s.team("saltmarsh", "ben@example.com").await;
+    s.team("tidewater", "ada@example.com").await;
+    let app = s.app("tidewater").await;
+    takes_no_provider(&app.pool).await;
+    // Its own user cannot take that away.
+    for sql in ["ALTER TABLE billing.provider_account DISABLE TRIGGER closed_to_teams", "SET session_replication_role = replica"] {
+        assert!(sqlx::query(sql).execute(&app.pool).await.is_err(), "{sql}");
+    }
+
+    // One that is there all the same comes back switched off.
+    let club = Uuid::now_v7();
+    sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater North', 'Europe/Amsterdam', 'EUR', 'NL')")
+        .bind(club)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    past_the_database(&s, "tidewater").await;
+    let add = "INSERT INTO billing.provider_account (id, club_id, provider, key_name) VALUES (gen_random_uuid(), $1, 'adyen', 'cards')";
+    sqlx::query(add).bind(club).execute(&app.pool).await.unwrap();
+    let owner = owner_of(&s, "tidewater").await;
+    sqlx::query("ALTER TABLE billing.provider_account ENABLE TRIGGER closed_to_teams").execute(&owner).await.unwrap();
+    owner.close().await;
+    s.teams.copy_all(None).await.unwrap();
+    let copy = copies_of(&s, "tidewater").await.0[0].id.to_string();
+    for from in [copy.as_str(), "before"] {
+        let done = put_back(&s, "tidewater", from).await;
+        assert_eq!((done.state.as_str(), &done.problem), ("done", &None), "{from}");
+        let pool = s.app("tidewater").await.pool;
+        let states: Vec<String> = sqlx::query_scalar("SELECT state FROM billing.provider_account").fetch_all(&pool).await.unwrap();
+        assert_eq!(states, ["off"], "{from}");
+        takes_no_provider(&pool).await;
+    }
+
+    // The invented club is billed with the pretend provider, before the team has it.
+    assert_eq!(b.at("saltmarsh").post("/v1/team/invented", json!({})).await.status, 202);
+    s.teams.copy_all(None).await.unwrap();
+    let pool = s.app("saltmarsh").await.pool;
+    let (paid, providers): (i64, Vec<String>) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM billing.payment WHERE state = 'paid'), (SELECT array_agg(DISTINCT provider) FROM billing.provider_account)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(paid > 10 && providers == ["demo"], "{paid} {providers:?}");
+    takes_no_provider(&pool).await;
+
+    // An install for one organization chooses for itself.
+    sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater North', 'Europe/Amsterdam', 'EUR', 'NL')")
+        .bind(club)
+        .execute(&s.main.pool)
+        .await
+        .unwrap();
+    sqlx::query(add).bind(club).execute(&s.main.pool).await.unwrap();
     s.end().await;
 }
 
@@ -1215,6 +1339,7 @@ async fn old_payments_exceptions_and_card_readers_stay_in_their_team(pool: PgPoo
     bring(&of_a, "Alderton").await;
     let [club, payer, provider, old, risk, reader] = std::array::from_fn(|_| Uuid::now_v7());
     let secret = auth::secret();
+    past_the_database(&s, "tidewater").await;
     sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater North', 'Europe/Amsterdam', 'EUR', 'NL')")
         .bind(club)
         .execute(&of_a.pool)
@@ -1455,6 +1580,13 @@ async fn words(pool: &PgPool) -> BTreeMap<String, Vec<String>> {
         out.insert(table, rows);
     }
     out
+}
+
+/// Lets a real provider into the database of a team, to try what the program does then.
+async fn past_the_database(s: &Server, address: &str) {
+    let owner = owner_of(s, address).await;
+    sqlx::query("ALTER TABLE billing.provider_account DISABLE TRIGGER closed_to_teams").execute(&owner).await.unwrap();
+    owner.close().await;
 }
 
 async fn copies_of(s: &Server, team: &str) -> (Vec<teams::copies::Copied>, Vec<teams::copies::Restored>) {
@@ -2165,5 +2297,154 @@ async fn a_team_that_is_put_back_sends_nothing_twice_and_opens_no_door_again(poo
     p.app.run(Job::Route, None).await.unwrap();
     assert_eq!((p.one::<String>("SELECT state FROM platform.webhook_delivery").await, sent()), ("failed".into(), so_far));
     assert_eq!(p.one::<String>("SELECT state FROM messages.message WHERE kind = 'welcome'").await, "not_sent");
+    s.end().await;
+}
+
+/// What it takes to charge a card, with the same ids in every team it is put in.
+struct Same {
+    club: Uuid,
+    provider: Uuid,
+    reader: Uuid,
+    link: String,
+    /// One for each question, since only one about a payer is open at a time.
+    payers: [Uuid; 7],
+    paid: Uuid,
+    sent: Uuid,
+}
+
+impl Same {
+    fn new() -> Self {
+        let [club, provider, reader, paid, sent] = std::array::from_fn(|_| Uuid::now_v7());
+        Self { club, provider, reader, link: auth::secret(), payers: std::array::from_fn(|_| Uuid::now_v7()), paid, sent }
+    }
+
+    async fn put_in(&self, pool: &PgPool, settings: &Value) {
+        let run = async |sql: &str, ids: &[Uuid], word: &str| {
+            let sql = ids.iter().enumerate().fold(sql.replace("$word", word), |sql, (n, id)| sql.replace(&format!("${}", n + 1), &format!("'{id}'")));
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql.clone())).execute(pool).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
+        };
+        run(
+            "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater North', 'America/New_York', 'USD', 'US')",
+            &[self.club],
+            "",
+        )
+        .await;
+        run(
+            "INSERT INTO billing.provider_account (id, club_id, provider, name, kinds, key_name, settings, state)
+             VALUES ($1, $2, 'adyen', 'Cards', '{card,bank}', 'tidewater', '$word', 'on')",
+            &[self.provider, self.club],
+            &settings.to_string(),
+        )
+        .await;
+        run(
+            "INSERT INTO billing.terminal (id, club_id, provider_account_id, device, name) VALUES ($1, $2, $3, 'V400m-324688179', 'Front desk')",
+            &[self.reader, self.club, self.provider],
+            "",
+        )
+        .await;
+        for (n, payer) in self.payers.iter().enumerate() {
+            run(
+                "INSERT INTO people.person (id, first_name, last_name, birth_date) VALUES ($1, 'Ada', 'Moss', '1980-02-03');
+                 INSERT INTO billing.account (id, club_id, person_id, currency) VALUES ($1, $2, $1, 'USD');
+                 INSERT INTO billing.payment_method (id, account_id, provider, token_ref, payer_ref, kind, label, is_default)
+                 VALUES ($1, $1, 'adyen', 'TOK$word', 'SHOP$word', 'card', 'Visa', true)",
+                &[*payer, self.club],
+                &n.to_string(),
+            )
+            .await;
+        }
+        run(
+            "INSERT INTO billing.payment (id, club_id, account_id, method_id, provider_account_id, how, amount_minor, taken_minor, currency, state, cause, provider, provider_ref, actor, settled_at)
+             VALUES ($1, $3, $4, $4, $6, 'card', 700, 700, 'USD', 'paid', 'staff', 'adyen', 'PSPOLD', '{}', now());
+             INSERT INTO billing.payment (id, club_id, account_id, method_id, provider_account_id, how, amount_minor, currency, state, cause, provider, actor, created_at)
+             VALUES ($2, $3, $5, $5, $6, 'card', 900, 'USD', 'sent', 'staff', 'adyen', '{}', now() - interval '1 hour')",
+            &[self.paid, self.sent, self.club, self.payers[1], self.payers[2], self.provider],
+            "",
+        )
+        .await;
+        run(
+            "INSERT INTO billing.method_link (id, account_id, kind, secret_hash, expires_at, made_by) VALUES ($1, $2, 'card', '$word', now() + interval '1 day', '{}')",
+            &[Uuid::now_v7(), self.payers[3]],
+            &auth::hash(&self.link),
+        )
+        .await;
+    }
+
+    /// What people ask that a provider would hear of.
+    fn asks(&self) -> Vec<(&'static str, String, Value)> {
+        let p = &self.payers;
+        vec![
+            ("POST", "/v1/payments".into(), json!({ "account_id": p[0], "amount_minor": 500, "how": "stored", "more_than_owed": true })),
+            ("POST", format!("/v1/payments/{}/refunds", self.paid), json!({ "reason": "They asked" })),
+            ("POST", format!("/v1/payments/{}/ask", self.sent), json!({})),
+            ("POST", format!("/v1/payments/{}/cancel", self.sent), json!({})),
+            ("POST", "/v1/method-links/open".into(), json!({ "secret": self.link, "agreed": harbor_core::paying::agree::VERSION })),
+            ("POST", format!("/v1/billing/accounts/{}/methods", p[4]), json!({ "kind": "card" })),
+            ("POST", format!("/v1/terminals/{}/payments", self.reader), json!({ "account_id": p[5], "amount_minor": 600, "more_than_owed": true })),
+            ("POST", format!("/v1/clubs/{}/proving", self.club), json!({ "action": "start" })),
+        ]
+    }
+}
+
+/// What a stand-in for a provider was asked, by what it was.
+fn asked(fake: &adyen_help::Fake) -> BTreeMap<&'static str, usize> {
+    let b = fake.books.lock().unwrap();
+    [
+        ("charges", b.taken.len()),
+        ("refunds", b.refunds.len()),
+        ("cancels", b.cancels.len()),
+        ("pages to store", b.sessions.len()),
+        ("pages to pay", b.pages.len()),
+        ("looks", b.looks.values().sum()),
+        ("readers", b.terminal.len()),
+    ]
+    .into()
+}
+
+async fn ask_all(v: &mut Visitor, same: &Same) -> Vec<(String, u16, Value)> {
+    let mut said = Vec::new();
+    for (method, path, body) in same.asks() {
+        v.extra = vec![("idempotency-key".into(), path.replace('/', "-"))];
+        let r = v.send(method, &path, Some(body)).await;
+        said.push((path, r.status.as_u16(), r.body));
+    }
+    v.extra.clear();
+    said
+}
+
+/// Two teams with the same ids, and an account at a provider that answers. While no provider can be switched on for
+/// a team, no question of a person and no regular work gets as far as the provider.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_team_asks_no_payment_provider_for_anything(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let fake = adyen_help::Fake::start().await;
+    let keys = json!({ "api_key": "test-key", "notice_secret": adyen_help::NOTICE_KEY });
+    let settings = json!({ "merchant_account": adyen_help::ACCOUNT, "environment": "test", "per_second": 10_000, "test_host": fake.host, "test_keys": keys });
+    let same = Same::new();
+    for n in 0..7 {
+        fake.holds(adyen_help::ACCOUNT, &format!("SHOP{n}"), &format!("TOK{n}"), "1001");
+    }
+    for (address, owner) in [("tidewater", "ada@example.com"), ("saltmarsh", "ben@example.com")] {
+        let mut v = s.team(address, owner).await;
+        let app = s.app(address).await;
+        past_the_database(&s, address).await;
+        same.put_in(&app.pool, &settings).await;
+        for (path, status, body) in ask_all(v.at(address), &same).await {
+            // The question itself was right.
+            assert!(![400, 401, 404, 422, 500].contains(&status), "{address} {path}: {status} {body}");
+        }
+        for job in [Job::Tidy, Job::Follow] {
+            app.run(job, None).await.unwrap();
+        }
+        assert!(asked(&fake).values().all(|n| *n == 0), "a provider was asked: {:?}", asked(&fake));
+        let paid = adyen_help::item("AUTHORISATION", "PSPNEW", "", &same.sent.to_string(), 900, true, json!({}));
+        let r = v
+            .post(&format!("/v1/payments/notices/{}", same.provider), json!({ "live": "false", "notificationItems": [{ "NotificationRequestItem": paid }] }))
+            .await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let took: Vec<String> = sqlx::query_scalar("SELECT id::text FROM billing.payment WHERE state = 'paid'").fetch_all(&app.pool).await.unwrap();
+        assert_eq!(took, [same.paid.to_string()], "{address}");
+    }
+    assert!(s.main.files.list("payments").await.unwrap().is_empty(), "no question waits for whoever holds the keys");
     s.end().await;
 }

@@ -69,10 +69,10 @@ test("an account with nothing to pay says so", async () => {
 
 test("anyone is found from the keyboard", async () => {
   await page.goto("/plans");
-  await expect(page.getByRole("heading", { name: "What you sell" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Products" })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
   await page.keyboard.type("Almeida");
-  await expect(page.getByRole("option").first()).toContainText("Almeida");
+  await expect(page.getByRole("dialog").getByRole("option").first()).toContainText("Almeida");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Almeida");
@@ -83,7 +83,8 @@ test("a person is added, put right and written about, and it is all on record", 
   await page.getByRole("button", { name: "Add a member" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Add member" }).click();
-  await expect(dialog.getByText("This is needed.")).toBeVisible();
+  // Both names are marked at once.
+  await expect(dialog.getByText("This is needed.")).toHaveCount(2);
   const last = `Test${Date.now()}`;
   await dialog.getByLabel("First name").fill("Wren");
   await dialog.getByLabel("Last name").fill(last);

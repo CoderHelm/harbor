@@ -148,7 +148,9 @@ export function Table<T extends { id: string }>({ label, list, first, columns, l
 
   const wide = (c: Col<T>) => layout.widths[c.key] ?? c.width;
   const lead = layout.widths["*first"] ?? first.width, choose = Boolean(selected && onSelected && !phone);
-  const track = `${choose ? "44px " : ""}${lead}px ${columns.map((c) => `${wide(c)}px`).join(" ")} minmax(16px, 1fr)`;
+  // On a wide screen the columns with words share the room that is left, and those with numbers where there are no others. One that somebody has set stays as it is.
+  const numbers = columns.every((c) => c.right), grows = (c: Col<T>) => (numbers || !c.right) && layout.widths[c.key] === undefined;
+  const track = `${choose ? "44px " : ""}${lead}px ${columns.map((c) => (grows(c) ? `minmax(${wide(c)}px, ${wide(c)}fr)` : `${wide(c)}px`)).join(" ")} ${columns.some(grows) ? "16px" : "minmax(16px, 1fr)"}`;
   const width = (choose ? 44 : 0) + lead + columns.reduce((n, c) => n + wide(c), 0) + 16;
   const n = selected ? howMany(selected, total) : 0;
   const rows = Array.from({ length: Math.max(0, Math.min(view.last, total - 1) - view.first + 1) }, (_, i) => view.first + i);
@@ -177,8 +179,8 @@ export function Table<T extends { id: string }>({ label, list, first, columns, l
       <div className="table-in" style={{ width: phone ? undefined : `max(100%, ${width}px)` }}>
         <div role="row" className={phone ? "table-head hidden" : "table-head"} aria-rowindex={1} style={{ gridTemplateColumns: track }}>
           {choose && <span role="columnheader" className="pick"><input type="checkbox" aria-label="Choose all that match" checked={n > 0 && n === total} ref={(e) => { if (e) e.indeterminate = n > 0 && n < total; }} disabled={!total} onChange={() => onSelected?.(n > 0 ? nobody : { all: true, except: new Set() })} /></span>}
-          <Head name={first.name} by={first.sort} sort={sort} onSort={onSort} lead width={lead} onWidth={(w) => onLayout({ widths: { ...layout.widths, "*first": w } })} />
-          {columns.map((c) => <Head key={c.key} name={c.name} by={c.sort} right={c.right} sort={sort} onSort={onSort} width={wide(c)} onWidth={(w) => onLayout({ widths: { ...layout.widths, [c.key]: w } })} col={c.key} onPlace={(k) => { const down = layout.order.indexOf(k) < layout.order.indexOf(c.key), order = layout.order.filter((x) => x !== k); order.splice(order.indexOf(c.key) + (down ? 1 : 0), 0, k); onLayout({ order }); }} />)}
+          <Head name={first.name} by={first.sort} sort={sort} onSort={onSort} lead onWidth={(w) => onLayout({ widths: { ...layout.widths, "*first": w } })} />
+          {columns.map((c) => <Head key={c.key} name={c.name} by={c.sort} right={c.right} sort={sort} onSort={onSort} onWidth={(w) => onLayout({ widths: { ...layout.widths, [c.key]: w } })} col={c.key} onPlace={(k) => { const down = layout.order.indexOf(k) < layout.order.indexOf(c.key), order = layout.order.filter((x) => x !== k); order.splice(order.indexOf(c.key) + (down ? 1 : 0), 0, k); onLayout({ order }); }} />)}
           {list.busy && <span className="moving" role="presentation" />}
         </div>
         <div role="rowgroup" className={list.busy ? "table-body old" : "table-body"} style={{ height: list.ready ? tall : 40 * row }}>
@@ -191,8 +193,8 @@ export function Table<T extends { id: string }>({ label, list, first, columns, l
             return (
               <div key={i} id={`${id}-${i}`} data-row={r.id} role="row" aria-rowindex={i + 2} aria-selected={choose ? on : undefined} aria-current={current === r.id || undefined} className={looks} style={{ top, height: row, gridTemplateColumns: phone ? undefined : track }} onClick={(e) => press_(e, i, r)}>
                 {choose && <span role="gridcell" className="pick" onClick={(e) => { e.stopPropagation(); pick(i, e.shiftKey); }}><input type="checkbox" tabIndex={-1} aria-label={`Choose ${name}`} checked={on} readOnly /></span>}
-                <span role="gridcell" className="lead"><Link to={to(r)} tabIndex={-1} title={name}>{name}</Link>{also && <small>{also}</small>}</span>
-                {phone ? <>{right && <span role="gridcell" className="right">{(right.small ?? right.cell)(r)}</span>}<span role="gridcell" className="below">{below.map((c) => <span key={c.key}>{(c.small ?? c.cell)(r)}</span>)}</span></>
+                <span role="gridcell" className="lead"><Link to={to(r)} tabIndex={-1} title={name}>{name}</Link>{also && !phone && <small>{also}</small>}</span>
+                {phone ? <>{right && <span role="gridcell" className="right">{(right.small ?? right.cell)(r)}</span>}<span role="gridcell" className="below">{also && <span>{also}</span>}{below.map((c) => <span key={c.key}>{(c.small ?? c.cell)(r)}</span>)}</span></>
                   : columns.map((c) => <span key={c.key} role="gridcell" className={c.right ? "right" : undefined}>{c.cell(r)}</span>)}
                 {!phone && acts?.length ? <span role="gridcell" className="acts">{acts.map((a) => <button key={a.key} type="button" tabIndex={-1} onClick={() => a.run(r)}>{a.name}<kbd>{a.key.toUpperCase()}</kbd></button>)}</span> : null}
               </div>
@@ -224,7 +226,7 @@ function Wait<T>({ i, top, row, track, columns, choose, phone }: { i: number; to
 }
 
 /** The head of a column. Pressing it sorts, with Shift as the second one. Its edge can be pulled, and the head taken to another place. */
-function Head({ name, by, right, lead, sort = "", onSort, width, onWidth, col, onPlace }: { name: string; by?: string; right?: boolean; lead?: boolean; sort?: string; onSort: (sort: string) => void; width: number; onWidth: (w: number) => void; col?: string; onPlace?: (key: string) => void }) {
+function Head({ name, by, right, lead, sort = "", onSort, onWidth, col, onPlace }: { name: string; by?: string; right?: boolean; lead?: boolean; sort?: string; onSort: (sort: string) => void; onWidth: (w: number) => void; col?: string; onPlace?: (key: string) => void }) {
   const all = sort.split(",").filter(Boolean), at = by ? all.findIndex((s) => s.replace("-", "") === by) : -1, its = all[at], down = its?.startsWith("-");
   const [over, setOver] = useState(false);
   const press = (e: MouseEvent) => {
@@ -234,7 +236,7 @@ function Head({ name, by, right, lead, sort = "", onSort, width, onWidth, col, o
   const pull = (e: Pointer) => {
     e.preventDefault();
     e.stopPropagation();
-    const x = e.clientX, edge = e.currentTarget;
+    const x = e.clientX, edge = e.currentTarget, width = edge.parentElement!.offsetWidth;
     edge.setPointerCapture(e.pointerId);
     const move = (m: Event) => onWidth(Math.max(64, Math.min(640, Math.round(width + (m as PointerEvent).clientX - x))));
     edge.addEventListener("pointermove", move);

@@ -38,7 +38,7 @@ function says(f: FilterField, its: Part[]): string {
 }
 
 /** The conditions of a list, each a word that can be changed or taken away, and a button to add one. Values of one field are "or", fields together are "and". */
-export function Filters({ fields, value, onChange }: { fields: FilterField[]; value: string[]; onChange: (where: string[]) => void }) {
+export function Conditions({ fields, value, onChange }: { fields: FilterField[]; value: string[]; onChange: (where: string[]) => void }) {
   const [open, setOpen] = useState<string>();
   const add = useRef<HTMLButtonElement>(null);
   const parts = value.map(parse), used = [...new Set(parts.map((p) => p.key))].flatMap((k) => fields.find((f) => f.key === k) ?? []);
@@ -49,7 +49,7 @@ export function Filters({ fields, value, onChange }: { fields: FilterField[]; va
   };
   const back = () => { setOpen(undefined); add.current?.focus(); };
   return (
-    <div className="filters" role="group" aria-label="Filters">
+    <div className="conditions" role="group" aria-label="Filters">
       {used.map((f) => <Word key={f.key} field={f} its={parts.filter((p) => p.key === f.key)} open={open === f.key} onOpen={(o) => setOpen(o ? f.key : undefined)} onSet={(next) => set(f.key, next)} />)}
       <button type="button" ref={add} className="button plain" aria-haspopup="dialog" aria-expanded={open?.startsWith("+") ?? false} onClick={() => setOpen(open?.startsWith("+") ? undefined : "+")}><Icon name="filter" size={16} />Filter</button>
       {open?.startsWith("+") && (

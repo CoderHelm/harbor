@@ -250,7 +250,11 @@ fn start() -> anyhow::Result<()> {
         .with_writer(std::io::stderr);
     #[cfg(feature = "aws")]
     if std::env::var_os("AWS_LAMBDA_RUNTIME_API").is_some() {
-        logs.json().without_time().init();
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+        let count =
+            std::env::var("HARBOR_ALARMS").ok().filter(|name| !name.is_empty()).map(|install| harbor::watch::Count { install, say: |line| println!("{line}") });
+        logs.json().without_time().finish().with(count).init();
         return runtime()?.block_on(harbor::aws::run());
     }
     logs.init();

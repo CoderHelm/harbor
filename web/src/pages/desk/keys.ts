@@ -20,6 +20,15 @@ function putBack(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+/**
+ * What a scanner sent, when its first letters came so late that they were taken for pressed keys. A code of a member says
+ * where it begins, and a number is digits only. `all` are the letters that came without a longer pause, `sure` those that were fast.
+ */
+export function wholeScan(all: string, sure: string): string {
+  const own = /HB1[A-Z0-9]+$/i.exec(all)?.[0], number = /^\d+$/.test(sure) ? /\d+$/.exec(all)?.[0] : undefined;
+  return [own, number].find((s) => s !== undefined && s.length > sure.length && s.endsWith(sure)) ?? sure;
+}
+
 export type DeskKeys = {
   /** The field to search in, where a name is typed. */
   search: () => HTMLInputElement | null;
@@ -43,6 +52,7 @@ export function useDeskKeys(its: DeskKeys) {
     let run = "", last = -Infinity, before = "", at: EventTarget | null = null;
     // How many letters came as fast as from a scanner, and how many did not.
     let fast = 0, slow = 0;
+    let lately = "";
     // Nothing was typed just before the first letter. It may be the first of a scan, and is not the last of a name.
     let fresh = false, entered = false;
     const scanning = () => (fast > 0 && fast >= 4 * slow) || (fresh && fast + slow === 0);
@@ -71,6 +81,7 @@ export function useDeskKeys(its: DeskKeys) {
       if (e.repeat && !isField(e.target)) { e.preventDefault(); return; }
       const field = isField(e.target) ? e.target : null, gap = e.timeStamp - last;
       if (e.key.length === 1) {
+        lately = gap < PAUSE ? lately + e.key : e.key;
         if (field) {
           // The focus came here in the middle of a scan. Its first letters were heard outside.
           if (held && scanning() && gap < PAUSE) { clearTimeout(waits); run = held; held = ""; before = field.value; at = field; }
@@ -96,7 +107,8 @@ export function useDeskKeys(its: DeskKeys) {
       if (e.key === "Enter") {
         entered = true;
         const goesOn = follows(gap), scanned = held ? held : run && goesOn && (at === field || scanning()) ? run : "", from = isField(at) ? at : null;
-        run = "";
+        const all = lately;
+        run = lately = "";
         if (scanned.length >= SCANNED) {
           const typed = !held && from;
           clearTimeout(waits);
@@ -104,7 +116,7 @@ export function useDeskKeys(its: DeskKeys) {
           e.preventDefault();
           e.stopPropagation();
           if (typed) putBack(typed, typed === now.current.search() ? "" : before);
-          now.current.onScan(scanned);
+          now.current.onScan(wholeScan(all, scanned));
           return;
         }
         if (held) { e.preventDefault(); clearTimeout(waits); settle(); return; }

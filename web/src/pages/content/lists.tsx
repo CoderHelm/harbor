@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useState } from "react";
-import { useParams } from "react-router";
+import { Navigate, useParams } from "react-router";
 import api, { ask } from "../../api";
 import { useClub } from "../../club";
 import { ago, count, every, local } from "../../format";
@@ -12,7 +12,7 @@ import "../content.css";
 
 const states: [value: string, name: string][] = [["", "Any status"], ["live", "Live"], ["draft", "Has a draft"], ["asked", "Waits for review"], ["approved", "Approved"], ["next", "Starts later"], ["gone", "Not offered any more"]];
 
-/** The records of every kind that belongs on this page, one view for each kind. */
+/** The records of every kind that belongs on this page, one view for each kind. An address from before a kind moved leads to where it is now. */
 function Lists({ page, title, about }: { page: string; title: string; about?: string }) {
   const { kind: code } = useParams();
   const kinds = useKinds();
@@ -20,6 +20,8 @@ function Lists({ page, title, about }: { page: string; title: string; about?: st
   const kind = code ? here.find((k) => k.code === code) : here[0];
   if (kinds.error) return <Page title={title}><Failed error={kinds.error} again={() => kinds.refetch()} /></Page>;
   if (!kinds.data) return <Page title={title}><Loading rows={8} /></Page>;
+  const moved = !kind && kinds.data.find((k) => k.code === code);
+  if (moved) return <Navigate to={pageOf(moved)} replace />;
   if (!kind) return <Page title="Not found"><Empty title="There is nothing at this address" /></Page>;
   return <Kinds key={kind.code} {...{ page, title, about, here, kind }} />;
 }
@@ -39,8 +41,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
   // How many hold a plan is counted by the members, not kept with the words about it.
   const held = useQuery({ queryKey: ["plans"], queryFn: () => ask(api.GET("/v1/plans")), enabled: kind.code === "plan", retry: false });
   const rows = q.data?.pages.flatMap((p) => p.items) ?? [];
-  const counts = q.data?.pages[0]?.counts ?? {};
-  const writes = useMay("content.write"), add = writes && !kind.ended && <Button kind="main" onClick={() => setAdding(true)}>{newOne(kind)}</Button>;
+  const writes = useMay("content.write"), add = writes && <Button kind="main" onClick={() => setAdding(true)}>{newOne(kind)}</Button>;
   const pictures = kind.section === "say" && rows.some((r) => r.image);
   const columns: Column<Row>[] = [
     ...(kind.sold ? [{ name: "Price", phone: true, cell: (r: Row) => { const cadence = held.data?.find((p) => p.id === r.id)?.billing_cadence; return r.prices.length ? <>{range(r.prices)}{cadence && <small>{every[cadence]}</small>}</> : <span className="quiet">None</span>; } }] : []),
@@ -52,7 +53,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
   const narrowed = search || state || club;
   return (
     <Page title={title} about={about ?? kind.about} actions={(rows.length > 0 || narrowed) && add}>
-      {here.length > 1 && <Views label={title} items={here.map((k, n) => ({ to: n ? `${page}/${k.code}` : page, name: k.plural, count: counts[k.code] ? count(counts[k.code]!) : undefined, on: k === kind }))} />}
+      {here.length > 1 && <Views label={title} items={here.map((k, n) => ({ to: n ? `${page}/${k.code}` : page, name: k.plural, on: k === kind }))} />}
       {(rows.length > 7 || text || state) && (
         <Search label={`Search ${kind.plural.toLowerCase()}`} hint={`Search ${kind.plural.toLowerCase()}`} value={text} onChange={setText}>
           <select aria-label="Status" value={state} onChange={(e) => setState(e.target.value)}>{states.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>
@@ -60,7 +61,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
       )}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={6} /> : !rows.length ? (
         narrowed ? <Empty title="Nothing matches" action={text || state ? <Button onClick={() => { setText(""); setState(""); }}>Show all</Button> : undefined}>{club && !text && !state ? "Nothing here is for the club chosen above." : "Try another word or status."}</Empty>
-          : <Empty title={kind.ended ? `No ${kind.plural.toLowerCase()} here` : `No ${kind.plural.toLowerCase()} yet`} action={add}>{!kind.ended && kind.about}</Empty>
+          : <Empty title={`No ${kind.plural.toLowerCase()} yet`} action={add}>{kind.about}</Empty>
       ) : (
         <div className={pictures ? "with-pictures" : undefined}>
           <List
@@ -75,8 +76,11 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
   );
 }
 
-export const Sell = () => <Lists page="/plans" title="What you sell" />;
+export const Sell = () => <Lists page="/plans" title="Products" />;
 export const Prices = () => <Lists page="/prices" title="Prices" />;
-export const Rules = () => <Lists page="/rules" title="Rules" />;
-export const Kept = () => <Lists page="/kept" title="Kept to read" about="Papers are written under Documents now, and messages under Messages. What was written here before can be read, and nobody changes it." />;
-export const Website = () => <Lists page="/website" title="Pages and news" about="What people read on your website and in your app." />;
+export const Discounts = () => <Lists page="/discounts" title="Discounts" />;
+export const TaxCodes = () => <Lists page="/settings/tax-codes" title="Tax and account codes" />;
+export const ClubHours = () => <Lists page="/settings/club-hours" title="Club hours" />;
+export const Rules = () => <Lists page="/rules" title="Policies" />;
+export const Kept = () => <Lists page="/kept" title="Kept to read" about="Papers are written under Signatures now, and messages under Messages. What was written here before can be read, and nobody changes it." />;
+export const Website = () => <Lists page="/website" title="Website and news" about="What people read on your website and in your app." />;

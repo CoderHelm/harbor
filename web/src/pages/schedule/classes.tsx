@@ -2,9 +2,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useToday } from "../../club";
-import { many } from "../../format";
+import { length, many } from "../../format";
 import { useMay } from "../../session";
-import { Button, Dialog, Empty, Failed, IconButton, LinkButton, Loading, Page, Problem, Section, toast, useKeys } from "../../ui";
+import { Button, Dialog, Either, Empty, Failed, Filters, IconButton, LinkButton, Loading, Page, Problem, Section, TextButton, toast, useKeys } from "../../ui";
 import { ClassForm, type Start } from "./class-form";
 import { changeSession, dayName, daySpan, fresh, longDay, putAhead, spanKey, useLists, useNarrow, useOneClub, useSpan } from "./data";
 import { Grid, trouble } from "./grid";
@@ -17,7 +17,7 @@ import "../schedule.css";
 
 /** The timetable: a day as a list, or the week as a grid. */
 export function Classes() {
-  const { clubs, club, id, chosen, choose } = useOneClub();
+  const { club, id } = useOneClub();
   const [query, setQuery] = useSearchParams();
   const set = (name: string, value?: string) => setQuery((q) => { if (value) q.set(name, value); else q.delete(name); return q; }, { replace: true });
   const here = useToday(id);
@@ -38,19 +38,17 @@ export function Classes() {
     { key: "w", says: view === "week" ? "Show one day" : "Show the week", run: () => set("view", view === "week" ? undefined : "week") },
   ]);
   const shown = useMemo<Timetable | undefined>(() => span.data && { ...span.data, sessions: span.data.sessions.filter((s) => (!coach || s.staff.some((x) => x.instructor_id === coach)) && (!room || s.space_id === room)) }, [span.data, coach, room]);
-  if (!club) return <Page title="Classes">{span.isPending && <Loading />}</Page>;
+  if (!club) return <Page title="Calendar">{span.isPending && <Loading />}</Page>;
 
   const inView = (shown?.sessions ?? []).filter((s) => s.state !== "cancelled" && (view === "week" || dayOf(s.starts_local) === day));
   const booked = inView.reduce((n, s) => n + s.taken, 0);
   const planned = span.data?.planned ?? 0;
-  const about = shown && <>{inView.length ? `${many(inView.length, "class", "classes")}, ${many(booked, "person", "people")} booked` : "No classes"}{chosen || clubs.length < 2 ? "." : ` at ${club.name}.`}{planned > 0 && ` ${many(planned, "planned class", "planned classes")} ahead ${planned === 1 ? "is" : "are"} not public yet.`}</>;
+  const about = shown && `${inView.length ? `${many(inView.length, "class", "classes")}, ${many(booked, "person", "people")} booked.` : "No classes."}${planned > 0 ? ` ${many(planned, "planned class is", "planned classes are")} not public yet.` : ""}`;
+  const now = span.data?.now_local.slice(0, 10) ?? here;
   const alone = (d: string) => `?${new URLSearchParams({ ...Object.fromEntries([...query].filter(([name]) => name !== "view")), day: d })}`;
   const back = <IconButton icon="back" label="Week before" onClick={() => set("day", shift(day, -7))} />, next = <IconButton icon="next" label="Next week" onClick={() => set("day", shift(day, 7))} />;
   return (
     <Page title={view === "week" ? daySpan(from, to) : longDay(day)} beside={view === "week" && <nav className="weeks" aria-label="Weeks">{back}{next}</nav>} about={about} actions={<>
-      {!chosen && clubs.length > 1 && <select aria-label="Club" value={id} onChange={(e) => choose(e.target.value)}>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
-      <select aria-label="Coach" value={coach} onChange={(e) => set("coach", e.target.value)}><option value="">All coaches</option>{lists.coaches.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
-      <select aria-label="Room" value={room} onChange={(e) => set("room", e.target.value)}><option value="">All rooms</option>{lists.spaces.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
       {writes && planned > 0 && <Button onClick={() => setPublishing(true)}>Publish</Button>}
       {writes && <Button kind="main" onClick={() => setAdding({ local: `${day}T09:00`, space: room || undefined, coach: coach || undefined })}>Add a class</Button>}
     </>}>
@@ -65,10 +63,10 @@ export function Classes() {
         ))}</ol>
         {next}
       </nav>}
-      <p className="day-links">
-        <button type="button" className="link" onClick={() => set("view", view === "week" ? undefined : "week")}>{view === "week" ? "Show one day" : "Show the week"}</button>
-        {(day !== (span.data?.now_local.slice(0, 10) ?? here)) && <button type="button" className="link" onClick={() => set("day")}>Go to today</button>}
-      </p>
+      <Filters first={<Either label="Show" value={view} of={[["day", "Day"], ["week", "Week"]]} onChange={(v) => set("view", v === "week" ? v : undefined)} />} results={!days.includes(now) || (view === "day" && day !== now) ? <TextButton onClick={() => set("day")}>Go to today</TextButton> : undefined}>
+        <select aria-label="Coach" value={coach} onChange={(e) => set("coach", e.target.value)}><option value="">All coaches</option>{lists.coaches.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+        <select aria-label="Room" value={room} onChange={(e) => set("room", e.target.value)}><option value="">All rooms</option>{lists.spaces.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+      </Filters>
       {span.error || lists.error ? <Failed error={span.error ?? lists.error} again={() => { void span.refetch(); lists.again(); }} />
         : !shown || !lists.ready ? <Loading rows={8} />
           : view === "week" && phone ? (!shown.sessions.length ? <Empty title={coach || room ? "Nothing here matches this week" : "Nothing in this week yet"} action={writes && <LinkButton to="/weekly">Set up weekly classes</LinkButton>} /> : days.map((d) => shown.sessions.some((s) => dayOf(s.starts_local) === d) && <Section key={d} title={longDay(d)}><Day table={shown} day={d} groups={lists.groups} open={open} onOpen={(s) => set("class", s.id)} filtered /></Section>))
@@ -92,7 +90,7 @@ function Day({ table: t, day, groups, open, filtered, onOpen, onAdd }: { table: 
         const wrong = trouble(s), over = endOf(s) <= now;
         return (
           <tr key={s.id} aria-current={open === s.id || undefined} className={over ? "over" : undefined}>
-            <td className="time"><b>{clockOf(s.starts_local)}</b><small>{s.minutes} min</small></td>
+            <td className="time"><b>{clockOf(s.starts_local)}</b><small>{length(s.minutes)}</small></td>
             <th scope="row"><button type="button" className="opens" onClick={() => onOpen(s)}>{s.name}</button><small>{s.state === "planned" ? "Planned, not public" : groups.get(s.group_id)}</small></th>
             <td className="coach">{wrong ? <Problem>{wrong}</Problem> : s.staff.map((x) => x.name).join(", ")}</td>
             <td className="room">{s.space ?? "No room"}</td>

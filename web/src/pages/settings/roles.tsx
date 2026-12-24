@@ -1,13 +1,14 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import api, { Failure, once, sure } from "../../api";
+import api, { Failure, sure } from "../../api";
+import { useKept } from "../../kept";
 import { useClub } from "../../club";
 import { many } from "../../format";
 import { type Session, useSession } from "../../session";
 import { Button, Choose, Dialog, Failed, Field, LinkButton, List, Loading, Page, Section, Empty, toast, useFirstWrong, useLine } from "../../ui";
 import { canGive, Changes, RightsPicker, type Role, useClubs, useRoles, useStaff } from "./parts";
-import { clubNames, grouped, why } from "./rights";
+import { clubNames, grouped, right, why } from "./rights";
 
 const people = (r: Role) => `${many(r.people, "person", "people")}${r.groups ? ` and ${many(r.groups, "group")}` : ""}`;
 const everywhere = (s?: Session) => s?.permissions["staff.manage"] === null;
@@ -32,14 +33,32 @@ function Matrix({ label, head, every, cells, plain }: { label: string; head: Rea
   );
 }
 
+/** A permission that is new in Harbor and suggested for this role. Either answer saves the role, and it is not asked again. */
+function Offer({ role }: { role: Role }) {
+  const client = useQueryClient();
+  const answer = useKept(
+    (permissions: string[], key) => sure(() => api.PUT("/v1/roles/{id}", { params: { path: { id: role.id }, header: { "If-Match": `"${role.version}"` } }, headers: key, body: { name: role.name, about: role.about, permissions } })),
+    (_, permissions) => { for (const kind of ["roles", "session", "audit"]) client.invalidateQueries({ queryKey: [kind] }); toast(permissions.length > role.permissions.length ? "Role saved." : `${role.name} stays as it is.`); },
+  );
+  const lacks = role.offered.map((p) => right(p)).map((w) => (w.charAt(0).toLowerCase() + w.slice(1)).replace(" and ", " or ")).join(", ");
+  return (
+    <div className="section" role="group" aria-label={`New for ${role.name}`}>
+      <p>{role.name} cannot {lacks} yet. Allow it?</p>
+      {answer.error && <Failed error={answer.error} />}
+      <div className="actions"><Button busy={answer.isPending} onClick={() => answer.mutate([...role.permissions, ...role.offered])}>Allow</Button><Button kind="plain" disabled={answer.isPending} onClick={() => answer.mutate(role.permissions)}>Not now</Button></div>
+    </div>
+  );
+}
+
 export function Roles() {
   const [roles, session] = [useRoles(), useSession()];
   const all = roles.data?.roles ?? [];
   return (
-    <Page title="Roles" about="What each role can do. Change a person's role under Users."
+    <Page title="Roles" about="What each role can do. Change a person's role under Staff."
       actions={<><LinkButton to="/settings/roles/check">Check a person</LinkButton>{everywhere(session.data) && <LinkButton kind="main" to="/settings/roles/new">Add a role</LinkButton>}</>}>
       {roles.error ? <Failed error={roles.error} again={() => roles.refetch()} /> : !roles.data ? <Loading rows={12} /> : (
         <>
+          {everywhere(session.data) && all.filter((r) => r.offered.length > 0 && canGive(session.data, r, roles.data.permissions)).map((r) => <Offer key={r.id} role={r} />)}
           <div className="all-roles">
             <Matrix label="What each role can do" every={roles.data.permissions} cells={(p) => all.map((r) => r.everything || r.permissions.includes(p))}
               head={all.map((r) => <th key={r.id} scope="col"><Link to={`/settings/roles/${r.id}`}>{r.name}</Link><small>{people(r)}</small></th>)} />
@@ -84,16 +103,16 @@ function Edit({ role, from, every, session }: { role?: Role; from?: Role; every:
   const [form, setForm] = useState(start);
   const [removing, setRemoving] = useState(false);
   const settle = (said: string) => { for (const key of ["roles", "session", "audit"]) client.invalidateQueries({ queryKey: [key] }); toast(said); go("/settings/roles"); };
-  const save = useMutation({
-    mutationFn: () => { const key = once(); return role
+  const save = useKept(
+    (_: void, key) => role
       ? sure(() => api.PUT("/v1/roles/{id}", { params: { path: { id: role.id }, header: { "If-Match": `"${role.version}"` } }, headers: key, body: form }))
-      : sure(() => api.POST("/v1/roles", { headers: key, body: form })); },
-    onSuccess: () => settle(role ? "Role saved." : `${form.name.trim()} is added.`),
-  });
-  const remove = useMutation({
-    mutationFn: () => { const key = once(); return sure(() => api.DELETE("/v1/roles/{id}", { params: { path: { id: role!.id } }, headers: key })); },
-    onSuccess: () => settle(`${role!.name} is deleted.`),
-  });
+      : sure(() => api.POST("/v1/roles", { headers: key, body: form })),
+    () => settle(role ? "Role saved." : `${form.name.trim()} is added.`),
+  );
+  const remove = useKept(
+    (_: void, key) => sure(() => api.DELETE("/v1/roles/{id}", { params: { path: { id: role!.id } }, headers: key })),
+    () => settle(`${role!.name} is deleted.`),
+  );
   const top = useFirstWrong(save.error);
   const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
   const diff = (a: string[], b: string[]) => every.filter((p) => a.includes(p) && !b.includes(p)).map((permission) => ({ permission, at: null }));
@@ -102,6 +121,7 @@ function Edit({ role, from, every, session }: { role?: Role; from?: Role; every:
   const submit = (e: FormEvent) => { e.preventDefault(); if (role && !changed) go("/settings/roles"); else if (!save.isPending) save.mutate(); };
   return (
     <Page title={role ? role.name : "Add a role"} about={role && (holders ? `${holders} ${role.people + role.groups === 1 ? "has" : "have"} this role.` : "Nobody has this role.")} actions={role && copy(role, session)}>
+      {role && role.offered.length > 0 && <Offer role={role} />}
       <form className="narrow" noValidate ref={top} onSubmit={submit}>
         <Field label="Name" value={form.name} error={wrong("name")} maxLength={80} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <Field label="What it is for" optional value={form.about} error={wrong("about")} onChange={(e) => setForm({ ...form, about: e.target.value })} />

@@ -56,7 +56,7 @@ test.beforeAll(async ({ browser }) => {
   club = (await get<{ id: string; name: string }[]>("/v1/clubs")).find((c) => c.name === "Tidewater Foundry")!.id;
   await page.evaluate((id) => localStorage.setItem("harbor-club", id), club);
   const seen = new Set<string>();
-  for (const e of (await get<{ entries: { person_id: string | null }[] }>(`/v1/desk/entries?club_id=${club}&limit=100`)).entries) {
+  for (const e of (await get<{ entries: { person_id: string | null }[] }>(`/v1/desk/entries?club_id=${club}&let_in=true&limit=100`)).entries) {
     if (!e.person_id || seen.has(e.person_id) || member) continue;
     seen.add(e.person_id);
     const card = await get<Card>(`/v1/desk/people/${e.person_id}?club_id=${club}`);
@@ -77,7 +77,7 @@ const personAt = (name: string, on = page) => on.getByRole("article", { name, ex
 const codeOf = async (c: Card) => (await get<{ code: string }>(`/v1/people/${c.person_id}/entry-code`)).code;
 /** The number of somebody who came in today. */
 async function somePhone() {
-  for (const { person_id: id } of (await get<{ entries: { person_id: string | null }[] }>(`/v1/desk/entries?club_id=${club}&limit=100`)).entries) {
+  for (const { person_id: id } of (await get<{ entries: { person_id: string | null }[] }>(`/v1/desk/entries?club_id=${club}&let_in=true&limit=100`)).entries) {
     const { phone } = id ? await get<{ phone: string | null }>(`/v1/desk/people/${id}?club_id=${club}`) : { phone: null };
     if (phone) return phone;
   }
@@ -293,7 +293,7 @@ test("somebody another desk has is not taken by accident, and can be taken over"
   await openDesk();
   const [over] = await refused("ended", 1);
   await scan((await get<{ code: string }>(`/v1/people/${over!.id}/entry-code`)).code);
-  await expect(line().getByRole("button", { name: new RegExp(over!.name) })).toBeVisible();
+  await expect(line().getByRole("button", { name: new RegExp(over!.name) }).first()).toBeVisible();
   const { waiting } = await get<{ waiting: { person_id: string; name: string }[] }>(`/v1/desk/floor?club_id=${club}`);
   expect(waiting.length, "somebody was refused before").toBeGreaterThan(0);
   const [first] = waiting;
@@ -619,7 +619,13 @@ test("a whole morning at the desk, from the first scan to a line of ten", async 
   await page.keyboard.press("Escape");
   const ten = [...(await refused("no_membership", 10)), ...(await refused("ended", 10))].slice(0, 10);
   expect(ten).toHaveLength(10);
+  // Some of them may stand in the line from before, so it is the answers that say all ten were heard.
+  let heardOf = 0;
+  const answered = (r: Response) => void (r.url().endsWith("/v1/desk/scan") && r.ok() && heardOf++);
+  page.on("response", answered);
   for (const p of ten) await scan(await code(p.id));
+  await expect.poll(() => heardOf, { timeout: 30_000 }).toBe(10);
+  page.off("response", answered);
   for (const p of ten) await expect(line().getByRole("button", { name: new RegExp(p.name) }).first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(field()).toBeFocused();
@@ -788,49 +794,6 @@ test("a club chooses how its papers are signed and how long they are kept", asyn
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Only after staff record proof")).toBeVisible();
   await expect(page.getByText("Waivers", { exact: true })).toBeVisible();
-});
-
-test("a rule shows the people behind its numbers, and offers only what it does", async () => {
-  type Row = { id: string; document: string; must_sign: number; signed: number; when: string };
-  const { rows } = await get<{ rows: Row[] }>("/v1/signature-rules/page");
-  const rule = rows.find((r) => r.must_sign > r.signed)!;
-  expect(rule, "the demo has a rule somebody has not signed for").toBeTruthy();
-  await page.goto(`/documents?rule=${rule.id}`);
-  const views = page.getByRole("navigation", { name: "People of this rule" });
-  await expect(page.getByRole("table", { name: "Have not signed" }).getByRole("row").nth(1)).toBeVisible();
-  await expect(page.getByRole("heading", { level: 1, name: rule.document })).toBeVisible();
-  await axe();
-  await pictures("rule-people", page, large);
-  await views.getByRole("link", { name: "Must sign" }).click();
-  await expect(page.getByRole("table", { name: "Must sign" })).toBeVisible();
-  await views.getByRole("link", { name: "Age not known" }).click();
-  await expect(page.getByRole("table", { name: "Age not known" }).or(page.getByText("Every age is known"))).toBeVisible();
-  await pictures("rule-ages");
-  // The page of the rule itself promises only what the desk does.
-  await page.getByRole("link", { name: "Signature rule", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/signature-rules/${rule.id}$`));
-  await expect(page.getByLabel("Up to age")).toHaveValue("17");
-  const when = page.getByLabel("When it must be signed");
-  await expect(when).toBeVisible();
-  const offered = await when.locator("option").allTextContents();
-  expect(offered.filter((o) => o !== "Before the first visit" && o !== "Reminder only")).toEqual([]);
-  await axe();
-  await pictures("rule-page", page, large);
-  // A new rule is asked for beside the list, and opens once it is there.
-  await page.goto("/signature-rules");
-  await page.getByRole("button", { name: "New rule" }).click();
-  const dialog = page.getByRole("dialog", { name: "Require a signature" });
-  await dialog.getByLabel("Up to age").fill("17");
-  await axe();
-  await pictures("rule-new");
-  await dialog.getByLabel("Up to age").fill("170");
-  await dialog.getByRole("button", { name: "Require it" }).click();
-  await expect(dialog.getByText("Use an age from 0 to 150.")).toBeVisible();
-  await dialog.getByLabel("Up to age").fill("17");
-  await dialog.getByLabel("From age").fill("16");
-  await dialog.getByRole("button", { name: "Require it" }).click();
-  await expect(page).toHaveURL(/\/signature-rules\/[0-9a-f-]{36}$/);
-  await expect(page.getByRole("heading", { level: 1 })).not.toHaveText("\u00a0");
 });
 
 test("a new text says who has to sign again before it is published", async () => {

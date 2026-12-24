@@ -92,7 +92,8 @@ async fn an_unpaid_bill_is_a_question_at_the_door_and_never_a_wall(pool: PgPool)
         assert!(d["plan"].is_string(), "the plan is there all the same: {d}");
     }
     // Staff let the person in with a reason, which stays with their name.
-    let let_in = |note: Value| p.post("/v1/desk/entries", json!({ "club_id": p.club, "person_id": p.ada, "let_in": true, "note": note }));
+    let manager = p.signed_in().await;
+    let let_in = |note: Value| manager.post("/v1/desk/entries", json!({ "club_id": p.club, "person_id": p.ada, "let_in": true, "note": note }));
     assert_eq!(let_in(Value::Null).await.status, 422);
     let r = let_in(json!("Pays on Friday")).await;
     assert_eq!((r.status.as_u16(), &r.body["overruled"], &r.body["note"]), (201, &json!(true), &json!("Pays on Friday")), "{}", r.body);
@@ -345,7 +346,15 @@ async fn codes_change_and_cards_end(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn letting_in_against_the_rules_needs_a_reason_and_can_be_taken_back(pool: PgPool) {
     let p = place(pool).await;
-    let ask = |let_in: bool, note: Value| p.post("/v1/desk/entries", json!({ "club_id": p.club, "person_id": p.ada, "let_in": let_in, "note": note }));
+    let body = |let_in: bool, note: Value| json!({ "club_id": p.club, "person_id": p.ada, "let_in": let_in, "note": note });
+    // It goes against the rules of the club, so it takes a person who may do that. The front desk alone may not, and no key may.
+    let front = with_person(&p.app, &["people.read", "desk.use"]).await;
+    assert_eq!(front.send("POST", "/v1/desk/entries", Some(body(true, json!("Trial day")))).await.status, 403);
+    assert_eq!(front.send("POST", "/v1/desk/entries", Some(body(false, json!("Came to the wrong club")))).await.status, 201);
+    assert_eq!(p.post("/v1/desk/entries", body(true, json!("Trial day"))).await.status, 403);
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM access.entry WHERE let_in").await, 0);
+    let manager = p.signed_in().await;
+    let ask = |let_in: bool, note: Value| manager.post("/v1/desk/entries", body(let_in, note));
     let r = ask(true, json!(null)).await;
     assert_eq!((r.status.as_u16(), r.body["field"].as_str()), (422, Some("note")));
     assert_eq!(ask(false, json!(" ")).await.status, 422);

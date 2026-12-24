@@ -1,7 +1,8 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import api, { ask, once, type Schemas } from "../../api";
+import api, { ask, onceFor, type Schemas } from "../../api";
 import { date, many, money, month, phone } from "../../format";
 import { useMay } from "../../session";
+import { useCan } from "../billing/shared";
 import { Button, Dialog, Facts, Failed, Field, Icon, Menu, PersonField, type Someone, TextButton, Tick, toast } from "../../ui";
 import { Say } from "../adult";
 import { inWords } from "../schedule/data";
@@ -53,9 +54,9 @@ function MemberNow({ card, answer, club, point, stray, onAssigned, onRead, onOpe
   const title = useRef<HTMLHeadingElement>(null);
   const [asking, setAsking] = useState<"in" | "out" | "lend">();
   const settle = useSettle(card, club, point, onRead);
-  const sells = useMay("memberships.sell", "memberships.write"), overrules = useMay("memberships.except"), books = useMay("bookings.write");
+  const can = useCan(club.id), sells = can("memberships.sell"), overrules = can("memberships.except"), books = can("bookings.write");
   const reread = () => onRead(id);
-  const undo = async (e: Visit) => { await ask(api.POST("/v1/desk/entries/{id}/undo", { params: { path: { id: e.id } }, headers: once() })); onDone({ ...answer, entry: undefined, again: false }); };
+  const undo = async (e: Visit) => { await ask(api.POST("/v1/desk/entries/{id}/undo", { params: { path: { id: e.id } }, headers: onceFor(e.id, 1) })); onDone({ ...answer, entry: undefined, again: false }); };
   const write = useChange((body: { let_in: boolean; note?: string }, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: point, person_id: id, ...body } })), {
     done: (made) => {
       setAsking(undefined);

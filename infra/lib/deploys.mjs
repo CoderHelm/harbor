@@ -54,7 +54,7 @@ function parts({ name, id, making }) {
     // These carry the stack's name, so the name is the limit.
     named: [
       arn("lambda", `function:${name}-*`), arn("sqs", `${name}-*`), arn("sns", `${name}-*`), arn("events", `event-bus/${name}`), arn("events", `rule/${name}-*`),
-      arn("logs", `log-group:/aws/*/${name}*`), arn("cloudwatch", `alarm:${name}-*`),
+      arn("logs", `log-group:/aws/*/${name}*`), arn("cloudwatch", `alarm:${name}-*`), iam(`dashboard/${name}`).replace(":iam:", ":cloudwatch:"),
       arn("rds", `*:${name}`), arn("rds", `*:${name}-*`),
       arn("wafv2", `global/webacl/${name}/*`), cloudfront(`function/${name}-*`),
       // AWS's own things that a database and a firewall start from.
@@ -105,7 +105,7 @@ function service(stage) {
   return policy(
     allow(["lambda", "sqs", "sns", "events", "logs", "cloudwatch", "rds", "wafv2", "cloudfront", ...(at.id === "Hosted" ? ["ses"] : [])].map((s) => `${s}:*`), p.named),
     // How this stack's email is sent and where it is told what came back. Not the sending.
-    allow(["ses:*ConfigurationSet*", "ses:*ag*Resource"], arn("ses", `configuration-set/${at.name}`)),
+    allow(["ses:*Configuration*", "ses:*ag*"], arn("ses", `configuration-set/${at.name}`)),
     // The buckets themselves, and of what is in them only the program and the template.
     allow(["s3:CreateBucket", "s3:DeleteBucket*", "s3:GetBucket*", "s3:Get*Configuration", "s3:List*", "s3:PutBucket*", "s3:Put*Configuration", "s3:*agResource"], p.buckets),
     allow("s3:GetObject", [bucket(`${at.name}-release-*/*`), bucket("harbor-install-${AWS::AccountId}-*/*")]),
@@ -168,6 +168,8 @@ const website = policy(
   allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], bucket("harbor-site-${AWS::AccountId}/*")),
   allow(["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation", "cloudfront:GetDistribution", "cloudfront:GetDistributionConfig", "cloudfront:UpdateDistribution", "cloudfront:ListTagsForResource"], cloudfront("distribution/${SiteDistribution}")),
   allow(["cloudfront:DescribeFunction", "cloudfront:GetFunction", "cloudfront:UpdateFunction", "cloudfront:PublishFunction", "cloudfront:ListTagsForResource"], cloudfront("function/harbor-site-*")),
+  // The one policy with the website's headers. Others in the account belong to other products.
+  allow("cloudfront:UpdateResponseHeadersPolicy", cloudfront("response-headers-policy/${SiteHeaders}")),
   // To change the distribution, CloudFormation first reads what it refers to.
   allow(["cloudfront:GetOriginAccessControl", "cloudfront:GetResponseHeadersPolicy"], "*"),
 );
@@ -188,6 +190,7 @@ export function deploys() {
       Making: { Type: "String", Default: "none", AllowedValues: ["none", ...STAGES], Description: "The stack GitHub is about to make for the first time. Set it back to none when the stack is there." },
       Zone: text("The id of the Route 53 zone of the addresses below.", "^$|^Z[A-Z0-9]{1,31}$"),
       SiteDistribution: text("The id of the website's CloudFront distribution. Empty: no role for the website.", "^$|^E[A-Z0-9]{5,31}$"),
+      SiteHeaders: text("The id of the website's policy for headers in CloudFront. Needed with SiteDistribution.", "^$|^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"),
       ...perStage(({ id, name }, stage) => ({
         // AWS makes a certificate for a name of up to 64 characters. The policies have room for that.
         [`${id}Host`]: { ...text(`The address of ${name}. Empty: no roles for ${stage}.`, HOST), MaxLength: 64 },
@@ -197,6 +200,7 @@ export function deploys() {
     },
     Rules: {
       Region: { Assertions: [{ Assert: { "Fn::Equals": [ref("AWS::Region"), "us-east-1"] }, AssertDescription: "Harbor's own address needs a certificate from us-east-1, so its stacks and these roles are there." }] },
+      Website: { Assertions: [{ Assert: { "Fn::Or": [{ "Fn::Equals": [ref("SiteDistribution"), ""] }, filled("SiteHeaders")] }, AssertDescription: "Fill in SiteHeaders, the policy for the website's headers. infra/deploys/README.md says where it is." }] },
       Zone: { Assertions: [{ Assert: { "Fn::Or": [{ "Fn::And": [{ "Fn::Equals": [ref("DemoHost"), ""] }, { "Fn::Equals": [ref("HostedHost"), ""] }] }, filled("Zone")] }, AssertDescription: "Fill in Zone, the zone the addresses are in." }] },
     },
     Conditions: {

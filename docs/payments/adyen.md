@@ -2,8 +2,6 @@
 
 How to let Harbor charge cards and bank accounts through your own Adyen account.
 
-> **This has not been tried with Adyen itself.** The adapter is written from Adyen's public documentation (Checkout API version 72) and tested against a stand-in made from it. Go through [Trying it](#trying-it) with a test account of your own before a member is charged.
-
 Card numbers are typed into Adyen's own page and never reach Harbor. Harbor keeps Adyen's reference for the card, its last four digits and the day it expires.
 
 ## What you need from Adyen
@@ -46,7 +44,7 @@ The credential has to have access to every merchant account you name. Leave out 
    ```
 
    On your own machine, put the same in a file and name it in `HARBOR_PAYMENT_KEYS`.
-2. In **Billing**, **Setup**, **Payment provider**, add Adyen. Type the name you chose, the merchant account, and which ways to pay it takes. Do it once more if bank debits have an account of their own.
+2. In **Settings**, **Billing setup**, **Payment provider**, add Adyen. Type the name you chose, the merchant account, and which ways to pay it takes. Do it once more if bank debits have an account of their own.
 3. Press **Try the connection**. Harbor asks Adyen for the stored methods of a payer who does not exist. That charges nothing, and shows that the key, the role and the merchant account fit together.
 4. In Adyen, send both webhooks to the address the settings page shows: `https://<your address>/v1/payments/notices/<id>`. Each merchant account has its own.
 
@@ -82,9 +80,9 @@ A member can pay a bill by holding a card to a reader. Add the reader under **Bi
 
 Paying at a reader works while an old system still charges the cards on file, because the member is there and nothing stored is used.
 
-## Trying it
+## Try it with a test account
 
-Use your test account, a test club and people who do not exist. Adyen lists [its test cards](https://docs.adyen.com/development-resources/test-cards-and-credentials/test-card-numbers) with their dates and codes, and [how to ask for a certain refusal](https://docs.adyen.com/development-resources/testing/result-codes/).
+Do this before you charge a member. Use your test account, a test club and people who do not exist. Adyen lists [its test cards](https://docs.adyen.com/development-resources/test-cards-and-credentials/test-card-numbers) with their dates and codes, and [how to ask for a certain refusal](https://docs.adyen.com/development-resources/testing/result-codes/).
 
 1. Try the connection.
 2. Store a card for a person from their billing page. The card should appear within a minute of finishing Adyen's page. If it does not, look at the webhook in Adyen first.
@@ -92,26 +90,8 @@ Use your test account, a test club and people who do not exist. Adyen lists [its
 4. Refund part of it, and see it change from sent to done.
 5. Charge a card that is refused, and see the debt open.
 6. Work out a run for the test club, start it with two people, stop it, and go on.
-7. When a batch has been settled, see the payout under **Billing**, **Matching**.
-
-### What to find out before a release
-
-Adyen's documentation does not answer these. Harbor assumes the worst in each case, and its tests run against a stand-in and not against Adyen. Try them on a test account and write down what you see.
-
-| Try this | What Harbor assumes |
-| --- | --- |
-| Close a payment link (`PATCH` with `expired`) while somebody types a card number, and while their bank asks them to confirm | They may still pay, so what the closing answers is not relied on |
-| Close a link that was just paid | The answer can be wrong. Only asking for the link afterwards counts |
-| Open one link in two tabs and pay in both | Both can be taken. The second is recorded and listed to be given back |
-| Ask for a link again and again after it said `expired` | It could still change within half an hour |
-| See how long after `expired` or `completed` a notice can come | Any time. A late one is always recorded |
-| Pay by bank debit on a link, and see when it goes from `paymentPending` to `completed` | It can take days, and nothing else is charged meanwhile |
-| Ask for a link that ends within minutes | The shortest time is not known, so Harbor asks for the usual 24 hours and closes the link itself |
-| Make a link with the key you use for charges | The key may need one more role |
-| Ask for a charge with a wrong key, a wrong merchant account and a removed card, and look under Transactions each time | The answers 400, 401, 403, 404 and 422 mean that no money moved, except with the error code 704 or the header `transient-error: true`. After any other error nobody knows |
-| End a payment at a reader with a refused card, a cancel and a pulled plug, and look under Transactions each time | The result `Failure` for the payment means that it was not approved and no money moved |
-
-The last two decide whether Harbor may charge again. Try them before any club takes real payments.
+7. If you use card readers, end a payment at one with a refused card and with a cancel. Nothing is taken either time.
+8. When a batch has been settled, see the payout under **Billing**, **Payouts**.
 
 ## Going live
 

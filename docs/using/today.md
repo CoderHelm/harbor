@@ -6,7 +6,7 @@ also: today dashboard home start tasks attention
 
 # The Today page
 
-**Today** is the page Harbor opens on. It has a line for each thing that needs attention, and says so when there is nothing.
+**Overview** is the page Harbor opens on. It has a line for each thing somebody should look at, and says so when there is nothing.
 
 ![The Today page with people who owe money, have no way to pay, or have nobody who can sign](../images/today-light.webp)
 

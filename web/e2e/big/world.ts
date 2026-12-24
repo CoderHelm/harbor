@@ -28,7 +28,7 @@ export const plans = Array.from({ length: 400 }, (_, i) => {
   const some = i % 3 === 0 ? all.slice(0, 1 + (i % 4)) : all, amount_minor = base + ((i * 7) % 9) * 300, members = 200 + (h(i, 3) % 9000), rises = i % 17 === 4;
   return {
     id: `plan-${i}`, name: tier ? `${name} ${["", "Plus", "Early Bird", "Founders"][tier]}` : name, number: `P${1000 + i}`, amount_minor, currency: all[0]!.currency, every, clubs: some.map((x) => x.id),
-    where: some.length === 1 ? short(some[0]!.id) : some.length === all.length ? regions[r]![0] : `${some.length} clubs in ${regions[r]![0]}`, members, billed_minor: every === "yearly" ? Math.round((members * amount_minor) / 12) : members * amount_minor,
+    where: some.length === 1 ? short(some[0]!.id) : some.length === all.length ? regions[r]![0] : `${some.length} clubs in ${regions[r]![0]}`, members, fixed: h(i, 25) % Math.ceil(members / 12), billed_minor: every === "yearly" ? Math.round((members * amount_minor) / 12) : members * amount_minor,
     changes_on: rises ? "2027-02-01" : null, next_minor: rises ? amount_minor + 600 : null, joining_minor: i % 4 ? 4900 : 0, state: i % 29 === 7 ? "draft" : "live",
   };
 });
@@ -38,13 +38,18 @@ const statuses = ["active", "active", "active", "active", "active", "active", "a
 const MATEO = Math.floor((firsts.indexOf("Mateo") * perLast) / firsts.length) + 1;
 export function person(i: number) {
   const l = Math.floor(i / perLast), k = i - Math.ceil(l * perLast), first = firsts[Math.max(0, Math.min(firsts.length - 1, Math.floor((k * firsts.length) / perLast)))]!, last = lasts[l]!;
-  const his = i === MATEO, club = his ? clubs[3]! : of(clubs, h(i, 1)), status = his ? "active" : of(statuses, h(i, 2)), late = his || h(i, 4) % 41 === 0, plan = of(plans, h(i, 5));
+  const his = i === MATEO, club = his ? clubs[3]! : of(clubs, h(i, 1)), status = his ? "active" : of(statuses, h(i, 2)), late = his || h(i, 4) % 41 === 0, age = his ? 31 : 8 + (h(i, 6) % 70);
+  // A plan of their own region, and one for their age.
+  const family = age < 18 ? of([4, 5, 9], h(i, 5)) : age > 64 ? of([0, 2, 6, 9], h(i, 5)) : of(age < 26 ? [0, 1, 2, 3, 4] : [0, 1, 2, 4, 7, 8, 9], h(i, 5)), plan = plans[(h(i, 24) % 3) * 120 + club.region * 10 + family]!;
+  // Why it is not paid says what they pay with, and how often it was tried.
+  const why = !late ? null : his ? "expired" : of(["declined", "expired", "funds", "closed", "no_method"], h(i, 10)), card = !why || why === "no_method" ? null : why === "closed" ? "Bank account 8841" : of(["Visa 4417", "Mastercard 5520", "Visa 0119"], h(i, 18)), late_days = his ? 18 : late ? 3 + (h(i, 9) % 140) : 0;
+  const reach = h(i, 23) % 29;
   return {
     id: `p${i}`, name: `${first} ${last}`, number: String(1_000_000 + ((i * 7919) % 9_000_000)), status, plan: plan.name, plan_id: plan.id, club: club.name.replace("Tidewater ", ""), club_id: club.id, region: club.region,
-    phone: `+1212555${String(100 + (h(i, 7) % 9900)).padStart(4, "0")}`, email: `${first.replace(/[^A-Za-z]/g, "").toLowerCase()}.${last.replaceAll(" ", "").toLowerCase()}@example.com`,
-    owes_minor: late ? Math.round(3900 + ((h(i, 8) % 1000) / 1000) ** 4 * 128_000 + (h(i, 19) % 9) * 500) : 0, currency: club.currency, late_days: late ? 3 + (h(i, 9) % 140) : 0, why: late ? of(["declined", "expired", "funds", "closed", "no_method"], h(i, 10)) : null,
-    tries: late ? h(i, 15) % 5 : 0, told_on: late && h(i, 16) % 3 ? day(1 + (h(i, 17) % 30)) : null, card: late && h(i, 10) % 5 < 4 ? of(["Visa 4417", "Mastercard 5520", "Visa 0119", "Bank account 8841"], h(i, 18)) : null, invoices: late ? 1 + (h(i, 9) % 140 > 40 ? 1 : 0) : 0,
-    joined: day(20 + (h(i, 11) % 3600)), visit: status === "starts" ? null : day(h(i, 12) % (status === "active" ? 28 : 240)), age: 8 + (h(i, 6) % 70), needs: h(i, 13) % 67 === 0 ? "signature" : null, company: h(i, 14) % 9 === 0 ? "Saltmarsh Logistics" : null,
+    phone: reach === 1 ? null : `+1212555${String(100 + (h(i, 7) % 9900)).padStart(4, "0")}`, texts: reach > 9, email: reach < 3 && !his ? null : `${first.replace(/[^A-Za-z]/g, "").toLowerCase()}.${last.replaceAll(" ", "").toLowerCase()}@example.com`,
+    owes_minor: late ? Math.round(3900 + ((h(i, 8) % 1000) / 1000) ** 4 * 128_000 + (h(i, 19) % 9) * 500) : 0, currency: club.currency, late_days, why,
+    tries: his ? 4 : card ? 1 + (h(i, 15) % Math.min(4, 1 + Math.floor(late_days / 5))) : 0, told_on: late && h(i, 16) % 3 ? day(1 + (h(i, 17) % Math.min(30, late_days))) : null, card: his ? "Mastercard 5520" : card, invoices: late ? 1 + (late_days > 31 ? 1 : 0) : 0,
+    joined: his ? "2024-03-11" : day(160 + (h(i, 11) % Math.min(3400, (age - 5) * 365 - 160))), visit: status === "starts" ? null : day(h(i, 12) % (status === "active" ? 28 : 240)), age, needs: h(i, 13) % 67 === 0 ? "signature" : null, company: h(i, 14) % 9 === 0 ? "Saltmarsh Logistics" : null,
   };
 }
 export type Person = ReturnType<typeof person>;
@@ -64,7 +69,7 @@ export const coaches = Array.from({ length: 180 }, (_, n) => {
   return {
     id: `coach-${n}`, name: n === 2 || n === 27 ? "Maya Lund" : `${of(givens, h(n, 21))} ${of(bases, h(n, 22))}`, number: String(4000 + n * 7), group, state: null, can: group !== "busy" || n % 4 === 2, asks_reason: group === "not_qualified",
     detail: group === "likely" ? `${home}, ${often ? `taught this here ${often} times since October` : "can teach it, has not yet"}` : `${of(["Yoga", "Swimming", "Tennis", "Strength"], n)}, ${home}`,
-    problem: group === "busy" ? of(["Teaches Row 45 at Tidewater Foundry until 6:45 PM", "Away until Monday, December 28", "Works until 4:00 PM on Wednesdays", "Teaches elsewhere until 7:15 PM"], n) : group === "not_qualified" ? (n % 5 ? "No cycling certificate" : "Cycling certificate ran out on November 30") : null,
+    problem: group === "busy" ? of(["Teaches Row 45 at Tidewater Foundry until 9:45 AM", "Away until Monday, December 28", "Works from 11:00 AM on Wednesdays", "Teaches elsewhere until 10:15 AM"], n) : group === "not_qualified" ? (n % 5 ? "No cycling certificate" : "Cycling certificate ran out on November 30") : null,
   };
 });
 const groupOf = (n: number) => (n < 2 ? "g0" : n < 6 || n === 10 || n === 18 ? "g1" : n > 10 && n < 16 ? "g3" : "g2");
@@ -173,21 +178,42 @@ function found(what: string, q: URLSearchParams, seen: typeof clubs, may: Set<st
   return ok({ rows: hit.slice(0, ids ? 100 : limit), more: hit.length > limit });
 }
 
-type Pick = { ids?: string[]; list?: string; scope?: string; search?: string; where?: string[]; except?: string[] };
-/** Doing one thing to many: first what would happen, then a job. */
+type Pick = { ids?: string[]; list?: string; scope?: string; search?: string; sort?: string; where?: string[]; except?: string[] };
+/** Doing one thing to many: first what would happen, then a job. The numbers are the sums of the lines, and the lines are only those it is done to. */
 function bulk(action: string, said: Record<string, unknown>, may: Set<string> | null): Said {
   const pick = said.select as Pick, name = pick.list ?? (action.startsWith("plans") ? "plans" : "people"), list = lists[name]!, q = new URLSearchParams();
   if (pick.scope) q.set("scope", pick.scope);
   if (pick.search) q.set("search", pick.search);
+  if (pick.sort) q.set("sort", pick.sort);
   for (const w of pick.where ?? []) q.append("where", w);
   const rows = pick.ids ? pick.ids.map((id) => list.row(Number(id.split(/p(?:lan-)?/)[1]))) : Array.from(fits(name, q, may), list.row).filter((r) => !pick.except?.includes(r.id));
   if (!said.dry_run) return ok({ job_id: "j3" }, 202);
-  const sums = (of_: (r: Row) => number) => { const by = new Map<string, number>(); for (const r of rows) by.set(String(r.currency), (by.get(String(r.currency)) ?? 0) + of_(r)); return [...by].map(([currency, n]) => new Intl.NumberFormat("en-US", { style: "currency", currency }).format(n / 100)).join(", "); };
-  const left = (why: string, fits_: (r: Row) => boolean) => ({ why, count: rows.filter(fits_).length });
-  const cannot = (action === "unpaid.remind" ? [left("Reminded in the last 3 days", (r) => r.told_on != null && String(r.told_on) > day(4))] : action === "unpaid.charge" ? [left("No card that can be charged", (r) => r.why === "no_method" || r.why === "closed" || r.why === "expired")] : []).filter((c) => c.count);
-  const effect = action === "plans.price" ? [{ name: "Members who pay it", value: rows.reduce((n, r) => n + Number(r.members), 0).toLocaleString("en-US") }, { name: "More a month", value: sums((r) => Math.round((Number(r.billed_minor) * Number((said.set as { percent: number }).percent)) / 100)) }, { name: "Notice", value: "30 days before, by email" }]
-    : action === "people.message" ? [{ name: "Goes out", value: "Now, by email" }] : [{ name: "They owe", value: sums((r) => Number(r.owes_minor)) }, { name: action === "unpaid.remind" ? "Goes out" : "Charged", value: action === "unpaid.remind" ? "Now, by email and text message" : "Today, once" }];
-  return ok({ count: rows.length, can: rows.length - cannot.reduce((n, c) => n + c.count, 0), cannot, effect });
+  const show = String(said.show ?? "can"), limit = Number(said.limit ?? 5), coins = (n: number, currency: string) => new Intl.NumberFormat("en-US", { style: "currency", currency }).format(n / 100);
+  const total = (its: Row[], of_: (r: Row) => number) => { const by = new Map<string, number>(); for (const r of its) by.set(String(r.currency), (by.get(String(r.currency)) ?? 0) + of_(r)); return [...by].map(([currency, n]) => coins(n, currency)).join(", "); };
+  // Everybody is left out for one reason only, the first that holds.
+  const reasons: [string, string, (r: Row) => boolean][] = action === "plans.price" ? [["draft", "Not on sale yet", (r) => r.state === "draft"]] : [
+    ...(action === "unpaid.remind" ? [["told", "Reminded in the last 3 days", (r: Row) => r.told_on != null && String(r.told_on) > day(4)] as [string, string, (r: Row) => boolean]] : []),
+    ["unreachable", "No email, and no phone that may get text messages", (r) => !r.email && !(r.phone && r.texts)],
+  ];
+  const out = new Map(reasons.map(([key]) => [key, [] as Row[]])), can: Row[] = [];
+  for (const r of rows) (out.get(reasons.find(([, , fits_]) => fits_(r))?.[0] ?? "") ?? can).push(r);
+  const cannot = reasons.map(([key, why]) => ({ key, why, count: out.get(key)!.length })).filter((c) => c.count), shown = (out.get(show) ?? can).slice(0, limit);
+  if (action === "plans.price") {
+    const { percent, from } = said.set as { percent: number; from: string }, then = (r: Row) => Math.round((Number(r.amount_minor) * (1 + percent / 100)) / 100) * 100;
+    // What they would pay on that day without this change.
+    const else_ = (r: Row) => (r.changes_on && String(r.changes_on) <= from ? Number(r.next_minor) : Number(r.amount_minor)), pay = (r: Row) => Number(r.members) - Number(r.fixed);
+    const more = (r: Row) => Math.round(((then(r) - else_(r)) * pay(r)) / (r.every === "yearly" ? 12 : 1)), fixed = can.reduce((n, r) => n + Number(r.fixed), 0);
+    return ok({
+      count: rows.length, can: can.length, cannot,
+      effect: [{ name: "Members who pay it", value: can.reduce((n, r) => n + pay(r), 0).toLocaleString("en-US") }, ...(fixed ? [{ name: "Keep their price, by agreement", value: fixed.toLocaleString("en-US") }] : []), { name: "More a month", value: total(can, more) }, { name: "Notice", value: "30 days before, by email" }],
+      rows: shown.map((r) => ({ id: r.id, name: r.name, detail: r.where, was: coins(Number(r.amount_minor), String(r.currency)), value: coins(then(r), String(r.currency)), note: r.changes_on ? `Replaces ${coins(Number(r.next_minor), String(r.currency))}, planned for Feb 1, 2027` : null })),
+    });
+  }
+  const texts = can.filter((r) => !r.email).length, goes = { name: "Goes out", value: texts ? `${(can.length - texts).toLocaleString("en-US")} now by email, ${texts.toLocaleString("en-US")} by text message from 8 AM to 8 PM at their club` : "Now, by email" };
+  return ok({
+    count: rows.length, can: can.length, cannot, effect: action === "unpaid.remind" ? [{ name: "They owe", value: total(can, (r) => Number(r.owes_minor)) }, goes] : [goes],
+    rows: shown.map((r) => ({ id: r.id, name: r.name, detail: r.club, was: null, value: r.owes_minor ? coins(Number(r.owes_minor), String(r.currency)) : null, note: null })),
+  });
 }
 
 /** What the server would answer. `role` is who is signed in. */
@@ -207,6 +233,7 @@ export function answer(method: string, address: string, body: string | null, rol
   if (path === "schedule/setup") return ok(setup);
   if (path === "instructors") return ok(coaches.map((c) => ({ id: c.id, name: c.name, club_ids: ["club-0-3", "club-0-0"], state: "active", qualifications: [], hours: [], has_photo: false, next_week: 6, bio: null, staff_user_id: null, version: 1 })));
   if (path === "schedule") return ok({ club_id: q.get("club_id"), sessions: [], holds: [], busy: [], now_local: `${NOW}T17:52`, open_covers: 0, open_rentals: 0, planned: 0, time_zone: "America/New_York" });
+  if (path === "signature-rules" && method === "POST") return ok({ ...rules[0]!, ...sent(), id: "rule-1", state: "draft", signed: 0, changed_by: who.name, changed_at: `${NOW}T22:52:00Z`, version: 1 }, 201);
   const rule = rules.find((r) => path === `signature-rules/${r.id}` || path.startsWith(`signature-rules/${r.id}/`));
   if (rule && path.endsWith("/history")) return ok([
     { version: 3, at: rule.changed_at, by: rule.changed_by, approved_by: "Grace Lin", changes: [{ name: "Expires after", before: "24 months", after: "12 months" }] },
@@ -216,7 +243,7 @@ export function answer(method: string, address: string, body: string | null, rol
   if (rule && path.endsWith("/publish")) return ok({ ...rule, state: "live" });
   if (rule && method === "PATCH") return ok({ ...rule, ...sent(), state: rule.state === "draft" ? "draft" : "changed", changed_by: who.name, changed_at: `${NOW}T22:52:00Z`, version: rule.version + 1 });
   if (rule) return ok(rule);
-  if (path === "bulk") return ok(desk ? [] : ["people.message", "unpaid.remind", "unpaid.charge", "plans.price"]);
+  if (path === "bulk") return ok(desk ? [] : ["people.message", "unpaid.remind", "plans.price"]);
   if (path.startsWith("bulk/")) return bulk(path.slice(5), sent(), may);
   if (method !== "GET") return ok({ id: "done" }, 202);
   return { status: 404, body: { error: { code: "not_found", message: "There is no such address." } } };

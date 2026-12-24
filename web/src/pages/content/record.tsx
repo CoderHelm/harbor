@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { Navigate, Link, useLocation, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { placeOf } from "../../areas";
 import { useClub } from "../../club";
@@ -30,8 +30,10 @@ export function Entry() {
   const kind = kinds.data?.find((k) => k.code === item?.kind);
   const error = d.error ?? kinds.error;
   if (!item && error instanceof Failure && [400, 404].includes(error.status)) return <Page title="Not found"><Empty title="There is no such record" action={<LinkButton to="/plans">Go to what you sell</LinkButton>} /></Page>;
-  if ((!item || !kind) && error) return <Page title={placeOf(pathname)?.name ?? "What you sell"}><Failed error={error} again={() => { void d.again(); void kinds.refetch(); }} /></Page>;
+  if ((!item || !kind) && error) return <Page title={placeOf(pathname)?.name ?? "Products"}><Failed error={error} again={() => { void d.again(); void kinds.refetch(); }} /></Page>;
   if (!item || !kind) return <Page title={"\u00a0"}><Loading rows={8} /></Page>;
+  // An address from before its kind moved leads to where it is now.
+  if (!pathname.startsWith(`${pageOf(kind)}/`)) return <Navigate to={`${pageOf(kind)}/${kind.code}/${id}${view && `/${view}`}`} replace />;
   return <Opened item={item} kind={kind} d={d} view={view} />;
 }
 
@@ -100,8 +102,8 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
   ];
   const changes = draft?.changes.length ?? 0;
   const tabs = [
-    { to: base, name: kind.ended ? "Read" : "Edit", end: true },
-    ...(phone && !kind.ended ? [{ to: `${base}/preview`, name: "Preview", end: true }] : []),
+    { to: base, name: "Edit", end: true },
+    ...(phone ? [{ to: `${base}/preview`, name: "Preview", end: true }] : []),
     ...(draft && (item.live || item.later.length) ? [{ to: `${base}/changes`, name: "What changed", count: changes || undefined, end: true }] : []),
     { to: `${base}/history`, name: "History", end: true },
   ];
@@ -127,17 +129,17 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
         : view === "changes" ? !draft ? <Empty title="Nothing waits to be published" action={<LinkButton to={base}>Open {item.title || "it"}</LinkButton>}>There is no draft, so everything is as members see it.</Empty> : <Changes changes={draft.changes} back={item.may.write ? (c) => { const old = (item.live ?? item.later[0])?.values as { [f: string]: unknown } | undefined; d.set(c.field, old?.[c.field]); toast(`${c.label} is as it was.`); } : undefined} />
         : view === "preview" ? preview
         : view ? <Empty title="There is nothing at this address" /> : (
-          <div className={kind.ended ? "editor alone" : "editor"}>
+          <div className="editor">
             <fieldset disabled={!item.may.write} className="bare">
               <legend className="hidden">{kind.name}</legend>
-              <p className="saving quiet">{item.may.write ? <><span role="status">{said}</span> Members see nothing until it is published.</> : kind.ended ? "This is kept to read. It is written somewhere else now." : "You can look at this and not change it."}{draft?.release && <> Goes out with <Link className="link" to={`/changes/releases/${draft.release.id}`}>{draft.release.name}</Link>.</>}</p>
+              <p className="saving quiet">{item.may.write ? <><span role="status">{said}</span> Members see nothing until it is published.</> : "You can look at this and not change it."}{draft?.release && <> Goes out with <Link className="link" to={`/changes/releases/${draft.release.id}`}>{draft.release.name}</Link>.</>}</p>
               <Form fields={kind.fields} values={d.values} currency={currency} epoch={d.epoch} wrong={wrong}
                 set={(f, v) => { setTouched((t) => (t.has(f) ? t : new Set(t).add(f))); d.set(f, v); }}
                 aside={(f) => d.clashes.filter((c) => c.field === f).map((c) => <Both key={c.field} clash={c} who={other} onChoose={(mine) => d.settle(c, mine)} />)}>
                 {kind.sold && <Around item={item} address={address} add={(add, at) => setOpen({ add, clubs: at })} />}
               </Form>
             </fieldset>
-            {!phone && !kind.ended && <aside aria-label="Preview">{preview}</aside>}
+            {!phone && <aside aria-label="Preview">{preview}</aside>}
           </div>
         )}
       {open === "send" && <Note title="Send for review" label="What should they know?" hint="Somebody who did not write any of it has to approve it." button="Send" onClose={close} run={async (note) => { fresh(await act.ask(item.id, draft!.version, note)); toast("Sent for review."); }} />}

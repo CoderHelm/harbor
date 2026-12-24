@@ -12,11 +12,12 @@ Staff use this all day, often with someone standing in front of them. It should 
 
 ## Design system
 
-- **Frame.** A black bar with the areas, and a white one below it with the pages of the open area and the club somebody works in. On a phone the areas are behind a menu button. Every page is one line in `web/src/areas.tsx`; the bars, the menu, the search and the addresses all read it.
-- **Type.** One family, Inter. A page title is 28 pixels, a section title 17, text 14 with a mouse and 15 on a phone, and small text 13. Nothing is smaller, and nothing is bolder than 600. Digits have equal widths, so money, dates and counts line up.
+- **Frame.** A menu at the left with the areas and their pages, and one thin bar on top with the club somebody works in, the search, what waits for approval, and the account. The settings have a menu of their own, with a search. The menu can be folded, starts folded on a tablet except in the settings, and is behind a button on a phone. It shows only what somebody may open. Every page is one line in `web/src/areas.tsx`; the menu, the search and the addresses all read it.
+- **Choosing.** Whatever can be long, such as clubs, coaches and classes, is found by typing. A list to pick from is only for a few things that never grow.
+- **Type.** One family, Inter. A page title is 20 pixels, a section title 14, text 14 with a mouse and 15 on a phone, and small text 13. Nothing is smaller, and nothing is bolder than 600. Digits have equal widths, so money, dates and counts line up.
 - **Color.** Neutral greys, defined once for light and once for dark in `web/src/styles.css`. Blue is for links and for the button that moves money or finishes a job. Red is for a problem, in words. Green is only the answer at the front desk. There is no other color, and a status is always a word.
 - **Rows.** A list is plain rows: a bold first line, a quiet second one, a thin line between. Facts are a label and a value. A box with a border is only for one thing that needs doing now.
-- **Space.** 1728 pixels wide at most, and the page uses them. Space and a black line separate sections, not boxes.
+- **Space.** A page uses the whole window beside the menu. Space and a black line separate sections, not boxes.
 - **Buttons.** One black button on a page, for its main action.
 - **Motion.** Almost none, and none when the reader asks for less.
 - **Words.** Short and plain, in sentence case. A button says what happens. An error says what to do next.
@@ -28,51 +29,54 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Screen | Purpose | |
 | --- | --- | --- |
 | Sign in | The ways that are on, a one time link on your own machine, a lock screen | built |
-| Today | Who needs attention, how the clubs stand, what changed last | built |
+| Overview | Who needs attention, how the clubs stand, what changed last | built |
 | Members | Find anyone by name, email, phone or card number | built |
 | Member | One page for the person: memberships and what can be done to them, household, balance, contacts, notes, blocks, history with what is planned | built |
 | Member, Payments | What the person owes and why, how they pay, every bill and payment, and taking money at the desk | built |
 | Member, Make one of two records | Two records side by side, what is kept of each, and why it is one person | built |
 | Members, Sell a membership | Who, which plan, from when, who pays, and the first payment beside it | built |
-| Members, Coming changes | What is about to happen, by day, with a way to stop it | built |
+| Members, Scheduled changes | What is about to happen, by day, with a way to stop it | built |
 | Members, Companies | Agreements, and the people a company says it employs | built |
-| Plans, Price increases | A new price for everybody on a plan, looked at and corrected before it is planned | built |
-| Plans, What you sell | Plans, packs, services, fees, shop items and what they allow, with price, members and status | built |
-| Plans, Prices | Prices, price rules and offers, accounting | built |
-| Plans, Rules | Freezes, cancellations, unpaid balances, bookings | built |
-| Plans, Changes | What waits for a second person, releases, and a calendar of what goes out when | built |
-| Website, Pages and news | Pages, news, clubs and hours | built |
-| Website, Images | The image library, each image with words for people who cannot see it | built |
+| Products, Price changes | A new price for everybody on a plan, looked at and corrected before it is planned | built |
+| Products, Products | Plans, packs, services, fees, shop items and what they allow, with price, members and status | built |
+| Products, Prices | Prices | built |
+| Products, Discounts | Discounts, codes and other price rules | built |
+| Products, Policies | Freezes, cancellations, unpaid balances, bookings | built |
+| Approvals | What waits for a second person, releases, and a calendar of what goes out when | built |
+| Settings, Club hours | Where each club is, when it is open and how to reach it | built |
+| Settings, Website and news | Pages and news, for an organization that has its website on | built |
+| Settings, Images | The image library, each image with words for people who cannot see it | built |
 | One record | One form for every kind, beside what somebody would see and pay at a club, on a day. What changed, every version, publish now or from a day | built |
 | Settings, Move data | Bring files, check, preview, load, reconcile, take data out | built |
 | Settings, Activity | The audit log in words | built |
 | Settings, Updates | The running version and the next one | built |
 | Front desk | Scan, see, let in or turn away, sell, count the drawer | built |
-| Entries | Who came in, and who was not let in | built |
-| Desk sales | Receipts, returns and cash drawers | built |
-| Stock | What is sold, counts, deliveries and what is running low | built |
-| Documents | Who still has to sign, the texts, letters and what must be signed | built |
+| Front desk, Check-ins | Who came in, and who was not let in | built |
+| Front desk, Sales | Receipts, returns and cash drawers | built |
+| Front desk, Stock | What is sold, counts, deliveries and what is running low | built |
+| Members, Signatures | Who still has to sign, the texts, letters and what must be signed | built |
 | Signing | What a member or a parent signs, on their own phone or at the desk | built |
-| Settings, Access | Entry rules, desks, doors and machines | built |
-| Settings, Messages | What was sent and what did not arrive, every kind of message with its text, and how each club writes | built |
+| Settings, Access and doors | Entry rules, desks, doors and machines | built |
+| Members, Messages | What was sent and what did not arrive, every kind of message with its text, and how each club writes | built |
 | Stop news | What a link under news opens, without signing in | built |
 | Settings, Webhooks | Addresses, their deliveries and each try | built |
-| Schedule, Classes | The day and the week, moving classes, rosters and check in | built |
-| Schedule, Weekly plan | Classes that repeat, made weeks ahead, published after a look at what changes | built |
-| Schedule, Programs | Seasons, lessons, camps and leagues with enrollment and waitlists | built, payment comes with billing |
-| Schedule, Courts and pools | One day in every room, side by side | built |
-| Schedule, Coaches | Qualifications, cover, hours and pay | built |
-| Schedule, Closures | Closed rooms and requests to rent one | built |
-| Schedule, Set up | What is taught, rooms, booking rules, levels | built |
-| Today, My day | A coach's own classes and the cover they could take | built |
-| Billing, Runs | The preview of a month, why it differs from the month before, who to look at, the run as it goes, and whether anybody was missed | built |
-| Billing, Owed | Who owes what, what happens to them next, and money that is to be written off | built |
+| Calendar | The day and the week, moving classes, rosters and check in | built |
+| Calendar, Edit the usual week | Classes that repeat, made weeks ahead, published after a look at what changes | built |
+| Calendar, Programs | Seasons, lessons, camps and leagues with enrollment and waitlists | built, payment comes with billing |
+| Calendar, Room bookings | One day in every room, side by side | built |
+| Calendar, Coaches | Qualifications, cover, hours and pay | built |
+| Calendar, Room bookings, Closures | Closed rooms and requests to rent one | built |
+| Settings, Schedule and booking | What is taught, rooms, booking rules, levels | built |
+| Overview, My day | A coach's own classes and the cover they could take | built |
+| Billing, Billing runs | The preview of a month, why it differs from the month before, who to look at, the run as it goes, and whether anybody was missed | built |
+| Billing, Unpaid | Who owes what, what happens to them next, and money that is to be written off | built |
 | Billing, Invoices | Every bill and credit note, on a page that prints | built |
 | Billing, Payments | Every payment and refund | built |
-| Billing, Matching | What the provider paid out and what was brought to the bank, against the payments in it | built |
-| Billing, Setup | Numbering, tax, accounts, the payment provider, the steps when somebody owes, bills to companies, and the export | built |
-| Settings, Users and Roles | Who may come in, what each role can do, and a check of what one person can do and why | built |
-| Settings, Sign-in | Company directories, two step, how long a sign-in lasts | built |
+| Billing, Payouts | What the provider paid out and what was brought to the bank, against the payments in it | built |
+| Settings, Billing setup | Numbering, tax, accounts, the payment provider, the steps when somebody owes, bills to companies, and the export | built |
+| Settings, Tax and account codes | Which income account and tax category a sale belongs to | built |
+| Settings, Staff and Roles | Who may come in, what each role can do, and a check of what one person can do and why | built |
+| Settings, Sign in | Company directories, two step, how long a sign-in lasts | built |
 | Settings, API keys | Keys for other programs | built |
 | Your account | Your role, how you sign in, and where you are signed in | built |
 | Settings, the rest | Clubs | |

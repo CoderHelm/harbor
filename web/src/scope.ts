@@ -12,7 +12,8 @@ const hearing = new Set<() => void>();
 const listen = (f: () => void) => { hearing.add(f); return () => { hearing.delete(f); }; };
 const put = (id: string) => { if (id) localStorage.setItem(KEY, id); else localStorage.removeItem(KEY); for (const f of hearing) f(); };
 
-export const regionsQuery = { queryKey: ["regions"], queryFn: () => read<Region[]>("/v1/regions"), staleTime: 300_000, retry: false } as const;
+/** Clubs in groups. The server has none yet, so nobody asks for them. */
+export const regionsQuery = { queryKey: ["regions"], queryFn: () => read<Region[]>("/v1/regions"), staleTime: 300_000, enabled: false } as const;
 
 /** What somebody works on, chosen at the top and kept on this device: every club, a region or one club. */
 export function useScope(): Scope & { regions: Region[]; all: Club[]; choose: (kind: Scope["kind"], id?: string) => void } {

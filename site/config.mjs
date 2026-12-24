@@ -11,6 +11,7 @@ export const DEMO = { url: "https://demo.harborforclubs.com", live: true };
  * Every Markdown file in a section's `folder` is added by itself, after the pages named here or before them if `first` is set.
  * A section without pages is not shown, so a folder can be named before anything is in it.
  * With `waits` the folder is left out until no link or picture in it is missing, and the build says what it waits for.
+ * Sections can share a folder: each lists in `takes` the files it shows, in reading order. `numbered` keeps the number of a step in its name.
  * docs/contributing/writing-docs.md says how to write a page.
  */
 export const AREAS = [
@@ -29,17 +30,23 @@ export const AREAS = [
     { name: "Staff", folder: "docs/staff", pages: [] },
   ] },
   { name: "Migration", sections: [
-    { name: "Migrate to Harbor", folder: "docs/moving", waits: true, first: true, pages: [
-      { slug: "how-a-move-goes", file: "docs/how-a-move-goes.md", name: "How migration works", about: "The steps from the first test to the day you switch, and how to go back." },
+    { name: "Overview", folder: "docs/moving", waits: true, takes: ["README", "how-long-it-takes", "what-to-ask-for", "when-they-refuse", "questions"], pages: [] },
+    { name: "The ten steps", folder: "docs/moving", waits: true, numbered: true, takes: [/^\d+-/, "run-sheet"], pages: [] },
+    { name: "Payments and billing", folder: "docs/moving", waits: true, takes: ["payments", "billing-proof"], pages: [] },
+    { name: "Classes and part of a club", folder: "docs/moving", waits: true, takes: ["classes", "some-people-first"], pages: [] },
+    { name: "Files and programs", folder: "docs/moving", waits: true, takes: ["by-a-program", "matching"], pages: [
       { slug: "moving-in", file: "docs/moving-in.md", name: "Import data", about: "Send the files your current system exports, check every row, load them and see the proof." },
       { slug: "taking-data-out", file: "docs/taking-data-out.md", name: "Export data", about: "Everything Harbor holds, as plain files, whenever you ask." },
       { slug: "import-format", file: "docs/import-format-v1.md", name: "Import format", about: "Every file and every column, version 1." },
     ] },
+    { name: "Going back", folder: "docs/moving", waits: true, takes: ["going-back", "changes-to-type-in", "money-when-you-go-back"], pages: [] },
   ] },
   { name: "Run Harbor", sections: [
     { name: "On your own AWS account", folder: "docs/running", pages: [
       { slug: "install", file: "docs/install.md", name: "Install on AWS", about: "One stack in your own account, from a browser or a terminal." },
       { slug: "costs", file: "docs/costs.md", name: "AWS costs", about: "What AWS charges for, with the sums and where each price comes from." },
+      { slug: "alarms", file: "docs/alarms.md", name: "Alarms", about: "What each email from AWS means, and what to do first." },
+      { slug: "speed", file: "docs/speed.md", name: "Speed and scaling", about: "What grows by itself, what holds it back, and how to measure how fast Harbor is." },
       { slug: "updating", file: "docs/updating.md", name: "Update Harbor", about: "One press, and it is taken back if requests start to fail." },
       { slug: "backups", file: "docs/backups.md", name: "Back up and restore", about: "What is kept, for how long, and how to go back." },
       { slug: "uninstalling", file: "docs/uninstalling.md", name: "Uninstall Harbor", about: "What goes, what is kept, and how to come back." },
@@ -99,7 +106,8 @@ export const MOVED = {
   "back-office": {},
   "developers/keys-and-rules": { file: "docs/developers/keys-and-rules.md", page: "api/authentication" },
   "developers/errors": { page: "api/errors" },
-  "move-without-stopping": { file: "docs/move-without-stopping.md", to: "docs/how-a-move-goes.md" },
+  "move-without-stopping": { file: "docs/move-without-stopping.md", to: "docs/moving/README.md" },
+  "how-a-move-goes": { file: "docs/how-a-move-goes.md", to: "docs/moving/README.md" },
   "using/everyday": { file: "docs/using/everyday.md", to: "docs/using/find-somebody.md" },
   "using/memberships": { file: "docs/using/memberships.md", to: "docs/memberships/sell.md" },
   "using/schedule": { file: "docs/using/schedule.md", to: "docs/schedule/a-day-of-classes.md" },

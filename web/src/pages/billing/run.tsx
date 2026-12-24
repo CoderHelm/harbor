@@ -2,13 +2,13 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
+import { choose, useOnly } from "../../club";
 import { count, date, many, money, month } from "../../format";
-import { useSession } from "../../session";
-import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
+import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Search, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
 import { feeWords, SettleFee, settles } from "./account";
 import { Comparisons } from "./compare";
 import { runWord } from "./runs";
-import { how, NothingHere, rightsOf, signed, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { how, NothingHere, signed, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Run = Schemas["BillingRun"];
 type Item = Schemas["RunItem"];
@@ -25,6 +25,7 @@ const change: Record<string, (n: number) => string> = {
 const odd: Record<string, string> = {
   no_method: "No way to pay is chosen", not_corrected: "Billed days that are not corrected", expired: "Card has expired", owes: "Owes from before", gap: "Was not billed for more than a month", nobody: "Nobody is on the membership", free: "Pays nothing", below_zero: "Comes to less than zero", large: "Far more than others pay",
 };
+const oddWords = (all: string[]) => all.map((o, n) => { const text = odd[o] ?? o; return n ? text[0]!.toLowerCase() + text.slice(1) : text; }).join(", ");
 const itemWord: Record<string, string> = { new: "Waiting", invoiced: "Billed, not charged yet", charging: "Being charged", paid: "Paid", pending: "On its way", declined: "Refused", unknown: "No answer yet", billed: "Invoice sent", nothing: "Nothing to pay", held: "Held back", gone: "Nothing owed any more" };
 const bad = ["declined", "unknown", "held"];
 const leftOver: Record<string, string> = { not_billed: "Not billed", no_price: "Nothing says what it costs", not_paid: "Not paid", unknown: "No answer from the provider", paid_too_much: "Paid more than the bill", cost_changed: "Costs something else now", credit_unclear: "A credit to explain", payment_open: "The payment for those days is still open", other_club: "Has moved to another club", other_system: "Still charged by the other system" };
@@ -37,6 +38,8 @@ export function RunPage() {
     queryKey: ["billing", "run", id], queryFn: () => ask(api.GET("/v1/billing/runs/{id}", { params: { path: { id } } })),
     refetchInterval: (it) => (["previewing", "running"].includes(it.state.data?.state ?? "") ? 1500 : false),
   });
+  const go = useNavigate();
+  useOnly(q.data?.club_id ?? "", (id) => { choose(id); go("/billing"); });
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such run" action={<LinkButton to="/billing">Go to billing runs</LinkButton>} /></Page>;
   if (q.error) return <Page title="Billing run"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Billing run"><Loading rows={8} /></Page>;
@@ -53,13 +56,13 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
   const pick = (name: string, value: string) => setParams(params.get(name) === value ? {} : { [name]: value }, { replace: true, preventScrollReset: true });
   const opens = (name: string, value: string, words: ReactNode) => <button type="button" className="link" aria-pressed={params.get(name) === value} onClick={() => { pick(name, value); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }}>{words}</button>;
   const c = r.currency, can = useCan(r.club_id), waits = r.needs_approval && !r.approved_by && r.state === "ready";
-  const next = { ready: "start billing", running: "pause it", paused: "go on billing" }[r.state];
+  const next = waits ? "approve it" : { ready: "start billing", running: "pause it", paused: "go on billing" }[r.state];
   return (
     <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${said(r)}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} />}>
       {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}</p></Now>}
-      {r.kind === "bill" && next && !waits && <WhoCan to={next} needs={["billing.write"]} club={r.club_id} />}
+      {r.kind === "bill" && next && <WhoCan to={next} needs={waits ? ["billing.write", "billing.refund"] : ["billing.write"]} club={r.club_id} />}
       {["running", "paused"].includes(r.state) && <Progress run={r} />}
-      {waits && <Waits run={r} />}
+      {waits && <Now title="Somebody else has to approve this run"><p>Whoever worked it out cannot approve it.</p></Now>}
       {r.state === "done" && <Check run={r} />}
       {r.kind === "compare" && <Comparisons run={r} />}
       <div className="halves">
@@ -82,7 +85,7 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
           )}
           {r.odd.length > 0 && (
             <Section title="People to look at">
-              <List label="People to look at" rows={r.odd} id={(o) => o.key} name={(o) => odd[o.key] ?? o.key} open={(o) => { pick("odd", o.key); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }} columns={[
+              <List headed first="Why" label="People to look at" rows={r.odd} id={(o) => o.key} name={(o) => odd[o.key] ?? o.key} open={(o) => { pick("odd", o.key); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }} columns={[
                 { name: "Payers", right: true, phone: true, cell: (o) => count(o.count) }, { name: "Amount", right: true, cell: (o) => money(o.amount_minor, c) },
               ]} />
             </Section>
@@ -98,23 +101,6 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
   );
 }
 
-const approving = ["billing.write", "billing.refund"];
-
-/** Whether whoever is signed in may approve a run. Nobody approves what they worked out. */
-function useApproves(r: Run) {
-  const own = useSession().data?.id === r.worked_out_by_id;
-  return { own, may: approving.every(useCan(r.club_id)) && !own };
-}
-
-function Waits({ run: r }: { run: Run }) {
-  const { own, may } = useApproves(r);
-  return (
-    <Now title={may ? "This run waits for your approval" : "Somebody else has to approve this run"}>
-      <p>{own ? "You" : r.worked_out_by ?? "Harbor"} worked it out. {may ? "You can approve it." : `To approve it, ask somebody ${own ? "else " : ""}whose role has ${rightsOf(approving)}.`}</p>
-    </Now>
-  );
-}
-
 function Actions({ run: r, named }: { run: Run; named: string }) {
   const [asking, setAsking] = useState<"start" | "few" | "drop">();
   const act = useDo(
@@ -122,7 +108,7 @@ function Actions({ run: r, named }: { run: Run; named: string }) {
     (now) => { setAsking(undefined); toast({ running: "Billing has started.", paused: "Paused. Nobody new is billed.", dropped: "Dropped. Nobody was billed.", ready: "Approved." }[now.state] ?? "Done."); },
   );
   const does = (action: string) => () => { if (!act.isPending) act.mutate({ action }); };
-  const waits = r.needs_approval && !r.approved_by, approves = useApproves(r).may;
+  const waits = r.needs_approval && !r.approved_by, approves = useCan(r.club_id)("billing.refund");
   return (
     <>
       {act.error && !asking && <Wrong error={act.error} />}
@@ -163,7 +149,7 @@ function Progress({ run: r }: { run: Run }) {
   return (
     <section className="run-progress" aria-label="Progress">
       <progress value={all - left} max={all || 1} aria-label={`${count(all - left)} of ${count(all)} payers done`} />
-      <p>{count(all - left)} of {count(all)} payers done. {money(got, r.currency)} paid.{r.first_only && " It pauses after the first few."}</p>
+      <p>{count(all - left)} of {count(all)} payers done. {money(got, r.currency)} paid.{r.first_only && r.state === "running" && " It pauses after the first few."}</p>
     </section>
   );
 }
@@ -174,7 +160,7 @@ function Check({ run: r }: { run: Run }) {
   const q = useQuery({ queryKey: ["billing", "check", r.id], queryFn: () => ask(api.GET("/v1/billing/runs/{id}/check", { params: { path: { id: r.id } } })) });
   if (q.error) return <Section title="Was anybody missed?"><Failed error={q.error} again={() => q.refetch()} /></Section>;
   if (!q.data) return <Section title="Was anybody missed?"><Loading rows={2} /></Section>;
-  const c = q.data;
+  const c = q.data, below = c.credit_left.length + c.old_days.length + c.booking_fees.length;
   return (
     <>
       <Section title="Was anybody missed?">
@@ -183,6 +169,7 @@ function Check({ run: r }: { run: Run }) {
           ...c.billed.map((t): [string, ReactNode] => [settled[t.key] ?? t.key, `${count(t.count)}, ${money(t.amount_minor, r.currency)} before tax`]),
           ...c.excused.map((t): [string, ReactNode] => [excuse[t.key] ?? t.key, count(t.count)]),
           ["To look at", c.listed.length ? <Problem>{count(c.listed.length)}</Problem> : "Nobody"],
+          ["Also to look at", below > 0 && <Problem>{below === 1 ? "1 other thing" : `${count(below)} other things`}, listed below</Problem>],
         ]} />
       </Section>
       {c.listed.length > 0 && (
@@ -285,15 +272,13 @@ function Payers({ run: r }: { run: Run }) {
   return (
     <div id="payers">
       <Section title={chosen ?? "Everyone"} aside={chosen && <Link to="." replace preventScrollReset>Show everyone</Link>}>
-        <div className="search">
-          <input type="search" aria-label="Find a payer" placeholder="Find a payer" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <Search label="Find a payer" hint="Find a payer" value={search} onChange={setSearch} results={q.data && items.length > 0 && <span role="status">{many(q.data.count, "payer")}, {money(q.data.total_minor, r.currency)}</span>}>
           {started && <select aria-label="Status" value={query.state ?? ""} onChange={(e) => setParams(e.target.value ? { state: e.target.value } : {}, { replace: true, preventScrollReset: true })}><option value="">Any status</option>{r.by_state.map((s) => <option key={s.key} value={s.key}>{itemWord[s.key] ?? s.key}</option>)}</select>}
-        </div>
+        </Search>
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={6} /> : !items.length ? <NothingHere /> : (
           <>
-            <p className="quiet" role="status">{many(q.data.count, "payer")}, {money(q.data.total_minor, r.currency)}</p>
-            <List label="Payers" first="Payer" rows={items} id={(i) => i.id} name={(i) => i.payer ?? "Unknown"} sub={(i) => [...new Set(i.lines.map((l) => l.description))].join(", ") || "Nothing to pay"} open={(i) => setOpen(i.id)} current={open} old={q.isPlaceholderData} columns={[
-              { name: started ? "Status" : "Look at", cell: (i) => (started ? <>{bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : itemWord[i.state]}{i.note && <small>{i.note}</small>}</> : i.odd.map((o) => <span key={o} className="problem">{odd[o] ?? o} </span>)) },
+            <List label="Payers" first="Payer" rows={items} id={(i) => i.id} name={(i) => i.payer ?? "Unknown"} sub={(i) => [...new Set(i.lines.map((l) => l.description))].join(", ") || "Nothing to pay"} short={(i) => (started ? (bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : i.note && itemWord[i.state]) : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>)} open={(i) => setOpen(i.id)} current={open} old={q.isPlaceholderData} columns={[
+              { name: started ? "Status" : "Look at", cell: (i) => (started ? <>{bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : itemWord[i.state]}{i.note && <small>{i.note}</small>}</> : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>) },
               { name: "Pays with", cell: (i) => i.method ?? how[i.how] },
               { name: "Last month", right: true, cell: (i) => money(i.previous_minor, i.currency) },
               { name: "This month", right: true, cell: (i) => money(i.net_minor, i.currency) },

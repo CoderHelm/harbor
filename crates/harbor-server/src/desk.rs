@@ -804,6 +804,9 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
     if overruled && decision.reason == "blocked" {
         return Err(Error::conflict(format!("{} Whoever may change members can lift it on their page.", decision.words)));
     }
+    if overruled {
+        caller.may_except(body.club_id)?;
+    }
     if overruled && note.is_none() {
         return Err(Error::invalid("note", format!("{} Give a reason for letting them in.", decision.words)));
     }

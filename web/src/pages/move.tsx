@@ -1,21 +1,22 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, Fragment, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import api, { ask, Failure, once, type Schemas, sure } from "../api";
-import { ago, count, local, many, money, size } from "../format";
+import api, { ask, Failure, type Schemas, sure } from "../api";
+import { useKept } from "../kept";
+import { ago, count, date, local, many, money, size } from "../format";
 import { DEMO, InventedFiles, NoRealPeople } from "./demo";
 import { may, useSession } from "../session";
 import { Match } from "./match";
 import { Moves } from "./moving/list";
 import { useMoves } from "./moving/use";
 import { send } from "./send";
-import { Button, Empty, Failed, LinkButton, List, Loading, More, Now, Page, Problem, Section } from "../ui";
+import { Button, Empty, Failed, LinkButton, List, Loading, More, Now, Page, Problem, Section, TextButton } from "../ui";
 import "./move.css";
 
 type Import = Schemas["Import"];
 type Counts = Schemas["Counts"];
 const title = (file: string) => (file.charAt(0).toUpperCase() + file.slice(1)).replaceAll("_", " ");
-const sum = (counts: Counts[], of: keyof Omit<Counts, "file">) => counts.reduce((n, c) => n + (c[of] ?? 0), 0);
+const sum = (counts: Counts[], of: keyof Omit<Counts, "file" | "waiting">) => counts.reduce((n, c) => n + (c[of] ?? 0), 0);
 const words: Record<string, string> = { receiving: "Not finished", checking: "Checking", mapping: "Waiting for you", ready: "Ready to load", loading: "Loading", done: "Loaded", failed: "Stopped" };
 
 export function MoveData() {
@@ -84,7 +85,7 @@ function Bring() {
 
 function TakeOut() {
   const [id, setId] = useState<string>();
-  const start = useMutation({ mutationFn: () => { const key = once(); return sure(() => api.POST("/v1/exports", { headers: key })); }, onSuccess: (e) => setId(e.id) });
+  const start = useKept((_: void, key) => sure(() => api.POST("/v1/exports", { headers: key })), (e) => setId(e.id));
   const q = useQuery({ queryKey: ["export", id], enabled: Boolean(id), queryFn: () => ask(api.GET("/v1/exports/{id}", { params: { path: { id: id! } } })), refetchInterval: (x) => (x.state.data?.state === "writing" ? 1500 : false) });
   const writing = start.isPending || (id !== undefined && (!q.data || q.data.state === "writing") && !q.error);
   return (
@@ -147,10 +148,63 @@ export function Import() {
           {kept > 0 && <label className="tick"><input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />Replace the {many(kept, "record")} that staff changed in Harbor</label>}
         </Now>
       )}
+      {i.charged_there.length > 0 && <p>Harbor charges nobody at {i.charged_there.join(", ")} yet. The system before goes on charging there until somebody switches.</p>}
       {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
+      {["ready", "done"].includes(i.state) && !matching && <Waiting import={i} />}
       {counts.length > 0 && !matching && <Section title={i.state === "done" ? "What was done" : "File by file"}><Files counts={counts} /></Section>}
       {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <Problems import={i} />}
     </Page>
+  );
+}
+
+const cadences: Record<string, string> = { monthly: "a month", yearly: "a year", once: "once" };
+
+/** New memberships at a club that Harbor charges. Nobody is charged because of a file alone, so a person says yes to them. */
+function Waiting({ import: i }: { import: Import }) {
+  const client = useQueryClient();
+  const [said, setSaid] = useState<Record<string, string>>({}), [most, setMost] = useState(100);
+  const save = useMutation({
+    mutationFn: (choices: Schemas["ArrivalChoice"][]) => sure(() => api.POST("/v1/imports/{id}/arrivals", { params: { path: { id: i.id } }, body: { choices } })),
+    onSuccess: (saved) => { setSaid({}); client.setQueryData(["import", i.id], saved); client.invalidateQueries({ queryKey: ["problems", i.id] }); },
+  });
+  const rows = (i.state === "done" ? i.counts : i.preview ?? []).flatMap((c) => c.waiting ?? []);
+  if (!rows.length) return null;
+  // Only what is plain can be answered with one press: nobody has the same plan already, and the files say how far it is billed.
+  const plain = rows.filter((d) => !d.other && d.billed_through), sums = new Map<string, { minor: number; currency: string; cadence: string }>();
+  for (const d of plain) {
+    const at = d.currency + d.cadence, sum = sums.get(at) ?? { minor: 0, currency: d.currency, cadence: d.cadence };
+    sums.set(at, { ...sum, minor: sum.minor + d.amount_minor });
+  }
+  const choices = rows.filter((d) => said[d.number]).map((d) => ({ number: d.number, other: d.other, same: said[d.number] === "same" }));
+  return (
+    <Section title="New memberships Harbor would charge for">
+      <p>Harbor charges this club, so these stay out until you say yes.{i.state === "done" && " Your answers count when you send the files again."}</p>
+      {plain.length > 1 && (
+        <p>
+          {count(plain.length)} of them {plain.length === rows.length ? "" : "have a last billed day and nobody on the same plan already. They "}come to {[...sums.values()].map((s) => `${money(s.minor, s.currency)} ${cadences[s.cadence]}`).join(" and ")}. <TextButton onClick={() => setSaid((s) => ({ ...s, ...Object.fromEntries(plain.map((d) => [d.number, "charge"])) }))}>Charge for these {count(plain.length)}</TextButton>
+        </p>
+      )}
+      <List
+        label="New memberships Harbor would charge for" first="Member" rows={rows.slice(0, most)} id={(d) => d.number} name={(d) => d.person} sub={(d) => d.plan}
+        short={(d) => <>{money(d.amount_minor, d.currency)} {cadences[d.cadence]}{d.other && <><br />May be {d.other}</>}{!d.billed_through && <><br />No last billed day</>}</>}
+        columns={[
+          { name: "Number", cell: (d) => <><span className="code">{d.number}</span><small>From {date(d.starts_on)}</small></> },
+          { name: "Billed up to", cell: (d) => (d.billed_through ? date(d.billed_through) : "Not in the files") },
+          { name: "May be the same as", cell: (d) => d.other && <><span className="code">{d.other}</span>{d.other_starts_on && <small>From {date(d.other_starts_on)}</small>}</> },
+          { name: "Price", right: true, cell: (d) => <>{money(d.amount_minor, d.currency)}<small>{cadences[d.cadence]}</small></> },
+          { name: "Your answer", phone: true, right: true, cell: (d) => (
+            <select aria-label={`Membership ${d.number} of ${d.person}`} value={said[d.number] ?? ""} onChange={(e) => setSaid({ ...said, [d.number]: e.target.value })}>
+              <option value="">Leave out</option>
+              {d.other && <option value="same">The same membership</option>}
+              <option value="charge">{d.other ? "A second one, charge both" : "Charge for it"}</option>
+            </select>
+          ) },
+        ]}
+      />
+      {rows.length > most && <More busy={false} load={() => setMost(most + 100)} />}
+      {save.error && <Failed error={save.error} />}
+      <div className="after-list"><Button disabled={!choices.length} busy={save.isPending} onClick={() => save.mutate(choices)}>Save {choices.length ? many(choices.length, "answer") : "answers"}</Button></div>
+    </Section>
   );
 }
 
@@ -170,15 +224,16 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
       </div>
       {r.money.length > 0 && (
         <Section title="Money, in your files and in Harbor">
-          <div className="scroll"><table className="headed few">
+          <div className="scroll"><table className="headed few agree">
             <thead><tr><th scope="col">Club</th><th scope="col" className="right">Your files</th><th scope="col" className="right">Harbor</th><th scope="col"><span className="hidden">Result</span></th></tr></thead>
             <tbody>
-              {r.money.map((m, n) => (
-                <Fragment key={m.file + m.club + m.currency}>
+              {r.money.map((m, n) => {
+                const result = m.files_minor === m.harbor_minor ? "Agrees" : <Problem>Off by {money(Math.abs(m.files_minor - m.harbor_minor), m.currency)}</Problem>;
+                return <Fragment key={m.file + m.club + m.currency}>
                   {m.file !== r.money[n - 1]?.file && <tr className="group"><th scope="rowgroup" colSpan={4}>{m.file === "balances" ? "Balances owed" : "Membership prices"}</th></tr>}
-                  <tr><th scope="row">{m.club}</th><td className="right">{money(m.files_minor, m.currency)}</td><td className="right">{money(m.harbor_minor, m.currency)}</td><td>{m.files_minor === m.harbor_minor ? "Agrees" : <Problem>Off by {money(Math.abs(m.files_minor - m.harbor_minor), m.currency)}</Problem>}</td></tr>
-                </Fragment>
-              ))}
+                  <tr><th scope="row">{m.club}<small className="only-small">{result}</small></th><td className="right">{money(m.files_minor, m.currency)}</td><td className="right">{money(m.harbor_minor, m.currency)}</td><td>{result}</td></tr>
+                </Fragment>;
+              })}
             </tbody>
           </table></div>
         </Section>
@@ -188,7 +243,7 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
 }
 
 function Files({ counts }: { counts: Counts[] }) {
-  const columns: [keyof Omit<Counts, "file">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"], ["held", "Run by Harbor"], ["left", "Not chosen"]];
+  const columns: [keyof Omit<Counts, "file" | "waiting">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"], ["held", "Run by Harbor"], ["left", "Not chosen"]];
   const used = columns.filter(([c]) => ["rows", "created", "refused"].includes(c) || sum(counts, c) > 0);
   return (
     <div className="scroll"><table className={used.length < 4 ? "headed few" : "headed"}>

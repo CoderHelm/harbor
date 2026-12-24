@@ -158,11 +158,11 @@ async fn why_a_payment_failed_is_there_after_an_update(pool: PgPool) {
     let after = app(updated.clone());
     let charges = async || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.payment").fetch_one(updated).await.unwrap();
     sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - 3").execute(updated).await.unwrap();
-    harbor::billing::daily(&after).await;
+    harbor::billing::daily(&common::program(&after).await).await;
     assert_eq!(charges().await, 3, "each was tried today already, or may not be");
     sqlx::query("UPDATE billing.payment SET tried_on = tried_on - 3").execute(updated).await.unwrap();
     sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - 4").execute(updated).await.unwrap();
-    harbor::billing::daily(&after).await;
+    harbor::billing::daily(&common::program(&after).await).await;
     let again: Vec<Uuid> = sqlx::query_scalar("SELECT account_id FROM billing.payment WHERE cause = 'retry'").fetch_all(updated).await.unwrap();
     assert_eq!(again, [w.accounts[2]]);
     beside.end().await;

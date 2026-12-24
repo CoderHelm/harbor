@@ -1,6 +1,7 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import api, { ask, Failure, once, type Schemas } from "../api";
+import api, { ask, Failure, type Schemas } from "../api";
+import { useKept } from "../kept";
 import { useMay } from "../session";
 import { Button, Choose, Dialog, Failed, Field, TextButton, toast } from "../ui";
 
@@ -23,15 +24,13 @@ export function AdultOrNot({ person: p }: { person: Who }) {
 /** Asks it, also from another screen that cannot go on without the answer. */
 export function Say({ person: p, onClose }: { person: Who; onClose: () => void }) {
   const client = useQueryClient();
-  const [key] = useState(once);
-  const say = useMutation({
-    mutationFn: (form: FormData) => {
+  const say = useKept(
+    (form: FormData, key) => {
       const said = form.get("adult");
       return ask(api.PUT("/v1/people/{id}/adult", { params: { path: { id: p.id } }, headers: key, body: { adult: said === "" ? null : said === "yes", how: String(form.get("how") ?? "") } }));
     },
-    onSuccess: () => { for (const k of ["person", "people", "audit", "sign-ins"]) client.invalidateQueries({ queryKey: [k] }); toast("Saved."); onClose(); },
-    onError: () => Object.assign(key, once()),
-  });
+    () => { for (const k of ["person", "people", "audit", "sign-ins"]) client.invalidateQueries({ queryKey: [k] }); toast("Saved."); onClose(); },
+  );
   const wrong = say.error instanceof Failure && say.error.field === "how" ? say.error.message : undefined;
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); if (!say.isPending) say.mutate(new FormData(e.currentTarget)); };
   return (

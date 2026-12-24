@@ -2,5 +2,7 @@
 (() => {
   const root = document.documentElement, theme = localStorage.getItem("harbor-theme");
   if (theme === "light" || theme === "dark") root.dataset.theme = theme;
-  if (localStorage.getItem("harbor-in")) root.dataset.in = localStorage.getItem("harbor-menu-folded") ? "folded" : "open";
+  // As the frame does it: folded on a tablet, except in the settings.
+  const settings = /^\/(settings|website|images|updates|activity|schedule-setup|billing-setup|move|moving-payments)(\/|$)/.test(location.pathname);
+  if (localStorage.getItem("harbor-in")) root.dataset.in = (localStorage.getItem("harbor-menu-folded") || (!settings && matchMedia("(max-width: 1100px)").matches ? "yes" : "no")) === "yes" ? "folded" : "open";
 })();

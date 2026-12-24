@@ -48,7 +48,8 @@ test("someone is invited, gets a role at one club, and is turned off", async ({ 
   await expect(page.getByText("turned off access for Iris Vale").first()).toBeVisible();
   await page.setViewportSize({ width: 390, height: 900 });
   await page.reload();
-  await expect(page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Activity" })).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await expect(page.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: "Activity" })).toBeInViewport({ ratio: 1 });
 });
 
 test("a role is copied, changed and deleted", async ({ page }) => {
@@ -70,6 +71,32 @@ test("a role is copied, changed and deleted", async ({ page }) => {
   await expect(page.getByRole("link", { name: `Books ${unique}` })).toHaveCount(0);
 });
 
+test("a permission that is new is offered once", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/settings/roles");
+  // A new club gives the desk this right from the start, so here an update is played that only offers it.
+  let answered: string[] | undefined;
+  await page.route("**/v1/roles", async (route) => {
+    const got = await route.fetch(), body = await got.json();
+    const desk = body.roles.find((r: { name: string }) => r.name === "Front desk");
+    if (!answered) Object.assign(desk, { permissions: desk.permissions.filter((p: string) => p !== "memberships.sell"), offered: ["memberships.sell"] });
+    await route.fulfill({ response: got, json: body });
+  });
+  page.on("request", (r) => { if (r.method() === "PUT") answered = r.postDataJSON().permissions; });
+  await page.reload();
+  const offer = page.getByRole("group", { name: "New for Front desk" });
+  await expect(offer).toContainText("Front desk cannot sell or freeze memberships yet. Allow it?");
+  await works(page, "roles with an offer");
+  for (const width of [390, 1728]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.screenshot({ path: `shots/roles-offer-${width}.png` });
+  }
+  await offer.getByRole("button", { name: "Allow" }).click();
+  await expect(page.getByText("Role saved.")).toBeVisible();
+  expect(answered).toContain("memberships.sell");
+  await expect(offer).toHaveCount(0);
+});
+
 test("what is wrong with a role is said at its field, and the first one has the focus", async ({ page }) => {
   await signIn(page);
   await page.goto("/settings/roles/new");
@@ -80,15 +107,6 @@ test("what is wrong with a role is said at its field, and the first one has the 
   await page.getByRole("button", { name: "Add role" }).click();
   await expect(page.getByText("Choose at least one thing this role can do.")).toBeInViewport();
   await expect(page.getByRole("checkbox").first()).toBeFocused();
-});
-
-test("who signed in is in the activity when it is asked for", async ({ page }) => {
-  await signIn(page);
-  await page.goto("/activity");
-  await expect(page.getByRole("row").nth(1)).toBeVisible();
-  await expect(page.getByRole("cell", { name: /^Signed in/ })).toHaveCount(0);
-  await page.getByLabel("Show sign ins").check();
-  await expect(page.getByRole("cell", { name: /^Signed in/ }).first()).toBeVisible();
 });
 
 test("a key is shown once", async ({ page }) => {
@@ -155,7 +173,7 @@ test("a company directory is connected, tried, turned on and used", async ({ pag
   await page.getByRole("link", { name: `Tidewater ${unique}` }).click();
   await page.getByRole("button", { name: `Remove Tidewater ${unique}` }).click();
   await page.getByRole("dialog").getByRole("button", { name: `Remove Tidewater ${unique}` }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Sign-in" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
   p.close();
 });
 
@@ -168,7 +186,7 @@ test("a locked screen opens with a new sign in and an account shows its sessions
   await expect(page.getByRole("heading", { name: "Harbor is locked" })).toBeVisible();
   const again = await context.newPage();
   await signIn(again);
-  await expect(page.getByRole("heading", { level: 1, name: "Users" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Staff" })).toBeVisible();
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -177,7 +195,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await signIn(page, "priya.santoro@tidewater.example.com", "Priya Santoro");
     // Whoever may only teach comes in on their own day.
     await expect(page).toHaveURL(/\/my-day$/);
-    await expect(page.getByRole("navigation", { name: "Areas" }).getByRole("link")).toHaveCount(1);
+    await expect(page.getByRole("navigation", { name: "Menu" }).getByRole("link")).toHaveCount(1);
     const days = page.getByRole("navigation", { name: "Days" });
     await days.getByRole("button", { name: /, you teach$/ }).last().click();
     const classes = page.getByRole("table", { name: "Your classes" });

@@ -61,7 +61,7 @@ async fn put(p: &Place, path: &str, bytes: &'static [u8]) -> Value {
 async fn a_desk_knows_the_people_of_its_club(pool: PgPool) {
     let (p, ben) = two(pool).await;
     let (north, south) = (p.club, p.other_club);
-    let here = works(&p, "grace", &[("desk.use", Some(vec![north])), ("people.read", Some(vec![north]))]).await;
+    let here = works(&p, "grace", &[("desk.use", Some(vec![north])), ("people.read", Some(vec![north])), ("memberships.except", Some(vec![north]))]).await;
     let found = async |text: &str| {
         let r = here.get(&format!("/v1/desk/find?club_id={north}&text={text}")).await;
         r.body["people"].as_array().unwrap_or_else(|| panic!("{}", r.body)).len()
@@ -83,7 +83,7 @@ async fn a_desk_knows_the_people_of_its_club(pool: PgPool) {
     let enters = |who: Uuid, club: Uuid| json!({ "club_id": club, "person_id": who, "let_in": true, "note": "Knows them" });
     assert_eq!(here.post("/v1/desk/entries", enters(ben, north)).await.status, 404);
     assert_eq!(here.post("/v1/desk/entries", enters(p.ada, south)).await.status, 403);
-    let away = id(&p.made("/v1/desk/entries", enters(ben, south)).await);
+    let away = id(&p.signed_in().await.made("/v1/desk/entries", enters(ben, south)).await);
     not_there(&here, "POST", "/v1/desk/entries/{}/undo", away, json!({})).await;
     let mine = here.post("/v1/desk/entries", enters(p.ada, north)).await;
     assert_eq!(mine.status, 201, "{}", mine.body);
@@ -153,8 +153,9 @@ async fn a_visitor_is_served_at_the_door_and_nothing_else_of_them_opens(pool: Pg
     let strict = json!({ "club_id": north, "owes_limit_minor": 0, "code_seconds": 30, "allow_list_hours": 24, "guest_passes_month": 2, "version": 0 });
     assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(strict)).await.status, 200);
     let enters = |club: Uuid| json!({ "club_id": club, "person_id": ben, "let_in": true, "note": "Knows them" });
-    p.made("/v1/desk/entries", enters(south)).await;
-    p.made("/v1/desk/entries", enters(north)).await;
+    let manager = p.signed_in().await;
+    manager.made("/v1/desk/entries", enters(south)).await;
+    manager.made("/v1/desk/entries", enters(north)).await;
 
     // Where both are known, the household is written with the whole name, and whether each may come in.
     let home = p.staff.get(&format!("/v1/desk/people/{ben}?club_id={south}")).await.body["household"][0].clone();

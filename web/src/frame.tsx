@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useLocation } from "react-router";
-import api, { ask, read } from "./api";
+import api, { ask } from "./api";
 import { areasFor, parts, type Place, placeOf } from "./areas";
+import { useShown } from "./club";
 import { frontDoor, HOSTED } from "./hosting";
 import { among, type Found } from "./lists";
 import { Palette } from "./palette";
@@ -10,11 +11,15 @@ import { signOut } from "./pages/sign-in";
 import { useScope } from "./scope";
 import { may, type Session } from "./session";
 import { applyTheme, type Theme, theme } from "./theme";
-import { type Action, command, Icon, type IconName, Keys, lettersOf, Menu, PickerButton, Pop, Toasts } from "./ui";
+import { type Action, command, Icon, type IconName, Keys, lettersOf, Menu, PickerButton, Toasts } from "./ui";
 import { count, many } from "./format";
 import "./frame.css";
 
 const FOLD = "harbor-menu-folded";
+// A phone has its menu in a drawer. A tablet starts with a folded one, so that a page keeps its room.
+const small = window.matchMedia("(max-width: 820px)"), tight = window.matchMedia("(max-width: 1100px)");
+const sizes = (changed: () => void) => { for (const m of [small, tight]) m.addEventListener("change", changed); return () => { for (const m of [small, tight]) m.removeEventListener("change", changed); }; };
+const sizeNow = () => (small.matches ? "small" : tight.matches ? "tight" : "wide");
 const icons: Record<string, IconName> = { Overview: "overview", "Front desk": "desk", Calendar: "calendar", Members: "people", Billing: "billing", Products: "plans", Reports: "reports", Settings: "settings" };
 type Area = ReturnType<typeof areasFor>[number];
 
@@ -22,11 +27,14 @@ type Area = ReturnType<typeof areasFor>[number];
 export function Frame({ session, above, alone, children }: { session: Session; above?: ReactNode; alone?: boolean; children: ReactNode }) {
   const { pathname } = useLocation();
   const [finding, setFinding] = useState(false);
-  const [folded, setFolded] = useState(() => localStorage.getItem(FOLD) !== null);
+  const size = useSyncExternalStore(sizes, sizeNow);
+  const [chosen, setChosen] = useState(() => localStorage.getItem(FOLD));
   const [open, setOpen] = useState(false);
   const top = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const areas = areasFor(session), here = placeOf(pathname);
+  // On a tablet the pages get the room. In the settings the menu is what people came for, so it stays open there.
+  const folded = size !== "small" && (chosen ? chosen === "yes" : size === "tight" && here?.area !== "Settings");
   useEffect(() => setOpen(false), [pathname]);
   // What lies above the frame is measured, since everything that stays in sight counts from below it.
   useLayoutEffect(() => {
@@ -43,7 +51,7 @@ export function Frame({ session, above, alone, children }: { session: Session; a
     window.addEventListener("keydown", press);
     return () => window.removeEventListener("keydown", press);
   }, []);
-  const fold = () => { if (folded) localStorage.removeItem(FOLD); else localStorage.setItem(FOLD, "yes"); setFolded(!folded); };
+  const fold = () => { const next = folded ? "no" : "yes"; localStorage.setItem(FOLD, next); setChosen(next); };
   const settings = here?.area === "Settings" && areas.find((a) => a.name === "Settings");
   return (
     <>
@@ -57,7 +65,6 @@ export function Frame({ session, above, alone, children }: { session: Session; a
             <button type="button" className="find" onClick={() => setFinding(true)}><Icon name="search" size={16} /><span>Search members, invoices, products</span><kbd aria-hidden="true">{command} K</kbd></button>
             <div className="tools">
               <Approvals session={session} />
-              <Jobs />
               <Account session={session} />
             </div>
           </header>
@@ -128,10 +135,11 @@ function SettingsMenu({ area, here, back, folded }: { area: Area; here?: Place; 
 }
 
 const LATEST = "harbor-scopes";
-/** What is shown everywhere: every club, a region or one club. The last ones used stand first. */
+/** What is shown everywhere: every club, a region or one club. The last ones used stand first. A page that can only show one club says its name here, and offers the clubs. */
 function ScopeSwitch() {
   const scope = useScope();
   const { regions, all: clubs } = scope;
+  const shown = useShown(), only = shown.one ? shown.club : undefined, name = only?.name ?? scope.name;
   const rows = useMemo(() => {
     const zone = (z: string) => z.split("/").at(-1)!.replaceAll("_", " ");
     const all: Found[] = [
@@ -141,18 +149,19 @@ function ScopeSwitch() {
     ];
     const last = JSON.parse(localStorage.getItem(LATEST) ?? "[]") as string[];
     const first = clubs.length > 8 ? last.flatMap((id) => all.find((r) => r.id === id) ?? []).map((r) => ({ ...r, group: "recent" })) : [];
-    return [...first, ...all.filter((r) => !first.some((f) => f.id === r.id))];
-  }, [clubs, regions, scope.param]);
-  const now = scope.kind === "all" ? "all" : `${scope.kind}:${scope.id}`;
-  const words = <span className="scope-name">{scope.name || "\u00a0"}</span>;
+    return [...first, ...all.filter((r) => !first.some((f) => f.id === r.id))].filter((r) => !only || r.id.startsWith("club:"));
+  }, [clubs, regions, scope.param, only?.id]);
+  const now = only ? `club:${only.id}` : scope.kind === "all" ? "all" : `${scope.kind}:${scope.id}`;
+  const words = <span className="scope-name">{name || "\u00a0"}</span>;
   if (clubs.length < 2) return <span className="scope">{words}</span>;
   return (
     <PickerButton
-      look="scope" label={`Shown: ${scope.name}. Change`} words={words} value={[now]} find={among(`scope ${now}`, rows)}
+      look="scope" label={`Shown: ${name}. Change`} words={words} value={[now]} find={among(`scope ${now}`, rows)}
       onChange={([id = "all"]) => {
         const last = JSON.parse(localStorage.getItem(LATEST) ?? "[]") as string[];
         if (id !== "all") localStorage.setItem(LATEST, JSON.stringify([id, ...last.filter((x) => x !== id)].slice(0, 4)));
         const [kind, of] = id.split(":") as ["region" | "club", string];
+        if (only) return shown.choose(of);
         scope.choose(id === "all" ? "all" : kind, of);
       }}
     />
@@ -166,34 +175,6 @@ function Approvals({ session }: { session: Session }) {
   const n = waiting.data?.length ?? 0;
   if (!on) return null;
   return <Link className="icon-button" to="/changes" title="Approvals" aria-label={n ? `Approvals, ${n} to approve` : "Approvals"}><Icon name="approve" />{n > 0 && <span className="mark-count" aria-hidden="true">{n > 99 ? "99+" : n}</span>}</Link>;
-}
-
-type Job = { id: string; name: string; state: "waiting" | "running" | "done" | "failed" | "stopped"; done: number; total: number; failed: number; file?: string | null };
-/** What runs by itself: long changes and exports. The page can be left. */
-function Jobs() {
-  const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  const jobs = useQuery({ queryKey: ["jobs"], queryFn: () => read<Job[]>("/v1/jobs", { mine: "true" }), retry: false, staleTime: 5_000, refetchInterval: (q) => (q.state.data?.some((j) => j.state === "running" || j.state === "waiting") ? 5_000 : false) });
-  const all = Array.isArray(jobs.data) ? jobs.data : [];
-  const going = all.filter((j) => j.state === "running" || j.state === "waiting").length;
-  if (!all.length) return null;
-  return (
-    <>
-      <button type="button" className="icon-button" ref={button} title="Running work" aria-expanded={open} aria-label={going ? `Running work, ${going} going` : "Running work"} onClick={() => setOpen(!open)}><Icon name="jobs" />{going > 0 && <span className="mark-dot" aria-hidden="true" />}</button>
-      {open && (
-        <Pop at={button} end className="jobs" role="dialog" aria-label="Running work" onClose={() => setOpen(false)}>
-          <ul>{all.slice(0, 8).map((j) => (
-            <li key={j.id}>
-              <b>{j.name}</b>
-              <span>{j.state === "running" ? `${count(j.done)} of ${count(j.total)}` : j.state === "waiting" ? "Waiting" : j.state === "done" ? (j.failed ? `Done, ${count(j.failed)} not possible` : "Done") : j.state === "failed" ? <span className="problem">Failed</span> : "Stopped"}</span>
-              {j.state === "running" && <progress max={j.total} value={j.done} aria-label={j.name} />}
-              {j.file && <a className="link" href={j.file}>Download</a>}
-            </li>
-          ))}</ul>
-        </Pop>
-      )}
-    </>
-  );
 }
 
 function Account({ session }: { session: Session }) {

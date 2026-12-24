@@ -8,7 +8,7 @@ import { useScope } from "../scope";
 import { Button } from "./button";
 import { Dialog } from "./dialog";
 import { Field, Tick } from "./field";
-import { type FilterField, Filters } from "./filters";
+import { type FilterField, Conditions } from "./filters";
 import { Icon } from "./icon";
 import { useKeys } from "./keys";
 import { Page } from "./page";
@@ -17,6 +17,8 @@ import { Slow, State } from "./states";
 import { type Col, ColumnsButton, howMany, nobody, type Selected, Table, useLayout } from "./table";
 import { toast } from "./toast";
 
+/** What is only estimated is said in three digits. */
+const round = (n: number) => { const by = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 2); return Math.round(n / by) * by; };
 export type View = { id: string; name: string; where?: string[]; sort?: string; search?: string; /** How many wait, only where that is work. */ waits?: number };
 type Saved = { id: string; name: string; shared: boolean; mine: boolean; query: string };
 /** What is to be done to the chosen rows. It opens a dialog with the count, the list and what will happen. */
@@ -105,16 +107,16 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
       <div className="tool-row" role={n ? "region" : "search"} aria-label={n ? "Chosen rows" : title}>
         {n > 0 ? (
           <>
-            <b role="status">{count(n)} chosen</b>
-            {some && n < total && <button type="button" className="link" onClick={() => setSelected({ all: true, except: new Set() })}>Choose all {count(total)}</button>}
+            <b role="status">{"all" in selected && list.total?.exact === false ? `About ${count(round(n))}` : count(n)} chosen</b>
+            {some && n < total && <button type="button" className="link" onClick={() => setSelected({ all: true, except: new Set() })}>Choose all {list.total?.exact === false ? "that match" : count(total)}</button>}
             <span className="bulk">{bulk?.map((a) => <Button key={a.name} onClick={() => a.run({ selected, count: n, question, rows: list.loaded().filter((r) => ("all" in selected ? !selected.except.has(r.id) : selected.ids.has(r.id))) })}>{a.name}</Button>)}</span>
             <button type="button" className="link" onClick={() => setSelected(nobody)}>Choose none</button>
           </>
         ) : (
           <>
             <span className="search-in"><Icon name="search" size={16} /><input ref={field} type="search" aria-label={`Search ${noun[1]}`} placeholder={hint} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); box.current?.querySelector<HTMLElement>("[role=grid]")?.focus(); } }} /></span>
-            <Filters fields={fields} value={where} onChange={(w) => set({ where: w })} />
-            <span className="how-many" role="status">{list.total ? `${list.total.exact ? "" : "About "}${count(total)} ${total === 1 ? noun[0] : noun[1]}` : "\u00a0"}</span><Slow waits={!list.ready && !list.error} />
+            <Conditions fields={fields} value={where} onChange={(w) => set({ where: w })} />
+            <span className="how-many" role="status">{list.total ? `${list.total.exact ? count(total) : `About ${count(round(total))}`} ${total === 1 ? noun[0] : noun[1]}` : "\u00a0"}</span><Slow waits={!list.ready && !list.error} />
             {Boolean(list.error) && list.ready && <span role="alert"><span className="problem">Not renewed.</span> <button type="button" className="link" onClick={list.again}>Try again</button></span>}
             <span className="right-tools">
               <Jump list={list} sort={sort} columns={columns} first={first} box={box} />
