@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { problems } from "./readable";
 import { link } from "./sign-in";
 
 let context: BrowserContext;
@@ -137,8 +137,7 @@ test("another system's files are matched, answered and loaded", async () => {
     if (await box.count()) await box.selectOption(value);
   }
   await page.getByLabel(/Snoozed/).selectOption("frozen");
-  const axe = await new AxeBuilder({ page }).analyze();
-  expect(axe.violations.map((v) => v.id)).toEqual([]);
+  expect(await problems(page)).toEqual([]);
   await check.click();
   await page.getByRole("button", { name: /^Load/ }).click({ timeout: 20_000 });
   await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 20_000 });

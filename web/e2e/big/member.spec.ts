@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { problems } from "../readable";
 import { world } from "./open";
 import { person, type Role } from "./world";
 
@@ -72,7 +72,7 @@ test("what is done to a membership are buttons, and the rest is in groups", asyn
   for (const name of ["Freeze", "Change plan", "End"]) await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
   await page.getByRole("button", { name: "More changes to this membership" }).click();
   await expect(page.locator(".menu > p")).toHaveText(["Membership", "Price", "Payer", "People"]);
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  expect(await problems(page)).toEqual([]);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Edit details" }).click();
   await expect(page.getByRole("dialog", { name: /^Edit / })).toBeVisible();
@@ -108,6 +108,6 @@ test("the page fits every screen", async ({ page }) => {
   for (const width of [2560, 1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `at ${width}`).toBeLessThanOrEqual(0);
-    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    expect(await problems(page)).toEqual([]);
   }
 });

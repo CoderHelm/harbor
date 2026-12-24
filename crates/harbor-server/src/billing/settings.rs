@@ -64,17 +64,43 @@ pub struct Club {
     pub settings: Settings,
 }
 
+impl Settings {
+    /// What holds for a club that has decided nothing yet, as in the table.
+    fn to_begin_with() -> Self {
+        Self {
+            legal_name: None,
+            address: None,
+            tax_number: None,
+            invoice_note: None,
+            invoice_prefix: "INV-".into(),
+            credit_prefix: "CR-".into(),
+            terms_days: 0,
+            prices_include_tax: false,
+            default_ledger_code: "income".into(),
+            default_tax: "none".into(),
+            fee_ledger_code: "other_income".into(),
+            fee_tax: None,
+            refund_limit_minor: 10_000,
+            approve_runs: false,
+            grace_days: 3,
+            version: 1,
+        }
+    }
+}
+
 /// The day it is somewhere.
 pub fn today(time_zone: &str) -> NaiveDate {
     let zone: chrono_tz::Tz = time_zone.parse().unwrap_or(chrono_tz::UTC);
     Utc::now().with_timezone(&zone).date_naive()
 }
 
+/// A club whose bills are worked on. One that decided nothing yet gets the settings a club starts with.
 pub async fn club(db: &mut PgConnection, id: Uuid) -> Result<Club> {
-    let row: Option<(String, String, String, String)> =
-        sqlx::query_as("SELECT name, time_zone, currency::text, country::text FROM platform.club WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
-    let (name, zone, currency, country) = row.ok_or_else(|| Error::not_found("club"))?;
-    let made = sqlx::query("INSERT INTO billing.club_settings (club_id) VALUES ($1) ON CONFLICT DO NOTHING").bind(id).execute(&mut *db).await?.rows_affected();
+    let made = sqlx::query("INSERT INTO billing.club_settings (club_id) SELECT id FROM platform.club WHERE id = $1 ON CONFLICT DO NOTHING")
+        .bind(id)
+        .execute(&mut *db)
+        .await?
+        .rows_affected();
     if made > 0 {
         sqlx::query("INSERT INTO billing.tax_category (club_id, code, name) VALUES ($1, 'none', 'No tax') ON CONFLICT DO NOTHING")
             .bind(id)
@@ -91,14 +117,22 @@ pub async fn club(db: &mut PgConnection, id: Uuid) -> Result<Club> {
                 .await?;
         }
     }
-    let settings = sqlx::query_as(
+    as_it_is(db, id).await
+}
+
+/// The same for a read, which leaves nothing behind.
+pub async fn as_it_is(db: &mut PgConnection, id: Uuid) -> Result<Club> {
+    let row: Option<(String, String, String, String)> =
+        sqlx::query_as("SELECT name, time_zone, currency::text, country::text FROM platform.club WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
+    let (name, zone, currency, country) = row.ok_or_else(|| Error::not_found("club"))?;
+    let settings: Option<Settings> = sqlx::query_as(
         "SELECT legal_name, address, tax_number, invoice_note, invoice_prefix, credit_prefix, terms_days, prices_include_tax, default_ledger_code, default_tax, fee_ledger_code, fee_tax,
            refund_limit_minor, approve_runs, grace_days, version FROM billing.club_settings WHERE club_id = $1",
     )
     .bind(id)
-    .fetch_one(db)
+    .fetch_optional(db)
     .await?;
-    Ok(Club { id, name, country, currency, today: today(&zone), settings })
+    Ok(Club { id, name, country, currency, today: today(&zone), settings: settings.unwrap_or_else(Settings::to_begin_with) })
 }
 
 /// The rates of each tax category on a day, as (name, millionths).
@@ -665,4 +699,25 @@ pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     event(tx, &actor, "billing_settings.updated", ("club", id), after.settings.version, json!({})).await?;
     let answer = Answer::new(StatusCode::OK, after.settings.version, &after)?;
     change.finish(&app, answer).await
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[sqlx::test(migrator = "crate::db::MIGRATIONS")]
+    async fn a_club_that_decided_nothing_is_read_as_it_will_begin(pool: sqlx::PgPool) {
+        let id = Uuid::now_v7();
+        let made = "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater North', 'America/New_York', 'USD', 'US')";
+        sqlx::query(made).bind(id).execute(&pool).await.unwrap();
+        let mut db = pool.acquire().await.unwrap();
+        let read = as_it_is(&mut db, id).await.unwrap();
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM billing.club_settings").fetch_one(&mut *db).await.unwrap();
+        assert_eq!(kept, 0);
+        let begun = club(&mut db, id).await.unwrap();
+        assert_eq!(serde_json::to_value(&read.settings).unwrap(), serde_json::to_value(&begun.settings).unwrap());
+        assert!(as_it_is(&mut db, Uuid::now_v7()).await.is_err() && club(&mut db, Uuid::now_v7()).await.is_err());
+    }
 }
