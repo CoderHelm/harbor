@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import api, { ask, once, type Schemas, sure } from "../../api";
+import api, { ask, type Schemas, sure } from "../../api";
 import { age, date } from "../../format";
 import { useMay } from "../../session";
 import { Button, Choose, DateField, Empty, Failed, Field, Loading, Menu, PersonField, Problem, Section, type Someone, stateWord, TextButton, Tick, toast } from "../../ui";
@@ -73,11 +73,10 @@ function Living({ home, place: p, own, onAsk }: { home: Home; place: HomePerson;
     }
     setBusy(false);
   };
-  const setRole = (at: { id: string; version: number }, role: string) => { const key = once(); return sure(() => api.PATCH("/v1/household-people/{id}", { params: seen(at.id, at.version), headers: key, body: { role } })); };
+  const setRole = (at: { id: string; version: number }, role: string) => sure(() => api.PATCH("/v1/household-people/{id}", { params: seen(at.id, at.version), body: { role } }));
   const change = (role: string) => run(() => setRole(p, role), `${p.name}: ${roles[role]!.toLowerCase()}.`, p.role === "primary" || role === "primary" ? undefined : (now) => setRole(now.people.find((x) => x.id === p.id)!, p.role));
-  const key = once();
-  const leave = () => run(() => sure(() => api.POST("/v1/household-people/{id}/leave", { params: seen(p.id, p.version), headers: key, body: { end_ties: [] } })), `${p.name} left ${home.name}.`,
-    p.role === "primary" ? undefined : (now) => ask(api.POST("/v1/households/{id}/people", { params: seen(home.id, now.version), headers: once(), body: { person_id: p.person_id, role: p.role } })));
+  const leave = () => run(() => sure(() => api.POST("/v1/household-people/{id}/leave", { params: seen(p.id, p.version), body: { end_ties: [] } })), `${p.name} left ${home.name}.`,
+    p.role === "primary" ? undefined : (now) => ask(api.POST("/v1/households/{id}/people", { params: seen(home.id, now.version), body: { person_id: p.person_id, role: p.role } })));
   const out = async () => {
     const path = { params: { path: { id: p.person_id } } };
     try {

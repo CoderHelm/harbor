@@ -33,12 +33,13 @@ pub struct Demo {
     routes: Router<App>,
     limits: Limits,
     sound: OnceCell<()>,
+    ready: crate::ready::Last,
 }
 
 impl Demo {
     pub fn new(main: App, limits: Limits, connections: u32, open: usize) -> Arc<Self> {
         let places = Places::new(main.clone(), connections, open);
-        Arc::new(Self { main, places, routes: routes(), limits, sound: OnceCell::new() })
+        Arc::new(Self { main, places, routes: routes(), limits, sound: OnceCell::new(), ready: Default::default() })
     }
 
     /// Nothing is served from a database that holds a real club.
@@ -64,6 +65,10 @@ impl Demo {
     }
 }
 
+async fn ready(State(demo): State<Arc<Demo>>) -> Response {
+    crate::ready::answer(&demo.main.pool, &demo.ready).await
+}
+
 pub fn router(demo: Arc<Demo>) -> Router {
     let calls = demo.main.may_call.clone();
     let own = Router::new()
@@ -72,6 +77,8 @@ pub fn router(demo: Arc<Demo>) -> Router {
         .route("/v1/demo/old-system.zip", get(old_system))
         // Without a look at the database, so that asking does not wake it.
         .route("/v1/health", get(|| async { Json(json!({ "version": crate::version() })) }))
+        // This one does look, once in a few seconds. A check from outside each minute keeps a sleeping database awake.
+        .route("/v1/ready", get(ready))
         .fallback(pass_on)
         .with_state(demo);
     dress(own, &calls)

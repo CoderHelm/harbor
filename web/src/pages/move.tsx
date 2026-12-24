@@ -1,7 +1,8 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, Fragment, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import api, { ask, Failure, once, type Schemas, sure } from "../api";
+import api, { ask, Failure, type Schemas, sure } from "../api";
+import { useKept } from "../kept";
 import { ago, count, date, local, many, money, size } from "../format";
 import { DEMO, InventedFiles, NoRealPeople } from "./demo";
 import { may, useSession } from "../session";
@@ -86,7 +87,7 @@ function Bring() {
 
 function TakeOut() {
   const [id, setId] = useState<string>();
-  const start = useMutation({ mutationFn: () => { const key = once(); return sure(() => api.POST("/v1/exports", { headers: key })); }, onSuccess: (e) => setId(e.id) });
+  const start = useKept((_: void, key) => sure(() => api.POST("/v1/exports", { headers: key })), (e) => setId(e.id));
   const q = useQuery({ queryKey: ["export", id], enabled: Boolean(id), queryFn: () => ask(api.GET("/v1/exports/{id}", { params: { path: { id: id! } } })), refetchInterval: (x) => (x.state.data?.state === "writing" ? 1500 : false) });
   const writing = start.isPending || (id !== undefined && (!q.data || q.data.state === "writing") && !q.error);
   return (
@@ -255,7 +256,7 @@ function LeftOver({ all }: { all: Schemas["ClosedBalance"][] }) {
         <tbody>{all.map((l) => (
           <tr key={l.account_id}><th scope="row">{l.kept_payer}</th><td>{l.club}</td>
             <td>Asked for {money(Math.abs(l.owed_minor), l.currency)} too {l.owed_minor < 0 ? "much" : "little"}</td>
-            <td className="right">{moved.includes(l.account_id) ? "Moved" : <Button onClick={() => setMoving(l)} aria-label={`Move what is left for ${l.kept_payer}`}>Move it</Button>}</td></tr>
+            <td className="right">{moved.includes(l.account_id) ? "Moved" : <Button onClick={() => setMoving(l)} aria-label={`Move it: what is left for ${l.kept_payer}`}>Move it</Button>}</td></tr>
         ))}</tbody>
       </table></div>
       {moving && <MoveRest left={moving} onClose={(done) => { if (done) setMoved((m) => [...m, moving.account_id]); setMoving(undefined); }} />}

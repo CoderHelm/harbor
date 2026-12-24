@@ -1,7 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import api, { ask, once } from "../api";
+import api, { ask } from "../api";
 import { date } from "../format";
+import { useKept } from "../kept";
 import { useMay } from "../session";
 import { Aside, Button, Dialog, Failed, TextButton, toast } from "../ui";
 
@@ -10,14 +11,12 @@ export function SignedIn({ id, name }: { id: string; name: string }) {
   const client = useQueryClient();
   const writes = useMay("people.write");
   const [sure, setSure] = useState(false);
-  const [key] = useState(once);
   const path = { params: { path: { id } } };
   const q = useQuery({ queryKey: ["sign-ins", id], queryFn: () => ask(api.GET("/v1/people/{id}/sign-ins", path)) });
-  const end = useMutation({
-    mutationFn: () => ask(api.DELETE("/v1/people/{id}/sign-ins", { ...path, headers: key })),
-    onSuccess: () => { for (const k of ["sign-ins", "audit", "apps"]) client.invalidateQueries({ queryKey: [k] }); toast("Signed out everywhere."); setSure(false); },
-    onSettled: () => Object.assign(key, once()),
-  });
+  const end = useKept(
+    (_: void, key) => ask(api.DELETE("/v1/people/{id}/sign-ins", { ...path, headers: key })),
+    () => { for (const k of ["sign-ins", "audit", "apps"]) client.invalidateQueries({ queryKey: [k] }); toast("Signed out everywhere."); setSure(false); },
+  );
   if (!q.data?.length) return null;
   return (
     <Aside title="Signed in on">

@@ -25,7 +25,7 @@ use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps,
 use crate::signin::{self, Install};
 use crate::{
     adults, asks, billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview,
-    people, plans, providers, schedule, staff, updates, web,
+    people, plans, providers, ready, schedule, staff, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -188,6 +188,7 @@ impl App {
                 Box::pin(billing::daily(self)).await;
                 Box::pin(moving_payments::proving::carry_on(self)).await?;
                 Box::pin(self.keep_schedule(deadline)).await?;
+                Box::pin(watch::look(self)).await;
             }
             Job::Schedule => Box::pin(self.keep_schedule(deadline)).await?,
             Job::Preview(id) => Box::pin(billing::runs::preview(self, id)).await?,
@@ -276,6 +277,7 @@ struct Api;
 fn api() -> OpenApiRouter<App> {
     let api = OpenApiRouter::with_openapi(Api::openapi())
         .routes(routes!(health))
+        .routes(routes!(ready::read))
         .routes(routes!(signin::options))
         .routes(routes!(signin::current, signin::sign_in, signin::sign_out))
         .routes(routes!(signin::begin))
@@ -566,7 +568,8 @@ pub fn router(app: App) -> Router {
 pub fn router_with(app: App, parts: parts::Shared) -> Router {
     let calls = app.may_call.clone();
     let routes = on(routes(), app.clone());
-    dress(routes.layer(axum::middleware::from_fn_with_state(app, developer::door::stand)).layer(axum::Extension(parts)), &calls)
+    let routes = routes.layer(axum::middleware::from_fn_with_state(app, developer::door::stand)).layer(axum::Extension(parts));
+    dress(routes.layer(axum::Extension(ready::Last::default())), &calls)
 }
 
 /// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.

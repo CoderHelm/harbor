@@ -1,8 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import api, { Failure, type Schemas, ask, once, sure } from "../api";
+import api, { Failure, type Schemas, ask, sure } from "../api";
 import { useClub } from "../club";
+import { useKept } from "../kept";
 import { Area, Button, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Section, Tick, toast } from "../ui";
 import { Proof } from "./developer-proof";
 import { EmailsWait } from "./emails-to-confirm";
@@ -80,22 +81,19 @@ function Form({ app }: { app?: App }) {
   const [join, setJoin] = useState(app?.may_join ?? false);
   const [some, setSome] = useState<string[] | null>(app?.clubs ?? null);
   const [ending, setEnding] = useState(false);
-  // One key for one press of Save. A new one only after an answer.
-  const [key, renew] = useState(once);
-  const save = useMutation({
-    mutationFn: () => {
+  const save = useKept(
+    (_: void, key) => {
       const body: Schemas["AppFields"] = { name, origins: lines(origins), redirects: lines(redirects), scopes: may, clubs: some, may_join: join };
       return app
         ? sure(() => api.PUT("/v1/apps/{id}", { params: { path: { id: app.id }, header: { "If-Match": `"${app.version}"` } }, headers: key, body }))
         : sure(() => api.POST("/v1/apps", { headers: key, body }));
     },
-    onSettled: () => renew(once()),
-    onSuccess: async (saved) => {
+    async (saved) => {
       await client.invalidateQueries({ queryKey: ["apps"] });
       toast(app ? "Saved." : `${saved.name} was added.`);
       if (!app) go(`/developers/${saved.id}`, { replace: true });
     },
-  });
+  );
   const wrong = save.error instanceof Failure ? save.error : undefined;
   const at = (field: string) => (wrong?.field === field ? wrong.message : undefined);
   const flip = (list: string[], one: string) => (list.includes(one) ? list.filter((x) => x !== one) : [...list, one]);
@@ -138,11 +136,10 @@ function Form({ app }: { app?: App }) {
 function End({ app, onClose }: { app: App; onClose: () => void }) {
   const client = useQueryClient();
   const go = useNavigate();
-  const [key] = useState(once);
-  const end = useMutation({
-    mutationFn: () => sure(() => api.DELETE("/v1/apps/{id}", { params: { path: { id: app.id } }, headers: key })),
-    onSuccess: async () => { await client.invalidateQueries({ queryKey: ["apps"] }); toast(`${app.name} is switched off.`); go("/developers", { replace: true }); },
-  });
+  const end = useKept(
+    (_: void, key) => sure(() => api.DELETE("/v1/apps/{id}", { params: { path: { id: app.id } }, headers: key })),
+    async () => { await client.invalidateQueries({ queryKey: ["apps"] }); toast(`${app.name} is switched off.`); go("/developers", { replace: true }); },
+  );
   return (
     <Dialog title={`Switch ${app.name} off?`} onClose={onClose}>
       <p>Its key stops working now, the site shows no classes or prices, and {app.signed_in === 1 ? "1 member is" : `${app.signed_in} members are`} signed out. It cannot be switched on again.</p>

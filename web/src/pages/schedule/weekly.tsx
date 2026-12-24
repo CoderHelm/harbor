@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import api, { type Schemas } from "../../api";
+import api, { type Key, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { date, many } from "../../format";
 import { Button, DateField, Dialog, Effect, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, SidePanel } from "../../ui";
@@ -58,7 +58,7 @@ function PatternPanel({ p, onClose }: { p: Pattern; onClose: () => void }) {
 function EndForm({ p, onClose, onDone }: { p: Pattern; onClose: () => void; onDone: () => void }) {
   const [last, setLast] = useState<string | null>(shift(useToday(p.club_id), 7));
   const [reason, setReason] = useState("");
-  const send = (dry: boolean, headers?: { "idempotency-key": string }) => ask(api.POST("/v1/schedule/patterns/{id}/end", { params: { path: { id: p.id } }, headers, body: { last_day: last!, reason: reason || "Ended", dry_run: dry } }));
+  const send = (dry: boolean, key?: Key) => ask(api.POST("/v1/schedule/patterns/{id}/end", { params: { path: { id: p.id } }, headers: key, body: { last_day: last!, reason: reason || "Ended", dry_run: dry } }));
   const look = useQuery({ queryKey: ["schedule", "pattern-end", p.id, p.version, last], enabled: Boolean(last), queryFn: () => send(true), retry: false });
   const save = useChange((_: void, key) => send(false, key), (r) => { onClose(); onDone(); return `${p.name} ends. ${many(r.cancelled, "class is", "classes are")} cancelled.`; });
   return (

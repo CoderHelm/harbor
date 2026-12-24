@@ -80,3 +80,26 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(page.getByRole("row", { name: /Said they are a child.*A parent called/ })).toBeVisible();
   });
 }
+
+test("an app whose answer was lost is added once", async ({ page }) => {
+  const name = `Lost answer ${Date.now()}`, keys: (string | undefined)[] = [];
+  await page.route("**/v1/apps", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    keys.push(route.request().headers()["idempotency-key"]);
+    if (keys.length > 1) return route.fallback();
+    expect((await route.fetch()).ok()).toBe(true);
+    return route.fulfill({ status: 504, body: "" });
+  });
+  await page.goto(link());
+  await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
+  await page.goto("/developers/new");
+  await page.getByRole("textbox", { name: "Name" }).fill(name);
+  const add = page.getByRole("button", { name: "Add", exact: true });
+  await add.click();
+  await expect(page.getByRole("alert")).toContainText("Harbor is busy right now");
+  await add.click();
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+  expect(new Set(keys).size).toBe(1);
+  const all = (await (await page.request.get("/v1/apps")).json()) as { name: string }[];
+  expect(all.filter((a) => a.name === name)).toHaveLength(1);
+});

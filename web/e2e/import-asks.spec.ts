@@ -154,7 +154,7 @@ test("staff look through the emails nobody has confirmed and confirm several", a
   const read = page.waitForResponse((r) => r.url().includes("/v1/emails-to-confirm") && r.request().method() === "GET");
   await page.clock.install();
   await page.clock.fastForward(20_000);
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
   await read;
   await expect(asked).not.toContainText("Otis");
   await expect(asked).not.toContainText("second.");
@@ -241,7 +241,7 @@ test("what is left on a closed account is moved by a person who looked at it", a
   const row = page.getByRole("row", { name: /Ada Moss/ });
   await expect(row.getByText("Asked for $12.50 too much")).toBeVisible();
   await look(page, "left-on-a-closed-account");
-  await row.getByRole("button", { name: "Move what is left for Ada Moss" }).click();
+  await row.getByRole("button", { name: "Move it: what is left for Ada Moss" }).click();
   await expect(page.getByRole("dialog").getByText("Moving it makes what Ada Moss owes $12.50 less.")).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Move it" }).click();
   await expect(row.getByText("Moved")).toBeVisible();
