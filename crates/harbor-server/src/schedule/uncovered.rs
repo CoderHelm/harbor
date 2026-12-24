@@ -1,5 +1,6 @@
 //! Classes that need somebody else because a coach is away: which they are, who could take each, and settling many at once.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::Json;
@@ -577,8 +578,8 @@ impl Together {
         let all: Vec<Session> = sqlx::query_as(fixed(format!("{SESSION} WHERE s.id = ANY($1)"))).bind(ids).fetch_all(&mut *db).await?;
         let mut sites = HashMap::new();
         for s in &all {
-            if !sites.contains_key(&s.club_id) {
-                sites.insert(s.club_id, site(&mut *db, s.club_id).await?);
+            if let Entry::Vacant(new) = sites.entry(s.club_id) {
+                new.insert(site(&mut *db, s.club_id).await?);
             }
         }
         let asked: Vec<Uuid> = sqlx::query_scalar("SELECT session_id FROM bookings.cover_request WHERE session_id = ANY($1) AND state = 'open'")
