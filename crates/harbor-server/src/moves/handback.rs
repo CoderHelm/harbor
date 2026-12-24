@@ -238,7 +238,7 @@ pub async fn owed_from_outside(db: &mut PgConnection, turn: Uuid) -> Result<Vec<
            JOIN billing.invoice_standing i ON i.club_id = v.club_id AND i.created_at >= t.switched_at AND i.open_minor > 0 JOIN billing.account a ON a.id = i.account_id
            LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
            WHERE t.id = $1 AND (t.what = 'club' AND a.person_id IS NULL OR t.what = 'people' AND (a.person_id = ANY(g.people)) IS NOT TRUE
-             AND NOT platform.may_charge(i.club_id, a.person_id) AND a.id IN (SELECT account_id FROM platform.pays_for(i.club_id, g.people)))) x
+             AND NOT platform.harbor_began(i.club_id, a.person_id) AND a.id IN (SELECT account_id FROM platform.pays_for(i.club_id, g.people)))) x
          WHERE x.minor > 0 ORDER BY x.id",
     )
     .bind(turn)
