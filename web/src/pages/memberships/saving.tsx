@@ -1,22 +1,16 @@
-import { useMutation } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useState } from "react";
-import { Failure, once, spent } from "../../api";
+import type { FormEvent, ReactNode } from "react";
+import { Failure, type Key } from "../../api";
+import { useKept } from "../../kept";
 import { Button, Dialog, Failed, toast } from "../../ui";
 import { useFresh } from "./data";
 
 /** Saves one thing, reads everything again and says it. One key for one intention. */
-export function useSave<T, V = void>(send: (key: ReturnType<typeof once>, value: V) => Promise<T>, done?: (made: T) => void, says?: (made: T) => string, undo?: (made: T) => unknown) {
-  const [key] = useState(once);
+export function useSave<T, V = void>(send: (key: Key, value: V) => Promise<T>, done?: (made: T) => void, says?: (made: T) => string, undo?: (made: T) => unknown) {
   const fresh = useFresh();
-  return useMutation({
-    mutationFn: (value: V) => send(key, value),
-    onSuccess: (made) => {
-      Object.assign(key, once());
-      fresh();
-      if (says) toast(says(made), undo && (async () => { await undo(made); fresh(); }));
-      done?.(made);
-    },
-    onError: (e) => { if (spent(e)) Object.assign(key, once()); },
+  return useKept((value: V, key) => send(key, value), (made) => {
+    fresh();
+    if (says) toast(says(made), undo && (async () => { await undo(made); fresh(); }));
+    done?.(made);
   });
 }
 type Save = { isPending: boolean; error: Error | null; mutate: () => void };

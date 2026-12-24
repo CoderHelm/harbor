@@ -165,3 +165,26 @@ test("an image is described before it is added", async () => {
   await dialog.getByRole("button", { name: "Add image" }).click();
   await expect(page.getByRole("complementary", { name: "Image" })).toContainText("Nothing yet");
 });
+
+test("a release whose answer was lost is started once", async () => {
+  const name = `${title}, all clubs`, keys: (string | undefined)[] = [];
+  await page.route("**/v1/content/releases", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    keys.push(route.request().headers()["idempotency-key"]);
+    if (keys.length > 1) return route.fallback();
+    expect((await route.fetch()).ok()).toBe(true);
+    return route.fulfill({ status: 504, body: "" });
+  });
+  await page.goto("/changes/releases");
+  await page.getByRole("button", { name: "New release" }).first().click();
+  const dialog = page.getByRole("dialog"), start = dialog.getByRole("button", { name: "Start a release" });
+  await dialog.getByLabel("Name").fill(name);
+  await start.click();
+  await expect(dialog.getByRole("alert")).toContainText("Harbor is busy right now");
+  await start.click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(name);
+  await page.unroute("**/v1/content/releases");
+  const all = (await (await page.request.get("/v1/content/releases")).json()) as { name: string }[];
+  expect(all.filter((r) => r.name === name)).toHaveLength(1);
+  expect(new Set(keys).size).toBe(1);
+});

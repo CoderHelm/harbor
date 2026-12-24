@@ -553,7 +553,12 @@ async fn put(who: &Client, path: &str, bytes: &[u8]) -> u16 {
     for (n, v) in &who.headers {
         r = r.header(n, v);
     }
-    harbor::app::router(who.app.clone()).oneshot(r.body(axum::body::Body::from(bytes.to_vec())).unwrap()).await.unwrap().status().as_u16()
+    harbor::app::router(crate::common::program(&who.app).await)
+        .oneshot(r.body(axum::body::Body::from(bytes.to_vec())).unwrap())
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
