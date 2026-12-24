@@ -11,10 +11,11 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, header};
 use common::{Client, Reply, actor, app, folder, with_key};
+use harbor::address::Address;
 use harbor::app::{App, Job, Work};
 use harbor::demo;
 use harbor::demo_memberships::WAITING;
-use harbor::hosted::front::{self, Address, Demo};
+use harbor::hosted::front::{self, Demo};
 use harbor::hosted::keeper::keep;
 use harbor::hosted::{Limits, Places};
 use harbor::imports::run_folder;
@@ -472,6 +473,30 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
     end(&main).await;
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_made_up_address_gets_nobody_more_copies(pool: PgPool) {
+    let main = app(pool);
+    let small = Limits { ready: 3, from_one_address: 1, ..limits() };
+    keep(&main, &small, true).await.unwrap();
+    let demo = Demo::new(main.clone(), small, 2, 4);
+    let mut states = Vec::new();
+    // The last two are what the edge and the gateway add.
+    for sent in
+        ["192.0.2.1, 198.51.100.7", "10.0.0.1, 192.0.2.1, 198.51.100.7", "192.0.2.2, 10.0.0.2, 192.0.2.1, 198.51.100.7", "192.0.2.1, 192.0.2.2, 198.51.100.7"]
+    {
+        let mut r = Request::post("/v1/demo")
+            .header("x-harbor-request", "1")
+            .header("x-forwarded-for", sent)
+            .header("x-harbor-address", "10.0.0.9")
+            .body(Body::empty())
+            .unwrap();
+        let from = Address::behind_the_edge(r.headers(), Some("198.51.100.7"));
+        r.extensions_mut().insert(from);
+        states.push(front::router(demo.clone()).oneshot(r).await.unwrap().status().as_u16());
+    }
+    assert_eq!(states, [200, 429, 429, 200]);
+}
+
 /// Each role is a real session of one person, with the rights that person has anywhere.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_visitor_is_one_role_at_a_time_with_its_own_rights(pool: PgPool) {
@@ -769,7 +794,7 @@ async fn adyen_is_never_reached_from_a_copy(pool: PgPool) {
 }
 
 /// Tables that say who comes in and what they may do.
-const DOORS: [&str; 10] = [
+const DOORS: [&str; 11] = [
     "role",
     "role_grant",
     "group_rule",
@@ -781,6 +806,7 @@ const DOORS: [&str; 10] = [
     "api_key",
     // When somebody was last here is the one thing that changes.
     "(SELECT id, email, name, disabled_at, invited_to, asked, problem FROM platform.staff_user)",
+    "(SELECT * FROM members.app)",
 ];
 
 async fn doors(app: &App) -> Vec<Value> {
@@ -805,7 +831,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     let before = doors(&of_a).await;
     assert_eq!(doors(&of_b).await, before);
     let first = |at: usize| before[at][0]["id"].as_str().unwrap().to_string();
-    let (role, key, staff) = (first(0), first(8), first(9));
+    let (role, key, staff, site) = (first(0), first(8), first(9), first(10));
 
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut routes = Vec::new();
@@ -833,6 +859,8 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
             &role
         } else if path.starts_with("/v1/keys") {
             &key
+        } else if path.starts_with("/v1/apps") {
+            &site
         } else {
             &staff
         };
@@ -841,8 +869,9 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         let reply = a.send(method, &path, body.clone()).await;
         if method == "GET" {
             read += 1;
-            // A demo is run by nobody else, so there is nobody to let in.
-            assert_eq!(reply.status, if *name == "readHelp" { 404 } else { 200 }, "{name}: {}", reply.body);
+            // A demo is run by nobody else, so there is nobody to let in. The website of its club has no sign-in of its own.
+            let there = if ["readHelp", "readOwnSignIn"].contains(name) { 404 } else { 200 };
+            assert_eq!(reply.status, there, "{name}: {}", reply.body);
         } else {
             refused += 1;
             assert_eq!(reply.status, 403, "{name}: {}", reply.body);
@@ -863,6 +892,8 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         "UPDATE platform.staff_user SET disabled_at = now()",
         "UPDATE platform.sign_in_setting SET idle_minutes = 5",
         "UPDATE platform.api_key SET revoked_at = now()",
+        "UPDATE members.app SET origins = ARRAY['https://www.example.com']",
+        "DELETE FROM members.app",
     ] {
         let error = sqlx::query(sql).execute(&of_a.pool).await.unwrap_err().to_string();
         assert!(error.contains("cannot be changed in the demo"), "{sql}: {error}");
@@ -880,6 +911,63 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     let mut next = Visitor::new(&demo, "192.0.2.3");
     next.enter().await;
     assert_eq!(doors(&next.place(&main).await).await, before);
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_website_and_no_member_comes_into_a_copy(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo, "192.0.2.1");
+    a.enter().await;
+    let of_a = a.place(&main).await;
+    let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club LIMIT 1").fetch_one(&of_a.pool).await.unwrap();
+    let site = "http://127.0.0.1:4620";
+
+    // The key every copy shows works in an install that is no demo.
+    demo::fill(&main, 12, false).await.unwrap();
+    let own = Client::new(&main).with("x-harbor-key", harbor::developer::demo::KEY).with("origin", site);
+    assert_eq!(own.get("/v1/public/clubs").await.status, 200);
+
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut asked: Vec<(String, String)> = ["email", "code", "person"].map(|p| ("POST".into(), format!("/v1/oauth/{p}"))).into();
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        if path == "/v1/me" || ["/v1/me/", "/v1/public/", "/v1/oauth/"].iter().any(|p| path.starts_with(p)) {
+            let path = path.replace("{id}", NOBODY);
+            asked.push(("OPTIONS".into(), path.clone()));
+            asked.extend(methods.as_object().unwrap().keys().map(|m| (m.to_uppercase(), path.clone())));
+        }
+    }
+    assert!(asked.len() > 25, "{asked:?}");
+    asked.push(("GET".into(), "/elements/harbor.js".into()));
+    // From a club's own website there is no cookie. A visitor who tries it by hand has one.
+    let elsewhere = Visitor::new(&demo, "192.0.2.2");
+    for mut who in [a, elsewhere] {
+        who.extra = vec![("x-harbor-key".into(), harbor::developer::demo::KEY.into()), ("origin".into(), site.into())];
+        for (method, path) in &asked {
+            let reply = who.send(method, &format!("{path}?club_id={club}"), json!({ "email": "ada@example.com" })).await;
+            assert_eq!(reply.status, 403, "{method} {path}: {}", reply.body);
+            assert!(!reply.headers.contains_key("access-control-allow-origin"), "{method} {path}");
+        }
+        assert_eq!(who.get("/v1/reference").await.status, 200);
+    }
+    let left: i64 =
+        sqlx::query_scalar("SELECT (SELECT count(*) FROM members.attempt) + (SELECT count(*) FROM members.session)").fetch_one(&of_a.pool).await.unwrap();
+    assert_eq!(left, 0);
+    // Past that refusal, the database says no and a code has no way out.
+    let one = sqlx::query(
+        "INSERT INTO members.app (id, name, key, origins, redirects, scopes, made_by) SELECT gen_random_uuid(), 'x', 'hbp_x', origins, redirects, scopes, made_by FROM members.app",
+    );
+    assert!(one.execute(&of_a.pool).await.unwrap_err().to_string().contains("cannot be changed in the demo"));
+    let code = harbor::developer::mail::Code {
+        attempt: Uuid::now_v7(),
+        email: "ada@example.com".into(),
+        person: None,
+        app: "Tidewater".into(),
+        code: "ABCD2345".into(),
+    };
+    assert!(harbor::developer::mail::send_code(&of_a, &code).await.is_err());
     end(&main).await;
 }
 
