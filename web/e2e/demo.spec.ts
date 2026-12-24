@@ -279,11 +279,11 @@ test("every entry of the menu opens a page, whoever looks", async () => {
     was = job;
     await page.goto(first);
     await expect(menu.getByRole("link").first()).toBeVisible();
-    const all = new Set(await entries());
+    const all = new Set(await entries()), settings = new Set<string>();
     if (all.has("/settings")) {
       await page.goto("/settings");
       await expect(menu.getByRole("searchbox", { name: "Find a setting" })).toBeVisible();
-      for (const to of await entries()) all.add(to);
+      for (const to of await entries()) { all.add(to); settings.add(to); }
     }
     for (const to of all) {
       const refused: string[] = [];
@@ -295,6 +295,11 @@ test("every entry of the menu opens a page, whoever looks", async () => {
       expect.soft(await page.locator("main .failed").count(), `${job}: ${to} says it failed`).toBe(0);
       await expect.soft(page.getByRole("heading", { name: /^(Not found|There is nothing at this address|You cannot see this page)/ }), `${job}: ${to}`).toHaveCount(0);
       expect.soft(refused, `${job}: ${to}`).toEqual([]);
+      // On a tablet the settings leave the least room next to the menu, and their tabs are looked at as well.
+      await page.setViewportSize({ width: 1024, height: 900 });
+      expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll on ${to}`).toBeLessThanOrEqual(0);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      if (settings.has(to)) for (const tab of await page.locator("main .views a").evaluateAll((links) => links.map((a) => new URL((a as HTMLAnchorElement).href).pathname))) { all.add(tab); settings.add(tab); }
       page.off("response", hear);
     }
   }

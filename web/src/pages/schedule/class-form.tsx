@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useDeferredValue, useMemo, useState } from "react";
-import api, { type Schemas } from "../../api";
+import api, { type Key, type Schemas } from "../../api";
 import { date, many } from "../../format";
 import { among, find } from "../../lists";
 import { Button, DateField, Dialog, Effect, Failed, Field, FormWait, Group, Line, PickerField, Problem, Segments, Tick } from "../../ui";
@@ -149,7 +149,7 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
     ...(day && pattern && day !== dayOf(s.starts_local) ? { weekdays: [...new Set(pattern.weekdays.map((w) => (w === weekday(s.on_date) ? weekday(day) : w)))].sort() } : {}),
   }), [s, time, length, places, space, staff, day, pattern]);
   const asked = useDeferredValue(JSON.stringify(change));
-  const send = (body: Schemas["PatternChange"], headers?: { "idempotency-key": string }) => ask(api.PATCH("/v1/schedule/patterns/{id}", { params: { path: { id: s.pattern_id! }, header: match(pattern!.version) }, headers, body }));
+  const send = (body: Schemas["PatternChange"], key?: Key) => ask(api.PATCH("/v1/schedule/patterns/{id}", { params: { path: { id: s.pattern_id! }, header: match(pattern!.version) }, headers: key, body }));
   const look = useQuery({ queryKey: ["schedule", "pattern-look", s.pattern_id, pattern?.version, asked], enabled: Boolean(later), queryFn: () => send({ ...(JSON.parse(asked) as typeof change), dry_run: true }), placeholderData: (before) => before, retry: false });
   const save = useChange<void, unknown>((_, key) => (later ? send({ ...change, dry_run: false }, key) : changeSession(s, {
     ...(`${day}T${time}` !== s.starts_local ? { starts_local: `${day}T${time}` } : {}), minutes: Number(length) || s.minutes, space_id: space, ...(s.offering_id ? {} : { capacity: Number(places) || s.capacity }), note, ...(staff ? { staff } : {}),

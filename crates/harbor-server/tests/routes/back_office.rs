@@ -8,6 +8,7 @@ pub fn routes() -> Vec<Route> {
     let role = || json!({ "name": "X", "permissions": ["people.read"] });
     vec![
         ("health", Nothing, none()),
+        ("ready", Nothing, none()),
         ("signInOptions", Nothing, none()),
         ("signInWithLink", Nothing, json!({ "token": "x" })),
         ("beginSignIn", Nothing, json!({ "purpose": "sign_in", "address": "https://harbor.example.com" })),

@@ -1,7 +1,8 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import api, { Failure, once, sure } from "../../api";
+import api, { Failure, sure } from "../../api";
+import { useKept } from "../../kept";
 import { useClub } from "../../club";
 import { many } from "../../format";
 import { type Session, useSession } from "../../session";
@@ -35,10 +36,10 @@ function Matrix({ label, head, every, cells, plain }: { label: string; head: Rea
 /** A permission that is new in Harbor and suggested for this role. Either answer saves the role, and it is not asked again. */
 function Offer({ role }: { role: Role }) {
   const client = useQueryClient();
-  const answer = useMutation({
-    mutationFn: (permissions: string[]) => { const key = once(); return sure(() => api.PUT("/v1/roles/{id}", { params: { path: { id: role.id }, header: { "If-Match": `"${role.version}"` } }, headers: key, body: { name: role.name, about: role.about, permissions } })); },
-    onSuccess: (_, permissions) => { for (const key of ["roles", "session", "audit"]) client.invalidateQueries({ queryKey: [key] }); toast(permissions.length > role.permissions.length ? "Role saved." : `${role.name} stays as it is.`); },
-  });
+  const answer = useKept(
+    (permissions: string[], key) => sure(() => api.PUT("/v1/roles/{id}", { params: { path: { id: role.id }, header: { "If-Match": `"${role.version}"` } }, headers: key, body: { name: role.name, about: role.about, permissions } })),
+    (_, permissions) => { for (const key of ["roles", "session", "audit"]) client.invalidateQueries({ queryKey: [key] }); toast(permissions.length > role.permissions.length ? "Role saved." : `${role.name} stays as it is.`); },
+  );
   const lacks = role.offered.map((p) => right(p)).map((w) => (w.charAt(0).toLowerCase() + w.slice(1)).replace(" and ", " or ")).join(", ");
   return (
     <div className="section" role="group" aria-label={`New for ${role.name}`}>
@@ -102,16 +103,16 @@ function Edit({ role, from, every, session }: { role?: Role; from?: Role; every:
   const [form, setForm] = useState(start);
   const [removing, setRemoving] = useState(false);
   const settle = (said: string) => { for (const key of ["roles", "session", "audit"]) client.invalidateQueries({ queryKey: [key] }); toast(said); go("/settings/roles"); };
-  const save = useMutation({
-    mutationFn: () => { const key = once(); return role
+  const save = useKept(
+    (_: void, key) => role
       ? sure(() => api.PUT("/v1/roles/{id}", { params: { path: { id: role.id }, header: { "If-Match": `"${role.version}"` } }, headers: key, body: form }))
-      : sure(() => api.POST("/v1/roles", { headers: key, body: form })); },
-    onSuccess: () => settle(role ? "Role saved." : `${form.name.trim()} is added.`),
-  });
-  const remove = useMutation({
-    mutationFn: () => { const key = once(); return sure(() => api.DELETE("/v1/roles/{id}", { params: { path: { id: role!.id } }, headers: key })); },
-    onSuccess: () => settle(`${role!.name} is deleted.`),
-  });
+      : sure(() => api.POST("/v1/roles", { headers: key, body: form })),
+    () => settle(role ? "Role saved." : `${form.name.trim()} is added.`),
+  );
+  const remove = useKept(
+    (_: void, key) => sure(() => api.DELETE("/v1/roles/{id}", { params: { path: { id: role!.id } }, headers: key })),
+    () => settle(`${role!.name} is deleted.`),
+  );
   const top = useFirstWrong(save.error);
   const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
   const diff = (a: string[], b: string[]) => every.filter((p) => a.includes(p) && !b.includes(p)).map((permission) => ({ permission, at: null }));

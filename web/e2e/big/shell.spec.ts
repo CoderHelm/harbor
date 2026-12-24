@@ -65,17 +65,31 @@ test("the menu starts folded on a tablet, and stays as somebody leaves it", asyn
 });
 
 test("on a tablet every setting is in the menu, and nothing moves when one is loaded", async ({ page }) => {
-  await world(page, { role: "administrator" });
+  await world(page, { role: "administrator", at: "club-0-3" });
   await page.setViewportSize({ width: 1024, height: 900 });
   await page.goto("/settings/clubs");
   const menu = page.getByRole("navigation", { name: "Menu" });
   await expect(menu.getByRole("link", { name: "Clubs" })).toHaveAttribute("aria-current", "page");
   const all = await menu.locator(".settings a").evaluateAll((links) => links.map((a) => a.getAttribute("href")!));
   expect(all.length).toBeGreaterThan(12);
+  // The pages behind the tabs of a setting have less room next to the menu too.
+  const wide = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  const seen = new Set(all), tabs: string[] = [];
   for (const to of all) {
     await page.goto(to);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.locator(".loading")).toHaveCount(0);
+    expect.soft(await wide(), `sideways scroll on ${to}`).toBeLessThanOrEqual(0);
+    for (const tab of await page.locator("main .views a").evaluateAll((links) => links.map((a) => a.getAttribute("href")!))) if (!seen.has(tab)) { seen.add(tab); tabs.push(tab); }
     expect(await page.evaluate(() => document.documentElement.dataset.in), to).toBe("open");
     await expect(menu.locator(`.settings a[href="${to}"]`), to).toHaveAttribute("aria-current", "page");
+  }
+  expect(tabs.length).toBeGreaterThan(5);
+  for (const to of tabs) {
+    await page.goto(to);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.locator(".loading")).toHaveCount(0);
+    expect.soft(await wide(), `sideways scroll on ${to}`).toBeLessThanOrEqual(0);
   }
 });
 
