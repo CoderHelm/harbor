@@ -195,7 +195,7 @@ async fn with_the_directory_only_nobody_else_comes_in(pool: PgPool) {
 }
 
 /// All that the emergency administrator may ask for. Kept apart from the list in the program, so that one more there is seen here.
-const EMERGENCY: [&str; 17] = [
+const EMERGENCY: [&str; 19] = [
     "readSession",
     "readProfile",
     "lockSession",
