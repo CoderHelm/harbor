@@ -1,5 +1,5 @@
--- What each of many memberships is charged to, worked out together. It is the one place with the rule:
--- the method a membership names while that works, or else the payer's default. Anything else is said, and never guessed.
+-- What each of many memberships is charged to, worked out together. It answers what billing.pays_with answers for one, by the
+-- same rule. That one stays as it is, because a query over a list takes twice as long to begin when it is asked for a single one.
 
 CREATE INDEX payment_method_account ON billing.payment_method (account_id);
 
@@ -24,8 +24,3 @@ CREATE FUNCTION billing.pays_with_each(memberships uuid[]) RETURNS TABLE (member
     WHEN named.id IS NOT NULL AND billing.usable(named, d.today) THEN 'named'
     WHEN usual.id IS NOT NULL THEN 'usual' END AS way) x
 $$;
-
-CREATE OR REPLACE FUNCTION billing.pays_with(membership uuid, OUT method_id uuid, OUT kind text, OUT rule text) LANGUAGE plpgsql STABLE AS $$
-BEGIN
-  SELECT w.method_id, w.kind, w.rule INTO pays_with.method_id, pays_with.kind, pays_with.rule FROM billing.pays_with_each(ARRAY[membership]) w;
-END $$;
