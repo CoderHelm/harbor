@@ -110,9 +110,7 @@ pub fn may_be_away(caller: &Caller, who: &Instructor, what: &str) -> Result<()> 
         return caller.need("schedule.write");
     }
     // Without the permission anywhere, a stranger's record is as good as not there.
-    let mine = caller
-        .clubs("schedule.write")
-        .or_else(|refused| if caller.need_any(&["schedule.away"]).is_ok() { Err(Error::not_found(what)) } else { Err(refused) })?;
+    let mine = caller.clubs("schedule.write").map_err(|refused| if caller.need_any(&["schedule.away"]).is_ok() { Error::not_found(what) } else { refused })?;
     seen(who, &mine).map_err(|_| Error::not_found(what))
 }
 
