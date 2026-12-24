@@ -65,6 +65,13 @@ CREATE TABLE privacy.limit_on (
   CHECK (ended_at IS NULL OR what <> 'use' OR told_on IS NOT NULL)
 );
 CREATE UNIQUE INDEX limit_open ON privacy.limit_on (person_id, what) WHERE ended_at IS NULL;
+-- Two records that become one were both limited. The limit of the one that is kept stays.
+CREATE FUNCTION privacy.keep_the_limit() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN CASE WHEN EXISTS (SELECT 1 FROM privacy.limit_on WHERE person_id = NEW.person_id AND what = NEW.what AND ended_at IS NULL) THEN NULL ELSE NEW END;
+END $$;
+CREATE TRIGGER keep_the_limit BEFORE UPDATE OF person_id ON privacy.limit_on
+  FOR EACH ROW WHEN (NEW.person_id <> OLD.person_id AND NEW.ended_at IS NULL) EXECUTE FUNCTION privacy.keep_the_limit();
 
 CREATE FUNCTION privacy.limited(who uuid, on_what text) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT EXISTS (SELECT 1 FROM privacy.limit_on WHERE person_id = who AND what = on_what AND ended_at IS NULL)
@@ -121,7 +128,36 @@ CREATE TABLE privacy.consent (
   CHECK (NOT agreed OR wording_id IS NOT NULL)
 );
 CREATE INDEX consent_person ON privacy.consent (person_id, about, id DESC);
-CREATE TRIGGER only_added_to BEFORE UPDATE OR DELETE ON privacy.consent FOR EACH ROW EXECUTE FUNCTION platform.only_added_to();
+CREATE TRIGGER only_added_to BEFORE DELETE OR TRUNCATE ON privacy.consent FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to();
+
+-- A consent follows a person whose two records become one, and so does the guardian who gave it.
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['messages.consent', 'privacy.consent'] LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS only_the_person_moves ON %s', t);
+    EXECUTE format('DROP TRIGGER IF EXISTS moved_with_a_merge ON %s', t);
+    EXECUTE format('CREATE TRIGGER only_the_person_moves BEFORE UPDATE ON %s FOR EACH ROW EXECUTE FUNCTION platform.only_the_person_moves(''person_id'', ''given_by_id'')', t);
+    EXECUTE format('CREATE CONSTRAINT TRIGGER moved_with_a_merge AFTER UPDATE ON %s DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION platform.moved_with_a_merge(''person_id'', ''given_by_id'')', t);
+  END LOOP;
+END $$;
+
+-- Whoever said no to photos on either record has said no.
+CREATE FUNCTION privacy.a_no_stays() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO privacy.consent (id, person_id, about, agreed, how, actor)
+  SELECT encode(set_bit(set_bit(overlay(uuid_send(gen_random_uuid()) PLACING substring(int8send(floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint) FROM 3) FROM 1 FOR 6), 52, 1), 53, 1), 'hex')::uuid,
+    s.person_id, 'photo', false, 'Said no on another record of the same person', '{"kind": "system", "name": "Harbor"}'
+  FROM (
+    SELECT x.person_id, bool_and(x.agreed) AS both_yes FROM (
+      SELECT DISTINCT ON (c.person_id, n.id IS NULL) c.person_id, c.agreed
+      FROM privacy.consent c LEFT JOIN came n ON n.id = c.id WHERE c.about = 'photo' AND c.person_id IN (SELECT person_id FROM came)
+      ORDER BY c.person_id, n.id IS NULL, c.id DESC) x
+    GROUP BY 1) s
+  WHERE NOT s.both_yes AND (SELECT agreed FROM privacy.consent c WHERE c.person_id = s.person_id AND c.about = 'photo' ORDER BY id DESC LIMIT 1);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER a_no_stays AFTER UPDATE ON privacy.consent REFERENCING NEW TABLE AS came FOR EACH STATEMENT EXECUTE FUNCTION privacy.a_no_stays();
 
 -- ------------------------------------------------------------------ a breach
 

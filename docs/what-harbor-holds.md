@@ -121,8 +121,6 @@ To run classes, courses and rentals.
 | Papers a class asks for, by name | `bookings.document_on_file` | Deleted |
 | Rooms and lanes they asked for | `bookings.rental_request` | Deleted |
 | Teams they lead | `bookings.team` | Stays without the person, for the numbers in reports |
-error: test failed, to rerun pass `-p harbor-server --test privacy`
-     Running tests/roles.rs (target/debug/build/harbor-server/3bb13ad4dd4e8d8b/out/roles-3bb13ad4dd4e8d8b)
 | Teams they play in | `bookings.team_member` | Deleted |
 | Rooms and lanes held for them | `bookings.space_hold` | Stays without the person, for the numbers in reports |
 
