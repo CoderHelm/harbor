@@ -81,6 +81,7 @@ export const Prices = () => <Lists page="/prices" title="Prices" />;
 export const Discounts = () => <Lists page="/discounts" title="Discounts" />;
 export const TaxCodes = () => <Lists page="/settings/tax-codes" title="Tax and account codes" />;
 export const Messages = () => <Lists page="/settings/messages" title="Automatic messages" />;
+export const ClubHours = () => <Lists page="/settings/club-hours" title="Club hours" />;
 export const Rules = () => <Lists page="/rules" title="Policies" />;
 export const Paperwork = () => <Lists page="/paperwork" title="Paperwork" />;
 export const Website = () => <Lists page="/website" title="Website and news" about="What people read on your website and in your app." />;

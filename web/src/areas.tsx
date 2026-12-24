@@ -4,7 +4,7 @@ import { Activity } from "./pages/activity";
 import { PretendPage, PretendToPay, Stored } from "./pages/billing/account";
 import { Calendar, OneRelease, Releases, Reviews } from "./pages/content/going";
 import { Images } from "./pages/content/images";
-import { Discounts, Messages, Paperwork, Prices, Rules, Sell, TaxCodes, Website } from "./pages/content/lists";
+import { ClubHours, Discounts, Messages, Paperwork, Prices, Rules, Sell, TaxCodes, Website } from "./pages/content/lists";
 import { Entry } from "./pages/content/record";
 import { InvoicePage, Invoices } from "./pages/billing/invoices";
 import { Matching, PayoutPage } from "./pages/billing/matching";
@@ -92,7 +92,8 @@ export const places: Place[] = [
   { area: "Products", name: "Price changes", to: "/price-increases", page: Increases, needs: ["memberships.read"], menu: ["content.write", "content.publish"], inner: { ":id": Increase } },
   { area: "Products", name: "Approvals", to: "/changes", page: Reviews, needs: ["content.read"], inner: { releases: Releases, "releases/:id": OneRelease, calendar: Calendar }, also: "review approve publish release calendar changes yes second person", linked: true },
   { area: "Settings", part: "Organization", name: "Clubs", to: "/settings/clubs", page: Clubs, needs: ["settings.manage"], inner: { new: NewClub }, also: "locations sites time zone currency" },
-  { area: "Settings", part: "Organization", name: "Website and news", to: "/website", page: Website, needs: ["content.read"], website: true, inner: { ":kind": Website, ":kind/:id/*": Entry }, also: "clubs hours content cms" },
+  { area: "Settings", part: "Organization", name: "Club hours", to: "/settings/club-hours", page: ClubHours, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": ClubHours, ":kind/:id/*": Entry }, also: "opening hours holidays closed address contact" },
+  { area: "Settings", part: "Organization", name: "Website and news", to: "/website", page: Website, needs: ["content.read"], website: true, inner: { ":kind": Website, ":kind/:id/*": Entry }, also: "pages content cms" },
   { area: "Settings", part: "Organization", name: "Images", to: "/images", page: Images, needs: ["content.read"], also: "photos pictures media library" },
   ...(HOSTED ? [{ area: "Settings" as const, part: "Organization" as const, name: "Your organization", to: "/settings/team", page: YourTeam, needs: ["settings.manage"], also: "address delete close leave" }] : []),
   // Whoever runs a server with many teams updates it, and may be let in to help.

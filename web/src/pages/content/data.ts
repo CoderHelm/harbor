@@ -21,7 +21,7 @@ export type Block =
 /** What the menu calls a kind, where the server's words are longer. */
 const called: Record<string, Partial<Kind>> = {
   offer: { name: "Discount", plural: "Discounts" }, account_map: { name: "Tax and account code", plural: "Tax and account codes" }, message: { name: "Automatic message", plural: "Automatic messages" },
-  requirement: { plural: "Signature rules" }, entitlement: { plural: "Includes" },
+  requirement: { plural: "Signature rules" }, entitlement: { plural: "Includes" }, club_details: { name: "Club hours", plural: "Club hours" },
 };
 const inMenuWords = (kinds: Kind[]) => kinds.map((k) => ({ ...k, ...called[k.code] }));
 export const useKinds = () => useQuery({ queryKey: ["content-kinds"], queryFn: () => ask(api.GET("/v1/content/kinds")), staleTime: Infinity, select: inMenuWords });
@@ -29,7 +29,7 @@ export const useItems = (kind: string | undefined, on = true) =>
   useQuery({ queryKey: ["content", "all", kind], queryFn: () => ask(api.GET("/v1/content", { params: { query: { kind, limit: 500 } } })), enabled: on, staleTime: 30_000 });
 
 /** The kinds with a page of their own. The others share the page of their section. */
-const own: Record<string, string> = { price: "/prices", offer: "/discounts", account_map: "/settings/tax-codes", message: "/settings/messages" };
+const own: Record<string, string> = { price: "/prices", offer: "/discounts", account_map: "/settings/tax-codes", message: "/settings/messages", club_details: "/settings/club-hours" };
 const pages: Record<string, string> = { sell: "/plans", rules: "/rules", paperwork: "/paperwork", say: "/website" };
 /** New plan, and Add what it lets you do. */
 export const newOne = (kind: Kind) => (kind.code === "account_map" ? "New code" : `${kind.name.startsWith("What") ? "Add" : "New"} ${kind.name.toLowerCase()}`);
