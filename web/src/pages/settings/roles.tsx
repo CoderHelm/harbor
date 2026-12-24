@@ -34,10 +34,10 @@ function Matrix({ label, head, every, cells, plain }: { label: string; head: Rea
 /** A permission that is new in Harbor and suggested for this role. Either answer saves the role, and it is not asked again. */
 function Offer({ role }: { role: Role }) {
   const client = useQueryClient();
-  const answer = useMutation({
-    mutationFn: (permissions: string[]) => { const key = once(); return sure(() => api.PUT("/v1/roles/{id}", { params: { path: { id: role.id }, header: { "If-Match": `"${role.version}"` } }, headers: key, body: { name: role.name, about: role.about, permissions } })); },
-    onSuccess: (_, permissions) => { for (const key of ["roles", "session", "audit"]) client.invalidateQueries({ queryKey: [key] }); toast(permissions.length > role.permissions.length ? "Role saved." : `${role.name} stays as it is.`); },
-  });
+  const answer = useKept(
+    (permissions: string[], key) => sure(() => api.PUT("/v1/roles/{id}", { params: { path: { id: role.id }, header: { "If-Match": `"${role.version}"` } }, headers: key, body: { name: role.name, about: role.about, permissions } })),
+    (_, permissions) => { for (const kind of ["roles", "session", "audit"]) client.invalidateQueries({ queryKey: [kind] }); toast(permissions.length > role.permissions.length ? "Role saved." : `${role.name} stays as it is.`); },
+  );
   const lacks = role.offered.map((p) => right(p)).map((w) => (w.charAt(0).toLowerCase() + w.slice(1)).replace(" and ", " or ")).join(", ");
   return (
     <div className="section" role="group" aria-label={`New for ${role.name}`}>

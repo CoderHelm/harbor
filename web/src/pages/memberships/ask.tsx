@@ -5,6 +5,7 @@ import { useKept } from "../../kept";
 import { date, local } from "../../format";
 import { Button, Choose, DateField, Dialog, Field, MoneyField, Problem, TextButton, Tick, toast } from "../../ui";
 import { type Held, seen, useChoices, useFresh, useSettled, useUndo, type Wanted } from "./data";
+import { useCan, WhoCan } from "../billing/shared";
 import { WhatChanges } from "./effect";
 
 export type Wish = { on?: string | null; change: Wanted };
@@ -48,6 +49,7 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   const form = useRef<HTMLFormElement>(null);
   const [reason, setReason] = useState("");
   const [waive, setWaive] = useState(false);
+  const excepts = useCan(held.club_id)("memberships.except");
   const fresh = useFresh();
   const undo = useUndo();
   const text = wish && JSON.stringify({ on: wish.on ?? null, ...wish.change });
@@ -80,10 +82,11 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
           {shown ? <WhatChanges effect={shown} /> : wish && !failed ? <p className="quiet">Working it out...</p> : !wish && <p className="quiet">Fill in the rest to see what it does.</p>}
           {loose && <p role="alert"><Problem>{loose}</Problem></p>}
         </div>
-        {shown?.needs_waiver && <div><Tick label="Do it anyway, against the terms" checked={waive} onChange={(e) => setWaive(e.target.checked)} />{wrong("waive") && <p className="wrong">Tick this to go ahead.</p>}</div>}
+        {shown?.needs_waiver && !excepts && <WhoCan to="do it against the terms" needs={["memberships.except"]} club={held.club_id} />}
+        {shown?.needs_waiver && excepts && <div><Tick label="Do it anyway, against the terms" checked={waive} onChange={(e) => setWaive(e.target.checked)} />{wrong("waive") && <p className="wrong">Tick this to go ahead.</p>}</div>}
         <footer>
           {below.length > 0 && <TextButton onClick={() => form.current!.querySelector(".outcome dl > div:last-child")!.scrollIntoView({ block: "nearest" })}>{moreBelow(below)}</TextButton>}
-          <Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!ready}>{button}</Button>
+          <Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!ready || (shown.needs_waiver && !excepts)}>{button}</Button>
         </footer>
       </form>
     </Dialog>
