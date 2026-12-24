@@ -59407,6 +59407,13 @@
           "test": {
             "type": "boolean"
           },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The clock of the club it is from. Empty when no club sent it."
+          },
           "why": {
             "type": [
               "string",

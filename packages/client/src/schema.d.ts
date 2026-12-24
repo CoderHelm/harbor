@@ -13424,6 +13424,8 @@ export interface components {
             state: string;
             subject: string;
             test: boolean;
+            /** @description The clock of the club it is from. Empty when no club sent it. */
+            time_zone?: string | null;
             why?: string | null;
         };
         /** @description How a club writes to people. */

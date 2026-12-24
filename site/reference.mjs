@@ -984,7 +984,7 @@ export const SAMPLES = {
   "Version.number": 1, "CallOffPaper.number": 1,
 
   // Messages
-  "MessageRow.channel": "email", "MessageRow.kind": "booking_made", "MessageRow.state": "sent", "MessageRow.subject": "You are booked for Mat Pilates", "MessageRow.body": "See you on Tuesday, January 15 at 9:00 AM.", "MessageRow.test": false,
+  "MessageRow.channel": "email", "MessageRow.kind": "booking_made", "MessageRow.state": "sent", "MessageRow.subject": "You are booked for Mat Pilates", "MessageRow.body": "See you on Tuesday, January 15 at 9:00 AM.", "MessageRow.test": false, "MessageRow.time_zone": "America/Denver",
   "MessageKind.name": "Booking confirmed", "MessageKind.kind": "booking_made", "MessageKind.group": "Classes", "MessageKind.when": "When somebody is booked into a class", "MessageKind.any_hour": false, "MessageKind.changed": false, "MessageKind.draft": false, "MessageKind.news": false, "MessageKind.own": false, "MessageKind.sms": false, "MessageKind.to_staff": false, "MessageKind.sent_30_days": 318, "MessageKind.failed_30_days": 2,
   "KindChoice.any_hour": false, "KindChoice.sms": false, "NewMessageKind.name": "First class", "NewMessageKind.event_type": "booking.attended",
   "MessageText.subject": "You are booked for {{class}}", "MessageBlock.text": "See you on {{day}} at {{time}}.", "MessageText.blocks": [{ type: "text", text: "See you on {{day}} at {{time}}." }], "MessageLinkHint.label": "See your bookings", "MessageLinkHint.name": "book", "MessageWordHint.name": "class", "MessageWordHint.label": "The name of the class", "MessageWordHint.example": "Mat Pilates",

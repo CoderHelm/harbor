@@ -455,11 +455,13 @@ pub struct MessageRow {
     pub due_at: DateTime<Utc>,
     pub sent_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    /// The clock of the club it is from. Empty when no club sent it.
+    pub time_zone: Option<String>,
 }
 // A link that does something for whoever holds it is never shown again, to staff neither. Nor is a code.
 const MESSAGE: &str = "SELECT m.id, m.person_id, p.first_name || ' ' || p.last_name AS person, CASE WHEN m.about_id <> m.person_id THEN o.first_name || ' ' || o.last_name END AS about, m.channel, m.address,
-    m.subject, CASE WHEN m.kind IN ('sign_code', 'sign_in_code') THEN 'The code is not shown.' ELSE regexp_replace(m.body, '(/[a-z]+)#\\S+', '\\1 (the link is not shown)', 'g') END AS body, m.kind, a.name AS adapter, m.test, m.state, m.why, m.due_at, m.sent_at, m.created_at
-  FROM messages.message m LEFT JOIN messages.adapter a ON a.id = m.adapter_id
+    m.subject, CASE WHEN m.kind IN ('sign_code', 'sign_in_code') THEN 'The code is not shown.' ELSE regexp_replace(m.body, '(/[a-z]+)#\\S+', '\\1 (the link is not shown)', 'g') END AS body, m.kind, a.name AS adapter, m.test, m.state, m.why, m.due_at, m.sent_at, m.created_at, z.time_zone
+  FROM messages.message m LEFT JOIN messages.adapter a ON a.id = m.adapter_id LEFT JOIN platform.club z ON z.id = m.club_id
   LEFT JOIN people.person p ON p.id = m.person_id LEFT JOIN people.person o ON o.id = m.about_id";
 
 #[derive(Deserialize, IntoParams)]
