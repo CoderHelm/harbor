@@ -112,11 +112,11 @@ const PEOPLE: List = List {
 /// One row for each person who owes, with all they owe at the clubs that are looked at.
 const UNPAID: List = List {
     name: "unpaid",
-    from: "people.listed r JOIN (SELECT person_id, max(owes)::bigint AS owes, greatest(0, {today} - min(late_since))::bigint AS late_days, min(why) AS why, sum(tries)::bigint AS tries,
+    from: "people.listed r JOIN (SELECT person_id, max(owes)::bigint AS owes, greatest(0, {today} - min(late_since))::bigint AS late_days, min(why) AS why, coalesce(sum(tries), 0)::bigint AS tries,
           max(told_on) AS told_on, min(club) AS club FROM (
-        SELECT w.person_id, sum(w.open_minor) AS owes, min(w.late_since) AS late_since, sum(w.tries) AS tries, max(w.told_on) AS told_on, min(lower(c.name)) AS club,
-          min(billing.why_unpaid(w.why, w.method_until, {today})) AS why
-        FROM billing.owing w JOIN platform.club c ON c.id = w.club_id
+        SELECT w.person_id, sum(w.open_minor) AS owes, min(u.late_since) AS late_since, sum(u.tries) AS tries, max(u.told_on) AS told_on, min(lower(c.name)) AS club,
+          min(billing.why_unpaid(u.why, w.method_until, {today})) AS why
+        FROM billing.owing w JOIN platform.club c ON c.id = w.club_id LEFT JOIN billing.unpaid u ON u.account_id = w.account_id
         WHERE w.open_minor > 0 AND w.person_id IS NOT NULL AND ({currency}::text IS NULL OR w.currency = {currency}) AND ({at}::uuid[] IS NULL OR w.club_id = ANY({at}))
         GROUP BY w.person_id, w.currency) x GROUP BY person_id) d ON d.person_id = r.id",
     // The clubs are asked where the money is owed.
@@ -243,7 +243,7 @@ pub async fn later(app: &App) -> Result<()> {
     .fetch_all(&mut *tx)
     .await?;
     if !who.is_empty() {
-        sqlx::query("SELECT people.list_again($1)").bind(who).execute(&mut *tx).await?;
+        sqlx::query("SELECT people.list_again($1), billing.unpaid_again($1)").bind(who).execute(&mut *tx).await?;
     }
     Ok(tx.commit().await?)
 }
@@ -274,10 +274,10 @@ pub async fn unpaid(State(app): State<App>, caller: Caller, ask: Ask) -> Result<
     let (ids, place) = asked.page(&app.pool).await?;
     let sql = rows(
         ", coalesce(greatest(0, $4 - d.late_since), 0)::bigint AS late_days, d.why, d.tries, d.told_on, d.card, d.invoices",
-        " CROSS JOIN LATERAL (SELECT min(w.late_since) AS late_since, sum(w.tries)::bigint AS tries, max(w.told_on) AS told_on, sum(w.invoices)::bigint AS invoices,
-            min(billing.why_unpaid(w.why, w.method_until, $4)) AS why,
+        " CROSS JOIN LATERAL (SELECT min(u.late_since) AS late_since, coalesce(sum(u.tries), 0)::bigint AS tries, max(u.told_on) AS told_on, coalesce(sum(u.invoices), 0)::bigint AS invoices,
+            min(billing.why_unpaid(u.why, w.method_until, $4)) AS why,
             (array_agg(y.label ORDER BY w.open_minor DESC, w.account_id) FILTER (WHERE y.label IS NOT NULL))[1] AS card
-          FROM billing.owing w LEFT JOIN billing.payment_method y ON y.account_id = w.account_id AND y.is_default
+          FROM billing.owing w LEFT JOIN billing.unpaid u ON u.account_id = w.account_id LEFT JOIN billing.payment_method y ON y.account_id = w.account_id AND y.is_default
           WHERE w.person_id = r.id AND w.open_minor > 0 AND ($2::uuid[] IS NULL OR w.club_id = ANY($2)) AND ($3::text IS NULL OR w.currency = $3)) d",
     );
     let rows = sqlx::query_as(fixed(sql)).bind(ids).bind(asked.clubs()).bind(asked.currency()).bind(asked.today()).fetch_all(&app.pool).await?;

@@ -50,6 +50,7 @@ async fn off(pool: &PgPool) -> i64 {
     number(
         pool,
         "SELECT (SELECT count(*) FROM (TABLE people.listed EXCEPT TABLE people.to_list) x) + (SELECT count(*) FROM (TABLE people.to_list EXCEPT TABLE people.listed) x)
+           + (SELECT count(*) FROM (TABLE billing.unpaid EXCEPT TABLE billing.to_unpaid) x) + (SELECT count(*) FROM (TABLE billing.to_unpaid EXCEPT TABLE billing.unpaid) x)
            + (SELECT count(*) FROM people.touched) + (SELECT count(*) FROM people.list_later) + (SELECT count(*) FROM platform.club c, billing.owing_off(c.id))",
     )
     .await
@@ -133,7 +134,7 @@ async fn who_owes_is_said_with_why_and_the_sum_is_that_of_the_rows(pool: PgPool)
     sqlx::raw_sql(
         "SET session_replication_role = replica;
          UPDATE billing.invoice SET due_on = due_on - 40, issued_on = issued_on - 40 WHERE id IN (SELECT id FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM billing.invoice_standing WHERE open_minor > 0) x WHERE n % 2 = 0);
-         SET session_replication_role = origin; SELECT billing.keep_owing(array_agg(id)) FROM billing.account;",
+         SET session_replication_role = origin; SELECT billing.keep_owing(array_agg(id)) FROM billing.account; SELECT billing.unpaid_again(array_agg(id)) FROM people.person;",
     )
     .execute(&pool)
     .await

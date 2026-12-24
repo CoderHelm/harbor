@@ -242,4 +242,6 @@ ANALYZE;
 SELECT catalog.note_plan_reach();
 INSERT INTO people.listed SELECT * FROM people.to_list;
 SELECT billing.keep_owing(array_agg(id)) FROM billing.account;
+ANALYZE billing.owing;
+INSERT INTO billing.unpaid SELECT * FROM billing.to_unpaid;
 SELECT catalog.keep_plan_counts(current_date);
