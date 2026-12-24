@@ -199,7 +199,7 @@ async fn covers(db: &mut PgConnection, signer: Uuid, first: Uuid, club: &Club) -
     let mut needs = needed(&mut *db, club, &people, None, today).await?;
     let mut out = Vec::new();
     for person in people {
-        for n in needs.remove(&person).unwrap_or_default() {
+        for n in needs.remove(&person).unwrap_or_default().into_iter().filter(|n| n.why != "age_unknown") {
             if let Some(signed_as) = standing(&mut *db, signer, person, &n.signer, today).await? {
                 let name: String =
                     sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(person).fetch_one(&mut *db).await?;
