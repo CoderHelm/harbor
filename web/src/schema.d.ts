@@ -2228,6 +2228,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/desk/charges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Charge the card or bank account on file for what somebody owes, while they stand at the desk. Never more than they owe,
+         *     and only by a person who is signed in. What holds a charge back elsewhere holds it back here.
+         */
+        post: operations["chargeAtDesk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/desk/drawers": {
         parameters: {
             query?: never;
@@ -2318,6 +2338,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/desk/floor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who waits at the desk of a club, and who came in. */
+        get: operations["readFloor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/desk/guests": {
         parameters: {
             query?: never;
@@ -2347,6 +2384,40 @@ export interface paths {
         put?: never;
         /** Cancel a guest pass that was not used. */
         post: operations["cancelGuest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/loans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write down what somebody takes along and has to give back. */
+        post: operations["lendItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/loans/{id}/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take back what somebody had along. */
+        post: operations["takeLoanBack"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2417,6 +2488,23 @@ export interface paths {
         };
         /** One person as the desk sees them: what this club needs to serve them, and nothing of another club. Nothing is written in the entry log. */
         get: operations["readDeskCard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The memberships that can be sold at a club today, with their prices there. */
+        get: operations["listDeskPlans"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2500,6 +2588,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/desk/waiting/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Leave somebody who waits, so that another desk can see to them. */
+        post: operations["leaveWaiting"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/waiting/take": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** See to somebody who waits at the desk, or to the next in line. Other desks see who has them, for five minutes or until they are left. */
+        post: operations["takeWaiting"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/document-approval": {
         parameters: {
             query?: never;
@@ -2546,10 +2668,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What must be signed, and by whom. */
+        /** What must be signed, and by whom. A rule for several clubs or plans does not fit here and is left out: `/v1/signature-rules/page` has them all. */
         get: operations["listRequirements"];
         put?: never;
-        /** Ask for a paper to be signed. */
+        /** Ask for a paper to be signed, from now on. `/v1/signature-rules` saves a rule first and publishes it later. */
         post: operations["addRequirement"];
         delete?: never;
         options?: never;
@@ -2566,7 +2688,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop asking for a paper. */
+        /** Stop asking for a paper. Changes to the rule that were not published go too, and what was signed stays. */
         post: operations["endRequirement"];
         delete?: never;
         options?: never;
@@ -2963,6 +3085,23 @@ export interface paths {
         };
         /** The deliveries of a source, newest first, with what each changed. */
         get: operations["listDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/find/texts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find a document or form that people sign. */
+        get: operations["findTexts"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7266,6 +7405,129 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/signature-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write a new rule. Nobody is asked for anything until it is published. */
+        post: operations["addSignatureRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signature-rules/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Places spread over the signature rules, for moving through them quickly. */
+        get: operations["markSignatureRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signature-rules/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page of the signature rules, with how many people have to sign and have. */
+        get: operations["pageSignatureRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signature-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One signature rule. */
+        get: operations["readSignatureRule"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change a rule. What was published goes on until the change is published too. */
+        patch: operations["changeSignatureRule"];
+        trace?: never;
+    };
+    "/v1/signature-rules/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every published wording of a rule, the newest first. */
+        get: operations["readSignatureRuleHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signature-rules/{id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The people behind the numbers of a rule, by last name. They are exactly as many as the rule says. */
+        get: operations["listSignatureRulePeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signature-rules/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish what was saved. Somebody who may write rules and not publish them asks for it instead, and the rule says who
+         *     did. What was signed stays signed.
+         */
+        post: operations["publishSignatureRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/spaces": {
         parameters: {
             query?: never;
@@ -7698,118 +7960,6 @@ export interface paths {
         put?: never;
         /** Send a made up event, to see that the other side answers. */
         post: operations["testWebhook"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/floor": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["readFloor"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/waiting/take": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["takeWaiting"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/waiting/leave": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["leaveWaiting"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/loans": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["lendItem"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/loans/{id}/return": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["takeLoanBack"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/charges": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["chargeAtDesk"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/plans": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["listDeskPlans"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8616,6 +8766,35 @@ export interface components {
             /** Format: int32 */
             number: number;
         };
+        /** @description Somebody who came in today, once however often they came. */
+        CameIn: {
+            /** @description The class they are booked into, nearest to when they came. */
+            class?: string | null;
+            /** @description Its start as the clock of the club shows it, such as `2030-01-31T18:00`. */
+            class_starts_local?: string | null;
+            /**
+             * Format: uuid
+             * @description The last time they came in.
+             */
+            entry_id: string;
+            /** @description It can still be undone. */
+            fresh: boolean;
+            /** Format: date-time */
+            happened_at: string;
+            /** @description `code`, `card`, `no_card` or `guest`. */
+            how: string;
+            name?: string | null;
+            note?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            /** Format: int32 */
+            photo?: number | null;
+            /**
+             * Format: int64
+             * @description How often they came in today.
+             */
+            times: number;
+        };
         CancelBooking: {
             /** @description Why staff let a late cancel go without its cost. */
             waive?: string | null;
@@ -8786,6 +8965,29 @@ export interface components {
             last_name: string;
             /** @description What the member may do for them: any of `view`, `book_for`, `sign_for`, `pay_for`. */
             rights: string[];
+        };
+        /** @description One to choose. */
+        Choice: {
+            /** @description Whether it needs a reason. */
+            asks_reason: boolean;
+            /** @description False when it would be refused. */
+            can: boolean;
+            /** @description More that tells them apart, such as the club and the role. */
+            detail?: string | null;
+            group?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description Tells two with the same name apart. */
+            number?: string | null;
+            /** @description Why this is not a good choice. */
+            problem?: string | null;
+            state?: string | null;
+        };
+        ChoiceList: {
+            /** @description There are more. Type more to find them. */
+            more: boolean;
+            rows: components["schemas"]["Choice"][];
         };
         /** @description What staff choose from when they change a membership. */
         Choices: {
@@ -9971,6 +10173,7 @@ export interface components {
         DeskCard: {
             /** Format: int32 */
             age?: number | null;
+            classes: components["schemas"]["TodayClass"][];
             decision: components["schemas"]["EntryDecision"];
             first_name: string;
             goes_by?: string | null;
@@ -9989,9 +10192,11 @@ export interface components {
              */
             last_in?: string | null;
             last_name: string;
+            loans: components["schemas"]["Loan"][];
             payers: components["schemas"]["Payer"][];
             /** Format: uuid */
             person_id: string;
+            phone?: string | null;
             /**
              * Format: int32
              * @description Changes when the photo does. Empty when there is none.
@@ -10000,16 +10205,19 @@ export interface components {
             todos: components["schemas"]["Todo"][];
             /** Format: int64 */
             visits_this_month: number;
-            phone?: string | null;
-            loans: components["schemas"]["Loan"][];
-            classes: components["schemas"]["TodayClass"][];
         };
         DeskFound: {
             guests: components["schemas"]["Guest"][];
             items: components["schemas"]["Shelf"][];
-            people: components["schemas"]["FoundPerson"][];
-            total: number;
+            /** @description More match than that, and nobody counted on. */
             more: boolean;
+            /** @description The first eight: those who came in today, then members of this club, then the others. */
+            people: components["schemas"]["FoundPerson"][];
+            /**
+             * Format: int64
+             * @description How many people match.
+             */
+            total: number;
         };
         /** @description Money taken at the desk and not in the bank yet. */
         DeskMoney: {
@@ -10055,6 +10263,37 @@ export interface components {
              * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice.
              */
             owed_minor?: number | null;
+        };
+        DeskPlan: {
+            /** @description `once`, `monthly` or `yearly`. */
+            cadence: string;
+            /** Format: int32 */
+            commitment_months?: number | null;
+            currency: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: int32 */
+            people_covered: number;
+            /**
+             * Format: int64
+             * @description What it costs somebody who joins at this club today.
+             */
+            price_minor?: number | null;
+            /**
+             * Format: int64
+             * @description How many joined on it at this club in the last 90 days.
+             */
+            sold_lately: number;
+        };
+        DeskPlans: {
+            /** @description The first eight, the most sold first. */
+            plans: components["schemas"]["DeskPlan"][];
+            /**
+             * Format: int64
+             * @description How many match.
+             */
+            total: number;
         };
         DeskStaff: {
             email: string;
@@ -10746,6 +10985,17 @@ export interface components {
             level: string;
             text: string;
         };
+        Floor: {
+            /** @description The last forty people, newest first. */
+            came_in: components["schemas"]["CameIn"][];
+            /**
+             * Format: int64
+             * @description Different people let in today.
+             */
+            in_today: number;
+            /** @description The one who waits longest first. */
+            waiting: components["schemas"]["InLine"][];
+        };
         /** @description Somebody asked for their papers to be deleted. */
         ForgetRequest: {
             /** Format: date-time */
@@ -10775,22 +11025,29 @@ export interface components {
             stays: components["schemas"]["StillKept"][];
         };
         FoundPerson: {
-            /** Format: date */
+            /** @description Whether they may come in now, and why or why not, as in `EntryDecision`. */
+            allowed: boolean;
+            /**
+             * Format: date
+             * @description Left out for whoever may not see the person outside the desk.
+             */
             birth_date?: string | null;
+            /** @description They came in at this club today. */
+            here_today: boolean;
             home_club?: string | null;
+            /** @description What the text was found in: `name`, `phone`, `email` or `number`. */
+            matched: string;
             name: string;
             /** Format: uuid */
             person_id: string;
             /** Format: int32 */
             photo?: number | null;
             plan?: string | null;
-            state?: string | null;
-            allowed: boolean;
             reason: string;
-            words: string;
-            matched: string;
+            /** @description The text is their whole phone number or email address, so they are most likely the same person. */
             same: boolean;
-            here_today: boolean;
+            state?: string | null;
+            words: string;
         };
         FoundThere: {
             /** @description The provider's own number for the payment. None when it turned out to be another one. */
@@ -11232,6 +11489,26 @@ export interface components {
             /** Format: int64 */
             their_line?: number | null;
         };
+        /** @description Somebody who was not let in and has not come in since. */
+        InLine: {
+            /** @description It is the caller. */
+            mine: boolean;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** Format: int32 */
+            photo?: number | null;
+            /** @description Why, as in `EntryDecision`. */
+            reason: string;
+            /**
+             * Format: date-time
+             * @description When they were first refused on this visit.
+             */
+            since: string;
+            /** @description Who at the desk is seeing to them now. */
+            taken_by?: string | null;
+            words: string;
+        };
         InTheWay: {
             message: string;
             /** @description Where to deal with it: the key of a step. */
@@ -11640,6 +11917,12 @@ export interface components {
             membership_id: string;
             why?: string | null;
         };
+        LeaveWaiting: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            person_id: string;
+        };
         LedgerAccount: {
             /**
              * Format: int64
@@ -11863,6 +12146,35 @@ export interface components {
             /** @description Of those, how many were found in Harbor by their email. */
             matched: number;
         };
+        ListMark: {
+            /** @description Send this as `after` for the rows from here on. Null for the top of the list. */
+            after?: string | null;
+            /**
+             * Format: int64
+             * @description How many rows are above it in this part of the list.
+             */
+            position: number;
+            /** @description What the first field in `sort` holds there. */
+            value: string;
+        };
+        ListMarks: {
+            /** @description Whether the positions were counted. */
+            exact: boolean;
+            marks: components["schemas"]["ListMark"][];
+        };
+        ListPlace: {
+            /** @description Send this as `after` for the rows below. Null at the end. */
+            next?: string | null;
+            /** @description Send this as `before` for the rows above. Null at the top. */
+            prev?: string | null;
+            total?: components["schemas"]["ListTotal"] | null;
+        };
+        ListTotal: {
+            /** Format: int64 */
+            count: number;
+            /** @description Whether it was counted. Otherwise it is about so many. */
+            exact: boolean;
+        };
         /** @description What the provider holds for the payer. */
         Listed: {
             /** Format: date */
@@ -11887,6 +12199,14 @@ export interface components {
             last_for?: string | null;
             /** @description Replace records that were changed in Harbor since they were loaded. */
             overwrite?: boolean;
+        };
+        /** @description Something of the club they still have. */
+        Loan: {
+            /** Format: uuid */
+            id: string;
+            item: string;
+            /** Format: date-time */
+            lent_at: string;
         };
         Machine: {
             club: string;
@@ -12741,7 +13061,10 @@ export interface components {
             /** Format: uuid */
             template_version_id: string;
             title: string;
-            /** @description `never`, `ran_out`, `new_text`, `taken_back`, or `grown_up` when a guardian signed for somebody who is an adult now. */
+            /**
+             * @description `never`, `ran_out`, `new_text`, `taken_back`, `grown_up` when a guardian signed for somebody who is an adult now, or
+             *     `age_unknown` when it takes a birth date to say whether they have to sign at all. That alone stops nobody.
+             */
             why: string;
         };
         NewAccount: {
@@ -12936,6 +13259,29 @@ export interface components {
             /** Format: date */
             received_on: string;
             reference?: string | null;
+        };
+        NewDeskCharge: {
+            /** @description Take the same amount although it was taken from them in the last ten minutes. */
+            again?: boolean;
+            /** Format: int64 */
+            amount_minor: number;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: uuid
+             * @description The card or bank account on file that was named to them.
+             */
+            method_id: string;
+            /**
+             * Format: int64
+             * @description What they owed on the screen. When that has changed meanwhile, nothing is taken.
+             */
+            owed_minor: number;
+            /**
+             * Format: uuid
+             * @description Who pays. They stand at the desk, or pay for whoever does.
+             */
+            person_id: string;
         };
         NewDeskEntry: {
             /** Format: uuid */
@@ -13194,6 +13540,14 @@ export interface components {
             account_ids?: string[];
             /** @description `card` or `bank`. */
             kind: string;
+        };
+        NewLoan: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description What they take along, such as `Towel` or `Lock 14`. */
+            item: string;
+            /** Format: uuid */
+            person_id: string;
         };
         NewMachine: {
             /** @description `desk`, `door` or `gate`. */
@@ -14434,16 +14788,23 @@ export interface components {
         };
         /** @description An account this person may charge to: their own, or that of someone who pays for them. */
         Payer: {
+            /**
+             * Format: date
+             * @description Set when the last payment asked of them was declined.
+             */
+            declined_on?: string | null;
+            declined_why?: string | null;
+            method?: string | null;
+            /**
+             * Format: uuid
+             * @description The card or bank account on file that is charged first. Empty when there is none that still works.
+             */
+            method_id?: string | null;
             name: string;
             /** Format: int64 */
             owes_minor: number;
             /** Format: uuid */
             person_id: string;
-            /** Format: uuid */
-            method_id?: string | null;
-            method?: string | null;
-            declined_on?: string | null;
-            declined_why?: string | null;
         };
         /** @description Whether Harbor can collect from one payer after the switch. */
         PayerReady: {
@@ -15703,6 +16064,23 @@ export interface components {
             /** @description `members`, `everyone` or `staff`. */
             who: string;
         };
+        /** @description What should change. Whatever is left out stays as it is. */
+        RuleChange: {
+            activity?: string | null;
+            /** Format: int32 */
+            age_from?: number | null;
+            /** Format: int32 */
+            age_to?: number | null;
+            club_ids?: string[] | null;
+            /** Format: uuid */
+            document_id?: string | null;
+            each_version?: boolean | null;
+            /** Format: int32 */
+            expires_months?: number | null;
+            plan_ids?: string[] | null;
+            signer?: string | null;
+            when?: string | null;
+        };
         RuleCount: {
             /** Format: int64 */
             count: number;
@@ -15711,6 +16089,11 @@ export interface components {
              *     cannot be used, or why there is none: `no_method`, `no_usual`, `several_usual` or `other_payer`.
              */
             rule: string;
+        };
+        RuleDifference: {
+            after: string;
+            before: string;
+            name: string;
         };
         RuleForm: {
             /** Format: int32 */
@@ -15727,6 +16110,66 @@ export interface components {
             /** Format: int32 */
             waitlist_cutoff_minutes: number;
             who: string;
+        };
+        RulePeople: {
+            document: string;
+            /** @description Send this as `after` for the rows below. Null at the end. */
+            next?: string | null;
+            rows: components["schemas"]["RulePerson"][];
+            total?: components["schemas"]["ListTotal"] | null;
+        };
+        RulePerson: {
+            /** Format: date */
+            birth_date?: string | null;
+            /** @description One of their clubs that the rule is about. */
+            club?: string | null;
+            email?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /** @description What a rule says. */
+        RuleSaid: {
+            /** @description Only for those who book this activity. */
+            activity?: string | null;
+            /** Format: int32 */
+            age_from?: number | null;
+            /** Format: int32 */
+            age_to?: number | null;
+            /** @description Empty is every club. */
+            club_ids?: string[];
+            /** Format: uuid */
+            document_id: string;
+            /** @description A newer text has to be signed again. */
+            each_version?: boolean;
+            /**
+             * Format: int32
+             * @description After so many months it has to be signed again. Null never.
+             */
+            expires_months?: number | null;
+            /** @description Empty is everyone. */
+            plan_ids?: string[];
+            /** @description `member`, with a guardian for a child, `payer`, or `guardian`: only children, and a guardian signs for them. */
+            signer: string;
+            /** @description `joining`, `booking`, or `entry`: whoever has not signed is stopped at the door. */
+            when: string;
+        };
+        RuleVersion: {
+            /** @description Who published it, when that was somebody else. */
+            approved_by?: string | null;
+            /** Format: date-time */
+            at: string;
+            /** @description Who wrote it. */
+            by: string;
+            /** @description Empty for the first. */
+            changes: components["schemas"]["RuleDifference"][];
+            /** Format: int32 */
+            version: number;
+        };
+        RuleWaits: {
+            /** Format: date-time */
+            at: string;
+            by: string;
         };
         RunAction: {
             /** @description `approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`. Only a person can approve, start or resume. */
@@ -16529,13 +16972,17 @@ export interface components {
             /** Format: int64 */
             price_minor: number;
             /**
+             * Format: int64
+             * @description How many were sold at this club in the last 30 days. Only in the list of what a club sells.
+             */
+            sold_lately?: number;
+            /**
              * Format: int32
              * @description Hundredths of a percent, added to the price.
              */
             tax_rate: number;
             /** Format: int32 */
             version: number;
-            sold_lately: number;
         };
         Side: {
             address?: string | null;
@@ -16634,6 +17081,45 @@ export interface components {
             template_version_id: string;
             /** @description From the paper that was read. */
             text_sha256: string;
+        };
+        /** @description People, each counted once, of the clubs the caller may see. */
+        SignatureCount: {
+            /**
+             * Format: int64
+             * @description Nobody can say whether they have to sign before their birth date is known. They are in neither of the other numbers.
+             */
+            age_unknown: number;
+            /** Format: int64 */
+            must_sign: number;
+            /** Format: int64 */
+            signed: number;
+        };
+        SignatureRule: components["schemas"]["RuleSaid"] & components["schemas"]["SignatureCount"] & {
+            after?: components["schemas"]["SignatureCount"] | null;
+            /** Format: date-time */
+            changed_at: string;
+            changed_by: string;
+            /** @description The numbers are still being counted. */
+            counting: boolean;
+            /** @description The name of the document. */
+            document: string;
+            /** Format: uuid */
+            id: string;
+            /** @description `document` or `form`. */
+            kind: string;
+            /** @description `draft` was never published, `changed` has changes that are not published yet, `live` has none. */
+            state: string;
+            /**
+             * Format: int32
+             * @description Send this back as `If-Match` to change it.
+             */
+            version: number;
+            waits?: components["schemas"]["RuleWaits"] | null;
+            /** @description The clubs in words. Null for every club. */
+            where?: string | null;
+        };
+        SignatureRulePage: components["schemas"]["ListPlace"] & {
+            rows: components["schemas"]["SignatureRule"][];
         };
         /** @description When a sign-in was last used and where, for the member to look at. */
         SignedIn: {
@@ -17016,12 +17502,31 @@ export interface components {
         TakeOff: {
             why: string;
         };
+        TakeWaiting: {
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: uuid
+             * @description The one this desk is done with. The next in line is then the one after them.
+             */
+            leaving?: string | null;
+            /** @description Take them although another desk has them. */
+            over?: boolean;
+            /**
+             * Format: uuid
+             * @description This person. Without one it is the next in line that nobody has.
+             */
+            person_id?: string | null;
+        };
         TakenOn: {
             /**
              * Format: uuid
              * @description The payment to refund with `refundPayment`.
              */
             payment_id: string;
+        };
+        TakenWaiting: {
+            person?: components["schemas"]["InLine"] | null;
         };
         /** @description How many payers there are of a kind, and what they come to. */
         Tally: {
@@ -17241,6 +17746,19 @@ export interface components {
             sessions: components["schemas"]["ClassSession"][];
             time_zone: string;
         };
+        /** @description A class they are booked into today at this club. */
+        TodayClass: {
+            /** Format: uuid */
+            booking_id: string;
+            name: string;
+            /** Format: uuid */
+            session_id: string;
+            space?: string | null;
+            /** @description The start as the clock of the club shows it, such as `2030-01-31T18:00`. */
+            starts_local: string;
+            /** @description `booked`, `waiting` or `attended`. */
+            state: string;
+        };
         /** @description Something to do about the person at the desk. */
         Todo: {
             /**
@@ -17250,7 +17768,7 @@ export interface components {
             about_id?: string | null;
             /** Format: int64 */
             amount_minor?: number | null;
-            /** @description `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`. */
+            /** @description `sign`, `birth_date` when it decides what they have to sign, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`. */
             code: string;
             currency?: string | null;
             text: string;
@@ -17879,104 +18397,6 @@ export interface components {
             text: string;
             /** @description Sent back to say that the payer agreed to these words and no others. */
             version: string;
-        };
-        InLine: {
-            /** Format: uuid */
-            person_id: string;
-            name: string;
-            photo?: number | null;
-            reason: string;
-            words: string;
-            since: string;
-            taken_by?: string | null;
-            mine: boolean;
-        };
-        CameIn: {
-            /** Format: uuid */
-            entry_id: string;
-            happened_at: string;
-            /** Format: uuid */
-            person_id?: string | null;
-            name?: string | null;
-            photo?: number | null;
-            how: string;
-            note?: string | null;
-            class?: string | null;
-            class_starts_local?: string | null;
-            fresh: boolean;
-            times: number;
-        };
-        Floor: {
-            waiting: components["schemas"]["InLine"][];
-            came_in: components["schemas"]["CameIn"][];
-            in_today: number;
-        };
-        TakeWaiting: {
-            /** Format: uuid */
-            club_id: string;
-            /** Format: uuid */
-            person_id?: string | null;
-            /** Format: uuid */
-            leaving?: string | null;
-            over?: boolean;
-        };
-        TakenWaiting: {
-            person?: null | components["schemas"]["InLine"];
-        };
-        LeaveWaiting: {
-            /** Format: uuid */
-            club_id: string;
-            /** Format: uuid */
-            person_id: string;
-        };
-        Loan: {
-            /** Format: uuid */
-            id: string;
-            item: string;
-            lent_at: string;
-        };
-        NewLoan: {
-            /** Format: uuid */
-            club_id: string;
-            /** Format: uuid */
-            person_id: string;
-            item: string;
-        };
-        TodayClass: {
-            /** Format: uuid */
-            booking_id: string;
-            /** Format: uuid */
-            session_id: string;
-            name: string;
-            space?: string | null;
-            starts_local: string;
-            state: string;
-        };
-        NewDeskCharge: {
-            /** Format: uuid */
-            club_id: string;
-            /** Format: uuid */
-            person_id: string;
-            /** Format: uuid */
-            method_id: string;
-            amount_minor: number;
-            owed_minor: number;
-            again?: boolean;
-        };
-        DeskPlan: {
-            /** Format: uuid */
-            id: string;
-            name: string;
-            cadence: string;
-            commitment_months?: number | null;
-            people_covered: number;
-            price_minor?: number | null;
-            currency: string;
-            sold_lately: number;
-        };
-        DeskPlans: {
-            plans: components["schemas"]["DeskPlan"][];
-            total: number;
         };
     };
     responses: never;
@@ -25718,6 +26138,66 @@ export interface operations {
             };
         };
     };
+    chargeAtDesk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDeskCharge"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listDrawers: {
         parameters: {
             query: {
@@ -26076,6 +26556,46 @@ export interface operations {
             };
         };
     };
+    readFloor: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Floor"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listGuests: {
         parameters: {
             query: {
@@ -26198,6 +26718,113 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lendItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewLoan"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Loan"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    takeLoanBack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done, with nothing to say */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26465,6 +27092,48 @@ export interface operations {
             };
         };
     };
+    listDeskPlans: {
+        parameters: {
+            query: {
+                club_id: string;
+                /** @description Part of the name. */
+                text?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskPlans"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listSales: {
         parameters: {
             query?: {
@@ -26713,6 +27382,97 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    leaveWaiting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveWaiting"];
+            };
+        };
+        responses: {
+            /** @description Done, with nothing to say */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    takeWaiting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakeWaiting"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TakenWaiting"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -28367,6 +29127,62 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    findTexts: {
+        parameters: {
+            query?: {
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. The likely ones come when it is left out. */
+                search?: string;
+                /** @description The names of these instead, up to 100 ids with commas between them. */
+                ids?: string;
+                /** @description 20 when it is left out, and 50 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChoiceList"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -43593,6 +44409,506 @@ export interface operations {
             };
         };
     };
+    addSignatureRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleSaid"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignatureRule"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    markSignatureRules: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListMarks"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pageSignatureRules: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignatureRulePage"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSignatureRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignatureRule"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeSignatureRule: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleChange"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignatureRule"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSignatureRuleHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleVersion"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listSignatureRulePeople: {
+        parameters: {
+            query?: {
+                /** @description `missing` have not signed, `must_sign` are all who have to, and `age_unknown` need a birth date first. `missing` when it is left out. */
+                who?: string;
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words of the name. Each has to begin the first or the last name. */
+                search?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulePeople"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publishSignatureRule: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignatureRule"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     addSpace: {
         parameters: {
             query?: never;
@@ -45183,165 +46499,6 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readFloor: {
-        parameters: {
-            query: {
-                club_id: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Floor"];
-                };
-            };
-        };
-    };
-    takeWaiting: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TakeWaiting"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TakenWaiting"];
-                };
-            };
-        };
-    };
-    leaveWaiting: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LeaveWaiting"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    lendItem: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewLoan"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Loan"];
-                };
-            };
-        };
-    };
-    takeLoanBack: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    chargeAtDesk: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewDeskCharge"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Payment"];
-                };
-            };
-        };
-    };
-    listDeskPlans: {
-        parameters: {
-            query: {
-                club_id: string;
-                text?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeskPlans"];
                 };
             };
         };
