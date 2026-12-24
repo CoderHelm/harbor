@@ -9,6 +9,9 @@ export const REFERENCE = [
   { name: "Members and families", resources: [
     { slug: "people", name: "People", object: "Person", about: "Everyone a club knows: members, their family, and people who only pay for others.", routes: [
       ["findPeople", "List people", "Lists people by name, or finds them by name, email, phone or card number."],
+      ["pagePeople", "List members by page", "Returns one page of the members, with the filters and the order you ask for."],
+      ["markPeople", "Get places in the member list", "Returns about a hundred places spread over the member list, to jump to."],
+      ["findPerson", "Find a person to choose", "Returns the few people who match what was typed, for a field where one is chosen."],
       ["readPerson", "Get a person", "Returns one person with their contacts, household, memberships, accounts and notes."],
       ["addPerson", "Create a person", "Creates a person without a membership."],
       ["changePerson", "Update a person", "Changes the fields you send and leaves the others as they are."],
@@ -38,6 +41,9 @@ export const REFERENCE = [
   { name: "Plans and memberships", resources: [
     { slug: "plans", name: "Plans", object: "Plan", about: "What a club sells, with its prices.", routes: [
       ["listPlans", "List plans", "Lists every plan with its prices at each club."],
+      ["pagePlans", "List plans by page", "Returns one page of the plans with their price, how many are on them, and what those are billed a month."],
+      ["markPlans", "Get places in the plan list", "Returns about a hundred places spread over the plan list, to jump to."],
+      ["findPlan", "Find a plan to choose", "Returns the few plans that match what was typed, for a field where one is chosen."],
     ] },
     { slug: "memberships", name: "Memberships", object: "HeldMembership", about: "A plan that one person holds and one person pays for, who can be the same.", routes: [
       ["readPersonMemberships", "List a person's memberships", "Lists every membership of a person, with what is planned for each."],
@@ -64,6 +70,7 @@ export const REFERENCE = [
     ] },
     { slug: "companies", name: "Companies", object: "Company", about: "Employers that pay a part of a membership for their people.", routes: [
       ["listCompanies", "List companies", "Lists companies, or finds them by name."],
+      ["findCompany", "Find a company to choose", "Returns the few companies that match what was typed, for a field where one is chosen."],
       ["readCompany", "Get a company", "Returns one company with its agreements and its people."],
       ["addCompany", "Create a company", "Creates a company."],
       ["changeCompany", "Update a company", "Changes the name of a company or its contact."],
@@ -276,6 +283,8 @@ export const REFERENCE = [
     ] },
     { slug: "debts", name: "Debts", object: "DebtNow", about: "What is due and not paid, and the steps taken to collect it.", routes: [
       ["findDebts", "List debts", "Lists every account with something that is not paid, and why nothing is done about it yet when Harbor does not collect it."],
+      ["pageUnpaid", "List who owes by page", "Returns one page of the people who owe, with how long, why, and what was done. The first page adds up what the rows owe."],
+      ["markUnpaid", "Get places in the list of who owes", "Returns about a hundred places spread over the list of who owes, to jump to."],
       ["chargeDebt", "Charge a debt", "Charges what is due now to the usual payment method."],
       ["promiseToPay", "Record a promise to pay", "Records that the payer promised to pay. No step is taken until that day has passed."],
       ["askToWriteOff", "Request a write off", "Asks to give up on a debt. Another person has to approve it."],
@@ -299,6 +308,7 @@ export const REFERENCE = [
   { name: "Clubs and activity", resources: [
     { slug: "clubs", name: "Clubs", object: "Club", about: "The clubs of an install.", routes: [
       ["listClubs", "List clubs", "Lists the clubs."],
+      ["findClub", "Find a club to choose", "Returns the few clubs that match what was typed, for a field where one is chosen."],
       ["addClub", "Create a club", "Creates a club. The first one is how a new Harbor begins when nothing is brought from another system."],
       ["readOverview", "Get today's overview", "Returns how the clubs stand today."],
     ] },
@@ -619,6 +629,10 @@ export const SAMPLES = {
   // Long lists and names to choose from
   "Choice.name": "Lena Marsh", "Choice.number": "T10042", "Choice.detail": "Coach at Tidewater North", "Choice.state": null, "Choice.problem": null, "Choice.group": "likely", "Choice.can": true, "Choice.asks_reason": false, more: false,
   "ListMark.value": "lena marsh", "ListMark.position": 420,
+  "MemberRow.name": "June Harrow", "MemberRow.number": "20417", "MemberRow.status": "active", "MemberRow.plan": "One Club", "MemberRow.club": "Tidewater North", "MemberRow.owes_minor": 0, "MemberRow.age": 34, "MemberRow.needs": null, "MemberRow.company": null, joined: "2028-03-04",
+  "UnpaidRow.name": "June Harrow", "UnpaidRow.number": "20417", "UnpaidRow.status": "active", "UnpaidRow.plan": "One Club", "UnpaidRow.club": "Tidewater North", "UnpaidRow.owes_minor": 12900, "UnpaidRow.age": 34, "UnpaidRow.needs": null, "UnpaidRow.company": null,
+  late_days: 12, "UnpaidRow.why": "funds", tries: 2, told_on: "2030-01-08", "UnpaidRow.card": "Visa ending in 4242", "UnpaidRow.invoices": 1,
+  "PlanRow.name": "One Club", "PlanRow.state": "live", "PlanRow.amount_minor": 12900, "PlanRow.every": "monthly", "PlanRow.where": "4 clubs", "PlanRow.members": 1840, billed_minor: 23736000, changes_on: "2030-03-01", next_minor: 13900,
   "StaffRow.name": "Lena Marsh", "StaffRow.email": "lena.marsh@tidewater.example.com", "StaffRow.number": "T10042", "StaffRow.status": "active", "RoleHeld.name": "Coach", "RoleHeld.club_count": 1, "ClubName.name": "Tidewater North",
   "InstructorRow.name": "Lena Marsh", "InstructorRow.number": "T10042", "InstructorRow.status": "active", "QualificationHeld.name": "Ride", "InstructorRow.next_week": 9,
 

@@ -193,7 +193,7 @@ export function Table<T extends { id: string }>({ label, list, first, columns, l
             return (
               <div key={i} id={`${id}-${i}`} data-row={r.id} role="row" aria-rowindex={i + 2} aria-selected={choose ? on : undefined} aria-current={current === r.id || undefined} className={looks} style={{ top, height: row, gridTemplateColumns: phone ? undefined : track }} onClick={(e) => press_(e, i, r)}>
                 {choose && <span role="gridcell" className="pick" onClick={(e) => { e.stopPropagation(); pick(i, e.shiftKey); }}><input type="checkbox" tabIndex={-1} aria-label={`Choose ${name}`} checked={on} readOnly /></span>}
-                <span role="gridcell" className="lead"><Link to={to(r)} tabIndex={-1} title={name}>{name}</Link>{also && !phone && <small>{also}</small>}</span>
+                <span role="gridcell" className="lead"><Link to={to(r)} tabIndex={-1} title={name} onClick={(e) => { if ((onOpen || (e.shiftKey && choose)) && !e.metaKey && !e.ctrlKey && !full_.current) e.preventDefault(); }}>{name}</Link>{also && !phone && <small>{also}</small>}</span>
                 {phone ? <>{right && <span role="gridcell" className="right">{(right.small ?? right.cell)(r)}</span>}<span role="gridcell" className="below">{also && <span>{also}</span>}{below.map((c) => <span key={c.key}>{(c.small ?? c.cell)(r)}</span>)}</span></>
                   : columns.map((c) => <span key={c.key} role="gridcell" className={c.right ? "right" : undefined}>{c.cell(r)}</span>)}
                 {!phone && acts?.length ? <span role="gridcell" className="acts">{acts.map((a) => <button key={a.key} type="button" tabIndex={-1} onClick={() => a.run(r)}>{a.name}<kbd>{a.key.toUpperCase()}</kbd></button>)}</span> : null}

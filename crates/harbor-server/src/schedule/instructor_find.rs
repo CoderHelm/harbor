@@ -21,24 +21,22 @@ const COMING: &str = "(SELECT count(*) FROM bookings.instructor_use u JOIN booki
 const AT: &str = "EXISTS (SELECT 1 FROM bookings.instructor_club WHERE instructor_id = r.id AND live AND club_id = ANY({}))";
 const RUNS_OUT: &str = "(SELECT min(expires_on) FROM bookings.instructor_qualification WHERE instructor_id = r.id AND ended_at IS NULL)";
 
-/// The filters by qualification go by the day at the club that was asked for. For several it is the earliest day at any club.
 const INSTRUCTORS: List = List {
     name: "instructors",
     from: "bookings.instructor r",
     mine: AT,
     at: AT,
     search: "lower(r.name) LIKE {}",
+    short: "",
     fields: &[
         Field::new("name", Holds::Text).sort(&["lower(r.name)"]),
         Field::new("status", Holds::OneOf(&["active", "left"])).is("r.state = ANY({})"),
         Field::new("club_id", Holds::Id).is(AT),
         Field::new("qualification_id", Holds::Id).is("EXISTS (SELECT 1 FROM bookings.instructor_qualification WHERE instructor_id = r.id
-          AND ended_at IS NULL AND (expires_on IS NULL
-          OR expires_on >= (SELECT platform.today(CASE cardinality({at}::uuid[]) WHEN 1 THEN ({at}::uuid[])[1] END))) AND qualification_id = ANY({}))"),
+          AND ended_at IS NULL AND (expires_on IS NULL OR expires_on >= {today}) AND qualification_id = ANY({}))"),
         Field::new("activity_id", Holds::Id).is("EXISTS (SELECT 1 FROM bookings.activity a WHERE a.id = ANY({}) AND (a.qualification_id IS NULL
           OR EXISTS (SELECT 1 FROM bookings.instructor_qualification q WHERE q.instructor_id = r.id AND q.qualification_id = a.qualification_id
-            AND q.level >= a.qualification_level AND q.ended_at IS NULL AND (q.expires_on IS NULL
-            OR q.expires_on >= (SELECT platform.today(CASE cardinality({at}::uuid[]) WHEN 1 THEN ({at}::uuid[])[1] END))))))"),
+            AND q.level >= a.qualification_level AND q.ended_at IS NULL AND (q.expires_on IS NULL OR q.expires_on >= {today}))))"),
         Field::new("runs_out", Holds::Day)
             .is(RUNS_OUT)
             .empty("NOT EXISTS (SELECT 1 FROM bookings.instructor_qualification WHERE instructor_id = r.id AND ended_at IS NULL AND expires_on IS NOT NULL)")
@@ -47,6 +45,7 @@ const INSTRUCTORS: List = List {
         Field::new("signs_in", Holds::Yes).is("r.staff_user_id IS NOT NULL"),
     ],
     usual: "name",
+    sums: &[],
 };
 
 #[derive(Serialize, Deserialize, ToSchema)]

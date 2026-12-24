@@ -7,7 +7,15 @@ also: filter search sort pagination cursor page picker typeahead autocomplete sc
 
 # Long lists
 
-A list with `/page` in its address takes the same questions, whatever is in it. Staff are at `/v1/staff/page` and coaches at `/v1/instructors/page`.
+A list with `/page` in its address takes the same questions, whatever is in it.
+
+| List | Address |
+| --- | --- |
+| Members | `/v1/people/page` |
+| Who owes | `/v1/unpaid/page` |
+| Plans | `/v1/plans/page` |
+| Staff | `/v1/staff/page` |
+| Coaches | `/v1/instructors/page` |
 
 | Parameter | What it does | Example |
 | --- | --- | --- |
@@ -28,14 +36,63 @@ A condition is a field, an operator and a value, with `:` between them.
 | `any`, `none` | Ids and words | One or more, with commas. A comma inside a value is `%2C` |
 | `is` | Yes or no | `yes` or `no` |
 | `empty` | Fields that can have no value | `yes` or `no` |
-| `over`, `under` | Numbers | A whole number |
+| `over`, `under` | Numbers and amounts | A whole number. An amount is in cents, or the smallest unit of its currency |
 | `from`, `to` | Days. Both days are included | `2030-01-31` |
 
 `where=id:any:` with ids works on every list.
 
+### Amounts
+
+Amounts are compared in one currency. Where you look at clubs with several, add `where=currency:any:USD`. Without it the answer is `422` and names the currencies.
+
 ## Fields
 
 A field in bold can also be used in `sort`.
+
+### Members
+
+| Field | Operators |
+| --- | --- |
+| **`name`** | Only to sort by |
+| **`number`** | `empty`: the number they had in an earlier system |
+| `status` | `any`, `none`: `active`, `leaving` in the next 30 days, `frozen`, `starts` later, `ended`, `none` |
+| `plan_id` | `any`, `none`: a membership that has not ended |
+| `club_id` | `any`, `none`: the home club |
+| `company_id` | `any`, `none`, `empty` |
+| **`owes`** | `over`, `under`, `empty`: owed at the clubs you look at |
+| `way_to_pay` | `any`, `none`: `card`, `bank`, `invoice`, `none` |
+| `needs` | `any`, `none`, `empty`: `guardian`, `way_to_pay`, `nobody_covered`, `no_end` |
+| **`joined`** | `from`, `to`, `empty` |
+| **`age`** | `over`, `under`, `empty` |
+
+`scope` takes everybody who has something to do with the club: at home there, with an account or with a membership.
+
+### Who owes
+
+One row for each person who owes. What a company owes is at `/v1/billing/debts`. The list has the fields of the members, and these.
+
+| Field | Operators |
+| --- | --- |
+| **`late_days`** | `over`, `under`: days since the oldest open part was due |
+| **`why`** | `any`, `none`, `empty`: `no_method`, `closed`, `expired`, `funds`, `declined`, `invoice` |
+| **`tries`** | `over`, `under`: how often a card or bank account was tried |
+| **`told_on`** | `from`, `to`, `empty`: the last reminder |
+| **`club`** | Only to sort by: where the money is owed |
+
+### Plans
+
+| Field | Operators |
+| --- | --- |
+| **`name`** | Only to sort by |
+| `state` | `any`, `none`: `live`, `later` when its day has not come, `draft` |
+| `every` | `any`, `none`: `monthly`, `yearly`, `once` |
+| `club_id` | `any`, `none`: sold there |
+| **`price`** | `over`, `under`, `empty` |
+| **`members`** | `over`, `under`: memberships on it, frozen ones included |
+| **`billed`** | `over`, `under`: what its members are billed a month. It needs the permission `billing.read` |
+| **`changes_on`** | `from`, `to`, `empty`: the day the price changes |
+
+A price is the one of the club in `scope`. Without `scope` it is the one that counts at most clubs.
 
 ### Staff
 
@@ -70,13 +127,15 @@ The answer has `next` for the rows below and `prev` for those above. Send `next`
 
 `starts` begins the page at a value of the first field in `sort`. `sort=name&starts=M` begins with the names in M.
 
-The first page also has `total`. Up to 10,000 rows it is counted. For more it is about right, and `exact` is `false`.
+The first page also has `total`. Up to 10,000 rows it is always counted. For more it can be about right, and then `exact` is `false`.
+
+The first page of who owes and of the plans has `sums` as well: an amount for each currency, over every row the question finds. To add up a few rows, ask for them by id: `where=id:any:` with the ids.
 
 To draw a scroll bar, ask the same question at the address that ends in `/marks`. It gives about a hundred places, spread evenly over the list. Each has an `after` that opens the list there. For a closer look at one part, send the `after` of one place as `after` and that of the next as `until`.
 
 ## Find one while somebody types
 
-An address that begins with `/v1/find/` gives the few rows that fit what was typed: `/v1/find/staff?search=ada`. Each row says what to show beside the name.
+An address that begins with `/v1/find/` gives the few rows that fit what was typed: `/v1/find/people?search=ada`. There is one for `people`, `plans`, `clubs`, `companies`, `staff` and `coaches`. Each row says what to show beside the name.
 
 - `can` is `false` when Harbor would refuse the choice. `problem` says why.
 - `asks_reason` is `true` when the choice needs a reason.

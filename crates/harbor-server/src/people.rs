@@ -7,16 +7,17 @@ use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{FromRow, PgConnection};
+use sqlx::{FromRow, PgConnection, Postgres, QueryBuilder};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
-use crate::billing::ledger::OWING;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::lists;
+use crate::people_find;
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct PersonRow {
@@ -74,52 +75,70 @@ pub fn like(text: &str) -> String {
     format!("%{escaped}%")
 }
 
-// $1 to $3 are the search, $4 the club, $5 the standing, $6 the clubs the caller looks after. Who owes counts at the
-// club the money is owed to, which need not be their home club.
-const MATCHES: &str = "
-  ($1::text IS NULL
-    OR lower(p.first_name || ' ' || p.last_name || ' ' || coalesce(p.preferred_name, '')) LIKE $1
-    OR p.id IN (SELECT person_id FROM people.person_contact WHERE value LIKE $1 AND ended_at IS NULL)
-    OR ($2::text IS NOT NULL AND p.id IN (SELECT person_id FROM people.person_contact WHERE kind = 'phone' AND value LIKE $2 AND ended_at IS NULL))
-    OR p.id IN (SELECT person_id FROM people.person_external_ref WHERE lower(value) = $3)
-    OR p.id::text = $3 OR p.id = (SELECT merged_into FROM people.person WHERE id::text = $3))
-  AND p.merged_into IS NULL
-  AND people.at_clubs(p.id, $6::uuid[])
-  AND ($4::uuid IS NULL OR p.home_club_id = $4 OR $5 = 'owes')
-  AND ($5::text IS NULL
-    OR ($5 = 'none' AND NOT EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.person_id = p.id))
-    OR ($5 = 'owes' AND p.id IN (SELECT a.person_id FROM billing.account a JOIN (OWING) o ON o.account_id = a.id
-        WHERE ($4::uuid IS NULL OR a.club_id = $4) AND ($6::uuid[] IS NULL OR a.club_id = ANY($6))))
-    OR ($5 = 'no_guardian' AND p.status = 'active' AND p.birth_date > current_date - interval '18 years'
-        AND NOT EXISTS (SELECT 1 FROM people.relationship WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND (ends_on IS NULL OR ends_on >= current_date)))
-    OR ($5 IN ('no_payment_method', 'nobody_covered', 'ending_soon') AND p.id IN (SELECT a.person_id FROM billing.account a
-        JOIN memberships.membership m ON m.account_id = a.id JOIN catalog.plan pl ON pl.id = m.plan_id
-        WHERE ($5 = 'ending_soon' AND m.state = 'active' AND m.ends_on BETWEEN current_date AND current_date + 30)
-          OR ($5 = 'nobody_covered' AND m.state IN ('active', 'frozen') AND NOT EXISTS (SELECT 1 FROM memberships.membership_person WHERE membership_id = m.id))
-          OR ($5 = 'no_payment_method' AND m.state = 'active' AND pl.billing_cadence <> 'once'
-            AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id AND is_default)
-            AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0))))
-    OR ($5 = 'endless_freeze' AND p.id IN (SELECT person_id FROM memberships.endless_freeze))
-    OR ($5 IN ('active', 'frozen', 'pending', 'ended') AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
-        WHERE mp.person_id = p.id AND m.state = $5)))";
+/// Puts one standing into a question about `people.listed r`. Each is asked from the side that has the fewest rows. Who owes
+/// counts at the club the money is owed to, which need not be their home club. The arrays are worked out once, not for each person.
+fn standing(q: &mut QueryBuilder<Postgres>, code: Option<&str>, club: Option<Uuid>, mine: &Option<Vec<Uuid>>) {
+    let Some(code) = code else {
+        q.push("true");
+        return at(q, club, mine);
+    };
+    q.push(match code {
+        "active" => "r.state = 'active'",
+        "none" => "r.state = 'none'",
+        "owes" => "r.id IN (SELECT person_id FROM billing.owing WHERE open_minor > 0",
+        "ending_soon" => {
+            "r.id = ANY (ARRAY(SELECT a.person_id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
+               WHERE m.state = 'active' AND m.ends_on BETWEEN (SELECT platform.today("
+        }
+        "nobody_covered" => "r.pays_for_nobody",
+        "no_payment_method" => people_find::NO_WAY,
+        "no_guardian" => people_find::NO_GUARDIAN,
+        "endless_freeze" => people_find::NO_END,
+        _ => "r.id IN (SELECT o.person_id FROM memberships.membership m JOIN memberships.membership_person o ON o.membership_id = m.id WHERE m.state = ",
+    });
+    match code {
+        "frozen" | "pending" | "ended" => {
+            q.push_bind(code.to_string()).push(")");
+        }
+        "ending_soon" => {
+            q.push_bind(club).push(")) AND (SELECT platform.today(").push_bind(club).push(")) + 30))");
+        }
+        "owes" => {
+            if let Some(club) = club {
+                q.push(" AND club_id = ").push_bind(club);
+            }
+            if let Some(mine) = mine {
+                q.push(" AND club_id = ANY(").push_bind(mine.clone()).push(")");
+            }
+            q.push(")");
+        }
+        _ => {}
+    }
+    at(q, club.filter(|_| code != "owes"), mine);
+}
 
-fn matches() -> String {
-    MATCHES.replace("OWING", OWING)
+/// At home at one club, and looked after by these.
+fn at(q: &mut QueryBuilder<Postgres>, home: Option<Uuid>, mine: &Option<Vec<Uuid>>) {
+    if let Some(club) = home {
+        q.push(" AND r.home_club_id = ").push_bind(club);
+    }
+    if let Some(mine) = mine {
+        people_find::looked_after(q.push(" AND "), mine);
+    }
 }
 
 /// What needs someone, in the order it is read.
 const NEEDS: &[&str] = &["owes", "no_payment_method", "nobody_covered", "no_guardian", "endless_freeze", "ending_soon"];
 
 /// How many people the list finds for each of `NEEDS`, so that a number and the list behind it are one count.
-/// Each standing is written into its own part, so the database leaves out what the others ask.
 pub async fn count_each(pool: &sqlx::PgPool, club: Option<Uuid>, mine: &Option<Vec<Uuid>>) -> Result<Vec<(String, i64)>> {
-    let part = |code: &&str| {
-        let matches = matches().replace("$5", &format!("'{code}'::text")).replace("$6", "$5");
-        format!("SELECT '{code}', count(*) FROM (SELECT 1 FROM people.person p WHERE {matches} LIMIT 1000) x")
-    };
-    let sql = NEEDS.iter().map(part).collect::<Vec<_>>().join(" UNION ALL ");
-    let none = None::<String>;
-    Ok(sqlx::query_as(fixed(sql)).bind(&none).bind(&none).bind(&none).bind(club).bind(mine).fetch_all(pool).await?)
+    let mut q = QueryBuilder::new("");
+    for (n, code) in NEEDS.iter().enumerate() {
+        q.push(if n > 0 { " UNION ALL " } else { "" }).push(format!("SELECT '{code}', count(*) FROM (SELECT 1 FROM people.listed r WHERE "));
+        standing(&mut q, Some(code), club, mine);
+        q.push(" LIMIT 1000) x");
+    }
+    Ok(q.build_query_as().persistent(false).fetch_all(pool).await?)
 }
 
 /// Find people.
@@ -141,23 +160,40 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
         None => None,
         Some(text) => Some(read_cursor(text).ok_or_else(|| Error::invalid("after", "Start from the first page again."))?),
     };
-    let (last, first, id) = match after {
-        Some((l, f, i)) => (Some(l), Some(f), Some(i)),
-        None => (None, None, None),
+    let (club, code) = (q.club_id, q.standing);
+    let ask = |q: &mut QueryBuilder<Postgres>| {
+        q.push("FROM people.listed r WHERE ");
+        standing(q, code.as_deref(), club, &mine);
+        if let Some(search) = &search {
+            // The index knows nothing of one or two letters. The members of one club are read instead.
+            let short = search.chars().count() < 3 && (club.is_some() || mine.is_some());
+            q.push(if short { " AND (r.words || '' LIKE " } else { " AND (r.words LIKE " }).push_bind(like(search));
+            if let Some(digits) = &digits {
+                q.push(" OR r.words LIKE ").push_bind(like(digits));
+            }
+            if let Ok(id) = search.parse::<Uuid>() {
+                q.push(" OR r.id = ").push_bind(id).push(" OR r.id = (SELECT merged_into FROM people.person WHERE id = ").push_bind(id).push(")");
+            }
+            q.push(")");
+        }
     };
-    let pattern = search.as_deref().map(like);
-    let phone = digits.as_deref().map(like);
-    let matches = matches();
-    let sql = format!(
-        "WITH page AS (
-           SELECT p.* FROM people.person p WHERE {matches}
-             AND ($7::text IS NULL OR (lower(p.last_name), lower(p.first_name), p.id) > ($7, $8, $9))
-           ORDER BY lower(p.last_name), lower(p.first_name), p.id LIMIT $10)
+    let mut guess = QueryBuilder::new(format!("{} ", lists::GUESS));
+    ask(&mut guess);
+    let few = lists::about(&mut *app.pool.acquire().await?, guess).await? < lists::FEW;
+    let mut page = QueryBuilder::new("WITH page AS (SELECT * FROM (SELECT r.id AS at, r.last_name AS last, r.first_name AS first ");
+    ask(&mut page);
+    if let Some((last, first, id)) = after {
+        page.push(" AND (r.last_name, r.first_name, r.id) > (").push_bind(last).push(", ").push_bind(first).push(", ").push_bind(id).push(")");
+    }
+    // Found first and sorted then, unless they are too many for that.
+    page.push(if few { " OFFSET 0) x" } else { ") x" }).push(" ORDER BY last, first, at LIMIT ").push_bind(limit + 1);
+    page.push(
+        ")
          SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.status, c.name AS home_club,
            (SELECT value FROM people.person_contact WHERE person_id = p.id AND kind = 'email' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1) AS email,
            (SELECT value FROM people.person_contact WHERE person_id = p.id AND kind = 'phone' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1) AS phone,
            m.plan, m.state AS membership_state, owed.owes_minor, owed.currency
-         FROM page p
+         FROM page JOIN people.person p ON p.id = page.at
          LEFT JOIN platform.club c ON c.id = p.home_club_id
          LEFT JOIN LATERAL (
            SELECT pl.name AS plan, ms.state FROM memberships.membership_person mp
@@ -168,26 +204,18 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
            SELECT coalesce(sum(s.net) FILTER (WHERE s.net > 0), sum(s.net))::bigint AS owes_minor, coalesce(min(s.currency) FILTER (WHERE s.net <> 0), min(s.currency)) AS currency
            FROM (SELECT a.currency::text AS currency, coalesce(sum(l.amount_minor), 0) AS net
              FROM billing.account a LEFT JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
-             WHERE a.person_id = p.id AND ($6::uuid[] IS NULL OR a.club_id = ANY($6)) GROUP BY a.id) s
-           HAVING count(*) > 0 AND count(DISTINCT s.currency) FILTER (WHERE s.net <> 0) <= 1) owed ON true
-         ORDER BY lower(p.last_name), lower(p.first_name), p.id"
+             WHERE a.person_id = p.id AND (",
     );
-    let count_sql = format!("SELECT count(*) FROM (SELECT 1 FROM people.person p WHERE {matches} LIMIT 1000) x");
-    let mut people: Vec<PersonRow> = sqlx::query_as(fixed(sql))
-        .bind(&pattern)
-        .bind(&phone)
-        .bind(&search)
-        .bind(q.club_id)
-        .bind(&q.standing)
-        .bind(&mine)
-        .bind(last)
-        .bind(first)
-        .bind(id)
-        .bind(limit + 1)
-        .fetch_all(&app.pool)
-        .await?;
-    let (count,): (i64,) =
-        sqlx::query_as(fixed(count_sql)).bind(&pattern).bind(&phone).bind(&search).bind(q.club_id).bind(&q.standing).bind(&mine).fetch_one(&app.pool).await?;
+    page.push_bind(&mine).push("::uuid[] IS NULL OR a.club_id = ANY(").push_bind(&mine).push(
+        ")) GROUP BY a.id) s
+           HAVING count(*) > 0 AND count(DISTINCT s.currency) FILTER (WHERE s.net <> 0) <= 1) owed ON true
+         ORDER BY page.last, page.first, page.at",
+    );
+    let mut count = QueryBuilder::new("SELECT count(*) FROM (SELECT 1 ");
+    ask(&mut count);
+    count.push(" LIMIT 1000) x");
+    let (mut people, count): (Vec<PersonRow>, i64) =
+        tokio::try_join!(page.build_query_as().persistent(false).fetch_all(&app.pool), count.build_query_scalar().persistent(false).fetch_one(&app.pool))?;
     let more = people.len() as i64 > limit;
     people.truncate(limit as usize);
     let next = match people.last() {
