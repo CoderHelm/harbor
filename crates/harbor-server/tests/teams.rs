@@ -285,6 +285,11 @@ async fn somebody_makes_a_team_and_is_in_it(pool: PgPool) {
         assert_eq!((r.status.as_u16(), &r.body["field"]), (422, &json!(field)), "{}", r.body);
     }
     let r = v.post("/v1/hosting/teams", json!({ "name": "Tidewater", "country": "NL", "address": "tidewater", "your_name": "Ada Moss", "agreed": true })).await;
+    // The answer may be lost on the way. Pressing again leads to the same team, and does not say that somebody has the address.
+    let second =
+        v.post("/v1/hosting/teams", json!({ "name": "Tidewater", "country": "NL", "address": "tidewater", "your_name": "Ada Moss", "agreed": true })).await;
+    assert_eq!((second.status.as_u16(), &second.body["id"]), (201, &r.body["id"]), "{}", second.body);
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.team").fetch_one(&s.main.pool).await.unwrap(), 1);
     assert_eq!((r.status.as_u16(), &r.body["state"], &r.body["host"]), (201, &json!("open"), &json!("tidewater.app.example.com")), "{}", r.body);
     let id = r.body["id"].as_str().unwrap().to_string();
     // The address is taken now, and so is one that looks like it.
@@ -420,6 +425,16 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
         v.extra = vec![("if-match".into(), "\"1\"".into())];
     }
     by_key.extra.push(("x-api-key".into(), key));
+    // Nobody changes roles here the way a visitor of the demo does, not even an owner of the team.
+    let mut owner = s.visitor();
+    owner.jars.insert(format!("tidewater.{BASE}"), a.cookies_of("tidewater"));
+    for v in [&mut owner, &mut session, &mut by_key] {
+        for team in ["tidewater", "saltmarsh"] {
+            for path in ["/v1/demo", "/v1/demo/staff"] {
+                assert_eq!(v.at(team).post(path, json!({ "as": "administrator" })).await.status, 404, "{path} at {team}");
+            }
+        }
+    }
     let before = everything(&s.app("saltmarsh").await.pool).await;
     let mut asked = 0;
     for (name, asks, body) in routes::all() {
@@ -1139,7 +1154,7 @@ async fn an_install_for_one_team_has_none_of_it(pool: PgPool) {
     let app = common::app(pool);
     let client = Client::new(&app).with("x-harbor-request", "1");
     for (method, path) in [("POST", "/v1/hosting/links"), ("GET", "/v1/hosting/session"), ("POST", "/v1/hosting/teams")] {
-        assert!([404, 405].contains(&client.send(method, path, Some(json!({}))).await.status.as_u16()), "{method} {path}");
+        assert_eq!(client.send(method, path, Some(json!({}))).await.status, 404, "{method} {path}");
     }
     assert!(client.get("/v1/session/options").await.body["team"].is_null());
     let admin = common::with_key(&app, &["settings.manage"]).await;
