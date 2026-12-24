@@ -1,8 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router";
-import api, { ask, Failure, once, spent, type Schemas, sure } from "../../api";
+import api, { ask, Failure, type Schemas, sure } from "../../api";
 import { useClub } from "../../club";
+import { useKept } from "../../kept";
 import { moment } from "../../format";
 import { useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Section, TextButton, toast } from "../../ui";
@@ -19,10 +20,10 @@ export function Keys() {
   const keys = useQuery({ queryKey: ["keys"], queryFn: () => ask(api.GET("/v1/keys")), refetchOnMount: "always" });
   const [clubs, rights] = [useClubs(), useKeyRights()];
   const [ending, setEnding] = useState<Key>();
-  const revoke = useMutation({
-    mutationFn: (k: Key) => { const key = once(); return sure(() => api.DELETE("/v1/keys/{id}", { params: { path: { id: k.id } }, headers: key })); },
-    onSuccess: (_, k) => { setEnding(undefined); toast(`${k.name} is turned off.`); for (const key of ["keys", "audit"]) client.invalidateQueries({ queryKey: [key] }); },
-  });
+  const revoke = useKept(
+    (k: Key, key) => sure(() => api.DELETE("/v1/keys/{id}", { params: { path: { id: k.id } }, headers: key })),
+    (_, k) => { setEnding(undefined); toast(`${k.name} is turned off.`); for (const key of ["keys", "audit"]) client.invalidateQueries({ queryKey: [key] }); },
+  );
   const working = keys.data?.filter((k) => !gone(k)) ?? [];
   const old = keys.data?.filter(gone) ?? [];
   const list = (label: string, rows: Key[], off?: boolean) => (
@@ -64,21 +65,19 @@ export function NewKey() {
   const [session, clubs, here, rights] = [useSession(), useClubs(), useClub(), useKeyRights()];
   const [form, setForm] = useState<{ name: string; days: string; permissions?: string[]; clubs?: string[] | null }>({ name: "", days: "365" });
   const [made, setMade] = useState<string>();
-  const [key] = useState(once);
   const every = (rights.data ?? []).map((r) => r.name).filter((p) => !never.includes(p));
   const permissions = form.permissions ?? toStart.filter((p) => every.includes(p));
   // One club to start with. All of them is a choice somebody makes.
   const at = form.clubs === undefined ? (clubs.data ?? []).filter((c, _, all) => c.id === (here.club ?? all[0])?.id).map((c) => c.id) : form.clubs;
   const changes = Boolean(rights.data?.some((r) => r.changes && permissions.includes(r.name)));
   const days = form.days || (changes ? "365" : "");
-  const make = useMutation({
-    mutationFn: () => {
+  const make = useKept(
+    (_: void, key) => {
       const expires_at = days ? new Date(Date.now() + Number(days) * 86_400_000).toISOString() : null;
       return sure(() => api.POST("/v1/keys", { headers: key, body: { name: form.name, permissions, clubs: at, expires_at } }));
     },
-    onSuccess: (r) => { setMade(r.key ?? ""); client.invalidateQueries({ queryKey: ["keys"] }); },
-    onError: (e) => { if (spent(e)) Object.assign(key, once()); },
-  });
+    (r) => { setMade(r.key ?? ""); client.invalidateQueries({ queryKey: ["keys"] }); },
+  );
   const wrong = (field: string) => (make.error instanceof Failure && make.error.field === field ? make.error.message : undefined);
   if (made !== undefined) return (
     <Page title={form.name} about="Copy the key now. Harbor does not keep it and cannot show it again.">

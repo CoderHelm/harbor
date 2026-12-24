@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import api, { ask, Failure, once } from "../../api";
+import api, { ask, Failure } from "../../api";
 import { type Item, same, type Values } from "./data";
 
 /** A field two people changed. Nothing is saved for it until somebody chooses. */
@@ -74,7 +74,7 @@ export function useDraft(id: string) {
       for (let turn = 0; ; turn++) {
         try {
           if (!s.item?.draft) {
-            store(await ask(api.POST("/v1/content/{id}/draft", { params: { path: { id } }, headers: once() })));
+            store(await ask(api.POST("/v1/content/{id}/draft", { params: { path: { id } } })));
             continue;
           } else {
             const out = changed();
@@ -147,8 +147,8 @@ export function useDraft(id: string) {
 export const act = {
   ask: (id: string, version: number, note?: string) => ask(api.POST("/v1/content/{id}/ask", { ...at(id, version), body: { note } })),
   answer: (id: string, version: number, approved: boolean, note?: string) => ask(api.POST("/v1/content/{id}/answer", { ...at(id, version), body: { approved, note } })),
-  publish: (id: string, version: number, starts_on?: string) => ask(api.POST("/v1/content/{id}/publish", { params: { path: { id }, header: header(version) }, headers: once(), body: { starts_on } })),
+  publish: (id: string, version: number, starts_on?: string) => ask(api.POST("/v1/content/{id}/publish", { params: { path: { id }, header: header(version) }, body: { starts_on } })),
   drop: (id: string, version: number) => ask(api.DELETE("/v1/content/{id}/draft", at(id, version))),
-  callOff: (id: string, version_id: string) => ask(api.POST("/v1/content/{id}/call-off", { params: { path: { id } }, headers: once(), body: { version_id } })),
-  restore: (id: string, version_id: string, replaces_draft?: number) => ask(api.POST("/v1/content/{id}/restore", { params: { path: { id } }, headers: once(), body: { version_id, replaces_draft } })),
+  callOff: (id: string, version_id: string) => ask(api.POST("/v1/content/{id}/call-off", { params: { path: { id } }, body: { version_id } })),
+  restore: (id: string, version_id: string, replaces_draft?: number) => ask(api.POST("/v1/content/{id}/restore", { params: { path: { id } }, body: { version_id, replaces_draft } })),
 };

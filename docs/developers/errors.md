@@ -65,3 +65,9 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 ## 500
 
 `broken`: a fault in Harbor. Nothing was changed. Try again after a few seconds, with the same `Idempotency-Key`. If it stays, [open an issue](https://github.com/CoderHelm/harbor/issues) with the time and the route, and without any member's data.
+
+## 503
+
+`busy`: every connection to the database is taken. Nothing was done. Wait for as many seconds as the header `Retry-After` says and send the same request again, with the same `Idempotency-Key`.
+
+`/v1/ready` answers with `503` and `{"ok": false}` while Harbor cannot read its database.

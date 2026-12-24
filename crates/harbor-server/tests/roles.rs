@@ -308,7 +308,7 @@ async fn a_form_hears_from_the_server_what_is_sensitive(pool: PgPool) {
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 18] = [
+const BESIDE: [&str; 19] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
@@ -325,6 +325,8 @@ const BESIDE: [&str; 18] = [
     "/v1/hosting/teams/{id}/open",
     // The same as the described one, without a look at the database.
     "/v1/health",
+    // The same as the described one, for the database all teams or all copies share.
+    "/v1/ready",
     // Files for a local server. The test above asks for them as well.
     "/v1/content/images/{id}/file",
     "/v1/imports/{id}/files/{n}",

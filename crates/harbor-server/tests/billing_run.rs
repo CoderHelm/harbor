@@ -225,8 +225,15 @@ async fn out_of_time_a_run_says_so_and_goes_on_later(pool: PgPool) {
     let run = w.started().await;
     assert!(!runs::bill(&app, run, Some(std::time::Instant::now())).await.unwrap());
     assert_eq!(w.provider_took().await, 0);
+    // One that never goes on is noticed, and one that has only just stopped is not.
+    assert_eq!(harbor::watch::overdue(&app).await.unwrap(), []);
+    for table in ["run", "run_item"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE billing.{table} SET updated_at = now() - interval '3 hours'"))).execute(&w.pool).await.unwrap();
+    }
+    assert_eq!(harbor::watch::overdue(&app).await.unwrap(), [("billing_stopped", 1)]);
     assert!(runs::bill(&app, run, None).await.unwrap());
     assert_eq!(w.provider_took().await, PRICE * 2);
+    assert_eq!(harbor::watch::overdue(&app).await.unwrap(), []);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
