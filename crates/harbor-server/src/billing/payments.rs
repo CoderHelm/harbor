@@ -2396,7 +2396,7 @@ pub struct PaymentRow {
 
 impl PaymentRow {
     /// Says what goes for a payment that was not collected on the day it is read.
-    fn told_at(mut self, now: DateTime<Utc>) -> Self {
+    pub(super) fn told_at(mut self, now: DateTime<Utc>) -> Self {
         if let Some(since) = self.missing_since {
             let day = since.with_timezone(&self.time_zone.parse().unwrap_or(chrono_tz::UTC)).format("%-d %B %Y");
             self.look = Some(format!(
@@ -2419,7 +2419,7 @@ impl PaymentRow {
     }
 }
 
-fn rows() -> String {
+pub(super) fn rows() -> String {
     format!(
         "SELECT p.id, p.club_id, p.account_id, a.person_id, {PAYER} AS payer, p.how, m.label, p.amount_minor, p.taken_minor,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state <> 'failed') AS refunded_minor,
