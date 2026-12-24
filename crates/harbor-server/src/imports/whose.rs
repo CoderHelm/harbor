@@ -188,7 +188,7 @@ impl Known {
 
     fn of(&self, file: &str, r: &Row) -> Option<Clubs> {
         match file {
-            "clubs" => Some(Clubs::from([r.id.clone()])).filter(|_| !r.id.is_empty()),
+            "clubs" => (!r.id.is_empty()).then(|| Clubs::from([r.id.clone()])),
             // They belong to all clubs.
             "plans" | "class_types" | "coaches" => None,
             "people" => self.person(&r.id),
