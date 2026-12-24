@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use chrono::Days;
+use chrono::{Days, TimeDelta};
 use harbor_proof::bank::{Event, Next, State};
 use harbor_proof::person::Press;
 use harbor_proof::reader::AtReader;
@@ -408,4 +408,32 @@ async fn a_card_charged_twice_at_a_reader_is_seen_the_same_day() -> Result<()> {
     w.at_reader(DESK, vec![AtReader::Pays { shopper: shopper(0) }]).await?;
     let paid = id(&w.pay_at_reader(&reader, 0, PRICE).await?.done()?);
     taken_twice(w, paid).await
+}
+
+/// The clock was a day ahead when the reader was asked, and somebody set it right. The mark of that question is of
+/// tomorrow, so nobody lets go before tomorrow and five minutes. Until then they are told why, and nothing is charged.
+#[tokio::test]
+async fn a_clock_that_ran_ahead_holds_nobody_for_good() -> Result<()> {
+    let mut w = World::open(vec![Member::card()]).await?;
+    let reader = owes(&mut w).await?;
+    let paid = pays_unnoticed(&w, &reader, PRICE).await?;
+    ensure!(w.questions_were_asked_ahead(TimeDelta::days(1))? > 0, "no question left a mark, so this story shows nothing");
+    // The question was eight minutes ago, so its mark ends in a day less three minutes.
+    for (minutes, when) in [(0, "with a mark of tomorrow"), (23 * 60, "an hour before the mark ends")] {
+        w.minutes(minutes)?;
+        let who = w.sign_in().await?;
+        let said = w.press(&who, &let_go(&paid)).await?;
+        ensure!(said.status == 409, "somebody let go of a payment {when}: {} {}", said.status, said.body);
+        ensure!(said.body["detail"].as_str().is_some_and(|d| d.contains("asking the provider")), "nobody is told why: {}", said.body);
+        ensure!(payment(&w, &paid).await?["state"] == "unknown", "Harbor said no {when}, and does not wait for it any more");
+        assert_eq!(taken(&w).await?, PRICE, "something else was charged {when}");
+    }
+    w.minutes(60)?;
+    let who = w.sign_in().await?;
+    let said = w.press(&who, &let_go(&paid)).await?;
+    ensure!(said.status == 200, "nobody can let go of it after the time of the mark: {} {}", said.status, said.body);
+    ensure!(payment(&w, &paid).await?["state"] == "missed", "Harbor still waits for what somebody let go of");
+    w.nights_without_word(9).await?;
+    assert_eq!(taken(&w).await?, PRICE, "a card was charged for what was paid at the reader");
+    the_word_comes(w, &paid).await
 }
