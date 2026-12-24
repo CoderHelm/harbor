@@ -254,7 +254,7 @@ function Differs({ change: c }: { change: Change }): ReactNode {
   return <dl className="was-now"><div><dt>Was</dt><dd>{c.before ? local(c.before) : <span className="quiet">Empty</span>}</dd></div><div><dt>Now</dt><dd>{c.after ? local(c.after) : <span className="quiet">Empty</span>}</dd></div></dl>;
 }
 
-const whens: Record<Version["when"], string> = { in_effect: "In effect", later: "To come", before: "Earlier", called_off: "Called off" };
+const whens: Record<Version["when"], string> = { in_effect: "In effect", later: "To come", before: "Earlier", called_off: "Called off", not_applied: "Not applied" };
 
 function History({ item, kind, onBack, onChange }: { item: Item; kind: Kind; onBack: (item: Item) => void; onChange: (item: Item) => void }) {
   const q = useQuery({ queryKey: ["content", "history", item.id, item.live?.version_id, item.later.length], queryFn: () => ask(api.GET("/v1/content/{id}/history", { params: { path: { id: item.id } } })) });
