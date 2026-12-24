@@ -244,7 +244,7 @@ async fn read_sale(db: &mut PgConnection, id: Uuid) -> Result<Sale> {
     let head: Option<SaleHead> = sqlx::query_as(crate::db::fixed(format!("{HEAD} WHERE s.id = $1"))).bind(id).fetch_optional(&mut *db).await?;
     let head = head.ok_or_else(|| Error::not_found("sale"))?;
     let lines = sqlx::query_as(
-        "SELECT l.id, l.item_id, l.product_id, l.income, k.id AS pack_id, k.sessions AS pack_sessions, k.used AS pack_used, l.name, l.quantity, l.unit_minor, l.off_minor, l.off_reason, l.tax_minor, l.tax_included,
+        "SELECT l.id, CASE WHEN l.product_id IS NULL THEN l.item_id END AS item_id, l.product_id, l.income, k.id AS pack_id, k.sessions AS pack_sessions, k.used AS pack_used, l.name, l.quantity, l.unit_minor, l.off_minor, l.off_reason, l.tax_minor, l.tax_included,
            coalesce((SELECT sum(quantity) FROM desk.sale_line WHERE returns_line_id = l.id), 0)::bigint AS returned
          FROM desk.sale_line l LEFT JOIN bookings.pack k ON k.sale_line_id = coalesce(l.returns_line_id, l.id) AND l.product_id IS NOT NULL WHERE l.sale_id = $1 ORDER BY l.id",
     )

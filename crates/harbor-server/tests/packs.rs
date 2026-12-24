@@ -156,6 +156,19 @@ async fn a_pack_and_a_towel_in_one_sale_paid_two_ways(pool: PgPool) {
     let sold = made["lines"].as_array().unwrap().iter().find(|l| l["product_id"] == json!(s.ten)).unwrap();
     assert_eq!((&sold["name"], &sold["pack_sessions"], &sold["pack_used"], &sold["item_id"]), (&json!("Ten classes"), &json!(10), &json!(0), &Value::Null));
     assert_eq!((s.on("lessons").await, s.on("desk_sales").await, s.on("tax").await), (-20_000, -500, -2_040));
+    // The release before reads an item in every line. A pack's is on no shelf, and only what knows packs takes one back.
+    let items: (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE i.retired_at IS NOT NULL AND NOT i.counted), (SELECT count(*) FROM desk.item_club c WHERE c.item_id = $1)
+         FROM desk.sale_line l JOIN desk.item i ON i.id = l.item_id WHERE l.product_id = $1",
+    )
+    .bind(s.ten)
+    .fetch_one(&s.p.app.pool)
+    .await
+    .unwrap();
+    assert_eq!(items, (1, 1, 0));
+    let old = "INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, tax_minor, returns_line_id) SELECT gen_random_uuid(), sale_id, item_id, name, 1, unit_minor, tax_minor, id FROM desk.sale_line WHERE product_id = $1";
+    let refused = sqlx::query(old).bind(s.ten).execute(&s.p.app.pool).await.unwrap_err();
+    assert_eq!(refused.as_database_error().and_then(|e| e.constraint()), Some("return_is_alike"));
 
     let pack = s.pack(&sold["pack_id"]).await;
     let today: NaiveDate = pack["pack"]["bought_on"].as_str().unwrap().parse().unwrap();

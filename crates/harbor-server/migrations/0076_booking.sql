@@ -127,15 +127,13 @@ ALTER TABLE desk.item_club ADD COLUMN product_id uuid REFERENCES catalog.item (i
 ALTER TABLE desk.sale_line DROP CONSTRAINT sale_line_income, ADD CONSTRAINT sale_line_income CHECK (product_id IS NULL OR income IS NOT NULL),
   -- the price was one with tax in it, at a club that writes prices so
   ADD COLUMN tax_included boolean NOT NULL DEFAULT false;
--- A return is worked out like its sale. A program that does not know how is refused.
-CREATE FUNCTION desk.return_is_alike() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION desk.return_is_alike() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM desk.sale_line WHERE id = NEW.returns_line_id AND (tax_included, income) IS DISTINCT FROM (NEW.tax_included, NEW.income)) THEN
+  IF EXISTS (SELECT 1 FROM desk.sale_line WHERE id = NEW.returns_line_id AND (product_id, income, tax_included) IS DISTINCT FROM (NEW.product_id, NEW.income, NEW.tax_included)) THEN
     RAISE EXCEPTION 'line % is returned in another way than it was sold', NEW.returns_line_id USING ERRCODE = 'check_violation', CONSTRAINT = 'return_is_alike';
   END IF;
   RETURN NEW;
 END $$;
-CREATE TRIGGER return_is_alike BEFORE INSERT ON desk.sale_line FOR EACH ROW WHEN (NEW.returns_line_id IS NOT NULL) EXECUTE FUNCTION desk.return_is_alike();
 
 -- What fees for late cancels and no shows are sold as at a club. Without one the account and tax for fees count.
 ALTER TABLE billing.club_settings ADD COLUMN fee_product_id uuid REFERENCES catalog.item (id);

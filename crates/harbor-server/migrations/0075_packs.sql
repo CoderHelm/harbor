@@ -143,12 +143,37 @@ CREATE TRIGGER run_by BEFORE INSERT OR UPDATE ON bookings.pack_club FOR EACH ROW
 
 -- A line of a sale is something from the shelf, or a published product with the account its price goes to.
 ALTER TABLE desk.sale_line
-  ALTER COLUMN item_id DROP NOT NULL,
   ADD COLUMN product_id uuid REFERENCES catalog.item (id),
   ADD COLUMN income text REFERENCES billing.ledger_account (code),
-  ADD CHECK (num_nonnulls(item_id, product_id) = 1),
+  ADD CHECK (product_id IS NULL OR item_id = product_id),
   ADD CONSTRAINT sale_line_income CHECK ((product_id IS NULL) = (income IS NULL)),
   ADD CHECK (product_id IS NULL OR quantity = 1);
+-- Every line names an item, as the release before expects. The item of a product is on no shelf and is not counted.
+CREATE FUNCTION desk.item_of_product() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO desk.item (id, name, counted, retired_at) VALUES (NEW.product_id, NEW.name, false, now()) ON CONFLICT (id) DO NOTHING;
+  NEW.item_id := NEW.product_id;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER item_of_product BEFORE INSERT ON desk.sale_line FOR EACH ROW WHEN (NEW.product_id IS NOT NULL) EXECUTE FUNCTION desk.item_of_product();
+CREATE FUNCTION desk.product_on_no_shelf() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM catalog.item WHERE id = NEW.item_id) THEN
+    RAISE EXCEPTION 'a published product is not put on a shelf' USING ERRCODE = 'check_violation', CONSTRAINT = 'product_on_no_shelf';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER product_on_no_shelf BEFORE INSERT ON desk.item_club FOR EACH ROW EXECUTE FUNCTION desk.product_on_no_shelf();
+
+-- A return is worked out like its sale. A program that does not know how is refused.
+CREATE FUNCTION desk.return_is_alike() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM desk.sale_line WHERE id = NEW.returns_line_id AND (product_id, income) IS DISTINCT FROM (NEW.product_id, NEW.income)) THEN
+    RAISE EXCEPTION 'line % is returned in another way than it was sold', NEW.returns_line_id USING ERRCODE = 'check_violation', CONSTRAINT = 'return_is_alike';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER return_is_alike BEFORE INSERT ON desk.sale_line FOR EACH ROW WHEN (NEW.returns_line_id IS NOT NULL) EXECUTE FUNCTION desk.return_is_alike();
 
 -- What was sold is there, and what was given back has ended.
 CREATE FUNCTION desk.sold_product_is_there() RETURNS trigger LANGUAGE plpgsql AS $$

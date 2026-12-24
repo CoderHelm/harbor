@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 /// Steps in main that do what `steps_only_add` refuses, with the reason. Nothing is added here without one.
 const ALLOWED: &[(&str, &str)] = &[
+    ("0006_billing.sql", "a payer can be a company, and no release before that one knew payers without a person"),
     ("0008_desk.sql", "stops on booking became blocks, and a view under the old name shows them to the program before"),
     ("0013_moving_payments.sql", "a trigger says for the program before how much of a dispute counts"),
     ("0030_steps_once.sql", "a trigger says for the program before which step was done"),
@@ -30,10 +31,16 @@ fn takes_away(step: &str) -> Vec<String> {
     let mut found = Vec::new();
     for one in outside.to_uppercase().split(';') {
         let one = format!(" {} ", one.split_whitespace().collect::<Vec<_>>().join(" "));
-        let gone = [" RENAME ", " DROP TABLE ", " DROP COLUMN ", " DROP VIEW ", " DROP FUNCTION ", " SET NOT NULL"];
+        let gone = [" RENAME ", " DROP TABLE ", " DROP COLUMN ", " DROP VIEW ", " DROP FUNCTION ", " SET NOT NULL", " DROP NOT NULL"];
         found.extend(gone.iter().filter(|g| one.contains(**g)).map(|g| format!("{}:{one}", g.trim())));
         if !one.starts_with(" ALTER TABLE ") {
             continue;
+        }
+        for changed in one.split(" ALTER ").skip(2) {
+            let words: Vec<&str> = changed.split_whitespace().filter(|w| *w != "COLUMN").skip(1).take(3).collect();
+            if words.first() == Some(&"TYPE") || words == ["SET", "DATA", "TYPE"] {
+                found.push(format!("another type:{changed}"));
+            }
         }
         for added in one.split(" ADD ").skip(1) {
             let kind = added.split_whitespace().next().unwrap_or_default();
@@ -56,10 +63,13 @@ fn steps_only_add() {
         "ALTER TABLE a ALTER COLUMN b SET NOT NULL;",
         "ALTER TABLE a ADD COLUMN b text, ADD COLUMN c text NOT NULL;",
         "ALTER TABLE a ADD b int NOT NULL;",
+        "ALTER TABLE a ALTER COLUMN b DROP NOT NULL;",
+        "ALTER TABLE a ALTER COLUMN b TYPE bigint;",
+        "ALTER TABLE a ALTER b SET DATA TYPE bigint;",
     ] {
         assert_eq!(takes_away(bad).len(), 1, "{bad}");
     }
-    let fine = "-- DROP TABLE a;\nCREATE TABLE a (b text NOT NULL); ALTER TABLE a ADD COLUMN c text NOT NULL DEFAULT '', ADD CHECK (b IS NOT NULL); SELECT 'RENAME me';";
+    let fine = "-- DROP TABLE a;\nCREATE TABLE a (b text NOT NULL); ALTER TABLE a ADD COLUMN c text NOT NULL DEFAULT '', ADD COLUMN type text, ADD CHECK (b IS NOT NULL); SELECT 'RENAME me';";
     assert!(takes_away(fine).is_empty());
     let mut seen = Vec::new();
     for step in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations")).unwrap() {
