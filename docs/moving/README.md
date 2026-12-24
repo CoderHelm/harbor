@@ -35,6 +35,8 @@ Harbor charges nobody before you have confirmed that your current system has sto
 
 The club now has a page of its own. Harbor looks at its data to say which steps are done, what is next and what is in the way.
 
+A step that says **Needs you** has a fault that somebody has to deal with, such as a membership nobody would bill. It comes before every other step. A newer file can bring one back to a step that was done.
+
 ![The page of a move: the next step on top, and the eleven steps below, each with what Harbor saw](../images/move-steps-light.webp)
 
 ## Which system runs what

@@ -22,7 +22,7 @@ export function Moves() {
         <List
           headed label="Clubs that are moving" first="Club" rows={shown} id={(m) => m.id} name={(m) => m.name} to={(m) => `/move/club/${m.id}`} sub={(m) => m.source && `From ${m.source}`}
           columns={[
-            { name: "Next", cell: (m) => { const s = next(m); return s ? <>{s.title}<small>{local(s.in_the_way[0]?.message ?? s.evidence)}</small></> : "Nothing"; } },
+            { name: "Next", cell: (m) => { const s = next(m); return s ? <>{s.state === "wrong" ? <Problem>{s.title} needs you</Problem> : s.title}<small>{local(s.in_the_way[0]?.message ?? s.evidence)}</small></> : "Nothing"; } },
             { name: "Done", cell: (m) => `${m.steps.filter((s) => s.state === "done").length} of ${m.steps.length}` },
             { name: "Switch", cell: (m) => (m.state === "preparing" && m.switch_on < todayAt(clubs, clubs.find((c) => c.id === m.club_id)) ? <Problem>{date(m.switch_on)}</Problem> : date(m.switched_at?.slice(0, 10) ?? m.switch_on)) },
             { name: "Status", phone: true, right: true, cell: (m) => stateWords[m.state] ?? m.state },

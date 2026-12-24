@@ -90,7 +90,7 @@ export function home({ file, code }) {
     ])}
     <p class="more"><a href="/docs/moving/">How a move works</a></p>
   </div>
-  ${screen("steps", "The ten steps of a move, from collecting the files to closing it, each with who does it, its dates and its status", { wide: "(max-width: 1000px) calc(100vw - 64px), 808px" })}
+  ${screen("steps", "The steps of a move, from collecting the files to closing it, each with who does it, its dates and its status", { wide: "(max-width: 1000px) calc(100vw - 64px), 808px" })}
 </div></section>
 
 <section class="part"><div class="wrap own">

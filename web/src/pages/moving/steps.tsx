@@ -17,11 +17,11 @@ export function Steps({ move: m, onEdit }: { move: Move; onEdit: () => void }) {
   // Something that is still to do is a problem once its days have passed.
   const due = next && planned(next.key)?.to, late = due !== undefined && due < today();
   const begins = m.dates[0]?.from.slice(0, 4) ?? "";
-  const words = { done: "Done", doing: "Next", waiting: "Later" } as Record<string, string>;
+  const words = { done: "Done", doing: "Next", waiting: "Later", wrong: "Needs you" } as Record<string, string>;
   return (
     <>
       {next && (
-        <Now label="What is next" title={`Step ${at + 1} of ${m.steps.length}: ${next.title}`} action={<LinkButton kind="main" to={next.in_the_way[0]?.import_id ? `/move/${next.in_the_way[0].import_id}${next.in_the_way[0].step === "balances" ? "#balances" : ""}` : viewOf(m.id, next.in_the_way[0]?.step ?? next.key)}>Open step</LinkButton>}>
+        <Now label="What is next" problem={next.state === "wrong"} title={`Step ${at + 1} of ${m.steps.length}: ${next.title}`} action={<LinkButton kind="main" to={next.in_the_way[0]?.import_id ? `/move/${next.in_the_way[0].import_id}${next.in_the_way[0].step === "balances" ? "#balances" : ""}` : viewOf(m.id, next.in_the_way[0]?.step ?? next.key)}>Open step</LinkButton>}>
           <p>{next.todo}</p>
           {next.in_the_way.map((w) => <p key={w.message}>{late ? <Problem>{local(w.message)}</Problem> : local(w.message)}</p>)}
         </Now>
@@ -44,7 +44,7 @@ export function Steps({ move: m, onEdit }: { move: Move; onEdit: () => void }) {
             columns={[
               { name: "Who", cell: (s) => s.who },
               { name: "When", cell: (s) => { const p = planned(s.key); return p && span(p.from, p.to, begins); } },
-              { name: "Status", phone: true, right: true, cell: (s) => s.state === "doing" ? <strong>{words.doing}</strong> : words[s.state] ?? s.state },
+              { name: "Status", phone: true, right: true, cell: (s) => s.state === "wrong" ? <Problem>{words.wrong}</Problem> : s.state === "doing" ? <strong>{words.doing}</strong> : words[s.state] ?? s.state },
             ]}
           />
         </Section>

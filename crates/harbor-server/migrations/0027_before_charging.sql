@@ -109,14 +109,32 @@ CREATE FUNCTION platform.credit_waits(club uuid, person uuid, company uuid) RETU
     AND (w.amount_minor < 0 OR w.amount_minor IS NULL))
 $$;
 
--- As before, and not while credit of theirs waits.
-CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+-- Three questions about who bills a payer at a club, each with everything the one before it asks.
+-- 1. Is it Harbor, now or later? Yes from the switch on, also while nobody has confirmed it, and no in a rehearsal.
+-- Imports ask it before they change a day already billed or add a membership, because the other two can say no for a
+-- while and then yes.
+CREATE FUNCTION platform.billed_by_harbor(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM platform.person_here h JOIN platform.move_turn t ON t.id = h.turn_id
+      WHERE h.person_id = person AND h.club_id = club AND h.ended_at IS NULL AND h.since IS NOT NULL AND NOT t.rehearsal)
+    OR coalesce((SELECT runner = 'here' FROM platform.run_by WHERE club_id = club AND area = 'payments'), true)
+      AND NOT EXISTS (SELECT 1 FROM platform.move_turn t JOIN platform.move m ON m.id = t.move_id
+        WHERE m.club_id = club AND t.what = 'club' AND t.rehearsal AND t.state IN ('switching', 'switched', 'returning'))
+$$;
+
+-- 2. Has a person confirmed it, so that the current system no longer does? Asked by whatever hands a bill, a refund or a
+-- dispute to one of the two systems.
+CREATE FUNCTION platform.harbor_began(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT CASE
-    WHEN platform.credit_waits(club, person, NULL) THEN false
     WHEN EXISTS (SELECT 1 FROM platform.person_here WHERE person_id = person AND club_id = club AND ended_at IS NULL AND since IS NOT NULL)
       THEN EXISTS (SELECT 1 FROM platform.person_here WHERE person_id = person AND club_id = club AND ended_at IS NULL AND charge_from <= now())
     ELSE coalesce((SELECT runner = 'here' AND charge_from IS NOT NULL AND charge_from <= now() FROM platform.run_by WHERE club_id = club AND area = 'payments'), true)
   END
+$$;
+
+-- 3. May it take money at this moment? Asked right before every bill and every charge. A reason to wait belongs here and
+-- in neither of the others.
+CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT platform.harbor_began(club, person) AND NOT platform.credit_waits(club, person, NULL)
 $$;
 
 -- As before, with a reason for what waits because of credit.
@@ -130,7 +148,7 @@ CREATE OR REPLACE FUNCTION platform.why_not_charged(club uuid, person uuid, happ
     WHEN platform.may_charge_for(club, person, happened_at) THEN NULL
     WHEN platform.credit_waits(club, person, NULL) THEN 'credit_waits'
     WHEN EXISTS (SELECT 1 FROM ours WHERE charged AND returned_at IS NOT NULL) THEN 'went_back'
-    WHEN platform.may_charge(club, person) OR EXISTS (SELECT 1 FROM ours WHERE switched_at <= happened_at) THEN 'before_harbor'
+    WHEN platform.harbor_began(club, person) OR EXISTS (SELECT 1 FROM ours WHERE switched_at <= happened_at) THEN 'before_harbor'
     ELSE 'theirs'
   END
 $$;

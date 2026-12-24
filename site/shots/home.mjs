@@ -86,7 +86,7 @@ const SHOTS = {
   run: { at: run, show: (p) => downTo(main(p).getByText("This month", { exact: true }).first().locator("xpath=.."), 860), wide: 860, tall: 1400, phone: 700 },
   day: { at: "/schedule", go: (p) => p.getByRole("button", { name: "Slow Yoga", exact: true }).first().click(), wide: 1344, high: 860 },
   "day-list": { at: "/schedule", phone: 700 },
-  steps: { at: moves, show: (p) => between(heading(p, "The ten steps"), main(p).getByText("10. Close", { exact: true }).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]")), wide: 1280, tall: 1400, phone: 610 },
+  steps: { at: moves, show: (p) => between(heading(p, "The steps"), main(p).getByText(/^\d+\. Close$/).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]")), wide: 1280, tall: 1700, phone: 610 },
 };
 
 const encoder = await browser.newPage();

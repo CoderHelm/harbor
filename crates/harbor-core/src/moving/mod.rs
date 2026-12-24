@@ -42,7 +42,7 @@ pub const STEPS: &[Step] = &[
     step(
         "match",
         "Match",
-        "Someone who knows your present reports",
+        "Someone who knows your current reports",
         "Send the exports and tell Harbor what each column is. You do this once, and it is remembered.",
         "The latest files went through with no column or word left open.",
     ),
