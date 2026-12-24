@@ -165,8 +165,9 @@ struct Backups {
     since: Option<DateTime<Utc>>,
 }
 
+/// The page writes it as its reader is used to.
 fn day(at: DateTime<Utc>) -> String {
-    at.format("%-d %B %Y").to_string()
+    at.format("%Y-%m-%d").to_string()
 }
 
 fn address(a: &Address, now: DateTime<Utc>) -> Seen {
@@ -193,7 +194,7 @@ fn address(a: &Address, now: DateTime<Utc>) -> Seen {
             Some(_) => ("todo", "Add this CNAME record where your domain is managed."),
             None => ("waiting", "AWS writes the record for you. Look whether the stack in CloudFormation is complete."),
         };
-        return record(seen(state, format!("The internet does not know {host} yet."), how))
+        return record(seen(state, format!("{host} does not point to Harbor yet."), how))
         .since(a.since, HOUR)
         .takes("Usually a few minutes. Some providers need up to a day.")
         .otherwise("Compare the name and the value of the record letter by letter. Some providers add your domain to the name by themselves, and then it is there twice.");
@@ -537,7 +538,44 @@ fn staff_only(caller: &Caller) -> Result<Uuid> {
     caller.person()
 }
 
-async fn look(app: &App, caller: &Caller, me: Uuid) -> Result<Setup> {
+/// How many steps are left that nobody put off, and whether every one is settled.
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
+pub struct SetupLeft {
+    pub left: i32,
+    pub finished: bool,
+}
+
+/// As it was found last. Nobody waits for the steps to be looked at because of this.
+pub async fn left(db: &mut PgConnection) -> Result<Option<SetupLeft>> {
+    Ok(sqlx::query_as("SELECT left_now AS left, finished FROM platform.setup_now WHERE left_now IS NOT NULL").fetch_optional(db).await?)
+}
+
+/// Looks at every step by itself, so that one that breaks later is seen.
+pub async fn keep(app: &App) -> Result<()> {
+    if app.place.is_some() {
+        return Ok(());
+    }
+    let found = look(app, None).await?;
+    // An install that does not update itself has nobody else who looks at it every hour.
+    if found.can_look && found.checked_at.is_none_or(|at| at < Utc::now() - TimeDelta::minutes(50)) {
+        ask_aws(app).await?;
+    }
+    Ok(())
+}
+
+/// Once a minute for the whole install, whoever asks and however often.
+async fn ask_aws(app: &App) -> Result<()> {
+    let due = sqlx::query("UPDATE platform.setup_now SET asked_at = now() WHERE asked_at IS NULL OR asked_at < now() - interval '55 seconds'")
+        .execute(&app.pool)
+        .await?
+        .rows_affected();
+    if due > 0 {
+        app.files.put(LOOK, serde_json::to_vec(&json!({ "look": true }))?).await?;
+    }
+    Ok(())
+}
+
+async fn look(app: &App, by: Option<(&Caller, Uuid)>) -> Result<Setup> {
     let on_aws = here(app, "address");
     let mut install: Install = match on_aws {
         true => app.files.get(FOUND).await?.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(),
@@ -555,9 +593,12 @@ async fn look(app: &App, caller: &Caller, me: Uuid) -> Result<Setup> {
     let mut left: HashMap<String, SetupLater> = left.into_iter().map(|(step, by, at)| (step, SetupLater { by, at })).collect();
     let open = clubs(db).await?;
     let mut steps = vec![];
-    for code in STEPS.into_iter().filter(|s| here(app, s)) {
+    for code in STEPS.into_iter().filter(|s| here(app, s) && (by.is_some() || *s != "password")) {
         let s = match code {
-            "password" => password(db, me).await?,
+            "password" => match by {
+                Some((_, me)) => password(db, me).await?,
+                None => continue,
+            },
             "address" if !known => not_known("the address"),
             "address" => address(&install.address, now),
             "administrator" => administrators(db).await?,
@@ -586,12 +627,21 @@ async fn look(app: &App, caller: &Caller, me: Uuid) -> Result<Setup> {
             late: s.late && !settled,
             copy: s.copy,
             who: who.into(),
-            may: needs.is_none_or(|p| caller.need(p).is_ok()),
+            may: needs.is_none_or(|p| by.is_some_and(|(caller, _)| caller.need(p).is_ok())),
             on_today: !settled && (later.is_none() || STAY.contains(&code)),
             later,
         });
     }
     let next = steps.iter().find(|s| !matches!(s.state.as_str(), "done" | "not_yet") && s.later.is_none()).map(|s| s.code.clone());
+    // The password is a step of one person, and the others are the same for everybody.
+    let shared = || steps.iter().filter(|s| s.code != "password");
+    let left = shared().filter(|s| s.on_today).count() as i32;
+    let finished = shared().all(|s| matches!(s.state.as_str(), "done" | "not_yet"));
+    sqlx::query("UPDATE platform.setup_now SET left_now = $1, finished = $2 WHERE (left_now, finished) IS DISTINCT FROM ($1, $2)")
+        .bind(left)
+        .bind(finished)
+        .execute(&mut *db)
+        .await?;
     Ok(Setup { steps, next, checked_at, can_look: on_aws })
 }
 
@@ -599,17 +649,17 @@ async fn look(app: &App, caller: &Caller, me: Uuid) -> Result<Setup> {
 #[utoipa::path(get, path = "/v1/setup", operation_id = "readSetupSteps", tag = "Setup", responses((status = 200, body = Setup)))]
 pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<Setup>> {
     let me = staff_only(&caller)?;
-    Ok(Json(look(&app, &caller, me).await?))
+    Ok(Json(look(&app, Some((&caller, me))).await?))
 }
 
-/// Look at the address, the alarms and the backups again. The answer is there within a minute, under a later `checked_at`.
+/// Look at the address, the alarms and the backups again. AWS is asked once a minute at most, whoever asks. The answer comes under a later `checked_at`.
 #[utoipa::path(post, path = "/v1/setup/look", operation_id = "checkSetupSteps", tag = "Setup", responses((status = 202), (status = 409, body = Problem)))]
 pub async fn ask(State(app): State<App>, caller: Caller) -> Result<StatusCode> {
     staff_only(&caller)?;
     if !here(&app, "address") {
         return Err(Error::conflict("This copy of Harbor is not installed on AWS, so there is nothing to look at from outside."));
     }
-    app.files.put(LOOK, serde_json::to_vec(&json!({ "look": true }))?).await?;
+    ask_aws(&app).await?;
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -644,5 +694,5 @@ pub async fn leave(State(app): State<App>, caller: Caller, Path(step): Path<Stri
         audit(&mut tx, &actor, action, ("setup", Uuid::now_v7()), None, None, Some(json!({ "step": step }))).await?;
     }
     tx.commit().await?;
-    Ok(Json(look(&app, &caller, me).await?))
+    Ok(Json(look(&app, Some((&caller, me))).await?))
 }
