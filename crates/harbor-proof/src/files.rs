@@ -113,6 +113,21 @@ impl World {
         files
     }
 
+    /// The children's files again, with one thing about Dee's membership as somebody wrote it over there since.
+    pub fn export_with_another_dee(&self, row: &str) -> Result<Vec<(&'static str, String)>> {
+        const DEE: &str = "M-Dee,L1,C1,P2,active,2030-08-01,2031-02-28,129.00,USD\n";
+        let mut files = self.export(&CHILDREN);
+        for (file, text) in &mut files {
+            if *file == "memberships.csv" {
+                ensure!(text.contains(DEE), "Dee is not in the files as this story knows her");
+                *text = text.replace(DEE, &format!("M-Dee,{row}\n"));
+            } else if *file == "plans.csv" {
+                *text += "L2,All Clubs,monthly\nL3,One Club for a year,yearly\n";
+            }
+        }
+        Ok(files)
+    }
+
     /// One of the two at the desk sends files and has them checked. Gives where the import is.
     pub async fn sends(&self, who: usize, files: Vec<(&'static str, String)>) -> Result<String> {
         let named: Vec<Value> = files.iter().map(|(name, text)| json!({ "name": name, "size": text.len() })).collect();
