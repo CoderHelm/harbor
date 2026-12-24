@@ -644,6 +644,10 @@ async fn attendance_adds_up_however_it_is_split(pool: PgPool) {
     assert_eq!((&more["total"]["came"], &more["clubs"]), (&json!(114), &json!(3)));
     // Too many to read one by one: what has a sum is answered, and the others say what to do.
     wrong(format!("UPDATE platform.report_day SET parts[1] = 500000 WHERE number = 'attendance' AND on_date = '{}'", ago(3))).await;
+    // It is said beforehand, with every split that can be shown.
+    let limits = ask("&by=club").await["limits"].as_array().unwrap().clone();
+    assert_eq!(limits.iter().map(|l| l["by"].as_str().unwrap()).collect::<Vec<_>>(), ["coach", "room"], "{limits:?}");
+    assert!(limits.iter().all(|l| (1..364).contains(&l["days"].as_i64().unwrap())), "{limits:?}");
     for (by, status) in [("class", 200), ("hour", 200), ("weekday", 200), ("club", 200), ("room", 422), ("coach", 422)] {
         assert_eq!(me.get(&format!("/v1/reports/attendance?{span}&by={by}")).await.status, status, "{by}");
     }

@@ -64,6 +64,16 @@ pub struct ReportAttendance {
     pub found: i64,
     /// The fill rate of the row in the middle, from 0 to 1.
     pub median_fill: Option<f64>,
+    /// The splits that cannot show every span at these clubs, so that a page can say it before somebody chooses one.
+    pub limits: Vec<ReportSplitLimit>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ReportSplitLimit {
+    /// `class`, `coach`, `room` or `hour`.
+    pub by: String,
+    /// About how many days it can show at once: whole weeks, when it is one at least.
+    pub days: i64,
 }
 
 /// The classes of a span added up. The fill rate is `booked` of `places`.
@@ -358,12 +368,14 @@ pub async fn report_attendance(State(app): State<App>, caller: Caller, Query(q):
             (None, None) => (total, clubs_compared, read_all, alone) = (w.sums.sums(), w.clubs_compared, w.read, (w.alone_clubs, w.alone_days)),
         }
     }
+    // What is kept is for all clubs together, so it serves only those who see them all.
+    let from_kept = |b: &str| SPLIT.contains(&b) && ids.len() == there && only.is_none() && !kept.is_empty();
+    let limits = ["class", "coach", "room", "hour"].into_iter().filter(|b| !from_kept(b)).filter_map(|b| limit(b, read_all, length)).collect();
     if by == "weekday" {
         groups.extend(by_weekday.into_iter().map(|(n, g)| Group { key: Some(n.to_string()), ..g }));
     } else if by != "club" {
-        // What is kept is for all clubs together, so it serves only those who see them all.
-        let (from_sums, from_classes) = if SPLIT.contains(&by) && ids.len() == there && only.is_none() { (&kept[..], &counted) } else { (&[][..], &days) };
-        if from_sums.is_empty() && read_all > if by == "coach" { MOST_LED } else { MOST_READ } {
+        let (from_sums, from_classes) = if from_kept(by) { (&kept[..], &counted) } else { (&[][..], &days) };
+        if from_sums.is_empty() && read_all > most(by) {
             return Err(Error::invalid("scope", "These are too many classes to split this way. Choose one club or a shorter time."));
         }
         groups = sqlx::query_as(sqlx::AssertSqlSafe(split(key, by)))
@@ -427,5 +439,19 @@ pub async fn report_attendance(State(app): State<App>, caller: Caller, Query(q):
         rows,
         found,
         median_fill,
+        limits,
     }))
+}
+
+fn most(by: &str) -> i64 {
+    if by == "coach" { MOST_LED } else { MOST_READ }
+}
+
+/// The days a split can show, when the clubs have as many classes on other days as in this span.
+fn limit(by: &str, read: i64, length: i64) -> Option<ReportSplitLimit> {
+    let days = most(by) * length / read.max(1);
+    let days = if days >= 7 { days / 7 * 7 } else { days.max(1) };
+    // What this span shows is never said to be too long.
+    let days = if read <= most(by) { days.max(length) } else { days };
+    (days < 364).then(|| ReportSplitLimit { by: by.into(), days })
 }
