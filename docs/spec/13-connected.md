@@ -113,7 +113,7 @@ On an own server Harbor calls the other system itself. On AWS the API and the wo
 | `POST /v1/me/memberships/{id}/changes` | A freeze or a cancellation is asked for there, as far as the plan lets a member do it. The preview says that the club may charge for it |
 | `POST /v1/me/memberships`, `POST /v1/me/payment-pages` | Refused. Harbor sells nothing and collects nothing for another system |
 | `GET /v1/me/balance` | `kept_elsewhere`, and no number |
-| `GET /v1/me/visits` | Visits through Harbor's doors and desks. `kept_elsewhere` names each club whose current system has visits that are not in the list |
+| `GET /v1/me/visits` | Visits through Harbor's doors and desks. `kept_elsewhere` names each club where another system has visits that are not in the list. After the switch it has the day the list begins |
 
 **Members** book and cancel with `POST /v1/me/bookings` and `DELETE /v1/me/bookings/{id}`, in the club's own site and app as well.
 

@@ -384,8 +384,20 @@ async fn a_member_reads_only_their_own_visits(pool: PgPool) {
     }
     let first = p.ada("GET", "/v1/me/visits?limit=1", None).await;
     assert_eq!((first.body["visits"].as_array().unwrap().len(), first.body["next"].is_string()), (1, true), "{}", first.text);
-    assert_eq!(first.body["kept_elsewhere"][0]["club_id"], json!(p.f.club), "the list is not all of them, and says so");
+    let other = &first.body["kept_elsewhere"];
+    assert_eq!((&other[0]["club_id"], &other[0]["since"]), (&json!(p.f.club), &Value::Null), "the list is not all of them, and says so");
     let rest = p.ada("GET", &format!("/v1/me/visits?after={}", first.body["next"].as_str().unwrap()), None).await;
     let rest = &rest.body;
     assert_eq!((rest["visits"].as_array().unwrap().len(), &rest["next"], &rest["visits"][0]["person_id"]), (1, &Value::Null, &json!(p.f.ada)), "{rest}");
+
+    // After the switch the day it begins, by the clock of the club.
+    sqlx::query("UPDATE platform.club SET time_zone = 'America/New_York' WHERE id = $1").bind(p.f.club).execute(&p.f.pool).await.unwrap();
+    let switched = "UPDATE platform.run_by SET runner = 'here', since = '2026-01-05T03:00:00Z' WHERE area = 'access'";
+    sqlx::query(switched).execute(&p.f.pool).await.unwrap();
+    let now = p.ada("GET", "/v1/me/visits", None).await;
+    assert_eq!(now.body["kept_elsewhere"][0]["since"], "2026-01-04", "{}", now.text);
+    // A club that began with Harbor has all of them.
+    sqlx::query("DELETE FROM platform.run_by WHERE area = 'access'").execute(&p.f.pool).await.unwrap();
+    let all = p.ada("GET", "/v1/me/visits", None).await;
+    assert_eq!(all.body["kept_elsewhere"], json!([]), "{}", all.text);
 }

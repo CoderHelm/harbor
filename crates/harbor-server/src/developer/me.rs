@@ -465,17 +465,19 @@ pub struct MyVisit {
     pub at: DateTime<Utc>,
 }
 
-/// A club that still uses another system beside Harbor.
+/// A club where another system recorded visits before Harbor did, or still does.
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct KeptElsewhere {
     pub club_id: Uuid,
     pub club: String,
+    /// The day the list begins at this club, as in "Visits since January 4". Null while the other system still records visits.
+    pub since: Option<NaiveDate>,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct VisitPage {
     pub visits: Vec<MyVisit>,
-    /// The clubs whose current system keeps visits of its own. Those are not in this list, so do not show it as all of them.
+    /// The clubs where another system has visits that are not in this list. Say so, and do not show the list as all of them.
     pub kept_elsewhere: Vec<KeptElsewhere>,
     /// Send it as `after` for more. Null at the end.
     pub next: Option<Uuid>,
@@ -513,13 +515,18 @@ pub async fn visits(State(app): State<App>, me: Member, Query(q): Query<VisitFin
     visits.truncate(size);
     // Every club these people belong to, also one where Harbor has seen no visit yet.
     let kept_elsewhere = sqlx::query_as(
-        "SELECT c.id AS club_id, c.name AS club FROM platform.club c
-         WHERE ($2::uuid[] IS NULL OR c.id = ANY ($2)) AND EXISTS (SELECT 1 FROM people.person p WHERE p.id = ANY ($1)
-           AND platform.runner(c.id, 'access', p.id) = 'there'
+        "SELECT c.id AS club_id, c.name AS club,
+           CASE WHEN bool_and(platform.runner(c.id, 'access', p.id) = 'here') THEN (max(coalesce(h.since, r.since)) AT TIME ZONE c.time_zone)::date END AS since
+         FROM platform.club c
+         -- A club that never had another system has no such row.
+         JOIN platform.run_by r ON r.club_id = c.id AND r.area = 'access'
+         JOIN people.person p ON p.id = ANY ($1)
+         LEFT JOIN platform.person_here h ON h.person_id = p.id AND h.club_id = c.id AND h.ended_at IS NULL
+         WHERE ($2::uuid[] IS NULL OR c.id = ANY ($2))
            AND (p.home_club_id = c.id OR EXISTS (SELECT 1 FROM access.entry e WHERE e.person_id = p.id AND e.club_id = c.id)
              OR EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
-               WHERE mp.person_id = p.id AND m.club_id = c.id)))
-         ORDER BY c.name, c.id",
+               WHERE mp.person_id = p.id AND m.club_id = c.id))
+         GROUP BY c.id ORDER BY c.name, c.id",
     )
     .bind(&people)
     .bind(&me.site.clubs)
