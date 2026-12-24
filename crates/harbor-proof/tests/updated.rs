@@ -285,14 +285,14 @@ async fn a_bill_waits_until_an_earlier_refusal_is_read_and_is_then_charged_once(
     // Every command reads what is unread, also the one that signs somebody in for the run. So it is kept
     // from being written down until the run is over.
     w.refuses(Saving::Cause, 1).await?;
-    w.grumbles = Some("could not be read");
+    w.grumbles = &["could not be read"];
     let asked = w.now()?;
     w.bill().await?;
     assert_eq!(w.ended_since(0, asked).await?, [(State::Taken, PRICE)]);
     assert_eq!(w.ended_since(1, asked).await?, [], "the card was charged before anybody read why it was refused");
     ensure!(!w.lists_with(1).await?.is_empty(), "the bill waits, and nobody is told");
     w.refuses_nothing().await?;
-    w.grumbles = None;
+    w.grumbles = &[];
     w.days(1).await?;
     assert_eq!(w.ended_since(1, asked).await?, [(State::Taken, PRICE)], "it was read, and the bill was not charged by itself");
     w.days(9).await?;
@@ -321,18 +321,21 @@ async fn a_refusal_that_was_read_before_the_run_holds_up_nothing() -> Result<()>
 async fn a_refusal_that_cannot_be_read_holds_up_nobody_else() -> Result<()> {
     let mut w = one_refusal_is_unread().await?;
     w.refuses(Saving::Cause, 1).await?;
-    w.grumbles = Some("could not be read");
+    // Each night says it, and sets off the alarm for this part of the work and no other.
+    w.grumbles = &["could not be read", "what=\"earlier payments that failed\""];
     w.another_starts().await?;
     let asked = w.now()?;
+    // Their month is only paid when the rest of the night's work goes on after what cannot be read.
+    refused(&w, 0, "insufficient_funds", 1).await?;
     w.bill().await?;
     w.days(5).await?;
-    assert_eq!(w.ended_since(0, asked).await?, [(State::Taken, PRICE)], "somebody else was held up");
+    assert_eq!(w.ended_since(0, asked).await?, [(State::Refused, PRICE), (State::Taken, PRICE)], "somebody else was held up");
     assert_eq!(w.ended_since(1, asked).await?, [], "the card was charged although nobody could read why it was refused");
     staff_may_not(&w, 1, PRICE).await?;
     w.why_held(1).await?;
     w.holds().await?;
     w.refuses_nothing().await?;
-    w.grumbles = None;
+    w.grumbles = &[];
     w.days(9).await?;
     let taken: i64 = w.asked_since(1, asked).await?.iter().filter(|c| c.state == State::Taken).map(|c| c.amount).sum();
     assert_eq!(taken, PRICE + LOCKER, "it can be read now, and what they owe was not charged once");
@@ -406,7 +409,7 @@ async fn a_charge_that_was_not_saved_is_never_sent_and_does_not_vanish() -> Resu
     w.until("2031-04-01", true).await?;
     w.vanishes(Saving::Charge, 1).await?;
     // Harbor says so in its log each time, which is right for as long as this goes on.
-    w.grumbles = Some("the database saved no payment and did not say why");
+    w.grumbles = &["the database saved no payment and did not say why"];
     let from = w.now()?;
     let run = w.bill().await?;
     assert_eq!(w.ended_since(1, from).await?, [], "nothing was saved, and the card was charged");
@@ -418,7 +421,7 @@ async fn a_charge_that_was_not_saved_is_never_sent_and_does_not_vanish() -> Resu
     let (note, debt) = (w.note_of(&run, 1).await?, w.debt(1).await?);
     let read = [note, json!([debt["cannot_charge"], debt["last_text"]]).to_string()];
     w.refuses_nothing().await?;
-    w.grumbles = None;
+    w.grumbles = &[];
     w.days(9).await?;
     assert_eq!(w.ended_since(1, from).await?, [(State::Taken, PRICE)], "nothing is in the way any more, and they were not charged once");
     all_is_paid(w, 2).await?;

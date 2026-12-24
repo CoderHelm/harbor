@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::bank::Event;
 use crate::plain;
-use crate::world::{FINANCE, Told, World, list, number, string, token};
+use crate::world::{FINANCE, Told, World, list, number, says, string, token};
 
 impl World {
     /// A new company pays an amount of every bill of a member from the first month on that is not
@@ -100,6 +100,6 @@ impl World {
     /// What the payments of a payer say that a person has to look at.
     pub async fn to_look_at(&self, n: usize) -> Result<Vec<String>> {
         let page = self.get(&format!("/v1/payments?club_id={}&account_id={}&state=look&limit=200", self.club, self.account(n))).await?;
-        Ok(list(&page["payments"]).iter().map(|p| string(p, "/look")).collect())
+        Ok(list(&page["payments"]).iter().map(says).collect())
     }
 }

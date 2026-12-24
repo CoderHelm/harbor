@@ -198,7 +198,7 @@ pub struct World {
     /// Where Harbor finds Stripe, when that is what the club pays through.
     pub(crate) proxy: Option<String>,
     /// What a command may complain about in this story.
-    pub grumbles: Option<&'static str>,
+    pub grumbles: &'static [&'static str],
     /// Where Harbor is reached, one after the other.
     pub(crate) doors: Vec<String>,
     /// Harbor's functions, when the stories run on the path it takes on AWS.
@@ -298,6 +298,11 @@ impl Reply {
 
 pub(crate) fn string(v: &Value, path: &str) -> String {
     v.pointer(path).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+/// What Harbor says about a payment: what happened, and what a person has to do.
+pub fn says(payment: &Value) -> String {
+    format!("{} {}", string(payment, "/look"), string(payment, "/to_do")).trim().to_string()
 }
 
 pub(crate) fn number(v: &Value, path: &str) -> i64 {
@@ -447,7 +452,7 @@ impl World {
             harbor: Vec::new(),
             older: false,
             proxy: None,
-            grumbles: None,
+            grumbles: &[],
             doors: Vec::new(),
             rented: None,
             house: None,
@@ -682,7 +687,7 @@ impl World {
         let said = String::from_utf8_lossy(&out.stderr);
         ensure!(out.status.success(), "harbor {} ended with {}: {said}", arguments[0], out.status);
         // A job that fails is only logged, and then the story would go on without it.
-        let wrong = said.lines().any(|l| l.contains("ERROR") && self.grumbles.is_none_or(|g| !l.contains(g)));
+        let wrong = said.lines().any(|l| l.contains("ERROR") && !self.grumbles.iter().any(|g| l.contains(g)));
         ensure!(!wrong, "harbor {} said: {said}", arguments[0]);
         Ok(String::from_utf8(out.stdout)?)
     }

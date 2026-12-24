@@ -12,7 +12,7 @@ use crate::bank::{Back, Book, Charge, Event, Next, OfDebits, State};
 use crate::person::Press;
 use crate::reader::{AtReader, READER};
 use crate::relay::Cut;
-use crate::world::{FINANCE, MERCHANT, Member, PRICE, World, list, number, string, token};
+use crate::world::{FINANCE, MERCHANT, Member, PRICE, World, list, number, says, string, token};
 
 const DESK: &str = "V400m-100000001";
 /// Whom the steps are about: a card, a card and a spare one, a bank account, a card, and a company
@@ -244,9 +244,9 @@ impl World {
                 listed["state"]
             );
             // Where to look, for which reference, and what to do when it is not there.
-            let says = string(listed, "/look");
+            let said = says(listed);
             let place = if string(listed, "/provider") == "stripe" { "the account of the key proof" } else { MERCHANT };
-            ensure!([place, payment.as_str(), "let go of it"].iter().all(|w| says.contains(w)), "nothing says what to do about it: {listed}");
+            ensure!([place, payment.as_str(), "let go of it"].iter().all(|w| said.contains(w)), "nothing says what to do about it: {listed}");
             let payer = self.told.iter().find(|t| t.account == *account).context("nobody knows the payer of a charge")?;
             let there: Vec<_> = book.charges.iter().filter(|c| c.reference == *payment && c.state != State::Pending).collect();
             ensure!(there.is_empty(), "the provider has the charge {payment} of {}, sent word of it, and Harbor does not know: {there:?}", payer.name);

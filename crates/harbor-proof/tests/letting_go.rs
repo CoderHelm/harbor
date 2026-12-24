@@ -8,7 +8,7 @@ use chrono::{Days, TimeDelta};
 use harbor_proof::bank::{Event, Next, State};
 use harbor_proof::person::Press;
 use harbor_proof::reader::AtReader;
-use harbor_proof::world::{Member, PRICE, World, shopper};
+use harbor_proof::world::{Member, PRICE, World, says, shopper};
 use serde_json::{Value, json};
 
 const DESK: &str = "V400m-100000001";
@@ -217,7 +217,7 @@ async fn what_a_reader_forgot_while_harbor_was_down_waits_for_a_person() -> Resu
     w.bank(Event::NobodyAtReader { device: DESK.into() }).await?;
     w.is_down_for(3).await?;
     w.days(1).await?;
-    let look = payment(&w, &asked).await?["look"].as_str().unwrap_or_default().to_string();
+    let look = says(&payment(&w, &asked).await?);
     ensure!(look.contains("let go of it"), "nobody is told what to do about it: {look:?}");
     let run = w.preview().await?;
     w.act(&run, json!({ "action": "start" })).await?;
