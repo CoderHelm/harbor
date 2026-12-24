@@ -80,7 +80,7 @@ export function EmailsToConfirm() {
                 {r.rights.map((x) => <small key={x.id}>Nobody has confirmed that {may(r, x)} <TextButton aria-label={`End what ${r.name} may do for ${x.name}`} onClick={() => setEnd({ of: r, right: x })}>End it</TextButton></small>)}
                 {on[r.person_id] && !still(r) && <small className="problem" role="status">This changed since you ticked it. Look at it again.</small>}
               </th>
-              <td>{r.emails.length > 0 && <TextButton aria-label={`Change the email of ${r.name}`} onClick={() => setChange(r.person_id)}>Change</TextButton>}</td>
+              <td className="right">{r.emails.length > 0 && <TextButton aria-label={`Change the email of ${r.name}`} onClick={() => setChange(r.person_id)}>Change</TextButton>}</td>
             </tr>
           ))}
         </tbody>

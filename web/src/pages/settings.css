@@ -1,4 +1,4 @@
-.narrow { max-width: 760px; } .narrow .section { margin-bottom: 44px; } form.narrow .section { margin-bottom: 0; padding-top: 12px; } .narrow.last { margin-top: 44px; }
+.narrow { max-width: 760px; } .narrow .section { margin-bottom: 44px; } form.narrow .section { margin-bottom: 0; padding-top: 12px; } :is(.narrow.last, form.narrow + .section) { margin-top: 44px; }
 .stack { display: grid; gap: 16px; } .stack > .button { justify-self: start; } .actions.end { justify-content: flex-end; }
 .section > :is(p, form, .stack, .actions) + :is(p, div, .grants, table) { margin-top: 16px; } .section > .facts + p { margin-top: 16px; } .section > .grants + p { margin-top: 16px; }
 .own-line { display: block; } .own-line + .own-line { margin-top: 2px; }
