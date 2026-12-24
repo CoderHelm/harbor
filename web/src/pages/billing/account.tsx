@@ -185,14 +185,14 @@ function PayLink({ account: a, onClose }: { account: Account; onClose: () => voi
     <Dialog title="Make a link to pay" onClose={onClose}>
       {!l ? (
         <form noValidate onSubmit={(e) => { e.preventDefault(); if (!make.isPending) make.mutate(); }}>
-          <p>They pay what is due on the day they open it, on the page of the payment provider. While that page is open, nothing else is charged.</p>
+          <p>They pay what is due on the day they open it, on the page of the payment provider. While that page is open, nothing else is charged. A link made before stops working.</p>
           <Choose label="Pay with" value={kind} onChange={(e) => setKind(e.target.value)}><option value="card">A card</option><option value="bank">A bank account</option></Choose>
           <Wrong error={make.error} />
           <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={make.isPending}>Make the link</Button></footer>
         </form>
       ) : (
         <>
-          <p>{money(l.amount_minor, l.currency)} is due now. The link is shown this once and works {zone ? `until ${date(dayIn(l.expires_at, zone))}` : "for 30 days"}. A link made before stops working.</p>
+          <p>{money(l.amount_minor, l.currency)} is due now. The link is shown this once and works {zone ? `until ${date(dayIn(l.expires_at, zone))}` : "for 30 days"}.</p>
           <p className="links-made"><code>{l.url}</code></p>
           <footer><Button onClick={onClose}>Close</Button><Button kind="main" onClick={copy}>Copy the link</Button></footer>
         </>
