@@ -122,6 +122,7 @@ Harbor looks for work that should be done once an hour and writes down what is n
 | `billing_stopped` | A billing run has not moved for two hours | Open the run under **Billing**. If it stands still, look at the log of `worker` |
 | `memberships_late` | Memberships whose day has come were not changed | Search the log of `worker` for `could not be brought up to date` |
 | `events_late` | Your other software has not heard of changes for two hours | Look at the log of `worker` |
+| `members_side` | The function for members asked another function for something members have no use for. It was refused | It is a mistake in the program, or somebody has taken that function over. In the Lambda console, set the reserved concurrency of that function to `0`, which stops it. Keep the logs, and [report it](../SECURITY.md) |
 | `team_update`, `team_copy`, `team_restore`, `team_end` | Only with many teams: a team could not be updated, copied, put back or thrown away | The line says which team and why |
 | `no_more_teams` | Only with many teams: AWS allows no more of something | The line says of what. Ask AWS for more under **Service Quotas** |
 | `wrong_database` | Only with many teams: a connection led to the wrong database and was closed | Nothing was shown to anybody. [Report it](../SECURITY.md) |

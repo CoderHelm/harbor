@@ -290,7 +290,7 @@ async fn worker() -> Result<(), lambda_runtime::Error> {
             let Some(job) = app.files.get(&key).await? else { continue };
             let job: Job = serde_json::from_slice(&job)?;
             if Side::left("jobs", &key) == Side::Members && !job.is_for_members() {
-                tracing::error!(%key, "the members' side asked for work it may not ask for");
+                tracing::error!(alarm = "members_side", %key, "the members' side asked for work it may not ask for");
                 app.files.remove(&key).await?;
                 continue;
             }

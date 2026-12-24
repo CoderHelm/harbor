@@ -826,7 +826,7 @@ impl Directory {
         let Some(file) = files.get(key).await? else { return Ok(()) };
         let question = serde_json::from_slice(&file)?;
         if side == Side::Members && !matches!(question, Question::Exchange { .. }) {
-            tracing::error!(%key, "the members' side asked the directory something it may not ask");
+            tracing::error!(alarm = "members_side", %key, "the members' side asked the directory something it may not ask");
             return files.remove(key).await;
         }
         // Codes and passes work once. Trying one again would look like theft to the provider,

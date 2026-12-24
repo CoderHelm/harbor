@@ -2795,7 +2795,7 @@ pub async fn tell(files: &crate::files::Files, keys: &std::collections::HashMap<
     let Some(bytes) = files.get(key).await? else { return Ok(()) };
     let mut ask: Ask = serde_json::from_slice(&bytes)?;
     if Side::left(ASKS, key) == Side::Members && !ask.what.is_for_a_link() {
-        tracing::error!(%key, "the members' side asked a payment provider something it may not ask");
+        tracing::error!(alarm = "members_side", %key, "the members' side asked a payment provider something it may not ask");
         return files.remove(key).await;
     }
     let (begun, ended) = (format!("payments/begun/{}", ask.id), format!("payments/begun/{}.end", ask.id));
