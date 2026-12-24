@@ -215,7 +215,7 @@ pub struct Move {
     #[serde(flatten)]
     pub about: MoveRow,
     pub steps: Vec<steps::StepNow>,
-    /// The first step that is not done.
+    /// The first step with a fault in it, else the first that is not done.
     pub next: Option<String>,
     pub gates: Vec<steps::Gate>,
     pub dates: Vec<Planned>,
@@ -232,7 +232,7 @@ pub(crate) async fn whole(db: &mut PgConnection, about: MoveRow) -> Result<Move>
     let (steps, gates) = steps::now(db, &about).await?;
     let day = today(db, about.club_id).await?;
     let (dates, notes) = moving::plan(size(&about.size), about.switch_on, about.billing_day.unsigned_abs(), day);
-    let next = steps.iter().find(|s| s.state != "done").map(|s| s.key.clone());
+    let next = steps.iter().find(|s| s.state == "wrong").or_else(|| steps.iter().find(|s| s.state != "done")).map(|s| s.key.clone());
     let turns = turn::of(db, about.id).await?;
     Ok(Move { steps, next, gates, dates, notes, turns, about })
 }

@@ -36,7 +36,7 @@ pub struct StepNow {
     pub who: String,
     /// What shows that it is done.
     pub proof: String,
-    /// `done`, `doing` or `waiting`.
+    /// `done`, `doing`, `waiting`, or `wrong` when Harbor has seen a fault in it that somebody has to deal with. A step that was done can become `wrong` with a newer file.
     pub state: String,
     /// What Harbor sees now.
     pub evidence: String,
@@ -107,13 +107,15 @@ pub(crate) async fn refused_groups(db: &mut PgConnection, about: &MoveRow, apart
 
 struct Found {
     done: bool,
+    /// A fault that Harbor has seen, and not only something still to do.
+    wrong: bool,
     evidence: String,
     way: Vec<InTheWay>,
     warnings: Vec<String>,
 }
 
 fn found(done: bool, evidence: impl Into<String>) -> Found {
-    Found { done, evidence: evidence.into(), way: Vec::new(), warnings: Vec::new() }
+    Found { done, wrong: false, evidence: evidence.into(), way: Vec::new(), warnings: Vec::new() }
 }
 
 fn way(found: &mut Found, step: &str, message: impl Into<String>) {
@@ -135,8 +137,16 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     let asks = asks_now(db, about).await?;
     let wanted: Vec<&str> = asks.iter().filter(|a| a.needed && !matches!(a.state.as_str(), "here" | "none")).map(|a| a.label.as_str()).collect();
     let here = asks.iter().filter(|a| a.state == "here").count();
-    let mut collect =
-        found(wanted.is_empty(), if here == 0 { "Nothing has come in yet.".into() } else { format!("{here} of {} kinds of data are here.", asks.len()) });
+    let optional = asks.iter().filter(|a| !a.needed && !matches!(a.state.as_str(), "here" | "none")).count() as i64;
+    let mut collect = found(
+        wanted.is_empty(),
+        match (here, wanted.len(), optional) {
+            (0, 1.., _) => "Nothing has come in yet.".into(),
+            (_, 0, 0) => "Everything needed is here.".into(),
+            (_, 0, n) => format!("Everything needed is here. {} missing.", count(n, "optional kind is", "optional kinds are")),
+            (_, n, _) => format!("{here} of {} kinds of data are here. {} missing.", asks.len(), count(n as i64, "needed one is", "needed ones are")),
+        },
+    );
     if !wanted.is_empty() {
         way(&mut collect, "collect", format!("Still needed: {}.", wanted.join(", ")));
     }
@@ -175,6 +185,8 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     .bind(&about.source)
     .fetch_optional(&mut *db)
     .await?;
+    // Files that were loaded before make this a step that was done.
+    steps[1].wrong = last.is_some() && matches!(state.as_str(), "failed" | "mapping");
     let mut check = match (&last, open.len()) {
         (None, _) => found(false, "Nothing was loaded yet."),
         (_, 0) if nobody > 0 => found(false, format!("{} would not be billed by either system.", count(nobody, "membership", "memberships"))),
@@ -206,6 +218,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         check.evidence += &format!(" {}", s.in_words());
     }
     let check_done = check.done;
+    check.wrong = last.is_some() && !check_done;
     steps.push(check);
 
     let proof: Option<Reconcile> = last.as_ref().and_then(|r| r.get::<Option<Value>, _>("reconcile")).map(serde_json::from_value).transpose()?;
@@ -227,6 +240,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         way(&mut trial, "trial", "Correct the name of this move, or choose its club.");
     }
     let trial_done = trial.done;
+    trial.wrong = proof.is_some() && club.is_some() && !agrees;
     steps.push(trial);
 
     let (picked, right, wrong): (i64, i64, i64) = sqlx::query_as(
@@ -236,6 +250,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     .fetch_one(&mut *db)
     .await?;
     let mut look = found(picked > 0 && right == picked, if picked == 0 { "Nobody was picked yet.".into() } else { format!("{right} of {picked} are right.") });
+    look.wrong = wrong > 0;
     if wrong > 0 {
         way(&mut look, "look", format!("{} still wrong.", count(wrong, "member is", "members are")));
     }
@@ -245,6 +260,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
 
     let billing = proof::standing(db, about).await?;
     let mut prove = found(billing.proved, billing.evidence);
+    prove.wrong = !billing.open.is_empty();
     for m in billing.open {
         way(&mut prove, "billing", m);
     }
@@ -287,6 +303,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         (_, 0) => found(true, "A rehearsal went there and back, and every change made in it is dealt with."),
         (_, n) => found(false, format!("A rehearsal went there and back. {} not in your current system yet.", count(n, "change is", "changes are"))),
     };
+    rehearse.wrong = unsettled > 0;
     if unsettled > 0 {
         way(&mut rehearse, "rehearse", "Type the changes into your current system, or mark them as only for Harbor.");
     }
@@ -381,6 +398,8 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
             // Steps after the first open one can be worked on already, but only that one is called next.
             let state = if f.done {
                 "done"
+            } else if f.wrong && about.state != "closed" {
+                "wrong"
             } else if reached {
                 "waiting"
             } else {
@@ -442,6 +461,8 @@ async fn current(db: &mut PgConnection, about: &MoveRow, explained: bool) -> Res
     if feed.waiting > 0 {
         way(&mut out, "current", format!("{} for you to look at.", count(feed.waiting, "delivery waits", "deliveries wait")));
     }
+    // The files of a club that is held for its switch stop on purpose.
+    out.wrong = !out.way.is_empty() && about.frozen_at.is_none() && about.state == "preparing";
     if feed.stopped_at.is_some() {
         way(&mut out, "current", "Regular updates are stopped.");
     }
