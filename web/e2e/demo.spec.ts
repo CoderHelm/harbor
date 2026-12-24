@@ -178,7 +178,8 @@ test("what the invented clubs sell and say is there with its pictures", async ()
   await works("images");
   await expect(page.getByText("up to 5 MB")).toBeVisible();
   await page.goto("/settings/club-hours");
-  await page.getByRole("table").getByRole("link", { name: "Tidewater Foundry" }).click();
+  await page.getByRole("grid").getByRole("link", { name: "Tidewater Foundry" }).click();
+  await page.getByRole("link", { name: "Edit hours" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tidewater Foundry");
   await page.getByLabel("Phone").fill("+1 303 555 0144");
   await expect(page.locator(".saving")).toContainText("Saved");
@@ -186,7 +187,8 @@ test("what the invented clubs sell and say is there with its pictures", async ()
   await pictures();
   await works("club");
   await page.goto("/plans");
-  await page.getByRole("table").getByRole("link", { name: "All Clubs" }).click();
+  await page.getByRole("grid").getByRole("link", { name: "All Clubs" }).click();
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
   await expect(page.getByRole("complementary", { name: "Preview" })).toBeVisible();
   await pictures();
   await works("plan");

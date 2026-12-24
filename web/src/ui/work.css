@@ -32,3 +32,4 @@ kbd { display: inline-block; padding: 0 5px; border: 1px solid light-dark(#c4cac
 .state { max-width: 520px; padding: 56px 20px; } .state h2 { font-size: .875rem; } .state p { margin-top: 4px; color: var(--mute); } .state .button { margin-top: 16px; }
 .view-line a { display: flex; align-items: center; } .whole-text { flex: 1; min-height: 0; padding: 16px 20px 40px; overflow-y: auto; }
 .balance > .owing p { margin: 0; } .balance > .owing .actions { margin-top: 8px; }
+.table-note { margin: 0 20px 8px; font-size: .8125rem; }

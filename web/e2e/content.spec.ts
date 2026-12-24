@@ -115,7 +115,8 @@ test("what two people type at once is never lost", async ({ browser }) => {
 
 test("a plan says what it will cost, from when and who has to approve it", async () => {
   await page.goto("/plans");
-  await page.getByRole("link", { name: "One Club", exact: true }).click();
+  await page.getByRole("grid").getByRole("link", { name: "One Club", exact: true }).click();
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
   const change = page.locator(".around li").filter({ hasText: "Waits for approval by" });
   await expect(change).toContainText("Live");
   await expect(change).toContainText(/\$134\.00 from .*20\d\d/);
@@ -138,7 +139,6 @@ test("prices, discounts and codes each have one place", async () => {
   const menu = page.getByRole("navigation", { name: "Menu" }), marked = menu.locator("[aria-current]");
   await page.goto("/prices");
   await expect(marked).toHaveText(["Prices"]);
-  await expect(page.locator(".views")).toHaveCount(0);
   await page.goto("/prices/offer");
   await expect(page).toHaveURL(/\/discounts$/);
   await expect(marked).toHaveText(["Discounts"]);
@@ -161,8 +161,7 @@ test("opening hours are found in the settings", async () => {
   }
   await menu.getByRole("link", { name: "Club hours" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Club hours");
-  await expect(page.locator(".views")).toHaveCount(0);
-  await expect(page.getByRole("table", { name: "Club hours" }).getByRole("link").first()).toBeVisible();
+  await expect(page.getByRole("grid", { name: "Club hours" }).getByRole("link").first()).toBeVisible();
   // Whoever may only read content has no use for the entry.
   const reads = JSON.parse(JSON.stringify(session).replaceAll('"content.write"', '"content.read"').replaceAll('"content.publish"', '"content.read"'));
   await page.route("**/v1/session", (r) => r.fulfill({ json: reads }));
