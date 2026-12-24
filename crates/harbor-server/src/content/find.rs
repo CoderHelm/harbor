@@ -100,7 +100,8 @@ pub(crate) const RECORDS: List = List {
         Field::new("state", Holds::OneOf(&["live", "later", "draft", "gone"])).is("r.state = ANY({})").sort(&["r.state"]),
         Field::new("draft", Holds::OneOf(&["writing", "asked", "sent_back", "approved"])).is("r.draft = ANY({})").empty("r.draft IS NULL"),
         Field::new("club_id", Holds::Id).is(AT),
-        Field::new("club", Holds::Text).sort(&["lower(r.place)"]),
+        // What is for every club stands above what is for some of them.
+        Field::new("club", Holds::Text).sort(&["CASE WHEN cardinality(r.clubs) = 0 THEN '' ELSE lower(r.place) END"]),
         Field::new("price", Holds::Money).is("r.amount_minor").empty("r.amount_minor IS NULL").sort(&["coalesce(r.amount_minor, -1)"]),
         Field::new("members", Holds::Number).is("r.members").sort(&["r.members"]),
         Field::new("billed", Holds::Money).is("r.billed").sort(&["r.billed"]),
@@ -291,6 +292,17 @@ pub struct OpenFor {
     pub closes: String,
 }
 
+/// The days of the week on which these hours count.
+#[derive(Serialize, ToSchema, Debug, PartialEq, Eq)]
+pub struct WeekHours {
+    /// `mon` to `sun`.
+    pub days: Vec<String>,
+    #[serde(flatten)]
+    pub hours: OpenFor,
+    /// The part of the club they are for. Null for the whole club.
+    pub area: Option<String>,
+}
+
 /// A day on which other hours count, such as a holiday.
 #[derive(Serialize, ToSchema)]
 pub struct OtherDay {
@@ -309,7 +321,6 @@ struct Kept {
     #[sqlx(json(nullable))]
     body: Option<Values>,
     draft: bool,
-    next_on: Option<NaiveDate>,
     changed_at: Option<DateTime<Utc>>,
     changed_by: Option<String>,
 }
@@ -327,8 +338,10 @@ pub struct ClubHoursRow {
     pub draft: bool,
     /// When the whole club is open today, by its own clock. Empty when it is closed.
     pub today: Vec<OpenFor>,
-    /// The next day that differs.
-    pub next: Option<OtherDay>,
+    /// When it is open in an ordinary week, a part of it such as the pool included.
+    pub week: Vec<WeekHours>,
+    /// Every day ahead on which other hours count, the next one first.
+    pub ahead: Vec<OtherDay>,
     pub phone: Option<String>,
     pub changed_at: Option<DateTime<Utc>>,
     pub changed_by: Option<String>,
@@ -350,20 +363,29 @@ fn lines<'a>(values: &'a Values, field: &str) -> impl Iterator<Item = &'a Values
 fn open_for(line: &Values) -> Option<OpenFor> {
     Some(OpenFor { opens: text(line, "opens")?, closes: text(line, "closes")? })
 }
-fn other_day(body: &Values, on: NaiveDate) -> Option<OtherDay> {
-    let line = lines(body, "other_days").find(|l| text(l, "on").and_then(|d| d.parse().ok()) == Some(on))?;
-    let closed = line.get("closed").and_then(|c| c.as_bool()).unwrap_or(false);
-    Some(OtherDay { on, hours: open_for(line).filter(|_| !closed), why: text(line, "why") })
+fn other_days(body: &Values) -> impl Iterator<Item = OtherDay> {
+    lines(body, "other_days").filter_map(|line| {
+        let closed = line.get("closed").and_then(|c| c.as_bool()).unwrap_or(false);
+        Some(OtherDay { on: text(line, "on")?.parse().ok()?, hours: open_for(line).filter(|_| !closed), why: text(line, "why") })
+    })
+}
+fn ahead(body: &Values, today: NaiveDate) -> Vec<OtherDay> {
+    let mut all: Vec<_> = other_days(body).filter(|o| o.on > today).collect();
+    all.sort_by_key(|o| o.on);
+    all
+}
+fn week(body: &Values) -> Vec<WeekHours> {
+    let days = |l: &Values| l.get("days").and_then(|d| d.as_array()).into_iter().flatten().filter_map(|d| d.as_str().map(String::from)).collect();
+    lines(body, "hours").filter_map(|l| Some(WeekHours { days: days(l), hours: open_for(l)?, area: text(l, "area") })).collect()
 }
 
 /// When the whole club is open on a day. Hours of a part of it, such as the pool, are left out.
 fn open_on(body: &Values, on: NaiveDate) -> Vec<OpenFor> {
-    if let Some(other) = other_day(body, on) {
+    if let Some(other) = other_days(body).find(|o| o.on == on) {
         return other.hours.into_iter().collect();
     }
     let day = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"][on.weekday().num_days_from_monday() as usize];
-    let that_day = |l: &&Values| l.get("days").and_then(|d| d.as_array()).is_some_and(|d| d.iter().any(|d| d == day));
-    let mut all: Vec<OpenFor> = lines(body, "hours").filter(|l| text(l, "area").is_none()).filter(that_day).filter_map(open_for).collect();
+    let mut all: Vec<OpenFor> = week(body).into_iter().filter(|w| w.area.is_none() && w.days.iter().any(|d| d == day)).map(|w| w.hours).collect();
     all.sort_by(|a, b| a.opens.cmp(&b.opens));
     all
 }
@@ -386,7 +408,8 @@ pub async fn page_hours(State(app): State<App>, caller: Caller, question: Ask) -
                 live: body.is_some(),
                 draft: r.draft,
                 today: body.map(|b| open_on(b, r.day)).unwrap_or_default(),
-                next: body.zip(r.next_on).and_then(|(b, on)| other_day(b, on)),
+                week: body.map(week).unwrap_or_default(),
+                ahead: body.map(|b| ahead(b, r.day)).unwrap_or_default(),
                 phone: body.and_then(|b| text(b, "phone")),
                 changed_at: r.changed_at,
                 changed_by: r.changed_by,
@@ -418,7 +441,11 @@ mod tests {
         let on = |day: &str| open_on(body, day.parse().unwrap()).into_iter().map(|o| format!("{} {}", o.opens, o.closes)).collect::<Vec<_>>().join(", ");
         // Friday, a Monday that is closed, a Tuesday that is open for once, and a Sunday.
         assert_eq!([on("2030-01-04"), on("2030-01-07"), on("2030-01-08"), on("2030-01-06")], ["06:00 11:00, 16:00 21:00", "", "08:00 12:00", ""]);
-        let next = other_day(body, "2030-01-07".parse().unwrap()).unwrap();
-        assert_eq!((next.hours, next.why.as_deref()), (None, Some("Holiday")));
+        let days = ahead(body, "2030-01-06".parse().unwrap());
+        assert_eq!(
+            days.iter().map(|d| (d.on.to_string(), d.hours.is_some(), d.why.as_deref())).collect::<Vec<_>>(),
+            [("2030-01-07".into(), false, Some("Holiday")), ("2030-01-08".into(), true, None)]
+        );
+        assert_eq!((week(body).len(), week(body)[2].area.as_deref()), (3, Some("Pool")));
     }
 }

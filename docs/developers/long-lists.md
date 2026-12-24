@@ -14,6 +14,7 @@ A list with `/page` in its address takes the same questions, whatever is in it.
 | Members | `/v1/people/page` |
 | Who owes | `/v1/unpaid/page` |
 | Products, prices and rules | `/v1/content/page` |
+| What everything costs | `/v1/prices/page` |
 | Club hours | `/v1/club-hours/page` |
 | Staff | `/v1/staff/page` |
 | Coaches | `/v1/instructors/page` |
@@ -91,7 +92,7 @@ Everything a club sells, asks for and says is in one list. Name the kinds you wa
 | **`state`** | `any`, `none`: `live`, `later` when its day has not come, `draft` when it was never published, `gone` when it is not offered any more |
 | `draft` | `any`, `none`, `empty`: how far its draft is, `writing`, `asked`, `sent_back` or `approved` |
 | `club_id` | `any`, `none`: for this club or for every club |
-| **`club`** | Only to sort by |
+| **`club`** | Only to sort by. What is for every club comes first |
 | **`price`** | `over`, `under`, `empty` |
 | **`members`** | `over`, `under`: memberships on a plan, frozen ones included. It needs the permission `people.read` |
 | **`billed`** | `over`, `under`: what the members of a plan are billed a month. It needs the permission `billing.read` |
@@ -100,6 +101,23 @@ Everything a club sells, asks for and says is in one list. Name the kinds you wa
 | **`changed_at`** | `from`, `to` |
 
 The price of a product is the one of the club in `scope`. Without `scope` it is the one that counts at most clubs.
+
+### What everything costs
+
+One row for each product that is sold today, with its lowest and its highest price.
+
+| Field | Operators |
+| --- | --- |
+| **`name`**, **`club`** | Only to sort by |
+| **`kind`** | `any`, `none`: `plan`, `pack`, `service`, `fee`, `retail` |
+| `club_id` | `any`, `none`: sold there |
+| **`lowest`**, **`highest`** | `over`, `under` |
+| **`prices`** | `over`, `under`: how many prices it has, those that begin later included |
+| **`clubs`** | `over`, `under`: clubs that have a price for it today |
+| **`missing`** | `over`, `under`: clubs that sell it and have no price. `where=missing:over:0` finds them |
+| **`next_on`** | `from`, `to`, `empty`: the next day one of its prices changes, begins or ends |
+
+A price in another currency than the club's does not count there. `/v1/content/{id}/prices` has what one product costs at each club.
 
 ### Club hours
 

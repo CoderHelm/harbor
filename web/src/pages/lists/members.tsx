@@ -56,7 +56,7 @@ function Everyone() {
   return (
     <>
       <ListPage<Person>
-        list="people" title="Members" noun={["person", "people"]} hint="Name, number, phone or email" sort="name" first={first} columns={columns} views={views} fields={fields} to={(r) => `/members/${r.id}`}
+        jump list="people" title="Members" noun={["person", "people"]} hint="Name, number, phone or email" sort="name" first={first} columns={columns} views={views} fields={fields} to={(r) => `/members/${r.id}`}
         actions={<>{sells && <LinkButton to="/members/join">Sell a membership</LinkButton>}{adds && <Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}</>} bulk={bulk}
         empty={{ title: "No members yet", children: "Bring them from your old system, or add one by hand.", action: <LinkButton to="/move">Move your data in</LinkButton> }}
         panel={(r, close) => <Beside key={r.id} row={r} onClose={close} />}

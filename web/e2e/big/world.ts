@@ -102,13 +102,23 @@ const records = (() => {
   const more = things.flatMap(([kind, names, minor], k) => Array.from({ length: 40 }, (_, n) => { const r = n % 12, own = clubs.filter((c) => c.region === r); return { ...base(n + k * 40, kind, of(names, n)), clubs: own.map((c) => c.id), where: regions[r]![0] as string, club: regions[r]![0] as string, amount_minor: minor + (n % 7) * 500, currency: own[0]!.currency, every: "once" }; }));
   const prices = plans.flatMap((p, i) => p.clubs.slice(0, 18).map((c, n) => { const club = clubs.find((x) => x.id === c)!, all = n === 0; return { ...base(i * 18 + n, "price", p.name), clubs: all ? p.clubs : [c], where: all ? p.where : short(c), club: all ? p.where : short(c), amount_minor: p.amount_minor + (all ? 0 : 200 * (n % 5)), currency: club.currency, every: p.every, starts_on: n % 6 === 2 ? "2026-09-01" : null, ends_on: n % 6 === 2 ? "2027-02-28" : null, changes_on: all ? p.changes_on : null, next_minor: all ? p.next_minor : null }; }));
   const words: [string, string[], string[]][] = [["offer", ["Autumn, first month half price", "Students", "Family of four", "Company day"], ["50% off", "20% off", "10% off"]], ["entitlement", ["Classes", "Pool", "Two guests a month"], ["One Club", "All Clubs"]], ["account_map", ["Memberships", "Personal training", "Shop"], ["4000, full rate", "4100, reduced rate"]], ["message", ["Welcome", "Payment failed", "Birthday", "Freeze starts"], ["Somebody joins, email", "A payment fails, email and text message"]], ["freeze_policy", ["Freezes", "Student freezes"], ["90 days, twice a year"]], ["cancel_policy", ["Cancellations"], ["30 days notice"]], ["debt_policy", ["When a payment fails"], [""]], ["booking_policy", ["Classes", "Courts"], ["7 days ahead"]], ["document", ["Pool and gym waiver", "Membership agreement"], ["To sign"]], ["form", ["Before you train", "Emergency contact"], [""]], ["requirement", ["Pool and gym waiver"], ["Before the first visit"]]];
-  const others = words.flatMap(([kind, names, says], k) => Array.from({ length: 24 }, (_, n) => { const some = clubs.filter((c) => c.region === n % 12), all = n < names.length; return { ...base(1000 + k * 24 + n, kind, of(names, n)), summary: [of(says, n)].filter(Boolean), clubs: all ? [] : some.map((c) => c.id), where: all ? every_ : (regions[n % 12]![0] as string), club: all ? every_ : (regions[n % 12]![0] as string) }; }));
+  const others = words.flatMap(([kind, names, says], k) => Array.from({ length: 24 }, (_, n) => { const some = clubs.filter((c) => c.region === n % 12), all = n < names.length; return { ...base(1000 + k * 24 + n, kind, of(names, n)), summary: [of(says, n)].filter(Boolean), clubs: all ? [] : some.map((c) => c.id), where: all ? every_ : (regions[n % 12]![0] as string), club: all ? "" : (regions[n % 12]![0] as string) }; }));
   return [...sold, ...more, ...prices, ...others] as Row[];
 })();
 /** The clubs with the hours they keep. A few have none yet. */
 export const hours = clubs.map((c, n): Row => {
   const set = n % 61 !== 40, opens = of(["05:00", "05:30", "06:00"], n), closes = of(["21:00", "22:00", "23:00"], h(n, 43)), off = h(n, 44) % 5;
-  return { id: c.id, club_id: c.id, name: c.name, set, item_id: set ? `rec-hours-${n}` : null, live: set, today: !set || n % 47 === 6 ? [] : [{ opens, closes }], next_on: set ? (off ? "2026-12-25" : "2026-12-31") : null, next: !set ? null : off ? { on: "2026-12-25", hours: null, why: "Christmas Day" } : { on: "2026-12-31", hours: { opens: "08:00", closes: "16:00" }, why: "New Year's Eve" }, phone: set ? `+1555${String(2_000_000 + n * 7919).slice(0, 7)}` : null, draft: n % 41 === 9, changed_at: set ? `${day(h(n, 45) % 200)}T10:00:00Z` : null, changed_by: set ? "Petra Moss" : null };
+  return { id: c.id, club_id: c.id, name: c.name, set, item_id: set ? `rec-hours-${n}` : null, live: set, today: !set || n % 47 === 6 ? [] : [{ opens, closes }], next_on: set ? (off ? "2026-12-25" : "2026-12-31") : null, week: !set ? [] : [{ days: ["mon", "tue", "wed", "thu", "fri"], opens, closes, area: null }, { days: ["sat", "sun"], opens: "07:00", closes: "20:00", area: null }, ...(n % 3 ? [{ days: ["mon", "wed", "fri"], opens: "06:30", closes: "20:00", area: "Pool" }] : [])], ahead: !set ? [] : [...(off ? [{ on: "2026-12-25", hours: null, why: "Christmas Day" }] : []), { on: "2026-12-31", hours: { opens: "08:00", closes: "16:00" }, why: "New Year's Eve" }, { on: "2027-01-01", hours: { opens: "10:00", closes: "16:00" }, why: "New Year's Day" }], phone: set ? `+1555${String(2_000_000 + n * 7919).slice(0, 7)}` : null, draft: n % 41 === 9, changed_at: set ? `${day(h(n, 45) % 200)}T10:00:00Z` : null, changed_by: set ? "Petra Moss" : null };
+});
+
+/** What is sold, with what it costs at each of its clubs. A few of them have no price. */
+const atClubs = (r: Row) => (r.clubs as string[]).map((c, n) => {
+  const its = clubs.find((x) => x.id === c)!, i = Number(String(r.id).split("-").pop()), none = i % 13 === 6 && n % 9 === 4, dated = n % 6 === 2;
+  return { club_id: c, club: its.name, price_id: none ? null : `rec-price-${i * 18 + n}`, amount_minor: none ? null : (r.amount_minor as number) + 200 * (n % 5), currency: its.currency, starts_on: !none && dated ? "2026-09-01" : null, ends_on: !none && dated ? "2027-02-28" : null };
+}).sort((a, b) => Number(a.price_id !== null) - Number(b.price_id !== null) || a.club.localeCompare(b.club));
+const priced = records.filter((r) => ["plan", "pack", "service", "fee", "retail"].includes(String(r.kind)) && r.state === "live").map((r): Row => {
+  const all = atClubs(r), paid = all.flatMap((c) => c.amount_minor ?? []), dated = all.some((c) => c.ends_on);
+  return { id: r.id, kind: r.kind, name: r.name, where: r.where, club: r.club, club_ids: r.clubs, every: r.every, lowest_minor: Math.min(...paid), highest_minor: Math.max(...paid), currency: r.currency, currencies: 1, prices: paid.length, clubs: paid.length, missing: all.length - paid.length, next_on: r.changes_on ?? (dated ? "2027-03-01" : null) };
 });
 
 /** One list: how many there are, the row of a number, and the words that are looked in. */
@@ -118,15 +128,16 @@ const lists: Record<string, { n: number; row: (i: number) => Row; sorted?: strin
   "signature-rules": { n: rules.length, row: (i) => rules[i]!, words: (r) => `${r.document} ${r.where ?? "all clubs"}` },
   plans: { n: plans.length, row: (i) => plans[i]!, words: (r) => `${r.name} ${r.number} ${r.where}`, sums: ["billed_minor"] },
   content: { n: records.length, row: (i) => records[i]!, words: (r) => String(r.name) },
+  prices: { n: priced.length, row: (i) => priced[i]!, words: (r) => String(r.name) },
   "club-hours": { n: hours.length, row: (i) => hours[i]!, words: (r) => String(r.name) },
 };
-const fieldOf: Record<string, string> = { owes: "owes_minor", price: "amount_minor", last_visit: "visit", billed: "billed_minor" };
+const fieldOf: Record<string, string> = { lowest: "lowest_minor", highest: "highest_minor", owes: "owes_minor", price: "amount_minor", last_visit: "visit", billed: "billed_minor" };
 const kept = new Map<string, Int32Array>();
 
 function test(where: string) {
   const [f = "", op = "", ...rest] = where.split(":"), v = rest.join(":"), any = new Set(v.split(",").map(decodeURIComponent)), field = fieldOf[f] ?? f;
   return (r: Row) => {
-    const x = r[field] ?? (f === "plan_id" ? r.plan_ids : f === "club_id" ? (r.clubs ?? r.club_ids) : undefined), all = Array.isArray(x) ? (x as unknown[]) : [x];
+    const x = r[field] ?? (f === "plan_id" ? r.plan_ids : f === "club_id" ? (Array.isArray(r.clubs) ? r.clubs : r.club_ids) : undefined), all = Array.isArray(x) ? (x as unknown[]) : [x];
     if (op === "any") return all.some((y) => any.has(String(y)));
     if (op === "none") return !all.some((y) => any.has(String(y)));
     if (op === "over") return Number(x) > Number(v);
@@ -146,7 +157,7 @@ function fits(name: string, q: URLSearchParams, may: Set<string> | null): Int32A
   const at = scope?.startsWith("club:") ? new Set([scope.slice(5)]) : scope?.startsWith("region:") ? new Set(regionRows.find((r) => r.id === scope.slice(7))?.clubs) : may;
   const tests = where.map(test), out: number[] = [];
   for (let i = 0; i < list.n; i++) {
-    const r = list.row(i), its = (r.clubs ?? r.club_ids) as string[] | undefined;
+    const r = list.row(i), its = (Array.isArray(r.clubs) ? r.clubs : r.club_ids) as string[] | undefined;
     if (name === "unpaid" && !r.owes_minor) continue;
     if (at && !(its ? !its.length || its.some((c) => at.has(c)) : at.has(r.club_id as string))) continue;
     if (!tests.every((t) => t(r))) continue;
@@ -270,6 +281,8 @@ export function answer(method: string, address: string, body: string | null, rol
   if (path === "jobs") return ok(desk ? [] : [{ id: "j1", name: "Reminder to 1,204 members", state: "running", done: 412, total: 1204, failed: 0 }, { id: "j2", name: "Members, Northeast", state: "done", done: 118_204, total: 118_204, failed: 0, file: "/v1/jobs/j2/file" }]);
   if (path === "content/reviews") return ok(desk ? [] : Array.from({ length: 6 }, (_, n) => ({ id: `w${n}`, kind: "price", title: `Price ${n}`, draft: { changes: [] } })));
   if (path === "content/kinds") return ok(kinds);
+  const sold = path.match(/^content\/([\w-]+)\/prices$/) && records.find((r) => r.id === path.split("/")[1]);
+  if (sold) return ok(atClubs(sold).filter((c) => !may || may.has(c.club_id)));
   const [, name = "", part] = path.match(/^([a-z-]+)\/(page|marks)$/) ?? [];
   if (part && lists[name]) return page(name, part, q, may);
   if (path === "billing/debts") return debts(q, may);

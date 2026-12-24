@@ -37,13 +37,15 @@ type Its<T> = {
   empty: { title: string; children?: ReactNode; action?: ReactNode };
   /** Conditions that always hold. */ always?: string[];
   /** Pages of the same kind that are not this list. They stand after the views. */ besides?: { name: string; to: string }[];
+  /** The same, before the views. */ ahead?: { name: string; to: string }[];
+  /** Whether one can go to a letter or a day of a list that is too long to look through. */ jump?: boolean;
 };
 
 /**
  * A page that is a list: views, one row of tools, the table and the panel beside it.
  * All of what is asked stands in the address, so back works and a link shows somebody else the same.
  */
-export function ListPage<T extends { id: string }>({ list: name, title, noun, first, columns, fields, views, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, empty, always, besides }: Its<T>) {
+export function ListPage<T extends { id: string }>({ list: name, title, noun, first, columns, fields, views, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, empty, always, besides, ahead, jump }: Its<T>) {
   const [params, setParams] = useSearchParams();
   const scope = useScope(), layout = useLayout(name, columns);
   const can = useQuery({ queryKey: ["bulk", "actions"], queryFn: () => read<string[]>("/v1/bulk"), staleTime: Infinity, retry: false }).data;
@@ -99,6 +101,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   return (
     <Page title={title} fill actions={actions} views={all.length > 1 && (
         <ViewLine>
+          {ahead?.map((b) => <Link key={b.to} to={b.to}>{b.name}</Link>)}
           {all.map((v) => (
             <button type="button" key={v.id} aria-current={v === view ? "page" : undefined} onClick={() => setParams((p) => { const next = new URLSearchParams(); if (v !== views[0]) next.set("view", v.id); const o = p.get("open"); if (o) next.set("open", o); return next; })}>
               {v.name}{v.waits ? <span className="waits"><span aria-hidden="true">{count(v.waits)}</span><span className="hidden">, {count(v.waits)} waiting</span></span> : null}
@@ -123,7 +126,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
             <span className="how-many" role="status">{list.total ? `${list.total.exact ? count(total) : `About ${count(round(total))}`} ${total === 1 ? noun[0] : noun[1]}` : "\u00a0"}</span><Slow waits={!list.ready && !list.error} />
             {Boolean(list.error) && list.ready && <span role="alert"><span className="problem">Not renewed.</span> <button type="button" className="link" onClick={list.again}>Try again</button></span>}
             <span className="right-tools">
-              <Jump list={list} sort={sort} columns={columns} first={first} box={box} />
+              {jump && <Jump list={list} sort={sort} columns={columns} first={first} box={box} />}
               <span className="wide-only"><ColumnsButton columns={columns} layout={layout.layout} onLayout={layout.set} onReset={layout.reset} changed={layout.changed} /></span>
               <Menu label="More" look="button plain icon-only" words={<Icon name="more" size={18} />} items={tools} />
             </span>
@@ -133,7 +136,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
       <div className="table-box" ref={box}>
         {list.error && !list.ready ? <State error={list.error} again={list.again} />
           : list.ready && !total ? (asked ? <State title={`No ${noun[0]} fits`} action={<Button onClick={() => { setTyped(""); set({ where: [], search: "" }); }}>Clear search and filters</Button>}>{scope.kind === "all" ? undefined : `Only ${scope.name} is searched.`}</State> : <State {...empty} />)
-          : <Table label={title} list={list} first={first} columns={shown} layout={layout.layout} onLayout={layout.set} sort={sort} onSort={(s) => setParams((p) => { if (s === usual) p.delete("sort"); else p.set("sort", s); return p; }, { replace: true })} selected={bulk ? selected : undefined} onSelected={bulk ? setSelected : undefined} acts={bulk?.flatMap((a) => (a.key ? [{ name: a.name, key: a.key, run: (r: T) => a.run({ selected: { ids: new Set([r.id]) }, count: 1, question, rows: [r] }) }] : []))} current={beside?.id} onOpen={panel ? show : undefined} to={to} />}
+          : <Table label={title} list={list} first={first} columns={shown} layout={layout.layout} onLayout={layout.set} sort={sort === usual ? usual.split(",")[0] : sort} onSort={(s) => setParams((p) => { if (s === usual) p.delete("sort"); else p.set("sort", s); return p; }, { replace: true })} selected={bulk ? selected : undefined} onSelected={bulk ? setSelected : undefined} acts={bulk?.flatMap((a) => (a.key ? [{ name: a.name, key: a.key, run: (r: T) => a.run({ selected: { ids: new Set([r.id]) }, count: 1, question, rows: [r] }) }] : []))} current={beside?.id} onOpen={panel ? show : undefined} to={to} />}
       </div>
       {beside && panel?.(beside, () => show())}
       {saving && <SaveView list={name} query={query(search, where, sort)} onClose={() => setSaving(false)} onSaved={(id) => setParams(new URLSearchParams({ view: id }))} />}

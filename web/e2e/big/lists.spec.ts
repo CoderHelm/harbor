@@ -214,16 +214,20 @@ test("a product, its price and its clubs are columns, and each kind is a view", 
   await page.goto("/plans/pack");
   await expect(page).toHaveURL(/\/plans\?view=pack$/);
   await expect(page.getByRole("button", { name: "New session pack" })).toBeVisible();
-  for (const [path, heads] of [["/plans", ["Name", "Type", "Price", "Clubs"]], ["/prices", ["Product", "Price", "Clubs", "Status"]]] as const) {
+  for (const [path, heads] of [["/plans", ["Name", "Price", "Clubs", "Members", "Billed a month"]], ["/plans?view=all", ["Name", "Type", "Price", "Clubs", "Last change"]], ["/prices/all", ["Product", "Price", "Clubs", "Status"]]] as const) {
     await page.goto(path);
     await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
     for (const name of heads) await expect(page.getByRole("columnheader", { name, exact: true })).toBeVisible();
     expect(await page.locator(".row:not(.wait)").count()).toBeGreaterThanOrEqual(20);
   }
+  await page.goto("/plans?view=all");
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Members", exact: true })).toHaveCount(0);
+  await page.goto("/prices/all");
   // What is over is only there for somebody who asks for it.
   await expect(page.getByRole("status").filter({ hasText: /prices$/ })).toBeVisible();
   const usual = await page.getByRole("status").filter({ hasText: /prices$/ }).textContent();
-  await page.goto("/prices?own=1&where=state:any:gone");
+  await page.goto("/prices/all?own=1&where=state:any:gone");
   await expect(page.locator(".row:not(.wait)").first()).toContainText("Not offered any more");
   expect(await page.getByRole("status").filter({ hasText: /prices$/ }).textContent()).not.toBe(usual);
 });
@@ -247,13 +251,53 @@ test("one holiday is set for several clubs at once", async ({ page }) => {
   expect(sent.map((s) => s.set)).toEqual([{ on: "2027-01-01", closed: true, why: null }]);
 });
 
-test("new club hours are offered only while a club has none", async ({ page }) => {
+test("prices are one row a product, and the clubs without one are named", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await world(page);
+  await page.goto("/prices");
+  for (const name of ["Product", "Lowest", "Highest", "Prices", "Clubs", "Clubs without a price", "Next change"]) await expect(page.getByRole("columnheader", { name, exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Without a price", exact: true }).click();
+  const first = page.locator(".row:not(.wait)").first();
+  await expect(first.locator(".problem")).toBeVisible();
+  const missing = Number(await first.locator(".problem").textContent());
+  await first.locator(".lead a").click();
+  const panel = page.locator(".panel"), clubs = panel.locator(".at-clubs li");
+  await expect(clubs.filter({ hasText: "No price" })).toHaveCount(missing);
+  await expect(clubs.first()).toContainText("No price");
+  const all = await clubs.count();
+  await panel.getByLabel("Find a club").fill("lakeside");
+  await expect(clubs).not.toHaveCount(all);
+  for (const c of await clubs.allTextContents()) expect(c).toContain("Lakeside");
+  await panel.getByLabel("Find a club").fill("");
+  await panel.getByRole("button", { name: /^Add a price for / }).first().click();
+  await expect(page.getByRole("dialog", { name: "New price" })).toBeVisible();
+  await expect(page.getByRole("dialog").getByLabel("Price")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "All prices" }).click();
+  await expect(page.getByRole("columnheader", { name: "Status", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "By product" }).click();
+  await expect(page.getByRole("columnheader", { name: "Lowest", exact: true })).toBeVisible();
+});
+
+test("what is for every club stands above what is for some of them", async ({ page }) => {
+  await world(page);
+  for (const path of ["/rules", "/paperwork"]) {
+    await page.goto(path);
+    await expect(page.locator(".row:not(.wait)").first()).toContainText("Every club");
+  }
+});
+
+test("the panel of a club shows its whole week, and sets hours where there are none", async ({ page }) => {
   await world(page);
   await page.goto("/settings/club-hours");
-  await expect(page.getByRole("button", { name: "New club hours" })).toBeVisible();
-  await page.unrouteAll();
-  await world(page, { at: "club-0-3" });
-  await page.reload();
-  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
   await expect(page.getByRole("button", { name: "New club hours" })).toHaveCount(0);
+  await row(page, 1).locator(".lead a").click();
+  const panel = page.locator(".panel");
+  for (const day of ["Monday", "Sunday"]) await expect(panel.getByText(day, { exact: true }).first()).toBeVisible();
+  await expect(panel.getByText("New Year's Day")).toBeVisible();
+  await expect(panel.getByRole("link", { name: "Edit hours" })).toBeVisible();
+  await page.getByRole("button", { name: "Not set", exact: true }).click();
+  await row(page, 1).locator(".lead a").click();
+  await panel.getByRole("button", { name: "Set hours" }).click();
+  await expect(page.getByRole("dialog", { name: "New club hours" })).toBeVisible();
 });

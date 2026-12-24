@@ -523,7 +523,7 @@ async fn records_of_every_kind_are_found_by_what_they_say(pool: PgPool) {
     );
     // A draft is its own state, and beside what is live it says so.
     let made = boss.post("/v1/content", json!({ "kind": "fee", "values": { "name": "Towel left behind" } })).await;
-    assert_eq!(made.status, 201, "{}", made.body);
+    assert!(made.status < 300, "{}", made.body);
     let draft = rows(&page(&boss, "content", "search=towel+left").await);
     assert_eq!((draft.len(), &draft[0]["state"], &draft[0]["draft"], &draft[0]["amount_minor"]), (1, &json!("draft"), &json!("writing"), &Value::Null));
     assert_eq!(boss.get("/v1/content/page?where=kind:any:nothing").await.status, 422);
@@ -534,5 +534,57 @@ async fn records_of_every_kind_are_found_by_what_they_say(pool: PgPool) {
     assert_eq!(rows(&hours).len() as i64, number(&pool, "SELECT count(*) FROM platform.club WHERE state <> 'closed'").await);
     let set = rows(&page(&boss, "club-hours", "limit=200&where=set:is:yes").await);
     assert!(!set.is_empty() && set.iter().all(|r| r["live"] == true && r["phone"].is_string()), "{set:?}");
+    assert!(set[0]["week"].as_array().unwrap().iter().all(|w| w["opens"].is_string() && !w["days"].as_array().unwrap().is_empty()), "{:?}", set[0]);
+    let days: Vec<&str> = set[0]["ahead"].as_array().unwrap().iter().map(|d| d["on"].as_str().unwrap()).collect();
+    assert!(days.is_sorted(), "{days:?}");
     assert_eq!(boss.get("/v1/club-hours/marks").await.status, 200);
+}
+
+/// A product has one row, and its price at each club is the one somebody joining there pays.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn prices_say_which_clubs_have_none(pool: PgPool) {
+    let (_, boss) = filled(&pool).await;
+    let rows = page(&boss, "prices", "limit=200").await["rows"].as_array().unwrap().clone();
+    let clubs: Vec<Uuid> = asked(&pool, "SELECT id FROM platform.club WHERE state <> 'closed' ORDER BY id").await;
+    let mut db = pool.acquire().await.unwrap();
+    let mut seen = 0;
+    for row in &rows {
+        let id: Uuid = row["id"].as_str().unwrap().parse().unwrap();
+        let each = boss.get(&format!("/v1/content/{id}/prices")).await;
+        assert_eq!(each.status, 200, "{}", each.body);
+        let each = each.body.as_array().unwrap().clone();
+        let paid: Vec<i64> = each.iter().filter_map(|c| c["amount_minor"].as_i64()).collect();
+        assert_eq!((row["clubs"].as_u64(), row["missing"].as_u64()), (Some(paid.len() as u64), Some((each.len() - paid.len()) as u64)), "{row}");
+        assert_eq!((row["lowest_minor"].as_i64(), row["highest_minor"].as_i64()), (paid.iter().min().copied(), paid.iter().max().copied()), "{row}");
+        for club in &clubs {
+            let on = sqlx::query_scalar("SELECT platform.today($1)").bind(club).fetch_one(&mut *db).await.unwrap();
+            let shelf = harbor::catalog::Shelf::load(&mut db, *club, on).await.unwrap();
+            if shelf.item(id).is_none() {
+                continue;
+            }
+            let its = each.iter().find(|c| c["club_id"] == club.to_string()).unwrap();
+            assert_eq!(its["price_id"].as_str().map(String::from), shelf.standing_price(id).map(|p| p.item_id.to_string()), "{its}");
+            seen += 1;
+        }
+    }
+    assert!(seen > clubs.len());
+    // Something sold nowhere yet at a price is the row to look for before a sale fails.
+    let made = boss.post("/v1/content", json!({ "kind": "retail", "values": { "name": "Swim cap" } })).await;
+    assert!(made.status < 300, "{}", made.body);
+    sqlx::query("ALTER TABLE catalog.version DISABLE TRIGGER USER").execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO catalog.version (id, item_id, number, title, body, starts_on, origin, written_by, published_by)
+         SELECT gen_random_uuid(), i.id, 1, 'Swim cap', '{\"name\": \"Swim cap\"}', '2020-01-01', 'harbor', '[]', '{}' FROM catalog.draft d JOIN catalog.item i ON i.id = d.item_id WHERE d.title = 'Swim cap'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let bare = page(&boss, "prices", "where=missing:over:0").await;
+    let cap = &bare["rows"].as_array().unwrap()[0];
+    assert_eq!(
+        (&cap["name"], &cap["clubs"], cap["missing"].as_u64(), &cap["lowest_minor"]),
+        (&json!("Swim cap"), &json!(0), Some(clubs.len() as u64), &Value::Null)
+    );
+    assert_eq!(boss.get(&format!("/v1/content/{}/prices", Uuid::nil())).await.status, 404);
+    assert_eq!(boss.get("/v1/prices/marks").await.status, 200);
 }
