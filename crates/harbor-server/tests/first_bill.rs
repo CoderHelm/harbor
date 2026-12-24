@@ -78,7 +78,7 @@ async fn at_desk(pool: &PgPool, id: Uuid, told: i64) -> Result<Option<(Uuid, i64
     match first::bill(&mut tx, &actor(), id, told).await {
         Ok(made) => {
             tx.commit().await.unwrap();
-            Ok(made.map(|i| (i.id, i.open_minor)))
+            Ok(made.map(|i| (i.row.id, i.row.open_minor)))
         }
         Err(e) => Err(format!("{e:?}")),
     }
