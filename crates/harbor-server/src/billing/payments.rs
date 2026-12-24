@@ -121,6 +121,11 @@ pub async fn may_charge(db: &mut PgConnection, account: Uuid) -> Result<bool> {
     .await?)
 }
 
+/// Whether a person has confirmed that Harbor bills a payer, also while a charge has to wait for something.
+pub async fn began(db: &mut PgConnection, account: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT platform.harbor_began(club_id, person_id) FROM billing.account WHERE id = $1").bind(account).fetch_one(db).await?)
+}
+
 /// Whether another system charged a payer beside Harbor and nobody has looked at that yet.
 pub async fn paid_there(db: &mut PgConnection, account: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar("SELECT billing.paid_there($1)").bind(account).fetch_one(db).await?)
