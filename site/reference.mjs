@@ -513,6 +513,9 @@ export const REFERENCE = [
       ["ready", "Check that Harbor is ready", "Returns whether Harbor can read its database, for a program that asks every minute. The answer is up to five seconds old, and is `503` when it cannot. It says nothing else."],
       ["readUpdates", "Get updates", "Returns where the install stands with updates."],
       ["startUpdate", "Start an update"],
+      ["readSetupSteps", "Get the setup", "Returns every step of setting Harbor up, and how it stands now."],
+      ["checkSetupSteps", "Check the setup again", "Looks at the address, the alarms and the backups again."],
+      ["leaveSetupStep", "Leave a setup step for later", "Leaves a step for later, or takes it up again."],
       ["readHelp", "Get support access", "Returns whether support is let in."],
       ["allowHelp", "Allow support access", "Lets support in for some hours. It can read and change nothing."],
       ["endHelp", "End support access", "Stops support access. Whoever is in is out at once."],
@@ -558,6 +561,7 @@ const BANK_WORDS = { version: "2026-12-22", text: "I authorize Tidewater Harbour
 export const SAMPLES = {
   // People
   first_name: "June", last_name: "Harrow", preferred_name: "June", email: "june.harrow@example.com", "NewStaff.email": "lena.marsh@tidewater.example.com", "OwnWay.email": "lena.marsh@tidewater.example.com", "StaffWay.email": "lena.marsh@tidewater.example.com", phone: "+12125550134", birth_date: "1991-04-12",
+  "SetupStep.code": "administrator", "SetupStep.state": "waiting", "SetupStep.found": "Lena Marsh has not signed in yet.", "SetupStep.mend": "Send the invitation again, or invite somebody else.", "SetupStep.who": "An administrator", "SetupStep.takes": null, "SetupStep.otherwise": "Look in the spam folder together, then send it again under Users.", "SetupStep.part": null, "SetupStep.later": null, "Setup.next": "administrator",
   charged_there: "Tidewater North", no_last_day: "One Club", person: "June Harrow", payer: "June Harrow", member: "June Harrow", instructor: "Rafael Moss",
   by: "Lena Marsh", approved_by: "Lena Marsh", started_by: "Lena Marsh", lead: "Lena Marsh", owner: "Lena Marsh",
   "PayerReady.name": "June Harrow", "SampleMember.name": "June Harrow", "Player.name": "June Harrow", "Coming.name": "June Harrow", "OffPayer.name": "June Harrow", "PaidFor.name": "June Harrow",
