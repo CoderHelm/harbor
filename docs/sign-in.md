@@ -156,7 +156,7 @@ Everyone can see where they are signed in under their own name, and end it there
 
 Make them under **Settings, API keys**: what it is for, what it can do, for which clubs and until when. You see the key once. A key can never invite staff, change roles, make keys or change how people sign in, whatever it was given. Reading about health is marked as sensitive, and only an administrator can give it to a key.
 
-Taking payments and giving money back are two choices, off by default and marked as sensitive. Whatever a key was given, a person who just signed in has to approve, start or go on with a billing run, approve a write off, change the payment provider or who pays or shares a bill, write down what a company agreed to pay, and give back more than the limit of the club. **Activity** shows what a key did under its name, with who made it.
+Reading balances, bills and payments, taking payments, and giving money back are choices of their own, off by default and marked as sensitive. A key that may read one member at a time can read all of them, one after another. Whatever a key was given, a person who just signed in has to approve, start or go on with a billing run, approve a write off, change the payment provider or who pays or shares a bill, write down what a company agreed to pay, and give back more than the limit of the club. **Activity** shows what a key did under its name, with who made it.
 
 ## Troubleshooting
 

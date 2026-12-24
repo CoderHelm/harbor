@@ -483,7 +483,9 @@ pub struct Settle {
 #[utoipa::path(post, path = "/v1/billing/payout-lines/{id}/settle", operation_id = "settlePayoutLine", tag = "Billing", params(("id" = Uuid, Path)), request_body = Settle,
     responses((status = 200, body = PayoutLine), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn settle_line(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Settle>) -> Result<Answer> {
-    caller.need_any(&["billing.write"])?;
+    for permission in caller.bills_a_club() {
+        caller.need_any(&[permission])?;
+    }
     let note = super::invoices::reason(&body.note)?;
     if !["differences", "fees", "other_income"].contains(&body.to.as_str()) {
         return Err(Error::invalid("to", "Choose where this money belongs."));
@@ -498,7 +500,9 @@ pub async fn settle_line(State(app): State<App>, caller: Caller, Path(id): Path<
     .fetch_optional(&mut **tx)
     .await?;
     let (club, currency, held, open) = row.ok_or_else(|| Error::not_found("line"))?;
-    caller.need_of("billing.write", club, "line")?;
+    for permission in caller.bills_a_club() {
+        caller.need_of(permission, club, "line")?;
+    }
     if !open {
         return Err(Error::conflict("This line has been settled already."));
     }
@@ -538,7 +542,9 @@ async fn deposit_row(db: &mut PgConnection, id: Uuid) -> Result<DepositRow> {
 #[utoipa::path(post, path = "/v1/billing/deposits", operation_id = "recordDeposit", tag = "Billing", request_body = NewDeposit,
     responses((status = 201, body = DepositRow), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn deposit(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewDeposit>) -> Result<Answer> {
-    caller.need_at("billing.write", body.club_id)?;
+    for permission in caller.bills_a_club() {
+        caller.need_at(permission, body.club_id)?;
+    }
     if !["cash", "check", "wire"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose cash, check or wire."));
     }
@@ -629,7 +635,9 @@ pub struct Whose {
 #[utoipa::path(post, path = "/v1/billing/deposits/{id}/match", operation_id = "matchDeposit", tag = "Billing", params(("id" = Uuid, Path)), request_body = Whose,
     responses((status = 200, body = DepositRow), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn whose(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Whose>) -> Result<Answer> {
-    caller.need_any(&["billing.write"])?;
+    for permission in caller.bills_a_club() {
+        caller.need_any(&[permission])?;
+    }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/deposits/{id}/match"));
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
@@ -641,7 +649,9 @@ pub async fn whose(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             .fetch_optional(&mut **tx)
             .await?;
     let (club, kind, amount, currency, on, reference, state) = row.ok_or_else(|| Error::not_found("deposit"))?;
-    caller.need_of("billing.write", club, "deposit")?;
+    for permission in caller.bills_a_club() {
+        caller.need_of(permission, club, "deposit")?;
+    }
     if state != "waiting" {
         return Err(Error::conflict("This deposit has been matched already."));
     }

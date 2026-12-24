@@ -548,6 +548,8 @@ pub struct Role {
     pub permissions: Vec<String>,
     /// New permissions Harbor suggests for it. Saving the role answers them, whether they are taken or not.
     pub offered: Vec<String>,
+    /// Permissions Harbor suggests to take from it. The same answer settles these.
+    pub offered_away: Vec<String>,
     /// Staff who hold it by name.
     pub people: i64,
     /// Directory groups that give it.
@@ -567,7 +569,7 @@ pub struct Roles {
 }
 
 const ROLE: &str =
-    "SELECT r.id, r.name, r.about, r.everything, r.permissions, r.offered, (SELECT count(*) FROM platform.role_grant WHERE role_id = r.id) AS people,
+    "SELECT r.id, r.name, r.about, r.everything, r.permissions, r.offered, r.offered_away, (SELECT count(*) FROM platform.role_grant WHERE role_id = r.id) AS people,
     (SELECT count(*) FROM platform.group_rule WHERE role_id = r.id) AS groups, r.needs_directory,
     (SELECT count(*) FROM platform.role_grant g JOIN platform.staff_user u ON u.id = g.staff_user_id WHERE g.role_id = r.id AND u.disabled_at IS NULL
        AND NOT EXISTS (SELECT 1 FROM platform.staff_identity i JOIN platform.sign_in_provider p ON p.id = i.provider_id WHERE i.staff_user_id = u.id AND p.on_at IS NOT NULL)) AS without_directory,
@@ -670,7 +672,7 @@ pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<
     if was.version != expected {
         return Err(Error::stale());
     }
-    sqlx::query("UPDATE platform.role SET name = $2, about = $3, permissions = $4, offered = '{}', version = version + 1, updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE platform.role SET name = $2, about = $3, permissions = $4, offered = '{}', offered_away = '{}', version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(&body.name)
         .bind(&body.about)
