@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
+import { problems } from "./readable";
 import { test } from "./sign-in";
 
 type Run = { id: string; club_id: string; state: string };
@@ -28,8 +28,7 @@ async function sound(page: Page, name: string) {
     // Soft, so every width is looked at. The test still fails.
     expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
     if (width === 1024) continue;
-    const { violations } = await new AxeBuilder({ page }).analyze();
-    expect.soft(violations.map((v) => `${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+    expect.soft((await problems(page)).map((v) => `${width}: ${v}`)).toEqual([]);
   }
 }
 
@@ -372,7 +371,7 @@ for (const width of [1440, 390]) {
     }
     expect(saved).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
-    expect((await new AxeBuilder({ page }).include("dialog").analyze()).violations.map((v) => v.id)).toEqual([]);
+    expect(await problems(page, "dialog")).toEqual([]);
     await save.click();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByText("25% of the price").first()).toBeVisible();

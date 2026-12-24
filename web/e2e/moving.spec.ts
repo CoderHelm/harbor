@@ -5,9 +5,9 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { picture, type Shows } from "./guide";
+import { problems } from "./readable";
 import { harbor, link } from "./sign-in";
 
 // Follows docs/moving with the invented files, and takes its pictures. `npm run guide` puts them into the guide.
@@ -34,8 +34,7 @@ async function fine(name: string, shows?: Shows) {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     expect.soft(await page.evaluate(tooWide), `${name} at ${width} is too wide`).toEqual([]);
-    const { violations } = await new AxeBuilder({ page }).analyze();
-    expect(violations.map((v) => `${name} at ${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+    expect((await problems(page)).map((v) => `${name} at ${width}: ${v}`)).toEqual([]);
     await page.screenshot({ path: `shots/moving-${name}-${width}.png`, fullPage: !(await page.getByRole("dialog").count()), scale: "css" });
   }
   await page.setViewportSize({ width: 1200, height: 860 });

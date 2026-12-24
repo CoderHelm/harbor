@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect as soon, type Page, test } from "@playwright/test";
+import { problems } from "../readable";
 import { world } from "./open";
 
 // The app with an organization of 250 clubs and a million members. The answers are invented, so only the pages are tried here.
@@ -108,8 +108,7 @@ for (const [name, path, go] of seen) for (const colorScheme of ["light", "dark"]
   await expect(page.locator(".wait, .shape")).toHaveCount(0);
   await go?.(page);
   await page.waitForTimeout(300);
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")}`)).toEqual([]);
+  expect(await problems(page)).toEqual([]);
 });
 
 for (const path of ["/members", "/owed", "/owed?filter=person"]) test(`nothing moves while ${path} is on its way`, async ({ page }) => {
@@ -142,8 +141,7 @@ test("the search of the top bar has a name on a phone too", async ({ page }) => 
   await page.goto("/members");
   await expect(page.getByRole("button", { name: "Search members, invoices, products" })).toBeVisible();
   await expect(grid(page)).toBeVisible();
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")}`)).toEqual([]);
+  expect(await problems(page)).toEqual([]);
 });
 
 test("links from before and from the overview open the same people", async ({ page }) => {

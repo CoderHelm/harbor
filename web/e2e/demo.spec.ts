@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { problems } from "./readable";
 import { goTo } from "./sign-in";
 
 /** `harbor serve --demo`, beside the install the other tests use. */
@@ -32,8 +32,7 @@ async function works(name: string) {
       await page.screenshot({ path: `shots/demo-${name}-${width}-${colorScheme}.png`, fullPage: true });
       // Soft, so every width is looked at. The test still fails.
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
-      const { violations } = await new AxeBuilder({ page }).analyze();
-      expect.soft(violations.map((v) => `${width} ${colorScheme}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+      expect.soft((await problems(page)).map((v) => `${width} ${colorScheme}: ${v}`)).toEqual([]);
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 });
