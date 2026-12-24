@@ -42,7 +42,18 @@ The same can be done in the CloudFormation console with `Demo` set to `on`, and 
 
 ## What visitors can and cannot do
 
-They come in as the invented general manager, and can become a club manager, someone at the front desk or a coach to see what each role shows. They can do what those can, except these:
+A visitor chooses a role on the first page and can change it at any time in the bar at the top. Each role is one invented person with a sign-in of their own, so what a visitor does stands in **Activity** under that name.
+
+| Role | In the address | Person | Clubs |
+| --- | --- | --- | --- |
+| Administrator | `?as=administrator` | Grace Lin | All |
+| Regional manager | `?as=regional-manager` | Nora Whitfield | Harbour, Lakeside and North Shore |
+| Club manager | `?as=club-manager` | Maya Lund | Harbour |
+| Front desk | `?as=front-desk` | Jo Ek | Harbour |
+| Coach | `?as=coach` | Priya Santoro | Harbour |
+| Billing | `?as=billing` | Ines Duarte | All |
+
+They can do what that person can, except these:
 
 - Change who comes in. Users, roles, sign-in, API keys and updates can be looked at. Harbor refuses every change to them, and so does the database of the copy.
 - Sign in as anyone who is not invented.
