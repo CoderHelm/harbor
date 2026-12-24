@@ -61,7 +61,7 @@ export function CoverBoard() {
   const q = useCovers();
   const [giving, setGiving] = useState<Cover>();
   const writes = useMay("schedule.write");
-  const back = useChange((c: Cover, key) => ask(api.POST("/v1/cover/{id}/withdraw", { params: { path: { id: c.id } }, headers: key })), (c) => `${c.asked_by} teaches ${c.name} after all.`);
+  const back = useChange((c: Cover, key) => ask(api.POST("/v1/cover/{id}/withdraw", { params: { path: { id: c.id } }, headers: key })), (c) => (c.asked_by ? `${c.asked_by} teaches ${c.name} after all.` : `Nobody is asked to take ${c.name} any more.`));
   const open = q.data?.filter((c) => c.state === "open") ?? [], done = q.data?.filter((c) => c.state !== "open") ?? [];
   return (
     <Page title="Cover" about={q.data && (open.length ? `${many(open.length, "class needs", "classes need")} someone else.` : "Every class has its coach.")}>
@@ -73,7 +73,7 @@ export function CoverBoard() {
             <Section title="Needs cover">
               <div className="with-heads covers"><List label="Needs cover" first="Class" rows={open} id={(c) => c.id} name={(c) => c.name} sub={(c) => `${longDay(c.on_date)}, ${span(c)}`} columns={[
                 { name: "Where", cell: (c) => <>{c.space ?? "No room"}<small>{c.club}</small></> },
-                { name: "Cannot teach", cell: (c) => <>{c.asked_by}{c.note && <small>{c.note}</small>}</> },
+                { name: "Cannot teach", cell: (c) => <>{c.asked_by ?? "No coach yet"}{c.note && <small>{c.note}</small>}</> },
                 { name: "Free and qualified", cell: (c) => (c.candidates.length ? c.candidates.map((x) => x.name).join(", ") : <Problem>Nobody</Problem>) },
                 { name: "Do", quiet: true, right: true, phone: true, cell: (c) => writes && <span className="row-actions"><Button small onClick={() => back.mutate(c)}>Not needed</Button><Button small onClick={() => setGiving(c)}>Choose someone</Button></span> },
               ]} /></div>
@@ -82,7 +82,7 @@ export function CoverBoard() {
           {done.length > 0 && (
             <Section title="Settled in the last two weeks">
               <List label="Settled" first="Class" rows={done} id={(c) => c.id} name={(c) => c.name} sub={(c) => `${longDay(c.on_date)}, ${span(c)}`} columns={[
-                { name: "What happened", phone: true, cell: (c) => (c.state === "taken" ? `${c.taken_by} teaches for ${c.asked_by}` : `${c.asked_by} teaches it`) },
+                { name: "What happened", phone: true, cell: (c) => (c.state === "taken" ? (c.asked_by ? `${c.taken_by} teaches for ${c.asked_by}` : `${c.taken_by} teaches it`) : c.asked_by ? `${c.asked_by} teaches it` : "Not needed") },
               ]} />
             </Section>
           )}
@@ -98,7 +98,7 @@ function Give({ c, onClose }: { c: Cover; onClose: () => void }) {
   const [who, setWho] = useState(c.candidates[0]?.id ?? "");
   const take = useChange((_: void, key) => ask(api.POST("/v1/cover/{id}/take", { params: { path: { id: c.id } }, headers: key, body: { instructor_id: who } })), (now) => { onClose(); return `${now.taken_by} teaches ${c.name}.`; });
   return (
-    <Dialog title={`Cover for ${c.asked_by}`} onClose={onClose}>
+    <Dialog title={c.asked_by ? `Cover for ${c.asked_by}` : `A coach for ${c.name}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!take.isPending) take.mutate(); }}>
         {take.error && <Failed error={take.error} />}
         <p>{c.name}, {longDay(c.on_date)}, {span(c)}.</p>

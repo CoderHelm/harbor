@@ -32,4 +32,10 @@ If the coach can teach after all, press **Not needed**.
 
 ## Longer absences
 
-Open the coach's page and add the days they are away. They are then not offered as free on those days.
+1. Open the coach's page and press **Add time away**.
+2. Choose the first and the last day.
+3. Press **Save time away**. Harbor says how many of their classes need someone else.
+
+The coach stays on those classes until someone else takes them, and is not offered as free on those days. Ask for cover for each class, or assign a coach. If the coach comes back sooner, press **Take back** beside the days, and the classes nobody took are theirs again.
+
+A coach is not paid for a class on a day they were away, when the absence was saved before the class began.

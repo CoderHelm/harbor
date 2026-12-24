@@ -156,7 +156,7 @@ function AwayForm({ i, today, onClose }: { i: Detail; today: string; onClose: ()
   const [first, setFirst] = useState<string | null>(shift(today, 1));
   const [last, setLast] = useState<string | null>(shift(today, 1));
   const [reason, setReason] = useState("");
-  const save = useChange((_: void, key) => ask(api.POST("/v1/instructors/{id}/away", { params: { path: { id: i.id } }, headers: key, body: { first_day: first!, last_day: last!, reason: reason || null } })), () => { onClose(); return `${i.name} is away then.`; });
+  const save = useChange((_: void, key) => ask(api.POST("/v1/instructors/{id}/away", { params: { path: { id: i.id } }, headers: key, body: { first_day: first!, last_day: last!, reason: reason || null } })), (now) => { onClose(); return now.uncovered ? `${i.name} is away then. ${now.uncovered === 1 ? "1 class needs" : `${now.uncovered} classes need`} someone else.` : `${i.name} is away then.`; });
   return (
     <Dialog title={`Time away for ${i.name}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>

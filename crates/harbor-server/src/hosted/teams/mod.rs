@@ -56,6 +56,14 @@ pub struct Team {
     /// The name of its database, and of the only user that can enter it.
     database: String,
     sign_in: Install,
+    /// Only while Harbor fills a new database with invented people, before the team has it.
+    invents: bool,
+}
+
+impl Team {
+    pub(crate) fn invents(&self) -> bool {
+        self.invents
+    }
 }
 
 pub type Later<T> = Pin<Box<dyn Future<Output = anyhow::Result<T>> + Send>>;
@@ -215,7 +223,7 @@ impl Teams {
         let Some(database) = row.database else { return Ok(None) };
         let origin = self.parts.base.of(&row.address);
         let sign_in = row.sign_in.map(|s| s.0).unwrap_or_default();
-        Ok(Some(Arc::new(Team { id: row.id, name: row.name, address: row.address, origin, database, sign_in })))
+        Ok(Some(Arc::new(Team { id: row.id, name: row.name, address: row.address, origin, database, sign_in, invents: false })))
     }
 
     /// Harbor for one team: its database, its files, its sign-in, its secrets.

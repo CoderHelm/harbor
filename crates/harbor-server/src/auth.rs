@@ -36,6 +36,7 @@ pub const PERMISSIONS: &[&str] = &[
     "billing.write",
     "billing.refund",
     "schedule.own",
+    "schedule.away",
     "schedule.read",
     "schedule.write",
     "bookings.write",
