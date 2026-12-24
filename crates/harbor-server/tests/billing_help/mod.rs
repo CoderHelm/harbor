@@ -55,7 +55,7 @@ pub async fn change(w: &World, n: usize, on: NaiveDate, what: What) -> Uuid {
 /// As soon as an answer of a provider is written down, this table can no longer be read.
 pub async fn away_after_the_answer(pool: &PgPool, table: &str) {
     let sql = format!(
-        "CREATE FUNCTION public.away() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN ALTER TABLE billing.{table} RENAME TO away; RETURN NULL; END $$;
+        "CREATE FUNCTION public.away() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN ALTER TABLE billing.{table} RENAME TO away; RETURN NULL; END $$;
          CREATE TRIGGER away AFTER UPDATE ON billing.provider_ask FOR EACH ROW EXECUTE FUNCTION public.away()"
     );
     sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(pool).await.unwrap();

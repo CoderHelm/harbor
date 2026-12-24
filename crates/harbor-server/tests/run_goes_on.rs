@@ -85,7 +85,7 @@ async fn all_once(w: &World, run: Uuid) {
 async fn breaks(w: &World, table: &str, payer: usize, what: &str) {
     let sql = format!(
         "CREATE SEQUENCE IF NOT EXISTS public.met;
-         CREATE OR REPLACE FUNCTION public.breaks() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.account_id = '{}' THEN {what} END IF; RETURN NEW; END $$;
+         CREATE OR REPLACE FUNCTION public.breaks() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN IF NEW.account_id = '{}' THEN {what} END IF; RETURN NEW; END $$;
          CREATE OR REPLACE TRIGGER breaks BEFORE INSERT ON {table} FOR EACH ROW EXECUTE FUNCTION public.breaks();",
         w.accounts[payer]
     );

@@ -4,7 +4,7 @@ pub mod club;
 pub mod provider;
 pub mod shape;
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -44,20 +44,27 @@ pub async fn program(app: &App) -> App {
     if app.team.is_some() || app.place.is_some() {
         return app.clone();
     }
-    static KNOWN: tokio::sync::Mutex<BTreeSet<String>> = tokio::sync::Mutex::const_new(BTreeSet::new());
+    // One for each database, with as many connections as the test itself may have.
+    static KNOWN: tokio::sync::Mutex<BTreeMap<(String, u32), PgPool>> = tokio::sync::Mutex::const_new(BTreeMap::new());
     let owner = app.pool.connect_options();
+    let (name, most) = (owner.get_database().unwrap().to_string(), app.pool.options().get_max_connections());
     let mut known = KNOWN.lock().await;
-    if known.insert(owner.get_database().unwrap().to_string()) {
+    if let Some(pool) = known.get(&(name.clone(), most)) {
+        return App { pool: pool.clone(), ..app.clone() };
+    }
+    if !known.keys().any(|k| k.0 == name) {
         // Every test has a database of its own, and all of them share the users of the server.
         let role = "DO $$ BEGIN CREATE ROLE harbor_app NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$";
         sqlx::raw_sql(role).execute(&app.pool).await.unwrap();
         harbor::db::grant(&app.pool).await.unwrap();
     }
-    drop(known);
-    // Closed with this copy of the program, so that the database can be removed after the test.
-    let pool = harbor::db::options(5)
+    // A connection is closed as soon as it is free, so that the database can be removed after the test.
+    let pool = harbor::db::options(most)
+        .acquire_timeout(app.pool.options().get_acquire_timeout())
         .after_connect(|db, _| Box::pin(async move { sqlx::query("SET ROLE harbor_app").execute(db).await.map(drop) }))
+        .after_release(|_, _| Box::pin(async { Ok(false) }))
         .connect_lazy_with(owner.as_ref().clone());
+    known.insert((name, most), pool.clone());
     App { pool, ..app.clone() }
 }
 
