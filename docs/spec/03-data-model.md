@@ -112,7 +112,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `hold_kind`, `space_hold`, `rental_request` | A room kept for upkeep, own use or a rental, and somebody asking to rent one | built |
 | `booking` | One person's place or wait in one session, how it is covered, and whether they came | built |
 | `pack`, `booking_block`, `document_on_file` | Sessions paid for ahead, a stop on booking, a paper handed in. These stand in until the catalog and documents modules own them | built |
-| `entitlement`, `plan_entitlement` | What a plan lets a person book. Stands in until the catalog owns it | built |
+| `entitlement` | What every plan lets a person book. Coaching is on the plan itself | built |
 | `instructor`, `instructor_club`, `instructor_hours`, `instructor_away` | Who teaches, at which clubs, when they can be booked and when they are away | built |
 | `qualification_kind`, `instructor_qualification` | A qualification, and who holds it at which level, for which club and until when | built |
 | `pay_rate`, `cover_request` | A dated rate, and a session offered to those who can take it | built |
