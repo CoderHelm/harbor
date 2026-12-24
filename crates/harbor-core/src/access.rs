@@ -419,8 +419,8 @@ mod tests {
         assert_eq!(read_code(&keys, &write_code(&other, who, now), 30, now).unwrap_err().reason, "unknown");
         let mut changed = code.into_bytes();
         changed[10] = if changed[10] == b'A' { b'B' } else { b'A' };
-        assert_eq!(read_code(&keys, &String::from_utf8(changed).unwrap(), 30, now).unwrap_err().reason, "unknown");
         let code = String::from_utf8(changed).unwrap();
+        assert_eq!(read_code(&keys, &code, 30, now).unwrap_err().reason, "unknown");
         assert_eq!(read_code(&keys, &code[..130], 30, now).unwrap_err().reason, "not_read", "the end is missing");
         for junk in ["", "HB1", "TW1000007", "HB1é"] {
             assert!(!is_code(junk) && read_code(&keys, junk, 30, now).is_err(), "{junk}");
