@@ -126,6 +126,16 @@ function members(q: URLSearchParams, clubs: Club[], today: string): Schemas["Rep
   };
 }
 
+/** Out of a hundred who join, so many are still there after 1, 3, 6, 12 and 24 months. */
+const stays = [[1, 0.97], [3, 0.9], [6, 0.81], [12, 0.68], [24, 0.52]] as const;
+function staying(clubs: Club[], today: string): Schemas["ReportStaying"] {
+  const over = new Date(`${add(today, -1)}T12:00:00Z`), first = (back: number) => new Date(Date.UTC(over.getUTCFullYear(), over.getUTCMonth() - back, 1)).toISOString().slice(0, 10);
+  return {
+    as_of: `${today}T22:51:40Z`, clubs: clubs.length, after: stays.map(([n]) => n), brought_in: 312 * clubs.length,
+    rows: Array.from({ length: 26 }, (_, n) => { const month = first(n), joined = sum(clubs, (c) => 110 + (h(c.id + month) % 90)); return { month, joined, stayed: stays.map(([after, part]) => (n > after ? Math.round(joined * (part - (h(month) % 5) / 100)) : null)) }; }),
+  };
+}
+
 /** What the server would answer under /v1/reports, for the clubs somebody may see. */
 export function reports(path: string, q: URLSearchParams, clubs: Club[], today: string): unknown {
   const scope = q.get("scope"), region = scope?.match(/^region:region-(\d+)$/)?.[1], all = clubs.filter((c) => !scope || (region ? c.id.startsWith(`club-${region}-`) : scope === `club:${c.id}`)), day = q.get("day") ?? add(today, -1);
@@ -134,6 +144,7 @@ export function reports(path: string, q: URLSearchParams, clubs: Club[], today: 
   if (path === "reports/unusual") return day === "2026-12-22" && all.some((c) => c.id === "club-0-6") ? [{ code: "cancelled", club_id: "club-0-6", unusual: "high" }] : [];
   if (path === "reports/attendance") return attendance(q, all, today);
   if (path === "reports/members") return members(q, all, today);
+  if (path === "reports/staying") return staying(all, today);
   if (path === "reports/rows/page") {
     const first = q.get("from"), by = q.get("by"), days = first ? Array.from({ length: (Date.parse(day) - Date.parse(first)) / 86_400_000 + 1 }, (_, n) => add(first, n)) : [day];
     const rows = all.flatMap((c) => days.flatMap((d) => rowsOf(q.get("number")!, c, d).map((r) => (first ? { ...r, id: `${r.id} ${d}` } : r)))).filter((r) => !by || keyOf(r, by) === q.get("key")).toSorted((a, b) => `${a.starts_local ?? ""} ${a.name}`.localeCompare(`${b.starts_local ?? ""} ${b.name}`)), from = Number(q.get("after") ?? 0), limit = Number(q.get("limit") ?? 100);

@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useToday } from "../../club";
@@ -11,6 +11,7 @@ import { type Col, ColumnsButton, Icon, Page, Panel, Slow, State, Table, useLayo
 import { change } from "./numbers";
 import { Rows } from "./rows";
 import { askedOf, Dates, earlierOf, OverTime, pointsOf, queryOf } from "./span";
+import { Staying } from "./staying";
 import "./reports.css";
 
 type Sums = Schemas["ReportMemberSums"];
@@ -24,8 +25,17 @@ const versus = (s: Sums, what: "members" | "joined" | "left") => (s.against ? ch
 const cell = (s: Sums, what: "members" | "joined" | "left") => <><b>{count(s[what])}</b><span className={versus(s, what) ? "by" : "by quiet"}>{versus(s, what) ?? "No data"}</span></>;
 const flow = (its: Day[]) => ({ now: its.reduce((n, d) => n + d.joined, 0), before: its.reduce((n, d) => n + d.left, 0), also: { count: its.at(-1)!.members, words: "memberships at the end" } });
 
-/** How many memberships there are, and which came and went in a span, by plan or club. */
+/** What there is to know about memberships: how many there are, who came and went, and how long they stay. */
 export function Members() {
+  const scope = useScope(), [params, setParams] = useSearchParams(), at = params.get("by");
+  const views: [key: string, name: string][] = [["plan", "By plan"], ...(scope.kind === "club" ? [] : [["club", "By club"] as [string, string]]), ["stay", "How long they stay"]], on = views.some(([k]) => k === at) ? at : "plan";
+  // The days stay when somebody goes from one to another and back.
+  const line = <nav className="view-line" aria-label="Views">{views.map(([k, name]) => <button type="button" key={k} aria-current={on === k ? "true" : undefined} onClick={() => setParams((p) => { for (const x of ["sort", "search", "open", "show"]) p.delete(x); if (k === "plan") p.delete("by"); else p.set("by", k); return p; }, { replace: true })}>{name}</button>)}</nav>;
+  return on === "stay" ? <Staying views={line} /> : <Counts key={on} views={line} />;
+}
+
+/** How many memberships there are, and which came and went in a span, by plan or club. */
+function Counts({ views }: { views: ReactNode }) {
   const scope = useScope(), today = useToday(), people = useMay("people.read");
   const [params, setParams] = useSearchParams();
   const put = (next: Record<string, string | undefined>) => setParams((p) => { for (const [k, v] of Object.entries(next)) if (v) p.set(k, v); else p.delete(k); return p; }, { replace: true });
@@ -53,7 +63,7 @@ export function Members() {
     answers: JSON.stringify(query), ready: r !== undefined, busy: old, error: undefined, again: () => void q.refetch(), loaded: () => rows,
   };
   return (
-    <Page title="Memberships" fill views={<nav className="view-line" aria-label="Split by">{(scope.kind === "club" ? ["plan" as const] : ["plan" as const, "club" as const]).map((b) => <button type="button" key={b} aria-current={by === b ? "true" : undefined} onClick={() => { setTyped(""); put({ by: b === "plan" ? undefined : b, sort: undefined, search: undefined, open: undefined, show: undefined }); }}>{ways[b].name}</button>)}</nav>}
+    <Page title="Memberships" fill views={views}
       actions={<Dates asked={when} put={put} today={today} shown={r} />}>
       <div className="report-top">
         <OverTime what="Joined and left" pair={{ also: "Memberships at the end" }} line={line} ready={r !== undefined} old={old} error={q.error} again={() => q.refetch()} about={span} names={["Joined", "Left"]} says={["joined", "left"]}
@@ -99,6 +109,6 @@ function Behind({ sums: s, earlier, moved, from, to }: { sums: Sums; earlier: st
   return <><dl className="report-facts sum">{list(adds)}</dl><dl className="report-facts">{list(more)}</dl></>;
 }
 
-function Who({ shown, put, children }: { shown: "joined" | "left"; put: (next: Record<string, string | undefined>) => void; children: (number: string) => React.ReactNode }) {
+function Who({ shown, put, children }: { shown: "joined" | "left"; put: (next: Record<string, string | undefined>) => void; children: (number: string) => ReactNode }) {
   return <><nav className="view-line" aria-label="Who">{(["joined", "left"] as const).map((n) => <button type="button" key={n} aria-current={shown === n ? "true" : undefined} onClick={() => put({ show: n === "left" ? n : undefined })}>{n === "left" ? "Left" : "Joined"}</button>)}</nav>{children(shown)}</>;
 }

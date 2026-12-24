@@ -225,7 +225,7 @@ test("memberships add up from the first day to the last, and a row opens who joi
   }
   // At one club those who moved to another are in the sum as well, and the clubs are no split.
   await open(page, { path: "/reports/members", at: "club-0-6" });
-  await expect(page.getByRole("navigation", { name: "Split by" }).getByRole("button")).toHaveCount(1);
+  await expect(page.getByRole("navigation", { name: "Views" }).getByRole("button")).toHaveText(["By plan", "How long they stay"]);
   await page.getByRole("button", { name: /^All together/ }).click();
   const club = await facts();
   expect(club["Moved from or to another club"]).toBe("\u22123");
@@ -261,4 +261,19 @@ test("a split that cannot show every span says so before it is chosen, and never
   await expect(page).toHaveURL(/days=7/);
   await expect(page.locator("[role=columnheader]").first()).toContainText("Coach");
   expect(refused).toEqual([]);
+});
+
+test("how long members stay is said by the month they joined, and never before the time is over", async ({ page }) => {
+  await open(page, { path: "/reports/members?days=84" });
+  await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "How long they stay" }).click();
+  const rows = page.locator(".report-stay tbody tr");
+  await expect(rows).toHaveCount(26);
+  // This month and the one before cannot know who stays yet.
+  for (const [n, not] of [[0, 5], [1, 5], [2, 4], [25, 0]] as const) await expect(rows.nth(n).getByText("Not over yet")).toHaveCount(not);
+  const [joined, first] = await rows.nth(25).locator("td").evaluateAll((its) => its.map((x) => x.textContent ?? ""));
+  expect(big(first!.split("%")[0])).toBe(Math.round((big(first!.split("%")[1]) / big(joined)) * 100));
+  await expect(page.getByText(/78,000 memberships brought in from another system are not counted/)).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
+  await page.getByRole("button", { name: "By plan" }).click();
+  await expect(page).toHaveURL(/days=84/);
 });
