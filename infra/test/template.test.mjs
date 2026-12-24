@@ -442,6 +442,15 @@ test("one mail says that an alarm is over, and an update sends none about the ot
   assert.ok(AlertsPolicy.Properties.PolicyDocument.Statement.every((s) => s.Condition && s.Action === "sns:Publish"));
 });
 
+test("every statement about who may write to a topic has a name of its own, or AWS refuses the topic", () => {
+  const policies = of("AWS::SNS::TopicPolicy");
+  assert.ok(policies.length);
+  for (const [id, p] of policies) {
+    const names = p.Properties.PolicyDocument.Statement.map((s) => s.Sid);
+    assert.ok(names.every(Boolean) && new Set(names).size === names.length, id);
+  }
+});
+
 test("a failure of the billing work calls for itself, and not a second time with the rest", () => {
   const filters = of("AWS::Logs::MetricFilter").map(([, f]) => [f.Properties.MetricTransformations[0].MetricName, f.Properties.FilterPattern]);
   assert.ok(filters.some(([name, says]) => name === "billing_work" && says === '{ $.fields.alarm = "billing_work" }'));
