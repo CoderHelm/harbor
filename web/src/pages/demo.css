@@ -3,6 +3,6 @@
 .so-far { display: flex; align-items: center; gap: 16px; margin-top: 28px; } .so-far span { flex: none; min-width: 3ch; text-align: right; }
 .drop > .quiet { max-width: 44ch; } .drop .demo-files { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; margin-top: 14px; }
 @media (max-width: 820px) {
-  .demo-bar > div { flex-wrap: wrap; padding-block: 8px; } .demo-bar p { flex: 1 0 100%; } .demo-bar .link, .drop .demo-files > * { display: inline-flex; align-items: center; min-height: 40px; } .demo-bar span + .link { margin-left: auto; }
+  .demo-bar > div { flex-wrap: wrap; row-gap: 0; padding-block: 10px 2px; } .demo-bar .if-room { display: none; } .demo-bar p { flex: 1 0 100%; } .demo-bar .link, .drop .demo-files > * { display: inline-flex; align-items: center; min-height: 40px; } .demo-bar span + .link { margin-left: auto; }
   .demo-door main { padding-top: 48px; } .demo-door .actions .button { width: 100%; }
 }

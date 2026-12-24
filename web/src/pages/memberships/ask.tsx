@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import api, { ask, Failure, once, type Schemas, sure } from "../../api";
+import api, { ask, Failure, once, spent, type Schemas, sure } from "../../api";
 import { date, local } from "../../format";
 import { Button, Choose, DateField, Dialog, Field, MoneyField, Problem, TextButton, Tick, toast } from "../../ui";
 import { type Held, seen, useChoices, useFresh, useSettled, useUndo, type Wanted } from "./data";
@@ -63,7 +63,7 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   const save = useMutation({
     mutationFn: () => sure(() => api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, shown!.version), headers: key, body: { ...JSON.parse(text!), reason, waive } })),
     onSuccess: (made) => { fresh(); toast(said?.(shown!) ?? `${made.title}, from ${date(made.on)}.`, () => undo(made)); onClose(); },
-    onError: (e) => { Object.assign(key, once()); if (e instanceof Failure && e.status === 412) void effect.refetch(); },
+    onError: (e) => { if (spent(e)) Object.assign(key, once()); if (e instanceof Failure && e.status === 412) void effect.refetch(); },
   });
   const failed = (save.error ?? (wish ? effect.error : null)) as Error | null;
   const [placed] = useState(() => new Set<string>(["reason", "waive"]));

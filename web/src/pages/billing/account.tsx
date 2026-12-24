@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
-import { date, moment, money } from "../../format";
+import { useZone } from "../../club";
+import { date, dayIn, moment, money } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
 import { howMuch } from "./share";
@@ -22,6 +23,39 @@ export function MemberPayments({ person }: { person: string }) {
   return q.data.map((a) => <One key={a.id} account={a} many={q.data.length > 1} />);
 }
 
+/** What is still owed for: the charges that payments have not reached, the oldest last. */
+function unpaid(a: Account) {
+  let left = a.owes_minor;
+  const out: Schemas["AccountEntry"][] = [];
+  for (const e of a.entries) if (left > 0 && e.amount_minor > 0) { out.push(e); left -= e.amount_minor; }
+  return out;
+}
+
+/** The box on a member's page: how much, what for, since when, and taking a payment. */
+export function Owes({ person, account: b, many: several, label, children }: { person: string; account: Schemas["Account"]; many: boolean; label: string; children?: ReactNode }) {
+  const [paying, setPaying] = useState(false);
+  const q = useQuery({ queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })) });
+  const a = q.data?.find((x) => x.id === b.id), can = useCan(a?.club_id ?? "");
+  const charges = a ? unpaid(a) : [], oldest = charges.at(-1);
+  // The ledger has the day something was written down. Since when it is owed only the debt knows, and of an amount brought over from another system nobody does.
+  const from = a?.debt?.opened_on, one = charges.length === 1;
+  const what = oldest && [one ? named(oldest) : `${charges.length} charges, the first ${lower(named(oldest))}`, from ? `owed since ${date(from)}.` : `${oldest.kind === "opening" ? "on" : "of"} ${date(oldest.on)}.`].join(from ? ", " : " ");
+  return (
+    <>
+      <Now label={label} problem title={`Owes ${money(b.owes_minor, b.currency)}${several ? ` at ${b.club}` : ""}`} action={a && can("billing.write") && <Button kind="blue" onClick={() => setPaying(true)}>Take payment</Button>}>
+        {q.isPending ? <p><span className="soon" aria-hidden="true" /></p> : (what || a?.debt) && <p>{[what, a?.debt && happening(a.debt)].filter(Boolean).join(" ")}</p>}
+        {children}
+      </Now>
+      {paying && a && <TakePayment account={a} onClose={() => setPaying(false)} />}
+    </>
+  );
+}
+
+const lower = (text: string) => text[0]!.toLowerCase() + text.slice(1);
+const named = (e: Schemas["AccountEntry"]) => `${kinds[e.kind] ?? e.memo ?? e.kind}${e.label ? ` ${e.kind === "payment" ? `by ${how[e.label]?.toLowerCase() ?? e.label}` : e.label}` : ""}`;
+/** Where the collecting of a debt stands. Empty when nothing was tried and nothing is planned. */
+const happening = (d: NonNullable<Account["debt"]>) => [d.in_flight ? "A payment is on its way." : d.last_text, d.promised_on ? `Promised for ${date(d.promised_on)}.` : d.next_action === "retry" && d.next_on && `The next try is on ${date(d.next_on)}.`].filter(Boolean).join(" ");
+
 function One({ account: a, many }: { account: Account; many: boolean }) {
   const [asking, setAsking] = useState<"pay" | "store" | "credit" | "card" | "agreed" | "link">(), [open, setOpen] = useState<string>(), [removing, setRemoving] = useState<Schemas["Method"]>(), [waiving, setWaiving] = useState<Schemas["BookingFee"]>();
   const c = a.currency, close = () => setAsking(undefined), can = useCan(a.club_id), writes = can("billing.write");
@@ -33,7 +67,7 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
     <>
       <Now label="Balance" problem={a.owes_minor > 0} title={a.owes_minor > 0 ? `Owes ${money(a.owes_minor, c)}` : a.credit_minor > 0 ? `${money(a.credit_minor, c)} in credit` : "Nothing due"} action={actions}>
         {many && <p>{a.club}</p>}
-        {a.debt && <p>{a.debt.in_flight ? "A payment is on its way." : a.debt.last_text ?? `Since ${date(a.debt.opened_on)}.`}{a.debt.promised_on ? ` Promised for ${date(a.debt.promised_on)}.` : a.debt.next_action === "retry" && a.debt.next_on ? ` The next try is on ${date(a.debt.next_on)}.` : ""}</p>}
+        {a.debt && <p>{a.debt.in_flight ? "A payment is on its way." : a.debt.last_text ?? `Since ${date(a.debt.opened_on!)}.`}{a.debt.promised_on ? ` Promised for ${date(a.debt.promised_on)}.` : a.debt.next_action === "retry" && a.debt.next_on ? ` The next try is on ${date(a.debt.next_on)}.` : ""}</p>}
         {a.debt?.to_say && !a.debt.in_flight && <p>What to tell them: {a.debt.to_say}</p>}
         {a.blocked_since && <p>Blocked at the door since {date(a.blocked_since)}.</p>}
         <WhoCan to="take a payment, give credit or change a card" needs={["billing.write"]} club={a.club_id} />
@@ -143,7 +177,7 @@ function Remove({ method: m, others, busy, error, onYes, onClose }: { method: Sc
 
 /** A link with which the payer pays what is due by themselves. */
 function PayLink({ account: a, onClose }: { account: Account; onClose: () => void }) {
-  const [kind, setKind] = useState("card");
+  const [kind, setKind] = useState("card"), zone = useZone(a.club_id);
   const make = useDo((_: void, key) => ask(api.POST("/v1/billing/accounts/{id}/pay-link", { params: { path: { id: a.id } }, headers: key, body: { kind } })));
   const l = make.data;
   const copy = () => navigator.clipboard.writeText(l!.url).then(() => toast("Copied."), () => toast("Copy it by hand."));
@@ -158,7 +192,7 @@ function PayLink({ account: a, onClose }: { account: Account; onClose: () => voi
         </form>
       ) : (
         <>
-          <p>{money(l.amount_minor, l.currency)} is due now. The link is shown this once and works until {date(l.expires_at.slice(0, 10))}. A link made before stops working.</p>
+          <p>{money(l.amount_minor, l.currency)} is due now. The link is shown this once and works {zone ? `until ${date(dayIn(l.expires_at, zone))}` : "for 30 days"}. A link made before stops working.</p>
           <p className="links-made"><code>{l.url}</code></p>
           <footer><Button onClick={onClose}>Close</Button><Button kind="main" onClick={copy}>Copy the link</Button></footer>
         </>
