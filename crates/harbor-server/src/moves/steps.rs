@@ -118,6 +118,14 @@ fn count(n: i64, one: &str, many: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
 }
 
+/// The first five names, and how many more.
+fn named(mut names: Vec<String>) -> String {
+    names.dedup();
+    let more = if names.len() > 5 { format!(" and {} more", names.len() - 5) } else { String::new() };
+    names.truncate(5);
+    names.join(", ") + &more
+}
+
 /// The money of this club and all rows agree. Another club's trouble does not hold this one up.
 fn agrees(proof: &Reconcile, club: &str) -> bool {
     proof.left_over.iter().all(|l| l.club != club)
@@ -223,15 +231,24 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     for m in billing.open {
         way(&mut prove, "billing", m);
     }
+    let unsaid = match about.club_id {
+        Some(club) => joins::unanswered(db, club, about.id).await?,
+        None => Vec::new(),
+    };
+    if !unsaid.is_empty() {
+        let names = named(unsaid.iter().map(|u| u.name.clone()).collect());
+        prove.evidence += &format!(
+            " {} no last billed day: {names}. Harbor charges nobody here until somebody says who billed them.",
+            count(unsaid.len() as i64, "membership has", "memberships have")
+        );
+    }
     let (billing_done, billing_evidence) = (prove.done, prove.evidence.clone());
     let endless = match about.club_id {
         Some(club) => joins::endless_freezes(db, club).await?,
         None => Vec::new(),
     };
     if !endless.is_empty() {
-        let more = if endless.len() > 5 { format!(" and {} more", endless.len() - 5) } else { String::new() };
-        let names = endless.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
-        prove.evidence += &format!(" Frozen with no last day, so nobody bills them until somebody ends the freeze: {names}{more}.");
+        prove.evidence += &format!(" Frozen with no last day, so nobody bills them until somebody ends the freeze: {}.", named(endless));
     }
     steps.push(prove);
 

@@ -30,7 +30,10 @@ export function MemberBookings({ person }: { person: { id: string; first_name: s
   const when = (b: Booking) => <>{longDay(dayOf(b.starts_local))}<small>{span(b)}</small></>;
   const moment = (b: Booking) => <span className="on-phone">{longDay(dayOf(b.starts_local))}, {span(b)}</span>;
   const place = (b: Booking) => (b.state === "waiting" ? `Number ${b.waitlist_position} on the waitlist` : b.spot ? `Spot ${b.spot}` : "Booked");
-  const until = (b: Booking) => b.state !== "waiting" && !b.enrolment_id && `Free to cancel until ${clubMoment(b.free_until, clubs.find((c) => c.name === b.club)?.time_zone)}`;
+  const until = (b: Booking) => {
+    const zone = clubs.find((c) => c.name === b.club)?.time_zone;
+    return b.state !== "waiting" && !b.enrolment_id && zone && `Free to cancel until ${clubMoment(b.free_until, zone)}`;
+  };
   if (!upcoming.length && !past.length && !packs.length && !levels.length) return <><Empty title="Nothing booked yet" action={books && <Button onClick={() => setTiming(true)}>Book time with a coach</Button>}>To book {person.first_name} into a class, open it in the <Link className="link" to="/schedule">timetable</Link>.</Empty>{book}</>;
   return (
     <>

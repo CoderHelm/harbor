@@ -167,6 +167,12 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
         let list = desk.get(&format!("{path}?club_id={}", there.club)).await.body.to_string();
         assert!(!there.accounts.iter().chain(&here.accounts).any(|a| list.contains(&s(*a))), "{path} of the other club: {list}");
     }
+    // The line of a club says what its own page says, and nobody sees the line of another club.
+    let lines = desk.get("/v1/billing/clubs").await.body;
+    let line = &lines[0];
+    assert_eq!((lines.as_array().map(Vec::len), &line["club_id"], &line["run"]["id"]), (Some(1), &json!(here.club), &json!(own_run)), "{lines}");
+    let page = desk.get(&format!("/v1/billing?club_id={}", here.club)).await.body;
+    assert_eq!((line["debts"].as_i64(), &line["debts_minor"], &line["unmatched"]), (Some(1), &page["debts_minor"], &page["unmatched"]), "{line}");
     let bill = async |w: &billing_help::World, amount_minor: i64| {
         let account = id(&w.done("POST", "/v1/billing/accounts", json!({ "club_id": w.club, "company_id": company })).await);
         w.done("POST", "/v1/invoices", json!({ "account_id": account, "lines": [{ "description": "Lockers", "amount_minor": amount_minor }] })).await;
@@ -175,4 +181,11 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
     bill(&there, 5_000).await;
     let owes = |list: &Value| list.as_array().unwrap().iter().find(|c| c["id"] == json!(company)).unwrap()["owes_minor"].as_i64().unwrap();
     assert_eq!((owes(&desk.get("/v1/billing/companies").await.body), owes(&there.get("/v1/billing/companies").await)), (2_000, 7_000));
+
+    // Cash waits to be taken to the bank, and an address nobody wrote down is missing.
+    let cash = json!({ "account_id": here.accounts[1], "amount_minor": 700, "how": "cash" });
+    here.done("POST", "/v1/payments", cash).await;
+    sqlx::query("UPDATE billing.club_settings SET address = NULL WHERE club_id = $1").bind(here.club).execute(&app.pool).await.unwrap();
+    let line = desk.get("/v1/billing/clubs").await.body[0].clone();
+    assert_eq!((line["to_deposit"].as_i64(), line["to_deposit_minor"].as_i64(), &line["missing"]), (Some(1), Some(700), &json!(["address"])), "{line}");
 }

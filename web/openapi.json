@@ -2389,6 +2389,29 @@
         ]
       }
     },
+    "/v1/billing/clubs": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "The billing of every club, each with its newest run and what waits there.",
+        "operationId": "listBillingClubs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClubBilling"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/billing/companies": {
       "get": {
         "tags": [
@@ -2537,7 +2560,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Everyone who owes something that is due.",
+        "summary": "Everyone with something that is not paid. The filters find only what is being collected.",
         "operationId": "findDebts",
         "parameters": [
           {
@@ -13277,6 +13300,74 @@
         ]
       }
     },
+    "/v1/imports/{id}/arrivals": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again.",
+        "operationId": "settleArrivals",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArrivalChoices"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Import"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/imports/{id}/check": {
       "post": {
         "tags": [
@@ -23002,6 +23093,18 @@
         ],
         "summary": "How the clubs stand today.",
         "operationId": "readOverview",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "description": "Counts what needs someone at this club only. The rest stays about every club.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Done",
@@ -32691,6 +32794,114 @@
           }
         }
       },
+      "Arrival": {
+        "type": "object",
+        "description": "A new membership at a club that Harbor charges.",
+        "required": [
+          "number",
+          "person",
+          "plan",
+          "amount_minor",
+          "currency",
+          "cadence",
+          "starts_on"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What Harbor would charge."
+          },
+          "billed_through": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last billed day in the files. Without one Harbor charges from the day it begins."
+          },
+          "cadence": {
+            "type": "string",
+            "description": "`monthly`, `yearly` or `once`."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "membership_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The other one, when it is in Harbor already."
+          },
+          "number": {
+            "type": "string",
+            "description": "Its number in the files."
+          },
+          "other": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The number of one that covers the same person on the same plan and the same days, which may be this one.\nIts id in Harbor when it has no number there."
+          },
+          "other_starts_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "person": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "ArrivalChoice": {
+        "type": "object",
+        "required": [
+          "number",
+          "same"
+        ],
+        "properties": {
+          "number": {
+            "type": "string"
+          },
+          "other": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The other number, when one was named."
+          },
+          "same": {
+            "type": "boolean",
+            "description": "False when Harbor may charge for it. True when both are one membership. The old number then takes the new one, and the later last billed day stays."
+          }
+        }
+      },
+      "ArrivalChoices": {
+        "type": "object",
+        "required": [
+          "choices"
+        ],
+        "properties": {
+          "choices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArrivalChoice"
+            }
+          }
+        }
+      },
       "Arrived": {
         "type": "object",
         "required": [
@@ -33000,11 +33211,13 @@
         ],
         "properties": {
           "code": {
-            "type": "string"
+            "type": "string",
+            "description": "The `standing` that finds these people."
           },
           "count": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "How many people it finds, counted up to 1,000."
           }
         }
       },
@@ -34944,6 +35157,85 @@
             "type": "string"
           }
         }
+      },
+      "ClubBilling": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Waits"
+          },
+          {
+            "type": "object",
+            "required": [
+              "club_id",
+              "club",
+              "currency",
+              "late",
+              "to_deposit",
+              "to_deposit_minor",
+              "missing",
+              "left_out"
+            ],
+            "properties": {
+              "club": {
+                "type": "string"
+              },
+              "club_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "currency": {
+                "type": "string"
+              },
+              "last_payout_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "late": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Card and bank payments that no payout has named, though the provider usually needs less time."
+              },
+              "left_out": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LeftOutOfRun"
+                },
+                "description": "Whoever a run left out because something went wrong, until they are billed or owe nothing for these days."
+              },
+              "missing": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "What the club has not set up yet: `provider` or `address`."
+              },
+              "run": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RunRow",
+                    "description": "The newest billing run."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to_deposit": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Cash, checks and wires that are in no deposit, and what they come to."
+              },
+              "to_deposit_minor": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          }
+        ],
+        "description": "The billing of one club in a line."
       },
       "ClubDifference": {
         "type": "object",
@@ -37304,7 +37596,7 @@
           "left": {
             "type": "integer",
             "format": "int64",
-            "description": "Not about anyone who was chosen."
+            "description": "Not about anyone who was chosen, or the same membership under a second number."
           },
           "missing": {
             "type": "integer",
@@ -37327,6 +37619,13 @@
           "updated": {
             "type": "integer",
             "format": "int64"
+          },
+          "waiting": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Arrival"
+            },
+            "description": "New memberships that Harbor would charge for. They stay out until a person says so."
           }
         }
       },
@@ -37567,19 +37866,19 @@
       "Debt": {
         "type": "object",
         "required": [
-          "id",
           "club_id",
           "club",
           "account_id",
+          "open_minor",
           "due_minor",
           "currency",
-          "opened_on",
-          "days",
+          "by_invoice",
           "promises_broken",
           "method_expired",
           "in_flight",
           "tries",
           "needs_person",
+          "ask_for_card",
           "version"
         ],
         "properties": {
@@ -37587,12 +37886,20 @@
             "type": "string",
             "format": "uuid"
           },
+          "ask_for_card": {
+            "type": "boolean",
+            "description": "Whether another way to pay has to be asked for: there is none, or this one cannot be charged. Not for who pays by invoice, or while a promise or a payment is open."
+          },
           "blocked_since": {
             "type": [
               "string",
               "null"
             ],
             "format": "date"
+          },
+          "by_invoice": {
+            "type": "boolean",
+            "description": "The club sends invoices, and does not charge a card or a bank account."
           },
           "cannot_charge": {
             "type": [
@@ -37619,7 +37926,10 @@
             "type": "string"
           },
           "days": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32"
           },
           "due_minor": {
@@ -37628,8 +37938,12 @@
             "description": "What should have been paid by now."
           },
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The debt, once Harbor collects it. Empty while it does not, and `waits` says why."
           },
           "in_flight": {
             "type": "boolean",
@@ -37646,7 +37960,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "What became of the last card or bank payment. `returned` when it was paid and the money was taken back."
           },
           "last_text": {
             "type": [
@@ -37672,17 +37987,27 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The next step that will be taken. Trying again is left out when it could not take any money."
           },
           "next_on": {
             "type": [
               "string",
               "null"
             ],
-            "format": "date"
+            "format": "date",
+            "description": "The day of the next step. While it `waits`, the day it is due or the day the steps begin. Empty when that is not known."
+          },
+          "open_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "All that is not paid, with what is not due yet."
           },
           "opened_on": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date"
           },
           "payer": {
@@ -37737,6 +38062,13 @@
             "type": "integer",
             "format": "int32"
           },
+          "waits": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why nothing is done about it yet: `payment` is on its way, `run` for a billing run that is not finished, `not_ours` when Harbor\nmay not charge them, `not_due`, or `grace` for the days a club waits after the day it was due. Empty once it is collected."
+          },
           "write_off": {
             "type": [
               "object",
@@ -37777,12 +38109,19 @@
         "required": [
           "debts",
           "count",
+          "people",
+          "companies",
           "total"
         ],
         "properties": {
-          "count": {
+          "companies": {
             "type": "integer",
             "format": "int64"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many accounts. Somebody can have one at each club."
           },
           "debts": {
             "type": "array",
@@ -37790,12 +38129,17 @@
               "$ref": "#/components/schemas/Debt"
             }
           },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many people and how many companies those accounts belong to."
+          },
           "total": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Sum"
             },
-            "description": "All of them together, by currency."
+            "description": "All that is not paid, by currency."
           }
         }
       },
@@ -37974,7 +38318,7 @@
           },
           "again": {
             "type": "boolean",
-            "description": "Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice."
+            "description": "Take the same amount although it was taken from them in the last ten minutes. With an invoice, one for another invoice does not count."
           },
           "amount_minor": {
             "type": "integer",
@@ -37998,7 +38342,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice."
+            "description": "What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken."
           }
         }
       },
@@ -40679,9 +41023,17 @@
           "mapped",
           "whole",
           "held_why",
+          "charged_there",
           "created_at"
         ],
         "properties": {
+          "charged_there": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Clubs of this source where Harbor charges nobody, because the system before still does until somebody switches."
+          },
           "chosen": {
             "oneOf": [
               {
@@ -42871,6 +43223,7 @@
         "required": [
           "payouts",
           "problems",
+          "reports",
           "late",
           "by_hand",
           "deposits"
@@ -42894,7 +43247,7 @@
             "items": {
               "$ref": "#/components/schemas/Waiting"
             },
-            "description": "Card and bank payments that no payout has held after a week."
+            "description": "Card and bank payments that no payout has named, though the provider usually needs less time."
           },
           "payouts": {
             "type": "array",
@@ -42907,6 +43260,10 @@
             "items": {
               "$ref": "#/components/schemas/PayoutLine"
             }
+          },
+          "reports": {
+            "type": "boolean",
+            "description": "Whether the provider has reported a payout with a payment in it. Until then nobody can say what is `late`."
           }
         }
       },
@@ -45754,7 +46111,7 @@
           },
           "again": {
             "type": "boolean",
-            "description": "Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice."
+            "description": "Take the same amount although it was taken from them in the last ten minutes. With an invoice, one for another invoice does not count."
           },
           "amount_minor": {
             "type": "integer",
@@ -45794,7 +46151,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice."
+            "description": "What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken."
           },
           "received_on": {
             "type": [
@@ -48316,7 +48673,8 @@
         "required": [
           "id",
           "name",
-          "state"
+          "state",
+          "no_last_day"
         ],
         "properties": {
           "id": {
@@ -48332,6 +48690,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "no_last_day": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Their plans that came without a last billed day. Harbor charges nobody here until somebody has said who billed them."
           },
           "person_id": {
             "type": [
@@ -52556,7 +52921,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "How many memberships were neither billed nor excused when it ended. `checkBillingRun` lists them."
+            "description": "How many things somebody has to look at when it ended: who was not billed or did not pay, credit nobody uses, days that changed and booking fees. `checkBillingRun` lists them."
           },
           "needs_approval": {
             "type": "boolean",
@@ -56511,6 +56876,14 @@
           "taken_on": {
             "type": "string",
             "format": "date"
+          },
+          "usual_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long the provider usually takes to pay out at this club. Empty for money that does not go through one."
           }
         }
       },
@@ -56537,7 +56910,7 @@
           "debts": {
             "type": "integer",
             "format": "int64",
-            "description": "Debts that are open, and what is due on them."
+            "description": "Accounts with something that is not paid, and all of it, with what is not due yet."
           },
           "debts_minor": {
             "type": "integer",

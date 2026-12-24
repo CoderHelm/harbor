@@ -755,6 +755,20 @@ async fn a_club_that_another_system_still_runs_is_left_alone(pool: PgPool) {
     let before = c.post("/v1/price-increases", None, ask(500)).await.body;
     assert_eq!((before["waiting"].as_i64(), before["left_out"].as_i64()), (Some(3), Some(0)), "{before}");
 
+    // Its members are read by last name, also a page at a time.
+    let members = format!("/v1/price-increases/{}/members", before["id"].as_str().unwrap());
+    let all = c.desk.get(&members).await.body;
+    let last = |m: &Value| m["person"].as_str().unwrap().rsplit(' ').next().unwrap().to_lowercase();
+    assert!(all.as_array().unwrap().len() == 3 && all.as_array().unwrap().is_sorted_by_key(last), "{all}");
+    let mut paged = Vec::new();
+    while paged.len() < 3 {
+        let after = paged.last().map(|m: &Value| format!("&after={}", m["membership_id"].as_str().unwrap())).unwrap_or_default();
+        let page = c.desk.get(&format!("{members}?limit=1{after}")).await.body;
+        assert_eq!(page.as_array().map(Vec::len), Some(1), "{page}");
+        paged.push(page[0].clone());
+    }
+    assert_eq!(all, Value::Array(paged));
+
     runs_there(&c, Some(SOUTH)).await;
     let was = c.row(&south).await;
     c.settle(1).await;

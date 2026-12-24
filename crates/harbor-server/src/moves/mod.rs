@@ -157,10 +157,13 @@ pub async fn loaded(db: &mut PgConnection, batch: Uuid, source: &str) -> Result<
         "UPDATE platform.move m SET club_id = c.id, updated_at = now(), version = m.version + 1
          FROM platform.club c JOIN platform.import_record r ON r.file = 'clubs' AND r.target_id = c.id
          WHERE m.club_id IS NULL AND m.state = 'preparing' AND m.source = $1 AND r.source = $1 AND lower(c.name) = lower(m.name)
+           -- a club that Harbor charges is given back by a person, never by a load
+           AND NOT billing.charged_here(c.id, $2)
            AND NOT EXISTS (SELECT 1 FROM platform.move o WHERE o.club_id = c.id AND o.state IN ('preparing', 'switched'))
          RETURNING m.id, c.id",
     )
     .bind(source)
+    .bind(batch)
     .fetch_all(&mut *db)
     .await?;
     for (_, club) in new {

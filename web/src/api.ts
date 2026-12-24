@@ -17,6 +17,13 @@ export class Failure extends Error {
   }
 }
 
+/**
+ * Whether the key of a change cannot be sent again. Only then, and after a success, does the next press get a new one.
+ * A change that Harbor refused leaves nothing behind, so its key is still good. And no other failure says whether an
+ * earlier try went through: its answer may have been lost, and this one turned away before Harbor saw it.
+ */
+export const spent = (e: unknown) => e instanceof Failure && e.kind === "key_reused";
+
 type Reply<T> = { data?: T; error?: unknown; response: Response };
 
 /** The answer, or a Failure. */
@@ -30,6 +37,7 @@ export async function ask<T>(request: Promise<Reply<T>>): Promise<T> {
   if (reply.response.ok) return reply.data as T;
   const problem = (reply.error ?? {}) as Partial<Schemas["Problem"]>;
   if (problem.type === "locked" || problem.type === "signed_out" || problem.type === "checking") window.dispatchEvent(new CustomEvent("harbor-door", { detail: problem.type }));
+  if (problem.type === "key_reused") problem.detail = "An earlier try went through, with other details than these. Look at what was saved before you do this too.";
   throw new Failure(problem.detail ?? "Something went wrong. Try again.", reply.response.status, problem.field, problem.type);
 }
 
@@ -57,5 +65,7 @@ export const queries = new QueryClient({
       staleTime: 15_000,
       retry: (count, error) => (error instanceof Failure && error.kind === "checking" ? count < 20 : count < 2 && !(error instanceof Failure && error.status >= 400 && error.status < 500)),
     },
+    // A change is only ever sent again by a person.
+    mutations: { retry: false },
   },
 });
