@@ -330,7 +330,7 @@ pub fn shopper(n: usize) -> String {
 pub(crate) fn program(path: &Path, clock: &Path) -> Result<Command> {
     let mut c = Command::new(path);
     let load = if cfg!(target_os = "macos") { "DYLD_INSERT_LIBRARIES" } else { "LD_PRELOAD" };
-    c.env(load, setting("PROOF_SHIFT")?).env("PROOF_CLOCK", clock).stdin(Stdio::null()).kill_on_drop(true);
+    c.env(load, setting("PROOF_SHIFT")?).env("PROOF_CLOCK", clock).env("PROOF_FILES", "yes").stdin(Stdio::null()).kill_on_drop(true);
     Ok(c)
 }
 
