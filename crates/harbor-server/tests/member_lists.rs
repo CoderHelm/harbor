@@ -520,7 +520,10 @@ async fn records_of_every_kind_are_found_by_what_they_say(pool: PgPool) {
         here["total"]["count"],
         number(
             &pool,
-            &format!("SELECT count(DISTINCT item_id) FROM catalog.version WHERE kind = 'price' AND (cardinality(clubs) = 0 OR '{club}' = ANY(clubs))")
+            &format!(
+                "SELECT count(*) FROM (SELECT DISTINCT ON (item_id) clubs, retires FROM catalog.standing_version WHERE kind = 'price' AND (starts_on IS NULL OR starts_on <= platform.today(NULL))
+                   ORDER BY item_id, starts_on DESC NULLS LAST, number DESC) n WHERE NOT retires AND (cardinality(clubs) = 0 OR '{club}' = ANY(clubs))"
+            )
         )
         .await
     );
