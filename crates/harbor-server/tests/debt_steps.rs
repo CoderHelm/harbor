@@ -306,7 +306,13 @@ async fn done_as_before(w: &World, account: usize, day: i32, action: &str) {
 
 /// The tables as they were before the change that is tried here.
 const BEFORE: &str = "DROP TABLE billing.owing, billing.owing_rules CASCADE;
-    DROP FUNCTION billing.owing_changed, billing.owing_name, billing.owing_account, billing.owing_rules_changed, billing.keep_owing, billing.owing_off, billing.sure_until, billing.last_try CASCADE;
+    DO $$ DECLARE f regprocedure; BEGIN
+      FOR f IN SELECT oid::regprocedure FROM pg_proc WHERE pronamespace = 'billing'::regnamespace AND proname LIKE 'owing\\_%' LOOP
+        EXECUTE 'DROP FUNCTION ' || f || ' CASCADE';
+      END LOOP;
+    END $$;
+    DROP FUNCTION billing.keep_owing, billing.sure_until, billing.last_try, billing.try_allowed(uuid, text),
+      billing.not_tried(billing.debt_case, text), billing.needs_person(billing.debt_case, text) CASCADE;
     DROP FUNCTION billing.set_steps, billing.same_steps, billing.steps_left, billing.say_what_was_done CASCADE;
     ALTER TABLE billing.debt_step DROP COLUMN set_at, DROP COLUMN place, DROP COLUMN became;
     ALTER TABLE billing.debt_step_done DROP COLUMN action, DROP COLUMN message, DROP COLUMN after_days;
