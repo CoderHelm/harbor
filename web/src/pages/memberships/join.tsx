@@ -76,7 +76,7 @@ export function Join() {
             {q ? (
               <Facts rows={[
                 ["First payment", <>{money(q.first_minor, q.currency)}{q.first_until && <small>{date(q.starts_on)} to {date(q.first_until)}</small>}{q.company && <small>{q.company} pays {money(q.company_minor, q.currency)}</small>}</>],
-                ["Joining fee", q.joining_fee && (q.joining_fee.left_out ? "Left out" : <>{money(q.joining_fee.amount_minor, q.joining_fee.currency)}<small>Once, with the first bill</small></>)],
+                ["Joining fee", q.joining_fee && (q.joining_fee.left_out ? "Left out" : <>{money(q.joining_fee.amount_minor, q.joining_fee.currency)}, paid by {q.joining_fee.paid_by}<small>Once, with the first bill</small></>)],
                 ["After that", q.cadence !== "once" && <>{price(q.price_minor, q.currency, q.cadence)}{q.list_minor != null && q.list_minor !== q.price_minor && <small>The plan is {price(q.list_minor, q.currency, q.cadence)}</small>}</>],
                 ["Next payment", q.outlook.next_payment && q.outlook.next_payment.on > q.starts_on && <NextPayment of={q.outlook.next_payment} currency={q.currency} />],
                 ["Commitment", q.commitment_ends_on ? `Until ${date(q.commitment_ends_on)}` : "None"],

@@ -51,6 +51,8 @@ pub struct NewMembership {
 pub struct JoiningFee {
     pub amount_minor: i64,
     pub currency: String,
+    /// The name of the payer. They pay all of it, also when a company pays a part of the price.
+    pub paid_by: String,
     /// Set when somebody chose to sell it without the fee.
     pub left_out: bool,
 }
@@ -159,7 +161,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership, id
             warnings.push(format!("{name} is under 18 and nobody is recorded who can sign for them."));
         }
     }
-    person_name(db, ask.payer_id, "payer_id").await?;
+    let payer = person_name(db, ask.payer_id, "payer_id").await?;
     let account_id = account(db, ask.payer_id, ask.club_id, &terms.currency).await?;
     let (pays,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = $1 AND is_default)")
         .bind(account_id)
@@ -198,14 +200,15 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership, id
             return Err(Error::invalid("leave_out_joining_fee", "Say why the fee is left out."));
         }
     }
-    let mut joining =
-        terms.joining_minor.map(|amount_minor| JoiningFee { amount_minor, currency: terms.currency.clone(), left_out: ask.leave_out_joining_fee.is_some() });
+    let mut joining = terms.joining_minor.map(|amount_minor| JoiningFee {
+        amount_minor,
+        currency: terms.currency.clone(),
+        paid_by: payer,
+        left_out: ask.leave_out_joining_fee.is_some(),
+    });
     if joining.is_some() && billed_there(db, ask.club_id, account_id).await? {
         joining = None;
         warnings.push("Another system bills this payer, so Harbor does not ask for the joining fee, also not later.".into());
-    }
-    if joining.as_ref().is_some_and(|f| !f.left_out) && !shares.is_empty() {
-        warnings.push("The company pays no part of the joining fee.".into());
     }
     let charge =
         |f: &JoiningFee| Charge { on: starts_on, amount_minor: f.amount_minor, what: "joining".into(), change_id: id, tax_category: terms.joining_tax.clone() };

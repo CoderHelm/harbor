@@ -14,7 +14,7 @@ The membership starts on the day you choose, and you see the first payment befor
 3. Choose the first day, and who pays.
 4. If the plan covers more than one person, add the others.
 5. Write why they join, such as a visit or a friend.
-6. If the plan has a joining fee, it is under **What it costs**. To sell without it, tick **Without the joining fee** and say why.
+6. If the plan has a joining fee, **What it costs** says how much it is and who pays it. To sell without it, tick **Without the joining fee** and say why.
 7. Read **What it costs**, and press **Start the membership**.
 
 ![Selling a membership: the member, the club and the plans with their prices](../images/sell-light.webp)

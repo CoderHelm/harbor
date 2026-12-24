@@ -109,7 +109,7 @@ async fn it_is_on_the_first_bill_and_on_no_other(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
     let desk = Desk::open(&w).await;
     let seen = post(&desk.who, "/v1/memberships/preview", None, desk.wanted(&w, today(), json!({}))).await.body;
-    assert_eq!(seen["joining_fee"], json!({ "amount_minor": FEE, "currency": "USD", "left_out": false }));
+    assert_eq!(seen["joining_fee"], json!({ "amount_minor": FEE, "currency": "USD", "paid_by": "Ada0 Mossa", "left_out": false }));
     let next = &seen["outlook"]["next_payment"];
     assert_eq!(next["amount_minor"], json!(rest(today()) + FEE), "{next}");
     assert!(next["parts"].as_array().unwrap().iter().any(|p| (p["text"].as_str(), p["amount_minor"].as_i64()) == (Some("Joining fee"), Some(FEE))), "{next}");
@@ -313,6 +313,39 @@ async fn leaving_it_out_takes_a_person_with_the_right_and_a_reason(pool: PgPool)
         .await
         .unwrap();
     assert_eq!(noted["says"], json!("Without the joining fee of 50.00 USD: A friend"));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_person_pays_it_when_a_company_pays_part_of_the_price(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let desk = Desk::open(&w).await;
+    let (company, agreement) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query("INSERT INTO people.company (id, name) VALUES ($1, 'Gull Boatyard')").bind(company).execute(&w.pool).await.unwrap();
+    sqlx::query("INSERT INTO people.company_employee (id, company_id, person_id, name) VALUES (gen_random_uuid(), $1, $2, 'Ada0 Mossa')")
+        .bind(company)
+        .bind(desk.person)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO people.company_agreement (id, company_id, name, who_qualifies, basis_points, starts_on) VALUES ($1, $2, 'Half', 'Staff', 5000, '2020-01-01')")
+        .bind(agreement)
+        .bind(company)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let with = json!({ "agreement_id": agreement });
+    let seen = post(&desk.who, "/v1/memberships/preview", None, desk.wanted(&w, today(), with.clone())).await.body;
+    let theirs = seen["company_minor"].as_i64().unwrap();
+    assert!(theirs > 0, "{seen}");
+    assert_eq!((seen["joining_fee"]["amount_minor"].as_i64(), seen["joining_fee"]["paid_by"].as_str()), (Some(FEE), Some("Ada0 Mossa")));
+    let id = desk.sell(&w, today(), with).await;
+    bill(&w, 0).await;
+    bill(&w, 0).await;
+    let sql = "SELECT l.once_key IS NOT DISTINCT FROM 'once:' || l.membership_id, l.net_minor FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
+        JOIN billing.account a ON a.id = i.account_id WHERE l.membership_id = $1 AND (a.company_id IS NOT NULL) = $2 ORDER BY 1, 2";
+    let on_bill = async |company: bool| -> Vec<(bool, i64)> { sqlx::query_as(sql).bind(id).bind(company).fetch_all(&w.pool).await.unwrap() };
+    assert_eq!(on_bill(true).await, [(false, theirs)], "the company pays its part of the price and no fee");
+    assert_eq!(on_bill(false).await, [(false, rest(today()) - theirs), (true, FEE)], "the person pays the rest, and the fee once");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
