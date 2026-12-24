@@ -37,8 +37,6 @@ pub fn routes() -> Vec<Route> {
         ("pagePeople", May("people.read", Its), none()),
         ("markPeople", May("people.read", Its), none()),
         ("findPerson", May("people.read", Its), none()),
-        ("pagePlans", May("people.read", Its), none()),
-        ("markPlans", May("people.read", Its), none()),
         ("findPlan", May("people.read", Its), none()),
         ("readPerson", May("people.read", Its), none()),
         ("addPerson", May("people.write", Named), json!({ "first_name": "A", "last_name": "B", "home_club_id": NOBODY })),

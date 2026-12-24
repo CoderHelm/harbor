@@ -523,7 +523,7 @@ async fn records_of_every_kind_are_found_by_what_they_say(pool: PgPool) {
     );
     // A draft is its own state, and beside what is live it says so.
     let made = boss.post("/v1/content", json!({ "kind": "fee", "values": { "name": "Towel left behind" } })).await;
-    assert!(made.status < 300, "{}", made.body);
+    assert!(made.status.is_success(), "{}", made.body);
     let draft = rows(&page(&boss, "content", "search=towel+left").await);
     assert_eq!((draft.len(), &draft[0]["state"], &draft[0]["draft"], &draft[0]["amount_minor"]), (1, &json!("draft"), &json!("writing"), &Value::Null));
     assert_eq!(boss.get("/v1/content/page?where=kind:any:nothing").await.status, 422);
@@ -570,7 +570,7 @@ async fn prices_say_which_clubs_have_none(pool: PgPool) {
     assert!(seen > clubs.len());
     // Something sold nowhere yet at a price is the row to look for before a sale fails.
     let made = boss.post("/v1/content", json!({ "kind": "retail", "values": { "name": "Swim cap" } })).await;
-    assert!(made.status < 300, "{}", made.body);
+    assert!(made.status.is_success(), "{}", made.body);
     sqlx::query("ALTER TABLE catalog.version DISABLE TRIGGER USER").execute(&pool).await.unwrap();
     sqlx::query(
         "INSERT INTO catalog.version (id, item_id, number, title, body, starts_on, origin, written_by, published_by)
