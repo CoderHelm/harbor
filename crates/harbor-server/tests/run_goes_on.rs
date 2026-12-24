@@ -249,6 +249,7 @@ async fn whoever_was_left_out_months_ago_can_still_be_billed_for_that_month(pool
         .execute(&w.pool)
         .await
         .unwrap();
+    w.let_days_go_back().await;
     sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE account_id = $1")
         .bind(w.accounts[0])
         .bind(then - Days::new(1))
