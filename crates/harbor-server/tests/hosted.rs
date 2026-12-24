@@ -475,9 +475,10 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
 
     // Without a copy there is nothing to see but the page, and it says what it is.
     let mut nobody = Visitor::new(&demo, "192.0.2.9");
-    for path in ["/v1/demo", "/v1/people", "/v1/exports/1", "/v1/nothing"] {
+    for path in ["/v1/demo", "/v1/people", "/v1/exports/1"] {
         assert_eq!(nobody.get(path).await.status, 401, "{path}");
     }
+    assert_eq!(nobody.get("/v1/nothing").await.status, 404);
     assert_eq!(nobody.get("/v1/health").await.status, 200);
     assert_eq!(&nobody.get("/v1/demo/old-system.zip").await.bytes[..2], b"PK");
     end(&main).await;

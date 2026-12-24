@@ -172,7 +172,7 @@ test("somebody is blocked and the block is lifted", async ({ page }) => {
 /** Blocks somebody on their page, from one thing only. */
 async function blockFrom(page: Page, person: Row, what: string) {
   await page.goto(`/members/${person.id}`);
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: /^More for / }).click();
   await page.getByRole("menuitem", { name: "Block" }).click();
   const box = page.getByRole("dialog");
   for (const each of ["Coming in", "Booking", "Buying", "Signing in online"]) await box.getByLabel(each, { exact: true }).setChecked(each === what);

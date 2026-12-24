@@ -52,7 +52,7 @@ test("what a club says is written beside its preview, published, changed and bro
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator(".top")).not.toContainText("has a draft");
 
-  const telephone = page.getByLabel("Phone", { exact: true });
+  const telephone = page.getByLabel(/^Phone/);
   await telephone.fill("+1 303 555 0144");
   await saved();
   await page.getByRole("link", { name: /What changed/ }).click();
@@ -77,7 +77,7 @@ test("what a club says is written beside its preview, published, changed and bro
 
 test("what two people type at once is never lost", async ({ browser }) => {
   await page.goto(await clubPage("Tidewater Lakeside"));
-  const named = (on: Page) => on.getByLabel(/^Name/), telephone = (on: Page) => on.getByLabel("Phone", { exact: true });
+  const named = (on: Page) => on.getByLabel(/^Name/), telephone = (on: Page) => on.getByLabel(/^Phone/);
   await expect(named(page)).toHaveValue("Tidewater Lakeside");
   const other = await browser.newPage({ storageState: await page.context().storageState() });
   await other.goto(page.url());
