@@ -7,6 +7,7 @@
 mod check;
 pub mod demo;
 mod draft;
+mod find;
 mod history;
 mod image;
 mod photos;
@@ -32,6 +33,7 @@ use crate::error::{Error, Result};
 
 pub use check::*;
 pub use draft::*;
+pub use find::*;
 pub use history::*;
 pub use image::*;
 pub use preview::*;

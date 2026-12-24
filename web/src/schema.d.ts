@@ -7348,6 +7348,14 @@ export interface components {
             debt?: components["schemas"]["Debt"] | null;
         };
         DebtPage: {
+            /**
+             * Format: int64
+             * @description How many clubs this is about, and for how many of them `needs_person` has been worked out by the rules of today. For the
+             *     others it is what it was before, until the regular work has reached them. Amounts are always those of now.
+             */
+            clubs: number;
+            /** Format: int64 */
+            clubs_up_to_date: number;
             /** Format: int64 */
             companies: number;
             /**
@@ -7356,6 +7364,8 @@ export interface components {
              */
             count: number;
             debts: components["schemas"]["Debt"][];
+            /** @description Whether clubs are waiting because their rules have changed. */
+            new_rules: boolean;
             /**
              * Format: int64
              * @description How many people and how many companies those accounts belong to.
@@ -13057,7 +13067,7 @@ export interface components {
             look: number;
             /**
              * Format: int64
-             * @description Debts whose steps have come to one that needs a person.
+             * @description Debts whose steps have come to one that needs a person. After a change of the rules it takes some minutes until this is true again.
              */
             needs_person: number;
             /**

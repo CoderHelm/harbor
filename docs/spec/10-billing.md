@@ -264,7 +264,7 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 - A promise to pay holds the steps back until its day has passed.
 - Paying ends the debt and lifts the block at once.
 - A debt is written off only when somebody other than the person who asked approves it.
-- **Who owes is one number.** Today, Members and Owed count the same people: everybody with an account that has something unpaid, at the club it is owed to. What is not due yet counts too, and account credit does not, because it pays what is owed as soon as it is given. Somebody who owes at two clubs is one person with two lines. Companies are counted beside the people.
+- **Who owes is one number.** Today, Members and Owed count the same people: everybody with an account that has something unpaid, at the club it is owed to. What is not due yet counts too, and account credit does not, because it pays what is owed as soon as it is given. Somebody who owes at two clubs is one person with two lines. Companies are counted beside the people. The database keeps one row for each of them, written together with what changed it, so that the list is as fast with sixty thousand as with ten. It is only for lists and counts. What is charged, held back or written to somebody is asked of the ledger itself. Once a day every row is compared with the ledger, and one that differs is put right and written to the log as an error.
 - Owed also lists whoever is not being collected from yet, and says why: the day it is due, a payment on its way, a billing run that is not finished, the day the steps begin, or that Harbor may not charge them. The other views, such as Refused, hold only what is being collected.
 - An unpaid bill is not added to the next billing run. The steps collect it.
 

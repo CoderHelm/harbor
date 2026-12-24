@@ -11,6 +11,10 @@ pub fn routes() -> Vec<Route> {
     vec![
         ("listContentKinds", Any(&["content.read", "content.write"]), none()),
         ("listContent", May(read, Its), none()),
+        ("pageContent", May(read, Its), none()),
+        ("markContent", May(read, Its), none()),
+        ("pageClubHours", May(read, Its), none()),
+        ("markClubHours", May(read, Its), none()),
         ("readContent", May(read, Its), none()),
         ("readContentHistory", May(read, Its), none()),
         ("listContentReviews", May(read, Its), none()),
