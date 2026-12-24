@@ -97,7 +97,11 @@ test("a copy leaves out a note, and the use of data is restricted and ended", as
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText(/^Agreed, Told staff at the desk/)).toBeVisible();
   await page.getByRole("button", { name: "Prepare" }).click();
-  await expect(dialog.getByText("There are no notes from staff to check.")).toBeVisible();
+  // Whatever staff wrote is there to be checked, and all of it goes with the copy until somebody unticks it.
+  const note = dialog.getByRole("checkbox", { name: /Says the birth date is wrong$/ });
+  await expect(note).toBeChecked();
+  await note.uncheck();
+  await look(page, "copy");
   await dialog.getByRole("button", { name: "Prepare copy" }).click();
   const [zip] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Download", exact: true }).click({ timeout: 30_000 })]);
   expect(zip.suggestedFilename()).toMatch(/\.zip$/);
