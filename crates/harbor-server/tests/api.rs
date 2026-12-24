@@ -186,9 +186,13 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
         let attention = overview["attention"].as_array().unwrap();
         assert!(!at.is_empty() || !attention.is_empty());
         for code in needs {
-            let list = me.get(&format!("/v1/people?standing={code}&{at}")).await.body;
-            let counted = attention.iter().find(|a| a["code"] == code).map_or(0, |a| a["count"].as_i64().unwrap());
-            assert_eq!(list["count"].as_i64(), Some(counted), "{code} {at}");
+            assert!(attention.iter().filter(|a| a["code"] == code).count() < 2, "{code} {at}");
+        }
+        // Every line leads to the list with its filter on, and nothing that is all right has a line.
+        for line in attention {
+            let list = me.get(&format!("/v1/people/page?where={}&{}", line["filter"].as_str().unwrap(), at.replace("club_id=", "scope=club:"))).await.body;
+            assert_eq!(list["total"], json!({ "count": line["count"], "exact": true }), "{line} {at}");
+            assert!(line["count"].as_i64().unwrap() > 0, "{line} {at}");
         }
     }
     let person = me.get("/v1/people?standing=owes").await.body;

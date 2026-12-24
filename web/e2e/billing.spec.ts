@@ -231,13 +231,13 @@ test("a paid bill gives the money back or keeps it as credit, and never both", a
 });
 
 test("with all clubs chosen the pages of one club open with a line about each", async ({ page }) => {
-  for (const [at, says] of [["/billing", "Newest run"], ["/matching", "To look at"], ["/billing-setup", "Status"]] as const) {
+  for (const [at, says] of [["/billing", "Waits for somebody"], ["/matching", "To look at"], ["/billing-setup", "Status"]] as const) {
     await page.goto(at);
     await page.evaluate(() => localStorage.removeItem("harbor-club"));
     await page.reload();
-    const clubs = page.getByRole("table", { name: "Clubs" });
+    const clubs = page.locator("[role=grid]");
     await expect(clubs.getByRole("columnheader", { name: says })).toBeVisible();
-    const first = clubs.locator(".opens").first(), club = await first.innerText();
+    const first = clubs.locator(".row .lead a").first(), club = await first.innerText();
     await first.click();
     await expect(clubs).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Shown: / })).toHaveAccessibleName(`Shown: ${club}. Change`);

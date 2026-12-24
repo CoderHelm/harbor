@@ -258,7 +258,7 @@ test("a visitor can take every role, and each opens on its own first page", asyn
       await expect(menu.getByText("Members", { exact: true }).first()).toBeVisible();
       for (const area of ["Overview", "My day", "Billing", "Products", "Settings"]) await expect(menu.getByText(area, { exact: true }), area).toHaveCount(0);
       await page.goto("/invoices");
-      await expect(page.getByRole("main").getByRole("table")).toHaveCount(0);
+      await expect(page.getByRole("main").locator("[role=table], [role=grid], table")).toHaveCount(0);
       await page.goto(first);
     }
     await works(job.toLowerCase().replace(" ", "-"));

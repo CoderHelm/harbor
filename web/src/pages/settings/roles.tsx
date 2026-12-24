@@ -1,12 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { Failure, sure } from "../../api";
 import { useKept } from "../../kept";
 import { useClub } from "../../club";
-import { many } from "../../format";
+import { count, many } from "../../format";
+import { among, find } from "../../lists";
 import { type Session, useSession } from "../../session";
-import { Button, Choose, Dialog, Failed, Field, LinkButton, List, Loading, Page, Section, Empty, toast, useFirstWrong, useLine } from "../../ui";
+import { Button, type Col, Dialog, Empty, Failed, Field, LinkButton, Loading, Page, PickerField, Rows, Section, Tick, toast, useFirstWrong, useLine } from "../../ui";
 import { canGive, Changes, RightsPicker, type Role, useClubs, useRoles, useStaff } from "./parts";
 import { clubNames, grouped, right, why } from "./rights";
 
@@ -56,20 +57,44 @@ function Offer({ role }: { role: Role }) {
   );
 }
 
+const columns: Col<Role>[] = [
+  { key: "about", name: "What it is for", width: 520, cell: (r) => r.about, phone: "below" },
+  { key: "people", name: "People", width: 110, right: true, sort: "people", cell: (r) => (r.people ? count(r.people) : <span className="quiet">Nobody</span>), phone: "right" },
+  { key: "groups", name: "Directory groups", width: 150, right: true, sort: "groups", held: (r) => r.groups, cell: (r) => (r.groups ? count(r.groups) : null) },
+];
+const by = { name: (r: Role) => r.name, people: (r: Role) => r.people, groups: (r: Role) => r.groups };
+
+/** Two or three roles side by side, first with what one can do and another cannot. */
+export function Compare() {
+  const [query, setQuery] = useSearchParams(), roles = useRoles(), [whole, setWhole] = useState(false);
+  const all = roles.data?.roles ?? [], find = useMemo(() => among("roles", (roles.data?.roles ?? []).map((r) => ({ id: r.id, name: r.name }))), [roles.data]);
+  const chosen = (query.get("roles") ?? "").split(",").flatMap((id) => all.find((r) => r.id === id) ?? []);
+  const has = (r: Role, p: string) => r.everything || r.permissions.includes(p);
+  const every = (roles.data?.permissions ?? []).filter((p) => whole || new Set(chosen.map((r) => has(r, p))).size > 1);
+  return (
+    <Page title="Compare roles">
+      {roles.error ? <Failed error={roles.error} again={() => roles.refetch()} /> : !roles.data ? <Loading rows={12} /> : (
+        <>
+          <div className="narrow over-table">
+            <PickerField label="Roles" hint="Two or three." many find={find} value={chosen.map((r) => r.id)} onChange={(ids) => setQuery(ids.length ? { roles: ids.slice(-3).join(",") } : {}, { replace: true })} />
+            {chosen.length > 1 && <Tick label="Also show what they have in common" checked={whole} onChange={(e) => setWhole(e.target.checked)} />}
+          </div>
+          {chosen.length > 1 && (every.length ? <Matrix plain label="Roles side by side" every={every} cells={(p) => chosen.map((r) => has(r, p))} head={chosen.map((r) => <th key={r.id} scope="col"><Link to={`/settings/roles/${r.id}`}>{r.name}</Link><small>{people(r)}</small></th>)} /> : <p>These roles can do the same.</p>)}
+        </>
+      )}
+    </Page>
+  );
+}
+
 export function Roles() {
   const [roles, session] = [useRoles(), useSession()];
   const all = roles.data?.roles ?? [];
   return (
-    <Page title="Roles" about="What each role can do. Change a person's role under Staff."
-      actions={<><LinkButton to="/settings/roles/check">Check a person</LinkButton>{everywhere(session.data) && <LinkButton kind="main" to="/settings/roles/new">Add a role</LinkButton>}</>}>
+    <Page title="Roles" actions={<><LinkButton to="/settings/roles/check">Check a person</LinkButton><LinkButton to="/settings/roles/compare">Compare roles</LinkButton>{everywhere(session.data) && <LinkButton kind="main" to="/settings/roles/new">Add a role</LinkButton>}</>}>
       {roles.error ? <Failed error={roles.error} again={() => roles.refetch()} /> : !roles.data ? <Loading rows={12} /> : (
         <>
           {everywhere(session.data) && all.filter((r) => asks(r) && canGive(session.data, r, roles.data.permissions)).map((r) => <Offer key={r.id} role={r} />)}
-          <div className="all-roles">
-            <Matrix label="What each role can do" every={roles.data.permissions} cells={(p) => all.map((r) => r.everything || r.permissions.includes(p))}
-              head={all.map((r) => <th key={r.id} scope="col"><Link to={`/settings/roles/${r.id}`}>{r.name}</Link><small>{people(r)}</small></th>)} />
-          </div>
-          <div className="each-role"><List label="Roles" rows={all} id={(r) => r.id} to={(r) => `/settings/roles/${r.id}`} name={(r) => r.name} sub={(r) => r.about} columns={[{ name: "Has it", phone: true, right: true, cell: people }]} /></div>
+          <Rows<Role> name="roles" label="Roles" rows={all} first={{ name: "Role", width: 230, sort: "name", cell: (r) => r.name }} columns={columns} by={by} sort="name" to={(r) => `/settings/roles/${r.id}`} hint="Find a role" words={(r) => `${r.name} ${r.about}`} />
         </>
       )}
     </Page>
@@ -150,26 +175,28 @@ function Edit({ role, from, every, session }: { role?: Role; from?: Role; every:
   );
 }
 
+const anyStaff = find("staff"), anyClub = find("clubs");
+
 /** What one person can do, and which role is the reason. */
 export function Check() {
   const [query, setQuery] = useSearchParams();
   const working = useClub();
-  const [staff, roles, clubs] = [useStaff(), useRoles(), useClubs()];
-  const error = staff.error ?? roles.error ?? clubs.error;
   const [person, club] = [query.get("person") ?? "", query.get("club") ?? working.id];
+  const [staff, roles, clubs] = [useStaff(person), useRoles(), useClubs()];
+  const error = staff.error ?? roles.error ?? clubs.error;
   const set = (name: string, value: string) => setQuery((q) => { q.set(name, value); return q; }, { replace: true });
-  const who = staff.data?.find((s) => s.id === person);
+  const who = person ? staff.data : undefined;
   const body = () => {
     if (error) return <Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} />;
-    if (!staff.data || !roles.data || !clubs.data) return <Loading />;
+    if (!roles.data || !clubs.data) return <Loading />;
     const all = clubs.data;
     return (
       <>
         <div className="two pickers">
-          <Choose label="Person" value={person} onChange={(e) => set("person", e.target.value)}><option value="">Choose a person</option>{staff.data.map((s) => <option key={s.id} value={s.id}>{s.name}, {s.email}</option>)}</Choose>
-          <Choose label="Club" value={club} onChange={(e) => set("club", e.target.value)}><option value="">Any club</option>{all.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>
+          <PickerField label="Person" empty="Choose a person" find={anyStaff} value={person ? [person] : []} onChange={([id = ""]) => set("person", id)} />
+          <PickerField label="Club" empty="Any club" find={anyClub} value={club ? [club] : []} onChange={([id = ""]) => set("club", id)} />
         </div>
-        {who?.state === "off" ? <p>{who.name} is turned off and can do nothing.</p> : who && (
+        {person && !who ? <Loading /> : who?.state === "off" ? <p>{who.name} is turned off and can do nothing.</p> : who && (
           <Matrix plain label={`What ${who.name} can do`} every={roles.data.permissions} head={<><th scope="col">{who.name}</th><th scope="col">Because of</th></>}
             cells={(p) => {
               const reasons = why(who, roles.data.roles, p, club || undefined);

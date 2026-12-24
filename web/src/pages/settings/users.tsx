@@ -54,13 +54,13 @@ export function Invite() {
 }
 
 export function User() {
-  const { id } = useParams();
-  const [staff, roles, clubs] = [useStaff(), useRoles(), useClubs()];
-  const who = staff.data?.find((s) => s.id === id);
+  const { id = "" } = useParams();
+  const [staff, roles, clubs] = [useStaff(id), useRoles(), useClubs()];
+  const who = staff.data;
+  if (staff.error instanceof Failure && [400, 404].includes(staff.error.status)) return <Page title="Staff"><Empty title="Nobody here has this address" action={<LinkButton to="/settings/staff">See all staff</LinkButton>} /></Page>;
   const error = staff.error ?? roles.error ?? clubs.error;
   if (error) return <Page title="Staff"><Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} /></Page>;
-  if (!staff.data || !roles.data || !clubs.data) return <Page title="Staff"><Loading /></Page>;
-  if (!who) return <Page title="Staff"><Empty title="Nobody here has this address" action={<LinkButton to="/settings/staff">See all staff</LinkButton>} /></Page>;
+  if (!who || !roles.data || !clubs.data) return <Page title="Staff"><Loading /></Page>;
   return <One key={`${who.id}-${who.version}`} who={who} roles={roles.data.roles} every={roles.data.permissions} clubs={clubs.data} />;
 }
 

@@ -11,7 +11,7 @@ export type Role = Schemas["Role"];
 export type Grant = Schemas["Grant"];
 export type Club = Schemas["Club"];
 
-export const useStaff = () => useQuery({ queryKey: ["staff"], queryFn: () => ask(api.GET("/v1/staff")), refetchOnMount: "always" });
+export const useStaff = (id: string) => useQuery({ queryKey: ["staff", id], queryFn: () => ask(api.GET("/v1/staff/{id}", { params: { path: { id } } })), enabled: id !== "", refetchOnMount: "always" });
 export const useRoles = () => useQuery({ queryKey: ["roles"], queryFn: () => ask(api.GET("/v1/roles")), refetchOnMount: "always" });
 export const useClubs = () => useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000 });
 export const useOptions = () => useQuery({ queryKey: ["sign-in"], queryFn: () => ask(api.GET("/v1/session/options")), staleTime: 60_000 });

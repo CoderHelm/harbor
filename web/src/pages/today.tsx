@@ -1,12 +1,14 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
-import { Link } from "react-router";
+import { Link, Navigate } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { useClub } from "../club";
-import { count, many, money, month } from "../format";
+import { count, many, month } from "../format";
 import { HOSTED } from "../hosting";
-import { may, useMay, useSession } from "../session";
-import { type Col, Empty, Failed, LinkButton, ListPart, Loading, Page, Section } from "../ui";
+import { useClubAsked } from "../scope";
+import { may, useSession } from "../session";
+import { Empty, Failed, LinkButton, Loading, Page, Section } from "../ui";
 import { Entries } from "./activity";
+import { Balances } from "./balances";
 import { Largest, NobodyCharges } from "./billing/nobody";
 import { FirstSteps } from "./team";
 import { known, problemOf, useOverview } from "./people";
@@ -15,12 +17,13 @@ const title = () => new Intl.DateTimeFormat(undefined, { weekday: "long", month:
 
 /** What the club stands at, who needs something, and what was done last. */
 export function Today() {
-  const { id } = useClub();
+  const { id } = useClub(), asked = useClubAsked();
   const q = useOverview(id);
   const session = useSession().data;
   // Asked for at once and not after the numbers, so the page fills in one go.
   const logs = may(session, ["audit.read"]);
   const log = useQuery({ ...latest, enabled: logs });
+  if (asked) return <Navigate to="/" replace />;
   if (q.error) return <Page title={title()}><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data || (logs && log.isPending)) return <Page title={title()} about={<span className="soon" aria-hidden="true" />}><Section title="Needs attention"><Loading rows={5} low /></Section></Page>;
   const { totals, clubs, months } = q.data;
@@ -40,7 +43,7 @@ export function Today() {
       <Attention needs={q.data.attention} />
       {one ? logs && <Latest q={log} /> : (
         <div className="with-clubs">
-          <Clubs />
+          <Balances clubs={clubs} />
           <div><Section title="Memberships started and ended"><Months months={months} /></Section>{logs && <Latest q={log} />}</div>
         </div>
       )}
@@ -53,36 +56,11 @@ function Attention({ needs }: { needs: Schemas["Attention"][] }) {
   return (
     <Section title="Needs attention">
       {!rows.length ? <p className="quiet">Nothing right now.</p> : (
-        <ul className="needs" aria-label="Needs attention">{rows.map((r) => { const { count: n, what } = problemOf(r.code, r.count); return <li key={r.code}><Link to={`/members?standing=${r.code}`}><b>{n}</b> <span>{what}</span></Link></li>; })}</ul>
+        <ul className="needs" aria-label="Needs attention">{rows.map((r) => { const { count: n, what } = problemOf(r.code, r.count); return <li key={r.code}><Link to={`/members?own=1&where=${r.filter}`}><b>{n}</b> <span>{what}</span></Link></li>; })}</ul>
       )}
     </Section>
   );
 }
-
-type Club = Schemas["ClubRow"];
-const number = (n?: number | null) => (n ? count(n) : <span className="quiet">{n === 0 ? "0" : ""}</span>);
-const waits: Col<Club>[] = [
-  { key: "owing", name: "Owe money", width: 130, right: true, sort: "owing", cell: (c) => number(c.owing), phone: "right", small: (c) => (c.owing ? `${count(c.owing)} owe` : null) },
-  { key: "no_way_to_pay", name: "No way to pay", width: 140, right: true, sort: "no_way_to_pay", cell: (c) => number(c.no_way_to_pay) },
-];
-const members: Col<Club>[] = [
-  { key: "active", name: "Active", width: 110, right: true, sort: "active", cell: (c) => number(c.active), phone: "below", small: (c) => `${count(c.active ?? 0)} active` },
-  { key: "frozen", name: "Frozen", width: 110, right: true, sort: "frozen", cell: (c) => number(c.frozen), phone: "below", small: (c) => `${count(c.frozen ?? 0)} frozen` },
-];
-const billed: Col<Club>[] = [{ key: "monthly", name: "Memberships a month", width: 190, right: true, cell: (c) => typeof c.monthly_minor === "number" && money(c.monthly_minor, c.currency) }];
-const withMoney = [...waits, ...members, ...billed];
-
-/** The clubs, first those with the most to do. */
-function Clubs() {
-  const bills = useMay("billing.read");
-  return (
-    <Section title="Clubs">
-      <ListPart<Club> list="clubs" title="Clubs" noun={["club", "clubs"]} hint="Name of a club" first={{ name: "Club", width: 300, sort: "name", cell: (c) => c.name }} columns={bills ? withMoney : members} always={open} sort={bills ? "-owing" : "-active"} to={(c) => `/members?club=${c.id}`} />
-      {bills && <p className="hint">A yearly price counts as a twelfth. Frozen memberships are not in the amount.</p>}
-    </Section>
-  );
-}
-const open = ["state:none:closed"];
 
 function Months({ months }: { months: Schemas["Month"][] }) {
   return (

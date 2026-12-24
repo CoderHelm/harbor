@@ -8,7 +8,7 @@ also: today dashboard home start tasks attention
 
 **Overview** is the page Harbor opens on. It has a line for each thing somebody should look at, and says so when there is nothing.
 
-![The Today page with people who owe money, have no way to pay, or have nobody who can sign](../images/today-light.webp)
+![The Today page with people who owe money, have no payment method, or have nobody who can sign](../images/today-light.webp)
 
 1. Choose your club at the top right, or all of them.
 2. Press **View** beside a line to see the people behind it.
@@ -17,7 +17,7 @@ also: today dashboard home start tasks attention
 | The line | What to do |
 | --- | --- |
 | People owe money | Open the person and choose **Payments**. |
-| People have no way to pay chosen | Open the person, choose **Payments** and press **Add a way to pay**. |
+| People have no payment method | Open the person, choose **Payments** and press **Add a way to pay**. |
 | People pay for a membership without anyone on it | Open the person and see who should be on it. |
 | Children have nobody who can sign for them | Add a parent and [say what they may do](../members/households.md). |
 | People have a freeze with no last day | Ask when they come back, and [end the freeze](../memberships/freeze.md#end-a-freeze). |

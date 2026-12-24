@@ -21,4 +21,5 @@ export * from "./ui/form";
 export * from "./ui/states";
 export * from "./ui/list-page";
 export * from "./ui/list-part";
+export * from "./ui/rows";
 export { Many } from "./ui/many";

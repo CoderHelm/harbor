@@ -73,6 +73,7 @@ pub fn routes() -> Vec<Route> {
         ("addGroupRule", person(Both("settings.manage", "staff.manage")), json!({ "group_value": "x", "role_id": NOBODY })),
         ("removeGroupRule", person(Both("settings.manage", "staff.manage")), none()),
         ("listStaff", May("staff.manage", Its), none()),
+        ("readStaff", May("staff.manage", Its), none()),
         ("pageStaff", May("staff.manage", Its), none()),
         ("markStaff", May("staff.manage", Its), none()),
         ("findStaff", May("staff.manage", Its), none()),

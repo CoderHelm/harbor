@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Problem, Result};
-use crate::lists::{Ask, Field, Holds, List, ListMarks, ListPlace};
+use crate::lists::{Adds, Ask, Field, Holds, List, ListMarks, ListPlace};
 
 const STATES: &[&str] = &["open", "overdue", "paid", "credited", "credit_note"];
 
@@ -30,6 +30,11 @@ const OPEN: &str = concat!(
     " AS due FROM billing.owing w JOIN billing.invoice_standing s ON s.account_id = w.account_id
       WHERE w.open_minor > 0 AND s.open_minor > 0 AND ({at}::uuid[] IS NULL OR w.club_id = ANY({at}))) o ON o.id = r.id"
 );
+
+/// What is paid has nothing open, and there one asks what it comes to.
+fn only_paid(filters: &[String]) -> bool {
+    filters.iter().any(|f| f == "status:any:paid")
+}
 
 const INVOICES: List = List {
     name: "invoices",
@@ -54,15 +59,23 @@ const INVOICES: List = List {
         ),
         Field::new("club_id", Holds::Id).is("r.club_id = ANY({})"),
         Field::new("run_id", Holds::Id).is("r.run_id = ANY({})").empty("r.run_id IS NULL"),
-        Field::new("open", Holds::Money).join(OPEN).is("coalesce(o.open_minor, 0)").some("o.open_minor > 0").empty("o.open_minor IS NULL").sort(&["coalesce(o.open_minor, 0)"]),
+        Field::new("open", Holds::Money).join(OPEN).is("coalesce(o.open_minor, 0)").some("o.open_minor > 0").empty("o.open_minor IS NULL").of("CASE WHEN o.open_minor > 0 THEN r.currency END").sort(&["coalesce(o.open_minor, 0)"]),
         Field::new("total", Holds::Money).is("r.total_minor"),
     ],
     usual: "-issued_on",
-    sums: &[(
-        "open_minor",
-        "SELECT s.currency::text, sum(s.open_minor)::bigint FROM billing.owing w JOIN billing.invoice_standing s ON s.account_id = w.account_id
-         WHERE w.open_minor > 0 AND s.open_minor > 0 AND s.id IN (SELECT r.id{from}) GROUP BY s.currency ORDER BY s.currency",
-    )],
+    sums: &[
+        Adds {
+            name: "open_minor",
+            when: |filters| !only_paid(filters),
+            sql: "SELECT s.currency::text, sum(s.open_minor)::bigint FROM billing.owing w JOIN billing.invoice_standing s ON s.account_id = w.account_id
+             WHERE w.open_minor > 0 AND s.open_minor > 0 AND s.id IN (SELECT r.id{from}) GROUP BY s.currency",
+        },
+        Adds {
+            name: "total_minor",
+            when: only_paid,
+            sql: "SELECT x.currency, sum(x.total_minor)::bigint FROM (SELECT r.currency::text AS currency, r.total_minor{from}) x GROUP BY x.currency",
+        },
+    ],
 };
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -84,6 +97,8 @@ pub struct ListedInvoice {
     /// What is still to be paid.
     pub open_minor: i64,
     pub currency: String,
+    /// For how many days it is overdue. 0 when it is not.
+    pub late_days: i64,
     /// `paid`, `open`, `overdue`, `credited` or `credit_note`.
     pub status: String,
 }
@@ -104,6 +119,7 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
     let rows = sqlx::query_as(concat!(
         "SELECT i.id, i.prefix || lpad(i.number::text, 5, '0') AS number, i.club_id, c.name AS club, i.account_id, a.person_id, a.company_id, i.bill_to ->> 'name' AS payer,
            i.issued_on, coalesce(s.due, i.due_on) AS due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, i.currency::text AS currency,
+           CASE WHEN i.kind = 'invoice' AND s.open_minor > 0 THEN greatest(0, $2 - s.due) ELSE 0 END::bigint AS late_days,
            CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited' WHEN s.open_minor = 0 THEN 'paid'
              WHEN s.due < $2 THEN 'overdue' ELSE 'open' END AS status
          FROM unnest($1::uuid[]) WITH ORDINALITY x (id, n) JOIN billing.invoice i ON i.id = x.id JOIN platform.club c ON c.id = i.club_id JOIN billing.account a ON a.id = i.account_id

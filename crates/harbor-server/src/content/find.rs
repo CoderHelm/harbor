@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::State;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
-use harbor_core::content::{self, Values};
+use harbor_core::content::Values;
 use serde::Serialize;
 use sqlx::FromRow;
 use utoipa::ToSchema;
@@ -102,9 +102,13 @@ pub(crate) const RECORDS: List = List {
         Field::new("club_id", Holds::Id).is(AT),
         // What is for every club stands above what is for some of them.
         Field::new("club", Holds::Text).sort(&["CASE WHEN cardinality(r.clubs) = 0 THEN '' ELSE lower(r.place) END"]),
-        Field::new("price", Holds::Money).is("r.amount_minor").empty("r.amount_minor IS NULL").sort(&["coalesce(r.amount_minor, -1)"]),
+        Field::new("price", Holds::Money)
+            .is("r.amount_minor")
+            .empty("r.amount_minor IS NULL")
+            .of("CASE WHEN r.amount_minor IS NOT NULL THEN r.currency END")
+            .sort(&["coalesce(r.amount_minor, -1)"]),
         Field::new("members", Holds::Number).is("r.members").sort(&["r.members"]),
-        Field::new("billed", Holds::Money).is("r.billed").sort(&["r.billed"]),
+        Field::new("billed", Holds::Money).is("r.billed").of("CASE WHEN r.billed > 0 THEN r.currency END").sort(&["r.billed"]),
         Field::new("starts_on", Holds::Day).is("r.starts_on").empty("r.starts_on IS NULL").sort(&["coalesce(r.starts_on, '-infinity')"]),
         Field::new("ends_on", Holds::Day).is("r.ends_on").empty("r.ends_on IS NULL").sort(&["coalesce(r.ends_on, '-infinity')"]),
         Field::new("changes_on", Holds::Day).is("r.changes_on").empty("r.changes_on IS NULL").sort(&["coalesce(r.changes_on, '-infinity')"]),

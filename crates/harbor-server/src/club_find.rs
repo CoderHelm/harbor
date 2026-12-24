@@ -12,6 +12,22 @@ use crate::auth::{Caller, overlap};
 use crate::error::{Problem, Result};
 use crate::lists::{Ask, Field, Holds, List, ListMarks, ListPlace};
 
+/// What was to be paid before the day `$today` and is not, of people and companies, at each club.
+macro_rules! late {
+    ($today:literal) => {
+        concat!(
+            "(SELECT w.club_id, sum(CASE WHEN p.id IS NULL THEN CASE WHEN s.due_on < ",
+            $today,
+            " THEN s.open_minor ELSE 0 END
+                ELSE greatest(0, coalesce((SELECT sum(t.amount_minor) FROM billing.installment t WHERE t.plan_id = p.id AND t.due_on < ",
+            $today,
+            "), 0) - (p.total_minor - s.open_minor)) END)::bigint AS minor
+              FROM billing.owing w JOIN billing.invoice_standing s ON s.account_id = w.account_id LEFT JOIN billing.installment_plan p ON p.invoice_id = s.id
+              WHERE w.open_minor > 0 AND s.open_minor > 0 GROUP BY w.club_id)"
+        )
+    };
+}
+
 const CLUBS: List = List {
     name: "clubs",
     from: "platform.club r",
@@ -21,6 +37,7 @@ const CLUBS: List = List {
     short: "",
     fields: &[
         Field::new("name", Holds::Text).sort(&["lower(r.name)"]),
+        Field::new("country", Holds::Text).sort(&["r.country::text"]),
         Field::new("state", Holds::OneOf(&["planned", "open", "closed"])).is("r.state = ANY({})"),
         Field::new("active", Holds::Number)
             .join("LEFT JOIN (SELECT club_id, count(*) AS n FROM memberships.membership WHERE state = 'active' GROUP BY club_id) a ON a.club_id = r.id")
@@ -34,6 +51,10 @@ const CLUBS: List = List {
             .join("LEFT JOIN (SELECT club_id, count(DISTINCT person_id) AS n FROM billing.owing WHERE open_minor > 0 GROUP BY club_id) o ON o.club_id = r.id")
             .is("coalesce(o.n, 0)")
             .sort(&["coalesce(o.n, 0)"]),
+        Field::new("overdue", Holds::Number)
+            .join(concat!("LEFT JOIN ", late!("{today}"), " d ON d.club_id = r.id"))
+            .of("r.currency")
+            .sort(&["coalesce(d.minor, 0)"]),
         Field::new("no_way_to_pay", Holds::Number)
             .join("LEFT JOIN (SELECT home_club_id, count(*) AS n FROM people.listed WHERE lacks_way GROUP BY home_club_id) w ON w.home_club_id = r.id")
             .is("coalesce(w.n, 0)")
@@ -55,8 +76,10 @@ pub struct ClubRow {
     /// Memberships. Null for whoever does not see the members of the club.
     pub active: Option<i64>,
     pub frozen: Option<i64>,
-    /// People who owe the club something. Null, as the two after it, for whoever does not see its billing.
+    /// People who owe the club something. Null, as the three after it, for whoever does not see its billing.
     pub owing: Option<i64>,
+    /// What should have been paid by now and is not, by people and companies.
+    pub overdue_minor: Option<i64>,
     /// Its members who have chosen no way to pay, and need one.
     pub no_way_to_pay: Option<i64>,
     /// What active memberships are billed each month. A yearly price counts for a twelfth.
@@ -73,8 +96,8 @@ pub struct ClubPage {
 /// A question about numbers is only answered for the clubs whose numbers the caller sees.
 fn answers_for(caller: &Caller, ask: &Ask) -> Result<Option<Vec<Uuid>>> {
     let mut mine = caller.any_clubs();
-    for (fields, right) in [(["active", "frozen"], "people.read"), (["owing", "no_way_to_pay"], "billing.read")] {
-        if ask.uses(&fields) {
+    for (fields, right) in [(&["active", "frozen"][..], "people.read"), (&["owing", "overdue", "no_way_to_pay"][..], "billing.read")] {
+        if ask.uses(fields) {
             mine = overlap(mine, caller.clubs(right)?);
         }
     }
@@ -88,18 +111,19 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
     let asked = CLUBS.read(&mut *app.pool.acquire().await?, &ask, answers_for(&caller, &ask)?).await?;
     let (ids, place) = asked.page(&app.pool).await?;
     let rows = sqlx::query_as(
-        "SELECT r.id, r.name, r.state, r.country::text AS country, r.currency::text AS currency, r.time_zone,
+        concat!("SELECT r.id, r.name, r.state, r.country::text AS country, r.currency::text AS currency, r.time_zone,
            CASE WHEN x.members THEN coalesce(m.active, 0) END AS active, CASE WHEN x.members THEN coalesce(m.frozen, 0) END AS frozen,
-           CASE WHEN x.bills THEN coalesce(o.n, 0) END AS owing, CASE WHEN x.bills THEN coalesce(w.n, 0) END AS no_way_to_pay,
+           CASE WHEN x.bills THEN coalesce(o.n, 0) END AS owing, CASE WHEN x.bills THEN coalesce(d.minor, 0) END AS overdue_minor, CASE WHEN x.bills THEN coalesce(w.n, 0) END AS no_way_to_pay,
            CASE WHEN x.bills THEN coalesce(b.month_minor, 0) END AS monthly_minor
          FROM (SELECT id, n, $2::uuid[] IS NULL OR id = ANY($2) AS members, $3::uuid[] IS NULL OR id = ANY($3) AS bills FROM unnest($1::uuid[]) WITH ORDINALITY u (id, n)) x
          JOIN platform.club r ON r.id = x.id
          LEFT JOIN (SELECT club_id, count(*) FILTER (WHERE state = 'active') AS active, count(*) FILTER (WHERE state = 'frozen') AS frozen
            FROM memberships.membership WHERE club_id = ANY($1) GROUP BY club_id) m ON m.club_id = r.id
          LEFT JOIN (SELECT club_id, count(DISTINCT person_id) AS n FROM billing.owing WHERE open_minor > 0 AND club_id = ANY($1) GROUP BY club_id) o ON o.club_id = r.id
+         LEFT JOIN ", late!("$4"), " d ON d.club_id = r.id
          LEFT JOIN (SELECT home_club_id, count(*) AS n FROM people.listed WHERE lacks_way AND home_club_id = ANY($1) GROUP BY home_club_id) w ON w.home_club_id = r.id
          LEFT JOIN (SELECT club_id, currency, sum(month_minor)::bigint AS month_minor FROM catalog.plan_counts($4) GROUP BY club_id, currency) b ON b.club_id = r.id AND b.currency = r.currency
-         ORDER BY x.n",
+         ORDER BY x.n"),
     )
     .bind(ids)
     .bind(caller.clubs_or_none("people.read"))

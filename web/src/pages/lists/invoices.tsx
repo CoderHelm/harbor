@@ -1,29 +1,30 @@
 import { Link, Navigate, useSearchParams } from "react-router";
 import type { Schemas } from "../../api";
-import { date, money } from "../../format";
+import { date, many, money } from "../../format";
 import { type Col, type FilterField, ListPage, type View } from "../../ui";
 import { club, options, useColumns, useCurrency } from "./shared";
 
 type Invoice = Schemas["ListedInvoice"];
 const statuses: Record<string, string> = { open: "Not due yet", overdue: "Overdue", paid: "Paid", credited: "Taken back", credit_note: "Credit note" };
 
-/** Most are paid, so that is said quietly. An overdue one says since when, which is what one asks next. */
+/** Most are paid, so that is said quietly. An overdue one says for how long, which is what one asks next. */
 function Standing({ row: r }: { row: Invoice }) {
-  if (r.status === "overdue") return <span className="late">Overdue since {date(r.due_on)}</span>;
-  return r.status === "open" ? <span className="stands">Due {date(r.due_on)}</span> : <span className="quiet">{statuses[r.status]}</span>;
+  if (r.status === "overdue") return <span className="late">{many(r.late_days, "day")} overdue</span>;
+  return r.status === "open" ? <span className="stands">{statuses.open}</span> : <span className="quiet">{statuses[r.status]}</span>;
 }
 const payerPage = (r: Invoice) => (r.person_id ? `/members/${r.person_id}/payments` : r.company_id ? `/companies/${r.company_id}` : null);
 const all: Col<Invoice>[] = [
   { key: "payer", name: "Billed to", width: 220, cell: (r) => { const to = payerPage(r); return to ? <Link className="who" to={to}>{r.payer}</Link> : r.payer; }, phone: "below", small: (r) => r.payer },
   { key: "club", name: "Club", width: 210, cell: (r) => r.club },
   { key: "status", name: "Status", width: 210, cell: (r) => <Standing row={r} />, phone: "below" },
-  { key: "open", name: "Not paid", width: 130, right: true, sort: "open", sum: "open_minor", cell: (r) => (r.open_minor > 0 ? money(r.open_minor, r.currency) : null) },
+  { key: "open", name: "Not paid", width: 130, right: true, sort: "open", cell: (r) => (r.open_minor > 0 ? money(r.open_minor, r.currency) : null) },
   { key: "total", name: "Total", width: 130, right: true, cell: (r) => money(r.total_minor, r.currency), phone: "right" },
+  { key: "due_on", name: "Due", width: 130, sort: "due_on", off: true, cell: (r) => date(r.due_on) },
   { key: "issued_on", name: "Date", width: 130, sort: "issued_on", cell: (r) => date(r.issued_on) },
 ];
 const views: View[] = [
-  { id: "all", name: "All" }, { id: "open", name: "Not paid", where: ["status:any:open,overdue"], sort: "due_on" }, { id: "overdue", name: "Overdue", where: ["status:any:overdue"], sort: "due_on" },
-  { id: "paid", name: "Paid", where: ["status:any:paid"] }, { id: "credit_notes", name: "Credit notes", where: ["status:any:credit_note"], later: true },
+  { id: "all", name: "All" }, { id: "open", name: "Not paid", where: ["status:any:open,overdue"], sort: "due_on", without: ["issued_on"] }, { id: "overdue", name: "Overdue", where: ["status:any:overdue"], sort: "due_on", without: ["issued_on"] },
+  { id: "paid", name: "Paid", where: ["status:any:paid"], without: ["status", "open"] }, { id: "credit_notes", name: "Credit notes", where: ["status:any:credit_note"], without: ["status", "open"], later: true },
 ];
 
 /** Every invoice and credit note. */
@@ -36,7 +37,7 @@ export function Invoices() {
   ];
   return (
     <ListPage<Invoice>
-      list="invoices" title="Invoices" noun={["invoice", "invoices"]} hint="Number, member or company" sort="-issued_on" first={{ name: "Number", width: 150, cell: (r) => r.number }} columns={columns} views={views} fields={fields} to={(r) => `/invoices/${r.id}`}
+      list="invoices" title="Invoices" noun={["invoice", "invoices"]} hint="Number, member or company" sort="-issued_on" first={{ name: "Number", width: 150, cell: (r) => r.number }} columns={columns} views={views} fields={fields} adds={(where) => (where.includes("status:any:paid") ? ", total:" : ", not paid:")} to={(r) => `/invoices/${r.id}`}
       empty={{ title: "No invoices yet", children: "A billing run makes them." }}
     />
   );

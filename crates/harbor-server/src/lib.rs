@@ -16,6 +16,7 @@ pub mod catalog;
 pub mod change;
 pub mod club_find;
 pub mod companies;
+pub mod company_find;
 pub mod content;
 pub mod copy;
 pub mod db;
