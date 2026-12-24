@@ -6,6 +6,7 @@ mod town;
 
 use chrono::{Duration, NaiveDate, Utc};
 use common::{Browser, with_key};
+use harbor::schedule::time;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use town::{Town, at, id, today};
@@ -13,8 +14,9 @@ use uuid::Uuid;
 
 const ALL: &[&str] = &["schedule.read", "memberships.read", "people.read"];
 
+/// By the clock of the club in Denver, where a day is over last. For two hours of every night the other club is a day ahead of it.
 fn ago(days: i64) -> NaiveDate {
-    today() - Duration::days(days)
+    time::today(time::zone("America/Denver").unwrap()) - Duration::days(days)
 }
 
 fn figure<'a>(of: &'a Value, code: &str) -> &'a Value {
@@ -414,11 +416,11 @@ async fn everyone_sees_the_numbers_of_their_own_clubs(pool: PgPool) {
 async fn a_day_that_is_not_over_is_not_compared(pool: PgPool) {
     let t = Town::new(pool).await;
     long_open(&t).await;
-    class(&t, t.club, 0, 10, [3, 0, 0, 0]).await;
-    class(&t, t.club, 7, 10, [3, 0, 0, 0]).await;
+    class(&t, t.other, 0, 10, [3, 0, 0, 0]).await;
+    class(&t, t.other, 7, 10, [3, 0, 0, 0]).await;
     let me = with_key(&t.app, ALL).await;
     let report = me.get(&format!("/v1/reports/overview?day={}", ago(0))).await.body;
-    let here = club(&report, t.club);
+    let here = club(&report, t.other);
     assert_eq!((&here["day_over"], &figure(here, "attendance")["week"]["why"]), (&json!(false), &json!("day_not_over")));
     // Without a day it is the last one that is over at every club.
     let report = me.get("/v1/reports/overview").await.body;
