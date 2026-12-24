@@ -429,6 +429,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::payouts::read))
         .routes(routes!(billing::open_money::list))
         .routes(routes!(billing::open_money::take_care))
+        .routes(routes!(billing::open_money::close))
         .routes(routes!(billing::runs::list, billing::runs::create))
         .routes(routes!(billing::runs::read, billing::runs::act))
         .routes(routes!(billing::runs::items))
