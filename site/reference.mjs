@@ -135,6 +135,9 @@ export const REFERENCE = [
   { name: "Coaching", resources: [
     { slug: "instructors", name: "Instructors", object: "Instructor", about: "Who teaches, when they work and what they are paid.", routes: [
       ["listInstructors", "List instructors", "Lists everyone who teaches."],
+      ["pageInstructors", "List instructors by page", "Returns one page of the instructors, with the filters and the order you ask for."],
+      ["markInstructors", "Get places in the list of instructors", "Returns about a hundred places spread over the list of instructors, to jump to."],
+      ["findCoaches", "Find an instructor to choose", "Returns instructors for a class: those qualified and free first, and why the others are not."],
       ["readInstructor", "Get an instructor", "Returns an instructor's profile, pay and next classes."],
       ["addInstructor", "Create an instructor", "Creates an instructor."],
       ["changeInstructor", "Update an instructor", "Changes an instructor's profile."],
@@ -478,6 +481,9 @@ export const REFERENCE = [
   { name: "Administration", resources: [
     { slug: "staff", name: "Staff", object: "StaffMember", about: "Who can sign in, and what they may do.", routes: [
       ["listStaff", "List staff", "Lists everyone who can sign in, or could."],
+      ["pageStaff", "List staff by page", "Returns one page of the staff, with the filters and the order you ask for."],
+      ["markStaff", "Get places in the staff list", "Returns about a hundred places spread over the staff list, to jump to."],
+      ["findStaff", "Find staff to choose", "Returns the few staff members who match what was typed, for a field where one is chosen."],
       ["inviteStaff", "Invite a staff member", "Invites a person to sign in."],
       ["changeStaff", "Update a staff member", "Changes the roles of a staff member, or takes their access away."],
       ["resetSecondStep", "Reset the second step", "For a person who lost their phone: the next sign in with their password sets up a new second step."],
@@ -607,6 +613,12 @@ export const SAMPLES = {
   "ContentWrong.field": "name", "ContentWrong.message": "This is needed.", "ContentFound.message": "This is needed.", "ContentVersion.number": 3, "Published.number": 3, "ContentVersion.origin": "harbor", held_by: 184,
   "ContentNewRelease.name": "Prices for January", "ContentRelease.name": "Prices for January", "ContentReleaseRow.name": "Prices for January", "ContentReleaseRow.items": 4, to_fix: 1,
   alt: "Two people on a sailing boat", "ContentImageRow.name": "boat.jpg", "ContentNewImage.name": "boat.jpg", "ContentNewImage.size": 248000, "ContentImageRow.used": 2, largest: 10485760, "ContentSize.type": "image/webp", width: 1200, height: 800,
+
+  // Long lists and names to choose from
+  "Choice.name": "Lena Marsh", "Choice.number": "T10042", "Choice.detail": "Coach at Tidewater North", "Choice.state": null, "Choice.problem": null, "Choice.group": "likely", "Choice.can": true, "Choice.asks_reason": false, more: false,
+  "ListMark.value": "lena marsh", "ListMark.position": 420,
+  "StaffRow.name": "Lena Marsh", "StaffRow.email": "lena.marsh@tidewater.example.com", "StaffRow.number": "T10042", "StaffRow.status": "active", "RoleHeld.name": "Coach", "RoleHeld.club_count": 1, "ClubName.name": "Tidewater North",
+  "InstructorRow.name": "Lena Marsh", "InstructorRow.number": "T10042", "InstructorRow.status": "active", "QualificationHeld.name": "Ride", "InstructorRow.next_week": 9,
 
   // Staff, keys and sign-in
   "OwnRole.name": "Front desk", "OwnRole.about": "Members, bookings and check-in.", "RoleTerms.name": "Front desk", "RoleChange.role": "Front desk", "GroupRule.role": "Front desk", "GroupRule.label": "Front desk", group_value: "harbor-front-desk", permissions: "people.read",

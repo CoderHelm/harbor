@@ -269,13 +269,13 @@ async fn administrators(db: &mut PgConnection) -> Result<Seen> {
     let lost = "Invite one more. If you lose your password and your phone, somebody else has to let you back in.";
     Ok(match all.iter().find(|a| !a.1) {
         Some((name, _, Some(problem), _)) => {
-            seen("wrong", format!("The account of {name} was not made. {problem}"), "Open Users and send the invitation again.").part("users")
+            seen("wrong", format!("The account of {name} was not made. {problem}"), "Open Staff and send the invitation again.").part("users")
         }
         Some((name, _, None, invited)) => {
             seen("waiting", format!("{name} has not signed in yet."), "Ask for the invitation to be opened. It went out by email.")
                 .part("users")
                 .since(Some(*invited), TimeDelta::days(1))
-                .otherwise("Look in the spam folder together, then send it again under Users.")
+                .otherwise("Look in the spam folder together, then send it again under Staff.")
         }
         None => seen("todo", "You are the only administrator.", lost),
     })
@@ -288,14 +288,12 @@ async fn sign_in(db: &mut PgConnection) -> Result<Seen> {
     .fetch_all(db)
     .await?;
     if let Some((name, _, _, Some(problem))) = all.iter().find(|p| p.3.is_some()) {
-        return Ok(seen("wrong", format!("{name}: {problem}"), "Open Sign-in and correct it. Nobody is locked out in the meantime.").part("ways"));
+        return Ok(seen("wrong", format!("{name}: {problem}"), "Correct it under Sign in. Nobody is locked out in the meantime.").part("ways"));
     }
     Ok(match all.first() {
         Some((name, true, ..)) => seen("done", format!("Staff can sign in with {name}."), ""),
-        Some((name, false, true, _)) => seen("todo", format!("{name} works, and is not on yet."), "Open Sign-in and switch it on.").part("ways"),
-        Some((name, false, false, _)) => {
-            seen("waiting", format!("Nobody has tried {name} yet."), "Open Sign-in and sign in with it once yourself.").part("ways")
-        }
+        Some((name, false, true, _)) => seen("todo", format!("{name} works, and is not on yet."), "Switch it on under Sign in.").part("ways"),
+        Some((name, false, false, _)) => seen("waiting", format!("Nobody has tried {name} yet."), "Try it once yourself under Sign in.").part("ways"),
         None => seen(
             "todo",
             "Staff sign in with a password kept for Harbor alone.",

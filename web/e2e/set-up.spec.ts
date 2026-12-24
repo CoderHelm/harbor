@@ -121,7 +121,7 @@ test("the first club has a time zone, a currency and hours", async () => {
   await ada.getByRole("button", { name: "Add club" }).click();
   await ada.getByRole("link", { name: "Back to the steps" }).click();
   await expect(inside()).toContainText("No opening hours yet: Tidewater North.");
-  await expect(ada.getByRole("link", { name: "Write opening hours" })).toHaveAttribute("href", "/website/club_details");
+  await expect(ada.getByRole("link", { name: "Write opening hours" })).toHaveAttribute("href", "/settings/club-hours");
   const [club] = await ask<{ id: string }[]>(ada, "GET", "/v1/clubs");
   await hours("Tidewater North", club!.id);
 });

@@ -9,7 +9,7 @@ async function accessible(page: Page) {
   await expect(page.locator("main h1").first()).toBeVisible();
   await expect(page.locator(".loading")).toHaveCount(0);
   // A list is paler while it is read again.
-  await expect(page.locator(".old")).toHaveCount(0);
+  await expect(page.locator('.old, .outcome[aria-busy="true"]')).toHaveCount(0);
   expect.soft((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
 }
 

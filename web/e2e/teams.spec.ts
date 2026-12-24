@@ -207,19 +207,14 @@ test("the first club is added", async () => {
   await page.getByRole("button", { name: "Add club" }).click();
   await expect(page.getByRole("rowheader", { name: "Tidewater North" })).toBeVisible();
   await works("clubs");
-  // What has no room in the bar is one press away, and the open page stays in sight.
+  // Every setting is in the menu, and the open one stands out.
   await page.setViewportSize({ width: 1024, height: 900 });
-  const bar = page.getByRole("navigation", { name: "Settings" });
-  await expect(bar.getByRole("link", { name: "Clubs" })).toBeInViewport({ ratio: 1 });
-  await bar.getByRole("button", { name: "More in Settings" }).click();
-  await page.getByRole("menuitem", { name: "Support" }).click();
-  await expect(bar.getByRole("link", { name: "Support" })).toBeInViewport({ ratio: 1 });
-  await expect(bar.getByRole("link", { name: "Your organization" })).toBeHidden();
+  const menu = page.getByRole("navigation", { name: "Menu" });
+  await expect(menu.getByRole("link", { name: "Clubs" })).toHaveAttribute("aria-current", "page");
+  await menu.getByRole("link", { name: "Support" }).click();
+  await expect(menu.getByRole("link", { name: "Support" })).toHaveAttribute("aria-current", "page");
+  await expect(menu.getByRole("link", { name: "Your organization" })).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 1440, height: 900 });
-  // While the steps stand in the row, the last page is still under More.
-  await bar.getByRole("button", { name: "More in Settings" }).click();
-  await expect(page.getByRole("menuitem", { name: "Your organization" })).toBeVisible();
-  await page.keyboard.press("Escape");
   // What is still missing at the club is said, and the rest is there to do.
   await page.goto(at("tidewater"));
   await expect(page.getByRole("button", { name: /Your first club/ })).toContainText("No opening hours yet: Tidewater North.");

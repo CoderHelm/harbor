@@ -7,7 +7,7 @@ also: timetable calendar class session move cancel drag week
 
 # Manage a day of classes
 
-**Schedule** opens on today. Each line is a class, with its coach, its room and how many places are taken.
+**Calendar** opens on today. Each line is a class, with its coach, its room and how many places are taken.
 
 ![One day of classes: time, class, coach, room and places booked](../images/schedule-light.webp)
 

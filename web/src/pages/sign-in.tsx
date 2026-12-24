@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import api, { ask, Failure, type Schemas } from "../api";
 import { frontDoor, HOSTED } from "../hosting";
+import { keepSession } from "../session";
 import { arrived } from "./settings/door";
 import { Button, Failed, Logo } from "../ui";
 import "./sign-in.css";
@@ -28,6 +29,7 @@ async function comeBack(state: string, code: string | null, error: string | null
 
 export async function signOut(client: QueryClient) {
   const left = await ask(api.DELETE("/v1/session")).catch(() => undefined);
+  keepSession();
   client.clear();
   sessionStorage.clear();
   // The company's own sign-in page may remember this browser, and is asked to forget it where it can.

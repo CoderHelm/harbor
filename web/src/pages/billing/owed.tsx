@@ -26,17 +26,17 @@ export function Owed() {
     queryKey: ["billing", "debts", club, filter, sort, search.trim(), limit], placeholderData: keepPreviousData, enabled: filter !== "decide",
     queryFn: () => ask(api.GET("/v1/billing/debts", { params: { query: { club_id: club || undefined, filter: filter || undefined, sort, search: search.trim() || undefined, limit } } })),
   });
-  if (filter === "decide") return <Page title="Owed"><Views label="Owed" items={views.map(([key, name]) => ({ to: key ? `?filter=${key}` : ".", name, on: filter === key }))} /><ToDecide club={club} /></Page>;
+  if (filter === "decide") return <Page title="Unpaid"><Views label="Unpaid" items={views.map(([key, name]) => ({ to: key ? `?filter=${key}` : ".", name, on: filter === key }))} /><ToDecide club={club} /></Page>;
   const debts = q.data?.debts ?? [], one = debts.find((d) => d.account_id === open);
   return (
-    <Page title="Owed" about={q.data && `${whose(q.data)}${q.data.total.length ? `, ${sums(q.data.total)}` : ""}${at ? ` at ${at.name}` : ""}.`}>
-      <Views label="Owed" items={views.map(([key, name]) => ({ to: key ? `?filter=${key}` : ".", name, on: filter === key }))} />
+    <Page title="Unpaid" about={q.data && `${whose(q.data)}${q.data.total.length ? `, ${sums(q.data.total)}` : ""}${at ? ` at ${at.name}` : ""}.`}>
+      <Views label="Unpaid" items={views.map(([key, name]) => ({ to: key ? `?filter=${key}` : ".", name, on: filter === key }))} />
       <div className="search">
         <input type="search" aria-label="Find a payer" placeholder="Find a payer" value={search} onChange={(e) => setSearch(e.target.value)} />
         <select aria-label="Order" value={sort} onChange={(e) => setSort(e.target.value)}><option value="first">Most pressing first</option><option value="amount">Largest first</option><option value="oldest">Oldest first</option><option value="name">By name</option></select>
       </div>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !debts.length ? (filter || search ? <NothingHere /> : <p className="quiet">Nobody owes anything.</p>) : (
-        <List label="Owed" first="Payer" rows={debts} id={(d) => d.account_id} name={(d) => d.payer ?? "Unknown"} sub={(d) => (club ? d.opened_on && `Since ${date(d.opened_on)}` : d.club)} open={(d) => setOpen(d.account_id)} current={open} old={q.isPlaceholderData}
+        <List label="Unpaid" first="Payer" rows={debts} id={(d) => d.account_id} name={(d) => d.payer ?? "Unknown"} sub={(d) => (club ? d.opened_on && `Since ${date(d.opened_on)}` : d.club)} open={(d) => setOpen(d.account_id)} current={open} old={q.isPlaceholderData}
           more={q.data.count > debts.length && limit < 200 ? { busy: q.isFetching, load: () => setLimit(200) } : undefined} columns={[
             { name: "What happened", cell: (d) => <>{happened(d)}{d.promised_on ? <small>Promised for {date(d.promised_on)}</small> : d.promises_broken > 0 && <small>{many(d.promises_broken, "promise")} not kept</small>}</> },
             { name: "Next", cell: (d) => { const [then, on] = after(d); return <>{then}{on && <small>{on}</small>}</>; } },

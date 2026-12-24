@@ -11,7 +11,7 @@ also: lost phone two factor 2fa mfa authenticator app locked out password reset
 Your colleague signs in with the password as usual and sets up a new authenticator app.
 
 1. **Make sure who is asking.** See the person or call a number you know. Somebody who has the password and gets this reset can sign in as your colleague.
-2. Open **Settings**, **Users** and open the person.
+2. Open **Settings**, **Staff** and open the person.
 3. Press **Reset two step**.
 4. Ask your colleague to sign in with the password. Harbor asks for the new app.
 

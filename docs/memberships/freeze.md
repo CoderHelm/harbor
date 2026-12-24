@@ -25,7 +25,7 @@ A freeze pauses a membership. The member pays what the plan asks for a freeze, a
 - **Lost**: nobody on the membership can come in while it is frozen.
 - **Terms**: how many days of freeze the plan allows in twelve months, and how many this makes.
 
-If you do not know the last day, tick **No last day yet**. The member then shows on **Today** until somebody gives it an end.
+If you do not know the last day, tick **No last day yet**. The member then shows on **Overview** until somebody gives it an end.
 
 ## End a freeze
 

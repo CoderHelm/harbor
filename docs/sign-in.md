@@ -18,7 +18,7 @@ To give one colleague access, you only need [Invite a colleague](staff/invite.md
 harbor sign-in-link you@example.com --name "Your name"
 ```
 
-Then connect your directory under **Settings, Sign-in**, and try it before you switch it on.
+Then connect your directory under **Settings, Sign in**, and try it before you switch it on.
 
 Keep one administrator with a password. If your directory is ever down, or its secret runs out, that is how you get back in. Harbor refuses to switch off the last way an administrator has in.
 
@@ -26,7 +26,7 @@ Keep one administrator with a password. If your directory is ever down, or its s
 
 The steps are the same for each one:
 
-1. Open **Settings, Sign-in** and choose the provider. Harbor shows the **return address** to copy. It is the address you open Harbor at, followed by `/sign-in`.
+1. Open **Settings, Sign in** and choose the provider. Harbor shows the **return address** to copy. It is the address you open Harbor at, followed by `/sign-in`.
 2. Make an app for Harbor with the provider, as below, and give it that address.
 3. Paste the issuer, the client ID and the client secret into Harbor, and name the email domains your staff have.
 4. Press **Try it**. You sign in for real, and Harbor shows what came back.
@@ -58,7 +58,7 @@ The client secret goes to an encrypted place that only one function can read. It
 2. Under **Credentials** make an **OAuth client ID** of the type **Web application**, and paste the return address under **Authorized redirect URIs**.
 3. Paste the client ID and secret into Harbor. The issuer is filled in.
 
-Name your Workspace domain in Harbor. A personal Google account that uses a company address is refused. Google does not send groups, so give roles to people one by one under **Users**.
+Name your Workspace domain in Harbor. A personal Google account that uses a company address is refused. Google does not send groups, so give roles to people one by one under **Staff**.
 
 Google hands out the pass that Harbor needs for its hourly check only the first time someone agrees to use Harbor. If it is missing, Harbor locks after an hour and asks the person to show who they are, which gives it a new one.
 
@@ -70,9 +70,9 @@ Any other provider has to publish `/.well-known/openid-configuration` under its 
 
 ## Passwords and two step sign-in
 
-On AWS, people without a directory have a password account in the Cognito user pool of your install. Invite them under **Settings, Users**. They get a first password by email, and must set up an authenticator app before they come in. Once in, they can add a passkey under their own name. A passkey checks the person and the device together, so it counts as both steps.
+On AWS, people without a directory have a password account in the Cognito user pool of your install. Invite them under **Settings, Staff**. They get a first password by email, and must set up an authenticator app before they come in. Once in, they can add a passkey under their own name. A passkey checks the person and the device together, so it counts as both steps.
 
-Lost phone: an administrator opens the person under **Users** and chooses **Reset two step**, after making sure who is asking. The next sign in with the password sets up a new app.
+Lost phone: an administrator opens the person under **Staff** and chooses **Reset two step**, after making sure who is asking. The next sign in with the password sets up a new app.
 
 Cognito's Essentials plan is used because passkeys need it. Its first 10,000 people a month cost nothing. Company directories do not go through Cognito and add nothing to that count.
 

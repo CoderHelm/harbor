@@ -50,7 +50,7 @@ If you have no reference for the payer either, ask the provider for a report of 
 
 ### Two merchant accounts
 
-A stored card works only in the merchant account it was stored in. If cards and bank debits have accounts of their own, add both under **Billing**, **Setup**, **Payment provider**. A card that is found in the wrong one is listed as such, and is not charged.
+A stored card works only in the merchant account it was stored in. If cards and bank debits have accounts of their own, add both under **Settings**, **Billing setup**, **Payment provider**. A card that is found in the wrong one is listed as such, and is not charged.
 
 ## B. You change your payment provider
 
