@@ -41,6 +41,16 @@ pub(crate) fn young_enough(about: &PoolConnectionMetadata) -> bool {
     CHANGED.read().unwrap_or_else(PoisonError::into_inner).is_none_or(|at| about.age < at.elapsed())
 }
 
+/// How long one question of a function on AWS may take, by its `HARBOR_ROLE`. A request for a page ends after 29 seconds, and
+/// without this the database would go on with its question long after nobody waits for the answer.
+pub fn within(role: &str, options: PgConnectOptions) -> PgConnectOptions {
+    match role {
+        // Imports, exports, billing runs and the regular work, changes of the database, and what looks after copies and teams.
+        "worker" | "migrate" | "keeper" | "operator" => options,
+        _ => options.options([("statement_timeout", "25s")]),
+    }
+}
+
 pub async fn connect(options: PgConnectOptions, connections: u32) -> anyhow::Result<PgPool> {
     self::options(connections).connect_with(options.application_name("harbor")).await.context("could not connect to the database")
 }
