@@ -96,8 +96,8 @@ pub enum Holds {
 pub struct Field {
     name: &'static str,
     holds: Holds,
-    /// For an id or a word, a condition where `{}` is the list of values. For a word, `{at}` is the clubs that were asked for,
-    /// or those the caller looks after, and null for every club. Otherwise the value itself.
+    /// For an id or a word, a condition where `{}` is the list of values. `{at}` is the clubs that were asked for, or those
+    /// the caller looks after, and null for every club. Otherwise the value itself.
     is: &'static str,
     /// Holds when there is nothing.
     empty: &'static str,
@@ -399,6 +399,19 @@ impl Asked {
         format!("ARRAY[{}]", self.order.iter().map(|b| format!("({})::text", b.sql)).collect::<Vec<_>>().join(", "))
     }
 
+    /// The same as `fill`, with the clubs in each place that is kept for them.
+    fn fill_at<T>(&self, q: &mut QueryBuilder<Postgres>, sql: &str, value: &T)
+    where
+        T: Clone + for<'q> Encode<'q, Postgres> + Type<Postgres>,
+    {
+        for (n, part) in sql.split("{at}").enumerate() {
+            if n > 0 {
+                q.push_bind(self.at.clone().or_else(|| self.mine.clone()));
+            }
+            fill(q, part, value);
+        }
+    }
+
     /// The tables, and what a row has to be.
     fn rows(&self, q: &mut QueryBuilder<Postgres>) {
         q.push(" FROM ").push(self.list.from).push(" WHERE true");
@@ -418,16 +431,11 @@ impl Asked {
             q.push(" AND (");
             match test {
                 Test::Ids(sql, ids, any) => {
-                    fill(q, sql, ids);
+                    self.fill_at(q, sql, ids);
                     q.push(if *any { "" } else { ") IS NOT TRUE AND (true" });
                 }
                 Test::Words(sql, words, any) => {
-                    for (n, part) in sql.split("{at}").enumerate() {
-                        if n > 0 {
-                            q.push_bind(self.at.clone().or_else(|| self.mine.clone()));
-                        }
-                        fill(q, part, words);
-                    }
+                    self.fill_at(q, sql, words);
                     q.push(if *any { "" } else { ") IS NOT TRUE AND (true" });
                 }
                 Test::Number(sql, how, n) => {
