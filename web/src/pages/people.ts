@@ -14,6 +14,8 @@ const problems: Record<string, (n: number) => string> = {
   endless_freeze: (n) => (n === 1 ? "person has a freeze with no last day" : "people have a freeze with no last day"),
   ending_soon: (n) => (n === 1 ? "person has a membership ending in the next 30 days" : "people have a membership ending in the next 30 days"),
 };
+/** What of it waits for somebody. */
+export const attention = Object.keys(problems);
 /** A newer server may count something this page has no words for yet. */
 export const known = (code: string) => code in problems;
 export const problemOf = (standing: string, n: number) => `${howMany(n)} ${problems[standing]!(n)}`;
