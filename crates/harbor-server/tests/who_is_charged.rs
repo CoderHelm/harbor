@@ -47,6 +47,13 @@ const CREDIT: &str = "INSERT INTO platform.run_by (id, club_id, area, runner, ch
   INSERT INTO platform.balance_out (id, source, key, batch_id, old_id, payer_file, payer_key, club_key, currency, amount_text, amount_minor, file, line, cause, why)
     VALUES (NEW, 'old', 'b1', NEW, 'b1', 'people', 'ada', 'N', 'USD', '-5.00', -500, 'balances', 2, 'as_of', 'as_of is not a date.');
   SET LOCAL session_replication_role = origin";
+/// The same at a club of which nobody ever said who charges, so Harbor does.
+const CREDIT_NOT_ASKED: &str = "SET LOCAL session_replication_role = replica;
+  INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, batch_id)
+    VALUES ('old', 'clubs', 'N', '', CLUB, 1, NEW), ('old', 'people', 'ada', '', ADA, 1, NEW);
+  INSERT INTO platform.balance_out (id, source, key, batch_id, old_id, payer_file, payer_key, club_key, currency, amount_text, amount_minor, file, line, cause, why)
+    VALUES (NEW, 'old', 'b1', NEW, 'b1', 'people', 'ada', 'N', 'USD', '-20.00', -2000, 'balances', 2, 'as_of', 'as_of is not a date.');
+  SET LOCAL session_replication_role = origin";
 
 /// What is written down.
 enum Write {
@@ -88,12 +95,17 @@ const RULES: &[(&str, Write, Option<&str>)] = &[
     (CREDIT, Bill("invoice", true), Some("HB027")),
     (CREDIT, Payment("card", "sent", "run"), Some("HB027")),
     (CREDIT, Payment("bank", "sent", "retry"), Some("HB027")),
+    (CREDIT, Payment("card", "unknown", "staff"), Some("HB027")),
     (CREDIT, Bill("invoice", false), None),
     (CREDIT, Bill("credit_note", true), None),
     (CREDIT, Payment("cash", "paid", "staff"), None),
     (CREDIT, Payment("card", "paid", "desk"), None),
     (CREDIT, Payment("card", "paid", "history"), None),
     (CREDIT, Payment("card", "paid", "link"), None),
+    (CREDIT_NOT_ASKED, Bill("invoice", true), Some("HB027")),
+    (CREDIT_NOT_ASKED, Payment("card", "sent", "run"), Some("HB027")),
+    (CREDIT_NOT_ASKED, Payment("card", "unknown", "staff"), Some("HB027")),
+    (CREDIT_NOT_ASKED, Payment("cash", "paid", "staff"), None),
 ];
 
 /// How things are, and what the three questions say: whether Harbor is the one that bills Ada, now or later, whether a
@@ -105,6 +117,7 @@ const QUESTIONS: &[(&str, (bool, bool, bool))] = &[
     (HERE, (true, true, true)),
     (ONLY_ADA, (true, true, true)),
     (CREDIT, (true, true, false)),
+    (CREDIT_NOT_ASKED, (true, true, false)),
 ];
 
 fn sql(text: &str) -> AssertSqlSafe<String> {
@@ -170,6 +183,17 @@ async fn a_new_install_charges_whom_it_may(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn an_install_from_before_charges_whom_it_may(pool: PgPool) {
     shape::begin_before(&pool).await;
+    db::migrate(&pool).await.unwrap();
+    every_rule_holds(&pool).await;
+}
+
+/// One that had the switch and the payments, and nothing yet of the connections, the prices and the wait for credit.
+#[sqlx::test(migrations = false)]
+async fn an_install_without_the_connections_charges_whom_it_may(pool: PgPool) {
+    let new = [14, 27, 32, 33, 34, 47];
+    let others: Vec<_> = MIGRATIONS.iter().filter(|m| !new.contains(&m.version)).cloned().collect();
+    assert_eq!(others.len() + new.len(), MIGRATIONS.iter().count());
+    Migrator::with_migrations(others).run(&pool).await.unwrap();
     db::migrate(&pool).await.unwrap();
     every_rule_holds(&pool).await;
 }
