@@ -5,7 +5,7 @@ import api, { ask, Failure } from "../api";
 import { placeOf } from "../areas";
 import { clock, count } from "../format";
 import { INSTALL } from "../hosting";
-import { may } from "../session";
+import { keepSession, may } from "../session";
 import { Button, Facts, Failed, Icon, Logo, Menu, TextButton } from "../ui";
 import "./demo.css";
 
@@ -68,6 +68,7 @@ export function DemoBar({ name }: { name: string }) {
     setProblem(undefined);
     try {
       await read("/v1/demo/staff", { as: next.as });
+      keepSession();
       // Loaded again, so that nothing the last role saw stays.
       window.location.replace(await landing(location.pathname + location.search, next, role));
     } catch (e) {
