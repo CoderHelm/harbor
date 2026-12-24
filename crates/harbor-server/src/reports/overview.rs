@@ -142,6 +142,28 @@ async fn count(db: &mut PgConnection, number: &Number, clubs: &[Uuid], days: &[N
     Ok(rows.into_iter().map(|(club, day, value, parts)| ((club, day), Tally { value, parts })).collect())
 }
 
+/// The same from the sums that are kept. A day that has none at one of the clubs,
+/// or changed since, is counted from its source.
+async fn kept(db: &mut PgConnection, number: &Number, clubs: &[Uuid], days: &[NaiveDate]) -> Result<Tallies> {
+    let rows: Vec<(Uuid, NaiveDate, i64, i64)> = sqlx::query_as(
+        "SELECT club_id, on_date, value, things FROM platform.report_day r WHERE number = $1 AND on_date = ANY($2) AND club_id = ANY($3)
+           AND NOT EXISTS (SELECT 1 FROM platform.report_day_changed c WHERE c.number = r.number AND c.on_date = r.on_date
+             AND (c.club_id IS NULL OR c.club_id = r.club_id))",
+    )
+    .bind(number.code)
+    .bind(days)
+    .bind(clubs)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut known: HashMap<NaiveDate, usize> = HashMap::new();
+    rows.iter().for_each(|(_, day, ..)| *known.entry(*day).or_default() += 1);
+    let missing: Vec<NaiveDate> = days.iter().copied().filter(|d| known.get(d) != Some(&clubs.len())).collect();
+    let mut all = if missing.is_empty() { Tallies::new() } else { count(db, number, clubs, &missing).await? };
+    let whole = rows.into_iter().filter(|(_, day, _, things)| *things > 0 && !missing.contains(day));
+    all.extend(whole.map(|(club, day, value, _)| ((club, day), Tally { value, parts: vec![] })));
+    Ok(all)
+}
+
 /// The days on which a club was closed, as its own page of hours said on that day.
 async fn closed(db: &mut PgConnection, clubs: &[Uuid], days: &[NaiveDate]) -> Result<Vec<(Uuid, NaiveDate)>> {
     Ok(sqlx::query_as(
@@ -295,13 +317,20 @@ impl Asked {
     }
 
     /// Each number, with the clubs it counts.
-    async fn count<'a>(&self, tx: &mut PgConnection, days: &[NaiveDate], closed: &'a [(Uuid, NaiveDate)]) -> Result<Vec<(Known<'a>, Vec<&Club>)>> {
+    async fn count<'a>(
+        &self,
+        tx: &mut PgConnection,
+        days: &[NaiveDate],
+        closed: &'a [(Uuid, NaiveDate)],
+        from_sums: bool,
+    ) -> Result<Vec<(Known<'a>, Vec<&Club>)>> {
         let mut all = Vec::new();
         for (number, reach) in &self.seen {
             let at: Vec<&Club> = self.clubs.iter().filter(|c| reaches(reach, c.id)).collect();
             if !at.is_empty() {
                 let ids: Vec<Uuid> = at.iter().map(|c| c.id).collect();
-                all.push((Known { number, tallies: count(tx, number, &ids, days).await?, closed }, at));
+                let tallies = if from_sums { kept(tx, number, &ids, days).await? } else { count(tx, number, &ids, days).await? };
+                all.push((Known { number, tallies, closed }, at));
             }
         }
         Ok(all)
@@ -322,7 +351,7 @@ pub async fn report_overview(State(app): State<App>, caller: Caller, Query(q): Q
         Some(_) => return Err(Error::invalid("year", "Choose weekday or date.")),
     };
     let closed = asked.closed(&mut tx, &[day, week, year]).await?;
-    let known = asked.count(&mut tx, &[day, week, year], &closed).await?;
+    let known = asked.count(&mut tx, &[day, week, year], &closed, false).await?;
     tx.commit().await?;
     let numbers = known.iter().map(|(k, at)| k.figure(at, day, week, year)).collect();
     let clubs = asked
@@ -353,7 +382,7 @@ pub async fn report_unusual(State(app): State<App>, caller: Caller, Query(q): Qu
     let asked = Asked::read(&mut tx, &caller, q.scope.as_deref(), q.day).await?;
     let days: Vec<NaiveDate> = (0..=WEEKS).map(|n| asked.day - Days::new(7 * n)).collect();
     let closed = asked.closed(&mut tx, &[asked.day]).await?;
-    let known = asked.count(&mut tx, &days, &closed).await?;
+    let known = asked.count(&mut tx, &days, &closed, true).await?;
     tx.commit().await?;
     let mut all = Vec::new();
     for (k, at) in &known {

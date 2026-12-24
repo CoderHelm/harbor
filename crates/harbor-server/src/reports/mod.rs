@@ -7,7 +7,7 @@ mod numbers;
 mod overview;
 mod rows;
 
-pub use mend::mend;
+pub use mend::{keep, mend};
 pub use numbers::{Also, NUMBERS, Number};
 pub use overview::*;
 pub use rows::*;

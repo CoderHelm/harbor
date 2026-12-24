@@ -252,6 +252,7 @@ async fn tidy(app: &App) -> Result<()> {
         sqlx::query(sql).execute(&app.pool).await?;
     }
     reports::mend(app, chrono::Utc::now()).await?;
+    reports::keep(app, chrono::Utc::now()).await?;
     Ok(())
 }
 

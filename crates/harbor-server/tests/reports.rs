@@ -203,11 +203,11 @@ async fn a_count_that_is_off_is_put_right_and_said(pool: PgPool) {
     let said = log["entries"].as_array().unwrap().iter().find(|e| e["action"] == "session.counted_again").unwrap();
     assert_eq!((said["before"]["came"].as_i64(), said["after"]["came"].as_i64()), (Some(9), Some(4)));
     assert_eq!(harbor::reports::mend(&t.app, now).await.unwrap(), 0);
-    // An older day has its turn within 400 hours.
+    // An older day has its turn within 400 hours, and the days that pass meanwhile.
     let old = class(&t, t.club, 200, 10, [2, 0, 0, 0]).await;
     t.sql(&format!("UPDATE bookings.session SET came = 1 WHERE id = '{old}'")).await.unwrap();
     let mut mended = 0;
-    for hour in 0..400 {
+    for hour in 0..420 {
         mended += harbor::reports::mend(&t.app, now + Duration::hours(hour)).await.unwrap();
     }
     assert_eq!(mended, 1);
@@ -433,4 +433,86 @@ async fn a_day_that_is_not_over_is_not_compared(pool: PgPool) {
     for asked in ["number=nothing&day=2026-03-01", "number=joined&day=2026-03-01&after=x"] {
         assert_eq!(me.get(&format!("/v1/reports/rows/page?{asked}")).await.status, 422, "{asked}");
     }
+}
+
+async fn sums(t: &Town) -> Vec<(String, NaiveDate, Uuid, i64, i64)> {
+    sqlx::query_as("SELECT number, on_date, club_id, value, things FROM platform.report_day ORDER BY 1, 2, 3").fetch_all(&t.app.pool).await.unwrap()
+}
+
+/// Counts what is due and holds it against sums made from nothing. Answers whether something is other than before.
+async fn keeps_up(t: &Town, before: &mut Vec<(String, NaiveDate, Uuid, i64, i64)>) -> bool {
+    assert_eq!(harbor::reports::keep(&t.app, Utc::now()).await.unwrap(), 0);
+    let now = sums(t).await;
+    t.sql("DELETE FROM platform.report_day").await.unwrap();
+    harbor::reports::keep(&t.app, Utc::now()).await.unwrap();
+    assert!(now == sums(t).await, "a change was not seen");
+    let other = now != *before;
+    *before = now;
+    other
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_kept_sum_follows_every_change(pool: PgPool) {
+    let t = Town::new(pool).await;
+    long_open(&t).await;
+    let session = class(&t, t.club, 15, 10, [3, 1, 0, 1]).await;
+    let held = membership(&t, t.club, 40).await;
+    let mut was = vec![];
+    assert!(keeps_up(&t, &mut was).await);
+    assert!(!keeps_up(&t, &mut was).await);
+    let changes = [
+        ("somebody is marked later", format!("UPDATE bookings.booking SET state = 'attended' WHERE session_id = '{session}' AND state = 'booked'")),
+        ("the class moves to another day", format!("UPDATE bookings.session SET on_date = on_date - 7 WHERE id = '{session}'")),
+        ("the class was at the other club", format!("UPDATE bookings.session SET club_id = '{}' WHERE id = '{session}'", t.other)),
+        ("the class is called off", format!("UPDATE bookings.session SET state = 'cancelled' WHERE id = '{session}'")),
+        ("a membership began earlier", format!("UPDATE memberships.membership SET starts_on = starts_on - 3 WHERE id = '{held}'")),
+        ("the club has another clock", format!("UPDATE platform.club SET time_zone = 'Pacific/Auckland' WHERE id = '{}'", t.club)),
+    ];
+    // Late in the evening in Denver, which is the next day in Auckland.
+    change(&t, held, 1, "cancel", "done", (ago(20), "23:30", "America/Denver"), json!({})).await;
+    assert!(keeps_up(&t, &mut was).await, "somebody cancels");
+    for (what, sql) in changes {
+        t.sql(&sql).await.unwrap();
+        assert!(keeps_up(&t, &mut was).await, "{what}");
+    }
+    t.sql(&format!("UPDATE memberships.membership SET club_id = '{}' WHERE id = '{held}'", t.other)).await.unwrap();
+    assert!(keeps_up(&t, &mut was).await, "it moves");
+    change(&t, held, 2, "transfer_club", "done", (ago(5), "12:00", "America/Denver"), json!({ "what": "transfer_club", "from_club": t.club })).await;
+    assert!(keeps_up(&t, &mut was).await, "and counts where it began");
+    t.sql(&format!("UPDATE memberships.membership SET void_from = starts_on, state = 'ended', ends_on = starts_on WHERE id = '{held}'")).await.unwrap();
+    assert!(keeps_up(&t, &mut was).await, "it is taken back");
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.report_day_changed").fetch_one(&t.app.pool).await.unwrap(), 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn unusual_says_the_same_with_and_without_kept_sums(pool: PgPool) {
+    let t = Town::new(pool).await;
+    long_open(&t).await;
+    let mut classes = vec![];
+    for week in 0..30 {
+        classes.push(class(&t, t.club, 8 + 7 * i64::from(week), 20, [if week == 0 { 9 } else { 4 + week % 3 }, 0, 0, 0]).await);
+    }
+    let me = with_key(&t.app, ALL).await;
+    let ask = async || me.get(&format!("/v1/reports/unusual?day={}&scope=club:{}", ago(8), t.club)).await.body;
+    let counted = ask().await;
+    assert_eq!(counted, json!([{ "code": "attendance", "club_id": null, "unusual": "high" }, { "code": "attendance", "club_id": t.club, "unusual": "high" }]));
+    harbor::reports::keep(&t.app, Utc::now()).await.unwrap();
+    assert_eq!(ask().await, counted);
+    // It reads what is kept: a sum put wrong by hand is believed until its turn comes, and then it is put right.
+    t.sql(&format!("UPDATE platform.report_day SET value = 5 WHERE number = 'attendance' AND on_date = '{}'", ago(8))).await.unwrap();
+    assert_eq!(ask().await, json!([]));
+    let mut wrong = 0;
+    for hour in 0..800 {
+        wrong += harbor::reports::keep(&t.app, Utc::now() + Duration::hours(hour)).await.unwrap();
+    }
+    assert!(wrong > 0);
+    assert_eq!(ask().await, counted);
+    // A change counts at once, not only after the next hour.
+    t.sql(&format!(
+        "UPDATE bookings.booking SET state = 'no_show' WHERE session_id = '{}' AND id IN (SELECT id FROM bookings.booking WHERE session_id = '{}' LIMIT 4)",
+        classes[0], classes[0]
+    ))
+    .await
+    .unwrap();
+    assert_eq!(ask().await, json!([]));
 }
