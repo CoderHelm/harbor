@@ -49,7 +49,7 @@ pub async fn program(app: &App) -> App {
     let owner = app.pool.connect_options();
     let (name, most) = (owner.get_database().unwrap().to_string(), app.pool.options().get_max_connections());
     let mut known = KNOWN.lock().await;
-    if let Some(pool) = known.get(&(name.clone(), most)) {
+    if let Some(pool) = known.get(&(name.clone(), most)).filter(|p| !p.is_closed()) {
         return App { pool: pool.clone(), ..app.clone() };
     }
     if !known.keys().any(|k| k.0 == name) {
@@ -58,12 +58,19 @@ pub async fn program(app: &App) -> App {
         sqlx::raw_sql(role).execute(&app.pool).await.unwrap();
         harbor::db::grant(&app.pool).await.unwrap();
     }
-    // A connection is closed as soon as it is free, so that the database can be removed after the test.
     let pool = harbor::db::options(most)
         .acquire_timeout(app.pool.options().get_acquire_timeout())
+        .idle_timeout(std::time::Duration::from_secs(1))
         .after_connect(|db, _| Box::pin(async move { sqlx::query("SET ROLE harbor_app").execute(db).await.map(drop) }))
-        .after_release(|_, _| Box::pin(async { Ok(false) }))
         .connect_lazy_with(owner.as_ref().clone());
+    // Closed when the test closes its own, because a database that somebody is connected to cannot be removed.
+    tokio::spawn({
+        let (test, pool) = (app.pool.clone(), pool.clone());
+        async move {
+            test.close_event().await;
+            pool.close().await;
+        }
+    });
     known.insert((name, most), pool.clone());
     App { pool, ..app.clone() }
 }
