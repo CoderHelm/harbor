@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::bank::Event;
 use crate::plain;
-use crate::world::{FINANCE, Told, World, number, string, token};
+use crate::world::{FINANCE, Told, World, list, number, string, token};
 
 impl World {
     /// A new company pays an amount of every bill of a member from the first month on that is not
@@ -94,6 +94,9 @@ impl World {
     pub async fn lists_with(&self, n: usize) -> Result<Vec<String>> {
         let books = self.books().await?;
         let payer = books.payers.into_iter().find(|p| p.name == self.told[n].name).context("this payer is in no book")?;
-        Ok(payer.listed)
+        let mut on = payer.listed;
+        let page = self.get(&format!("/v1/payments?club_id={}&account_id={}&state=look&limit=200", self.club, self.account(n))).await?;
+        on.extend(list(&page["payments"]).iter().map(|p| format!("a payment to look at: {}", string(p, "/look"))));
+        Ok(on)
     }
 }

@@ -478,3 +478,49 @@ async fn a_company_pays_its_part_on_a_page_once() -> Result<()> {
     ensure!(w.times_taken().await? == 2, "the member and the company did not pay once each");
     w.proven().await
 }
+
+/// The payer types a card in themselves, so what the bank says about another one does not stop them. They pay once.
+async fn a_page_after_news(news: fn(String) -> Event) -> Result<()> {
+    let mut w = World::open(vec![Member::card()]).await?;
+    w.bill().await?;
+    w.deliver().await?;
+    let earlier = w.last_taken(0).await?;
+    let locker = w.rents_a_locker(0, 2_500).await?;
+    ensure!(!locker.is_empty(), "there is no bill to pay");
+    let link = w.link_to_pay(0, "card", OPEN).await?;
+    let page = w.page_behind(&link).await?;
+    w.bank(news(earlier)).await?;
+    w.deliver().await?;
+    ensure!(w.on_page(&page, OnPage::Pays).await?, "the page takes no card any more");
+    w.comes_back(&link).await?;
+    w.deliver().await?;
+    w.days(3).await?;
+    ensure!(w.times_taken().await? == 2, "the page was not paid once");
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_page_is_paid_once_after_a_dispute() -> Result<()> {
+    a_page_after_news(|payment| Event::Chargeback { payment, reason: "10.4 Other fraud".into() }).await
+}
+
+#[tokio::test]
+async fn a_page_is_paid_once_after_a_report_of_fraud() -> Result<()> {
+    a_page_after_news(|payment| Event::FraudReported { payment }).await
+}
+
+#[tokio::test]
+async fn a_page_is_paid_once_after_the_stored_card_is_gone() -> Result<()> {
+    let mut w = World::open(vec![Member::card()]).await?;
+    w.rents_a_locker(0, 2_500).await?;
+    let link = w.link_to_pay(0, "card", OPEN).await?;
+    let page = w.page_behind(&link).await?;
+    w.card_is_gone(0).await?;
+    w.bar(0, "the card is gone")?;
+    ensure!(w.on_page(&page, OnPage::Pays).await?, "the page takes no card any more");
+    w.comes_back(&link).await?;
+    w.deliver().await?;
+    w.days(3).await?;
+    ensure!(w.times_taken().await? == 1, "the page was not paid once");
+    w.proven().await
+}

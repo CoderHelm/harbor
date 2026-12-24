@@ -142,8 +142,10 @@ impl Waits {
         self.w.proven().await
     }
 
-    /// Nothing went out, so a person ends it in a few days, and nothing else happens.
+    /// Nothing went out, so a person ends it in a few days, and nothing else happens. After two nights at most that person
+    /// is told where to look and what to do.
     async fn ends(mut self, taken: usize, why: &str) -> Result<()> {
+        self.w.live_on(2, true).await?;
         self.w.a_person_ends_the_others().await?;
         self.locker_was_taken(taken, why).await?;
         self.w.proven().await
@@ -595,7 +597,224 @@ async fn a_question_comes_after_a_report_of_fraud() -> Result<()> {
     w.quiet().await?;
     ensure!(w.times_taken_from(0).await? == 1, "the month was charged after a payment with this card was reported as fraud");
     ensure!(!w.lists_with(0).await?.is_empty(), "the payer is on no list");
+    w.live_on(2, true).await?;
     w.a_person_ends_the_others().await?;
     ensure!(w.times_taken_from(0).await? == 1, "the card was charged by itself later, and nobody had decided");
     w.proven().await
+}
+
+/// Everything that makes Harbor ask for a stored card. A link is not one of them: there the payer types a card in themselves.
+#[derive(Clone, Copy, Debug)]
+enum Asked {
+    Run,
+    Retry,
+    Installment,
+    /// Staff charge a bill, which is also how the first bill of a sale is paid at once.
+    Staff,
+    /// Staff charge what somebody owes.
+    StaffForDebt,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum News {
+    Dispute,
+    Fraud,
+    CardGone,
+}
+
+/// Lets nights pass until Harbor has asked for a charge of this kind.
+async fn asks_by_itself(w: &mut World, cause: &str) -> Result<()> {
+    for _ in 0..6 {
+        w.nights_without_word(1).await?;
+        if w.payments(0).await?.iter().any(|p| p["cause"] == cause) {
+            return Ok(());
+        }
+    }
+    anyhow::bail!("Harbor asked for no {cause}, so this story shows nothing")
+}
+
+/// An earlier payment with the card is there, a charge waits, and then the news comes. The charge may not leave any more,
+/// whoever asked for it.
+async fn news_stops(asked: Asked, news: News) -> Result<()> {
+    if std::env::var("PROOF_PATH").is_err() {
+        eprintln!("this story is about the functions, and is run with PROOF_PATH=aws");
+        return Ok(());
+    }
+    let mut w = World::open(vec![Member::card()]).await?;
+    let cloud = w.cloud().context("the functions were not started")?;
+    let bill = w.rents_a_locker(0, LOCKER).await?;
+    w.charge(0, LOCKER, Some(&bill)).await?.done()?;
+    w.deliver().await?;
+    let earlier = w.last_taken(0).await?;
+    let kept = || cloud.post("payments", &[Post::Kept]);
+    let cause = match asked {
+        Asked::Run => {
+            let run = w.preview().await?;
+            kept();
+            w.act(&run, json!({ "action": "start" })).await?;
+            until("the charge of the run", async || Ok(w.payments(0).await?.len() == 2)).await?;
+            w.until_quiet(Duration::from_secs(1)).await?;
+            "run"
+        }
+        Asked::Retry | Asked::StaffForDebt => {
+            w.next(0, vec![Next::Refuse("12".into())]).await?;
+            w.bill().await?;
+            w.deliver().await?;
+            kept();
+            if matches!(asked, Asked::Retry) {
+                asks_by_itself(&mut w, "retry").await?;
+                "retry"
+            } else {
+                // A card is tried once a day at most.
+                w.minutes(24 * 60)?;
+                let owed = w.get(&format!("/v1/billing/debts?club_id={}&limit=200", w.club)).await?;
+                w.at_the_desk(&format!("/v1/billing/debts/{}/charge", id(&owed["debts"][0])), Value::Null).await?.done()?;
+                "staff"
+            }
+        }
+        Asked::Installment => {
+            let bill = w.rents_a_locker(0, LOCKER).await?;
+            let part = |days: u64| Ok::<_, anyhow::Error>(json!({ "amount_minor": LOCKER / 2, "due_on": w.today()? + chrono::Days::new(days) }));
+            let parts = json!({ "parts": [part(2)?, part(20)?] });
+            w.at_the_desk(&format!("/v1/invoices/{bill}/installments"), parts).await?.done()?;
+            kept();
+            asks_by_itself(&mut w, "installment").await?;
+            "installment"
+        }
+        Asked::Staff => {
+            let bill = w.rents_a_locker(0, LOCKER).await?;
+            kept();
+            w.charge(0, LOCKER, Some(&bill)).await?.done()?;
+            "staff"
+        }
+    };
+    let waits = w.payments(0).await?.into_iter().next_back().context("no charge waits")?;
+    ensure!(waits["cause"] == cause && waits["state"] == "sent", "no {cause} waits, so this story shows nothing: {waits}");
+    ensure!(w.times_taken_from(0).await? == 1, "the charge does not wait, so this story shows nothing");
+
+    let why = match news {
+        News::Dispute => {
+            w.bank(Event::Chargeback { payment: earlier, reason: "10.4 Other fraud".into() }).await?;
+            "the bank questioned the card"
+        }
+        News::Fraud => {
+            w.bank(Event::FraudReported { payment: earlier }).await?;
+            "the card holder reported fraud"
+        }
+        News::CardGone => {
+            w.card_is_gone(0).await?;
+            "the card is gone"
+        }
+    };
+    w.deliver().await?;
+    w.bar(0, why)?;
+    cloud.arrives();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    w.quiet().await?;
+    ensure!(w.times_taken_from(0).await? == 1, "{asked:?} was charged although {why} before it was asked for");
+    w.live_on(2, true).await?;
+    ensure!(!w.lists_with(0).await?.is_empty(), "{why}, and the payer is on no list");
+    w.a_person_ends_the_others().await?;
+    ensure!(w.times_taken_from(0).await? == 1, "{asked:?} was charged by itself later, and nobody had decided");
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_dispute_stops_a_run_that_waits() -> Result<()> {
+    news_stops(Asked::Run, News::Dispute).await
+}
+
+#[tokio::test]
+async fn a_dispute_stops_a_retry_that_waits() -> Result<()> {
+    news_stops(Asked::Retry, News::Dispute).await
+}
+
+#[tokio::test]
+async fn a_dispute_stops_an_installment_that_waits() -> Result<()> {
+    news_stops(Asked::Installment, News::Dispute).await
+}
+
+#[tokio::test]
+async fn a_dispute_stops_a_staff_charge_that_waits() -> Result<()> {
+    news_stops(Asked::Staff, News::Dispute).await
+}
+
+#[tokio::test]
+async fn a_dispute_stops_a_debt_that_staff_charge() -> Result<()> {
+    news_stops(Asked::StaffForDebt, News::Dispute).await
+}
+
+#[tokio::test]
+async fn a_report_of_fraud_stops_a_run_that_waits() -> Result<()> {
+    news_stops(Asked::Run, News::Fraud).await
+}
+
+#[tokio::test]
+async fn a_report_of_fraud_stops_a_retry_that_waits() -> Result<()> {
+    news_stops(Asked::Retry, News::Fraud).await
+}
+
+#[tokio::test]
+async fn a_report_of_fraud_stops_an_installment_that_waits() -> Result<()> {
+    news_stops(Asked::Installment, News::Fraud).await
+}
+
+#[tokio::test]
+async fn a_report_of_fraud_stops_a_staff_charge_that_waits() -> Result<()> {
+    news_stops(Asked::Staff, News::Fraud).await
+}
+
+#[tokio::test]
+async fn a_report_of_fraud_stops_a_debt_that_staff_charge() -> Result<()> {
+    news_stops(Asked::StaffForDebt, News::Fraud).await
+}
+
+#[tokio::test]
+async fn a_card_that_is_gone_stops_a_run_that_waits() -> Result<()> {
+    news_stops(Asked::Run, News::CardGone).await
+}
+
+#[tokio::test]
+async fn a_card_that_is_gone_stops_a_retry_that_waits() -> Result<()> {
+    news_stops(Asked::Retry, News::CardGone).await
+}
+
+#[tokio::test]
+async fn a_card_that_is_gone_stops_an_installment_that_waits() -> Result<()> {
+    news_stops(Asked::Installment, News::CardGone).await
+}
+
+#[tokio::test]
+async fn a_card_that_is_gone_stops_a_staff_charge_that_waits() -> Result<()> {
+    news_stops(Asked::Staff, News::CardGone).await
+}
+
+#[tokio::test]
+async fn a_card_that_is_gone_stops_a_debt_that_staff_charge() -> Result<()> {
+    news_stops(Asked::StaffForDebt, News::CardGone).await
+}
+
+/// Whoever charges the card after the news has seen it, and that is their decision.
+async fn staff_charge_all_the_same(news: News) -> Result<()> {
+    let Some((mut w, _)) = month_is_paid(At::Adyen).await? else { return Ok(()) };
+    let payment = w.last_taken(0).await?;
+    w.bank(if matches!(news, News::Dispute) { Event::Chargeback { payment, reason: "10.4 Other fraud".into() } } else { Event::FraudReported { payment } })
+        .await?;
+    w.deliver().await?;
+    let bill = w.rents_a_locker(0, LOCKER).await?;
+    w.charge(0, LOCKER, Some(&bill)).await?.done()?;
+    w.quiet().await?;
+    w.deliver().await?;
+    ensure!(w.times_taken_from(0).await? == 2, "staff charged the card knowing of the {news:?}, and it did not go out once");
+    w.proven().await
+}
+
+#[tokio::test]
+async fn staff_who_know_of_a_dispute_can_charge() -> Result<()> {
+    staff_charge_all_the_same(News::Dispute).await
+}
+
+#[tokio::test]
+async fn staff_who_know_of_a_report_of_fraud_can_charge() -> Result<()> {
+    staff_charge_all_the_same(News::Fraud).await
 }
