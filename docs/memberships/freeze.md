@@ -10,8 +10,8 @@ also: pause hold suspend break medical injury travel stop for a while unfreeze
 A freeze pauses a membership. The member pays what the rule for this kind of freeze asks, and the usual price returns by itself when the freeze is over.
 
 1. Open the member and press **Freeze** above the membership.
-2. Choose the kind. Each has [a rule of its own](set-the-rules.md).
-3. Choose the first and the last day, or press **1 month**, **2 months** or **3 months**.
+2. Choose the kind. Each has [a rule of its own](set-the-rules.md). The line below it says what is left in the year and what it costs. A kind that is not possible now is grey, with the reason.
+3. Choose the first and the last day, or press **1 month**, **2 months** or **3 months**. Days the rule does not allow are grey in the calendar.
 4. Choose the reason. A note beside it is optional, and stays in the history.
 5. Read **What changes**.
 6. Press the button. It says until when, such as **Freeze until Jan 21, 2027**.
@@ -23,7 +23,7 @@ A freeze pauses a membership. The member pays what the rule for this kind of fre
 - **The next payment**, with the days it was made from.
 - **Less on the next bill**, if the member already paid for days that are now frozen. Harbor takes it off by itself.
 - **Lost**: nobody on the membership can come in while it is frozen.
-- **Terms**: how many days of freeze the rule allows in twelve months, and how many this makes.
+- **Terms**: what the rule allows in a year, and how much of it this uses.
 
 If you do not know the last day, tick **No last day yet**. The member then shows on **Today** until somebody gives it an end.
 
@@ -36,8 +36,11 @@ If you do not know the last day, tick **No last day yet**. The member then shows
 
 | What it says | What to do |
 | --- | --- |
-| The terms allow 90 days in twelve months, and this makes 120. | Choose fewer days. If you have to, tick **Do it anyway, against the terms**. The history keeps your name. |
-| The terms allow 90 days in twelve months, so give it a last day. | Choose a last day. |
+| The rule allows 90 days in twelve months, and this makes 120. | Choose fewer days. If you have to, tick **Do it anyway, against the terms**. The history keeps your name. |
+| It is asked for 14 days ahead, so not before 2027-03-01. | Choose that day or a later one. |
+| $49.00 is owed and late. | The payer pays it first. See [When a payment fails](../payments/when-a-payment-fails.md). |
+| Doctor's note: nobody has seen it yet. | Look at the paper, then tick that you have seen it. |
+| Its cost is on a bill already, so it cannot be undone. | Give the cost back on the bill, then press **End the freeze**. |
 | Choose today or a later day. | This kind of freeze cannot begin in the past. |
 | This kind may begin up to 30 days back. | Choose a later first day. |
 | Medical freezes are not offered for One Club at this club. | Choose another kind, or [add a rule](set-the-rules.md) for it. |

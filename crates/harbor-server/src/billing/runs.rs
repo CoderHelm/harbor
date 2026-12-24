@@ -272,6 +272,7 @@ fn describe(o: &Owed, l: &DueLine) -> String {
         Item::Frozen => format!("{plan}, while frozen"),
         Item::Free => format!("{plan}, free days"),
         Item::Addon { name, .. } => name.clone(),
+        Item::Once { what, .. } if what == "freeze" => format!("{plan}, cost of a freeze"),
         Item::Once { .. } => format!("{plan}, leaving early"),
     }
 }

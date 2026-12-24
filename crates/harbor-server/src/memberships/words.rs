@@ -91,8 +91,8 @@ pub fn describe(what: &What, r: &Record, names: &Names) -> (String, String) {
             .unwrap_or("an extra")
     };
     let (title, text) = match what {
-        What::Freeze { until: to, code, fee_minor, .. } => {
-            let fee = if *fee_minor > 0 { format!("{} a month", money(*fee_minor)) } else { "no fee".into() };
+        What::Freeze { until: to, code, fee_minor, once_on, .. } => {
+            let fee = if *fee_minor > 0 { format!("{} {}", money(*fee_minor), if once_on.is_some() { "once" } else { "a month" }) } else { "no fee".into() };
             ("Freeze", format!("{} freeze {}, {fee}.", names.code(code), until(to)))
         }
         What::Unfreeze => ("End of freeze", "Active again.".into()),

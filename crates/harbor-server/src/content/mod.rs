@@ -16,6 +16,7 @@ mod publish;
 mod published;
 mod read;
 mod release;
+mod touched;
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -23,7 +23,7 @@ fn share(price: i64, from: i64, to: i64) -> i64 {
 }
 
 fn freeze(until: u64, fee_minor: i64) -> What {
-    What::Freeze { until: Some(on(until)), code: "ordinary".into(), fee_minor, extends: false, note: None }
+    What::Freeze { until: Some(on(until)), code: "ordinary".into(), fee_minor, once_on: None, extends: false, note: None }
 }
 
 async fn undo(w: &World, change: Uuid) {
@@ -302,6 +302,8 @@ async fn whatever_changes_every_day_is_paid_once(pool: PgPool) {
     #[derive(Clone, Copy)]
     enum Did {
         Froze(i64),
+        /// The same, at a cost for all of it together.
+        FrozeOnce(i64),
         Free,
         Price(i64),
     }
@@ -318,19 +320,27 @@ async fn whatever_changes_every_day_is_paid_once(pool: PgPool) {
     for round in 0..25 {
         for _ in 0..3 {
             let (n, slot) = (pick(6) as usize, pick(7) as usize);
+            // A cost that is on a bill keeps its change from being undone.
+            if matches!(done[n][slot], Some((Did::FrozeOnce(_), _))) {
+                continue;
+            }
             if let Some((_, id)) = done[n][slot].take() {
                 undo(&w, id).await;
                 continue;
             }
             let (from, to) = (slot as u64 * 4 + 1, slot as u64 * 4 + 4);
-            let did = match pick(4) {
+            let did = match pick(5) {
                 0 => Did::Froze(0),
+                4 if pick(3) == 0 => Did::FrozeOnce(700),
                 1 => Did::Froze(1_000),
                 2 => Did::Free,
                 _ => Did::Price(9_000 + pick(9_000) as i64),
             };
             let what = match did {
                 Did::Froze(fee) => freeze(to, fee),
+                Did::FrozeOnce(fee_minor) => {
+                    What::Freeze { until: Some(on(to)), code: "ordinary".into(), fee_minor, once_on: Some(on(from)), extends: false, note: None }
+                }
                 Did::Free => What::FreeDays { until: on(to) },
                 Did::Price(minor) => price(&w, n, minor).await,
             };
@@ -343,7 +353,8 @@ async fn whatever_changes_every_day_is_paid_once(pool: PgPool) {
         payments::loose_ends(&app, w.club, None).await.unwrap();
         for (n, slots) in done.iter().enumerate() {
             let mut at = PRICE;
-            let mut owed = 0;
+            let once = slots.iter().flatten().map(|d| if let Did::FrozeOnce(fee) = d.0 { fee } else { 0 });
+            let mut owed = once.sum();
             for day in 1..=days_in_month() {
                 let did = slots.get((day as usize - 1) / 4).copied().flatten().map(|d| d.0);
                 if let Some(Did::Price(minor)) = did {
@@ -351,7 +362,7 @@ async fn whatever_changes_every_day_is_paid_once(pool: PgPool) {
                 }
                 owed += match did {
                     Some(Did::Froze(fee)) => share(fee, day, day),
-                    Some(Did::Free) => 0,
+                    Some(Did::Free | Did::FrozeOnce(_)) => 0,
                     _ => share(at, day, day),
                 };
             }

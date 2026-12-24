@@ -40,6 +40,12 @@ impl Office {
     }
 }
 
+fn together(one: &Value, other: Value) -> Value {
+    let mut all = one.clone();
+    all.as_object_mut().unwrap().extend(other.as_object().unwrap().clone());
+    all
+}
+
 async fn item(pool: &PgPool, kind: &str, title: &str) -> String {
     let id: Uuid =
         sqlx::query_scalar("SELECT v.item_id FROM catalog.version v JOIN catalog.item i ON i.id = v.item_id WHERE i.kind = $1 AND v.title = $2 LIMIT 1")
@@ -58,12 +64,15 @@ async fn outcomes(c: &Club, ids: &[String; 2], health: &str) -> Value {
     for id in ids {
         let held = c.read(id).await;
         let names: Vec<Value> = held["freeze_kinds"].as_array().unwrap().iter().map(|k| json!([k["code"], k["name"], k["rule"]])).collect();
-        out.push(json!([names, held["cool_off_until"], held["leaving"]["rule"]]));
+        out.push(json!([names, held["cool_off_until"], held["leaving"]["rule"], held["leaving"]["offer"]]));
         for ask in [
             json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(0), "until": day(39) }),
             json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(-5), "until": day(39) }),
             json!({ "kind": "freeze", "freeze_kind": "medical", "on": day(0), "until": day(39) }),
             json!({ "kind": "buy_out", "last_day": day(30) }),
+            json!({ "kind": "buy_out", "last_day": day(30), "reason_id": health }),
+            json!({ "kind": "change_plan", "plan_id": FAMILY, "price_minor": 1000, "price_reason": "staff_override", "on": day(3), "reason": "Fewer visits" }),
+            json!({ "kind": "change_plan", "plan_id": FAMILY, "price_minor": 1000, "price_reason": "staff_override", "on": day(4), "reason": "Fewer visits" }),
         ] {
             let r = c.desk.send("POST", &format!("/v1/memberships/{id}/changes/preview"), Some(ask)).await;
             out.push(if r.status == 200 { json!([r.body["fee_minor"], r.body["says"], r.body["after"]]) } else { r.body });
@@ -92,7 +101,22 @@ async fn every_field_under_rules_changes_what_happens(pool: PgPool) {
     let (ordinary, medical) = (kind("Ordinary").await, kind("Medical").await);
     let health = item(&c.pool, "reason", "Health").await;
     let members = [c.join(SOLO, ADA, &[], 0).await, c.old(SOLO, BEN, 4900, -200, Some(100)).await];
-    office.publish(&item(&c.pool, "freeze_policy", "Ordinary freeze").await, json!({ "days_a_year": 30 })).await;
+    office
+        .publish(
+            &item(&c.pool, "freeze_policy", "Ordinary freeze").await,
+            json!({ "days_a_year": 30, "monthly_fee": { "amount_minor": 1000, "currency": "USD" } }),
+        )
+        .await;
+    // Nobody has a rule for changing plan from the start.
+    let changing = json!({ "kind": "plan_change", "values": { "name": "Changing", "begins": "month", "times_a_year": 1 } });
+    let changing = ok(office.ada.post("/v1/content", changing).await)["id"].as_str().unwrap().to_string();
+    office.publish(&changing, json!({})).await;
+    // One of them leaves and owes something, for the rules that look at that.
+    c.made(&members[1], json!({ "kind": "cancel", "last_day": day(150) })).await;
+    let owes = "INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor)
+        SELECT gen_random_uuid(), '70000000-0000-7000-8000-000000000001', '2024-01-01', code, a.id, amount, 'USD', '{\"name\":\"Test\"}'
+        FROM billing.account a, (VALUES ('receivable', 2500), ('opening', -2500)) x(code, amount) WHERE a.person_id = $1::uuid";
+    sqlx::query(owes).bind(BEN).execute(&c.pool).await.unwrap();
 
     // Another answer for each field that can be published. A new field needs a line here, and has to change something.
     let other = |kind: &str, field: &str| match (kind, field) {
@@ -104,9 +128,30 @@ async fn every_field_under_rules_changes_what_happens(pool: PgPool) {
         ("freeze_policy", "counts") => json!(false),
         ("freeze_policy", "days_a_year") => json!(60),
         ("freeze_policy", "back_days") => json!(20),
+        ("freeze_policy", "min_days") => json!(60),
+        ("freeze_policy", "max_days") => json!(20),
+        ("freeze_policy", "times_a_year") => json!(1),
+        ("freeze_policy", "year") => json!("own"),
+        ("freeze_policy", "notice_days") => json!(10),
+        ("freeze_policy", "begins") => json!("month"),
+        ("freeze_policy", "not_first_days") => json!(300),
+        ("freeze_policy", "not_while_owing" | "not_after_notice" | "fee_once") => json!(true),
+        ("freeze_policy", "paper") => json!("A letter from the employer"),
         ("freeze_policy", "monthly_fee") => json!({ "amount_minor": 1500, "currency": "USD" }),
         ("freeze_policy", "extends_commitment") => json!(false),
         ("cancel_policy", "early_percent") => json!(40),
+        ("cancel_policy", "ends") => json!("month"),
+        ("cancel_policy", "early_is") => json!("months"),
+        ("cancel_policy", "early_months") => json!(2),
+        ("cancel_policy", "early_amount") => json!({ "amount_minor": 1200, "currency": "USD" }),
+        ("cancel_policy", "free_for") => json!([health]),
+        ("cancel_policy", "offer") => json!(["freeze"]),
+        ("plan_change", "name") => json!("Another name"),
+        ("plan_change", "products" | "into") => json!([YEARLY]),
+        ("plan_change", "clubs") => json!([SOUTH]),
+        ("plan_change", "begins") => json!("any"),
+        ("plan_change", "times_a_year") => json!(3),
+        ("plan_change", "no_cheaper") => json!(true),
         ("cancel_policy", "cooling_days") => json!(3),
         ("reason", "name") => json!("Illness or injury"),
         ("reason", "for_leaving" | "for_freezing" | "about_health") => json!(false),
@@ -120,20 +165,35 @@ async fn every_field_under_rules_changes_what_happens(pool: PgPool) {
             "freeze_kind" => ordinary.clone(),
             "reason" => health.clone(),
             "cancel_policy" => item(&c.pool, code, "Leaving").await,
+            "plan_change" => changing.clone(),
             _ => item(&c.pool, code, "Ordinary freeze").await,
         };
         for f in k["fields"].as_array().unwrap() {
             let field = f["name"].as_str().unwrap();
+            // Each of these is asked for only with another answer beside it.
+            let usual = json!({ "early_is": "part", "early_percent": 100, "early_months": null, "early_amount": null });
+            let beside = match field {
+                "early_is" => json!({ "early_months": 1 }),
+                "early_months" => json!({ "early_is": "months", "early_months": 1 }),
+                "early_amount" => json!({ "early_is": "amount", "early_amount": { "amount_minor": 900, "currency": "USD" } }),
+                _ => json!({}),
+            };
+            if field != "early_is" && beside != json!({}) {
+                office.publish(&id, beside.clone()).await;
+            }
             let was = office.read(&id).await["live"]["values"][field].clone();
             let before = outcomes(&c, &members, &health).await;
-            office.publish(&id, json!({ field: other(code, field) })).await;
+            office.publish(&id, together(&beside, json!({ field: other(code, field) }))).await;
             assert_ne!(outcomes(&c, &members, &health).await, before, "{code}.{field} can be published and changes nothing");
-            office.publish(&id, json!({ field: was })).await;
+            office.publish(&id, together(if field == "early_is" { &usual } else { &beside }, json!({ field: was }))).await;
             assert_eq!(outcomes(&c, &members, &health).await, before, "{code}.{field} did not go back");
+            if beside != json!({}) {
+                office.publish(&id, usual).await;
+            }
             seen += 1;
         }
     }
-    assert!(seen >= 15, "{seen}");
+    assert!(seen >= 39, "{seen}");
 }
 
 /// What was set before the rules were published ones is what holds after, to the cent and to the day.
@@ -193,6 +253,9 @@ async fn moving_the_rules_over_changes_nothing_for_anybody(pool: PgPool) {
             let now = held["freeze_kinds"].as_array().unwrap().iter().find(|k| k["code"] == json!(code)).unwrap();
             assert_eq!(now["fee_minor"], json!(if *has_fee { fee } else { 0 }), "{now}");
             assert_eq!(now["days_a_year"], json!(most.filter(|_| *counts)), "{now}");
+            for none in ["min_days", "max_days", "times_a_year", "paper"] {
+                assert_eq!(now[none], Value::Null, "{now}");
+            }
             assert_eq!((&now["back_days"], &now["counts"], &now["extends_commitment"]), (&json!(back), &json!(counts), &json!(extends)));
         }
     }
@@ -212,7 +275,7 @@ async fn what_was_never_followed_waits_to_be_published(pool: PgPool) {
     )
     .bind(version)
     .bind(item)
-    .bind(json!({ "name": "Solo leaves free", "products": [SOLO], "early_percent": 0, "cooling_days": 14, "online": true }))
+    .bind(json!({ "name": "Solo leaves free", "products": [SOLO], "early_is": "part", "early_percent": 0, "cooling_days": 14, "online": true }))
     .execute(&c.pool)
     .await
     .unwrap();
@@ -228,6 +291,36 @@ async fn what_was_never_followed_waits_to_be_published(pool: PgPool) {
     assert_eq!(percent().await, 0);
     let held = c.read(&id).await;
     assert_eq!((&held["leaving"]["rule"], &held["leaving"]["why"]), (&json!("Solo leaves free"), &json!("It is for this plan.")));
+}
+
+/// Before a rule goes out it says how many it is for, and what stays as it was.
+#[sqlx::test]
+async fn publishing_a_rule_says_first_whom_it_touches(pool: PgPool) {
+    let c = open(pool).await;
+    let office = Office::open(&c).await;
+    let ada = c.old(SOLO, ADA, 4900, -200, None).await;
+    c.old(SOLO, BEN, 4900, -200, None).await;
+    c.made(&ada, json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(1), "until": day(40) })).await;
+    let rule = item(&c.pool, "freeze_policy", "Ordinary freeze").await;
+    let path = format!("/v1/content/{rule}");
+    ok(office.ada.post(&format!("{path}/draft"), json!({})).await);
+    let v = async || office.read(&rule).await["draft"]["version"].as_i64();
+    let write = async |values: Value| {
+        ok(office.ada.send("PATCH", &format!("{path}/draft"), v().await, Some(json!({ "values": values }))).await);
+        ok(office.ada.post(&format!("{path}/check"), json!({})).await)
+    };
+    let said = write(json!({ "max_days": 30, "monthly_fee": { "amount_minor": 1500, "currency": "USD" } })).await;
+    // Three others are there from the start, one on each plan.
+    let whole = json!([
+        "It applies to 5 memberships at 1 club.",
+        "It costs more than before. 5 memberships signed for less and keep that.",
+        "1 freeze is longer than this and stays as it is."
+    ]);
+    assert_eq!((&said["counted"], &said["memberships"]), (&whole, &json!(0)), "{said}");
+    let said = write(json!({ "max_days": 60, "monthly_fee": null, "products": [FAMILY] })).await;
+    assert_eq!(said["counted"], json!(["It applies to 1 membership at 1 club."]), "{said}");
+    let said = write(json!({ "min_days": 90 })).await;
+    assert!(said["found"].as_array().unwrap().iter().any(|f| f["field"] == "min_days" && f["stops"] == json!(true)), "{said}");
 }
 
 /// The fee and what leaving costs stay as they were signed, and get better with a better rule.
@@ -253,6 +346,66 @@ async fn a_rule_that_costs_more_is_for_who_signs_after_it(pool: PgPool) {
     office.publish(&freeze, json!({ "monthly_fee": usd(500) })).await;
     office.publish(&leaving, json!({ "early_percent": 20 })).await;
     assert_eq!(says(&id).await, (500, Some(60), 20));
+}
+
+/// What the list of freezes offers is what saving takes, and a day more is refused.
+#[sqlx::test]
+async fn what_is_offered_is_what_is_taken(pool: PgPool) {
+    let c = open(pool).await;
+    let id = c.old(SOLO, ADA, 4900, -20, None).await;
+    let rule = json!({ "min_days": 7, "max_days": 30, "days_a_year": 50, "times_a_year": 2, "notice_days": 3, "not_first_days": 25 });
+    ruled(&c.pool, "freeze_policy", Some("ordinary"), rule).await;
+    let way = async |on: Option<i64>| {
+        let path = format!("/v1/memberships/{id}/freezes{}", on.map_or(String::new(), |d| format!("?on={}", day(d))));
+        let all = ok(c.desk.get(&path).await);
+        all.as_array().unwrap().iter().find(|k| k["code"] == "ordinary").unwrap().clone()
+    };
+    let ask = |from: i64, until: i64| json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(from), "until": day(until) });
+    let w = way(None).await;
+    // It began 20 days ago, so the first 25 are over in five.
+    assert_eq!((&w["no"], &w["first_day"], &w["shortest"], &w["longest"]), (&Value::Null, &json!(day(5)), &json!(day(11)), &json!(day(34))), "{w}");
+    assert_eq!((&w["days_left"], &w["times_left"]), (&json!(50), &json!(2)), "{w}");
+    c.refused(&id, ask(4, 20), "Not in the first 25 days").await;
+    c.refused(&id, ask(5, 10), "The shortest is 7 days").await;
+    c.refused(&id, ask(5, 35), "The longest at a time is 30 days").await;
+    c.refused(&id, json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(5) }), "give it a last day").await;
+    c.made(&id, ask(5, 34)).await;
+
+    let w = way(Some(60)).await;
+    assert_eq!((&w["longest"], &w["days_left"], &w["times_left"]), (&json!(day(79)), &json!(20), &json!(1)), "{w}");
+    c.refused(&id, ask(60, 80), "this makes 51").await;
+    c.made(&id, ask(60, 66)).await;
+    assert_eq!(way(None).await["no"], "All 2 freezes of the year are used.");
+    c.refused(&id, ask(80, 86), "this is number 3").await;
+    // Another year counts by itself.
+    let w = way(Some(5 + 366)).await;
+    assert_eq!(w["longest"], json!(day(5 + 366 + 29)), "{w}");
+}
+
+/// A paper that is asked for has to have been seen, and money that is late has to be paid first.
+#[sqlx::test]
+async fn a_paper_and_a_late_payment_stand_in_the_way(pool: PgPool) {
+    let c = open(pool).await;
+    let id = c.old(SOLO, ADA, 4900, -200, None).await;
+    ruled(
+        &c.pool,
+        "freeze_policy",
+        Some("medical"),
+        json!({ "paper": "A letter from a doctor", "monthly_fee": { "amount_minor": 1500, "currency": "USD" }, "fee_once": true }),
+    )
+    .await;
+    ruled(&c.pool, "freeze_policy", Some("ordinary"), json!({ "not_while_owing": true })).await;
+    let mut ask = json!({ "kind": "freeze", "freeze_kind": "medical", "on": day(1), "until": day(40) });
+    c.refused(&id, ask.clone(), "nobody has seen it yet").await;
+    ask["paper_seen"] = json!(true);
+    let seen = c.desk.send("POST", &format!("/v1/memberships/{id}/changes/preview"), Some(ask.clone())).await.body;
+    assert_eq!((&seen["fee_minor"], &seen["needs_waiver"]), (&json!(1500), &json!(false)), "{seen}");
+    assert!(c.made(&id, ask).await["text"].as_str().unwrap().contains("15.00 USD once"));
+    let owes = "INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor)
+        SELECT gen_random_uuid(), '70000000-0000-7000-8000-000000000001', '2024-01-01', code, a.id, amount, 'USD', '{\"name\":\"Test\"}'
+        FROM billing.account a, (VALUES ('receivable', 2500), ('opening', -2500)) x(code, amount) WHERE a.person_id = $1::uuid";
+    sqlx::query(owes).bind(ADA).execute(&c.pool).await.unwrap();
+    c.refused(&id, json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(60), "until": day(70) }), "is owed and late").await;
 }
 
 #[sqlx::test]
@@ -345,4 +498,32 @@ async fn a_published_rule_that_is_not_followed_is_said_once(pool: PgPool) {
     assert_eq!(ok(office.ben.get("/v1/content/differences").await), json!([]));
     let public = ok(office.ada.get("/v1/published?kind=debt_policy").await);
     assert_eq!(public["records"], json!([]));
+}
+
+/// What leaving early costs in months or as an amount, never more than what is left, and nothing for some reasons.
+#[sqlx::test]
+async fn leaving_early_costs_what_the_rule_says(pool: PgPool) {
+    let c = open(pool).await;
+    let id = c.old(SOLO, ADA, 3000, -200, Some(200)).await;
+    let usd = |n: i64| json!({ "amount_minor": n, "currency": "USD" });
+    let cost = async |last: i64, more: Value| {
+        let ask = together(&json!({ "kind": "buy_out", "last_day": day(last) }), more);
+        ok(c.desk.send("POST", &format!("/v1/memberships/{id}/changes/preview"), Some(ask)).await)
+    };
+    ruled(&c.pool, "cancel_policy", None, json!({ "early_is": "amount", "early_amount": usd(2500) })).await;
+    let held = c.read(&id).await;
+    assert_eq!((&held["leaving"]["early"], &held["leaving"]["early_percent"]), (&json!("25.00 USD"), &Value::Null));
+    assert_eq!(cost(40, json!({})).await["fee_minor"], 2500);
+    let little = cost(195, json!({})).await["fee_minor"].as_i64().unwrap();
+    assert!(little > 0 && little < 600, "five days are left, so that is all it costs: {little}");
+    ruled(&c.pool, "cancel_policy", None, json!({ "early_is": "months", "early_months": 2 })).await;
+    let two = cost(40, json!({})).await["fee_minor"].as_i64().unwrap();
+    assert!((5_800..=6_200).contains(&two), "two months at 30.00: {two}");
+
+    let moved = item(&c.pool, "reason", "Moved away").await;
+    ruled(&c.pool, "cancel_policy", None, json!({ "free_for": [moved] })).await;
+    let free = cost(40, json!({ "reason_id": moved })).await;
+    assert_eq!((&free["fee_minor"], &free["needs_waiver"]), (&json!(0), &json!(false)), "{free}");
+    c.refused(&id, json!({ "kind": "cancel", "last_day": day(40) }), "Committed until").await;
+    c.made(&id, json!({ "kind": "cancel", "last_day": day(40), "reason_id": moved })).await;
 }

@@ -42,6 +42,7 @@ export const REFERENCE = [
     { slug: "memberships", name: "Memberships", object: "HeldMembership", about: "A plan that one person holds and one person pays for, who can be the same.", routes: [
       ["readPersonMemberships", "List a person's memberships", "Lists every membership of a person, with what is planned for each."],
       ["readMembership", "Get a membership", "Returns one membership."],
+      ["listFreezeWays", "List the freezes that are possible", "Returns each kind of freeze with the days that are allowed, what is left in the year and the cost."],
       ["previewMembership", "Preview a new membership", "Returns what a membership would cost and cover. Nothing is saved."],
       ["joinMembership", "Create a membership", "Sells a membership. A key can name another payer only when that person already pays for a membership of the holder."],
       ["readMembershipChoices", "List membership choices", "Lists what there is to choose from when a membership is sold or changed."],

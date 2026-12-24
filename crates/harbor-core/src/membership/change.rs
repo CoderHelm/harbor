@@ -12,7 +12,11 @@ pub enum What {
     Freeze {
         until: Option<Day>,
         code: String,
+        /// For each month of it, or for all of it when it is paid once.
         fee_minor: i64,
+        /// The day the fee is asked for, when it is paid once.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        once_on: Option<Day>,
         extends: bool,
         note: Option<String>,
     },
@@ -215,14 +219,20 @@ impl Life {
             return Err(format!("The membership starts on {}. Choose that day or a later one.", self.starts_on));
         }
         match &c.what {
-            What::Freeze { until, code, fee_minor, extends, note } => {
+            What::Freeze { until, code, fee_minor, once_on, extends, note } => {
                 if until.is_some_and(|u| u < on) {
                     return Err("The freeze would end before it begins.".into());
                 }
                 if let Some(f) = self.freezes.iter().find(|f| overlap((f.from, f.to), (on, *until))) {
                     return Err(format!("It is already frozen {}.", range(f.from, f.to)));
                 }
-                self.freezes.push(Freeze { from: on, to: *until, code: Some(code.clone()), fee_minor: *fee_minor, extends: *extends, note: note.clone() });
+                let monthly = if let Some(day) = once_on {
+                    self.charges.push(Charge { on: *day, amount_minor: *fee_minor, what: "freeze".into(), change_id: c.id });
+                    0
+                } else {
+                    *fee_minor
+                };
+                self.freezes.push(Freeze { from: on, to: *until, code: Some(code.clone()), fee_minor: monthly, extends: *extends, note: note.clone() });
                 self.freezes.sort_by_key(|f| f.from);
             }
             What::Unfreeze => {

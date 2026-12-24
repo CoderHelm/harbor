@@ -46,7 +46,7 @@ fn change(number: i64, on: &str, what: What) -> Change {
     Change { id: id(1000 + number as u128), number, on: d(on), what }
 }
 fn freeze(until: Option<&str>, fee: i64) -> What {
-    What::Freeze { until: until.map(d), code: "ordinary".into(), fee_minor: fee, extends: true, note: None }
+    What::Freeze { until: until.map(d), code: "ordinary".into(), fee_minor: fee, once_on: None, extends: true, note: None }
 }
 fn cancel() -> What {
     What::Cancel { asked_on: d("2030-01-01") }
@@ -431,7 +431,9 @@ fn random_change(dice: &mut Dice, number: i64, start: &Life) -> Change {
     let later = |dice: &mut Dice| on + Duration::days(dice.roll(90));
     let what = match dice.roll(10) {
         0 | 1 => {
-            What::Freeze { until: (dice.roll(4) > 0).then(|| later(dice)), code: "ordinary".into(), fee_minor: dice.roll(2) * 500, extends: true, note: None }
+            let until = (dice.roll(4) > 0).then(|| later(dice));
+            let fee_minor = dice.roll(2) * 500;
+            What::Freeze { until, code: "ordinary".into(), fee_minor, once_on: (dice.roll(3) == 0).then_some(on), extends: true, note: None }
         }
         2 => What::Unfreeze,
         3 if dice.roll(3) == 0 => What::Cancel { asked_on: on },
@@ -560,6 +562,24 @@ fn any_sequence_of_changes_keeps_its_promises() {
         assert_eq!(by_day, lines.iter().map(|l| l.amount_minor).sum::<i64>(), "seed {seed}");
         let by_period: i64 = owed(l, from, to, 1).iter().map(Owed::total).sum();
         assert_eq!(by_period, by_day, "seed {seed}");
+        // A freeze that is paid once is asked for once, however the time is cut up, and never by the month as well.
+        let paid_once: i64 = made
+            .iter()
+            .filter(|c| !built.idle.iter().any(|i| i.0 == c.id))
+            .map(|c| match c.what {
+                What::Freeze { fee_minor, once_on: Some(_), .. } => fee_minor,
+                _ => 0,
+            })
+            .sum();
+        let asked: i64 = l.charges.iter().map(|c| c.amount_minor).sum();
+        assert_eq!(asked, paid_once, "seed {seed}");
+        let by_month: i64 = (0..14)
+            .map(|n| {
+                let m = from + Months::new(n);
+                once(l, m, before(m + Months::new(1))).iter().map(|x| x.amount_minor).sum::<i64>()
+            })
+            .sum();
+        assert_eq!(by_month, once(l, from, to).iter().map(|x| x.amount_minor).sum::<i64>(), "seed {seed}");
         // Something changes only on a day it says it does.
         let turns = l.turns();
         let mut day = after(start.starts_on);

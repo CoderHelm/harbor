@@ -635,7 +635,7 @@ async fn the_demo_could_have_been_published_by_hand(pool: PgPool) {
     assert_eq!(sqlx::query_scalar::<_, i64>(count).fetch_one(&pool).await.unwrap(), n);
     let ada = staff(&app, "Ada").await;
     let list = ok(ada.get("/v1/content?limit=500").await);
-    assert_eq!(list["counts"].as_object().unwrap().len(), 18, "{}", list["counts"]);
+    assert_eq!(list["counts"].as_object().unwrap().len(), 19, "{}", list["counts"]);
     // Begin a change to each and check it: only the second person may be missing.
     for i in list["items"].as_array().unwrap().iter().filter(|i| i["draft"].is_null() && i["live"] == json!(true)) {
         let path = format!("/v1/content/{}", i["id"].as_str().unwrap());

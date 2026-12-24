@@ -6,6 +6,7 @@ import { useClub } from "../../club";
 import { ago, date, local, many } from "../../format";
 import { useSession } from "../../session";
 import { type Action, Button, Empty, Failed, LinkButton, List, Loading, Menu, Now, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
+import { committed, usePlans } from "../memberships/data";
 import { type Change, clubNames, draftWord, inside, type Item, type Kind, listed, type Money, pageOf, price, useAddress, useKinds, useTop, type Version, words } from "./data";
 import { IntoRelease, New, Note, Publish, Sure } from "./dialogs";
 import { Form } from "./fields";
@@ -140,6 +141,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
               <Form fields={kind.fields} values={d.values} currency={currency} epoch={d.epoch} wrong={wrong}
                 set={(f, v) => { setTouched((t) => (t.has(f) ? t : new Set(t).add(f))); d.set(f, v); }}
                 aside={(f) => d.clashes.filter((c) => c.field === f).map((c) => <Both key={c.field} clash={c} who={other} onChoose={(mine) => d.settle(c, mine)} />)}>
+                {kind.code === "cancel_policy" && <OnThePlans only={(d.values.products as string[] | undefined) ?? []} address={address} />}
                 {kind.sold && <Around item={item} address={address} add={(add, at) => setOpen({ add, clubs: at })} />}
               </Form>
             </fieldset>
@@ -182,6 +184,18 @@ function waitsFor(next: Next, me?: string) {
   if (names === "") return `${draftWord(next.status)}. Nobody else here can approve it`;
   if (next.status === "asked") return names ? `Waits for approval by ${names}` : draftWord(next.status);
   return names ? `${draftWord(next.status)}, needs approval by ${names}` : draftWord(next.status);
+}
+
+/** The notice and the shortest stay count for leaving as well, and are changed on the plan. */
+function OnThePlans({ only, address }: { only: string[]; address: ReturnType<typeof useAddress> }) {
+  const plans = usePlans().filter((p) => !only.length || only.includes(p.id));
+  if (!plans.length) return null;
+  const terms = (p: { commitment_months?: number | null; notice_days?: number | null }) => listed([committed(p).replace(/^n/, "N"), p.notice_days ? `${many(p.notice_days, "day")} notice` : "no notice"]);
+  return (
+    <Section title="Set on the plan">
+      <ul className="around">{plans.map((p) => <li key={p.id}><span><Link to={address("plan", p.id)}>{p.name}</Link><small>{terms(p)}</small></span>{p.at_clubs.length > 0 && <span className="quiet">Other terms at some clubs</span>}</li>)}</ul>
+    </Section>
+  );
 }
 
 /** The records that make this one whole: what it costs, where it is booked, what it allows. */

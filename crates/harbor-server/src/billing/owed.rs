@@ -120,7 +120,7 @@ pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Si
     let floor = if since == Since::Never { first } else { first - Months::new(1) };
     let sql = format!(
         "SELECT m.id FROM memberships.membership m WHERE {AT_CLUB} AND m.starts_on <= $3 AND ($4::uuid[] IS NULL OR m.id = ANY($4)) AND NOT (m.state = 'ended' AND m.ends_on IS NULL)
-           AND (m.ends_on IS NULL OR m.ends_on >= $2 OR EXISTS (SELECT 1 FROM memberships.membership_change c WHERE c.membership_id = m.id AND c.state <> 'undone' AND c.details ->> 'what' = 'buy_out'
+           AND (m.ends_on IS NULL OR m.ends_on >= $2 OR EXISTS (SELECT 1 FROM memberships.membership_change c WHERE c.membership_id = m.id AND c.state <> 'undone' AND (c.details ->> 'what' = 'buy_out' OR c.details ? 'once_on')
              AND NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = 'once:' || c.id)))
          ORDER BY m.id"
     );

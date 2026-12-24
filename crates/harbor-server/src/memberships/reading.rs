@@ -185,9 +185,11 @@ pub async fn beyond_the_rows(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<
             })
             .map(|c| c.id)
             .collect();
+        let once: Vec<Uuid> =
+            r.changes.iter().filter(|c| matches!(c.details.0, What::BuyOut { .. } | What::Freeze { once_on: Some(_), .. })).map(|c| c.id).collect();
         out.extend(entries(&r, &names)?.into_iter().filter(|e| hidden.contains(&e.id)).map(|mut e| {
             let mut again = e.state == "scheduled" || !matches!(e.kind.as_str(), "cool_off" | "freeze" | "end_addon" | "end_share");
-            if e.kind == "buy_out" {
+            if once.contains(&e.id) {
                 let done = billed.contains(&format!("once:{}", e.id));
                 e.text = format!("{} {}", e.text, if done { "Harbor has billed this." } else { "Nobody has billed this yet." });
                 again = !done;
@@ -384,7 +386,7 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
             price_minor: life.price_on(life.ends_on.map_or(day, |e| day.min(e))),
             covers: term.covers,
             notice_days: term.notice_days,
-            earliest_end: earliest_end(raw, r.today),
+            earliest_end: earliest_end(raw, r.today, &leaving),
             cool_off_until: (!ended && r.today <= cool_off).then_some(cool_off),
             freeze_kinds: if ended { Vec::new() } else { rules.freezes() },
             leaving,

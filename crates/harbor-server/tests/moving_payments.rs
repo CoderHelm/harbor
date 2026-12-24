@@ -572,7 +572,14 @@ async fn days_the_old_system_billed_are_never_corrected(pool: PgPool) {
     m.first_run().await;
     // Somebody writes down a freeze that covers the end of last month and the first ten days of this one.
     let (first, _) = month();
-    let what = harbor_core::membership::What::Freeze { until: Some(first + Days::new(9)), code: "ordinary".into(), fee_minor: 0, extends: false, note: None };
+    let what = harbor_core::membership::What::Freeze {
+        until: Some(first + Days::new(9)),
+        code: "ordinary".into(),
+        fee_minor: 0,
+        once_on: None,
+        extends: false,
+        note: None,
+    };
     sqlx::query(
         "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by)
          SELECT gen_random_uuid(), id, 1, $1, $2, $3, 'Asked at the desk', 'scheduled', '{\"kind\": \"staff\"}' FROM memberships.membership",

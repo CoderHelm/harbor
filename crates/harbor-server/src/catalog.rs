@@ -293,6 +293,12 @@ impl Shelf {
         Self::best(self.all("cancel_policy"), product)
     }
 
+    /// The rule for going to another plan, for one of them or, without a name, for any.
+    pub fn changing(&self, product: Uuid, into: Option<Uuid>) -> Option<&Version> {
+        let to = |v: &Version| v.ids("into").is_empty() || into.is_none_or(|p| v.ids("into").contains(&p));
+        Self::best(self.all("plan_change").filter(|v| to(v)), product)
+    }
+
     /// Every rule that would be followed for this product, one for each kind of freeze and one for leaving.
     pub fn rules(&self, product: Uuid) -> Vec<&Version> {
         let kinds: BTreeSet<Uuid> = self.all("freeze_policy").flat_map(|v| v.ids("freeze_kind")).collect();
@@ -365,9 +371,9 @@ pub async fn entitlements(db: &mut PgConnection, product: Uuid, club: Uuid, on: 
     Ok(Shelf::of(db, &["entitlement"], club, on).await?.entitlements(product).into_iter().cloned().collect())
 }
 
-/// The rules for freezes and for leaving at a club on a day.
+/// The rules for freezes, for leaving and for changing plan at a club on a day.
 pub async fn rules(db: &mut PgConnection, club: Uuid, on: NaiveDate) -> Result<Shelf> {
-    Shelf::of(db, &["freeze_policy", "cancel_policy"], club, on).await
+    Shelf::of(db, &["freeze_policy", "cancel_policy", "plan_change"], club, on).await
 }
 
 /// Who has to sign what for this product. `document` points at the document or the form.

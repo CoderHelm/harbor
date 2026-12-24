@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{Kinds, OpenClub, Status, Stored, by_code, drafts, kind_of, open_clubs, overlaps, reach, read::as_version, seen, sees, stored, today};
+use super::{Kinds, OpenClub, Status, Stored, by_code, drafts, kind_of, open_clubs, overlaps, reach, read::as_version, seen, sees, stored, today, touched};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::catalog::{self, Shelf, Version};
@@ -40,6 +40,8 @@ pub struct Checked {
     pub found: Vec<Found>,
     /// Live memberships on the plans it is about. They keep what they were sold.
     pub memberships: i64,
+    /// Who a rule for freezes or leaving is for, and what stays as it was, in numbers.
+    pub counted: Vec<String>,
     /// The first day it would count.
     pub starts_on: NaiveDate,
 }
@@ -99,6 +101,13 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
         }
         if d.outdated() {
             say("changed", None, "An import changed this record after the draft was begun. Look at what is there now, then save the draft again.".into());
+        }
+        let days = |field: &str| d.body.get(field).and_then(serde_json::Value::as_i64);
+        for most in ["max_days", "days_a_year"] {
+            if days("min_days").zip(days(most)).is_some_and(|(least, most)| least > most) {
+                say("not_allowed", Some("min_days"), "The shortest is longer than the longest, so nobody could ever freeze.".into());
+                break;
+            }
         }
         if d.retires {
             for v in &after {
@@ -267,8 +276,10 @@ fn clash(d: &Stored, other: &Version) -> Option<(&'static str, String)> {
 }
 
 pub(super) async fn held(db: &mut PgConnection, caller: &Caller, set: &[Stored]) -> Result<i64> {
-    let mut plans: Vec<Uuid> = set.iter().map(|d| d.item_id).collect();
-    plans.extend(set.iter().flat_map(|d| content::ids(&d.body, "product").into_iter().chain(content::ids(&d.body, "products"))));
+    // A rule says for itself who it is for.
+    let sold = || set.iter().filter(|d| !touched::RULES.contains(&d.kind.as_str()));
+    let mut plans: Vec<Uuid> = sold().map(|d| d.item_id).collect();
+    plans.extend(sold().flat_map(|d| content::ids(&d.body, "product").into_iter().chain(content::ids(&d.body, "products"))));
     Ok(sqlx::query_scalar("SELECT count(*) FROM memberships.membership WHERE plan_id = ANY($1) AND state IN ('active', 'frozen', 'pending') AND ($2::uuid[] IS NULL OR club_id = ANY($2))")
         .bind(plans)
         .bind(sees(caller))
@@ -310,7 +321,13 @@ pub(super) async fn checked(db: &mut PgConnection, caller: &Caller, set: &[Store
     let kinds = by_code(db).await?;
     let starts_on = first_day(db, set, asked).await?;
     let found = look(db, caller, &kinds, set, starts_on).await?;
-    Ok(Checked { ready: !set.is_empty() && !found.iter().any(|f| f.stops), memberships: held(db, caller, set).await?, found, starts_on })
+    Ok(Checked {
+        ready: !set.is_empty() && !found.iter().any(|f| f.stops),
+        memberships: held(db, caller, set).await?,
+        counted: touched::said(db, caller, set, starts_on).await?,
+        found,
+        starts_on,
+    })
 }
 
 /// How many times each record is in the list, for the pages that show a sum.

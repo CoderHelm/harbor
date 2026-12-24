@@ -93,6 +93,7 @@ fn parts(life: &Life, owed: &[Owed], own: Uuid) -> Vec<ExpectedPart> {
                 Item::Frozen => "Frozen".into(),
                 Item::Free => "Free days".into(),
                 Item::Addon { name, .. } => name.clone(),
+                Item::Once { what, .. } if what == "freeze" => "Cost of the freeze".into(),
                 Item::Once { .. } => "To leave before the commitment ends".into(),
             };
             let dated = !matches!(l.item, Item::Once { .. });

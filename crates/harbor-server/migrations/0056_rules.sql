@@ -37,22 +37,39 @@ UPDATE catalog.kind SET definition = $j${
     { "name": "freeze_kind", "label": "Kind of freeze", "type": "link", "to": ["freeze_kind"], "required": true },
     { "name": "products", "label": "For", "type": "links", "to": ["plan"], "help": "Leave it empty for every plan. A rule for one plan goes before one for all." },
     { "name": "clubs", "label": "At", "type": "clubs" },
-    { "name": "counts", "label": "Its days count toward the most in a year", "type": "yes_no", "start": true, "section": "How long" },
-    { "name": "days_a_year", "label": "Most days in a year", "type": "number", "min": 1, "max": 366, "unit": "days", "help": "In any twelve months. Leave it empty for no limit.", "show_when": { "field": "counts", "is": ["yes"] }, "section": "How long" },
-    { "name": "back_days", "label": "May begin in the past", "type": "number", "min": 0, "max": 365, "unit": "days", "section": "How long" },
-    { "name": "monthly_fee", "label": "Cost for each month", "type": "money", "section": "What it costs" },
+    { "name": "min_days", "label": "Shortest", "type": "number", "min": 1, "max": 366, "unit": "days", "section": "How long" },
+    { "name": "max_days", "label": "Longest at a time", "type": "number", "min": 1, "max": 1830, "unit": "days", "help": "Leave it empty for no limit.", "section": "How long" },
+    { "name": "counts", "label": "It counts toward the most in a year", "type": "yes_no", "start": true, "section": "How long" },
+    { "name": "days_a_year", "label": "Most days in a year", "type": "number", "min": 1, "max": 366, "unit": "days", "help": "All freezes that count, together. Leave it empty for no limit.", "show_when": { "field": "counts", "is": ["yes"] }, "section": "How long" },
+    { "name": "times_a_year", "label": "Most freezes in a year", "type": "number", "min": 1, "max": 24, "help": "Leave it empty for no limit.", "show_when": { "field": "counts", "is": ["yes"] }, "section": "How long" },
+    { "name": "year", "label": "A year is", "type": "choice", "options": [{ "value": "any", "label": "Any twelve months" }, { "value": "own", "label": "Counted from the day they joined" }], "start": "any", "show_when": { "field": "counts", "is": ["yes"] }, "section": "How long" },
+    { "name": "notice_days", "label": "Asked for ahead", "type": "number", "min": 0, "max": 90, "unit": "days", "section": "When" },
+    { "name": "back_days", "label": "May begin in the past", "type": "number", "min": 0, "max": 365, "unit": "days", "help": "Not used when it is asked for ahead.", "section": "When" },
+    { "name": "begins", "label": "Begins on", "type": "choice", "options": [{ "value": "any", "label": "Any day" }, { "value": "month", "label": "The first day of a month" }], "start": "any", "section": "When" },
+    { "name": "not_first_days", "label": "Not in the first", "type": "number", "min": 1, "max": 730, "unit": "days", "help": "Counted from the day the membership began.", "section": "When" },
+    { "name": "not_while_owing", "label": "Not while a payment is late", "type": "yes_no", "start": false, "section": "When" },
+    { "name": "not_after_notice", "label": "Not once they said they leave", "type": "yes_no", "start": false, "section": "When" },
+    { "name": "paper", "label": "Paper that is needed", "type": "text", "help": "Such as a letter from a doctor. Whoever makes the freeze says they have seen it.", "section": "When" },
+    { "name": "monthly_fee", "label": "Cost", "type": "money", "section": "What it costs" },
+    { "name": "fee_once", "label": "Paid once for the whole freeze, not for each month", "type": "yes_no", "start": false, "section": "What it costs" },
     { "name": "extends_commitment", "label": "The shortest stay gets longer by the same time", "type": "yes_no", "start": true, "section": "What it costs" }
   ] }$j$ WHERE code = 'freeze_policy';
 
 UPDATE catalog.kind SET definition = $j${
-  "name": "Leaving rule", "plural": "Leaving", "section": "rules", "public": true, "sold": false, "title_from": "name", "summary_from": ["early_percent", "cooling_days", "clubs"],
+  "name": "Leaving rule", "plural": "Leaving", "section": "rules", "public": true, "sold": false, "title_from": "name", "summary_from": ["early_is", "cooling_days", "clubs"],
   "about": "What it costs to leave early, and how long a purchase can be taken back. Notice and the shortest stay are set on the plan.",
   "fields": [
     { "name": "name", "label": "Name", "type": "text", "required": true },
     { "name": "products", "label": "For", "type": "links", "to": ["plan"], "help": "Leave it empty for every plan. A rule for one plan goes before one for all." },
     { "name": "clubs", "label": "At", "type": "clubs" },
-    { "name": "early_percent", "label": "Cost of leaving before the shortest stay is over", "type": "percent", "required": true, "min": 0, "max": 100, "start": 100, "help": "The part of what is left to pay." },
-    { "name": "cooling_days", "label": "Full refund within", "type": "number", "required": true, "min": 0, "max": 90, "unit": "days", "start": 14 }
+    { "name": "ends", "label": "The last day is", "type": "choice", "options": [{ "value": "notice", "label": "When the notice is over" }, { "value": "month", "label": "The end of the month in which the notice is over" }], "start": "notice", "section": "When" },
+    { "name": "cooling_days", "label": "Full refund within", "type": "number", "required": true, "min": 0, "max": 90, "unit": "days", "start": 14, "section": "When" },
+    { "name": "early_is", "label": "Leaving before the shortest stay is over costs", "type": "choice", "options": [{ "value": "part", "label": "A part of what is left" }, { "value": "months", "label": "Some months" }, { "value": "amount", "label": "An amount" }], "start": "part", "help": "Never more than what is left.", "section": "What it costs" },
+    { "name": "early_percent", "label": "Part of what is left", "type": "percent", "required": true, "min": 0, "max": 100, "start": 100, "show_when": { "field": "early_is", "is": ["part"] }, "section": "What it costs" },
+    { "name": "early_months", "label": "Months to pay", "type": "number", "required": true, "min": 1, "max": 24, "unit": "months", "show_when": { "field": "early_is", "is": ["months"] }, "section": "What it costs" },
+    { "name": "early_amount", "label": "Amount", "type": "money", "required": true, "show_when": { "field": "early_is", "is": ["amount"] }, "section": "What it costs" },
+    { "name": "free_for", "label": "Costs nothing when the reason is", "type": "links", "to": ["reason"], "section": "What it costs" },
+    { "name": "offer", "label": "Offer first", "type": "choices", "options": [{ "value": "freeze", "label": "A freeze" }, { "value": "plan", "label": "Another plan" }], "help": "Staff see it as a line above. Nobody has to take it.", "section": "What it costs" }
   ] }$j$ WHERE code = 'cancel_policy';
 
 UPDATE catalog.kind SET definition = $j${
@@ -90,6 +107,20 @@ UPDATE catalog.draft d SET version = d.version + 1, updated_at = now(),
   FROM catalog.item i JOIN catalog.kind k ON k.code = i.kind
   WHERE i.id = d.item_id AND k.code IN ('freeze_policy', 'cancel_policy', 'entitlement');
 
+INSERT INTO catalog.kind (code, sort, needs_review, definition) VALUES
+('plan_change', 112, true, $j${
+  "name": "Rule for changing plan", "plural": "Changing plan", "section": "rules", "public": true, "sold": false, "title_from": "name", "summary_from": ["begins", "times_a_year", "clubs"],
+  "about": "When somebody may go from one plan to another.",
+  "fields": [
+    { "name": "name", "label": "Name", "type": "text", "required": true },
+    { "name": "products", "label": "From", "type": "links", "to": ["plan"], "help": "Leave it empty for every plan. A rule for one plan goes before one for all." },
+    { "name": "into", "label": "To", "type": "links", "to": ["plan"], "help": "Leave it empty for every plan." },
+    { "name": "clubs", "label": "At", "type": "clubs" },
+    { "name": "begins", "label": "Begins on", "type": "choice", "options": [{ "value": "any", "label": "Any day" }, { "value": "month", "label": "The first day of a month" }], "start": "any" },
+    { "name": "times_a_year", "label": "Most changes in twelve months", "type": "number", "min": 1, "max": 24, "help": "Leave it empty for no limit." },
+    { "name": "no_cheaper", "label": "Not to a cheaper plan before the shortest stay is over", "type": "yes_no", "start": false }
+  ] }$j$);
+
 -- The kinds of freeze are records now. The row stays for the code that freezes are kept under, with a copy of the name.
 -- What it says about fees and days is no longer read, and neither is memberships.policy. Both are kept for a program that goes back one version.
 ALTER TABLE memberships.freeze_kind ADD COLUMN item_id uuid UNIQUE REFERENCES catalog.item (id);
@@ -118,7 +149,7 @@ BEGIN
     INSERT INTO catalog.version (id, item_id, number, title, body, clubs, origin, written_by, published_by)
       VALUES (gen_random_uuid(), item, 1, 'Leaving' || p.where_it_is,
         jsonb_strip_nulls(jsonb_build_object('name', 'Leaving' || p.where_it_is, 'products', CASE WHEN p.plan_id IS NOT NULL THEN jsonb_build_array(p.plan_id) END,
-          'clubs', CASE WHEN p.club_id IS NOT NULL THEN jsonb_build_array(p.club_id) END, 'early_percent', p.buy_out_percent, 'cooling_days', p.cool_off_days)),
+          'clubs', CASE WHEN p.club_id IS NOT NULL THEN jsonb_build_array(p.club_id) END, 'early_is', 'part', 'early_percent', p.buy_out_percent, 'cooling_days', p.cool_off_days)),
         CASE WHEN p.club_id IS NULL THEN '{}' ELSE ARRAY[p.club_id] END, 'import', jsonb_build_array(harbor), harbor);
 
     FOR k IN SELECT * FROM memberships.freeze_kind LOOP

@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{Duration, Months, NaiveDate};
+use chrono::{Datelike, Duration, Months, NaiveDate};
 use harbor_core::membership::{Built, Cadence, Change, Life, State as Standing, Term, What, build, due};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,7 +13,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::effect::{self, Effect, Says};
-use super::rules::Rules;
+use super::freezing;
+use super::rules::{LeavingTerms, Rules};
 use super::store::{self, Record};
 use super::terms;
 use super::words::{Names, amount, describe};
@@ -34,8 +35,11 @@ pub enum Wanted {
         /// A code from the list of freeze kinds, such as `medical`.
         freeze_kind: String,
         until: Option<NaiveDate>,
-        /// Leave out for what the terms say. Zero for no fee.
+        /// Leave out for what the rule says. Zero for no fee.
         fee_minor: Option<i64>,
+        /// Say true when you have seen the paper that the rule asks for.
+        #[serde(default)]
+        paper_seen: bool,
     },
     Unfreeze,
     /// Leave. Without `last_day` it is the first one the terms allow.
@@ -290,21 +294,15 @@ pub(crate) async fn agreement(db: &mut PgConnection, id: Uuid, holder: Uuid, pla
     Ok(What::StartShare { agreement_id: id, company_id, company, basis_points: basis_points as u32, until: ends })
 }
 
-fn days(n: i64) -> String {
+pub(super) fn days(n: i64) -> String {
     if n == 1 { "1 day".into() } else { format!("{n} days") }
 }
 
 /// The first last day the terms allow for someone who asks today.
-pub(super) fn earliest_end(life: &Life, today: NaiveDate) -> NaiveDate {
-    let notice = today + Duration::days(life.term_on(today).notice_days.into());
+pub(super) fn earliest_end(life: &Life, today: NaiveDate, leaving: &LeavingTerms) -> NaiveDate {
+    let notice = leaving.after(today + Duration::days(life.term_on(today).notice_days.into()));
     let first = life.commitment().map_or(notice, |c| c.max(notice));
     life.ends_on.map_or(first, |e| e.min(first))
-}
-
-pub(super) fn buy_out_price(life: &Life, last_day: NaiveDate, percent: i64) -> i64 {
-    let Some(end) = life.commitment().filter(|c| *c > last_day) else { return 0 };
-    let left: i64 = due(life, last_day + Duration::days(1), end, 1).iter().map(|l| l.amount_minor).sum();
-    (left * percent).div_euclid(100)
 }
 
 /// Works a request out against the terms, into a change that has everything decided.
@@ -321,7 +319,7 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
     let mut backdate = 0;
     let mut takes_effect = on;
     let what = match &ask.change {
-        Wanted::Freeze { freeze_kind, until, fee_minor } => {
+        Wanted::Freeze { freeze_kind, until, fee_minor, paper_seen } => {
             // One that begins in the past still goes by the rules of today.
             let rules = Rules::of(db, r, term.plan_id, term.club_id, currency, on.max(today)).await?;
             let (name, rule) = (rules.name(freeze_kind)?.to_string(), rules.freeze(freeze_kind));
@@ -329,33 +327,25 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
                 says_if(false, format!("{name} freezes are not offered for {} at this club.", term.plan));
             }
             backdate = rule.as_ref().map_or(0, |f| f.back_days);
-            let (extends, counts) = rule.as_ref().map_or((true, false), |f| (f.extends_commitment, f.counts));
+            let extends = rule.as_ref().is_none_or(|f| f.extends_commitment);
             if until.is_some_and(|u| u < on) {
                 return Err(Error::invalid("until", "The last day is before the first."));
             }
-            let asked = rule.as_ref().map_or(0, |f| f.fee_minor);
+            let (asked, once) = rule.as_ref().map_or((0, false), |f| (f.fee_minor, f.fee_once));
             let fee = fee_minor.unwrap_or(asked);
             if fee < 0 {
                 return Err(Error::invalid("fee_minor", "A fee cannot be below zero."));
             }
             if fee < asked {
-                says_if(false, format!("The terms ask {} for each month of a freeze.", amount(asked, currency)));
+                says_if(false, format!("The rule asks {} {}.", amount(asked, currency), if once { "once" } else { "for each month of a freeze" }));
             }
-            if counts && let Some(most) = rule.as_ref().and_then(|f| f.days_a_year) {
-                let counted = rules.codes_that_count();
-                let (from, to) = (on - Months::new(12), until.unwrap_or(on + Months::new(12)));
-                let used: i64 = life
-                    .freezes
-                    .iter()
-                    .filter(|f| f.code.as_ref().is_none_or(|c| counted.contains(&c.as_str())))
-                    .map(|f| (f.to.unwrap_or(to).min(to) - f.from.max(from)).num_days() + 1)
-                    .filter(|d| *d > 0)
-                    .sum();
-                let all = used + (to - on).num_days() + 1;
-                match until {
-                    None => says_if(false, format!("The terms allow {} in twelve months, so give it a last day.", days(most))),
-                    Some(_) if all > most => says_if(false, format!("The terms allow {} in twelve months, and this makes {all}.", days(most))),
-                    Some(_) => says_if(true, format!("{} of the {} allowed in twelve months.", days(all), days(most))),
+            if let Some(f) = &rule {
+                let counted = rules.codes_that_count().into_iter().map(Into::into).collect();
+                for s in freezing::standing(db, r, life, counted).await?.says(f, on, *until) {
+                    says_if(s.ok, s.text);
+                }
+                if let Some(paper) = &f.paper {
+                    says_if(*paper_seen, format!("{}: {}.", paper, if *paper_seen { "seen" } else { "nobody has seen it yet" }));
                 }
             }
             if extends && life.commitment().is_some_and(|c| c >= on) {
@@ -365,6 +355,7 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
                 until: *until,
                 code: freeze_kind.clone(),
                 fee_minor: fee,
+                once_on: (once && fee > 0).then(|| on.max(today)),
                 extends,
                 note: Some(if ask.reason.trim().is_empty() { name } else { ask.reason.trim().into() }),
             }
@@ -373,8 +364,10 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
         Wanted::Cancel { last_day } | Wanted::BuyOut { last_day, .. } => {
             let buying = matches!(ask.change, Wanted::BuyOut { .. });
             let term = life.term_on(today);
-            let notice_end = today + Duration::days(term.notice_days.into());
-            let first = if buying { notice_end } else { earliest_end(life, today) };
+            let leaving = Rules::of(db, r, term.plan_id, term.club_id, &term.currency, today).await?.leaving();
+            let notice_end = leaving.after(today + Duration::days(term.notice_days.into()));
+            let first = if buying { notice_end } else { earliest_end(life, today, &leaving) };
+            let free = ask.reason_id.is_some_and(|id| leaving.free_for.contains(&id));
             let pending = today < life.starts_on;
             let last = last_day.unwrap_or(if pending { today } else { first });
             if last < today {
@@ -389,28 +382,38 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
                 }
                 What::Cancel { asked_on: today }
             } else {
+                let whole = if leaving.ends_with_month { ", to the end of the month" } else { "" };
                 if term.notice_days > 0 {
                     says_if(
                         last >= notice_end || life.ends_on.is_some_and(|e| e <= last),
-                        format!("{} of notice, so not before {notice_end}.", days(term.notice_days.into())),
+                        format!("{} of notice{whole}, so not before {notice_end}.", days(term.notice_days.into())),
                     );
+                } else if leaving.ends_with_month {
+                    says_if(last >= notice_end || life.ends_on.is_some_and(|e| e <= last), format!("To the end of the month, so not before {notice_end}."));
                 }
                 let commitment = life.commitment().filter(|c| *c >= today);
                 if buying {
                     let end = commitment
                         .filter(|c| *c > last)
                         .ok_or_else(|| Error::conflict("The commitment is over by then. Cancel it instead, which costs nothing."))?;
-                    let percent = Rules::of(db, r, term.plan_id, term.club_id, currency, today).await?.leaving().early_percent;
-                    let asked = buy_out_price(life, last, percent);
+                    let (asked, how) = if free { (0, String::new()) } else { leaving.cost(life, last, currency) };
                     let Wanted::BuyOut { fee_minor, .. } = &ask.change else { unreachable!("matched above") };
                     let fee = fee_minor.unwrap_or(asked);
                     if fee < 0 {
                         return Err(Error::invalid("fee_minor", "A fee cannot be below zero."));
                     }
-                    says_if(fee >= asked, format!("Leaving before {end} costs {}, which is {}% of what is left.", amount(asked, currency), percent));
+                    says_if(
+                        fee >= asked,
+                        if free {
+                            format!("Leaving before {end} costs nothing for this reason.")
+                        } else {
+                            format!("Leaving before {end} costs {}. The rule asks {how}.", amount(asked, currency))
+                        },
+                    );
                     What::BuyOut { asked_on: today, fee_minor: fee }
                 } else {
                     match commitment {
+                        Some(end) if free && last < end => says_if(true, format!("Committed until {end}, and for this reason leaving before costs nothing.")),
                         Some(end) => says_if(last >= end, format!("Committed until {end}.")),
                         None => says_if(true, "No commitment left.".into()),
                     }
@@ -450,6 +453,20 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
                 ),
             };
             let now = life.commitment().filter(|c| *c >= on);
+            if let Some(rule) = Rules::of(db, r, term.plan_id, term.club_id, currency, on.max(today)).await?.changing(*plan_id) {
+                if rule.begins_with_month && on.day() != 1 {
+                    says_if(false, format!("{}: a change begins on the first day of a month.", rule.rule));
+                }
+                if let Some(end) = now.filter(|_| rule.no_cheaper && new.cadence == term.cadence && amount_minor < life.price_on(on)) {
+                    says_if(false, format!("{}: not to a cheaper plan before the commitment is over on {end}.", rule.rule));
+                }
+                if let Some(most) = rule.times_a_year {
+                    let since = on - Months::new(12);
+                    let before = r.changes.iter().filter(|c| c.state != "undone" && c.effective_on > since && c.effective_on <= on);
+                    let done = before.filter(|c| matches!(c.details.0, What::ChangePlan { .. })).count() as i64 + 1;
+                    says_if(done <= most, format!("{}: change {done} of the {most} allowed in twelve months.", rule.rule));
+                }
+            }
             let commitment = new.commitment_from(on);
             match (now, commitment) {
                 (Some(old), Some(c)) if c > old => says_if(true, format!("The new plan has a commitment of {} months, until {c}.", new.commitment_months)),
@@ -842,6 +859,15 @@ pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let undone = r.changes[at].clone();
     if undone.state == "undone" {
         return Err(Error::conflict("This was undone already."));
+    }
+    if matches!(undone.details.0, What::BuyOut { .. } | What::Freeze { once_on: Some(_), .. }) {
+        let billed: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = 'once:' || $1)").bind(id).fetch_one(&mut **tx).await?;
+        if billed {
+            return Err(Error::conflict(
+                "Its cost is on a bill already, so it cannot be undone. Give it back on the bill, and make a new change for the days.",
+            ));
+        }
     }
     if !can_undo(&r, &undone) {
         return Err(Error::conflict(format!("This took effect on {} and is part of the record now. Make a new change instead.", undone.effective_on)));

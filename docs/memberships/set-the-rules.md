@@ -1,5 +1,5 @@
 ---
-description: Say what a freeze costs, how long it can last, what leaving early costs, and which reasons staff choose from.
+description: Say what a freeze costs, how long it can last, what leaving early costs, and when somebody can change plan.
 order: 80
 who: Any role that can change content. Publishing needs a role that can publish, and somebody else to approve it.
 also: rules policy terms freeze fee days cooling off early leaving reasons commitment notice
@@ -9,22 +9,51 @@ also: rules policy terms freeze fee days cooling off early leaving reasons commi
 
 What is published under **Plans**, **Rules** is what Harbor does, from its day on. A freeze or a cancellation that somebody makes the next minute goes by it.
 
-1. Open **Plans**, then **Rules**, and choose **Freezes** or **Leaving**.
+1. Open **Plans**, then **Rules**, and choose **Freezes**, **Leaving** or **Changing plan**.
 2. Open the rule, or press **New freeze rule**.
 3. Fill in the form. A change is saved as a draft while you write.
 4. Press **Send for review**. Somebody else approves it.
-5. Press **Publish**, and choose the day it starts.
+5. Press **Publish**, and choose the day it starts. It says first how many memberships the rule is for, how many keep what they signed, and how many freezes are longer than it allows.
 
 ## What each rule says
 
 | Rule | What it says |
 | --- | --- |
 | Kinds of freeze | The names staff choose from, such as Medical. A kind is only offered once a freeze rule names it. |
-| Freezes | For one kind: the most days in twelve months, how far back it may begin, the cost for each month, and whether the shortest stay gets longer. |
-| Leaving | What it costs to leave before the shortest stay is over, and for how many days a purchase can be taken back. |
+| Freezes | For one kind: how long, how often, when it may begin, what it costs, and whether the shortest stay gets longer. |
+| Leaving | When the last day is, what it costs to leave before the shortest stay is over, for which reasons it costs nothing, for how many days a purchase can be taken back, and what staff offer first. |
+| Changing plan | Whether a change begins on any day or the first of a month, how often, and whether a cheaper plan has to wait until the shortest stay is over. |
 | Reasons | What staff choose from when somebody leaves or freezes. |
 
 The notice and the shortest stay are on the plan. Under **Other terms at some clubs** a plan can have others where a club needs them.
+
+## What a freeze rule can ask for
+
+What you leave empty is not asked for.
+
+| Field | What it does |
+| --- | --- |
+| Shortest, Longest at a time | How many days one freeze has. |
+| Most days in a year, Most freezes in a year | All kinds that count are added up. A medical freeze often does not count. |
+| A year is | Any twelve months, or years counted from the day the membership began. |
+| Asked for ahead | The first possible day is that many days from today. |
+| May begin in the past | How far back it can begin. |
+| Begins on | Any day, or only the first day of a month. |
+| Not in the first | Days from the day the membership began. |
+| Not while a payment is late | It waits until the payer has paid. |
+| Not once they said they leave | No freeze after a cancellation. |
+| Paper that is needed | Staff say they have seen it. Harbor keeps no copy of it. |
+| Cost | For each month, or once for the whole freeze on its first day. |
+
+A cost that is paid once stays when the freeze is ended early.
+
+## What leaving early can cost
+
+- **A part of what is left**: 50% of the days up to the end of the shortest stay, for example.
+- **Some months**: the price of that many months after the last day.
+- **An amount**: the same for everybody.
+
+It is never more than what is left to pay.
 
 ## Which rule wins
 
@@ -41,8 +70,10 @@ A rule can be for some plans, for some clubs, for both, or for everybody. The on
 | --- | --- |
 | The cost of a freeze, and the cost of leaving early | The one in force when they signed, or the one of today if it costs less |
 | How long a purchase can be taken back | The longer of the two |
+| The end of the month as the last day | Only if both say so |
+| Reasons for which leaving costs nothing | Those of both |
 | Whether a freeze makes the shortest stay longer | Only if both say so |
-| Kinds of freeze, how many days, and how far back | The one of today |
+| Kinds of freeze, how long, how often, and when | The one of today |
 
 A freeze that is there already stays as it was made.
 
