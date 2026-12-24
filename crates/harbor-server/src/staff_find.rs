@@ -28,6 +28,7 @@ const STAFF: List = List {
     // A role at every club counts at this one.
     at: "EXISTS (SELECT 1 FROM platform.staff_role WHERE staff_user_id = r.id AND (clubs IS NULL OR clubs && {}))",
     search: "lower(r.name) LIKE {} OR lower(r.email) LIKE {} OR lower(r.number) LIKE {}",
+    short: "",
     fields: &[
         Field::new("name", Holds::Text).sort(&["lower(r.name)"]),
         Field::new("number", Holds::Text).empty("r.number IS NULL").sort(&["coalesce(lower(r.number), '')"]),
@@ -42,6 +43,7 @@ const STAFF: List = List {
         Field::new("last_seen", Holds::Moment).is("s.last_seen_at").empty("s.last_seen_at IS NULL").sort(&["coalesce(s.last_seen_at, '-infinity')"]),
     ],
     usual: "name",
+    sums: &[],
 };
 
 #[derive(Serialize, Deserialize, ToSchema)]

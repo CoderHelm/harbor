@@ -45,6 +45,7 @@ on_both_sides! {
     a_program_called_off_ends_the_day_before
     a_payer_is_asked_about_to_the_end_of_their_last_day
     an_instructor_is_qualified_to_the_end_of_the_last_day
+    a_membership_ends_soon_until_its_last_day_is_over
 }
 
 fn today(zone: &str) -> NaiveDate {
@@ -353,6 +354,19 @@ async fn an_instructor_is_qualified_to_the_end_of_the_last_day(pool: PgPool, zon
     assert_eq!(found().await, [false; 6]);
 }
 
+async fn a_membership_ends_soon_until_its_last_day_is_over(pool: PgPool, zone: &str) {
+    let (c, day) = there(pool, zone).await;
+    sql(&c, format!("UPDATE people.person SET home_club_id = '{NORTH}' WHERE id = '{ADA}'")).await;
+    let held = c.old(SOLO, ADA, 4900, -400, None).await;
+    for (ends, soon) in [(day, true), (day - Days::new(1), false), (day + Days::new(30), true), (day + Days::new(31), false)] {
+        sql(&c, format!("UPDATE memberships.membership SET ends_on = '{ends}' WHERE id = '{held}'")).await;
+        for club in ["", format!("&club_id={NORTH}").as_str()] {
+            let found = c.desk.get(&format!("/v1/people?standing=ending_soon{club}")).await.body.to_string();
+            assert_eq!(found.contains(ADA), soon, "{ends} {club} {found}");
+        }
+    }
+}
+
 #[sqlx::test]
 async fn money_goes_by_its_own_club_and_never_by_the_earliest(pool: PgPool) {
     let (mut c, day) = there(pool, AHEAD).await;
@@ -398,7 +412,7 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/main.rs", &["moving::example("]),
     ("src/moves/demo.rs", &[]),
     ("src/overview.rs", &[]),
-    ("src/people.rs", &["$5 = 'no_guardian'", "to_person_id = p.id AND 'sign_for'", "$5 = 'ending_soon'", "Duration::hours(14)"]),
+    ("src/people.rs", &["Duration::hours(14)"]),
     ("src/plans.rs", &["LEFT JOIN memberships.membership_price_line l"]),
     ("src/schedule/demo.rs", &[]),
     ("src/schedule/instructors.rs", &["SET warned_at = now()"]),

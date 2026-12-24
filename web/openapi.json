@@ -23619,9 +23619,21 @@
           "count",
           "people",
           "companies",
-          "total"
+          "total",
+          "clubs",
+          "clubs_up_to_date",
+          "new_rules"
         ],
         "properties": {
+          "clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs this is about, and for how many of them `needs_person` has been worked out by the rules of today. For the\nothers it is what it was before, until the regular work has reached them. Amounts are always those of now."
+          },
+          "clubs_up_to_date": {
+            "type": "integer",
+            "format": "int64"
+          },
           "companies": {
             "type": "integer",
             "format": "int64"
@@ -23636,6 +23648,10 @@
             "items": {
               "$ref": "#/components/schemas/Debt"
             }
+          },
+          "new_rules": {
+            "type": "boolean",
+            "description": "Whether clubs are waiting because their rules have changed."
           },
           "people": {
             "type": "integer",
@@ -40901,7 +40917,7 @@
           "needs_person": {
             "type": "integer",
             "format": "int64",
-            "description": "Debts whose steps have come to one that needs a person."
+            "description": "Debts whose steps have come to one that needs a person. After a change of the rules it takes some minutes until this is true again."
           },
           "on_the_way_minor": {
             "type": "integer",

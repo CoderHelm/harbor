@@ -31,7 +31,7 @@ const columns: Col<Row>[] = [
 const PAGE = 200;
 
 /** The debts of one kind, in the order they need somebody. It asks for the parts that are looked at. */
-function useDebts(filter: string, club: string, search: string, on: boolean): List<Row> & { said?: string } {
+function useDebts(filter: string, club: string, search: string, on: boolean): List<Row> & { said?: string; first?: Schemas["DebtPage"] } {
   const answers = JSON.stringify([filter, club, search]);
   const asked = useRef({ answers, pages: new Set([0]) }), [, draw] = useReducer((n: number) => n + 1, 0);
   if (asked.current.answers !== answers) asked.current = { answers, pages: new Set([0]) };
@@ -46,7 +46,7 @@ function useDebts(filter: string, club: string, search: string, on: boolean): Li
   const row = (n: number): Row | undefined => { const d = all[pages.indexOf(Math.floor(n / PAGE))]?.data?.debts[n % PAGE]; return d && { id: d.account_id, its: d }; };
   return {
     row, answers, ready: first.data !== undefined, busy: first.isPlaceholderData, error: first.error ?? undefined,
-    total: first.data && { count: total, exact: true }, sums: first.data && { owes: first.data.total }, said: first.data && who(first.data),
+    total: first.data && { count: total, exact: true }, sums: first.data && { owes: first.data.total }, said: first.data && who(first.data), first: first.data,
     need: (from, to) => { const has = asked.current.pages, was = has.size; for (let n = Math.floor(from / PAGE); n * PAGE <= Math.min(to, total - 1); n++) has.add(n); if (has.size > was) draw(); },
     markAt: () => undefined, placeOf: async () => 0, again: () => void first.refetch(), loaded: () => all.flatMap((q) => q.data?.debts ?? []).map((d) => ({ id: d.account_id, its: d })),
   };
@@ -78,6 +78,7 @@ export function Collecting({ filter, views }: { filter: string; views: View[] })
         <span className="how-many" role="status">{list.said ?? "\u00a0"}</span>
         <span className="right-tools"><span className="wide-only"><ColumnsButton columns={its} layout={layout.layout} onLayout={layout.set} onReset={layout.reset} changed={layout.changed} /></span></span>
       </div>
+      {list.first && <Behind list={list.first} />}
       <div className="table-box">
         {list.error && !list.ready ? <State error={list.error} again={list.again} /> : list.ready && !list.total?.count ? <State title={search ? "No payer fits" : "Nobody right now"}>{search ? "Try another part of the name." : undefined}</State>
           : <Table label="Unpaid" list={list} first={{ name: "Payer", width: 210, cell: (r) => r.its.payer ?? "Unknown" }} columns={layout.shown.map((c) => (c.key === "owes" ? { ...c, sum: "owes" } : c))} layout={layout.layout} onLayout={layout.set} onSort={() => undefined} current={beside?.id} onOpen={setOpen} to={(r) => (r.its.person_id ? `/members/${r.its.person_id}/payments` : "/companies")} />}
@@ -85,6 +86,12 @@ export function Collecting({ filter, views }: { filter: string; views: View[] })
       {beside && <Panel key={beside.id} title={beside.its.payer ?? "Unknown"} about={beside.its.club} to={beside.its.person_id ? `/members/${beside.its.person_id}/payments` : undefined} follows onClose={() => setOpen(undefined)}><BalanceOf debt={beside.its} />{beside.its.person_id && <Reach person={beside.its.person_id} />}</Panel>}
     </Page>
   );
+}
+
+/** Says so while the clubs are worked out again after a change of their rules. */
+function Behind({ list: q }: { list: Schemas["DebtPage"] }) {
+  if (q.clubs_up_to_date === q.clubs) return null;
+  return <p className="quiet table-note" role="status">{q.new_rules && "New rules are being applied. "}{q.clubs === 1 ? "Who needs a call is up to date again in a few minutes." : `This list is up to date for ${count(q.clubs_up_to_date)} of ${count(q.clubs)} clubs.`}</p>;
 }
 
 /** The number to call. */
