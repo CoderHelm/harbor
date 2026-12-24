@@ -80,7 +80,15 @@ async fn post(who: &Client, path: &str, version: Option<i64>, body: Value) -> Re
 
 /// Bills a month from its preview to the end.
 async fn bill(w: &World, months_ahead: u32) -> Uuid {
-    let run = w.looked_at(month().0 + Months::new(months_ahead), false).await;
+    let run = w.looked_at(month().0 + Months::new(months_ahead.min(1)), false).await;
+    if months_ahead > 1 {
+        // Nobody can ask for such a month today. This stands for a run that comes that much later.
+        let first = month().0 + Months::new(months_ahead);
+        sqlx::query("DELETE FROM billing.run_item WHERE run_id = $1").bind(run).execute(&w.pool).await.unwrap();
+        let sql = "UPDATE billing.run SET state = 'previewing', period_start = $2, period_end = $3 WHERE id = $1";
+        sqlx::query(sql).bind(run).bind(first).bind(first + Months::new(1) - Days::new(1)).execute(&w.pool).await.unwrap();
+        runs::preview(&w.app, run).await.unwrap();
+    }
     w.say_start(run).await;
     assert!(runs::bill(&w.app, run, None).await.unwrap());
     w.sound().await;
@@ -381,14 +389,25 @@ async fn the_published_plan_says_it_and_a_club_can_have_its_own(pool: PgPool) {
     let values = json!({ "name": "Solo", "billing_cadence": "monthly", "people_covered": 1, "coaching": true, "joining_fee": { "amount_minor": FEE, "currency": "USD" } });
     let id = ok(ada.post("/v1/content", json!({ "kind": "plan", "values": values })).await)["id"].as_str().unwrap().to_string();
     let path = format!("/v1/content/{id}");
-    let version = async || ok(ada.get(&path).await)["draft"]["version"].as_i64();
+    let version = async |path: &str| ok(ada.get(path).await)["draft"]["version"].as_i64();
     let problems = ok(ada.send("POST", &format!("{path}/check"), None, Some(json!({}))).await).to_string();
     assert!(problems.contains("Tidewater South uses EUR"), "{problems}");
 
     let own = json!({ "at_clubs": [{ "clubs": [south], "joining_fee": { "amount_minor": 3_000, "currency": "EUR" } }] });
-    ok(ada.send("PATCH", &format!("{path}/draft"), version().await, Some(json!({ "values": own }))).await);
-    ok(ben.send("POST", &format!("{path}/answer"), version().await, Some(json!({ "approved": true }))).await);
-    ok(ada.send("POST", &format!("{path}/publish"), version().await, Some(json!({}))).await);
+    ok(ada.send("PATCH", &format!("{path}/draft"), version(&path).await, Some(json!({ "values": own }))).await);
+    let mut paths = vec![path.clone()];
+    for (club, currency) in [(north, "USD"), (south, "EUR")] {
+        let price = json!({ "product": id, "clubs": [club], "amount": { "amount_minor": PRICE, "currency": currency } });
+        let made = ok(ada.post("/v1/content", json!({ "kind": "price", "values": price, "goes_with": id })).await);
+        paths.push(format!("/v1/content/{}", made["id"].as_str().unwrap()));
+    }
+    for one in &paths {
+        ok(ben.send("POST", &format!("{one}/answer"), version(one).await, Some(json!({ "approved": true }))).await);
+    }
+    let release = ok(ada.get(&path).await)["draft"]["release"]["id"].as_str().unwrap().to_string();
+    let release = format!("/v1/content/releases/{release}");
+    let as_it_is = ok(ada.get(&release).await)["version"].as_i64();
+    ok(ada.send("POST", &format!("{release}/publish"), as_it_is, None).await);
     let fees: Vec<(Option<i64>, bool)> =
         sqlx::query_as("SELECT catalog.joining_fee_at(p, c.id, c.currency), p.coaching FROM catalog.plan p, platform.club c ORDER BY c.name")
             .fetch_all(&pool)

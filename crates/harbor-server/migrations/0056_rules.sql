@@ -145,7 +145,8 @@ CREATE TABLE memberships.exception (
   over_days       int NOT NULL CHECK (over_days >= 0),
   currency        char(3) NOT NULL,
   state           text NOT NULL CHECK (state IN ('waiting', 'made', 'refused')),
-  change_id       uuid REFERENCES memberships.membership_change (id),
+  -- Not a foreign key: the changes of a club that goes back to another system are kept in platform.move_membership.
+  change_id       uuid,
   asked_by        jsonb NOT NULL,
   asked_by_id     uuid NOT NULL REFERENCES platform.staff_user (id),
   asked_at        timestamptz NOT NULL DEFAULT now(),
@@ -174,7 +175,8 @@ DECLARE
   item uuid;
 BEGIN
   FOR k IN SELECT * FROM memberships.freeze_kind LOOP
-    INSERT INTO catalog.item (id, kind) VALUES (gen_random_uuid(), 'freeze_kind') RETURNING id INTO item;
+    -- The rules below hold this id, so it is the same in every database.
+    INSERT INTO catalog.item (id, kind) VALUES (md5('freeze_kind ' || k.code)::uuid, 'freeze_kind') RETURNING id INTO item;
     INSERT INTO catalog.version (id, item_id, number, title, body, origin, written_by, published_by)
       VALUES (gen_random_uuid(), item, 1, k.name, jsonb_build_object('name', k.name), 'import', jsonb_build_array(harbor), harbor);
     UPDATE memberships.freeze_kind SET item_id = item WHERE code = k.code;
