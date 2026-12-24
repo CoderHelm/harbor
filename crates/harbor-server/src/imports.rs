@@ -10,21 +10,18 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 use harbor_core::bring::{self, Converted};
 use harbor_core::check::{self, Checked, Folder, Known, Row, Severity};
-use harbor_core::format::{self, Column, FILES, File, HARBOR_SOURCE, Kind};
+use harbor_core::format::{self, FILES, File, HARBOR_SOURCE, Kind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgConnection, Row as _};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::{App, Job};
-use crate::asks;
 use crate::auth::Caller;
-use crate::billing::closed::{self, ClosedBalance};
 use crate::change::{self, Answer, Begin, Secret, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
@@ -37,6 +34,10 @@ use crate::moves::handback::{Merge, Open, entered};
 use crate::moves::owner::{Reach, Stand, keep_incoming, reach};
 use crate::moves::{self, feeds};
 use crate::schedule::outside::Ref;
+
+pub mod twice;
+
+use twice::Listed;
 
 /// The most a folder may hold, unpacked.
 pub const MAX_BYTES: usize = 150 * 1024 * 1024;
@@ -110,26 +111,13 @@ pub fn read_own(path: &std::path::Path) -> anyhow::Result<(Folder, Vec<String>)>
     Ok((made.folder, told))
 }
 
-/// What is loaded has to be what was checked, so a check keeps a hash of each file and a load compares it.
-#[derive(Clone, Copy, PartialEq)]
-enum Reading {
-    Check,
-    Load,
-}
-
-async fn stored_folder(app: &App, batch: Uuid, reading: Reading) -> Result<Folder> {
-    let files: Vec<(String, String, Option<String>)> =
-        sqlx::query_as("SELECT name, object_key, hash FROM platform.import_file WHERE batch_id = $1 ORDER BY name").bind(batch).fetch_all(&app.pool).await?;
+async fn stored_folder(app: &App, batch: Uuid) -> Result<Folder> {
+    let files: Vec<(String, String)> =
+        sqlx::query_as("SELECT name, object_key FROM platform.import_file WHERE batch_id = $1 ORDER BY name").bind(batch).fetch_all(&app.pool).await?;
     let most = if app.place.is_some() { hosted::UNPACKED_BYTES } else { MAX_BYTES };
     let mut folder = Folder::new();
-    for (name, key, checked) in files {
+    for (name, key) in files {
         let bytes = app.files.get(&key).await?.ok_or_else(|| Error::conflict(format!("{name} did not arrive. Send the files again.")))?;
-        let hash = hex::encode(Sha256::digest(&bytes));
-        if reading == Reading::Check {
-            sqlx::query("UPDATE platform.import_file SET hash = $2 WHERE object_key = $1").bind(&key).bind(&hash).execute(&app.pool).await?;
-        } else if checked.is_some_and(|c| c != hash) {
-            return Err(Error::conflict(format!("{name} is not the file that was checked. Send the files again.")));
-        }
         if name.to_lowercase().ends_with(".zip") {
             unzip_up_to(&bytes, &mut folder, most)?;
         } else {
@@ -180,18 +168,10 @@ pub(crate) async fn follow(db: &mut PgConnection) -> Result<()> {
     Ok(())
 }
 
-/// Old ids that rows can point at, and what they are here.
-struct Links(HashMap<&'static str, HashMap<String, Uuid>>);
+/// Old ids that rows can point at, and what they are here. Then the numbers of memberships that stand for another one.
+struct Links(HashMap<&'static str, HashMap<String, Uuid>>, HashMap<String, String>);
 
 impl Links {
-    /// Whom a column of this row is about.
-    fn person(&self, column: &Column, row: &Row) -> Option<Uuid> {
-        if !matches!(column.kind, Kind::Ref("people")) {
-            return None;
-        }
-        self.0.get("people")?.get(row.text(column.name)?).copied()
-    }
-
     async fn read(db: &mut PgConnection, source: &str) -> Result<Self> {
         let mut out: HashMap<&'static str, HashMap<String, Uuid>> = HashMap::new();
         let targets: HashSet<&'static str> =
@@ -222,24 +202,12 @@ impl Links {
         .fetch_all(db)
         .await?;
         out.insert(check::REMOVED, removed.into_iter().collect());
-        Ok(Self(out))
+        Ok(Self(out, HashMap::new()))
     }
 
-    /// Whoever was made one with somebody else is that person from now on, for every row that names them. Says whether
-    /// anybody was.
-    async fn follow_people(&mut self, db: &mut PgConnection, named: &[Uuid]) -> Result<bool> {
-        let gone: Vec<(Uuid, Uuid)> =
-            sqlx::query_as("SELECT id, merged_into FROM people.person WHERE id = ANY($1) AND merged_into IS NOT NULL").bind(named).fetch_all(db).await?;
-        if gone.is_empty() {
-            return Ok(false);
-        }
-        let gone: HashMap<Uuid, Uuid> = gone.into_iter().collect();
-        for id in self.0.get_mut("people").into_iter().flat_map(HashMap::values_mut) {
-            if let Some(kept) = gone.get(id) {
-                *id = *kept;
-            }
-        }
-        Ok(true)
+    fn find(&self, file: &str, key: &str) -> Option<Uuid> {
+        let key = if file == "memberships" { self.1.get(key).map_or(key, String::as_str) } else { key };
+        self.0.get(file)?.get(key).copied()
     }
 
     fn add(&mut self, file: &str, key: String, id: Uuid) {
@@ -262,17 +230,6 @@ struct Here {
     gone: bool,
     /// Harbor holds more about it now than a file can say, so a file never replaces it.
     settled: bool,
-    /// It lies on a record that was made one with another, where nobody looks for it.
-    stray: bool,
-    /// The day of the load, when staff ended this right while the files did not have it and nothing took its place.
-    ended: Option<NaiveDate>,
-}
-
-impl Here {
-    /// The files give it again. They say what they said before, so it stays ended until something in them changes.
-    fn given_again(&self, row: &Row) -> bool {
-        self.ended.is_some_and(|today| row.text("ends_on").and_then(|d| d.parse::<NaiveDate>().ok()).is_none_or(|last| last >= today))
-    }
 }
 
 async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lock: bool) -> Result<HashMap<String, Here>> {
@@ -301,15 +258,8 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
         .iter()
         .map(|r| {
             let loaded: Option<i32> = r.get("target_version");
-            let here = Here {
-                target: r.get("id"),
-                fingerprint: r.get("fingerprint"),
-                edited: loaded != Some(r.get("version")),
-                gone: r.get("gone"),
-                settled: false,
-                stray: false,
-                ended: None,
-            };
+            let here =
+                Here { target: r.get("id"), fingerprint: r.get("fingerprint"), edited: loaded != Some(r.get("version")), gone: r.get("gone"), settled: false };
             (r.get("key"), here)
         })
         .collect();
@@ -326,7 +276,7 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
         .fetch_all(db)
         .await?;
         for (key, target, fingerprint) in away {
-            found.entry(key).or_insert(Here { target, fingerprint: Some(fingerprint), edited: false, gone: false, settled: false, stray: false, ended: None });
+            found.entry(key).or_insert(Here { target, fingerprint: Some(fingerprint), edited: false, gone: false, settled: false });
         }
     }
     Ok(found)
@@ -348,8 +298,6 @@ fn fate(source: &str, file: &str, here: Option<&Here>, fingerprint: &str, overwr
         Some(_) if classes::once(file) => Fate::Same,
         // It was taken back when it went missing, and here it is again.
         Some(h) if class && h.gone => Fate::Changed,
-        // The same row again, written to the record that was kept.
-        Some(h) if h.stray && !h.settled && !class && (!h.edited || overwrite) => Fate::Changed,
         Some(h) if h.fingerprint.as_deref() == Some(fingerprint) => Fate::Same,
         // Nobody can edit a class here while another system runs it.
         Some(h) if h.settled || (h.edited && !overwrite && !class) => Fate::Kept,
@@ -373,9 +321,12 @@ pub struct Counts {
     /// Harbor runs these now, or the club waits for its last import. Left alone.
     #[serde(default)]
     pub held: i64,
-    /// Not about anyone who was chosen.
+    /// Not about anyone who was chosen, or the same membership under a second number.
     #[serde(default)]
     pub left: i64,
+    /// New memberships that Harbor would charge for. They stay out until a person says so.
+    #[serde(default)]
+    pub waiting: Vec<twice::Arrival>,
 }
 
 impl Counts {
@@ -410,75 +361,46 @@ async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<Stri
     Ok(())
 }
 
-/// While another system runs a club, nobody changes here what its files say about a right. Two records made one can have
-/// written it again before that, and then its files count all the same.
-async fn mark_theirs(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
-    let ids: Vec<Uuid> = here.values().filter(|h| h.edited).map(|h| h.target).collect();
-    if file != "relationships" || ids.is_empty() {
-        return Ok(());
-    }
-    let sql = "SELECT r.id, CASE WHEN r.rights = '{}' AND NOT EXISTS (SELECT 1 FROM people.relationship o WHERE o.from_person_id = r.from_person_id AND o.to_person_id = r.to_person_id AND o.kind = r.kind
-         AND o.rights <> '{}' AND (o.ends_on IS NULL OR o.ends_on >= platform.today(NULL))) THEN platform.today(NULL) END
-       FROM people.relationship r WHERE r.id = ANY($1) AND platform.person_runner(r.to_person_id, 'people') = 'there'";
-    let theirs: HashMap<Uuid, Option<NaiveDate>> = sqlx::query_as(sql).bind(ids).fetch_all(db).await?.into_iter().collect();
-    for h in here.values_mut() {
-        if let Some(ended) = theirs.get(&h.target) {
-            (h.edited, h.ended) = (false, *ended);
-        }
-    }
-    Ok(())
-}
-
-/// Rows that came in for somebody while their record was made one with another. A tie between the two stays behind on purpose.
-async fn mark_stray(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
-    let sql = match file {
-        "memberships" | "payment_methods" | "balances" => format!(
-            "SELECT t.id FROM {} t JOIN billing.account a ON a.id = t.account_id JOIN people.person p ON p.id = a.person_id
-             WHERE t.id = ANY($1) AND a.merged_into IS NULL AND p.merged_into IS NOT NULL",
-            table(file)
-        ),
-        "households" => {
-            "SELECT t.id FROM people.household t JOIN people.person p ON p.id = t.primary_person_id WHERE t.id = ANY($1) AND p.merged_into IS NOT NULL".into()
-        }
-        "old_ids" | "contacts" | "household_members" | "membership_people" | "notes" | "class_bookings" => {
-            format!("SELECT t.id FROM {} t JOIN people.person p ON p.id = t.person_id WHERE t.id = ANY($1) AND p.merged_into IS NOT NULL", table(file))
-        }
-        _ => return Ok(()),
-    };
-    let ids: Vec<Uuid> = here.values().map(|h| h.target).collect();
-    let stray: HashSet<Uuid> = sqlx::query_scalar(fixed(sql)).bind(ids).fetch_all(db).await?.into_iter().collect();
-    here.values_mut().for_each(|h| h.stray = stray.contains(&h.target));
-    Ok(())
-}
-
 /// What a load has to respect besides the files.
 struct Around {
     reach: Reach,
     open: Open,
     whole: bool,
+    listed: Listed,
 }
 
 /// What a load would do. Writes nothing.
-async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, around: &Around) -> Result<Vec<Counts>> {
+async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, around: &Around, links: &Links) -> Result<(Vec<Counts>, Vec<Value>)> {
     let mut out = Vec::new();
+    let mut refused = Vec::new();
     for file in &checked.files {
         let mut counts = Counts { file: file.spec.name.into(), rows: file.total as i64, refused: (file.total - file.rows.len()) as i64, ..Default::default() };
         for chunk in file.rows.chunks(5_000) {
             let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
             let mut here = here(db, &checked.source, file.spec.name, &keys, false).await?;
             mark_settled(db, file.spec.name, &mut here).await?;
-            mark_stray(db, file.spec.name, &mut here).await?;
-            mark_theirs(db, file.spec.name, &mut here).await?;
+            let mut written = Vec::new();
             for row in chunk {
-                let found = here.get(&row.id);
-                let mut what = fate(&checked.source, file.spec.name, found, &row.fingerprint(), overwrite);
-                if what == Fate::Same && found.is_some_and(|h| h.given_again(row)) {
-                    what = Fate::Kept;
-                }
+                let what = fate(&checked.source, file.spec.name, here.get(&row.id), &row.fingerprint(), overwrite);
                 match around.reach.of(file.spec.name, &row.id) {
                     Stand::NotChosen => counts.left += 1,
                     Stand::Here | Stand::Frozen if what != Fate::Same => counts.held += 1,
+                    _ if file.spec.name == "memberships" && matches!(what, Fate::New | Fate::Changed) => written.push((row, what)),
                     _ => counts.add(what),
+                }
+            }
+            if !written.is_empty() {
+                let rows: Vec<_> = written.iter().map(|(r, _)| (r.id.as_str(), here.get(&r.id).map(|h| h.target))).collect();
+                let mut found = around.listed.look(db, &checked.source, None, links, &rows).await?;
+                counts.waiting.append(&mut found.waiting);
+                for (row, what) in written {
+                    match found.refused.remove(&row.id) {
+                        Some((column, message)) => {
+                            counts.refused += 1;
+                            refused.push(json!({ "severity": "refused", "file": file.spec.name, "line": row.line, "old_id": row.id, "column": column, "message": message }));
+                        }
+                        None => counts.add(what),
+                    }
                 }
             }
         }
@@ -487,7 +409,7 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
         }
         out.push(counts);
     }
-    Ok(out)
+    Ok((out, refused))
 }
 
 /// Rows loaded before that this file no longer has. A refused row still counts as gone from what was accepted.
@@ -534,36 +456,27 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             SELECT id, name, time_zone, currency, country FROM jsonb_to_recordset($1) r(id uuid, name text, time_zone text, currency text, country text)
             ON CONFLICT (id) DO UPDATE SET name = excluded.name, time_zone = excluded.time_zone, currency = excluded.currency, country = excluded.country,
               version = t.version + 1, updated_at = now() RETURNING id, version"],
-        "people" => &["INSERT INTO people.person AS t (id, first_name, last_name, preferred_name, birth_date, adult_said, category, home_club_id, status, joined_on)
-            SELECT id, first_name, last_name, preferred_name, birth_date, adult_said, category, home_club_id, coalesce(status, 'active'), joined_on
-            FROM jsonb_to_recordset($1) r(id uuid, first_name text, last_name text, preferred_name text, birth_date date, adult_said boolean, category text, home_club_id uuid, status text, joined_on date)
+        "people" => &["INSERT INTO people.person AS t (id, first_name, last_name, preferred_name, birth_date, category, home_club_id, status, joined_on)
+            SELECT id, first_name, last_name, preferred_name, birth_date, category, home_club_id, coalesce(status, 'active'), joined_on
+            FROM jsonb_to_recordset($1) r(id uuid, first_name text, last_name text, preferred_name text, birth_date date, category text, home_club_id uuid, status text, joined_on date)
             ON CONFLICT (id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, preferred_name = excluded.preferred_name,
-              -- files that do not have it take nothing back
-              birth_date = excluded.birth_date, adult_said = coalesce(excluded.adult_said, t.adult_said), category = excluded.category, home_club_id = excluded.home_club_id, status = excluded.status, joined_on = excluded.joined_on,
+              birth_date = excluded.birth_date, category = excluded.category, home_club_id = excluded.home_club_id, status = excluded.status, joined_on = excluded.joined_on,
               version = t.version + 1, updated_at = now() RETURNING id, version"],
         "old_ids" => &["INSERT INTO people.person_external_ref AS t (id, person_id, system, value)
             SELECT id, person_id, system, value FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, system text, value text)
             ON CONFLICT (id) DO UPDATE SET person_id = excluded.person_id, system = excluded.system, value = excluded.value,
               version = t.version + 1, updated_at = now() RETURNING id, version"],
         "contacts" => &[
-            // A row that becomes somebody else's, or says something else, leaves behind the email it was, so that it still
-            // counts as one they had.
-            "INSERT INTO people.person_contact (id, person_id, kind, value, label, ended_at, created_at)
-             SELECT gen_random_uuid(), c.person_id, c.kind, c.value, c.label, now(), c.created_at FROM people.person_contact c
-             JOIN jsonb_to_recordset($1) r(id uuid, person_id uuid, kind text, value text) ON r.id = c.id
-             WHERE c.kind = 'email' AND c.ended_at IS NULL AND (r.person_id <> c.person_id OR r.kind <> c.kind OR lower(r.value) IS DISTINCT FROM lower(c.value))",
             // A new primary takes over from the old one before it is written.
             "UPDATE people.person_contact c SET is_primary = false FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, kind text, is_primary boolean)
              WHERE r.is_primary AND c.person_id = r.person_id AND c.kind = r.kind AND c.is_primary AND c.id <> r.id",
-            // One that waits for a person is over from the moment it is written, and begins when it is written without waiting.
-            "INSERT INTO people.person_contact AS t (id, person_id, kind, value, label, line1, line2, city, region, postal_code, country, is_primary, ended_at)
-             SELECT id, person_id, kind, value, label, line1, line2, city, region, postal_code, country, coalesce(is_primary, false), CASE WHEN waits THEN now() END
-             FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, kind text, value text, label text, line1 text, line2 text, city text, region text, postal_code text, country text, is_primary boolean, waits boolean)
+            "INSERT INTO people.person_contact AS t (id, person_id, kind, value, label, line1, line2, city, region, postal_code, country, is_primary)
+             SELECT id, person_id, kind, value, label, line1, line2, city, region, postal_code, country, coalesce(is_primary, false)
+             FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, kind text, value text, label text, line1 text, line2 text, city text, region text, postal_code text, country text, is_primary boolean)
              ORDER BY coalesce(is_primary, false)
              ON CONFLICT (id) DO UPDATE SET person_id = excluded.person_id, kind = excluded.kind, value = excluded.value, label = excluded.label, line1 = excluded.line1,
                line2 = excluded.line2, city = excluded.city, region = excluded.region, postal_code = excluded.postal_code, country = excluded.country,
-               is_primary = excluded.is_primary, ended_at = CASE WHEN t.ended_at > t.created_at OR excluded.ended_at IS NOT NULL THEN t.ended_at END,
-               version = t.version + 1, updated_at = now() RETURNING id, version",
+               is_primary = excluded.is_primary, version = t.version + 1, updated_at = now() RETURNING id, version",
         ],
         "households" => &["INSERT INTO people.household AS t (id, name, primary_person_id)
             SELECT id, name, primary_person_id FROM jsonb_to_recordset($1) r(id uuid, name text, primary_person_id uuid)
@@ -642,8 +555,8 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             "INSERT INTO billing.account (id, person_id, club_id, currency)
              SELECT gen_random_uuid(), person_id, club_id, currency FROM jsonb_to_recordset($1) r(person_id uuid, club_id uuid, currency text)
              GROUP BY 2, 3, 4 ON CONFLICT DO NOTHING",
-            // What was posted before for this row is taken back in full, on the account it was posted to, or the one that took it over.
-            "WITH old AS (SELECT gen_random_uuid() AS txn, coalesce(a.merged_into, a.id) AS account_id, o.amount_minor, a.currency, r.as_of, r.actor
+            // What was posted before for this row is taken back in full, on the account it was posted to.
+            "WITH old AS (SELECT gen_random_uuid() AS txn, o.account_id, o.amount_minor, a.currency, r.as_of, r.actor
                FROM jsonb_to_recordset($1) r(id uuid, as_of date, actor jsonb) JOIN billing.opening_balance o ON o.id = r.id JOIN billing.account a ON a.id = o.account_id
                WHERE o.amount_minor <> 0)
              INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, memo, actor)
@@ -711,28 +624,11 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
     }
 }
 
-/// Writes a contact as a load would, and gives back its version.
-pub(crate) async fn write_contact(db: &mut PgConnection, row: &Value) -> Result<i32> {
-    let all = statements("contacts");
-    let data = Value::Array(vec![row.clone()]);
-    let mut version = 0;
-    for (n, sql) in all.iter().enumerate() {
-        if n + 1 < all.len() {
-            sqlx::query(*sql).bind(&data).execute(&mut *db).await?;
-        } else {
-            (_, version) = sqlx::query_as::<_, (Uuid, i32)>(*sql).bind(&data).fetch_one(&mut *db).await?;
-        }
-    }
-    Ok(version)
-}
-
 struct Writing<'a> {
     batch: Uuid,
     source: &'a str,
     spec: &'static File,
     actor: &'a Value,
-    /// Who decides about rights, emails and birth dates with this load. Without anybody, those wait.
-    decided_by: Option<&'a Value>,
 }
 
 /// A row on its way in, with its id here and its links resolved.
@@ -749,8 +645,7 @@ impl Writing<'_> {
         let mut values = row.values.clone();
         for c in self.spec.columns {
             if let (Kind::Ref(to), Some(old)) = (c.kind, row.text(c.name)) {
-                let id =
-                    links.0.get(to).and_then(|m| m.get(old)).ok_or_else(|| (c.name, format!("{} points at a row in {to}.csv that was refused.", c.name)))?;
+                let id = links.find(to, old).ok_or_else(|| (c.name, format!("{} points at a row in {to}.csv that was refused.", c.name)))?;
                 values.insert(c.name.into(), json!(id));
             }
         }
@@ -817,9 +712,6 @@ impl Writing<'_> {
 fn refusal(e: &sqlx::Error) -> Option<String> {
     let e = e.as_database_error()?;
     let code = e.code()?;
-    if code == "HB013" {
-        return Some("It belongs to somebody whose club Harbor runs now, so an import cannot change it.".into());
-    }
     if !code.starts_with("23") && !code.starts_with("22") {
         return None;
     }
@@ -860,41 +752,6 @@ struct Refused {
     message: String,
 }
 
-/// The rows here that these keys became, in one order.
-async fn targets(db: &mut PgConnection, w: &Writing<'_>, keys: &[&str]) -> Result<Vec<Uuid>> {
-    let mut all: Vec<Uuid> = here(db, w.source, w.spec.name, keys, false).await?.into_values().map(|h| h.target).collect();
-    all.sort_unstable();
-    Ok(all)
-}
-
-/// Keeps everybody these rows name from being made one with somebody else until they are written. Accounts and classes come
-/// before people everywhere, and what is written later comes after them.
-async fn hold_named(db: &mut PgConnection, w: &Writing<'_>, chunk: &[Row], links: &Links, named: &[Uuid], there: &[Uuid]) -> Result<()> {
-    if named.is_empty() {
-        return Ok(());
-    }
-    if classes::kind(w.spec.name).is_some() {
-        let of = links.0.get("class_sessions");
-        let sessions: Vec<Uuid> = chunk.iter().filter_map(|row| of?.get(row.text("session_id")?).copied()).collect();
-        let clubs: Vec<Uuid> =
-            sqlx::query_scalar("SELECT DISTINCT club_id FROM bookings.session WHERE id = ANY($1) ORDER BY 1").bind(&sessions).fetch_all(&mut *db).await?;
-        for club in clubs {
-            crate::schedule::lock_schedule(db, club).await?;
-        }
-        sqlx::query("SELECT 1 FROM bookings.session WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(sessions).execute(&mut *db).await?;
-    }
-    if ["memberships", "payment_methods", "balances"].contains(&w.spec.name) {
-        let sql = format!(
-            "SELECT 1 FROM billing.account WHERE person_id = ANY($1) OR id IN (SELECT unnest(ARRAY[a.id, a.merged_into]) FROM {} t JOIN billing.account a ON a.id = t.account_id WHERE t.id = ANY($2))
-             ORDER BY id FOR KEY SHARE",
-            table(w.spec.name)
-        );
-        sqlx::query(fixed(sql)).bind(named).bind(there).execute(&mut *db).await?;
-    }
-    sqlx::query("SELECT 1 FROM people.person WHERE id = ANY($1) ORDER BY id FOR KEY SHARE").bind(named).execute(db).await?;
-    Ok(())
-}
-
 /// Loads one chunk in one transaction, together with the count of what was done.
 async fn load_chunk(
     db: &mut PgConnection,
@@ -907,39 +764,13 @@ async fn load_chunk(
 ) -> Result<(Vec<Refused>, Vec<Told>)> {
     use sqlx::Connection;
     let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
-    // Two records can be made one while this waits for them. Then the rows are about the one that was kept.
-    loop {
-        let named: Vec<Uuid> = chunk.iter().flat_map(|row| w.spec.columns.iter().filter_map(|c| links.person(c, row))).collect();
-        let there = targets(db, w, &keys).await?;
-        let mut same = true;
-        if asks::ASKED.contains(&w.spec.name) {
-            asks::hold_people_of(db, w.spec.name, &named, &there).await?;
-            same = targets(db, w, &keys).await? == there;
-        } else {
-            hold_named(db, w, chunk, links, &named, &there).await?;
-        }
-        if !links.follow_people(db, &named).await? && same {
-            break;
-        }
-    }
     let mut here = here(db, w.source, w.spec.name, &keys, true).await?;
     mark_settled(db, w.spec.name, &mut here).await?;
-    mark_stray(db, w.spec.name, &mut here).await?;
-    mark_theirs(db, w.spec.name, &mut here).await?;
     let mut refused = Vec::new();
     let mut told = Vec::new();
     let mut ready = Vec::new();
     let mut incoming = Vec::new();
     let mut arrived = Vec::new();
-    // Whoever decides about the files decides about the emails and rights in them, also about those that are there already.
-    let mut said = asks::Said { own: w.source == HARBOR_SOURCE, ..Default::default() };
-    let mut says = |row: &Row, target: Uuid, links: &Links| match (w.spec.name, w.decided_by, row.text("value")) {
-        ("contacts", Some(_), Some(email)) => {
-            said.emails.extend(w.spec.columns.iter().find_map(|c| links.person(c, row)).map(|whose| (target, whose, email.to_lowercase())));
-        }
-        ("relationships", Some(_), _) => said.ties.extend(w.resolve(row, target, links).ok().map(|values| (target, values))),
-        _ => {}
-    };
     let merged: Vec<Option<(Row, bool)>> = chunk
         .iter()
         .map(|row| match around.open.merge(w.spec.name, row)? {
@@ -956,17 +787,10 @@ async fn load_chunk(
             }
         })
         .collect();
-    for (sent, merged) in chunk.iter().zip(&merged) {
-        let row = sent;
+    for (row, merged) in chunk.iter().zip(&merged) {
         let fingerprint = row.fingerprint();
         let found = here.get(&row.id);
         let mut what = fate(w.source, w.spec.name, found, &fingerprint, overwrite);
-        let mut stays = |what: Fate| {
-            if found.is_some_and(|h| h.stray) && matches!(what, Fate::Same | Fate::Kept) {
-                let message = "It is still on a closed record that was made one with another. This load left it there, because it was changed in Harbor or a file cannot move it.";
-                told.push(Told { line: sent.line, id: sent.id.clone(), message: message.into() });
-            }
-        };
         match around.reach.of(w.spec.name, &row.id) {
             Stand::NotChosen => {
                 counts.left += 1;
@@ -974,7 +798,6 @@ async fn load_chunk(
             }
             Stand::Here | Stand::Frozen if what == Fate::Same => {}
             stand @ (Stand::Here | Stand::Frozen) => {
-                stays(Fate::Kept);
                 counts.held += 1;
                 if stand == Stand::Here {
                     incoming.push(about(row, &fingerprint));
@@ -990,25 +813,12 @@ async fn load_chunk(
                 row
             }
             Some((_, false)) => {
-                stays(Fate::Same);
-                if let Some(h) = found {
-                    says(sent, h.target, links);
-                }
                 counts.same += 1;
                 continue;
             }
             _ => row,
         };
         if matches!(what, Fate::Same | Fate::Kept) {
-            stays(what);
-            if what == Fate::Same && found.is_some_and(|h| h.given_again(row)) {
-                what = Fate::Kept;
-                let message = "This right was ended in Harbor, and the files give it again. It stays ended. To give it back, change something about it in your current system, such as its last day, and load the next export.";
-                told.push(Told { line: sent.line, id: sent.id.clone(), message: message.into() });
-            }
-            if let Some(h) = found {
-                says(sent, h.target, links);
-            }
             counts.add(what);
             continue;
         }
@@ -1017,7 +827,6 @@ async fn load_chunk(
             None if w.source == HARBOR_SOURCE => row.id.parse().map_err(|e: uuid::Error| Error::Broken(e.into()))?,
             None => Uuid::now_v7(),
         };
-        says(sent, target, links);
         match w.resolve(row, target, links) {
             Ok(values) => ready.push((what, Ready { row, target, fingerprint, values })),
             Err((column, message)) => refused.push(Refused { line: row.line, id: row.id.clone(), column: Some(column), message }),
@@ -1034,6 +843,23 @@ async fn load_chunk(
         }
         !ask
     });
+    if w.spec.name == "memberships" && !ready.is_empty() {
+        // Who charges a club stays as it is until these rows are written.
+        sqlx::query("SELECT platform.steady()").execute(&mut *db).await?;
+        let rows: Vec<_> = ready.iter().map(|(what, r)| (r.row.id.as_str(), (!matches!(what, Fate::New)).then_some(r.target))).collect();
+        let mut found = around.listed.look(db, w.source, Some(w.batch), links, &rows).await?;
+        counts.waiting.append(&mut found.waiting);
+        ready.retain_mut(|(_, r)| {
+            if let Some((column, message)) = found.refused.remove(&r.row.id) {
+                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some(column), message });
+                return false;
+            }
+            if let Some(day) = found.billed.remove(&r.row.id) {
+                r.values["billed_through"] = json!(day);
+            }
+            true
+        });
+    }
     if ["membership_people", "freezes", "price_changes"].contains(&w.spec.name) {
         // A membership that was changed here is worked out from those changes, so a new row from a file would be lost.
         let of = |r: &Ready| r.values["membership_id"].as_str().and_then(|m| m.parse::<Uuid>().ok());
@@ -1079,8 +905,6 @@ async fn load_chunk(
         entered(db, &arrived).await?;
         return Ok((refused, told));
     }
-    let rows = ready.iter_mut().map(|r| (r.target, &mut r.values)).collect();
-    let held = asks::hold_back(db, w.batch, w.spec.name, rows, said, w.decided_by).await?;
     let mut together = db.begin().await?;
     let written: Vec<bool> = match w.write(&mut together, &ready).await {
         Ok(()) => {
@@ -1110,8 +934,6 @@ async fn load_chunk(
         }
         Err(e) => return Err(e.into()),
     };
-    let kept: Vec<(Uuid, &Value)> = ready.iter().zip(&written).filter(|(_, ok)| **ok).map(|(r, _)| (r.target, &r.values)).collect();
-    held.keep(db, w.batch, w.spec.name, &kept, w.actor, w.decided_by).await?;
     settle(w, links, counts, &ready, fates, written);
     counts.refused += refused.len() as i64;
     keep_incoming(db, w.source, w.spec.name, w.batch, &incoming).await?;
@@ -1169,12 +991,16 @@ async fn write_classes(db: &mut PgConnection, w: &Writing<'_>, ready: &mut [Read
 
 // ----------------------------------------------------------------------- jobs
 
+/// Keeps their order, because the first problem of a line is the cause of the others.
 async fn save_problems(db: &mut PgConnection, batch: Uuid, problems: &[Value]) -> Result<()> {
     for chunk in problems.chunks(1_000) {
         sqlx::query(
             "INSERT INTO platform.import_problem (batch_id, severity, file, line, source_key, column_name, message, their_file, their_line)
              SELECT $1, severity, file, line, old_id, \"column\", message, their_file, their_line
-             FROM jsonb_to_recordset($2) r(severity text, file text, line bigint, old_id text, \"column\" text, message text, their_file text, their_line bigint)",
+             FROM ROWS FROM (jsonb_to_recordset($2) AS (severity text, file text, line bigint, old_id text, \"column\" text, message text, their_file text, their_line bigint))
+               WITH ORDINALITY r(severity, file, line, old_id, \"column\", message, their_file, their_line, place)
+             WHERE NOT EXISTS (SELECT 1 FROM platform.import_problem p WHERE p.batch_id = $1 AND (p.file, p.severity, p.source_key, p.message) = (r.file, r.severity, r.old_id, r.message))
+             ORDER BY r.place",
         )
         .bind(batch)
         .bind(Value::Array(chunk.to_vec()))
@@ -1235,9 +1061,9 @@ impl Origin {
     }
 }
 
-async fn read_and_check(app: &App, batch: Uuid, reading: Reading) -> Result<Found> {
+async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let told = |e: check::Unreadable| Error::invalid("files", e.0);
-    let mut folder = stored_folder(app, batch, reading).await?;
+    let mut folder = stored_folder(app, batch).await?;
     let mut origin = Origin::default();
     if !folder.contains_key(format::MANIFEST) {
         let beside = bring::own(&mut folder);
@@ -1279,16 +1105,17 @@ async fn read_and_check(app: &App, batch: Uuid, reading: Reading) -> Result<Foun
 }
 
 async fn check_now(app: &App, batch: Uuid) -> Result<()> {
-    let (checked, origin) = match read_and_check(app, batch, Reading::Check).await? {
-        Found::Rows(checked, _, origin) => (checked, origin),
+    let (checked, mut links, origin) = match read_and_check(app, batch).await? {
+        Found::Rows(checked, links, origin) => (checked, links, origin),
         Found::Theirs(sketches) => return crate::mapping::ask(app, batch, sketches).await,
     };
     let mut tx = app.pool.begin().await?;
-    let mut around = around(&mut tx, batch, &checked).await?;
+    let mut around = around(&mut tx, batch, &checked, &mut links).await?;
     // Finding rows that were typed in there since is part of a load, so here it is undone again.
     sqlx::query("SAVEPOINT look").execute(&mut *tx).await?;
     around.open.adopt(&mut tx, &checked, batch).await?;
-    let preview = Box::pin(preview(&mut tx, &checked, false, &around)).await?;
+    around.listed.renumber(&mut tx, &checked.source, batch, &mut links).await?;
+    let (preview, twice) = Box::pin(preview(&mut tx, &checked, false, &around, &links)).await?;
     sqlx::query("ROLLBACK TO SAVEPOINT look").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM platform.import_problem WHERE batch_id = $1").bind(batch).execute(&mut *tx).await?;
     // Refusals first, so the limit never hides one behind a warning.
@@ -1299,6 +1126,7 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
         .take(MAX_PROBLEMS)
         .map(|p| Ok(origin.mark(serde_json::to_value(p)?)))
         .collect::<std::result::Result<Vec<_>, serde_json::Error>>()?;
+    problems.extend(twice.into_iter().take(MAX_PROBLEMS - problems.len()).map(|p| origin.mark(p)));
     let told = origin.told.iter().take(MAX_PROBLEMS - problems.len());
     problems.extend(
         told.map(|((file, line), why)| json!({ "severity": "warning", "file": file, "line": line, "message": why, "their_file": file, "their_line": line })),
@@ -1319,13 +1147,16 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     feeds::arrived(app, batch).await
 }
 
-async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked) -> Result<Around> {
+async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked, links: &mut Links) -> Result<Around> {
     let (whole, last_for, chosen): (bool, Option<Uuid>, Option<Value>) =
         sqlx::query_as("SELECT whole, last_for, chosen FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&mut *db).await?;
     let chosen: Option<Chosen> = chosen.map(serde_json::from_value).transpose()?;
     // Leaving people out is not the same as their being gone.
     let whole = whole && chosen.as_ref().is_none_or(Chosen::is_empty);
-    Ok(Around { reach: reach(db, checked, last_for, chosen.as_ref()).await?, open: Open::read(db, &checked.source).await?, whole })
+    let mut reach = reach(db, checked, last_for, chosen.as_ref()).await?;
+    let listed = Listed::read(db, checked).await?;
+    listed.leave_out(checked, &mut reach, links);
+    Ok(Around { reach, open: Open::read(db, &checked.source).await?, whole, listed })
 }
 
 /// Loads what was checked. Returns false when time ran out and there is more to do.
@@ -1374,7 +1205,7 @@ async fn load_now(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<b
 
 async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instant>) -> Result<bool> {
     // Read only now that nobody else is loading. It may have been finished in the meantime.
-    let Some(row) = sqlx::query("SELECT overwrite, rows_done, counts, started_by, decided_by FROM platform.import_batch WHERE id = $1 AND state = 'loading'")
+    let Some(row) = sqlx::query("SELECT overwrite, rows_done, counts, started_by FROM platform.import_batch WHERE id = $1 AND state = 'loading'")
         .bind(batch)
         .fetch_optional(&app.pool)
         .await?
@@ -1383,23 +1214,23 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     };
     let overwrite: bool = row.get("overwrite");
     let actor: Value = row.get("started_by");
-    let decided_by: Option<Value> = row.get("decided_by");
     let done: i32 = row.get("rows_done");
     let counts: Value = row.get("counts");
     let mut done = done as usize;
     let mut all: Vec<Counts> = serde_json::from_value(counts)?;
 
-    let Found::Rows(checked, mut links, origin) = read_and_check(app, batch, Reading::Load).await? else {
+    let Found::Rows(checked, mut links, origin) = read_and_check(app, batch).await? else {
         return Err(Error::conflict("Say what the files are before loading them."));
     };
     if checked.source != source {
         return Err(Error::conflict("The files changed since they were checked. Check them again."));
     }
     let mut tx = app.pool.begin().await?;
-    let mut around = around(&mut tx, batch, &checked).await?;
+    let mut around = around(&mut tx, batch, &checked, &mut links).await?;
     for (file, key, id) in around.open.adopt(&mut tx, &checked, batch).await? {
         links.add(file, key, id);
     }
+    around.listed.renumber(&mut tx, source, batch, &mut links).await?;
     tx.commit().await?;
     let mut start = 0;
     let mut moved = false;
@@ -1417,7 +1248,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             moved = true;
             let from = done - start;
             let chunk = &file.rows[from..(from + CHUNK).min(file.rows.len())];
-            let writing = Writing { batch, source, spec: file.spec, actor: &actor, decided_by: decided_by.as_ref() };
+            let writing = Writing { batch, source, spec: file.spec, actor: &actor };
             let mut tx = app.pool.begin().await?;
             follow(&mut tx).await?;
             let (refused, told) = Box::pin(load_chunk(&mut tx, &writing, chunk, &mut links, &mut all[at], overwrite, &around)).await?;
@@ -1462,7 +1293,6 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         }
         around.open.seen_gone(&mut tx, &checked).await?;
     }
-    asks::drop_idle(&mut tx, batch).await?;
     let proof = reconcile(&mut tx, &checked, &around.reach).await?;
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'done', counts = $2, reconcile = $3, failure = NULL, finished_at = now(), updated_at = now() WHERE id = $1",
@@ -1476,7 +1306,6 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     let told = json!({
         "source": source, "created": sum(|c| c.created), "updated": sum(|c| c.updated), "same": sum(|c| c.same),
         "kept": sum(|c| c.kept), "refused": sum(|c| c.refused), "held": sum(|c| c.held), "reconciled": proof.agrees,
-        "decided_by": decided_by.as_ref().map(|by| json!({ "kind": by["kind"], "id": by["id"] })),
     });
     moves::loaded(&mut tx, batch, source).await?;
     audit(&mut tx, &actor, "import.finished", ("import", batch), None, None, Some(told.clone())).await?;
@@ -1519,17 +1348,12 @@ pub struct Reconcile {
     pub agrees: bool,
     pub files: Vec<FileProof>,
     pub money: Vec<MoneyProof>,
-    /// Closed accounts at these clubs that still have something on them. What the payer of the kept account owes is wrong by
-    /// that much, until a person moves it with `moveRest`.
-    #[serde(default)]
-    pub left_over: Vec<ClosedBalance>,
 }
 
 /// Compares the files with what Harbor holds now, reading Harbor's own tables.
 pub async fn reconcile(db: &mut PgConnection, checked: &Checked, reach: &Reach) -> Result<Reconcile> {
     let mut files = Vec::new();
     let mut money = Vec::new();
-    let mut left_over = Vec::new();
     for file in &checked.files {
         let name = file.spec.name;
         let mut proof = FileProof {
@@ -1544,15 +1368,16 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, reach: &Reach) 
         let mut expected: HashMap<(String, String), i64> = HashMap::new();
         let mut targets: Vec<Uuid> = Vec::new();
         // Rows that passed the check and were refused by the database while loading.
-        let refused: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT p.source_key FROM platform.import_problem p JOIN platform.import_batch b ON b.id = p.batch_id
-             WHERE b.source = $1 AND p.file = $2 AND p.severity = 'refused' AND p.source_key IS NOT NULL",
+        // The latest load may also have refused a change to a row that is here.
+        let refused: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT p.source_key, bool_or(b.id = (SELECT id FROM platform.import_batch WHERE source = $1 AND state IN ('loading', 'done') ORDER BY updated_at DESC LIMIT 1)) FROM platform.import_problem p JOIN platform.import_batch b ON b.id = p.batch_id
+             WHERE b.source = $1 AND p.file = $2 AND p.severity = 'refused' AND p.source_key IS NOT NULL GROUP BY 1",
         )
         .bind(&checked.source)
         .bind(name)
         .fetch_all(&mut *db)
         .await?;
-        let refused: HashSet<String> = refused.into_iter().collect();
+        let refused: HashMap<String, bool> = refused.into_iter().collect();
         for chunk in file.rows.chunks(5_000) {
             let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
             let here = here(db, &checked.source, name, &keys, false).await?;
@@ -1562,12 +1387,17 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, reach: &Reach) 
                     continue;
                 }
                 match here.get(&row.id) {
-                    None if refused.contains(&row.id) => {
+                    None if refused.contains_key(&row.id) => {
                         proof.refused += 1;
                         continue;
                     }
                     Some(h) => {
-                        if h.fingerprint.as_deref() == Some(&row.fingerprint()) && !h.edited {
+                        let same = h.fingerprint.as_deref() == Some(&row.fingerprint());
+                        if !same && refused.get(&row.id) == Some(&true) {
+                            proof.refused += 1;
+                            continue;
+                        }
+                        if same && !h.edited {
                             proof.loaded += 1
                         } else {
                             proof.kept += 1
@@ -1592,21 +1422,14 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, reach: &Reach) 
                 "SELECT m.club_id, l.currency::text, sum(l.amount_minor)::bigint FROM memberships.membership m
                  JOIN memberships.membership_price_line l ON l.membership_id = m.id AND l.reason = 'imported' WHERE m.id = ANY($1) GROUP BY 1, 2"
             } else {
-                // Two accounts made one keep what was posted before on the old one, and what replaces it is on the one that was kept.
-                "WITH own AS (SELECT account_id AS id FROM billing.opening_balance WHERE id = ANY($1)),
-                 of AS (SELECT id FROM own UNION SELECT a.id FROM billing.account a JOIN own ON own.id = a.merged_into
-                   WHERE NOT EXISTS (SELECT 1 FROM billing.opening_balance o WHERE o.account_id = a.id))
-                 SELECT a.club_id, l.currency::text, sum(l.amount_minor)::bigint FROM of JOIN billing.account a ON a.id = of.id
-                 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
-                 WHERE EXISTS (SELECT 1 FROM billing.ledger_entry s WHERE s.txn_id = l.txn_id AND s.ledger_code = 'opening') GROUP BY 1, 2"
+                "SELECT a.club_id, l.currency::text, sum(l.amount_minor)::bigint FROM billing.opening_balance o JOIN billing.account a ON a.id = o.account_id
+                 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE o.id = ANY($1)
+                   AND EXISTS (SELECT 1 FROM billing.ledger_entry s WHERE s.txn_id = l.txn_id AND s.ledger_code = 'opening') GROUP BY 1, 2"
             };
             let sums: Vec<(Uuid, String, i64)> = sqlx::query_as(sql).bind(&targets).fetch_all(&mut *db).await?;
             let held: HashMap<(Uuid, String), i64> = sums.into_iter().map(|(c, u, n)| ((c, u), n)).collect();
             let clubs: Vec<&str> = expected.keys().map(|k| k.0.as_str()).collect();
             let club_ids = here_ids(db, &checked.source, "clubs", &clubs).await?;
-            if name == "balances" {
-                left_over = closed::left_over(db, &club_ids.values().copied().collect::<Vec<_>>()).await?;
-            }
             let names: HashMap<Uuid, String> = sqlx::query_as("SELECT id, name FROM platform.club").fetch_all(&mut *db).await?.into_iter().collect();
             let mut lines: Vec<MoneyProof> = expected
                 .into_iter()
@@ -1626,8 +1449,8 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, reach: &Reach) 
         }
         files.push(proof);
     }
-    let agrees = files.iter().all(|f| f.unaccounted == 0) && money.iter().all(|m| m.files_minor == m.harbor_minor) && left_over.is_empty();
-    Ok(Reconcile { agrees, files, money, left_over })
+    let agrees = files.iter().all(|f| f.unaccounted == 0) && money.iter().all(|m| m.files_minor == m.harbor_minor);
+    Ok(Reconcile { agrees, files, money })
 }
 
 async fn here_ids(db: &mut PgConnection, source: &str, file: &str, keys: &[&str]) -> Result<HashMap<String, Uuid>> {
@@ -1636,9 +1459,10 @@ async fn here_ids(db: &mut PgConnection, source: &str, file: &str, keys: &[&str]
 
 /// Reconciles a folder that is not stored, for the command line.
 pub async fn reconcile_folder(app: &App, folder: &Folder) -> Result<Reconcile> {
-    let (checked, _) = check_folder(app, folder).await?;
+    let (checked, mut links) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
-    let reach = reach(&mut db, &checked, None, None).await?;
+    let mut reach = reach(&mut db, &checked, None, None).await?;
+    Listed::read(&mut db, &checked).await?.leave_out(&checked, &mut reach, &mut links);
     reconcile(&mut db, &checked, &reach).await
 }
 
@@ -1651,20 +1475,18 @@ async fn check_folder(app: &App, folder: &Folder) -> Result<(Checked, Links)> {
 }
 
 pub async fn preview_folder(app: &App, folder: &Folder, overwrite: bool) -> Result<(Checked, Vec<Counts>)> {
-    let (checked, _) = check_folder(app, folder).await?;
+    let (checked, mut links) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
-    let around = Around { reach: reach(&mut db, &checked, None, None).await?, open: Open::read(&mut db, &checked.source).await?, whole: true };
-    let counts = Box::pin(preview(&mut db, &checked, overwrite, &around)).await?;
+    let mut reach = reach(&mut db, &checked, None, None).await?;
+    let listed = Listed::read(&mut db, &checked).await?;
+    listed.leave_out(&checked, &mut reach, &mut links);
+    let around = Around { reach, open: Open::read(&mut db, &checked.source).await?, whole: true, listed };
+    let (counts, _) = Box::pin(preview(&mut db, &checked, overwrite, &around, &links)).await?;
     Ok((checked, counts))
 }
 
-/// Brings in a folder for somebody who looked at it, with every right and birth date in it.
-pub async fn run_folder(app: &App, folder: &Folder, name: &str, overwrite: bool, actor: &Value) -> Result<Import> {
-    bring_folder(app, folder, name, overwrite, actor, true).await
-}
-
 /// Checks and loads a folder the way the back office does, waiting for the end.
-pub async fn bring_folder(app: &App, folder: &Folder, name: &str, overwrite: bool, actor: &Value, allow_rights: bool) -> Result<Import> {
+pub async fn run_folder(app: &App, folder: &Folder, name: &str, overwrite: bool, actor: &Value) -> Result<Import> {
     let id = Uuid::now_v7();
     sqlx::query("INSERT INTO platform.import_batch (id, name, state, overwrite, started_by, counts) VALUES ($1, $2, 'checking', $3, $4, '[]')")
         .bind(id)
@@ -1692,23 +1514,16 @@ pub async fn bring_folder(app: &App, folder: &Folder, name: &str, overwrite: boo
         ));
     }
     if state == "ready" {
-        begin_load(&mut *app.pool.acquire().await?, id, &LoadChoice { overwrite, ..Default::default() }, allow_rights.then_some(actor)).await?;
+        begin_load(&mut *app.pool.acquire().await?, id, &LoadChoice { overwrite, ..Default::default() }).await?;
         app.run(Job::Load(id), None).await?;
     }
     fetch(app, id).await
 }
 
-/// Whether two entries of the log are about the same person, key or program.
-fn same(a: &Value, b: &Value) -> bool {
-    a["kind"] == b["kind"] && a["id"] == b["id"]
-}
-
-/// `decided_by` is whoever asked for this load and may decide about the rights, emails and birth dates in it. It counts
-/// only for files that they sent and matched themselves, since nobody else's have been seen by them.
-pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadChoice, decided_by: Option<&Value>) -> Result<()> {
+pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadChoice) -> Result<()> {
     use sqlx::Connection;
     let mut tx = db.begin().await?;
-    let row = sqlx::query("SELECT source, state, started_by, mapped_by, recipe IS NOT NULL AS matched FROM platform.import_batch WHERE id = $1 FOR UPDATE")
+    let row = sqlx::query("SELECT source, state, rows_total FROM platform.import_batch WHERE id = $1 FOR UPDATE")
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
@@ -1720,8 +1535,6 @@ pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadCho
     if !matches!(state.as_str(), "ready" | "failed") {
         return Err(Error::conflict("This import is not waiting to be loaded."));
     }
-    let (sender, matcher): (Value, Option<Value>) = (row.get("started_by"), row.get("mapped_by"));
-    let decided_by = decided_by.filter(|who| same(&sender, who) && matcher.map_or(!row.get::<bool, _>("matched"), |m| same(&m, who)));
     moves::before_load(&mut tx, id, &source, choice.last_for).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("start {source}"))).execute(&mut *tx).await?;
     let busy: Option<(String,)> =
@@ -1730,14 +1543,13 @@ pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadCho
         return Err(Error::conflict(format!("Another import from this source is loading now: {name}. Wait for it to finish.")));
     }
     sqlx::query(
-        "UPDATE platform.import_batch SET state = 'loading', overwrite = $2, last_for = coalesce($3, last_for), chosen = coalesce($4, chosen), decided_by = $5, held_why = '{}', failure = NULL,
+        "UPDATE platform.import_batch SET state = 'loading', overwrite = $2, last_for = coalesce($3, last_for), chosen = coalesce($4, chosen), held_why = '{}', failure = NULL,
            updated_at = now() WHERE id = $1",
     )
         .bind(id)
         .bind(choice.overwrite)
         .bind(choice.last_for)
         .bind(choice.chosen.as_ref().map(|c| json!(c)))
-        .bind(decided_by)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -1763,10 +1575,6 @@ pub struct Import {
     pub reconcile: Option<Reconcile>,
     pub failure: Option<String>,
     pub warnings: i64,
-    /// Rights over somebody, emails of those who hold them, and birth dates that wait for a person to allow them.
-    pub waiting: i64,
-    /// Who allowed those that came with it, when that was whoever sent the files.
-    pub decided_by: Option<String>,
     /// The files were in another system's shape, so there is a mapping to look at.
     pub mapped: bool,
     /// Everything there was, or only what changed since the delivery before.
@@ -1777,12 +1585,16 @@ pub struct Import {
     pub held_why: Vec<String>,
     pub chosen: Option<Chosen>,
     pub last_for: Option<Uuid>,
+    /// Clubs of this source where Harbor charges nobody, because the system before still does until somebody switches.
+    pub charged_there: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub finished_at: Option<DateTime<Utc>>,
 }
 
-const COLUMNS: &str = "SELECT b.*, (SELECT count(*) FROM platform.import_problem WHERE batch_id = b.id AND severity = 'warning') AS warnings,
-       (SELECT count(*) FROM platform.import_ask WHERE batch_id = b.id AND settled_at IS NULL) AS waiting FROM platform.import_batch b";
+const COLUMNS: &str =
+    "SELECT b.*, (SELECT count(*) FROM platform.import_problem WHERE batch_id = b.id AND severity = 'warning') AS warnings,
+       ARRAY(SELECT c.name FROM platform.import_record r JOIN platform.club c ON c.id = r.target_id JOIN platform.run_by p ON p.club_id = c.id AND p.area = 'payments' AND p.runner = 'there'
+         WHERE r.file = 'clubs' AND r.source = b.source AND b.state = 'done' ORDER BY 1) AS charged_there FROM platform.import_batch b";
 
 pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
     let counts: Value = r.get("counts");
@@ -1800,14 +1612,13 @@ pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
         reconcile: r.get::<Option<Value>, _>("reconcile").map(serde_json::from_value).transpose()?,
         failure: r.get("failure"),
         warnings: r.get("warnings"),
-        waiting: r.get("waiting"),
-        decided_by: r.get::<Option<Value>, _>("decided_by").and_then(|by| by["name"].as_str().map(String::from)),
         mapped: r.get::<Option<Value>, _>("sketch").is_some(),
         whole: r.get("whole"),
         taken_at: r.get("taken_at"),
         held_why: r.get("held_why"),
         chosen: r.get::<Option<Value>, _>("chosen").map(serde_json::from_value).transpose()?,
         last_for: r.get("last_for"),
+        charged_there: r.get("charged_there"),
         created_at: r.get("created_at"),
         finished_at: r.get("finished_at"),
     })
@@ -1943,15 +1754,14 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     change.finish(&app, answer).await
 }
 
-/// Takes a file on a local server, from whoever started the import.
+/// Takes a file on a local server.
 pub async fn receive(State(app): State<App>, caller: Caller, Path((id, n)): Path<(Uuid, usize)>, bytes: Bytes) -> Result<StatusCode> {
     caller.need("imports.run")?;
     let key = format!("imports/{id}/{n}");
     let expected: Option<(i64,)> = sqlx::query_as(
-        "SELECT f.size_bytes FROM platform.import_file f JOIN platform.import_batch b ON b.id = f.batch_id WHERE f.object_key = $1 AND b.state = 'receiving' AND b.started_by ->> 'id' = $2",
+        "SELECT f.size_bytes FROM platform.import_file f JOIN platform.import_batch b ON b.id = f.batch_id WHERE f.object_key = $1 AND b.state = 'receiving'",
     )
     .bind(&key)
-    .bind(caller.id().to_string())
     .fetch_optional(&app.pool)
     .await?;
     let (size,) = expected.ok_or_else(|| Error::not_found("file waiting"))?;
@@ -1990,26 +1800,8 @@ pub struct LoadChoice {
     pub chosen: Option<Chosen>,
 }
 
-/// This caller, when they decide about the rights, emails and birth dates in the files. A person at every club does for
-/// files they sent themselves, right after signing in.
-async fn decides(app: &App, caller: &Caller, id: Uuid) -> Result<Option<Value>> {
-    let who = caller.actor();
-    let started_by: Option<Value> = sqlx::query_scalar("SELECT started_by FROM platform.import_batch WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
-    if caller.person().is_err() || !matches!(caller.clubs("people.write"), Ok(None)) || !started_by.is_some_and(|s| same(&s, &who)) {
-        return Ok(None);
-    }
-    let brings = |c: &Counts| asks::ASKED.contains(&c.file.as_str()) && c.rows > c.refused + c.same;
-    if fetch(app, id).await?.preview.iter().flatten().any(brings) {
-        caller.just_proved()?;
-    }
-    Ok(caller.just_proved().is_ok().then_some(who))
-}
-
-/// Load what was checked. Read the import again until it is `done`. Rights over somebody, another email for whoever holds
-/// such rights, a birth date in place of another, and whatever makes an adult of a child or a child of somebody who can
-/// sign in are loaded for a person who sent these files, looks after people at every club and signed in within the last
-/// ten minutes. For anybody else, such as a key, the rest is loaded and these wait. See `importWaiting`.
-#[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 403, body = Problem), (status = 409, body = Problem)))]
+/// Load what was checked. Read the import again until it is `done`.
+#[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 409, body = Problem)))]
 pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LoadChoice>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
     let mut db = app.pool.acquire().await?;
@@ -2018,13 +1810,12 @@ pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<U
             .bind(id)
             .fetch_optional(&mut *db)
             .await?;
-    drop(db);
     // Which card is charged for whom is said by a person who has just signed in.
     if cards == Some(true) {
         caller.proved_person()?;
     }
-    let decided_by = decides(&app, &caller, id).await?;
-    begin_load(&mut *app.pool.acquire().await?, id, &body, decided_by.as_ref()).await?;
+    begin_load(&mut db, id, &body).await?;
+    drop(db);
     app.start(Job::Load(id)).await?;
     Ok((StatusCode::ACCEPTED, Json(fetch(&app, id).await?)))
 }
@@ -2113,4 +1904,38 @@ pub async fn template(caller: Caller) -> Result<Response> {
     caller.need("imports.run")?;
     Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"harbor-blank-files.zip\"")], zip_up(&blank())?)
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[sqlx::test(migrator = "crate::db::MIGRATIONS")]
+    async fn problems_keep_their_order_and_are_said_once(pool: sqlx::PgPool) {
+        let mut db = pool.acquire().await.unwrap();
+        // Enough of another import for the database to choose its own way through them.
+        let batch = |n: u128| Uuid::from_u128(n);
+        for n in 1..=2 {
+            sqlx::query("INSERT INTO platform.import_batch (id, name, state, started_by, counts) VALUES ($1, 'Old', 'checking', '{}', '[]')")
+                .bind(batch(n))
+                .execute(&mut *db)
+                .await
+                .unwrap();
+        }
+        let all: Vec<Value> = (0..3_000)
+            .map(|n| json!({ "severity": "refused", "file": "people", "line": n, "old_id": format!("P{n}"), "message": format!("Row {n} is wrong.") }))
+            .collect();
+        save_problems(&mut db, batch(1), &all).await.unwrap();
+        sqlx::query("ANALYZE platform.import_problem").execute(&mut *db).await.unwrap();
+        for _ in 0..2 {
+            save_problems(&mut db, batch(2), &all[..300]).await.unwrap();
+            let lines: Vec<i64> = sqlx::query_scalar("SELECT line FROM platform.import_problem WHERE batch_id = $1 ORDER BY id")
+                .bind(batch(2))
+                .fetch_all(&mut *db)
+                .await
+                .unwrap();
+            assert_eq!(lines, (0..300).collect::<Vec<_>>());
+        }
+    }
 }
