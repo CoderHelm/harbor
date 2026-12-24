@@ -171,7 +171,7 @@ pub async fn tidewater(app: &App) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     let kofi = json!({ "id": ensure_staff(&mut tx, "kofi.mensah@tidewater.example.com", "Kofi Mensah").await?, "kind": "staff", "name": "Kofi Mensah" });
     let petra = json!({ "id": ensure_staff(&mut tx, "petra.novak@tidewater.example.com", "Petra Novak").await?, "kind": "staff", "name": "Petra Novak" });
-    let begun: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM catalog.item WHERE kind <> 'plan')").fetch_one(&mut *tx).await?;
+    let begun: bool = sqlx::query_scalar(crate::db::fixed(format!("SELECT EXISTS ({OWN} AND i.kind <> 'plan')"))).fetch_one(&mut *tx).await?;
     if begun {
         return Ok(());
     }

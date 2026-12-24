@@ -265,8 +265,7 @@ async fn a_freeze_that_costs_something_once_is_billed_once(pool: PgPool) {
     // It is on a bill, so taking the freeze back would leave the money behind.
     let version: i32 =
         sqlx::query_scalar("SELECT version FROM memberships.membership WHERE id = $1").bind(membership(&w, 0).await).fetch_one(&w.pool).await.unwrap();
-    let desk =
-        common::Client { app: w.app.clone(), headers: w.desk.headers.clone() }.with("idempotency-key", "once").with("if-match", &format!("\"{version}\""));
+    let desk = common::with_person(&w.app, &["memberships.sell"]).await.with("idempotency-key", "once").with("if-match", &format!("\"{version}\""));
     let no = desk.send("POST", &format!("/v1/membership-changes/{made}/undo"), Some(json!({}))).await;
     assert_eq!(no.status, StatusCode::CONFLICT, "{}", no.body);
 }

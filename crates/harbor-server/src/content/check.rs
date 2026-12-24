@@ -252,12 +252,15 @@ fn clash(d: &Stored, other: &Version) -> Option<(&'static str, String)> {
     // Two that name different things are told apart by the more exact one. Two that are as exact as each other are not.
     let plans = |v: &content::Values| content::ids(v, "products");
     let (here, there) = (plans(&d.body), plans(&other.values));
-    let one_plan = here.is_empty() == there.is_empty() && (here.is_empty() || here.iter().any(|p| there.contains(p)));
+    let same_plans = |a: &[Uuid], b: &[Uuid]| a.is_empty() == b.is_empty() && (a.is_empty() || a.iter().any(|p| b.contains(p)));
+    let one_plan = same_plans(&here, &there);
     let as_exact = meet && one_plan && own.is_empty() == other.clubs.is_empty();
     let already = || format!("{} already says this for the same plans and clubs. Change that one instead.", other.title);
     match d.kind.as_str() {
         "freeze_policy" if as_exact && same("freeze_kind") => Some(("freeze_kind", already())),
         "cancel_policy" if as_exact => Some(("products", already())),
+        "plan_change" if as_exact && same_plans(&content::ids(&d.body, "into"), &content::ids(&other.values, "into")) => Some(("into", already())),
+        "exception_rule" if meet && own.is_empty() == other.clubs.is_empty() => Some(("clubs", already())),
         "price" if meet && same("product") && own.is_empty() == other.clubs.is_empty() => {
             let days = |v: &content::Values| {
                 let day = |f: &str| v.get(f).and_then(|d| d.as_str()).and_then(|d| d.parse::<NaiveDate>().ok());

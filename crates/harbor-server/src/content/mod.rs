@@ -43,6 +43,10 @@ pub use published::*;
 pub use read::*;
 pub use release::*;
 
+/// What somebody wrote or brought. The rules that every Harbor begins with are not among them until somebody changes them.
+pub(crate) const OWN: &str = r#"SELECT 1 FROM catalog.item i WHERE (EXISTS (SELECT 1 FROM catalog.draft d WHERE d.item_id = i.id)
+  OR EXISTS (SELECT 1 FROM catalog.version v WHERE v.item_id = i.id AND v.published_by <> '{"kind": "system", "name": "Harbor"}'))"#;
+
 pub type Kinds = BTreeMap<String, Kind>;
 
 pub async fn kinds(db: &mut PgConnection) -> Result<Vec<Kind>> {

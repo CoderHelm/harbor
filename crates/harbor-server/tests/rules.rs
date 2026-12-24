@@ -99,7 +99,9 @@ async fn every_field_under_rules_changes_what_happens(pool: PgPool) {
     let c = open(pool).await;
     let office = Office::open(&c).await;
     let kind = async |name: &str| item(&c.pool, "freeze_kind", name).await;
-    let (ordinary, medical) = (kind("Ordinary").await, kind("Medical").await);
+    let ordinary = kind("Ordinary").await;
+    let travel = ok(office.ada.post("/v1/content", json!({ "kind": "freeze_kind", "values": { "name": "Travel" } })).await)["id"].as_str().unwrap().to_string();
+    office.publish(&travel, json!({})).await;
     let health = item(&c.pool, "reason", "Health").await;
     let members = [c.join(SOLO, ADA, &[], 0).await, c.old(SOLO, BEN, 4900, -200, Some(100)).await];
     office
@@ -126,7 +128,7 @@ async fn every_field_under_rules_changes_what_happens(pool: PgPool) {
     let other = |kind: &str, field: &str| match (kind, field) {
         ("freeze_kind", "name") => json!("Away for a while"),
         ("freeze_policy" | "cancel_policy", "name") => json!("Another name"),
-        ("freeze_policy", "freeze_kind") => json!(medical),
+        ("freeze_policy", "freeze_kind") => json!(travel),
         ("freeze_policy" | "cancel_policy", "products") => json!([FAMILY]),
         ("freeze_policy" | "cancel_policy", "clubs") => json!([SOUTH]),
         ("freeze_policy", "counts") => json!(false),
