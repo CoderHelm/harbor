@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import api, { ask } from "../../api";
 import { Failed, Loading, Problem } from "../../ui";
+import { inWords } from "../schedule/data";
 import { unread, whose } from "./entries";
 import { when } from "./common";
 
@@ -23,7 +24,7 @@ export function LastEntries({ id, club, last }: { id?: string; club?: string; la
             {club && <span>{whose(e)}</span>}
             <span>{e.point ?? "Front desk"}</span>
             {e.undone ? <span>Undone</span> : e.let_in ? <span>{e.overruled ? "Let in" : "Came in"}</span> : <Problem>{unread(e) ? "Not read" : "Not let in"}</Problem>}
-            <span title={e.note ?? undefined}>{e.note ?? (e.let_in ? "" : e.words)}</span>
+            <span title={e.note ?? (e.let_in ? undefined : inWords(e.words))}>{e.note ?? (e.let_in ? "" : inWords(e.words))}</span>
           </li>
         ))}
       </ul>

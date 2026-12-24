@@ -41,6 +41,7 @@ async fn whoever_is_refused_waits_until_they_are_let_in_or_turned_away(pool: PgP
     let [una, dov, _] = line(&p).await;
     let now = floor(&p, &p.staff).await;
     assert_eq!((names(&now), &now["in_today"]), (vec!["Una Moss", "Dov Moss", "Kai Moss"], &json!(0)));
+    assert_eq!(now["waiting"][0]["born_in"], 1990);
     let since = now["waiting"][0]["since"].clone();
     // A second scan keeps the place in the line.
     p.scan("LN01").await;

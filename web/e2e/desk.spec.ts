@@ -339,13 +339,14 @@ test("forty in line are grouped by what is in the way", async () => {
 
 test("the one main button is what puts it right, and there is none when nothing here does", async () => {
   const id = member.person_id, card = await get<Card & { todos: unknown[]; payers: object[] }>(`/v1/desk/people/${id}?club_id=${club}`);
+  const past = new Date(Date.now() - 20 * 86_400_000).toISOString().slice(0, 10);
   const cases = [
-    ["desk-owes", "owes", "Overdue: 129.00 USD since 2030-01-01.", "Check first", [/^Charge Visa 4417, \$129\.00/]],
+    ["desk-owes", "owes", `Overdue: 129.00 USD since ${past}.`, "Check first", [/^Charge Visa 4417, \$129\.00/]],
     ["desk-hours", "outside_hours", "Off peak starts at 14:00 today.", "Check first", []],
     ["desk-paused", "frozen", "The membership is frozen.", "No entry", [/^End the freeze/]],
     ["desk-blocked", "blocked", "Blocked from coming in. Unpaid damage.", "No entry", []],
     ["desk-no-plan", "no_membership", "No membership.", "No entry", [/^Sell a membership/]],
-    ["desk-ended", "ended", "The membership ended on 2030-01-31.", "No entry", [/^Renew/]],
+    ["desk-ended", "ended", `The membership ended on ${past}.`, "No entry", [/^Renew/]],
   ] as const;
   for (const [name, reason, words, word, black] of cases) {
     const payer = { person_id: id, name: nameOf(member), owes_minor: reason === "owes" ? 12_900 : 0, overdue_minor: reason === "owes" ? 12_900 : 0, overdue_since: null, method_id: crypto.randomUUID(), method: "Visa 4417", declined_on: null, declined_why: null };

@@ -19,7 +19,7 @@ export function Access() {
   const { "*": view = "" } = useParams();
   const { club } = useOneClub();
   return (
-    <Page title="Access" about="Who can come in, and the desks, doors and machines that check them in.">
+    <Page title="Access and doors" about="Who can come in, and the desks, doors and machines that check them in.">
       <Views label="Access" items={[{ to: "/access", name: "Rules", end: true }, { to: "/access/doors", name: "Desks and doors" }, { to: "/access/machines", name: "Machines" }]} />
       {view === "machines" ? <Machines club={club} /> : !club ? <ChooseClub>Each club has its own rules and doors.</ChooseClub> : view === "doors" ? <Doors club={club} /> : view ? <Empty title="There is nothing at this address" /> : <><Rules key={club.id} club={club} /><Plans /></>}
     </Page>

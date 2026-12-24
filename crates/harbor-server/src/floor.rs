@@ -29,6 +29,8 @@ const TAKEN_MINUTES: i64 = 5;
 pub struct InLine {
     pub person_id: Uuid,
     pub name: String,
+    /// Tells two of the same name apart.
+    pub born_in: Option<i32>,
     pub photo: Option<i32>,
     /// Why, as in `EntryDecision`, as it stands now. It is `ok` once nothing is in the way any more.
     pub reason: String,
@@ -95,7 +97,7 @@ async fn waiting(db: &mut PgConnection, club: Uuid, holder: Uuid) -> Result<Vec<
            WHERE e.club_id = $1 AND e.person_id IS NOT NULL AND e.happened_at > now() - make_interval(hours => $3)
              AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)),
          last AS (SELECT DISTINCT ON (person_id) * FROM seen ORDER BY person_id, happened_at DESC, id DESC)
-         SELECT l.id AS entry_id, l.person_id, p.first_name || ' ' || p.last_name AS name, ph.version AS photo, l.reason, l.words,
+         SELECT l.id AS entry_id, l.person_id, p.first_name || ' ' || p.last_name AS name, extract(year FROM p.birth_date)::int AS born_in, ph.version AS photo, l.reason, l.words,
            (SELECT min(s.happened_at) FROM seen s WHERE s.person_id = l.person_id AND NOT s.over
               AND NOT EXISTS (SELECT 1 FROM seen o WHERE o.person_id = l.person_id AND o.over AND o.happened_at > s.happened_at)) AS since,
            t.name AS taken_by, coalesce(t.holder = $2, false) AS mine

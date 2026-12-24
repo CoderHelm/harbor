@@ -26,7 +26,7 @@ export function Documents() {
   if (page === "texts" && id) return <Editor key={id} id={id} />;
   const button = page === "texts" && everywhere ? <Button kind="main" onClick={() => setAdding("text")}>Write a text</Button> : page === "rules" && writes ? <Button kind="main" onClick={() => setAdding("rule")}>Require a signature</Button> : page === "letters" && everywhere ? <Button kind="main" onClick={() => setAdding("letter")}>Add a letter</Button> : undefined;
   return (
-    <Page title="Documents" actions={button}>
+    <Page title="Signatures" actions={button}>
       <Views label="Documents" items={[{ to: "/documents", name: "To sign", end: true }, { to: "/documents/rules", name: "Who signs what" }, { to: "/documents/texts", name: "Texts" }, { to: "/documents/letters", name: "Letters" }]} />
       {!page ? <Unsigned /> : page === "texts" ? <><Texts /><SecondPerson /><Before kinds={["document", "form", "requirement"]}>Older papers from Website</Before></> : page === "rules" ? <Rules /> : page === "letters" ? <Letters /> : <Empty title="There is nothing at this address" />}
       {adding === "text" && <NewText onClose={() => setAdding(undefined)} />}

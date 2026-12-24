@@ -811,6 +811,8 @@ pub struct Reading {
     pub nobodys: i64,
     /// When a scan was not read the last time.
     pub last_not_read: Option<DateTime<Utc>>,
+    /// The clock the club goes by.
+    pub time_zone: String,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -830,7 +832,7 @@ pub async fn readings(State(app): State<App>, caller: Caller, Query(q): Query<Re
     }
     Ok(Json(
         sqlx::query_as(
-            "SELECT s.club_id, c.name AS club, s.point_id, p.name AS point, s.scans, s.not_read, s.nobodys, s.last_not_read FROM (
+            "SELECT s.club_id, c.name AS club, s.point_id, p.name AS point, s.scans, s.not_read, s.nobodys, s.last_not_read, c.time_zone FROM (
                SELECT e.club_id, e.point_id, count(*) AS scans, count(*) FILTER (WHERE e.reason = 'not_read') AS not_read,
                  count(*) FILTER (WHERE e.reason = 'unknown') AS nobodys, max(e.happened_at) FILTER (WHERE e.reason = 'not_read') AS last_not_read
                FROM access.entry e WHERE e.how IN ('card', 'code') AND e.happened_at > now() - make_interval(days => $1)

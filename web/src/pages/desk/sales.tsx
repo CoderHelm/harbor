@@ -22,7 +22,7 @@ export function Sales() {
   const sales = useQuery({ queryKey: ["sales", club?.id, number], enabled: Boolean(club), placeholderData: (b) => b, queryFn: () => ask(api.GET("/v1/desk/sales", { params: { query: { club_id: club!.id, number, limit: 100 } } })) });
   const go = (id?: string) => setQuery((q) => { if (id) q.set("sale", id); else q.delete("sale"); return q; }, { replace: true });
   return (
-    <Page title="Desk sales" actions={<LinkButton kind="main" to="/desk">Open front desk</LinkButton>}>
+    <Page title="Sales" actions={<LinkButton kind="main" to="/desk">Open front desk</LinkButton>}>
       <Views label="Views" items={[{ to: "/sales", name: "Sales", on: !show }, { to: "/sales?show=drawers", name: "Cash drawers", on: show === "drawers" }, { to: "/sales?show=ways", name: "Ways to pay", on: show === "ways" }]} />
       {!club ? <ChooseClub>Sales and drawers belong to one club.</ChooseClub> : show === "drawers" ? <Drawers club={club} /> : show === "ways" ? <Ways club={club} /> : (
         <>
