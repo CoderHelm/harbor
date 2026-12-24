@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::Asks::{AnyRole, Both, May, Nothing, SignedIn};
+use super::Asks::{Any, AnyRole, Both, May, Nothing, SignedIn};
 use super::Where::{Every, Its, Named};
 use super::{NOBODY, Route, none, person};
 
@@ -24,6 +24,13 @@ pub fn routes() -> Vec<Route> {
         ("allowHelp", person(May("settings.manage", Every)), json!({ "hours": 1 })),
         ("endHelp", person(May("settings.manage", Every)), none()),
         ("readOverview", May("people.read", Its), none()),
+        ("listReportNumbers", Any(&["memberships.read", "schedule.read"]), none()),
+        ("readReportOverview", Any(&["memberships.read", "schedule.read"]), none()),
+        ("listReportUnusual", Any(&["memberships.read", "schedule.read"]), none()),
+        ("readReportAttendance", May("schedule.read", Its), none()),
+        ("readReportMembers", May("memberships.read", Its), none()),
+        ("readReportStaying", May("memberships.read", Its), none()),
+        ("listReportRows", May("memberships.read", Its), json!("number=joined&day=2030-01-07")),
         ("listPlans", May("people.read", Its), none()),
         ("findPeople", May("people.read", Its), none()),
         ("readPerson", May("people.read", Its), none()),
