@@ -51,18 +51,22 @@ jobs:
       fail-fast: false
       matrix:
         path: [server, aws]
-        name: [payments, waiting, beside, links, letting_go, one_bill, billed_again]
+        name: [payments, waiting, beside, companies, links, letting_go, crossed, one_bill, billed_again]
         include:
           - name: payments
             parts: functions stories teams
           - name: waiting
             parts: readers months companies waiting worlds people
           - name: beside
-            parts: beside companies_beside
+            parts: beside
+          - name: companies
+            parts: companies_beside
           - name: links
             parts: links
           - name: letting_go
-            parts: letting_go left_out changed crossed
+            parts: letting_go left_out changed
+          - name: crossed
+            parts: crossed
           - name: one_bill
             parts: one_bill steps
           - name: billed_again
