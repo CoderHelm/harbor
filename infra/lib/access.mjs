@@ -46,6 +46,8 @@ export function access() {
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", "secret:rds!cluster-*")),
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", `secret:${NAME}-payments-*`)),
     allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-migrate`)),
+    allow("lambda:GetAccountSettings", "*"),
+    allow(["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"], arn("lambda", `function:${NAME}-api`)),
     allow(["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"], [arn("ssm", `parameter/${NAME}/directory`), arn("ssm", `parameter/${NAME}/directory/*`)]),
     allow(["kms:Encrypt", "kms:Decrypt"], arn("kms", "key/*"), { Condition: { StringEquals: { "kms:ViaService": sub("ssm.${AWS::Region}.amazonaws.com") } } }),
     allow(["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"], arn("cognito-idp", "userpool/*"), { Condition: tagged }),
@@ -71,6 +73,7 @@ export function access() {
     allow(["logs:DescribeLogGroups", "logs:CreateLogDelivery", "logs:GetLogDelivery", "logs:UpdateLogDelivery", "logs:DeleteLogDelivery", "logs:ListLogDeliveries", "logs:PutResourcePolicy", "logs:DescribeResourcePolicies"], "*"),
     allow(["cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:TagResource", "cloudwatch:UntagResource", "cloudwatch:ListTagsForResource"], arn("cloudwatch", `alarm:${NAME}-*`)),
     allow("cloudwatch:DescribeAlarms", "*"),
+    allow(["cloudwatch:GetDashboard", "cloudwatch:PutDashboard", "cloudwatch:DeleteDashboards"], iam(`dashboard/${NAME}`).replace(":iam:", ":cloudwatch:")),
     allow(["rds:*"], ["cluster:", "db:", "subgrp:", "cluster-snapshot:"].map((k) => own("rds", k))),
     allow("rds:Describe*", "*"),
     // It can make the secret for payment keys, and cannot read what is put in it.

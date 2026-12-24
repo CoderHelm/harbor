@@ -8,6 +8,7 @@ pub fn routes() -> Vec<Route> {
     let role = || json!({ "name": "X", "permissions": ["people.read"] });
     vec![
         ("health", Nothing, none()),
+        ("ready", Nothing, none()),
         ("signInOptions", Nothing, none()),
         ("signInWithLink", Nothing, json!({ "token": "x" })),
         ("beginSignIn", Nothing, json!({ "purpose": "sign_in", "address": "https://harbor.example.com" })),
@@ -35,6 +36,7 @@ pub fn routes() -> Vec<Route> {
         ("readImport", May("imports.run", Every), none()),
         ("checkImport", May("imports.run", Every), none()),
         ("loadImport", May("imports.run", Every), none()),
+        ("settleArrivals", person(May("imports.run", Every)), json!({ "choices": [] })),
         ("readMapping", May("imports.run", Every), none()),
         ("saveMapping", May("imports.run", Every), json!({ "source": "x", "tables": [] })),
         ("tryMapping", May("imports.run", Every), json!({ "source": "x", "tables": [] })),

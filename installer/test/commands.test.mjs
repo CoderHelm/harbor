@@ -182,3 +182,22 @@ test("teams are listed, closed and helped only by saying who does it", async () 
   assert.match(back.io.said.at(-1), /works on until/);
   assert.deepEqual(asked.map((a) => a[1]), [{ do: "copies", team: "tidewater" }, { do: "restore", team: "tidewater", by: "Robin", from: "c1" }]);
 });
+
+test("status says whom the alarms reach, and who still has to confirm", async () => {
+  const say = async (answer) => {
+    const it = account({ stack: running() });
+    it.io.aws = ((aws) => async (args) => {
+      if (args[1] === "describe-stack-resources") return { StackResources: [{ PhysicalResourceId: "arn:topic" }] };
+      if (args[1] === "list-subscriptions-by-topic") return answer();
+      return aws(args);
+    })(it.io.aws);
+    await main(["status"], it.io);
+    return it.io.said.join("\n");
+  };
+  const ada = { Endpoint: "ada@example.com", SubscriptionArn: "arn:topic:1" }, ben = { Endpoint: "ben@example.com", SubscriptionArn: "PendingConfirmation" };
+  const both = await say(() => ({ Subscriptions: [ada, ben] }));
+  assert.match(both, /ada@example\.com gets the alarms/);
+  assert.match(both, /ben@example\.com has to press the link/);
+  assert.match(await say(() => ({ Subscriptions: [ben] })), /NOBODY gets the alarms/);
+  assert.match(await say(() => { throw new Error("not allowed"); }), /AWS does not say/);
+});

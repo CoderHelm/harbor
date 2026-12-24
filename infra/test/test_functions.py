@@ -69,6 +69,80 @@ class Helper(unittest.TestCase):
         self.it.act({**event, "RequestType": "Delete"})
         ssm.delete_parameters.assert_called_once_with(Names=["/harbor-test/directory/key", "/harbor-test/directory/1"])
 
+    def fitted(self, connections=1669, free=1000, own=0, refuse=None, **more):
+        """What was set, and what the stack is told."""
+        lambdas = self.it.functions = mock.MagicMock()
+        lambdas.get_account_settings.return_value = {"AccountLimit": {"UnreservedConcurrentExecutions": free}}
+        lambdas.get_function_concurrency.return_value = {"ReservedConcurrentExecutions": own} if own else {}
+        if refuse:
+            getattr(lambdas, refuse).side_effect = RuntimeError("AccessDeniedException")
+        self.it.data = mock.MagicMock()
+        self.it.data.execute_statement.return_value = {"records": [[{"stringValue": str(connections)}]]}
+        props = {"Kind": "room", "Wanted": "auto", "Hosting": "one", "Demo": "off", "Min": "0.5", "Max": "8", "Cluster": "c", "Secret": "s", **more}
+        says = self.it.act({"RequestType": "Update", "ResourceProperties": props})["Says"]
+        put = [c.kwargs["ReservedConcurrentExecutions"] for c in lambdas.put_function_concurrency.call_args_list]
+        return (put[0] if put else "taken away" if lambdas.delete_function_concurrency.called else None), says
+
+    def test_requests_fit_the_database_and_the_account(self):
+        for given, wanted in [
+            ({}, 100),
+            ({"connections": 189, "Max": "1"}, 31),
+            # The database still has the size it started with.
+            ({"connections": 189, "Max": "8"}, 31),
+            ({"free": 170}, 70),
+            ({"free": 170, "own": 100}, None),
+            ({"free": 100, "own": 40}, None),
+            # The account was given more.
+            ({"free": 900, "own": 40}, 100),
+            ({"free": 10}, None),
+            ({"free": 90, "own": 20}, "taken away"),
+            ({"Wanted": "300"}, 300),
+            ({"Wanted": "300", "free": 250}, 150),
+            ({"Wanted": "5"}, 5),
+            ({"Wanted": "0", "own": 100}, "taken away"),
+            ({"Demo": "on", "Max": "2"}, 24),
+            ({"Hosting": "many"}, None),
+        ]:
+            with self.subTest(given):
+                self.assertEqual(self.fitted(**given)[0], wanted)
+
+    def test_an_install_goes_on_when_the_limit_cannot_be_set(self):
+        for call in ("get_account_settings", "get_function_concurrency", "put_function_concurrency"):
+            self.assertIn("could not be set", self.fitted(refuse=call)[1])
+
+    def test_a_new_size_that_waits_for_a_restart_is_said(self):
+        self.assertIn("only after a restart", self.fitted(connections=189, Max="8")[1])
+        for size, connections in [("1", 189), ("4", 823), ("8", 1669), ("16", 2000)]:
+            self.assertNotIn("restart", self.fitted(connections=connections, Max=size)[1])
+        self.assertNotIn("restart", self.fitted(connections=3360, Max="16", Min="1")[1])
+        # A demo that sleeps is not woken for it.
+        self.fitted(Demo="on")
+        self.it.data.execute_statement.assert_not_called()
+
+    def test_the_clock_looks_again_without_a_stack(self):
+        self.fitted()
+        with mock.patch.object(self.it.urllib.request, "urlopen") as answered:
+            self.it.handler({"Wanted": "auto", "Hosting": "one", "Demo": "off", "Min": "0.5", "Max": "8", "Cluster": "c", "Secret": "s"}, None)
+        self.assertEqual(self.it.functions.put_function_concurrency.call_count, 2)
+        answered.assert_not_called()
+
+    def test_a_server_with_many_teams_is_not_begun_without_room(self):
+        class Gone(Exception):
+            response = {"Error": {"Code": "ResourceNotFoundException"}}
+
+        def begin(free, there=False, kind="Create", hosting="many"):
+            self.fitted(free=free, own=60 if there else 0)
+            if not there:
+                self.it.functions.get_function_concurrency.side_effect = Gone()
+            self.it.act({"RequestType": kind, "ResourceProperties": {"Kind": "enough", "Hosting": hosting}})
+
+        with self.assertRaisesRegex(ValueError, "needs 60"):
+            begin(150)
+        begin(160)
+        begin(10, there=True)
+        begin(10, kind="Update")
+        begin(10, hosting="one")
+
     def test_a_release_file_is_stored_only_when_it_is_the_right_one(self):
         with mock.patch.object(self.it.urllib.request, "urlopen", return_value=reply(b"something else")):
             with self.assertRaisesRegex(ValueError, "not the file"):
