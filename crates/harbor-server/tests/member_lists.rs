@@ -243,7 +243,7 @@ async fn a_change_is_in_the_list_with_the_change(pool: PgPool) {
     let other =
         who(&format!("SELECT id FROM catalog.plan WHERE id <> (SELECT plan_id FROM memberships.membership WHERE id = '{payer}') ORDER BY id LIMIT 1")).await;
     let child = who("SELECT to_person_id FROM people.relationship WHERE 'sign_for' = ANY(rights) ORDER BY 1 LIMIT 1").await;
-    for sql in [
+    for (change, sql) in [
         format!("UPDATE memberships.membership SET state = 'frozen' WHERE id = '{payer}'"),
         format!("UPDATE memberships.membership SET plan_id = '{other}' WHERE id = '{payer}'"),
         format!("UPDATE memberships.membership_person SET ends_on = greatest(starts_on, current_date) WHERE membership_id = '{payer}'"),
@@ -255,9 +255,12 @@ async fn a_change_is_in_the_list_with_the_change(pool: PgPool) {
         format!("UPDATE billing.account SET collect = 'invoice', terms_days = 30 WHERE id = '{account}'"),
         format!("UPDATE people.person SET home_club_id = NULL, joined_on = NULL WHERE id = '{one}'"),
         "UPDATE people.company_employee SET left_on = greatest(added_on, current_date) WHERE id = (SELECT id FROM people.company_employee WHERE left_on IS NULL ORDER BY id LIMIT 1)".into(),
-    ] {
-        run(sql.clone()).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
-        assert_eq!(off(&pool).await, 0, "{sql}");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        run(sql).await.unwrap_or_else(|e| panic!("change {change}: {e}"));
+        assert_eq!(off(&pool).await, 0, "change {change}");
     }
     // Two become one, and the other one is gone from the list.
     run("INSERT INTO people.person (id, first_name, last_name) SELECT gen_random_uuid(), 'Wilhelmina', 'Twice' FROM generate_series(1, 2)".into())
