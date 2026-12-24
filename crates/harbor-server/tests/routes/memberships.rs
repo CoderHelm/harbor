@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::Asks::May;
+use super::Asks::{Any, May};
 use super::Where::{Every, Its, Named};
 use super::{NOBODY, Route, none, person};
 
@@ -11,11 +11,11 @@ pub fn routes() -> Vec<Route> {
     let other = "0190a000-0000-7000-8000-000000000001";
     vec![
         ("previewMembership", May("memberships.read", Named), sell()),
-        ("joinMembership", person(May("memberships.write", Named)), sell()),
+        ("joinMembership", person(May("memberships.sell", Named)), sell()),
         ("readMembership", May("memberships.read", Its), none()),
         ("previewMembershipChange", May("memberships.read", Its), json!({ "kind": "cancel" })),
-        ("changeMembership", person(May("memberships.write", Its)), json!({ "kind": "cancel", "reason": "x" })),
-        ("undoMembershipChange", person(May("memberships.write", Its)), none()),
+        ("changeMembership", person(Any(&["memberships.sell", "memberships.write"])), json!({ "kind": "cancel", "reason": "x" })),
+        ("undoMembershipChange", person(Any(&["memberships.sell", "memberships.write"])), none()),
         ("listUpcomingChanges", May("memberships.read", Its), none()),
         ("listEndlessFreezes", May("memberships.read", Its), none()),
         ("readMembershipChoices", May("memberships.read", Its), none()),

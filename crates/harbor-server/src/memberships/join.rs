@@ -12,7 +12,7 @@ use sqlx::types::Json as Stored;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::changes::{SetPrice, account, agreement, by_hand, named, person_name, reason};
+use super::changes::{SELL, SetPrice, WRITE, account, agreement, by_hand, named, person_name, reason};
 use super::effect::{Outlook, outlook};
 use super::{Known, store, terms};
 use crate::app::App;
@@ -238,21 +238,24 @@ pub struct Joined {
     pub starts_on: NaiveDate,
 }
 
-/// Sell a membership. Only a person can.
+/// Sell a membership. A price other than the plan's own needs `memberships.write` as well. Only a person can.
 #[utoipa::path(post, path = "/v1/memberships", operation_id = "joinMembership", tag = "Memberships", request_body = NewMembership,
     responses((status = 201, body = Joined), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewMembership>) -> Result<Answer> {
     caller.person()?;
-    caller.need_any(&["memberships.write"])?;
+    caller.need_any(&[SELL])?;
     let Json(mut body) = body?;
-    caller.need_at("memberships.write", body.club_id)?;
+    caller.need_at(SELL, body.club_id)?;
     body.reason = reason(&body.reason)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/memberships").await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let ready = prepare(tx, &caller, "memberships.write", &body).await?;
+    let ready = prepare(tx, &caller, SELL, &body).await?;
+    if ready.life.prices.iter().any(|p| p.reason != "list_price") {
+        caller.need_at(WRITE, body.club_id)?;
+    }
     let (life, id, actor) = (ready.life, Uuid::now_v7(), caller.actor());
     let state = life.state_on(ready.today).text();
     sqlx::query("INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on, commitment_ends_on, version) VALUES ($1, $2, $3, $4, $5, $6, $7, 0)")

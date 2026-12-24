@@ -1,7 +1,7 @@
 ---
 description: Start a membership for a person, and see the first payment before you do.
 order: 10
-who: Any role that can change memberships, such as Member services or Club manager
+who: Any role that can sell memberships, such as Front desk or Member services
 also: join buy signup new membership start plan contract
 ---
 

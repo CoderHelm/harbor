@@ -263,11 +263,12 @@ fn what_a_key_can_do_with_money_is_named() {
     };
     let for_people = |route: &routes::Route| matches!(route.1, PersonOnly(_));
     let changes = |route: &routes::Route| spec.iter().any(|r| r.2 == route.0 && r.0 != "GET");
-    let money = ["billing.write", "billing.refund", "memberships.write"];
+    let money = ["billing.write", "billing.refund", "memberships.sell", "memberships.write"];
     let open: BTreeSet<&str> = table.iter().filter(|r| changes(r) && !for_people(r) && money.iter().any(|p| asks(r, p))).map(|r| r.0).collect();
     assert_eq!(open, MONEY_FOR_A_KEY.into(), "write person(...) in tests/routes and ask for caller.person() first, or say here why a key may");
     // A permission that only opens what a person has to do is worth nothing to a key, so none can have it.
-    for p in auth::PERMISSIONS.iter().filter(|p| **p != "schedule.own") {
+    // `memberships.except` is asked for beside another one, so no line names it.
+    for p in auth::PERMISSIONS.iter().filter(|p| !["schedule.own", "memberships.except"].contains(*p)) {
         let with: Vec<_> = table.iter().filter(|r| asks(r, p)).collect();
         let empty = !with.is_empty() && with.iter().all(|r| for_people(r));
         assert_eq!(empty, auth::NEVER_FOR_A_KEY.contains(p), "{p} in NEVER_FOR_A_KEY");
@@ -275,12 +276,13 @@ fn what_a_key_can_do_with_money_is_named() {
 }
 
 /// Harmless for a program: it reads what the desk sees, or changes what a member can undo.
-const HARMLESS: [&str; 12] = [
+const HARMLESS: [&str; 13] = [
     "people.read",
     "content.read",
     "content.write",
     "memberships.read",
     "billing.read",
+    "billing.books",
     "schedule.read",
     "schedule.write",
     "bookings.write",

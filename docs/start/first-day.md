@@ -40,7 +40,7 @@ Open the person, press **Add a note** and then **Save note**. Your name and the 
 
 ## Limits of the Front desk role
 
-With the role Front desk you can see a membership and not change it. If somebody wants to freeze or leave, ask a colleague with the role Member services or Club manager. Buttons you may not use are not shown.
+With the role Front desk you can [sell a membership](../memberships/sell.md) at the price of the plan and [freeze](../memberships/freeze.md) one as the terms allow. If somebody wants another plan or price, or wants to leave, ask a colleague with the role Member services or Club manager. Buttons you may not use are not shown.
 
 Your administrator can give a role more. [Roles and permissions](../staff/roles.md) has the list.
 

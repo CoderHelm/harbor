@@ -24,6 +24,11 @@ use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
+/// Selling at the price of the plan, and freezing as the terms allow.
+pub(super) const SELL: &str = "memberships.sell";
+/// Every other change, and a price or a fee set by hand.
+pub(super) const WRITE: &str = "memberships.write";
+
 /// What to change. Days are days at the club.
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -129,6 +134,18 @@ pub struct NewChange {
     pub waive: bool,
     #[serde(flatten)]
     pub change: Wanted,
+}
+
+impl Wanted {
+    /// The permission it takes. Going against the terms takes `Caller::may_except` beside it.
+    fn right(&self) -> &'static str {
+        if matches!(self, Wanted::Freeze { fee_minor: None | Some(0), .. } | Wanted::Unfreeze) { SELL } else { WRITE }
+    }
+}
+
+/// The permission to take a change back.
+fn right_to_undo(what: &What) -> &'static str {
+    if matches!(what, What::Freeze { .. } | What::Unfreeze) { SELL } else { WRITE }
 }
 
 pub(super) struct Worked {
@@ -660,13 +677,14 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     Ok(Json(effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says, ahead)))
 }
 
-/// Make or schedule a change. Needs `If-Match` with the version its preview gave. Only a person can.
+/// Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`. Needs `If-Match` with the version its preview gave. Only a person can.
 #[utoipa::path(post, path = "/v1/memberships/{id}/changes", operation_id = "changeMembership", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewChange,
     responses((status = 201, body = Made), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewChange>) -> Result<Answer> {
     caller.person()?;
-    caller.need_any(&["memberships.write"])?;
+    caller.need_any(&[SELL, WRITE])?;
     let Json(mut body) = body?;
+    caller.need_any(&[body.change.right()])?;
     let expected = change::expected_version(&headers)?;
     body.reason = reason(&body.reason)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/memberships/{id}/changes {expected}")).await? {
@@ -674,7 +692,7 @@ pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let p = prepare(tx, &caller, "memberships.write", id, &body).await?;
+    let p = prepare(tx, &caller, body.change.right(), id, &body).await?;
     if other_payer(&p.record, &p.before.life, p.worked.on, &p.worked.what) {
         caller.proved_person()?;
     }
@@ -683,6 +701,9 @@ pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     }
     if let Some(no) = p.worked.says.iter().find(|s| !s.ok).filter(|_| !body.waive) {
         return Err(Error::Told(Box::new(Problem { kind: "terms".into(), status: 409, detail: no.text.clone(), field: Some("waive".into()) })));
+    }
+    if p.worked.says.iter().any(|s| !s.ok) {
+        caller.may_except(p.record.row.club_id)?;
     }
     let made = save(tx, &caller.actor(), &p, None).await?;
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
@@ -790,7 +811,7 @@ pub(super) fn can_undo(r: &Record, c: &store::Stored) -> bool {
     responses((status = 200, body = Made), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.person()?;
-    caller.need_any(&["memberships.write"])?;
+    caller.need_any(&[SELL, WRITE])?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &json!({}), &format!("POST /v1/membership-changes/{id}/undo {expected}")).await? {
         Begin::New(change) => change,
@@ -801,12 +822,12 @@ pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         sqlx::query_as("SELECT membership_id FROM memberships.membership_change WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
     let (membership,) = found.ok_or_else(|| Error::not_found("change"))?;
     let mut r = store::open(tx, membership).await?;
-    caller.need_of("memberships.write", r.row.club_id, "change")?;
+    let at = r.changes.iter().position(|c| c.id == id).ok_or_else(|| Error::not_found("change"))?;
+    let undone = r.changes[at].clone();
+    caller.need_of(right_to_undo(&undone.details.0), r.row.club_id, "change")?;
     if r.row.version != expected {
         return Err(Error::stale());
     }
-    let at = r.changes.iter().position(|c| c.id == id).ok_or_else(|| Error::not_found("change"))?;
-    let undone = r.changes[at].clone();
     if undone.state == "undone" {
         return Err(Error::conflict("This was undone already."));
     }

@@ -723,25 +723,30 @@ pub struct PersonBookings {
     responses((status = 200, body = PersonBookings)))]
 pub async fn of_person(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<PersonBookings>> {
     let clubs = caller.clubs("schedule.read")?;
-    const ROWS: &str = "SELECT b.id, b.session_id, coalesce(s.title, o.name, a.name) AS name, a.group_id, c.name AS club, sp.name AS space,
+    // The few to show are chosen first, from this person's bookings alone. Joined all at once, the database reads every session of every club.
+    let rows = |which: &str, order: &str, limit: u8| {
+        fixed(format!(
+            "WITH few AS MATERIALIZED (SELECT b.id FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id
+         WHERE b.person_id = $1 AND ($2::uuid[] IS NULL OR s.club_id = ANY($2)) AND {which} ORDER BY {order} LIMIT {limit})
+       SELECT b.id, b.session_id, coalesce(s.title, o.name, a.name) AS name, a.group_id, c.name AS club, sp.name AS space,
          (SELECT i.name FROM bookings.session_staff st JOIN bookings.instructor i ON i.id = st.instructor_id
           WHERE st.session_id = s.id AND st.removed_at IS NULL ORDER BY st.role = 'assistant', st.created_at LIMIT 1) AS instructor,
          s.starts_at, to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes,
          b.state, (SELECT label FROM bookings.spot WHERE id = b.spot_id) AS spot, b.enrolment_id,
          CASE WHEN b.state = 'waiting' THEN (SELECT count(*) FROM bookings.booking w WHERE w.session_id = s.id AND w.state = 'waiting' AND (w.waiting_since, w.id) <= (b.waiting_since, b.id)) END AS waitlist_position,
          b.late, b.penalty, s.starts_at - make_interval(mins => r.cancel_minutes) AS free_until
-       FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN bookings.activity_at a ON a.id = s.activity_id AND a.club_id = s.club_id
+       FROM few JOIN bookings.booking b ON b.id = few.id JOIN bookings.session s ON s.id = b.session_id
+       JOIN bookings.activity_at a ON a.id = s.activity_id AND a.club_id = s.club_id
        JOIN bookings.booking_rule r ON r.id = a.rule_id JOIN platform.club c ON c.id = s.club_id
        LEFT JOIN bookings.space sp ON sp.id = s.space_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
-       WHERE b.person_id = $1 AND ($2::uuid[] IS NULL OR s.club_id = ANY($2))";
+       ORDER BY {order}"
+        ))
+    };
     let mut db = app.pool.acquire().await?;
     let id = people::seen(&mut db, &caller, "schedule.read", id).await?;
-    let upcoming = sqlx::query_as(fixed(format!("{ROWS} AND s.ends_at > now() AND b.state <> 'cancelled' ORDER BY s.starts_at, b.id LIMIT 50")))
-        .bind(id)
-        .bind(&clubs)
-        .fetch_all(&mut *db)
-        .await?;
-    let past = sqlx::query_as(fixed(format!("{ROWS} AND (s.ends_at <= now() OR (b.state = 'cancelled' AND b.late)) ORDER BY s.starts_at DESC, b.id LIMIT 20")))
+    let upcoming =
+        sqlx::query_as(rows("s.ends_at > now() AND b.state <> 'cancelled'", "s.starts_at, b.id", 50)).bind(id).bind(&clubs).fetch_all(&mut *db).await?;
+    let past = sqlx::query_as(rows("(s.ends_at <= now() OR (b.state = 'cancelled' AND b.late))", "s.starts_at DESC, b.id", 20))
         .bind(id)
         .bind(&clubs)
         .fetch_all(&mut *db)

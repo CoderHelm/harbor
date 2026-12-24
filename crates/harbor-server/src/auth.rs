@@ -31,8 +31,11 @@ pub const PERMISSIONS: &[&str] = &[
     "content.write",
     "content.publish",
     "memberships.read",
+    "memberships.sell",
     "memberships.write",
+    "memberships.except",
     "billing.read",
+    "billing.books",
     "billing.write",
     "billing.refund",
     "schedule.own",
@@ -48,7 +51,7 @@ pub const PERMISSIONS: &[&str] = &[
     "webhooks.manage",
 ];
 /// What no key can be given: it lets somebody do only what a person has to answer for, or see a day of their own.
-pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.write", "billing.refund", "schedule.own"];
+pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.sell", "memberships.write", "memberships.except", "billing.refund", "schedule.own"];
 /// What a program should have only when it needs it: it reaches far, reads what is private, or lets somebody in.
 pub const SENSITIVE: &[&str] = &[
     "people.write",
@@ -232,6 +235,13 @@ impl Caller {
     pub fn proved_person(&self) -> Result<()> {
         self.person()?;
         self.just_proved()
+    }
+
+    /// For going against the rules of the club, which a person decides each time.
+    pub fn may_except(&self, club: Uuid) -> Result<()> {
+        self.person()?;
+        self.need_at("memberships.except", club)
+            .map_err(|_| Error::forbidden("This goes against the terms. Ask someone whose role lets them make exceptions to the rules."))
     }
 
     /// For the most serious actions: they proved who they are a moment ago. A key has nothing to prove, so where one must
@@ -482,7 +492,7 @@ pub fn fit_for_a_key(permissions: &[String], expires: Option<DateTime<Utc>>) -> 
 }
 
 pub fn changes_something(permission: &str) -> bool {
-    !permission.ends_with(".read")
+    !permission.ends_with(".read") && permission != "billing.books"
 }
 
 /// A new key, and its id. Only its fingerprint is kept.

@@ -5,7 +5,7 @@ mod common;
 
 use chrono::Datelike;
 use common::club::*;
-use common::{Browser, with_key};
+use common::{Browser, with_key, with_person};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -795,7 +795,7 @@ async fn an_import_never_undoes_what_was_changed_here(pool: PgPool) {
     };
     run_folder(&a, &files("129.00"), "old", false, &actor()).await.unwrap();
     let (id,): (uuid::Uuid,) = sqlx::query_as("SELECT id FROM memberships.membership").fetch_one(&pool).await.unwrap();
-    let c = Club { desk: common::with_person(&a, &["memberships.read", "memberships.write"]).await, app: a.clone(), pool: pool.clone() };
+    let c = Club { desk: with_person(&a, &["memberships.read", "memberships.sell", "memberships.write"]).await, app: a.clone(), pool: pool.clone() };
     c.made(&id.to_string(), json!({ "kind": "price", "price_minor": 9900, "price_reason": "staff_override" })).await;
     run_folder(&a, &files("135.00"), "again", true, &actor()).await.unwrap();
     assert_eq!(c.read(&id.to_string()).await["price_minor"], json!(9900));

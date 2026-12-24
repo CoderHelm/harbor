@@ -35,6 +35,7 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `people.write` | Edit members, families, blocks and companies |
 | `memberships.read` | See memberships, and preview a sale or a change |
 | `billing.read` | See bills and balances |
+| `billing.books` | See the books |
 | `billing.write` | Send bills to accounts that Harbor does not charge by itself, and record cash, checks and wires |
 | `schedule.read` | See the schedule |
 | `schedule.write` | Change the schedule |
@@ -50,7 +51,7 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 
 A key stands for a program, never for a person. So it cannot do what a member or a colleague has to answer for. These routes answer a key with `403` and `Only a person who signed in can do this. A key cannot.`, before anything is written:
 
-- **Memberships.** Selling one, and every change to one: freeze, end, plan, price, people and who pays. Undoing a change, and price increases.
+- **Memberships.** Selling one, and every change to one: freeze, end, plan, price, people and who pays, and going against the terms. Undoing a change, and price increases.
 - **Taking money.** Charging a card or bank account on file, charging a debt, a card reader, paying with a gift card, installments, and which payment method is charged. Marking a payment as reviewed.
 - **Giving money back.** Refunds, credit, credit notes, gift cards as a present, and waiving a fee.
 - **What somebody owes.** Billing a booking fee, merging two people, changing an agreement with a company or taking somebody off its list, tax and the other billing settings, and who shares a bill.
@@ -67,7 +68,7 @@ Where it depends on the account, the answer is `403` too, and says why:
 
 The reference says at each route whether it is only for a person.
 
-`memberships.write` and `billing.refund` open nothing else, so no key can be given them. Neither can `schedule.own`, which shows a coach their own classes.
+`memberships.sell`, `memberships.write`, `memberships.except` and `billing.refund` open nothing else, so no key can be given them. Neither can `schedule.own`, which shows a coach their own classes.
 
 ## Repeat a request safely
 

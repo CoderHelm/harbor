@@ -375,7 +375,7 @@ async fn a_key_is_made_only_with_what_it_may_do_and_for_a_year(pool: PgPool) {
         let r = ada.post("/v1/keys", json!({ "name": "Website", "permissions": may, "expires_at": until })).await;
         (r.status.as_u16(), r.body["field"].as_str().unwrap_or_default().to_string())
     };
-    for never in ["memberships.write", "billing.refund", "schedule.own"] {
+    for never in ["memberships.sell", "memberships.write", "memberships.except", "billing.refund", "schedule.own"] {
         assert_eq!(make(&["people.read", never], day(30)).await, (422, "permissions".into()), "{never}");
     }
     let changes: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|p| !p.ends_with(".read") && !auth::NEVER_FOR_A_KEY.contains(p)).collect();
