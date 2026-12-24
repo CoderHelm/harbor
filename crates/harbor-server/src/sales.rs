@@ -52,23 +52,17 @@ pub struct PayMethod {
     /// What the clerk must write down, when there is something.
     pub asks: Option<String>,
     pub switched_on: bool,
-    /// Whether Harbor can take it yet.
-    #[sqlx(skip)]
-    pub ready: bool,
 }
 
 async fn methods_at(db: &mut PgConnection, club: Uuid) -> Result<Vec<PayMethod>> {
-    let mut rows: Vec<PayMethod> = sqlx::query_as(
+    let rows: Vec<PayMethod> = sqlx::query_as(
         "SELECT m.code, m.name, m.asks, c.method IS NOT NULL AS switched_on FROM desk.pay_method m
          LEFT JOIN desk.club_pay_method c ON c.method = m.code AND c.club_id = $1 ORDER BY m.position",
     )
     .bind(club)
     .fetch_all(db)
     .await?;
-    for m in &mut rows {
-        m.ready = tender::ready(&m.code);
-    }
-    Ok(rows)
+    Ok(rows.into_iter().filter(|m| tender::known(&m.code)).collect())
 }
 
 /// The ways to pay, and which of them a club takes.
@@ -92,8 +86,8 @@ pub struct PayMethodChoice {
     responses((status = 200, body = Vec<PayMethod>), (status = 422, body = Problem)))]
 pub async fn choose_methods(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<PayMethodChoice>) -> Result<Answer> {
     caller.need_at("access.manage", body.club_id)?;
-    if let Some(no) = body.methods.iter().find(|m| !tender::ready(m)) {
-        return Err(Error::invalid("methods", format!("{} is not connected yet.", no.replace('_', " "))));
+    if !body.methods.iter().all(|m| tender::known(m)) {
+        return Err(Error::invalid("methods", "That is not a way to pay."));
     }
     let mut change = begin_change!(app, caller, headers, body, "PUT /v1/desk/pay-methods");
     let tx = &mut change.tx;

@@ -48,7 +48,7 @@ function Ways({ club }: { club: Schemas["Club"] }) {
   return (
     <Section title={`At the desks of ${club.name}`}>
       {turn.error && <Failed error={turn.error} />}
-      <ul className="lines">{ways.data.map((m) => <li key={m.code}><span><strong>{m.name}</strong><small>{!m.ready ? "Not set up yet" : m.switched_on ? "Switched on" : "Switched off"}</small></span>{sets && m.ready && <Button small busy={turn.busy} aria-label={`Switch ${m.switched_on ? "off" : "on"} ${m.name}`} onClick={() => turn.go(m)}>{m.switched_on ? "Switch off" : "Switch on"}</Button>}</li>)}</ul>
+      <ul className="lines">{ways.data.map((m) => <li key={m.code}><span><strong>{m.name}</strong><small>{m.switched_on ? "Switched on" : "Switched off"}</small></span>{sets && <Button small busy={turn.busy} aria-label={`Switch ${m.switched_on ? "off" : "on"} ${m.name}`} onClick={() => turn.go(m)}>{m.switched_on ? "Switch off" : "Switch on"}</Button>}</li>)}</ul>
     </Section>
   );
 }

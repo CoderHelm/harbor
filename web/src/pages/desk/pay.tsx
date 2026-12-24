@@ -15,7 +15,7 @@ export const useMethods = (club: string) => useQuery({ queryKey: ["pay-methods",
 /** The ways this club takes money. `payers` are the accounts it may be charged to. */
 export function useWay(club: string, payers: Payer[], onAccount = true) {
   const methods = useMethods(club);
-  const ways = (methods.data ?? []).filter((m) => m.switched_on && m.ready && (m.code !== "on_account" || (onAccount && payers.length > 0)));
+  const ways = (methods.data ?? []).filter((m) => m.switched_on && (m.code !== "on_account" || (onAccount && payers.length > 0)));
   const [way, setWay] = useState<Way>({ method: "", reference: "", payer: "", given: null });
   const method = ways.find((m) => m.code === way.method) ?? ways[0];
   const payment = (amount: number) => method && [{ method: method.code, amount_minor: amount, reference: way.reference.trim() || undefined, payer_id: method.code === "on_account" ? way.payer || payers[0]?.person_id : undefined }];
