@@ -384,7 +384,7 @@ async fn a_later_date_counts_from_that_date_and_can_be_called_off(pool: PgPool) 
     assert_eq!((c.costs(today).await, c.costs(then - Days::new(1)).await, c.costs(then).await), (Some(10_000), Some(10_000), Some(15_000)));
     let events = "SELECT count(*) FROM platform.outbox_event WHERE type = 'content.in_effect'";
     let before = c.number(events).await;
-    assert_eq!((content::arrive(&c.app).await.unwrap(), c.number(events).await), (0, before));
+    assert_eq!((content::arrive(&crate::common::program(&c.app).await).await.unwrap(), c.number(events).await), (0, before));
     let coming = ok(c.ada.get(&format!("/v1/content/calendar?from={then}&to={}", then + Days::new(1))).await);
     assert_eq!(
         (coming[0]["what"].as_str(), coming[0]["on"].as_str(), coming[0]["title"].as_str()),
@@ -409,7 +409,7 @@ async fn a_later_date_counts_from_that_date_and_can_be_called_off(pool: PgPool) 
     sqlx::query("UPDATE catalog.due SET starts_on = $1").bind(today).execute(&pool).await.unwrap();
     let all = (0..8).map(|_| {
         let app = c.app.clone();
-        tokio::spawn(async move { content::arrive(&app).await.unwrap() })
+        tokio::spawn(async move { content::arrive(&crate::common::program(&app).await).await.unwrap() })
     });
     let mut said = 0;
     for a in all.collect::<Vec<_>>() {
@@ -553,7 +553,12 @@ async fn put(who: &Client, path: &str, bytes: &[u8]) -> u16 {
     for (n, v) in &who.headers {
         r = r.header(n, v);
     }
-    harbor::app::router(who.app.clone()).oneshot(r.body(axum::body::Body::from(bytes.to_vec())).unwrap()).await.unwrap().status().as_u16()
+    harbor::app::router(crate::common::program(&who.app).await)
+        .oneshot(r.body(axum::body::Body::from(bytes.to_vec())).unwrap())
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
