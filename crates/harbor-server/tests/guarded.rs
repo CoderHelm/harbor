@@ -15,7 +15,7 @@ const HERE: &str = "https://harbor.example.com";
 
 async fn waiver(p: &Place) {
     let t = p.template("waiver", "Waiver", "I, {{signer}}, agree for {{full_name}}.", json!([])).await;
-    p.made("/v1/document-requirements", json!({ "template_id": t })).await;
+    p.asks_for(json!({ "template_id": t })).await;
 }
 
 async fn ask(p: &Place, who: Uuid, more: Value) -> Reply {
@@ -550,7 +550,7 @@ async fn everything_at_the_desk_follows_a_merge(pool: PgPool) {
     let (db, other) = (&p.app.pool, twice(&p).await);
     let asks = json!([{ "key": "asthma", "label": "Anything about breathing?", "type": "text", "health": true }]);
     let t = p.template("waiver", "Waiver", "I know the risks.", asks).await;
-    p.made("/v1/document-requirements", json!({ "template_id": t })).await;
+    p.asks_for(json!({ "template_id": t })).await;
     let phone = opened(&p, other).await;
     agrees(&phone).await;
     let paper = phone.get("/v1/sign").await.body["papers"][0].clone();

@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 async fn waiver(p: &Place, questions: Value) -> Uuid {
     let t = p.template("waiver", "Waiver", "I, {{signer}}, agree for {{full_name}}.", questions).await;
-    p.made("/v1/document-requirements", json!({ "template_id": t, "stops_entry": true })).await;
+    p.asks_for(json!({ "template_id": t, "stops_entry": true })).await;
     t
 }
 
