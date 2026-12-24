@@ -128,7 +128,7 @@ impl Bucket {
         ] {
             sqlx::query(sql).bind(hours).execute(&self.w.pool).await.unwrap();
         }
-        harbor::billing::daily(&self.w.app).await;
+        harbor::billing::daily(&crate::common::program(&self.w.app).await).await;
     }
 
     async fn look(&self, payment: Uuid) -> Option<String> {
@@ -147,7 +147,7 @@ impl Bucket {
         let provider: Uuid = sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE state = 'on'").fetch_one(&self.w.pool).await.unwrap();
         let body = json!({ "live": "false", "notificationItems": [{ "NotificationRequestItem": item }] }).to_string();
         let r = axum::http::Request::post(format!("/v1/payments/notices/{provider}")).body(axum::body::Body::from(body)).unwrap();
-        assert!(harbor::app::router(self.w.app.clone()).oneshot(r).await.unwrap().status().is_success());
+        assert!(harbor::app::router(crate::common::program(&self.w.app).await).oneshot(r).await.unwrap().status().is_success());
         for key in self.files().list("payments/asks").await.unwrap() {
             self.tell(&key).await;
         }
@@ -202,7 +202,7 @@ async fn a_refund_whose_answer_was_lost_is_never_given_twice(pool: PgPool) {
     let look = b.look(payment).await.unwrap();
     assert!(look.contains(&refund.to_string()), "{look}");
     b.w.done("POST", &format!("/v1/payments/{payment}/looked"), json!({})).await;
-    harbor::billing::daily(&b.w.app).await;
+    harbor::billing::daily(&crate::common::program(&b.w.app).await).await;
     assert_eq!(b.look(payment).await, None, "a person is told once");
     assert!(!b.refund(payment).await.is_success());
 
@@ -383,7 +383,7 @@ async fn a_refusal_ends_nothing_while_another_question_is_open(pool: PgPool) {
     let (payment, first) = b.charge().await;
     // It waits so long that the regular work asks what became of it, and that question takes the money.
     sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '11 minutes'").execute(&b.w.pool).await.unwrap();
-    payments::loose_ends(&b.w.app, b.w.club, None).await.unwrap();
+    payments::loose_ends(&crate::common::program(&b.w.app).await, b.w.club, None).await.unwrap();
     let second = b.files().list("payments/asks").await.unwrap().into_iter().find(|k| *k != first).unwrap();
     let away = b.files().get(&second).await.unwrap().unwrap();
     b.files().remove(&second).await.unwrap();
@@ -431,7 +431,7 @@ impl Bucket {
     async fn regular_work(&self, keys: &HashMap<String, Keys>) {
         sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '11 minutes'").execute(&self.w.pool).await.unwrap();
         sqlx::query("UPDATE billing.refund SET created_at = created_at - interval '11 minutes'").execute(&self.w.pool).await.unwrap();
-        payments::loose_ends(&self.w.app, self.w.club, None).await.unwrap();
+        payments::loose_ends(&crate::common::program(&self.w.app).await, self.w.club, None).await.unwrap();
         for key in self.files().list("payments/asks").await.unwrap() {
             tell(self.files(), keys, &key).await.unwrap();
         }

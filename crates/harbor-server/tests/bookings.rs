@@ -17,8 +17,7 @@ static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Every person asks for the same thing in the same moment, over forty connections. Answers how each was told.
 async fn rush(pool: &PgPool, t: &mut Town, options: PgConnectOptions, asks: Vec<Value>) -> Vec<(u16, Value)> {
     let _one = ONE.lock().await;
-    let wide =
-        PgPoolOptions::new().max_connections(40).min_connections(40).acquire_timeout(std::time::Duration::from_secs(120)).connect_with(options).await.unwrap();
+    let wide = PgPoolOptions::new().max_connections(40).acquire_timeout(std::time::Duration::from_secs(120)).connect_with(options).await.unwrap();
     let narrow = std::mem::replace(&mut t.app.pool, wide.clone());
     t.staff.app.pool = wide.clone();
     let many = asks.len();

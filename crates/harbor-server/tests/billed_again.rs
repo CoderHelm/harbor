@@ -193,7 +193,7 @@ async fn sent(w: &World, who: &Client, files: &Folder) -> (Uuid, Value) {
 }
 
 async fn checked(w: &World, who: &Client, id: Uuid) -> Value {
-    w.app.run(Job::Check(id), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Check(id), None).await.unwrap();
     let ready = who.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!(ready["state"], "ready", "{ready}");
     ready["preview"].as_array().unwrap().iter().find(|c| c["file"] == "memberships").cloned().unwrap_or_default()
@@ -223,7 +223,7 @@ fn waiting(counts: &Value) -> Vec<(&str, Option<&str>, &str, i64)> {
 async fn loaded(w: &World, who: &Client, id: Uuid) -> Value {
     let r = send(who, "POST", &format!("/v1/imports/{id}/load"), json!({ "overwrite": true }), None).await;
     assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
-    w.app.run(Job::Load(id), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
     let done = who.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!((&done["state"], &done["reconcile"]["agrees"]), (&json!("done"), &json!(true)), "{done}");
     done["counts"].as_array().unwrap().iter().find(|c| c["file"] == "memberships").cloned().unwrap_or_default()
@@ -390,9 +390,9 @@ async fn a_new_club_stays_with_its_system_and_the_import_says_so(pool: PgPool) {
     // A run there bills nobody, and lists who is not charged with what it comes to.
     let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater b'").fetch_one(&w.pool).await.unwrap();
     let run: Uuid = w.done("POST", "/v1/billing/runs", json!({ "club_id": club, "month": month().0 })).await["id"].as_str().unwrap().parse().unwrap();
-    runs::preview(&w.app, run).await.unwrap();
+    runs::preview(&crate::common::program(&w.app).await, run).await.unwrap();
     w.say_start(run).await;
-    runs::bill(&w.app, run, None).await.unwrap();
+    runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap();
     let check = w.get(&format!("/v1/billing/runs/{run}/check")).await;
     let l = &check["listed"][0];
     assert_eq!((&l["payer"], &l["reason"], &l["amount_minor"]), (&json!("Ada0 Mossa"), &json!("other_system"), &json!(MONTH)), "{check}");
@@ -429,7 +429,7 @@ async fn a_load_between_working_out_and_charging(pool: PgPool) {
     load(&w, &files(&[row("Ma0", "")], &[]), true).await;
     w.say_start(run).await;
     load(&w, &files(&[row("Ma0", before() - Months::new(1))], &[]), true).await;
-    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
     load(&w, &files(&[row("Ma0", before())], &[]), true).await;
     assert_eq!(took(&w).await, MONTH);
 }
@@ -445,7 +445,7 @@ async fn a_load_beside_a_run_that_charges(pool: PgPool) {
             assert_eq!(run_folder(&w.app, f, "beside", true, &actor()).await.unwrap().state, "done");
         }
     };
-    let (billed, ()) = tokio::join!(runs::bill(&w.app, run, None), load_both);
+    let (billed, ()) = tokio::join!(async { runs::bill(&crate::common::program(&w.app).await, run, None).await }, load_both);
     assert!(billed.unwrap());
     assert_eq!(took(&w).await, 6 * MONTH);
 }
@@ -505,7 +505,7 @@ async fn bill(w: &World) {
     let version = w.get(&path).await["version"].as_i64();
     let r = send(&w.desk, "POST", &path, json!({ "action": "start" }), version).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -699,7 +699,7 @@ async fn a_program_changes_nothing_that_harbor_charges_for(pool: PgPool) {
         assert_eq!((r.status, &r.body["type"], r.body["detail"].as_str()), (StatusCode::FORBIDDEN, &json!(kind), Some(why)), "{what}: {}", r.body);
         // One that was let through all the same stops before its first row.
         sqlx::query("UPDATE platform.import_batch SET state = 'loading' WHERE id = $1").bind(id).execute(&w.pool).await.unwrap();
-        w.app.run(Job::Load(id), None).await.unwrap();
+        crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
         let held = key.get(&path).await.body;
         assert_eq!((&held["state"], &held["held_why"], &held["rows_done"]), (&json!("ready"), &json!([FOR_A_PERSON]), &json!(0)), "{what}: {held}");
         assert_eq!(pays(&w).await, was, "{what}");
@@ -707,7 +707,7 @@ async fn a_program_changes_nothing_that_harbor_charges_for(pool: PgPool) {
     // What changes nobody's bill comes in.
     let (id, _) = sent(&w, &key, &with(is(), &[("people.csv", "Ben", "Benjamin")])).await;
     assert_eq!(send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await.status, StatusCode::ACCEPTED);
-    w.app.run(Job::Load(id), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
     assert_eq!(key.get(&format!("/v1/imports/{id}")).await.body["state"], "done");
     assert_eq!(w.text("SELECT first_name FROM people.person WHERE first_name LIKE 'Benj%' AND $1::uuid IS NOT NULL").await, ["Benjamin"]);
     assert_eq!(pays(&w).await, was);
@@ -729,7 +729,7 @@ async fn a_person_allows_the_files_they_saw(pool: PgPool) {
     let swapped = zip_up(&with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", "990.00")])).unwrap();
     w.app.files.put(&format!("imports/{id}/0"), swapped).await.unwrap();
     let was = pays(&w).await;
-    w.app.run(Job::Load(id), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
     let stopped = who.get(&path).await.body;
     assert_eq!((&stopped["state"], &stopped["rows_done"]), (&json!("failed"), &json!(0)), "{stopped}");
     assert!(stopped["failure"].as_str().unwrap().contains("changed since they were checked"), "{stopped}");
@@ -737,7 +737,7 @@ async fn a_person_allows_the_files_they_saw(pool: PgPool) {
 
     w.app.files.put(&format!("imports/{id}/0"), good).await.unwrap();
     assert_eq!(send(&who, "POST", &load, json!({ "files_sum": sum }), None).await.status, StatusCode::ACCEPTED);
-    w.app.run(Job::Load(id), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
     let done = who.get(&path).await.body;
     assert_eq!((&done["state"], done["allowed_by"].is_string()), (&json!("done"), true), "{done}");
     // The next one is another one.
@@ -768,8 +768,8 @@ async fn delivered(w: &World, who: &Client, files: &Folder) -> Value {
     let id: Uuid = started.body["id"].as_str().unwrap().parse().unwrap();
     w.app.files.put(&format!("imports/{id}/0"), zip).await.unwrap();
     assert_eq!(send(who, "POST", &format!("/v1/imports/{id}/check"), json!({}), None).await.status, StatusCode::ACCEPTED);
-    w.app.run(Job::Check(id), None).await.unwrap();
-    w.app.run(Job::Load(id), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Check(id), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
     who.get(&format!("/v1/imports/{id}")).await.body
 }
 
@@ -794,7 +794,7 @@ async fn a_delivery_waits_for_a_person_where_harbor_charges(pool: PgPool) {
     yes_to_all(&w, &who, id).await;
     let r = send(&who, "POST", &format!("/v1/imports/{id}/load"), json!({ "files_sum": held["files_sum"] }), None).await;
     assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
-    w.app.run(Job::Load(id), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
     assert_eq!(who.get(&format!("/v1/imports/{id}")).await.body["state"], "done");
     // Leave was given for that one, and not for those that come after it.
     let was = pays(&w).await;
@@ -813,7 +813,7 @@ async fn a_delivery_waits_for_a_person_where_harbor_charges(pool: PgPool) {
     let (id, _) = sent(&w, &key, &with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", "169.00")])).await;
     assert_eq!(send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await.status, StatusCode::ACCEPTED);
     sqlx::query("DELETE FROM platform.run_by WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
-    w.app.run(Job::Load(id), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
     assert_eq!(key.get(&format!("/v1/imports/{id}")).await.body["held_why"], json!([FOR_A_PERSON]), "a switch in between counts");
     assert_eq!(pays(&w).await, was);
 }
@@ -833,7 +833,7 @@ async fn a_delivery_that_takes_a_price_back_waits_too(pool: PgPool) {
     let sum = who.get(&format!("/v1/imports/{id}")).await.body["files_sum"].clone();
     let load = async || {
         assert_eq!(send(&who, "POST", &format!("/v1/imports/{id}/load"), json!({ "files_sum": sum }), None).await.status, StatusCode::ACCEPTED);
-        w.app.run(Job::Load(id), None).await.unwrap();
+        crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
     };
     // Nobody said yes to what it takes back, so that price stays.
     load().await;
@@ -855,7 +855,7 @@ async fn the_first_load_into_a_new_club_is_made_by_a_person(pool: PgPool) {
     assert_eq!(w.number("SELECT count(*) FROM platform.club WHERE $1::uuid IS NOT NULL").await, 0);
     let sum = w.get(&format!("/v1/imports/{id}")).await["files_sum"].clone();
     assert_eq!(send(&w.desk, "POST", &format!("/v1/imports/{id}/load"), json!({ "files_sum": sum }), None).await.status, StatusCode::ACCEPTED);
-    app.run(Job::Load(id), None).await.unwrap();
+    crate::common::program(&app).await.run(Job::Load(id), None).await.unwrap();
     // Its old system goes on charging, so a program may keep it current.
     let (id, _) = sent(&w, &key, &with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", "139.00")])).await;
     assert_eq!(send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await.status, StatusCode::ACCEPTED);

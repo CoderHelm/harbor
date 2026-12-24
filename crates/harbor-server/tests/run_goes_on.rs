@@ -48,7 +48,7 @@ async fn goes_back_during<T>(w: &World, work: impl Future<Output = T>) -> T {
 }
 
 async fn bill(w: &World, run: Uuid) {
-    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
 }
 
 async fn seen(w: &World, run: Uuid) -> Value {
@@ -85,7 +85,7 @@ async fn all_once(w: &World, run: Uuid) {
 async fn breaks(w: &World, table: &str, payer: usize, what: &str) {
     let sql = format!(
         "CREATE SEQUENCE IF NOT EXISTS public.met;
-         CREATE OR REPLACE FUNCTION public.breaks() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.account_id = '{}' THEN {what} END IF; RETURN NEW; END $$;
+         CREATE OR REPLACE FUNCTION public.breaks() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN IF NEW.account_id = '{}' THEN {what} END IF; RETURN NEW; END $$;
          CREATE OR REPLACE TRIGGER breaks BEFORE INSERT ON {table} FOR EACH ROW EXECUTE FUNCTION public.breaks();",
         w.accounts[payer]
     );
@@ -108,7 +108,7 @@ async fn billed_and_not_charged(app: &App, name: &str) -> (World, Uuid) {
     for n in 1..40 {
         let w = club(app.clone(), &format!("{name}{n}x"), &["good"]).await;
         let run = w.started().await;
-        assert!(stops::run(n, runs::bill(app, run, None)).await.is_none(), "the run ended before anybody was only billed");
+        assert!(stops::run(n, runs::bill(&crate::common::program(app).await, run, None)).await.is_none(), "the run ended before anybody was only billed");
         if states(&w, run).await == ["invoiced"] {
             return (w, run);
         }
@@ -221,7 +221,7 @@ async fn after_a_few_tries_a_person_is_told_and_one_payer_does_not_hold_up_the_m
             // The bill is there, and it is charged once by the regular work.
             let club = harbor::billing::settings::club(&mut w.pool.acquire().await.unwrap(), w.club).await.unwrap();
             for _ in 0..2 {
-                runs::held_back(&app, &club).await.unwrap();
+                runs::held_back(&crate::common::program(&app).await, &club).await.unwrap();
             }
             all_once(&w, run).await;
         }
@@ -290,10 +290,12 @@ async fn the_regular_work_goes_on_where_a_server_died(pool: PgPool) {
     for n in [1, 4, 6] {
         let w = club(app.clone(), &format!("d{n}x"), &["good", "good", "good"]).await;
         let run = w.started().await;
-        assert!(stops::run(n, runs::bill(&app, run, None)).await.is_none(), "stop {n}");
+        assert!(stops::run(n, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none(), "stop {n}");
         // Two servers look at the same moment.
         let (a, b) = (server(&app), server(&app));
-        let (a, b) = tokio::join!(a.run(Job::Follow, None), b.run(Job::Follow, None));
+        let (a, b) = tokio::join!(async { crate::common::program(&a).await.run(Job::Follow, None).await }, async {
+            crate::common::program(&b).await.run(Job::Follow, None).await
+        });
         a.unwrap();
         b.unwrap();
         ends_or_asks(&w, run).await;
@@ -316,7 +318,7 @@ async fn ends_or_asks(w: &World, run: Uuid) {
         .execute(&w.pool)
         .await
         .unwrap();
-    server(&w.app).run(Job::Follow, None).await.unwrap();
+    crate::common::program(&server(&w.app)).await.run(Job::Follow, None).await.unwrap();
     ends(w, run).await;
 }
 
@@ -424,7 +426,7 @@ async fn a_run_that_stops_the_server_each_time_waits_for_a_person(pool: PgPool) 
     let w = world(app.clone(), &["good", "good"]).await;
     let run = w.started().await;
     for _ in 0..5 {
-        assert!(stops::run(1, runs::bill(&app, run, None)).await.is_none());
+        assert!(stops::run(1, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none());
     }
     assert_eq!(seen(&w, run).await["state"], "running");
     bill(&w, run).await;

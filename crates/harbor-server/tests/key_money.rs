@@ -70,7 +70,7 @@ async fn only_a_person_approves_starts_and_resumes_a_run(pool: PgPool) {
     for_a_person(act(&w, &key, &run, "resume").await);
     assert_eq!(w.provider_took().await, 0);
     assert_eq!(act(&w, &boss, &run, "resume").await.0, 200);
-    harbor::billing::runs::bill(&w.app, run.rsplit('/').next().unwrap().parse().unwrap(), None).await.unwrap();
+    harbor::billing::runs::bill(&crate::common::program(&w.app).await, run.rsplit('/').next().unwrap().parse().unwrap(), None).await.unwrap();
     w.sound().await;
     assert_eq!(w.provider_took().await, 12_900);
 }
@@ -313,7 +313,7 @@ async fn a_key_bills_only_an_account_that_harbor_does_not_charge(pool: PgPool) {
     let months_later = async || {
         common::age_bills(&w.pool, w.club, 60).await;
         for _ in 0..2 {
-            harbor::billing::daily(&w.app).await;
+            harbor::billing::daily(&crate::common::program(&w.app).await).await;
             sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - 60").execute(&w.pool).await.unwrap();
         }
     };
@@ -461,14 +461,14 @@ async fn what_harbor_does_by_itself_needs_nobody_to_sign_in(pool: PgPool) {
     let parts = json!({ "parts": [{ "due_on": today, "amount_minor": 1_500 }, { "due_on": today + Days::new(30), "amount_minor": 500 }] });
     w.done("POST", &format!("/v1/invoices/{}/installments", bill["id"].as_str().unwrap()), parts).await;
     sqlx::query("DELETE FROM platform.staff_session").execute(&w.pool).await.unwrap();
-    harbor::billing::daily(&w.app).await;
+    harbor::billing::daily(&crate::common::program(&w.app).await).await;
     assert_eq!(w.provider_took().await, 1_500, "the part that is due today");
-    assert!(harbor::billing::runs::bill(&w.app, run, None).await.unwrap());
-    harbor::billing::daily(&w.app).await;
+    assert!(harbor::billing::runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
+    harbor::billing::daily(&crate::common::program(&w.app).await).await;
     assert_eq!(w.provider_took().await, 1_500, "a card is charged by itself once on a day");
     sqlx::query("UPDATE billing.payment SET tried_on = tried_on - 1").execute(&w.pool).await.unwrap();
     for _ in 0..2 {
-        harbor::billing::daily(&w.app).await;
+        harbor::billing::daily(&crate::common::program(&w.app).await).await;
     }
     assert_eq!(w.provider_took().await, 1_500 + 12_900, "the bill waited for the next day");
     w.sound().await;
