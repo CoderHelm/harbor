@@ -20,7 +20,7 @@ Cash can be taken only while a drawer is open.
 
 ## Count it
 
-1. Open **More**, **Cash drawer** again. Or press **Count and close** under **Desk sales**, **Cash drawers**.
+1. Open **More**, **Cash drawer** again. Or press **Count and close** under **Sales**, **Cash drawers**.
 2. Count everything in the drawer, and write the sum. What it should be is shown after that, so that the count is a real one.
 3. If it is not right, write what happened.
 4. Press **Close drawer**.

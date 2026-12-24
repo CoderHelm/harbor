@@ -12,7 +12,7 @@ Running text is a small set of blocks: paragraphs, headings, lists, quotes, imag
 
 ## What is written elsewhere
 
-Papers and messages are no content. What people sign is written under **Members**, **Documents**, and what is sent to them under **Settings**, **Messages**, each with its own versions and rules.
+Papers and messages are no content. What people sign is written under **Members**, **Signatures**, and what is sent to them under **Members**, **Messages**, each with its own versions and rules.
 
 Four kinds, `document`, `form`, `requirement` and `message`, are marked `ended`. Their entries, versions and drafts are kept and can be read. Nobody can add, change or publish one, and the refusal says where it is written now. They are in no list unless it is asked for by `kind`, and `GET /v1/published` leaves them out. A club that has such entries finds a link to them under Documents and under Messages.
 

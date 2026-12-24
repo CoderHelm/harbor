@@ -20,7 +20,7 @@ Staff can take the payment there, or press **Let in anyway** and write why. The 
 
 ## Ask from the first day
 
-1. Choose the club at the top and open **Settings**, **Access**.
+1. Choose the club at the top and open **Settings**, **Access and doors**.
 2. Press **Change** and tick **Ask about overdue bills at the door**.
 3. Write how much may be overdue before that. With 0, the desk asks about anything overdue.
 4. Press **Save rules**.

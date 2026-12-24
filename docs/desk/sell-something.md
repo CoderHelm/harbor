@@ -28,7 +28,7 @@ The desk can never charge more than is owed. If the card was declined, Harbor sa
 
 ## Give money back
 
-1. Open **Today**, **Desk sales** and find the sale by its receipt number.
+1. Open **Front desk**, **Sales** and find the sale by its receipt number.
 2. Press **Return items** and choose what is returned.
 3. Write the reason. If it is damaged, say so, and it does not go back in stock.
 
@@ -36,13 +36,13 @@ The money goes back the way it was paid, unless you choose **Refund another way*
 
 ## Say how this club can be paid
 
-Under **Desk sales**, **Ways to pay**, press **Switch on** beside each way this club takes. A card payment is made on a terminal of your own, and Harbor writes down that it was made.
+Under **Sales**, **Ways to pay**, press **Switch on** beside each way this club takes.
 
 ## What can go wrong
 
 | What it says | What to do |
 | --- | --- |
-| No way to pay is switched on for this desk. | Switch one on under **Desk sales**, **Ways to pay**. |
+| No way to pay is switched on for this desk. | Switch one on under **Sales**, **Ways to pay**. |
 | Payment already taken | The same sum was taken from them a few minutes ago. Look at their bills before you take it again. |
-| Nothing is for sale yet. | Add an item under **Today**, **Stock**. |
+| Nothing is for sale yet. | Add an item under **Front desk**, **Stock**. |
 | None left | The count says there are none. If there are, open the item under **Stock** and press **Change the count**. |

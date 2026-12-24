@@ -13,7 +13,7 @@ You see each message, where it went and what came of it.
 1. Open the person and choose **Messages**. **Sent** lists what went to them.
 2. Open the message to read the words and the reason.
 
-For everybody at once, open **Settings**, **Messages** and choose **Not delivered**.
+For everybody at once, open **Members**, **Messages** and choose **Not delivered**.
 
 | What it says | What it means |
 | --- | --- |
@@ -28,4 +28,4 @@ For everybody at once, open **Settings**, **Messages** and choose **Not delivere
 After a message bounced, Harbor blocks the address.
 
 1. Correct the address on the person's page. That is enough if it was wrong.
-2. If it was right and works again, open **Settings**, **Messages**, **Setup**. Under **Blocked addresses** press **Unblock** and write how you know.
+2. If it was right and works again, open **Members**, **Messages**, **Setup**. Under **Blocked addresses** press **Unblock** and write how you know.

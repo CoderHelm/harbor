@@ -10,7 +10,7 @@ also: template email editor design subject language translate preview
 
 Members get your own words from the moment you press **Publish**.
 
-1. Open **Settings**, **Messages**, **What is sent**. It lists every message and when it goes.
+1. Open **Members**, **Messages**, **What is sent**. It lists every message and when it goes.
 2. Open the one you want to change.
 3. Change the words. The preview beside them shows a computer, a phone and a text message.
 4. For a name, a date or an amount, choose from **Insert a field**. It stands in double brackets, such as `{{first_name}}`, and is filled in for each person.
