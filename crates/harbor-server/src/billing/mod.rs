@@ -17,6 +17,7 @@ pub mod life;
 pub mod matching;
 pub mod money;
 pub mod not_paid;
+pub mod open_money;
 pub mod overview;
 pub mod owed;
 pub mod pay_links;

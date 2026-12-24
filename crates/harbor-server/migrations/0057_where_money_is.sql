@@ -220,3 +220,46 @@ CREATE TABLE billing.debt_contact (
 CREATE INDEX debt_contact_account ON billing.debt_contact (account_id, spoke_at DESC);
 
 CREATE INDEX payout_line_refund ON billing.payout_line (refund_id) WHERE refund_id IS NOT NULL;
+
+-- Payments that were taken and are in no payout and no deposit yet. Kept, since looking for them among all payments takes too long.
+CREATE TABLE billing.not_banked (
+  payment_id uuid PRIMARY KEY REFERENCES billing.payment (id),
+  club_id    uuid NOT NULL REFERENCES platform.club (id),
+  since      timestamptz NOT NULL
+);
+CREATE INDEX not_banked_club ON billing.not_banked (club_id, since);
+CREATE VIEW billing.not_banked_now AS
+  SELECT p.id AS payment_id, p.club_id, coalesce(p.settled_at, p.created_at) AS since FROM billing.payment p
+  WHERE p.state = 'paid' AND p.cause NOT IN ('history', 'deposit') AND NOT EXISTS (SELECT 1 FROM billing.payout_line WHERE payment_id = p.id)
+    AND NOT EXISTS (SELECT 1 FROM billing.deposit_payment WHERE payment_id = p.id);
+CREATE FUNCTION billing.keep_not_banked(payment uuid) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO billing.not_banked SELECT * FROM billing.not_banked_now WHERE payment_id = payment ON CONFLICT DO NOTHING;
+  IF NOT FOUND THEN
+    DELETE FROM billing.not_banked n WHERE n.payment_id = payment AND NOT EXISTS (SELECT 1 FROM billing.not_banked_now w WHERE w.payment_id = payment);
+  END IF;
+END $$;
+CREATE FUNCTION billing.not_banked_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM billing.keep_not_banked((to_jsonb(NEW) ->> CASE TG_TABLE_NAME WHEN 'payment' THEN 'id' ELSE 'payment_id' END)::uuid);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER payment_not_banked_first AFTER INSERT ON billing.payment FOR EACH ROW WHEN (NEW.state = 'paid') EXECUTE FUNCTION billing.not_banked_changed();
+CREATE TRIGGER payment_not_banked_next AFTER UPDATE ON billing.payment FOR EACH ROW
+  WHEN ((OLD.state = 'paid') IS DISTINCT FROM (NEW.state = 'paid')) EXECUTE FUNCTION billing.not_banked_changed();
+CREATE TRIGGER payout_line_banked AFTER INSERT OR UPDATE OF payment_id ON billing.payout_line FOR EACH ROW
+  WHEN (NEW.payment_id IS NOT NULL) EXECUTE FUNCTION billing.not_banked_changed();
+CREATE TRIGGER deposit_payment_banked AFTER INSERT ON billing.deposit_payment FOR EACH ROW EXECUTE FUNCTION billing.not_banked_changed();
+INSERT INTO billing.not_banked SELECT * FROM billing.not_banked_now;
+-- Puts the rows of a club right and gives back how many were not.
+CREATE FUNCTION billing.mend_not_banked(club uuid) RETURNS bigint LANGUAGE plpgsql AS $$
+DECLARE off uuid[]; one uuid;
+BEGIN
+  SELECT coalesce(array_agg(payment_id), '{}') INTO off FROM (
+    (SELECT payment_id FROM billing.not_banked_now WHERE club_id = club EXCEPT SELECT payment_id FROM billing.not_banked WHERE club_id = club)
+    UNION ALL (SELECT payment_id FROM billing.not_banked WHERE club_id = club EXCEPT SELECT payment_id FROM billing.not_banked_now WHERE club_id = club)) x;
+  FOREACH one IN ARRAY off LOOP
+    PERFORM billing.keep_not_banked(one);
+  END LOOP;
+  RETURN cardinality(off);
+END $$;

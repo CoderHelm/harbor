@@ -7,6 +7,8 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA platform TO harbor_app;
 GRANT EXECUTE ON FUNCTION billing.forget_old_days TO harbor_app;
 -- Moved into the sums they are added to.
 GRANT DELETE ON billing.money_change TO harbor_app;
+-- A payment leaves this list once it is in the bank.
+GRANT DELETE ON billing.not_banked TO harbor_app;
 GRANT DELETE ON catalog.draft, catalog.due, catalog.plan_reach TO harbor_app;
 REVOKE UPDATE ON billing.ledger_entry, platform.audit_log, catalog.version, catalog.approval, catalog.called_off FROM harbor_app;
 -- These rows are worked out from a membership's changes, which are never removed.
