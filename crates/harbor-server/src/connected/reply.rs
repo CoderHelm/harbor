@@ -119,7 +119,7 @@ async fn person(db: &mut PgConnection, command: &Command) -> Result<Uuid> {
 }
 
 /// An update may have brought the booking in before Harbor heard that it was made. Then it is here under another id.
-async fn booking(db: &mut PgConnection, command: &Command) -> Result<Option<Uuid>> {
+pub(super) async fn booking(db: &mut PgConnection, command: &Command) -> Result<Option<Uuid>> {
     Ok(sqlx::query_scalar(
         "SELECT id FROM bookings.booking WHERE id = $1 OR (session_id = ($2 ->> 'session_id')::uuid AND person_id = $3 AND state <> 'cancelled') ORDER BY id = $1 DESC LIMIT 1",
     )

@@ -291,6 +291,10 @@ pub trait Parts: Send + Sync {
     fn book<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid, class: Uuid, or_wait: bool) -> Later<'a, MemberBooking> {
         not_ready("bookings")
     }
+    /// One booking, as its member sees it.
+    fn booking<'a>(&'a self, db: &'a mut PgConnection, booking: Uuid) -> Later<'a, MemberBooking> {
+        not_ready("bookings")
+    }
     /// Whose booking it is. None when there is none.
     fn booking_of<'a>(&'a self, db: &'a mut PgConnection, booking: Uuid) -> Later<'a, Option<Uuid>> {
         not_ready("bookings")

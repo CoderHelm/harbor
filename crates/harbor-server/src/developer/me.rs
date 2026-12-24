@@ -18,6 +18,7 @@ use super::parts::{Asker, MemberBooking, NewBookingAsk, Page, Paper, PaymentPurp
 use super::public::club_today;
 use crate::app::App;
 use crate::change::{self, Answer, Begin, audit, event, expected_version};
+use crate::connected::mine::{self, MyRequest};
 use crate::error::{Error, Problem, Result};
 
 /// Begins a change made by a member, or gives back the answer a repeat already got.
@@ -344,7 +345,8 @@ pub async fn bookings(State(app): State<App>, Extension(parts): Extension<Shared
 
 /// Book a class, for the member or for a child they may book for.
 #[utoipa::path(post, path = "/v1/me/bookings", operation_id = "bookClass", tag = "Me", request_body = NewBookingAsk,
-    responses((status = 201, body = MemberBooking), (status = 404, body = Problem), (status = 409, description = "Full, or booked already", body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = MemberBooking), (status = 202, description = "The club was asked, and its answer is not here yet", body = MyRequest),
+        (status = 404, body = Problem), (status = 409, description = "Full, or booked already", body = Problem), (status = 422, body = Problem)))]
 pub async fn book(
     State(app): State<App>,
     Extension(parts): Extension<Shared>,
@@ -356,13 +358,20 @@ pub async fn book(
     let person = body.person_id.unwrap_or(me.id);
     // Asked before the change begins too, since a repeat is answered with what was kept.
     may(&mut *app.pool.acquire().await?, &me, person, "book_for").await?;
-    let mut change = begun!(app, me, headers, &body, "POST /v1/me/bookings");
+    let mut change = match change::begin_for(&app, me.key(), &headers, &body, "POST /v1/me/bookings").await? {
+        Begin::New(change) => change,
+        Begin::Repeat(answer) => return mine::again(&app, &parts, answer).await,
+    };
     let tx = &mut change.tx;
     may(tx, &me, person, "book_for").await?;
     let club = parts.class_club(tx, body.class_id).await?.ok_or_else(|| Error::not_found("class"))?;
     me.site.shows(club)?;
     let actor = me.actor();
-    let made = parts.book(tx, Asker { person: me.id, actor: &actor }, person, body.class_id, body.or_wait).await?;
+    let by = Asker { person: me.id, actor: &actor };
+    if let Some(asked) = mine::book(tx, &by, person, body.class_id, body.or_wait).await? {
+        return mine::finish(&app, &parts, change, asked).await;
+    }
+    let made = parts.book(tx, by, person, body.class_id, body.or_wait).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
 }
 
@@ -375,7 +384,7 @@ async fn may_change(db: &mut PgConnection, parts: &Shared, me: &Member, booking:
 
 /// Cancel a booking, or leave the waitlist. The booking says beforehand what a late one costs.
 #[utoipa::path(delete, path = "/v1/me/bookings/{id}", operation_id = "cancelMyBooking", tag = "Me", params(("id" = Uuid, Path)),
-    responses((status = 200, body = MemberBooking), (status = 404, body = Problem), (status = 409, body = Problem)))]
+    responses((status = 200, body = MemberBooking), (status = 202, description = "The club was asked, and its answer is not here yet", body = MyRequest), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn cancel_booking(
     State(app): State<App>,
     Extension(parts): Extension<Shared>,
@@ -385,11 +394,18 @@ pub async fn cancel_booking(
 ) -> Result<Answer> {
     me.asks("bookings")?;
     may_change(&mut *app.pool.acquire().await?, &parts, &me, id).await?;
-    let mut change = begun!(app, me, headers, &id, "DELETE /v1/me/bookings");
+    let mut change = match change::begin_for(&app, me.key(), &headers, &id, "DELETE /v1/me/bookings").await? {
+        Begin::New(change) => change,
+        Begin::Repeat(answer) => return mine::again(&app, &parts, answer).await,
+    };
     let tx = &mut change.tx;
     may_change(tx, &parts, &me, id).await?;
     let actor = me.actor();
-    let after = parts.cancel_booking(tx, Asker { person: me.id, actor: &actor }, id).await?;
+    let by = Asker { person: me.id, actor: &actor };
+    if let Some(asked) = mine::cancel(tx, &by, id).await? {
+        return mine::finish(&app, &parts, change, asked).await;
+    }
+    let after = parts.cancel_booking(tx, by, id).await?;
     change.finish(&app, Answer::unversioned(StatusCode::OK, &after)?).await
 }
 

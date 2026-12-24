@@ -9,6 +9,7 @@ pub mod command;
 pub mod debits;
 pub mod door;
 pub mod members;
+pub mod mine;
 pub mod pass;
 pub mod pay;
 pub mod people;

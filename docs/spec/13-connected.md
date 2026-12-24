@@ -87,6 +87,12 @@ The person who asked waits up to five seconds. After that they are told that it 
 - **The waitlist is decided there,** and shows here with the next update.
 - **An update older than a booking leaves it alone.** This goes by the time the files were taken. A system that sends old data under a new time can still undo a booking here until its next update.
 
+**Members** book and cancel with `POST /v1/me/bookings` and `DELETE /v1/me/bookings/{id}`, in the club's own site and app as well.
+
+- **The app keeps its sign-in with Harbor.** When the current system does not answer, a member hears 503 `not_reachable` or 202, never 401 or 403, so no app signs them out.
+- **202 has the request with its `url`.** `GET /v1/me/requests/{id}` gives the result, and only to the member who asked.
+- **A refusal is in Harbor's words.** Staff see what the current system answered.
+
 ## Memberships and people
 
 The same routes as before again. A 202 whose request is `done` means done there, and shown here after the next update.

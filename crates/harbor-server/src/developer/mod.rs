@@ -30,6 +30,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::app::App;
+use crate::connected::mine;
 use crate::error::Result;
 
 /// The documented routes.
@@ -59,6 +60,7 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(me::end_session))
         .routes(routes!(me::bookings, me::book))
         .routes(routes!(me::cancel_booking))
+        .routes(routes!(mine::one))
         .routes(routes!(me::documents))
         .routes(routes!(me::sign_link))
         .routes(routes!(me::balance))
