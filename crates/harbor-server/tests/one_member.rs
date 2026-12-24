@@ -57,7 +57,8 @@ async fn the_front_desk_sees_the_money_of_one_member_and_not_of_the_club(pool: P
 
     for role in ["Front desk", "Member services", "Read only"] {
         let desk = as_role(&w, role).await;
-        for path in [
+        // Counted from nothing in the messages, since the addresses hold the numbers of accounts.
+        for (n, path) in [
             format!("/v1/billing/accounts?person_id={who}"),
             format!("/v1/billing/accounts/{account}"),
             format!("/v1/billing/accounts/{account}/agreements"),
@@ -68,16 +69,19 @@ async fn the_front_desk_sees_the_money_of_one_member_and_not_of_the_club(pool: P
             format!("/v1/billing/failures?account_id={account}"),
             format!("/v1/billing/failures?payment_id={payment}"),
             format!("{old}?account_id={account}"),
-        ] {
-            assert_eq!(status(&desk, &path).await, 200, "{role} {path}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(status(&desk, &path).await, 200, "{role}, question {n}");
         }
         // The filter is the server's: only this account, and nothing of anybody else.
         for (path, list) in [("/v1/invoices", "invoices"), ("/v1/payments", "payments")] {
             let found = desk.get(&format!("{path}?account_id={account}")).await.body;
             let found = found[list].as_array().unwrap();
-            assert!(!found.is_empty() && found.iter().all(|i| i["account_id"] == json!(account)), "{role} {path}: {found:?}");
+            assert!(!found.is_empty() && found.iter().all(|i| i["account_id"] == json!(account)), "{role} {path}");
         }
-        for path in [
+        for (n, path) in [
             "/v1/invoices".to_string(),
             "/v1/invoices?search=Ada1".into(),
             format!("/v1/invoices?club_id={}", w.club),
@@ -97,8 +101,11 @@ async fn the_front_desk_sees_the_money_of_one_member_and_not_of_the_club(pool: P
             format!("/v1/payments?account_id={theirs}"),
             format!("/v1/billing/failures?account_id={theirs}"),
             format!("{old}?account_id={theirs}"),
-        ] {
-            assert_eq!(status(&desk, &path).await, 403, "{role} {path}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(status(&desk, &path).await, 403, "{role}, question {n}");
         }
         // Nobody named is not everybody.
         let all = desk.get("/v1/billing/accounts").await;
