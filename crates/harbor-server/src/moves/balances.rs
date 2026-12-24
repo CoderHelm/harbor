@@ -56,8 +56,7 @@ pub(crate) async fn keep(db: &mut PgConnection, batch: Uuid, source: &str, all: 
          FROM jsonb_to_recordset($3) r(key text, old_id text, payer_file text, payer_key text, club_key text, currency text, amount_text text, amount_minor bigint, file text, line bigint, cause text, why text)
          LEFT JOIN platform.import_record c ON c.source = $1 AND c.file = 'clubs' AND c.source_key = r.club_key
          LEFT JOIN platform.import_record p ON p.source = $1 AND p.file = 'people' AND r.payer_file = 'people' AND p.source_key = r.payer_key
-         WHERE NOT (platform.harbor_began(c.target_id, p.target_id) AND (billing.charged_here(c.target_id, $2)
-           OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.club_id = c.target_id AND h.person_id = p.target_id AND h.ended_at IS NULL AND h.charge_from IS NOT NULL)))
+         WHERE NOT (platform.harbor_began(c.target_id, p.target_id) AND (platform.runner(c.target_id, 'payments', p.target_id) IS NOT NULL OR billing.charged_here(c.target_id, $2)))
          ON CONFLICT (source, key) DO UPDATE SET batch_id = excluded.batch_id, file = excluded.file, line = excluded.line, cause = excluded.cause, why = excluded.why, gone_at = NULL
          RETURNING b.key",
     )

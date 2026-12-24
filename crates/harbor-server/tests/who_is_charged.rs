@@ -54,6 +54,30 @@ const CREDIT_NOT_ASKED: &str = "SET LOCAL session_replication_role = replica;
   INSERT INTO platform.balance_out (id, source, key, batch_id, old_id, payer_file, payer_key, club_key, currency, amount_text, amount_minor, file, line, cause, why)
     VALUES (NEW, 'old', 'b1', NEW, 'b1', 'people', 'ada', 'N', 'USD', '-20.00', -2000, 'balances', 2, 'as_of', 'as_of is not a date.');
   SET LOCAL session_replication_role = origin";
+/// The club has switched and nobody has confirmed it, and credit of Ada's did not come in meanwhile.
+const CREDIT_NOT_SAID: &str = "INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), CLUB, 'payments', 'here');
+  SET LOCAL session_replication_role = replica;
+  INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, batch_id)
+    VALUES ('old', 'clubs', 'N', '', CLUB, 1, NEW), ('old', 'people', 'ada', '', ADA, 1, NEW);
+  INSERT INTO platform.balance_out (id, source, key, batch_id, old_id, payer_file, payer_key, club_key, currency, amount_text, amount_minor, file, line, cause, why)
+    VALUES (NEW, 'old', 'b1', NEW, 'b1', 'people', 'ada', 'N', 'USD', '-5.00', -500, 'balances', 2, 'as_of', 'as_of is not a date.');
+  SET LOCAL session_replication_role = origin";
+/// Credit of Ada's did not come in, and its row names a club that Harbor does not know. Harbor charges at this one.
+const CREDIT_SOMEWHERE: &str = "INSERT INTO platform.run_by (id, club_id, area, runner, charge_from) VALUES (gen_random_uuid(), CLUB, 'payments', 'here', now());
+  SET LOCAL session_replication_role = replica;
+  INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, batch_id)
+    VALUES ('old', 'clubs', 'N', '', CLUB, 1, NEW), ('old', 'people', 'ada', '', ADA, 1, NEW);
+  INSERT INTO platform.balance_out (id, source, key, batch_id, old_id, payer_file, payer_key, club_key, currency, amount_text, amount_minor, file, line, cause, why)
+    VALUES (NEW, 'old', 'b1', NEW, 'b1', 'people', 'ada', 'Z', 'USD', '-5.00', -500, 'balances', 2, 'as_of', 'as_of is not a date.');
+  SET LOCAL session_replication_role = origin";
+/// The same, and nobody has confirmed that Harbor charges.
+const CREDIT_SOMEWHERE_NOT_SAID: &str = "INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), CLUB, 'payments', 'here');
+  SET LOCAL session_replication_role = replica;
+  INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, batch_id)
+    VALUES ('old', 'clubs', 'N', '', CLUB, 1, NEW), ('old', 'people', 'ada', '', ADA, 1, NEW);
+  INSERT INTO platform.balance_out (id, source, key, batch_id, old_id, payer_file, payer_key, club_key, currency, amount_text, amount_minor, file, line, cause, why)
+    VALUES (NEW, 'old', 'b1', NEW, 'b1', 'people', 'ada', 'Z', 'USD', '-5.00', -500, 'balances', 2, 'as_of', 'as_of is not a date.');
+  SET LOCAL session_replication_role = origin";
 
 /// What is written down.
 enum Write {
@@ -106,6 +130,13 @@ const RULES: &[(&str, Write, Option<&str>)] = &[
     (CREDIT_NOT_ASKED, Payment("card", "sent", "run"), Some("HB027")),
     (CREDIT_NOT_ASKED, Payment("card", "unknown", "staff"), Some("HB027")),
     (CREDIT_NOT_ASKED, Payment("cash", "paid", "staff"), None),
+    (CREDIT_NOT_SAID, Bill("invoice", true), Some("HB027")),
+    (CREDIT_NOT_SAID, Payment("card", "sent", "run"), Some("HB027")),
+    (CREDIT_NOT_SAID, Payment("cash", "paid", "staff"), None),
+    (CREDIT_SOMEWHERE, Bill("invoice", true), None),
+    (CREDIT_SOMEWHERE, Payment("card", "sent", "run"), None),
+    (CREDIT_SOMEWHERE_NOT_SAID, Bill("invoice", true), Some("HB027")),
+    (CREDIT_SOMEWHERE_NOT_SAID, Payment("card", "sent", "run"), Some("HB027")),
 ];
 
 /// How things are, and what the three questions say: whether Harbor is the one that bills Ada, now or later, whether a
@@ -118,6 +149,9 @@ const QUESTIONS: &[(&str, (bool, bool, bool))] = &[
     (ONLY_ADA, (true, true, true)),
     (CREDIT, (true, true, false)),
     (CREDIT_NOT_ASKED, (true, true, false)),
+    (CREDIT_NOT_SAID, (true, false, false)),
+    (CREDIT_SOMEWHERE, (true, true, true)),
+    (CREDIT_SOMEWHERE_NOT_SAID, (true, false, false)),
 ];
 
 fn sql(text: &str) -> AssertSqlSafe<String> {

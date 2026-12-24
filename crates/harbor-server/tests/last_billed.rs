@@ -178,7 +178,29 @@ async fn an_export_says_never_only_where_harbor_knows_it(pool: PgPool) {
     };
     change(format!("UPDATE memberships.membership SET billed_through = NULL WHERE id = {one}")).await;
     assert_eq!(days().await, [String::new(), before.clone()], "nobody said it");
+    // Loading Harbor's own files answers nothing, so it still waits for a person.
+    let (own, _) = harbor::export::folder(&pool).await.unwrap();
+    let waits = async |name: &str| {
+        let again = run_folder(&app, &own, name, false, &actor()).await.unwrap();
+        assert_eq!(again.state, "done", "{:?}", again.failure);
+        let refused = refused(&pool, again.id).await;
+        assert!(refused.len() == 1 && refused[0].1.starts_with("billed_through is empty"), "{refused:?}");
+        held(&pool).await
+    };
+    let ada = ("Ada".to_string(), Some(first - Days::new(1)));
+    assert_eq!(waits("own").await, [ada.clone(), ("Ben".to_string(), None)]);
+    assert_eq!(days().await, [String::new(), before.clone()]);
     // Sold here, and not billed yet.
     change("DELETE FROM platform.import_record WHERE file = 'memberships' AND source_key = 'M-Ben'".into()).await;
     assert_eq!(days().await, [before, "never".to_string()]);
+    // On an empty install it stays out until somebody has said it.
+    sqlx::raw_sql(
+        "SET session_replication_role = replica;
+         TRUNCATE platform.club, people.person, catalog.plan, platform.import_batch, platform.audit_log CASCADE;
+         RESET session_replication_role;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(waits("empty").await, [ada]);
 }
