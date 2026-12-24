@@ -15978,7 +15978,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor.",
+        "summary": "Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor.\nWho runs the payments of a club is listed for `billing.read`, and with `person_id` for `accounts.read`.",
         "operationId": "listRunBy",
         "parameters": [
           {

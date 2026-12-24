@@ -5,6 +5,7 @@ const roles = ["Club manager", "Front desk", "Member services", "Finance", "Sche
 /** Pages somebody does not find in the menu although all they read is open to them, and why. */
 const open: Record<string, string> = {
   "/": "It is about how the clubs stand. Whoever looks after members opens Harbor with them, and what it says about money is left out by the server.",
+  "/settings/clubs": "It lists the names of the clubs, which everybody who works at one reads for the choice at the top. The page is for adding clubs, and that is refused.",
   "/weekly": "Everything on it is for changing the usual week. What comes of it is in the calendar.",
   "/schedule-setup": "Everything on it is for changing how classes are booked.",
 };
@@ -25,7 +26,7 @@ async function entries(page: Page) {
 }
 
 /** What a page reads from the server when it opens, and everything it asked for that was refused. */
-async function reads(page: Page, to: string) {
+async function reads(page: Page, to: string): Promise<{ gets: Set<string>; refused: string[] }> {
   const gets = new Set<string>(), refused: string[] = [];
   const hear = (r: Response) => {
     const at = new URL(r.url()), path = at.pathname + at.search, method = r.request().method();
@@ -42,6 +43,16 @@ async function reads(page: Page, to: string) {
   return { gets, refused };
 }
 
+/** The same, once with all clubs chosen at the top and once with one, since many pages ask for more about one club. */
+async function readsBoth(page: Page, to: string, club: string) {
+  const all = await reads(page, to);
+  await page.evaluate((id) => localStorage.setItem("harbor-club", id), club);
+  const one = await reads(page, to);
+  await page.evaluate(() => localStorage.removeItem("harbor-club"));
+  return { gets: new Set([...all.gets, ...one.gets]), refused: [...all.refused, ...one.refused] };
+}
+
+const change = (data: object) => ({ headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data });
 const barred = (page: Page) => page.getByRole("heading", { name: "You cannot see this page" });
 
 /** Somebody who pays for a membership of their own and owes for it, so every page about a member has something to show. */
@@ -58,26 +69,35 @@ async function payer(page: Page) {
 test("the menu shows a role what the server lets it read, and nothing else", async ({ browser, page }) => {
   test.setTimeout(900_000);
   await signIn(page);
+  const club = (await (await page.request.get("/v1/clubs")).json())[0].id as string;
   const every = await entries(page), frame = (await reads(page, "/account")).gets, member = await payer(page);
   const asks = new Map<string, string[]>();
-  for (const to of every) asks.set(to, [...(await reads(page, to)).gets].filter((path) => !frame.has(path)));
+  for (const to of every) asks.set(to, [...(await readsBoth(page, to, club)).gets].filter((path) => !frame.has(path)));
 
   const known = (await (await page.request.get("/v1/roles")).json()).roles as { id: string; name: string }[];
   for (const role of roles) {
     const email = `${role.toLowerCase().replaceAll(" ", ".")}.${Date.now().toString(36)}@tidewater.example.com`;
-    const invited = await page.request.post("/v1/staff", {
-      headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() },
-      data: { name: role, email, way: "link", roles: [{ role_id: known.find((r) => r.name === role)!.id, clubs: null }] },
-    });
+    const invited = await page.request.post("/v1/staff", change({ name: role, email, way: "link", roles: [{ role_id: known.find((r) => r.name === role)!.id, clubs: null }] }));
     expect(invited.status(), await invited.text()).toBe(201);
+    if (role === "Coach") {
+      const linked = await page.request.post("/v1/instructors", change({ name: "Theo Marsh", club_ids: [club], staff_email: email }));
+      expect(linked.status(), await linked.text()).toBe(201);
+    }
     const theirs = await (await browser.newContext({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 900 } })).newPage();
     await signIn(theirs, email, role);
     const shown = await entries(theirs);
     for (const to of shown) {
-      expect.soft((await reads(theirs, to)).refused, `${role}: ${to} is in the menu`).toEqual([]);
+      expect.soft((await readsBoth(theirs, to, club)).refused, `${role}: ${to} is in the menu`).toEqual([]);
       expect.soft(await barred(theirs).count(), `${role}: ${to} is in the menu, and does not open`).toBe(0);
     }
     for (const to of Object.keys(open).filter((to) => !shown.includes(to))) expect.soft((await reads(theirs, to)).refused, `${role}: ${to} by its address`).toEqual([]);
+
+    for (const to of ["/settings/clubs", "/settings/clubs/new"]) {
+      await reads(theirs, to);
+      await expect.soft(barred(theirs), `${role}: ${to}`).toBeVisible();
+    }
+    const added = await theirs.request.post("/v1/clubs", change({ name: "Tidewater East", time_zone: "America/New_York", currency: "USD", country: "US" }));
+    expect.soft(added.status(), `${role} adds a club`).toBe(403);
 
     // One link of each kind on the pages of a member opens, and no page asks for what the role may not see.
     const links = new Map<string, string>();

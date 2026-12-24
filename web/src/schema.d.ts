@@ -4859,7 +4859,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor. */
+        /**
+         * Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor.
+         *     Who runs the payments of a club is listed for `billing.read`, and with `person_id` for `accounts.read`.
+         */
         get: operations["listRunBy"];
         put?: never;
         post?: never;

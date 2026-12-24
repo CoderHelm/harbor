@@ -190,3 +190,54 @@ async fn billing_a_club_takes_seeing_it_and_a_key_keeps_what_it_was_given(pool: 
     let worked_out = key.send("POST", "/v1/billing/runs", Some(run)).await;
     assert_eq!(worked_out.status, 202, "{}", worked_out.body);
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn who_charges_a_club_is_said_to_whoever_sees_its_billing(pool: PgPool) {
+    let w = billed(pool).await;
+    let who = person(&w, 1).await;
+    for area in ["people", "payments"] {
+        sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, $2, 'there')")
+            .bind(w.club)
+            .bind(area)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+    let areas = |said: Value| said.as_array().unwrap().iter().map(|r| r["area"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let (club, one) = (format!("/v1/run-by?club_id={}", w.club), format!("/v1/run-by?club_id={}&person_id={who}", w.club));
+    for (role, of_club, of_one) in [
+        ("Front desk", vec!["people"], vec!["payments", "people"]),
+        ("Member services", vec!["people"], vec!["payments", "people"]),
+        ("Schedule manager", vec!["people"], vec!["people"]),
+        ("Finance", vec!["payments", "people"], vec!["payments", "people"]),
+    ] {
+        let them = as_role(&w, role).await;
+        assert_eq!(areas(them.get(&club).await.body), of_club, "{role}, the club");
+        assert_eq!(areas(them.get(&one).await.body), of_one, "{role}, one member");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn moving_the_payments_of_a_club_is_refused_to_whoever_sees_one_member(pool: PgPool) {
+    let w = billed(pool).await;
+    for role in ["Front desk", "Member services", "Schedule manager", "Read only", "Coach"] {
+        let them = as_role(&w, role).await;
+        for part in [
+            "proving",
+            "proving/methods",
+            "proving/methods.csv",
+            "method-links",
+            "billing",
+            "moving/ready",
+            "moving/open",
+            "moving/exceptions",
+            "moving/payments",
+            "moving/pays-with",
+            "moving/last-run",
+            "moving/to-send.csv",
+        ] {
+            assert_eq!(status(&them, &format!("/v1/clubs/{}/{part}", w.club)).await, 403, "{role}: {part}");
+        }
+        assert_eq!(status(&them, "/v1/billing/nobody-charges").await, 403, "{role}");
+    }
+}
