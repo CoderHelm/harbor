@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import api, { ask, Failure } from "../api";
 import { useKept } from "../kept";
 import { useClub } from "../club";
-import { age, count, money, phone } from "../format";
+import { age, count, many, money, phone } from "../format";
 import { useMay } from "../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Search, stateWord, Views } from "../ui";
 import { wrongIn } from "./memberships/saving";
@@ -41,7 +41,7 @@ export function Members() {
   const rows = people.data?.pages.flatMap((p) => p.people) ?? [];
   const total = people.data?.pages[0]?.count ?? 0;
   const address = (value: string) => { const q = new URLSearchParams(query); if (value) q.set("standing", value); else q.delete("standing"); return `/members${q.size ? `?${q}` : ""}`; };
-  const about = at ? everyone && `${everyone} people belong to ${at.name}.` : totals && `${count(totals.people)} people in ${count(working.clubs.length)} clubs.`;
+  const about = at ? everyone && `${everyone} people belong to ${at.name}.` : totals && `${count(totals.people)} people in ${many(working.clubs.length, "club")}.`;
   const nobody = !rows.length && !search && !standing && !club;
   return (
     <Page title="Members" about={!nobody && about} actions={<>{!nobody && sells && <LinkButton to="/members/join">Sell a membership</LinkButton>}{writes && <Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}</>}>

@@ -52,7 +52,7 @@ test("the menu shows a role what the server lets it read, and nothing else", asy
     const email = `${role.toLowerCase().replaceAll(" ", ".")}.${Date.now().toString(36)}@tidewater.example.com`;
     const invited = await page.request.post("/v1/staff", {
       headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() },
-      data: { name: role, email, way: "password", roles: [{ role_id: known.find((r) => r.name === role)!.id, clubs: null }] },
+      data: { name: role, email, way: "link", roles: [{ role_id: known.find((r) => r.name === role)!.id, clubs: null }] },
     });
     expect(invited.status(), await invited.text()).toBe(201);
     const theirs = await (await browser.newContext({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 900 } })).newPage();
