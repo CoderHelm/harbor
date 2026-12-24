@@ -27,28 +27,32 @@ Three permissions share the work on memberships:
 
 | Permission | What it lets somebody do | Who begins with it |
 | --- | --- | --- |
-| Sell and freeze memberships | Sell a plan at its price, freeze as the terms allow, end a freeze | Front desk, Member services, Club manager |
-| Change terms, prices and end memberships | Every other change, and a price set by hand | Member services, Club manager |
-| Allow exceptions to the rules | Go ahead when the terms say no | Club manager |
+| **Memberships**, Sell and freeze | Sell a plan at its price, freeze as the terms allow, end a freeze | Front desk, Member services, Club manager |
+| **Memberships**, Change and end | Every other change, and a price set by hand | Member services, Club manager |
+| **Memberships**, Allow exceptions | Go ahead when the terms say no | Club manager |
 
 Two permissions share the look at money:
 
 | Permission | What it lets somebody see | Who begins with it |
 | --- | --- | --- |
-| See one member's balance, bills and payments | The **Payments** page of a member, and their invoices | Front desk, Member services, Read only, Finance, Club manager |
-| See billing for the whole club | Everything under **Billing**, lists of who owes, and totals. It includes the first one | Finance, Club manager |
+| **Money**, One member's bills | The **Payments** page of a member, and their invoices | Front desk, Member services, Read only, Finance, Club manager |
+| **Money**, The club's billing | Everything under **Billing**, lists of who owes, and totals. It includes the first one | Finance, Club manager |
 
-See reports about whole clubs lets somebody read how many joined, cancelled and came to classes. Each report also takes the permission for what it counts, so Finance sees memberships, Schedule manager sees class attendance, and Club manager sees both.
+**Data**, Reports lets somebody read how many joined, cancelled and came to classes. Each report also takes the permission for what it counts, so Finance sees memberships, Schedule manager sees class attendance, and Club manager sees both.
 
 An update of Harbor never changes what your people can do without asking. When a new permission would suit a role, or a role can do more than its work needs, **Roles** asks you once. Until you answer, the role stays as it is.
 
 ## Create a role
 
 1. Open **Settings**, **Roles** and press **Add a role**.
-2. Give it a name, and tick what it can do.
+2. Give it a name, and tick what it can do. Each area has its own row. Rest on a tick to read all of what it means.
 3. Press **Add role**, and give it to people under **Staff**.
 
 A change to a role works from the next click of everybody who has it.
+
+## Compare roles
+
+Press **Compare roles** on **Roles** and choose two to four. Harbor shows first what one of them can do and another cannot.
 
 ## Check a person's permissions
 

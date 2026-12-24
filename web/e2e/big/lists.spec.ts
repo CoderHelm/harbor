@@ -471,3 +471,36 @@ test("who owes stands by currency, with the sums in one line below", async ({ pa
   await expect(page.getByRole("columnheader", { name: "Owes" })).toContainText("EUR first");
   await expect(row(page, 1).locator('[data-col="owes"]')).toContainText("€");
 });
+
+test("what a role can do is on one screen", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/settings/roles/role-finance");
+  await expect(page.getByRole("heading", { name: "Can do 7 of 31" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save role" })).toBeInViewport({ ratio: 1 });
+  expect(await problems(page)).toEqual([]);
+  await page.getByRole("group", { name: "Members", exact: true }).getByRole("checkbox", { name: "Edit" }).check();
+  await expect(page.getByRole("heading", { name: "Can do 8 of 31" })).toBeVisible();
+  await expect(page.getByText("Edit members")).toBeVisible();
+  await page.goto("/settings/roles/compare?roles=role-manager,role-desk,role-finance,role-sales");
+  await expect(page.getByRole("table").getByRole("columnheader")).toHaveCount(4);
+  await expect(page.getByRole("row", { name: /^See members and contact details/ })).toHaveCount(0);
+  await page.getByRole("checkbox", { name: "Also show what they have in common" }).check();
+  await expect(page.getByRole("row", { name: /^See members and contact details/ })).toBeVisible();
+});
+
+test("a tick stands on the middle of the first line of its words", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  for (const width of [1440, 390]) for (const path of ["/settings/roles/role-finance", "/settings/keys/new"]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(path);
+    await expect(page.locator("label > input[type=checkbox]").nth(9)).toBeVisible();
+    const off = await page.locator("label > input[type=checkbox]").evaluateAll((all) => all.map((tick) => {
+      const box = tick.getBoundingClientRect(), words = document.createRange(), text = document.createTreeWalker(tick.parentElement!, NodeFilter.SHOW_TEXT);
+      words.selectNodeContents(text.nextNode()!);
+      const line = [...words.getClientRects()].find((r) => r.width > 0)!;
+      return Math.abs(box.top + box.height / 2 - line.top - line.height / 2);
+    }));
+    expect(Math.max(...off), `${path} at ${width}`).toBeLessThanOrEqual(1);
+  }
+});

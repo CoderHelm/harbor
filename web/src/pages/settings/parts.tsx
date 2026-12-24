@@ -3,8 +3,8 @@ import { type ReactNode, useEffect, useState } from "react";
 import api, { ask, type Schemas } from "../../api";
 import { clock } from "../../format";
 import type { Session } from "../../session";
-import { Button, Choose, Effect, Labelled, TextButton, Tick } from "../../ui";
-import { clubNames, full, grouped, guarded, right, sensitive, type Clubs, why } from "./rights";
+import { Button, Choose, Effect, Labelled, Section, TextButton, Tick } from "../../ui";
+import { briefly, clubNames, full, grouped, guarded, right, sensitive, type Clubs, why } from "./rights";
 
 export type Staff = Schemas["StaffMember"];
 export type Role = Schemas["Role"];
@@ -28,6 +28,8 @@ export function when(text: string | null | undefined, never = "Never") {
   if (days === 1) return "Yesterday";
   return (at.getFullYear() === now.getFullYear() ? near : far).format(at);
 }
+
+export const Yes = () => <svg className="yes" width="18" height="18" viewBox="0 0 18 18" role="img" aria-label="Yes"><path d="M3.500 9.500l3.600 3.600L14.500 5" fill="none" stroke="currentColor" strokeWidth="2.200" /></svg>;
 
 /** Something to paste elsewhere, exactly as it is. */
 export function Copy({ label, text, hint }: { label: string; text: string; hint?: string }) {
@@ -114,6 +116,25 @@ type Change = { permission: string; at: string[] | null };
 export function Changes({ name, gains, loses, clubs }: { name: string; gains: Change[]; loses: Change[]; clubs: Club[] }) {
   const said = (title: string, list: Change[]) => list.length > 0 && <Effect title={title}><ul>{list.map((c) => <li key={c.permission}>{right(c.permission)}{c.at && <span className="quiet">, {clubNames(c.at, clubs)}</span>}</li>)}</ul></Effect>;
   return <>{said(`${name} will be able to`, gains)}{said(`${name} will no longer be able to`, loses)}</>;
+}
+
+/** What a role can do: an area in each row, its rights side by side. Without onChange it only shows them. */
+export function RoleTable({ every, chosen, onChange, session }: { every: string[]; chosen: string[]; onChange?: (p: string[]) => void; session?: Session }) {
+  const has = (p: string) => Boolean(session && p in session.permissions), lacks = onChange && every.some((p) => !has(p));
+  return (
+    <Section title={`Can do ${every.filter((p) => chosen.includes(p)).length} of ${every.length}`}>
+      {lacks && <p className="quiet">What is grey you cannot give, because you do not have it yourself.</p>}
+      <div className="areas">
+        {grouped(every).map((g) => (
+          <div key={g.group} role="group" aria-label={g.group}>
+            <b aria-hidden="true">{g.group}</b>
+            {onChange ? <div>{g.items.map(([p, words]) => <label key={p} className="tick" title={words}><input type="checkbox" disabled={!has(p) && !chosen.includes(p)} checked={chosen.includes(p)} onChange={(e) => onChange(e.target.checked ? [...chosen, p] : chosen.filter((x) => x !== p))} />{briefly(p)}</label>)}</div>
+              : <ul>{g.items.map(([p, words]) => <li key={p} title={words} className={chosen.includes(p) ? "tick" : "tick not"}>{chosen.includes(p) ? <Yes /> : <i aria-hidden="true" />}<span>{briefly(p)}{!chosen.includes(p) && <span className="hidden">, no</span>}</span></li>)}</ul>}
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
 }
 
 /** Rights to choose from. Those the person choosing does not hold cannot be given away. */

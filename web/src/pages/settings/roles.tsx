@@ -7,13 +7,12 @@ import { useClub } from "../../club";
 import { count, many } from "../../format";
 import { among, find } from "../../lists";
 import { type Session, useSession } from "../../session";
-import { Button, type Col, Dialog, Empty, Failed, Field, LinkButton, Loading, Page, PickerField, Rows, Section, Tick, toast, useFirstWrong, useLine } from "../../ui";
-import { canGive, Changes, RightsPicker, type Role, useClubs, useRoles, useStaff } from "./parts";
+import { Button, type Col, Dialog, Empty, Failed, Field, LinkButton, Loading, Page, PickerField, Rows, Tick, toast, useFirstWrong, useLine } from "../../ui";
+import { canGive, Changes, type Role, RoleTable, useClubs, useRoles, useStaff, Yes } from "./parts";
 import { clubNames, grouped, right, why } from "./rights";
 
 const people = (r: Role) => `${many(r.people, "person", "people")}${r.groups ? ` and ${many(r.groups, "group")}` : ""}`;
 const everywhere = (s?: Session) => s?.permissions["staff.manage"] === null;
-const Yes = () => <svg className="yes" width="18" height="18" viewBox="0 0 18 18" role="img" aria-label="Yes"><path d="M3.500 9.500l3.600 3.600L14.500 5" fill="none" stroke="currentColor" strokeWidth="2.200" /></svg>;
 
 /** Every right in its group, with columns that say who has it. */
 function Matrix({ label, head, every, cells, plain }: { label: string; head: ReactNode; every: string[]; cells: (permission: string) => ReactNode[]; plain?: boolean }) {
@@ -64,7 +63,7 @@ const columns: Col<Role>[] = [
 ];
 const by = { name: (r: Role) => r.name, people: (r: Role) => r.people, groups: (r: Role) => r.groups };
 
-/** Two or three roles side by side, first with what one can do and another cannot. */
+/** Two to four roles side by side, first with what one can do and another cannot. */
 export function Compare() {
   const [query, setQuery] = useSearchParams(), roles = useRoles(), [whole, setWhole] = useState(false);
   const all = roles.data?.roles ?? [], find = useMemo(() => among("roles", (roles.data?.roles ?? []).map((r) => ({ id: r.id, name: r.name }))), [roles.data]);
@@ -76,7 +75,7 @@ export function Compare() {
       {roles.error ? <Failed error={roles.error} again={() => roles.refetch()} /> : !roles.data ? <Loading rows={12} /> : (
         <>
           <div className="narrow over-table">
-            <PickerField label="Roles" hint="Two or three." many find={find} value={chosen.map((r) => r.id)} onChange={(ids) => setQuery(ids.length ? { roles: ids.slice(-3).join(",") } : {}, { replace: true })} />
+            <PickerField label="Roles" hint="Two to four." many find={find} value={chosen.map((r) => r.id)} onChange={(ids) => setQuery(ids.length ? { roles: ids.slice(-4).join(",") } : {}, { replace: true })} />
             {chosen.length > 1 && <Tick label="Also show what they have in common" checked={whole} onChange={(e) => setWhole(e.target.checked)} />}
           </div>
           {chosen.length > 1 && (every.length ? <Matrix plain label="Roles side by side" every={every} cells={(p) => chosen.map((r) => has(r, p))} head={chosen.map((r) => <th key={r.id} scope="col"><Link to={`/settings/roles/${r.id}`}>{r.name}</Link><small>{people(r)}</small></th>)} /> : <p>These roles can do the same.</p>)}
@@ -121,7 +120,7 @@ function Fixed({ role, every, session }: { role: Role; every: string[]; session?
   return (
     <Page title={role.name} about={role.about} actions={copy(role, session)}>
       <p>{role.everything ? "This role can do everything at every club, and Harbor always keeps it." : "You can see this role and not change it, because it can do more than you can or reaches every club."}</p>
-      <Matrix plain label={`What ${role.name} can do`} every={every} head={<th scope="col">{role.name}</th>} cells={(p) => [role.everything || role.permissions.includes(p)]} />
+      <RoleTable every={every} chosen={role.everything ? every : role.permissions} />
     </Page>
   );
 }
@@ -151,23 +150,25 @@ function Edit({ role, from, every, session }: { role?: Role; from?: Role; every:
   const holders = role && (role.people || role.groups) ? people(role) : undefined;
   const submit = (e: FormEvent) => { e.preventDefault(); if (role && !changed) go("/settings/roles"); else if (!save.isPending) save.mutate(); };
   return (
-    <Page title={role ? role.name : "Add a role"} about={role && (holders ? `${holders} ${role.people + role.groups === 1 ? "has" : "have"} this role.` : "Nobody has this role.")} actions={role && copy(role, session)}>
+    <Page title={role ? role.name : "Add a role"} about={role && (holders ? `${holders} ${role.people + role.groups === 1 ? "has" : "have"} this role.` : "Nobody has this role.")} actions={role && <><Button kind="plain" onClick={() => { remove.reset(); setRemoving(true); }}>Delete role</Button>{copy(role, session)}</>}>
       {role && asks(role) && <Offer role={role} />}
-      <form className="narrow" noValidate ref={top} onSubmit={submit}>
-        <Field label="Name" value={form.name} error={wrong("name")} maxLength={80} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <Field label="What it is for" optional value={form.about} error={wrong("about")} onChange={(e) => setForm({ ...form, about: e.target.value })} />
-        <Section title="Can do">{wrong("permissions") && <p className="wrong" role="alert">{wrong("permissions")}</p>}<RightsPicker every={every} chosen={form.permissions} session={session} onChange={(permissions) => setForm({ ...form, permissions })} /></Section>
+      <form className="one-role" noValidate ref={top} onSubmit={submit}>
+        <div className="two">
+          <Field label="Name" value={form.name} error={wrong("name")} maxLength={80} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <Field label="What it is for" optional value={form.about} error={wrong("about")} onChange={(e) => setForm({ ...form, about: e.target.value })} />
+        </div>
+        {wrong("permissions") && <p className="wrong" role="alert">{wrong("permissions")}</p>}
+        <RoleTable every={every} chosen={form.permissions} session={session} onChange={(permissions) => setForm({ ...form, permissions })} />
         {holders && <Changes name={`Everyone with ${role!.name}`} gains={diff(form.permissions, start.permissions)} loses={diff(start.permissions, form.permissions)} clubs={clubs.data ?? []} />}
         {save.error && !wrong("name") && !wrong("about") && !wrong("permissions") && <Failed error={save.error} />}
         <div className="actions end"><LinkButton to="/settings/roles">Cancel</LinkButton><Button type="submit" kind="main" busy={save.isPending}>{role ? "Save role" : "Add role"}</Button></div>
       </form>
-      {role && <div className="narrow last"><Section title="Delete this role">{holders ? <p>First give {role.people + role.groups === 1 ? "whoever has it" : "everyone who has it"} another role.</p> : <p><Button onClick={() => { remove.reset(); setRemoving(true); }}>Delete role</Button></p>}</Section></div>}
       {removing && (
         <Dialog title={`Delete ${role!.name}?`} onClose={() => setRemoving(false)}>
           <div className="stack">
-            <p>Nobody has this role. Deleting it cannot be undone.</p>
+            <p>{holders ? `${holders} ${role!.people + role!.groups === 1 ? "has" : "have"} this role. Give them another one first.` : "Nobody has this role. Deleting it cannot be undone."}</p>
             {remove.error && <Failed error={remove.error} />}
-            <footer><Button onClick={() => setRemoving(false)}>Cancel</Button><Button kind="main" busy={remove.isPending} onClick={() => remove.mutate()}>Delete role</Button></footer>
+            <footer>{holders ? <Button onClick={() => setRemoving(false)}>Close</Button> : <><Button onClick={() => setRemoving(false)}>Cancel</Button><Button kind="main" busy={remove.isPending} onClick={() => remove.mutate()}>Delete role</Button></>}</footer>
           </div>
         </Dialog>
       )}

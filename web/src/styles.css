@@ -111,11 +111,12 @@ textarea { display: block; height: auto; padding-block: 8px !important; resize: 
 select { appearance: none; padding-right: 36px; text-overflow: ellipsis; background-image: url("./ui/down.svg"); background-position: right 12px center; background-repeat: no-repeat; }
 :is(input:not([type="checkbox"], [type="radio"]), select, textarea):focus-visible { outline: 2px solid var(--blue); outline-offset: -1px; border-radius: var(--radius); }
 :is(input, select, textarea)[aria-invalid] { border-color: var(--red); }
-input:is([type="checkbox"], [type="radio"]) { flex: none; width: 18px; height: 18px; accent-color: var(--blue); }
+input:is([type="checkbox"], [type="radio"]) { --box: 18px; flex: none; width: var(--box); height: var(--box); margin: calc((1lh - var(--box)) / 2) 0; accent-color: var(--blue); }
 form { display: grid; gap: 16px; }
 .field { display: grid; gap: 6px; align-content: start; min-width: 0; } .field > label { color: var(--ink); font-weight: 600; } .field > label small { display: inline; } .hint { font-size: .8125rem; line-height: 1.125rem; color: var(--mute); } .wrong { font-size: .8125rem; line-height: 1.125rem; color: var(--red); font-weight: 600; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.tick { display: flex; align-items: center; gap: 10px; min-height: calc(var(--control) - 4px); }
+/* The middle of the box is the middle of the first line of its words */
+.tick { display: flex; align-items: flex-start; gap: 10px; min-height: calc(var(--control) - 4px); padding-block: calc((var(--control) - 4px - 1lh) / 2); }
 .money-field, .date-field, .person-field { position: relative; display: block; } .money-field { width: 180px; } .date-field { width: 220px; max-width: 100%; } .two .date-field { width: auto; }
 .money-field > span { position: absolute; inset: 0 auto 0 12px; display: flex; align-items: center; color: var(--mute); } .field .money-field input { padding-left: 40px; text-align: right; } .field :is(.date-field:has(button), .person-field) input { padding-right: 44px; } :is(.date-field, .person-field) > .icon-button { position: absolute; right: 2px; top: 2px; width: calc(var(--control) - 4px); height: calc(var(--control) - 4px); }
 .quick { display: flex; flex-wrap: wrap; gap: 4px 20px; }
@@ -160,8 +161,6 @@ tbody th > .link { color: inherit; }
 .lines strong, .plain-rows b { font-weight: 500; }
 .section > p + .lines { margin-top: 14px; border-top: 1px solid var(--line); }
 .links .menu > a { color: inherit; font-weight: inherit; } .links .menu > a:hover { text-decoration: none; }
-/* A tick stands beside the first line of its words */
-.tick { align-items: flex-start; padding-block: calc((var(--control) - 4px - 1.25rem) / 2); } .tick > input { margin-top: 1px; }
 /* A dialog can be asked for from a cell at the right */
 dialog { text-align: left; white-space: normal; }
 .dialog-body > :is(footer, .actions:last-child) { margin-top: 24px; } .dialog-body :is(form, .stack, div) > .actions:last-child, .dialog-body > .actions:last-child { justify-content: flex-end; }
