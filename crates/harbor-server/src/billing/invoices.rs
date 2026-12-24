@@ -893,7 +893,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     caller.need_any(&["accounts.read"])?;
     let mut db = app.pool.acquire().await?;
     let invoice = one(&mut db, id).await?;
-    caller.need_of(accounts::shown_by(&mut db, invoice.account_id).await?, invoice.club_id, "invoice")?;
+    caller.need_of(accounts::shown_by(&mut db, invoice.row.account_id).await?, invoice.club_id, "invoice")?;
     Ok(Json(invoice))
 }
 
