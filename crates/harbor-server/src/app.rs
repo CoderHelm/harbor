@@ -204,6 +204,9 @@ impl App {
         if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
             tracing::error!(error = %e, "could not follow the pages payers have open");
         }
+        if let Err(e) = Box::pin(billing::debts::refresh(self)).await {
+            tracing::error!(error = %e, "could not look again at who needs somebody");
+        }
         let fed = Box::pin(feeds::look(self)).await;
         if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
             tracing::error!(error = %e, "could not ask the card readers");

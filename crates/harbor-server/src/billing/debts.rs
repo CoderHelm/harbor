@@ -133,7 +133,7 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
             tracing::error!(%case, error = %e, "the steps of a debt could not be taken");
         }
     }
-    Ok(())
+    compare(app, club).await
 }
 
 async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> {
@@ -391,9 +391,7 @@ fn rows() -> String {
          CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) t
          CROSS JOIN LATERAL (SELECT coalesce((SELECT grace_days FROM billing.club_settings WHERE club_id = c.id), 3) AS days) g
          LEFT JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL
-         LEFT JOIN LATERAL (SELECT CASE WHEN b.reason IS NULL THEN p.state ELSE 'returned' END AS state, coalesce(nullif(b.reason, ''), p.decline_text) AS text, p.created_at FROM billing.payment p
-           LEFT JOIN LATERAL (SELECT coalesce(reason, '') AS reason FROM billing.dispute WHERE payment_id = p.id AND state = 'lost' ORDER BY id DESC LIMIT 1) b ON true
-           WHERE p.account_id = a.id AND p.how IN ('card', 'bank') AND p.cause <> 'history' ORDER BY p.id DESC LIMIT 1) l ON true
+         LEFT JOIN LATERAL billing.last_try(a.id) l ON true
          CROSS JOIN LATERAL (SELECT billing.overdue(a.id, t.today + 1) AS due_minor, coalesce(l.state IN ('sent', 'unknown', 'pending'), false) AS in_flight) v
          LEFT JOIN LATERAL (SELECT (billing.last_failure(a.id, d.created_at)).cause, billing.try_allowed(a.id) AS allowed, billing.not_tried(d) AS not_tried) w ON d.id IS NOT NULL
          LEFT JOIN LATERAL (SELECT s.action, s.after_days FROM billing.steps_left(d) s WHERE s.action <> 'retry' OR billing.cannot_charge(a.id, NULL, 'retry') IS NULL
@@ -408,6 +406,43 @@ fn rows() -> String {
     )
 }
 
+/// Whether a person has to do something about debt `d` of kept row `a`, where `r` counts the changes to the rules of its
+/// club. Asked again where time or the rules may have changed the answer.
+pub const NEEDS_PERSON: &str = "CASE WHEN a.sure_until > now() AND a.rules = coalesce(r.number, 0) THEN a.needs_person ELSE billing.needs_person(d) END";
+
+/// Works out again what time or new rules may have changed. Whoever reads before that asks for each one.
+pub async fn refresh(app: &App) -> Result<()> {
+    let due: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT a.account_id FROM billing.debt_case d JOIN billing.owing a ON a.account_id = d.account_id LEFT JOIN billing.owing_rules r ON r.club_id = a.club_id
+         WHERE d.state = 'open' AND ((a.sure_until <= now() AND a.sure_until > '-infinity') OR a.rules <> coalesce(r.number, 0)) ORDER BY a.account_id",
+    )
+    .fetch_all(&app.pool)
+    .await?;
+    keep(app, &due).await.map(drop)
+}
+
+/// Compares what is kept about the payers of a club with the ledger, and puts right what differs.
+async fn compare(app: &App, club: Uuid) -> Result<()> {
+    let off: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM billing.owing_off($1) AS id ORDER BY id").bind(club).fetch_all(&app.pool).await?;
+    let mended = keep(app, &off).await?;
+    if mended > 0 {
+        tracing::error!(%club, mended, "the list of who owes was not what the ledger says, and is put right");
+    }
+    Ok(())
+}
+
+/// One payer at a time, each held first as for any other change.
+async fn keep(app: &App, payers: &[Uuid]) -> Result<i64> {
+    let mut written = 0;
+    for payer in payers {
+        let mut tx = app.pool.begin().await?;
+        hold(&mut tx, *payer).await?;
+        written += sqlx::query_scalar::<_, i64>("SELECT billing.keep_owing(ARRAY[$1])").bind(payer).fetch_one(&mut *tx).await?;
+        tx.commit().await?;
+    }
+    Ok(written)
+}
+
 /// Everyone with something that is not paid. The filters find only what is being collected.
 #[utoipa::path(get, path = "/v1/billing/debts", operation_id = "findDebts", tag = "Billing", params(DebtFind), responses((status = 200, body = DebtPage)))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<DebtFind>) -> Result<Json<DebtPage>> {
@@ -415,44 +450,52 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<DebtFi
     let order = match q.sort.as_deref() {
         // Promises that were broken and debts at their last step first, then what a call can settle, then the largest.
         None | Some("" | "first") => {
-            "write_off IS NOT NULL DESC, needs_person DESC, id IS NOT NULL DESC, promised_on IS NULL DESC, (method IS NULL OR method_expired) DESC, open_minor DESC, opened_on"
+            "write_off DESC, needs_person DESC, id IS NOT NULL DESC, promised_on IS NULL DESC, no_method DESC, open_minor DESC, opened_on"
         }
         Some("amount") => "open_minor DESC, opened_on",
         Some("oldest") => "opened_on NULLS LAST, open_minor DESC",
         Some("name") => "lower(payer)",
         Some(_) => return Err(Error::invalid("sort", "That is not something debts can be sorted by.")),
     };
+    const NO_METHOD: &str = "(a.method_until IS NULL OR a.method_until < c.today)";
+    const WRITE_OFF: &str = "coalesce(d.id IN (SELECT case_id FROM billing.write_off WHERE state = 'asked'), false)";
     let filter = match q.filter.as_deref() {
         None | Some("") => "true",
-        Some("person") => "needs_person",
-        Some("promised") => "promised_on IS NOT NULL",
-        Some("no_method") => "id IS NOT NULL AND (method IS NULL OR method_expired)",
-        Some("declined") => "id IS NOT NULL AND last_state = 'declined'",
-        Some("blocked") => "id IS NOT NULL AND blocked_since IS NOT NULL",
-        Some("write_off") => "write_off IS NOT NULL",
+        Some("person") => &format!("d.id IS NOT NULL AND {NEEDS_PERSON}"),
+        Some("promised") => "d.promised_on IS NOT NULL",
+        Some("no_method") => &format!("d.id IS NOT NULL AND {NO_METHOD}"),
+        Some("declined") => "d.id IS NOT NULL AND a.declined",
+        Some("blocked") => "d.id IS NOT NULL AND EXISTS (SELECT 1 FROM billing.account b WHERE b.id = a.account_id AND b.blocked_since IS NOT NULL)",
+        Some("write_off") => WRITE_OFF,
         Some(_) => return Err(Error::invalid("filter", "That is not something debts can be filtered by.")),
     };
+    // Worked out for all of them only where the order asks for it.
+    let needs = if order.contains("needs_person") { &format!("d.id IS NOT NULL AND {NEEDS_PERSON}") } else { "false" };
+    let payer = if order.contains("payer") { PAYER } else { "NULL::text" };
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
-    let found = format!(
-        "SELECT * FROM ({}) x WHERE ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR club_id = $2) AND ($3::text IS NULL OR lower(payer) LIKE $3) AND {filter}",
-        rows()
+    let sql = format!(
+        "WITH k AS MATERIALIZED (
+           SELECT a.account_id, a.person_id, a.company_id, a.currency::text AS currency, a.open_minor, d.id, d.opened_on, d.promised_on, {NO_METHOD} AS no_method, {WRITE_OFF} AS write_off, {needs} AS needs_person, {payer} AS payer
+           FROM billing.owing a JOIN (SELECT id, (now() AT TIME ZONE time_zone)::date AS today FROM platform.club OFFSET 0) c ON c.id = a.club_id
+             LEFT JOIN billing.owing_rules r ON r.club_id = a.club_id LEFT JOIN billing.debt_case d ON d.account_id = a.account_id AND d.state = 'open'
+           WHERE a.open_minor > 0 AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND ($2::uuid IS NULL OR a.club_id = $2) AND ($3::text IS NULL OR lower({PAYER}) LIKE $3) AND {filter})
+         SELECT ARRAY(SELECT account_id FROM k ORDER BY {order}, account_id LIMIT $4 OFFSET $5), (SELECT count(*) FROM k),
+           (SELECT count(*) FROM (SELECT FROM k WHERE person_id IS NOT NULL GROUP BY person_id) x), (SELECT count(*) FROM (SELECT FROM k WHERE company_id IS NOT NULL GROUP BY company_id) x),
+           ARRAY(SELECT currency FROM k GROUP BY currency ORDER BY currency), ARRAY(SELECT sum(open_minor)::bigint FROM k GROUP BY currency ORDER BY currency)"
     );
-    let page = format!("{found} ORDER BY {order}, account_id LIMIT $4 OFFSET $5");
-    let mut debts: Vec<Debt> = sqlx::query_as(fixed(page))
+    type Found = (Vec<Uuid>, i64, i64, i64, Vec<String>, Vec<i64>);
+    let (page, count, people, companies, currencies, sums): Found = sqlx::query_as(fixed(sql))
         .bind(&clubs)
         .bind(q.club_id)
         .bind(&search)
         .bind(q.limit.unwrap_or(50).clamp(1, 200))
         .bind(q.offset.unwrap_or(0).max(0))
-        .fetch_all(&app.pool)
+        .fetch_one(&app.pool)
         .await?;
+    let mut debts: Vec<Debt> = sqlx::query_as(fixed(format!("{} WHERE a.id = ANY($1)", rows()))).bind(&page).fetch_all(&app.pool).await?;
+    debts.sort_by_key(|d| page.iter().position(|id| *id == d.account_id));
     debts.iter_mut().for_each(Debt::say);
-    let who = format!("SELECT count(DISTINCT person_id), count(DISTINCT company_id) FROM ({found}) y");
-    let (people, companies): (i64, i64) = sqlx::query_as(fixed(who)).bind(&clubs).bind(q.club_id).bind(&search).fetch_one(&app.pool).await?;
-    let sums = format!("SELECT currency, sum(open_minor)::bigint, count(*) FROM ({found}) y GROUP BY currency ORDER BY currency");
-    let sums: Vec<(String, i64, i64)> = sqlx::query_as(fixed(sums)).bind(&clubs).bind(q.club_id).bind(&search).fetch_all(&app.pool).await?;
-    let count = sums.iter().map(|s| s.2).sum();
-    let total = sums.into_iter().map(|(currency, amount_minor, _)| super::invoices::Sum { currency, amount_minor }).collect();
+    let total = currencies.into_iter().zip(sums).map(|(currency, amount_minor)| super::invoices::Sum { currency, amount_minor }).collect();
     Ok(Json(DebtPage { debts, count, people, companies, total }))
 }
 
