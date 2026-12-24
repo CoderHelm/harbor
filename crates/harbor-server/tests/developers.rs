@@ -114,7 +114,7 @@ impl World {
             Some((kind, text)) => r.header("content-type", kind).body(Body::from(text)),
             None => r.body(Body::empty()),
         };
-        let reply = router_with(self.app.clone(), self.parts.clone()).oneshot(r.unwrap()).await.unwrap();
+        let reply = router_with(crate::common::program(&self.app).await, self.parts.clone()).oneshot(r.unwrap()).await.unwrap();
         let (parts, body) = reply.into_parts();
         let text = String::from_utf8_lossy(&body.collect().await.unwrap().to_bytes()).into_owned();
         Reply { status: parts.status.as_u16(), headers: parts.headers, body: serde_json::from_str(&text).unwrap_or(Value::Null), text }
@@ -155,7 +155,7 @@ impl World {
         let cookie = page.headers["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
         let attempt = page.text.split("name=\"attempt\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
         let next = self.form("/v1/oauth/email", &[("cookie", &cookie)], &[("attempt", &attempt), ("email", email)]).await;
-        self.app.run(Job::MemberCode(attempt.parse().unwrap()), None).await.unwrap();
+        crate::common::program(&self.app).await.run(Job::MemberCode(attempt.parse().unwrap()), None).await.unwrap();
         (cookie, attempt, next)
     }
 
@@ -575,7 +575,7 @@ async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
         let edge = forwarded.last().and_then(|l| l.rsplit(", ").next());
         let from = Address::behind_the_edge(r.headers(), edge);
         r.extensions_mut().insert(from);
-        router_with(w.app.clone(), w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
+        router_with(crate::common::program(&w.app).await, w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
     };
     assert_eq!(ask(&["203.0.113.9, 198.51.100.7"]).await, 200);
     sqlx::query("UPDATE members.rate SET n = 120, starts_at = to_timestamp(floor(extract(epoch FROM now()) / 60) * 60) WHERE bucket LIKE 'site:%'")
@@ -809,7 +809,7 @@ async fn two_tabs_can_both_finish(pool: PgPool) {
     for attempt in [&second, &first] {
         if w.code(attempt).await.is_none() {
             assert_eq!(w.form("/v1/oauth/email", &headers, &[("attempt", attempt), ("email", "ada@example.com")]).await.status, 200);
-            w.app.run(Job::MemberCode(attempt.parse().unwrap()), None).await.unwrap();
+            crate::common::program(&w.app).await.run(Job::MemberCode(attempt.parse().unwrap()), None).await.unwrap();
         }
         let code = w.code(attempt).await.unwrap();
         came_back(&w.form("/v1/oauth/code", &headers, &[("attempt", attempt), ("code", &code)]).await);
@@ -1022,7 +1022,7 @@ async fn a_code_proves_only_the_email_it_was_sent_to(pool: PgPool) {
     let between = async {
         held_up(&w.app.pool).await;
         let other = w.form("/v1/oauth/email", &headers, &[("attempt", &attempt), ("email", "eve@example.com")]).await;
-        w.app.run(Job::MemberCode(attempt.parse().unwrap()), None).await.unwrap();
+        crate::common::program(&w.app).await.run(Job::MemberCode(attempt.parse().unwrap()), None).await.unwrap();
         sqlx::query("SELECT pg_advisory_unlock(41)").execute(&mut *holder).await.unwrap();
         other.status
     };
@@ -1048,7 +1048,7 @@ async fn a_proven_attempt_keeps_its_email(pool: PgPool) {
     assert!(w.form("/v1/oauth/code", &headers, &[("attempt", &attempt), ("code", &code)]).await.text.contains("Who is signing in?"));
     assert_eq!(w.form("/v1/oauth/email", &headers, &[("attempt", &attempt), ("email", "eve@example.com")]).await.status, 400);
     // A job that comes late sends nothing more.
-    w.app.run(Job::MemberCode(attempt.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::MemberCode(attempt.parse().unwrap()), None).await.unwrap();
     let now: (String, bool, bool) =
         sqlx::query_as("SELECT email, proven_at IS NOT NULL, code_hash IS NULL FROM members.attempt").fetch_one(&w.app.pool).await.unwrap();
     assert_eq!(now, ("ada@example.com".into(), true, true));

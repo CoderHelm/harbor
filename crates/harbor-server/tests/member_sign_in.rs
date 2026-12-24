@@ -407,11 +407,11 @@ async fn the_log_says_who_came_in_who_was_refused_and_who_left(pool: PgPool) {
     let wrong = if code == "00000000" { "00000001" } else { "00000000" };
     let id: Uuid = page.attempt.parse().unwrap();
     // Asked for by a form that was sent before any code was tried, and then once for every wrong one.
-    w.app.run(Job::MemberRefused(id, Refused::Code), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::MemberRefused(id, Refused::Code), None).await.unwrap();
     assert_eq!(log("member.sign_in_refused").await, vec![]);
     for _ in 0..2 {
         assert_eq!(page.post("/v1/oauth/code", &[("code", wrong)]).await.status, 200);
-        w.app.run(Job::MemberRefused(id, Refused::Code), None).await.unwrap();
+        crate::common::program(&w.app).await.run(Job::MemberRefused(id, Refused::Code), None).await.unwrap();
     }
     let refused = json!({ "app": "Tidewater website", "reason": "the code was wrong", "with_id": w.id });
     assert_eq!(log("member.sign_in_refused").await, vec![(json!({ "kind": "harbor", "name": "Sign-in" }), refused)]);
@@ -421,7 +421,7 @@ async fn the_log_says_who_came_in_who_was_refused_and_who_left(pool: PgPool) {
     nobody.post("/v1/oauth/email", &[("email", "nobody@example.com")]).await;
     nobody.post("/v1/oauth/code", &[("code", wrong)]).await;
     let before = w.count("SELECT count(*) FROM platform.audit_log").await;
-    w.app.run(Job::MemberRefused(nobody.attempt.parse().unwrap(), Refused::Password), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::MemberRefused(nobody.attempt.parse().unwrap(), Refused::Password), None).await.unwrap();
     assert_eq!(w.count("SELECT count(*) FROM platform.audit_log").await, before);
 
     let tokens = w.sign_in("ada@example.com", None).await;

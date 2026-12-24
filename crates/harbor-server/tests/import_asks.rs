@@ -33,14 +33,14 @@ async fn check_folder(w: &World, me: &Client, files: &Folder) -> String {
     let id = made.body["id"].as_str().unwrap().to_string();
     w.app.files.put(&format!("imports/{id}/0"), zip).await.unwrap();
     assert_eq!(me.send("POST", &format!("/v1/imports/{id}/check"), None).await.status, 202);
-    w.app.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
     id
 }
 
 async fn load(w: &World, me: &Client, id: &str, overwrite: bool) -> Value {
     let asked = me.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({ "overwrite": overwrite }))).await;
     assert_eq!(asked.status, 202, "{}", asked.body);
-    w.app.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
     let done = me.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!((done["state"].as_str(), done["reconcile"]["agrees"].as_bool()), (Some("done"), Some(true)), "{done}");
     done
@@ -357,14 +357,14 @@ async fn files_that_somebody_else_matched_are_not_decided(pool: PgPool) {
     let id = made.body["id"].as_str().unwrap().to_string();
     w.app.files.put(&format!("imports/{id}/0"), text.into()).await.unwrap();
     assert_eq!(ivy.send("POST", &format!("/v1/imports/{id}/check"), None).await.status, 202);
-    w.app.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
     let path = format!("/v1/imports/{id}/mapping");
     let mut recipe = ivy.get(&path).await.body["recipe"].clone();
     recipe["defaults"] = json!({ "club": "Tidewater", "time_zone": "America/New_York", "currency": "USD", "country": "US", "cadence": "monthly" });
     recipe["source"] = json!("tidewater-old");
     let saved = key.send("PUT", &path, Some(recipe)).await;
     assert_eq!(saved.status, 202, "{}", saved.body);
-    w.app.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
     let r = ivy.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await;
     assert_eq!((r.status.as_u16(), r.body.get("decided_by")), (202, Some(&Value::Null)), "{}", r.body);
 }
@@ -377,7 +377,7 @@ async fn files_that_changed_after_the_check_are_not_loaded(pool: PgPool) {
     let other = imports::zip_up(&folder(&[("relationships", &format!("{TIE}R1,P1,P2,guardian,view,,\n"))])).unwrap();
     w.app.files.put(&format!("imports/{id}/0"), other).await.unwrap();
     assert_eq!(ivy.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 202);
-    w.app.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
     let after = ivy.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!((after["state"].as_str(), rights(&w).await), (Some("failed"), vec![]), "{after}");
     assert!(after["failure"].as_str().unwrap().contains("is not the file that was checked"), "{after}");
@@ -1411,7 +1411,7 @@ async fn answers_keep_the_name_of_whoever_gave_them(pool: PgPool) {
         let id = made.body["id"].as_str().unwrap().to_string();
         w.app.files.put(&format!("imports/{id}/0"), text.into()).await.unwrap();
         ivy.send("POST", &format!("/v1/imports/{id}/check"), None).await;
-        w.app.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
+        crate::common::program(&w.app).await.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
         id
     };
     let first = send("members 1.csv").await;
@@ -1420,7 +1420,7 @@ async fn answers_keep_the_name_of_whoever_gave_them(pool: PgPool) {
     recipe["defaults"] = json!({ "club": "Tidewater", "time_zone": "America/New_York", "currency": "USD", "country": "US", "cadence": "monthly" });
     recipe["source"] = json!("tidewater-old");
     assert_eq!(key.send("PUT", &path, Some(recipe)).await.status, 202);
-    w.app.run(Job::Check(first.parse().unwrap()), None).await.unwrap();
+    crate::common::program(&w.app).await.run(Job::Check(first.parse().unwrap()), None).await.unwrap();
     load(&w, &key, &first, false).await;
     let second = send("members 2.csv").await;
     let name: String =
@@ -2172,7 +2172,7 @@ async fn what_is_left_on_a_closed_account_is_named_until_a_person_moves_it(pool:
     let loaded = async || {
         let id = check(&w, &me, &files).await;
         assert_eq!(me.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 202);
-        w.app.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
+        crate::common::program(&w.app).await.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
         me.get(&format!("/v1/imports/{id}")).await.body["reconcile"].clone()
     };
     let proof = loaded().await;
@@ -2215,7 +2215,8 @@ async fn a_right_of_the_files_that_harbor_changed_too_names_its_line(pool: PgPoo
     assert_eq!(held(&w, ada).await, [("pick_up view".to_string(), true)]);
     let (tie, _) = tie_of(&w, ada).await;
     kept_beside(&w, "relationships", "R1", json!({ "rights": "view" }), json!({ "rights": "pick_up view" })).await;
-    let path: String = sqlx::query_scalar("SELECT '/v1/moves/' || move_id || '/changes/' || id FROM platform.move_change").fetch_one(&w.app.pool).await.unwrap();
+    let path: String =
+        sqlx::query_scalar("SELECT '/v1/moves/' || move_id || '/changes/' || id FROM platform.move_change").fetch_one(&w.app.pool).await.unwrap();
     members_run(&w, "there").await;
     bring(&w, &me, &[("people", THREE), ("relationships", &files("2020-01-01"))]).await;
     let refused = end(&w, &staff, ada).await;

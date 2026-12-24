@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{Browser, actor, app, folder};
+use super::{Browser, actor, app, folder, program};
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use axum::body::Body;
@@ -98,7 +98,7 @@ impl Page<'_> {
     }
     /// The code in the mail, when one was sent.
     pub async fn mailed(&self) -> Option<String> {
-        self.w.app.run(Job::MemberCode(self.attempt.parse().unwrap()), None).await.unwrap();
+        program(&self.w.app).await.run(Job::MemberCode(self.attempt.parse().unwrap()), None).await.unwrap();
         let mail = String::from_utf8(self.w.app.files.get(&format!("mail/{}.txt", self.attempt)).await.unwrap()?).unwrap();
         Some(mail.split("Subject: ").nth(1).unwrap()[..9].replace(' ', ""))
     }
@@ -153,7 +153,7 @@ impl World {
                 .body(Body::from(url::form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish())),
             None => r.body(Body::empty()),
         };
-        let mut router = router_with(self.app.clone(), std::sync::Arc::new(Sample::default()));
+        let mut router = router_with(program(&self.app).await, std::sync::Arc::new(Sample::default()));
         if let Some(old) = &self.old {
             router = router.layer(axum::Extension(old.clone()));
         }

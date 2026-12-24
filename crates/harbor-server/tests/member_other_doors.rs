@@ -428,7 +428,7 @@ async fn one_home_counts_as_one_address(pool: PgPool) {
     for n in 0..121 {
         let mut r = axum::http::Request::get("/v1/oauth/not-me?token=x").body(Body::empty()).unwrap();
         r.extensions_mut().insert(harbor::address::Address(format!("2001:db8:1:2::{n:x}")));
-        last = harbor::app::router(w.app.clone()).oneshot(r).await.unwrap().status().as_u16();
+        last = harbor::app::router(crate::common::program(&w.app).await).oneshot(r).await.unwrap().status().as_u16();
         if last == 429 {
             break;
         }
@@ -436,7 +436,7 @@ async fn one_home_counts_as_one_address(pool: PgPool) {
     assert_eq!(last, 429);
     let mut r = axum::http::Request::get("/v1/oauth/not-me?token=x").body(Body::empty()).unwrap();
     r.extensions_mut().insert(harbor::address::Address("2001:db8:1:3::1".into()));
-    assert_eq!(harbor::app::router(w.app.clone()).oneshot(r).await.unwrap().status(), 400, "the neighbours are not stopped");
+    assert_eq!(harbor::app::router(crate::common::program(&w.app).await).oneshot(r).await.unwrap().status(), 400, "the neighbours are not stopped");
 }
 
 // ------------------------------------------------- emails at more than one club
@@ -739,7 +739,7 @@ async fn the_link_is_kept_no_longer_than_it_is_needed(pool: PgPool) {
     ] {
         again().await;
         w.run(left).await;
-        w.app.run(harbor::app::Job::Tidy, None).await.unwrap();
+        crate::common::program(&w.app).await.run(harbor::app::Job::Tidy, None).await.unwrap();
         assert_eq!(w.count(TOKENS).await, 0, "{left}");
     }
 }
