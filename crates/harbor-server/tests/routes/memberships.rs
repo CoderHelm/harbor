@@ -14,7 +14,7 @@ pub fn routes() -> Vec<Route> {
         ("joinMembership", person(May("memberships.sell", Named)), sell()),
         ("readMembership", May("memberships.read", Its), none()),
         ("previewMembershipChange", May("memberships.read", Its), json!({ "kind": "cancel" })),
-        ("changeMembership", person(Any(&["memberships.sell", "memberships.write"])), json!({ "kind": "cancel", "reason": "x" })),
+        ("changeMembership", person(May("memberships.write", Its)), json!({ "kind": "cancel", "reason": "x" })),
         ("undoMembershipChange", person(Any(&["memberships.sell", "memberships.write"])), none()),
         ("listUpcomingChanges", May("memberships.read", Its), none()),
         ("listEndlessFreezes", May("memberships.read", Its), none()),

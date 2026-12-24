@@ -159,6 +159,9 @@ const OPEN: [&str; 7] = ["signInWithLink", "beginSignIn", "finishSignIn", "signO
 /// A key may do part of these, and which part stands in the request. A key may pause a run, and only a person starts one.
 const READ_FOR_A_KEY: [&str; 1] = ["changeBillingRun"];
 
+/// Freezing takes another permission than the other changes, and which one it is stands in the request.
+const READ_FOR_THE_KIND: [&str; 1] = ["changeMembership"];
+
 /// Whoever may not do something does not learn what it asks for.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_refusal_comes_before_the_request_is_read(pool: PgPool) {
@@ -204,7 +207,9 @@ async fn a_refusal_comes_before_the_request_is_read(pool: PgPool) {
                 answers.push(("a key with little", 403, key(&little).await));
                 answers.push(("a role with little", 403, reader.send(method, path, Some(1), body.clone()).await));
             }
-            if let May(p, _) = inside(asks) {
+            if let May(p, _) = inside(asks)
+                && !READ_FOR_THE_KIND.contains(&name.as_str())
+            {
                 answers.push(("a role without it", 403, without[p].send(method, path, Some(1), body.clone()).await));
             }
             for (who, status, r) in answers {

@@ -2858,7 +2858,7 @@ enum By {
     Whole,
     /// Later, only the files that changed.
     Part,
-    /// The export without the ways to pay, which only a person may load, sent by a program with its key.
+    /// The export without the ways to pay, sent by a program with its key. Only a person may load those, or overwrite.
     Key,
     /// The whole export, picked up from the folder of the regular updates.
     Folder,
@@ -2895,7 +2895,8 @@ async fn sent(app: &App, boss: &Client, by: By, files: &Folder) -> Value {
     let path = format!("/v1/imports/{import}");
     // The first delivery to the folder waits for a person too.
     if boss.get(&path).await.body["state"] == "ready" {
-        let load = who.send("POST", &format!("{path}/load"), Some(json!({ "overwrite": true }))).await;
+        // Only a person may replace what was changed in Harbor.
+        let load = who.send("POST", &format!("{path}/load"), Some(json!({ "overwrite": by != By::Key }))).await;
         assert_eq!(load.status, 202, "{}", load.body);
     }
     app.run(Job::Load(import), None).await.unwrap();

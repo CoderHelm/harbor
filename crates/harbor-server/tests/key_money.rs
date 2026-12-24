@@ -378,13 +378,13 @@ async fn a_key_is_made_only_with_what_it_may_do_and_for_a_year(pool: PgPool) {
     for never in ["memberships.sell", "memberships.write", "memberships.except", "billing.refund", "schedule.own"] {
         assert_eq!(make(&["people.read", never], day(30)).await, (422, "permissions".into()), "{never}");
     }
-    let changes: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|p| !p.ends_with(".read") && !auth::NEVER_FOR_A_KEY.contains(p)).collect();
+    let changes: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|p| auth::changes_something(p) && !auth::NEVER_FOR_A_KEY.contains(p)).collect();
     for may in changes {
         assert_eq!(make(&["people.read", may], Value::Null).await, (422, "expires_at".into()), "{may} without a last day");
         assert_eq!(make(&[may], day(367)).await, (422, "expires_at".into()), "{may} for longer than a year");
         assert_eq!(make(&[may], day(365)).await.0, 201, "{may} for a year");
     }
-    assert_eq!(make(&["people.read", "billing.read"], Value::Null).await.0, 201);
+    assert_eq!(make(&["people.read", "billing.read", "billing.books"], Value::Null).await.0, 201);
     assert_eq!(make(&["people.read"], day(2_000)).await.0, 201);
 
     // The same from the command line, which gives a year by itself.
