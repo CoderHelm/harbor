@@ -12943,6 +12943,89 @@
         ]
       }
     },
+    "/v1/desk/packs": {
+      "get": {
+        "tags": [
+          "Desk sales"
+        ],
+        "summary": "The session packs a club sells today, with the price for a person.",
+        "operationId": "listPacksForSale",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "person_id",
+            "in": "query",
+            "description": "Whose price is shown, such as that of a member. Leave it out for the usual price.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PackForSale"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/desk/pay-methods": {
       "get": {
         "tags": [
@@ -21803,6 +21886,65 @@
         ]
       }
     },
+    "/v1/me/packs": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "Packs of the member and of the children they may see: first what can still be used, the one that ends first at the top.",
+        "operationId": "listMyPacks",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MyPack"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": []
+          }
+        ]
+      }
+    },
     "/v1/me/payment-pages": {
       "post": {
         "tags": [
@@ -29628,6 +29770,285 @@
         ]
       }
     },
+    "/v1/packs": {
+      "get": {
+        "tags": [
+          "Bookings"
+        ],
+        "summary": "Packs by the club they were bought at.",
+        "operationId": "listPacks",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "description": "Packs bought at this club. Leave out for every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "usable",
+            "in": "query",
+            "description": "Only those that can still be used.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 200. Leave out for 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/packs/{id}": {
+      "get": {
+        "tags": [
+          "Bookings"
+        ],
+        "summary": "A pack and everything that happened to its sessions.",
+        "operationId": "readPack",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/packs/{id}/adjustments": {
+      "post": {
+        "tags": [
+          "Bookings"
+        ],
+        "summary": "Put a pack right: add or take away sessions, move its last day, or end it.\nOnly a person who may go against the terms can do this, never a key.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "adjustPack",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdjustPack"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/payments": {
       "get": {
         "tags": [
@@ -32497,6 +32918,79 @@
           },
           "422": {
             "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/people/{id}/packs": {
+      "get": {
+        "tags": [
+          "Bookings"
+        ],
+        "summary": "Every pack of a person and what the household shares with them: first what can be used, then the newest.",
+        "operationId": "listPersonPacks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Pack"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -35739,6 +36233,705 @@
         ]
       }
     },
+    "/v1/reports": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "The numbers you may see, and what each of them means.",
+        "operationId": "listReportNumbers",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReportNumber"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/reports/attendance": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Who came to the classes of a span, by class, coach, room, hour, weekday or club, against the span before or a year before.",
+        "operationId": "readReportAttendance",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day. Left out it follows from `days`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "How many days up to the last one, when `from` is left out. Left out is 28.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day. Left out is the last one that is over at all of these clubs, and it cannot be later.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "`class`, `coach`, `room`, `hour`, `weekday` or `club`. Left out is `class`. By coach it only counts clubs where you may change the schedule.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "against",
+            "in": "query",
+            "description": "`before`, as many whole weeks back as the span needs, or `year`, 52 weeks back. Left out is `before`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Only rows whose name has these words.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`name`, `classes`, `places`, `booked`, `came`, `no_shows`, `late_cancellations`, `not_marked`, `fill`, `average` or `change`. With `-` in front, the largest first.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportAttendance"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/reports/members": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "How many members there were, who joined and who left in a span, by plan or club, against the span before or a year before.",
+        "operationId": "readReportMembers",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day. Left out it follows from `days`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "How many days up to the last one, when `from` is left out. Left out is 28.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day. Left out is the last one that is over at all of these clubs, and it cannot be later.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "`plan` or `club`. Left out is `plan`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "against",
+            "in": "query",
+            "description": "`before`, as many whole weeks back as the span needs, or `year`, 52 weeks back. Left out is `before`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Only rows whose name has these words.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`name`, `members`, `joined`, `left`, `moved`, `frozen`, `leaving` or `change`. With `-` in front, the largest first. Left out is `-members`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportMembers"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/reports/overview": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "How a day went, over all your clubs and at each of them, against the same weekday a week and a year before.",
+        "operationId": "readReportOverview",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "day",
+            "in": "query",
+            "description": "The day to look at, at each club by its own clock. Left out is the last day that is over at all of them.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "year",
+            "in": "query",
+            "description": "What a year before is: `weekday`, the same day of the week 364 days before, or `date`, the same date.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportOverview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/reports/rows/page": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "The rows one number counts on a day or over several: classes by the time they begin, people by the day and then by name. For what is about a person it also takes the permission to see people there.",
+        "operationId": "listReportRows",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "query",
+            "description": "The code of the number, such as `joined`, or `left` for the memberships whose last day it was.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "day",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day, when it is about several. Then `day` is the last one.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "Only what one row of a report counts, with the id of that row in `key`. For classes `class`, `coach`, `room`, `hour`, `weekday` or `club`, and for people `plan` or `club`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "What `next` said on the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportRows"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/reports/staying": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "How long members stay: of those who joined in each month, how many were still there after 1, 3, 6, 12 and 24 months.",
+        "operationId": "readReportStaying",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportStaying"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/reports/unusual": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Which numbers of a day are unusual, over all your clubs and at each of them. It looks at a whole year, so it is asked for after the overview.",
+        "operationId": "listReportUnusual",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "day",
+            "in": "query",
+            "description": "The day to look at. Left out is the last day that is over at all of them.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReportUnusual"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/roles": {
       "get": {
         "tags": [
@@ -36306,6 +37499,145 @@
           },
           "404": {
             "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/schedule/pack-covers": {
+      "get": {
+        "tags": [
+          "Schedule"
+        ],
+        "summary": "What the sessions of each published pack are for.",
+        "operationId": "listPackCovers",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackCovers"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/schedule/pack-covers/{product_id}": {
+      "put": {
+        "tags": [
+          "Schedule"
+        ],
+        "summary": "Choose what the sessions of a published pack are for. It counts for packs sold from now on.",
+        "operationId": "setPackCover",
+        "parameters": [
+          {
+            "name": "product_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPackCover"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackCovers"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -42332,6 +43664,37 @@
           }
         }
       },
+      "AdjustPack": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "end": {
+            "type": "boolean",
+            "description": "Ends the pack today. What was used stays in its history."
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The new last day. Send it empty for no end."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why. It stays in the pack's history."
+          },
+          "sessions": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many sessions to add, or to take away with a minus."
+          }
+        }
+      },
       "AdultAsk": {
         "type": "object",
         "required": [
@@ -43328,7 +44691,6 @@
       },
       "Balance": {
         "type": "object",
-        "description": "What the member owes at one club.",
         "required": [
           "club_id",
           "club",
@@ -44474,14 +45836,17 @@
       "CartLine": {
         "type": "object",
         "required": [
-          "item_id",
           "quantity",
           "unit_minor"
         ],
         "properties": {
           "item_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Something from the shelf."
           },
           "off_minor": {
             "type": "integer",
@@ -44493,6 +45858,14 @@
               "string",
               "null"
             ]
+          },
+          "product_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Or a published session pack, which needs a person."
           },
           "quantity": {
             "type": "integer",
@@ -48650,7 +50023,8 @@
           "visits_this_month",
           "guests_left",
           "loans",
-          "classes"
+          "classes",
+          "packs"
         ],
         "properties": {
           "age": {
@@ -48719,6 +50093,13 @@
             "items": {
               "$ref": "#/components/schemas/Loan"
             }
+          },
+          "packs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PackLeft"
+            },
+            "description": "Packs they can still use, the one that ends first at the top."
           },
           "payers": {
             "type": "array",
@@ -57286,6 +58667,83 @@
           }
         }
       },
+      "MyPack": {
+        "type": "object",
+        "description": "What the member owes at one club.\nA pack of sessions of the member or of a child, or one the household shares.",
+        "required": [
+          "id",
+          "person_id",
+          "name",
+          "good_for",
+          "sessions",
+          "used",
+          "left",
+          "bought_on",
+          "state",
+          "every_club",
+          "clubs",
+          "shared"
+        ],
+        "properties": {
+          "bought_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "clubs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Where it is good, when it is not every club."
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day it can be used. Null has no end."
+          },
+          "every_club": {
+            "type": "boolean"
+          },
+          "good_for": {
+            "type": "string",
+            "description": "What its sessions are for, such as `classes`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "left": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string",
+            "example": "Ten classes"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string",
+            "description": "`usable`, `used_up`, `past` its last day, or `ended`."
+          },
+          "used": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "Need": {
         "type": "object",
         "description": "Something still to be settled.",
@@ -61149,8 +62607,284 @@
           }
         }
       },
+      "Pack": {
+        "type": "object",
+        "description": "A pack of sessions.",
+        "required": [
+          "id",
+          "person_id",
+          "person",
+          "name",
+          "good_for",
+          "sessions",
+          "used",
+          "left",
+          "bought_on",
+          "state",
+          "every_club",
+          "other_clubs",
+          "shared",
+          "source",
+          "runs_elsewhere",
+          "version"
+        ],
+        "properties": {
+          "bought_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "club": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Where it was bought."
+          },
+          "ended_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day it was given back or ended."
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day it can be used. Empty has no end."
+          },
+          "every_club": {
+            "type": "boolean"
+          },
+          "good_for": {
+            "type": "string",
+            "description": "What its sessions are for, such as `classes`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "left": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "other_clubs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The other clubs it is good at."
+          },
+          "person": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "runs_elsewhere": {
+            "type": "boolean",
+            "description": "Another system runs this pack and counts its sessions."
+          },
+          "sale_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The sale it was sold in."
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Others in the household may use it."
+          },
+          "source": {
+            "type": "string",
+            "description": "`sale`, `import`, or `before` for one that was there already."
+          },
+          "state": {
+            "type": "string",
+            "description": "`usable`, `used_up`, `past` its last day, or `ended`."
+          },
+          "used": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "PackCover": {
+        "type": "object",
+        "description": "What the sessions of a published pack are for.",
+        "required": [
+          "product_id",
+          "name"
+        ],
+        "properties": {
+          "good_for": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty until somebody has chosen. Until then the desk cannot sell it."
+          },
+          "name": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "PackCovers": {
+        "type": "object",
+        "required": [
+          "packs",
+          "kinds"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionKind"
+            },
+            "description": "What sessions can be for."
+          },
+          "packs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PackCover"
+            }
+          }
+        }
+      },
+      "PackForSale": {
+        "type": "object",
+        "description": "A published pack as a club sells it today.",
+        "required": [
+          "product_id",
+          "name",
+          "sessions",
+          "unit_minor",
+          "tax_minor",
+          "total_minor",
+          "currency",
+          "every_club",
+          "shared"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day of one that is bought today. Empty has no end."
+          },
+          "every_club": {
+            "type": "boolean"
+          },
+          "good_for": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What its sessions are for, such as `Classes`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "not_yet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What has to be set before it can be sold."
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "The household may share it."
+          },
+          "tax_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unit_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The price before tax, for this person when one was given. Send it back with the sale."
+          }
+        }
+      },
+      "PackHistory": {
+        "type": "object",
+        "required": [
+          "pack",
+          "lines",
+          "may_adjust"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PackLine"
+            },
+            "description": "Newest first, 500 at most."
+          },
+          "may_adjust": {
+            "type": "boolean",
+            "description": "Whether you may put it right."
+          },
+          "pack": {
+            "$ref": "#/components/schemas/Pack"
+          }
+        }
+      },
       "PackLeft": {
         "type": "object",
+        "description": "A pack that still has sessions.",
         "required": [
           "id",
           "name",
@@ -61176,9 +62910,127 @@
             "type": "integer",
             "format": "int32"
           },
+          "shared_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whose it is, when somebody in the household shares it."
+          },
           "used": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "PackLine": {
+        "type": "object",
+        "description": "One thing that happened to a pack.",
+        "required": [
+          "number",
+          "kind",
+          "sessions",
+          "used",
+          "created_at"
+        ],
+        "properties": {
+          "booking_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "class": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The class it was used for."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "done_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who did it."
+          },
+          "ends_now": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "ends_was": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`before`, `bought`, `brought`, `followed`, `taken`, `given_back`, `added`, `taken_away`, `end_moved`, `returned` or `ended`."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many sessions the pack got or lost."
+          },
+          "starts_local": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "used": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many more or fewer were used."
+          },
+          "used_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who came with it."
+          }
+        }
+      },
+      "PackPage": {
+        "type": "object",
+        "required": [
+          "packs"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Send it as `after` for more. Empty at the end."
+          },
+          "packs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Pack"
+            }
           }
         }
       },
@@ -63439,6 +65291,7 @@
           "first_name",
           "last_name",
           "state",
+          "pack_used",
           "late",
           "created_at",
           "version"
@@ -63495,6 +65348,32 @@
           },
           "late": {
             "type": "boolean"
+          },
+          "pack": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pack_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day of that pack. A session given back after it can no longer be used."
+          },
+          "pack_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The pack that pays for it."
+          },
+          "pack_used": {
+            "type": "boolean",
+            "description": "A session was taken from the pack and not given back."
           },
           "penalty": {
             "type": [
@@ -65929,6 +67808,973 @@
           }
         }
       },
+      "ReportAttendance": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "before_from",
+          "before_to",
+          "as_of",
+          "clubs",
+          "clubs_compared",
+          "total",
+          "days",
+          "rows",
+          "found",
+          "limits"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "before_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "before_to": {
+            "type": "string",
+            "format": "date"
+          },
+          "clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs it counts."
+          },
+          "clubs_compared": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them had classes on the same day of both spans at least once."
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportAttendedDay"
+            },
+            "description": "Every day of the span."
+          },
+          "found": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "limits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportSplitLimit"
+            },
+            "description": "The splits that cannot show every span at these clubs, so that a page can say it before somebody chooses one."
+          },
+          "median_fill": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The fill rate of the row in the middle, from 0 to 1."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportAttendedRow"
+            },
+            "description": "At most 500. `found` says how many there are."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "total": {
+            "$ref": "#/components/schemas/ReportAttended"
+          }
+        }
+      },
+      "ReportAttended": {
+        "type": "object",
+        "description": "The classes of a span added up. The fill rate is `booked` of `places`.",
+        "required": [
+          "classes",
+          "places",
+          "booked",
+          "came",
+          "no_shows",
+          "late_cancellations",
+          "not_marked",
+          "now"
+        ],
+        "properties": {
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Those who came on the days before that they are compared with. Null when `now` is less than half of `came`, as that says nothing about the rest."
+          },
+          "booked": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "came": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People marked as there."
+          },
+          "classes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "late_cancellations": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "no_shows": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "not_marked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Classes that are over, had bookings, and nobody said who came."
+          },
+          "now": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those who came on days that can be compared: the club had classes on that day and on the same day of the span before."
+          },
+          "percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The change in percent. Null when the earlier number is under 50, where a percentage says nothing."
+          },
+          "places": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ReportAttendedDay": {
+        "type": "object",
+        "required": [
+          "day",
+          "came",
+          "now"
+        ],
+        "properties": {
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Those who came at these clubs on the same day of the span before. Null when there are none."
+          },
+          "came": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "now": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those who came at the clubs that can be compared on this day."
+          }
+        }
+      },
+      "ReportAttendedRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "sums"
+        ],
+        "properties": {
+          "club_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The club of a room, or of a class that only one club has."
+          },
+          "id": {
+            "type": "string",
+            "description": "The class, coach, room or club, the hour from `00` to `23`, the weekday from `1` for Monday, or `none`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "sums": {
+            "$ref": "#/components/schemas/ReportAttended"
+          }
+        }
+      },
+      "ReportClub": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "country",
+          "day_over",
+          "numbers"
+        ],
+        "properties": {
+          "country": {
+            "type": "string"
+          },
+          "day_over": {
+            "type": "boolean",
+            "description": "False while the day goes on there. It is not compared until it is over."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "numbers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportFigure"
+            },
+            "description": "Without the numbers you may not see at this club."
+          }
+        }
+      },
+      "ReportCompared": {
+        "type": "object",
+        "description": "A number beside the one of an earlier day. Only clubs that have both days are in it.",
+        "required": [
+          "on",
+          "now",
+          "clubs"
+        ],
+        "properties": {
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Null when no club can be compared."
+          },
+          "clubs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "now": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number of the clubs that are compared. It is less than `value` when some are left out."
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The change in percent. Null when the earlier number is under 50, where a percentage says nothing."
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a club is left out: `day_not_over`, `before_harbor`, `closed`, `closed_then` or `no_classes`. For several clubs, only when none can be compared."
+          }
+        }
+      },
+      "ReportFigure": {
+        "type": "object",
+        "required": [
+          "code",
+          "value",
+          "clubs",
+          "also",
+          "week",
+          "year"
+        ],
+        "properties": {
+          "also": {
+            "type": "object",
+            "description": "What comes with it, by code.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs it counts."
+          },
+          "code": {
+            "type": "string",
+            "description": "The number this is. `GET /v1/reports` says what it means."
+          },
+          "value": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "week": {
+            "$ref": "#/components/schemas/ReportCompared"
+          },
+          "year": {
+            "$ref": "#/components/schemas/ReportCompared"
+          }
+        }
+      },
+      "ReportMemberSums": {
+        "type": "object",
+        "description": "`began` + `joined` - `left` + `moved` is `members`.",
+        "required": [
+          "began",
+          "joined",
+          "left",
+          "moved",
+          "members",
+          "frozen",
+          "leaving"
+        ],
+        "properties": {
+          "against": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportMembersAgainst",
+                "description": "Against the span before, only at clubs that had members then. Null when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "began": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that were going on, frozen or not, before the first day."
+          },
+          "frozen": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of `members` that were frozen on the last day."
+          },
+          "joined": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that began in the span, at the club and on the plan where they began."
+          },
+          "leaving": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of `members` whose last day is known by now."
+          },
+          "left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those whose last day was in the span. Going on at another club or on another plan is not leaving."
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that went on after the last day, frozen or not."
+          },
+          "moved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that came from another club or plan, less those that went to one."
+          }
+        }
+      },
+      "ReportMembers": {
+        "type": "object",
+        "description": "The memberships of a span. A membership that covers a family counts once.",
+        "required": [
+          "from",
+          "to",
+          "before_from",
+          "before_to",
+          "as_of",
+          "clubs",
+          "clubs_compared",
+          "total",
+          "days",
+          "rows"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "before_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "before_to": {
+            "type": "string",
+            "format": "date"
+          },
+          "clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs it counts."
+          },
+          "clubs_compared": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them had members at the end of the span before."
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportMembersDay"
+            },
+            "description": "Every day of the span."
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportMembersRow"
+            }
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "total": {
+            "$ref": "#/components/schemas/ReportMemberSums"
+          }
+        }
+      },
+      "ReportMembersAgainst": {
+        "type": "object",
+        "required": [
+          "members",
+          "joined",
+          "left"
+        ],
+        "properties": {
+          "joined": {
+            "$ref": "#/components/schemas/ReportMembersChange"
+          },
+          "left": {
+            "$ref": "#/components/schemas/ReportMembersChange"
+          },
+          "members": {
+            "$ref": "#/components/schemas/ReportMembersChange"
+          }
+        }
+      },
+      "ReportMembersChange": {
+        "type": "object",
+        "required": [
+          "now",
+          "before"
+        ],
+        "properties": {
+          "before": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "now": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The change in percent. Null when the earlier number is under 50, where a percentage says nothing."
+          }
+        }
+      },
+      "ReportMembersDay": {
+        "type": "object",
+        "required": [
+          "day",
+          "joined",
+          "left",
+          "moved",
+          "members"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "joined": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "left": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that went on after this day."
+          },
+          "moved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that came from a club that is not counted here, less those that went to one."
+          }
+        }
+      },
+      "ReportMembersRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "sums"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The plan or the club."
+          },
+          "name": {
+            "type": "string"
+          },
+          "sums": {
+            "$ref": "#/components/schemas/ReportMemberSums"
+          }
+        }
+      },
+      "ReportNumber": {
+        "type": "object",
+        "description": "One number of the overview.",
+        "required": [
+          "code",
+          "name",
+          "about",
+          "needs",
+          "also"
+        ],
+        "properties": {
+          "about": {
+            "type": "string",
+            "description": "What is counted, in one or two sentences to show beside the number."
+          },
+          "also": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportNumberPart"
+            },
+            "description": "What comes with it."
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "needs": {
+            "type": "string",
+            "description": "The permission it takes, at every club it counts."
+          }
+        }
+      },
+      "ReportNumberPart": {
+        "type": "object",
+        "required": [
+          "code",
+          "name"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ReportOverview": {
+        "type": "object",
+        "required": [
+          "day",
+          "week_before",
+          "year_before",
+          "as_of",
+          "numbers",
+          "clubs"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When this was counted. A change made later changes the numbers of its day."
+          },
+          "clubs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportClub"
+            }
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "numbers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportFigure"
+            },
+            "description": "The numbers of all these clubs together."
+          },
+          "week_before": {
+            "type": "string",
+            "format": "date"
+          },
+          "year_before": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "ReportRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "club_id",
+          "club_name",
+          "value"
+        ],
+        "properties": {
+          "booked": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "came_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`staff` sold it, a website or another system did with an API `key`, or it is from an `import`."
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "club_name": {
+            "type": "string"
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "every": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How often that is billed, such as `monthly`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The membership or the session."
+          },
+          "last_day": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day of a membership that ends."
+          },
+          "late_cancellations": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "The member, or the class."
+          },
+          "no_shows": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "not_marked": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "People booked, and nobody said who came."
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "places": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The plan of a membership."
+          },
+          "price_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What the membership costs, without what holds only for a while."
+          },
+          "sold_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who sold it, or the name of the key that did."
+          },
+          "starts_local": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When a class began, as the club's clock shows it."
+          },
+          "starts_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first day of a membership."
+          },
+          "taken_back": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "It was cancelled, and that was taken back later."
+          },
+          "value": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What it adds to the number."
+          }
+        }
+      },
+      "ReportRows": {
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportRow"
+            }
+          },
+          "total": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportRowsTotal",
+                "description": "How many rows there are, on the first page only."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ReportRowsTotal": {
+        "type": "object",
+        "required": [
+          "count",
+          "exact",
+          "value"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "exact": {
+            "type": "boolean",
+            "description": "Always true here: these are the very rows the number counts."
+          },
+          "value": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number itself."
+          }
+        }
+      },
+      "ReportSplitLimit": {
+        "type": "object",
+        "required": [
+          "by",
+          "days"
+        ],
+        "properties": {
+          "by": {
+            "type": "string",
+            "description": "`class`, `coach`, `room` or `hour`."
+          },
+          "days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "About how many days it can show at once: whole weeks, when it is one at least."
+          }
+        }
+      },
+      "ReportStaying": {
+        "type": "object",
+        "description": "Of the memberships that began in a month, those that still went on some months after their first day. Never an average of those who left,\nas that knows only the ones who left early.",
+        "required": [
+          "as_of",
+          "clubs",
+          "after",
+          "rows",
+          "brought_in"
+        ],
+        "properties": {
+          "after": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The months after the first day that `stayed` of each row is about, in its order."
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "brought_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that began in these months and were brought in from another system. They are not counted: those that ended before the move are not known, so more would seem to stay."
+          },
+          "clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs it counts."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportStayingRow"
+            },
+            "description": "The latest month first."
+          }
+        }
+      },
+      "ReportStayingRow": {
+        "type": "object",
+        "required": [
+          "month",
+          "joined",
+          "stayed"
+        ],
+        "properties": {
+          "joined": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that began in it, at the club where they began."
+          },
+          "month": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of the month."
+          },
+          "stayed": {
+            "type": "array",
+            "items": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            },
+            "description": "Those of them that still went on so many months after their first day. Null while that day is not over for all of them."
+          }
+        }
+      },
+      "ReportUnusual": {
+        "type": "object",
+        "description": "A number that lies further from the middle of the same weekdays of the twelve months before than any of them did.",
+        "required": [
+          "code",
+          "unusual"
+        ],
+        "properties": {
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null for all the clubs together."
+          },
+          "code": {
+            "type": "string",
+            "description": "The number this is."
+          },
+          "unusual": {
+            "type": "string",
+            "description": "`high` or `low`."
+          }
+        }
+      },
       "Requirement": {
         "type": "object",
         "required": [
@@ -66044,10 +68890,17 @@
         "type": "object",
         "required": [
           "line_id",
-          "quantity",
-          "to_shelf"
+          "quantity"
         ],
         "properties": {
+          "amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For a pack, how much of its price before tax is given back. A person decides it."
+          },
           "line_id": {
             "type": "string",
             "format": "uuid"
@@ -66058,7 +68911,15 @@
           },
           "to_shelf": {
             "type": "boolean",
-            "description": "Put back on the shelf. False when it is broken."
+            "description": "Put back on the shelf. False when it is broken, and for a pack."
+          },
+          "used": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "For a pack, how many of its sessions were used when that was decided. When it has changed, nothing is given back."
           }
         }
       },
@@ -67237,7 +70098,6 @@
         "type": "object",
         "required": [
           "id",
-          "item_id",
           "name",
           "quantity",
           "unit_minor",
@@ -67251,8 +70111,12 @@
             "format": "uuid"
           },
           "item_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Something from the shelf."
           },
           "name": {
             "type": "string"
@@ -67266,6 +70130,36 @@
               "string",
               "null"
             ]
+          },
+          "pack_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The pack that was sold, with its sessions and how many of them are used now."
+          },
+          "pack_sessions": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "pack_used": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "product_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Or a session pack."
           },
           "quantity": {
             "type": "integer",
@@ -68132,6 +71026,21 @@
         ],
         "description": "One session with everyone in it."
       },
+      "SessionKind": {
+        "type": "object",
+        "required": [
+          "code",
+          "name"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "Set": {
         "type": "object",
         "required": [
@@ -68158,6 +71067,18 @@
           },
           "why": {
             "type": "string"
+          }
+        }
+      },
+      "SetPackCover": {
+        "type": "object",
+        "required": [
+          "good_for"
+        ],
+        "properties": {
+          "good_for": {
+            "type": "string",
+            "description": "One of the kinds, such as `classes`."
           }
         }
       },
@@ -70288,6 +73209,17 @@
             ],
             "description": "What would cover it, in words."
           },
+          "pack": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Usable",
+                "description": "The pack a session would be taken from: the one that ends first."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "places_left": {
             "type": "integer",
             "format": "int32"
@@ -72152,6 +75084,47 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "Usable": {
+        "type": "object",
+        "description": "The pack a session would come from.",
+        "required": [
+          "id",
+          "name",
+          "left",
+          "runs_elsewhere"
+        ],
+        "properties": {
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "left": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "runs_elsewhere": {
+            "type": "boolean",
+            "description": "Another system runs this pack and counts its sessions."
+          },
+          "shared_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whose it is, when somebody in the household shares it."
           }
         }
       },
