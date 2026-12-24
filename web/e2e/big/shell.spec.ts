@@ -97,7 +97,7 @@ test("the settings open on something their reader can use, and are not there for
   const menu = page.getByRole("navigation", { name: "Menu" });
   await world(page, { role: "finance" });
   await page.goto("/settings");
-  await expect(page.getByRole("heading", { level: 1, name: "Billing setup" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Club hours" })).toBeVisible();
   await expect(menu.getByRole("link", { name: "Images" })).toHaveCount(0);
   await page.unrouteAll({ behavior: "ignoreErrors" });
   await world(page, { role: "administrator" });
