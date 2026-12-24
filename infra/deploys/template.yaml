@@ -12,6 +12,11 @@ Parameters:
   Making: { Type: String, Default: none, AllowedValues: [none, demo, hosted], Description: "The stack GitHub is about to make for the first time. Set it back to none when the stack is there." }
   Zone: { Type: String, Default: "", AllowedPattern: "^$|^Z[A-Z0-9]{1,31}$", Description: "The id of the Route 53 zone of the addresses below." }
   SiteDistribution: { Type: String, Default: "", AllowedPattern: "^$|^E[A-Z0-9]{5,31}$", Description: "The id of the website's CloudFront distribution. Empty: no role for the website." }
+  SiteHeaders:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+    Description: "The id of the website's policy for headers in CloudFront. Needed with SiteDistribution."
   DemoHost:
     Type: String
     Default: ""
@@ -41,6 +46,10 @@ Rules:
     Assertions:
       - Assert: { "Fn::Equals": [{ Ref: "AWS::Region" }, "us-east-1"] }
         AssertDescription: "Harbor's own address needs a certificate from us-east-1, so its stacks and these roles are there."
+  Website:
+    Assertions:
+      - Assert: { "Fn::Or": [{ "Fn::Equals": [{ Ref: SiteDistribution }, ""] }, { "Fn::Not": [{ "Fn::Equals": [{ Ref: SiteHeaders }, ""] }] }] }
+        AssertDescription: "Fill in SiteHeaders, the policy for the website's headers. infra/deploys/README.md says where it is."
   Zone:
     Assertions:
       - Assert: { "Fn::Or": [{ "Fn::And": [{ "Fn::Equals": [{ Ref: DemoHost }, ""] }, { "Fn::Equals": [{ Ref: HostedHost }, ""] }] }, { "Fn::Not": [{ "Fn::Equals": [{ Ref: Zone }, ""] }] }] }
@@ -118,6 +127,9 @@ Resources:
               - Effect: Allow
                 Action: ["cloudfront:DescribeFunction", "cloudfront:GetFunction", "cloudfront:UpdateFunction", "cloudfront:PublishFunction", "cloudfront:ListTagsForResource"]
                 Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/harbor-site-*" }]
+              - Effect: Allow
+                Action: "cloudfront:UpdateResponseHeadersPolicy"
+                Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:response-headers-policy/${SiteHeaders}" }]
               - { Effect: Allow, Action: ["cloudfront:GetOriginAccessControl", "cloudfront:GetResponseHeadersPolicy"], Resource: ["*"] }
       Tags: [{ Key: Name, Value: "harbor-deploys-website-github" }]
   Demo:
@@ -214,6 +226,7 @@ Resources:
               - { "Fn::Sub": "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/harbor-demo-*" }
               - { "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/*/harbor-demo*" }
               - { "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:harbor-demo-*" }
+              - { "Fn::Sub": "arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/harbor-demo" }
               - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-demo" }
               - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-demo-*" }
               - { "Fn::Sub": "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/webacl/harbor-demo/*" }
@@ -362,6 +375,10 @@ Resources:
               - { "Fn::Sub": "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_owner" }
           - { Effect: Allow, Action: "rds-data:ExecuteStatement", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:harbor-demo" }] }
           - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-migrate" }] }
+          - { Effect: Allow, Action: "lambda:GetAccountSettings", Resource: ["*"] }
+          - Effect: Allow
+            Action: ["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"]
+            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-api" }]
           - Effect: Allow
             Action: ["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"]
             Resource:
@@ -474,6 +491,7 @@ Resources:
               - { "Fn::Sub": "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/harbor-hosted-*" }
               - { "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/*/harbor-hosted*" }
               - { "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:harbor-hosted-*" }
+              - { "Fn::Sub": "arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/harbor-hosted" }
               - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-hosted" }
               - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-hosted-*" }
               - { "Fn::Sub": "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/webacl/harbor-hosted/*" }
@@ -625,6 +643,10 @@ Resources:
               - { "Fn::Sub": "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_owner" }
           - { Effect: Allow, Action: "rds-data:ExecuteStatement", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:harbor-hosted" }] }
           - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-migrate" }] }
+          - { Effect: Allow, Action: "lambda:GetAccountSettings", Resource: ["*"] }
+          - Effect: Allow
+            Action: ["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"]
+            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-api" }]
           - Effect: Allow
             Action: ["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"]
             Resource:

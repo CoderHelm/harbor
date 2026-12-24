@@ -5,10 +5,10 @@
   "scripts": {
     "dev": "vite",
     "api": "openapi-typescript openapi.json -o src/schema.d.ts",
-    "check": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build",
+    "check": "tsc --noEmit && node --test",
+    "build": "npm run check && vite build",
     "test": "playwright test",
-    "guide": "GUIDE_PICTURES=../docs/moving/images playwright test e2e/moving.spec.ts --workers=1"
+    "guide": "GUIDE_PICTURES=../docs/images playwright test e2e/moving.spec.ts --workers=1"
   },
   "dependencies": {
     "@fontsource-variable/figtree": "^5.3.1",

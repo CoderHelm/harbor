@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import api, { ask, once, type Schemas } from "../../api";
+import api, { ask, type Schemas } from "../../api";
 import { age, date } from "../../format";
 import { useMay } from "../../session";
 import { Button, Choose, DateField, Empty, Failed, Field, Loading, Menu, PersonField, Section, type Someone, stateWord, TextButton, Tick, toast } from "../../ui";
@@ -68,10 +68,10 @@ function Living({ home, place: p, own }: { home: Home; place: HomePerson; own: b
     }
     setBusy(false);
   };
-  const setRole = (at: { id: string; version: number }, role: string) => ask(api.PATCH("/v1/household-people/{id}", { params: seen(at.id, at.version), headers: once(), body: { role } }));
+  const setRole = (at: { id: string; version: number }, role: string) => ask(api.PATCH("/v1/household-people/{id}", { params: seen(at.id, at.version), body: { role } }));
   const change = (role: string) => run(() => setRole(p, role), `${p.name}: ${roles[role]!.toLowerCase()}.`, p.role === "primary" || role === "primary" ? undefined : (now) => setRole(now.people.find((x) => x.id === p.id)!, p.role));
-  const out = () => run(() => ask(api.POST("/v1/household-people/{id}/leave", { params: seen(p.id, p.version), headers: once() })), `${p.name} left ${home.name}.`,
-    p.role === "primary" ? undefined : (now) => ask(api.POST("/v1/households/{id}/people", { params: seen(home.id, now.version), headers: once(), body: { person_id: p.person_id, role: p.role } })));
+  const out = () => run(() => ask(api.POST("/v1/household-people/{id}/leave", { params: seen(p.id, p.version) })), `${p.name} left ${home.name}.`,
+    p.role === "primary" ? undefined : (now) => ask(api.POST("/v1/households/{id}/people", { params: seen(home.id, now.version), body: { person_id: p.person_id, role: p.role } })));
   return (
     <tr aria-busy={busy}>
       <th scope="row">{own ? p.name : <Link className="link" to={`/members/${p.person_id}`}>{p.name}</Link>}{p.birth_date && age(p.birth_date) < 18 && <small>{age(p.birth_date)} years old</small>}</th>

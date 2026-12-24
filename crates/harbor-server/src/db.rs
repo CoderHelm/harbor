@@ -12,11 +12,16 @@ use uuid::Uuid;
 pub static MIGRATIONS: Migrator = sqlx::migrate!();
 
 pub fn options(connections: u32) -> PgPoolOptions {
-    // Long enough for a database that was asleep to wake.
-    PgPoolOptions::new().max_connections(connections).acquire_timeout(std::time::Duration::from_secs(25)).before_acquire(|_, about| {
+    PgPoolOptions::new().max_connections(connections).acquire_timeout(patience(std::env::var("HARBOR_PATIENCE").ok().as_deref())).before_acquire(|_, about| {
         let young = young_enough(&about);
         Box::pin(async move { Ok(young) })
     })
+}
+
+/// How long to wait for a connection. The default is long enough for a database that was asleep to wake.
+/// Where it never sleeps, the pages wait a few seconds and then say that Harbor is busy.
+fn patience(seconds: Option<&str>) -> std::time::Duration {
+    std::time::Duration::from_secs(seconds.and_then(|s| s.parse().ok()).filter(|s| (1..=25).contains(s)).unwrap_or(25))
 }
 
 /// When a statement was last found to be older than a change of the database.
@@ -108,6 +113,13 @@ pub(crate) fn fixed(sql: String) -> sqlx::AssertSqlSafe<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wait_for_a_connection_ends_before_the_request_does() {
+        for (said, seconds) in [(None, 25), (Some("4"), 4), (Some(""), 25), (Some("0"), 25), (Some("90"), 25), (Some("soon"), 25)] {
+            assert_eq!(patience(said).as_secs(), seconds, "{said:?}");
+        }
+    }
 
     #[test]
     fn no_change_can_stop_halfway() {

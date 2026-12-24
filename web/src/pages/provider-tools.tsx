@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import api, { ask, Failure, once, type Schemas } from "../api";
+import api, { ask, Failure, type Schemas } from "../api";
+import { useKept } from "../kept";
 import { ago } from "../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, List, Loading, Problem, Section, TextButton, toast } from "../ui";
 
@@ -10,7 +11,7 @@ const takes = (kinds: string[]) => kinds.map((k) => (k === "bank" ? "bank debits
 
 /** Asks the provider something harmless, to see that the key and the account fit together. */
 export function TryConnection({ account }: { account: string }) {
-  const start = useMutation({ mutationFn: () => ask(api.POST("/v1/billing/provider-accounts/{id}/test", { params: { path: { id: account } }, headers: once() })) });
+  const start = useKept((_: void, key) => ask(api.POST("/v1/billing/provider-accounts/{id}/test", { params: { path: { id: account } }, headers: key })));
   const id = start.data?.id;
   const said = useQuery({ queryKey: ["provider-test", id], enabled: Boolean(id) && !start.data?.answer, queryFn: () => ask(api.GET("/v1/billing/provider-tests/{id}", { params: { path: { id: id! } } })), refetchInterval: (q) => (q.state.data?.answer ? false : 1000) });
   const now = start.data?.answer ? start.data : said.data;
@@ -54,7 +55,7 @@ function Readers({ club, accounts }: { club: Schemas["Club"]; accounts: Account[
   const [adding, setAdding] = useState(false);
   const key = ["readers", club.id], path = { path: { id: club.id } };
   const q = useQuery({ queryKey: key, queryFn: () => ask(api.GET("/v1/clubs/{id}/terminals", { params: path })) });
-  const add = useMutation({ mutationFn: (body: Schemas["NewTerminal"]) => ask(api.POST("/v1/clubs/{id}/terminals", { params: path, headers: once(), body })), onSuccess: () => { client.invalidateQueries({ queryKey: key }); setAdding(false); toast("Card reader added."); } });
+  const add = useKept((body: Schemas["NewTerminal"], key) => ask(api.POST("/v1/clubs/{id}/terminals", { params: path, headers: key, body })), () => { client.invalidateQueries({ queryKey: key }); setAdding(false); toast("Card reader added."); });
   const out = useMutation({ mutationFn: (id: string) => ask(api.DELETE("/v1/terminals/{id}", { params: { path: { id } } })), onSuccess: () => { client.invalidateQueries({ queryKey: key }); toast("Card reader taken out."); } });
   if (!accounts.length && !q.data?.length) return null;
   const close = () => { add.reset(); setAdding(false); };
