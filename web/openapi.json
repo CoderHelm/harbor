@@ -14540,6 +14540,35 @@
         }
       }
     },
+    "/v1/ready": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Whether Harbor can read its database. The answer is up to five seconds old, and is `503` when it cannot.",
+        "operationId": "ready",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ready"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ready"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/relationships": {
       "post": {
         "tags": [
@@ -32469,7 +32498,7 @@
               "string",
               "null"
             ],
-            "description": "Why a person should look at it."
+            "description": "What happened that a person should look at."
           },
           "missing_since": {
             "type": [
@@ -32531,6 +32560,13 @@
               "null"
             ],
             "format": "int64"
+          },
+          "to_do": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What a person has to do about a payment nobody knows the end of."
           },
           "version": {
             "type": "integer",
@@ -34532,6 +34568,17 @@
           "starts_on": {
             "type": "string",
             "format": "date"
+          }
+        }
+      },
+      "Ready": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
           }
         }
       },

@@ -147,7 +147,7 @@ for (const [who, cents, turned] of [
       await record.click();
       await expect.poll(() => keys.length).toBe(press);
       await expect(record).toBeEnabled();
-      await expect(dialog.getByRole("alert")).toBeVisible();
+      await expect(dialog.getByRole("alert")).toContainText(press === 1 || turned.status === 429 ? "Harbor is busy right now" : /./);
     }
     // Harbor knows the key, and answers with the payment it has already taken.
     await record.click();
