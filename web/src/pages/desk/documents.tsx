@@ -5,7 +5,8 @@ import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { age, count, date, dayOf, many } from "../../format";
 import { useEverywhere, useMay } from "../../session";
-import { Button, Choose, Dialog, Empty, Failed, Field, List, Loading, Page, Problem, Section, TextButton, Tick, toast, Views } from "../../ui";
+import { Button, Choose, Dialog, Empty, Failed, Field, List, Loading, Page, Problem, Section, Tick, toast, Views } from "../../ui";
+import { ChooseClub } from "../choose-club";
 import { Before } from "./before";
 import { eventWords, Sure, useChange, useEvents, useOneClub } from "./common";
 import { SecondPerson } from "./paper-texts";
@@ -41,7 +42,7 @@ function Unsigned() {
   const [sent, setSent] = useState<Record<string, string>>({});
   const writes = useMay("documents.write");
   const send = useChange((id: string, key) => ask(api.POST("/v1/people/{id}/sign-links", { params: { path: { id } }, headers: key, body: { at_desk: false, send: true, address: window.location.origin, club_id: club || undefined } })), { fresh: ["messages"], done: (link, id) => setSent((s) => ({ ...s, [id]: link.signer })) });
-  if (!club) return <Empty title="Choose a club">Unsigned papers are shown for one club at a time.</Empty>;
+  if (!club) return <ChooseClub>Unsigned papers are shown for one club at a time.</ChooseClub>;
   if (people.error) return <Failed error={people.error} again={() => people.refetch()} />;
   if (!people.data) return <Loading />;
   if (!people.data.people.length) return <Empty title="Everything is signed">People appear here when they have something to sign or a signature has expired.</Empty>;
@@ -65,8 +66,8 @@ function Texts() {
   if (!texts.data.length) return <Empty title="No texts yet">Waivers, contracts and letters are written here.</Empty>;
   return <List label="Texts" rows={texts.data} id={(t) => t.id} name={(t) => t.name} sub={(t) => kindWords[t.kind] ?? t.kind} to={(t) => `/documents/texts/${t.id}`} columns={[
     { name: "In use", phone: true, cell: (t) => (t.live ? <>Version {t.live}{t.live_since && <small>Since {date(t.live_on ?? dayOf(t.live_since))}</small>}</> : <span className="quiet">Not yet</span>) },
-    { name: "Next", cell: (t) => t.next && <>Version {t.next}<small>From {date(t.next_on!)}</small></> },
-    { name: "Draft", cell: (t) => t.draft && "Changes not published" }, { name: "Signed", right: true, cell: (t) => (t.kind === "letter" ? null : count(t.signed_count)) },
+    ...(texts.data.some((t) => t.next) ? [{ name: "Next", cell: (t: Text) => t.next && <>Version {t.next}<small>From {date(t.next_on!)}</small></> }] : []),
+    ...(texts.data.some((t) => t.draft) ? [{ name: "Draft", cell: (t: Text) => t.draft && "Changes not published" }] : []), { name: "Signed", right: true, cell: (t) => (t.kind === "letter" ? null : count(t.signed_count)) },
   ]} />;
 }
 
@@ -149,7 +150,7 @@ function Letters() {
   if (rules.error) return <Failed error={rules.error} again={() => rules.refetch()} />;
   if (!rules.data) return <Loading />;
   if (!rules.data.length) return <Empty title="No letters yet">Harbor can write a letter when something happens, such as the end of a membership, and save it with the member's documents.</Empty>;
-  return <Section title="Written automatically">{end.error && <Failed error={end.error} />}<ul className="lines">{rules.data.map((r) => <li key={r.id}><span><strong>{r.template}</strong><small>{eventWords(r.event_type)}</small></span>{everywhere && <TextButton disabled={end.busy} onClick={() => end.go(r.id)}>Stop</TextButton>}</li>)}</ul></Section>;
+  return <Section title="Written automatically">{end.error && <Failed error={end.error} />}<ul className="lines">{rules.data.map((r) => <li key={r.id}><span><strong>{r.template}</strong><small>{eventWords(r.event_type)}</small></span>{everywhere && <Button small disabled={end.busy} onClick={() => end.go(r.id)}>Stop</Button>}</li>)}</ul></Section>;
 }
 
 function NewLetter({ onClose }: { onClose: () => void }) {

@@ -2,6 +2,7 @@ import { type ReactNode, useRef } from "react";
 import { Link } from "react-router";
 import { Button } from "./button";
 import { useKeys } from "./keys";
+import { parted } from "./words";
 
 export type Column<T> = {
   name: string; cell: (row: T) => ReactNode;
@@ -34,13 +35,13 @@ export function List<T>({ label, rows, id, name, sub, to, open, current, first =
   const at = (c: Column<T>) => [c.right && "right", c.phone && "phone", c.wraps && "wraps"].filter(Boolean).join(" ") || undefined;
   return (
     <>
-      <table className={["list", old && "old", headed && "headed"].filter(Boolean).join(" ")} aria-label={label} ref={table} onKeyDown={(e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by && (e.target as Element).matches(".opens")) { e.preventDefault(); step(by); } }}>
+      <table className={["list", old && "old", headed && "headed", columns.length > 0 && columns.length < 4 && "few"].filter(Boolean).join(" ")} aria-label={label} ref={table} onKeyDown={(e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by && (e.target as Element).matches(".opens")) { e.preventDefault(); step(by); } }}>
         <thead><tr><th scope="col">{first}</th>{columns.map((c) => <th key={c.name} scope="col" className={at(c)}>{c.quiet ? <span className="hidden">{c.name}</span> : c.name}</th>)}</tr></thead>
         <tbody>
           {rows.map((r) => (
             <tr key={id(r)} aria-current={current === id(r) || undefined}>
-              <th scope="row">{to ? <Link to={to(r)} className="opens">{name(r)}</Link> : open ? <button type="button" className="opens" onClick={() => open(r)}>{name(r)}</button> : name(r)}{sub && <small>{sub(r)}</small>}</th>
-              {columns.map((c) => <td key={c.name} className={at(c)}>{c.cell(r)}</td>)}
+              <th scope="row">{to ? <Link to={to(r)} className="opens">{parted(name(r))}</Link> : open ? <button type="button" className="opens" onClick={() => open(r)}>{parted(name(r))}</button> : parted(name(r))}{sub && <small>{parted(sub(r))}</small>}</th>
+              {columns.map((c) => <td key={c.name} className={at(c)}><div className="cell">{parted(c.cell(r))}</div></td>)}
             </tr>
           ))}
         </tbody>

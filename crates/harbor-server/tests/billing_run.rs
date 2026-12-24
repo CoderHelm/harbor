@@ -550,6 +550,8 @@ async fn a_run_waits_for_somebody_else_to_approve_it(pool: PgPool) {
     assert_eq!(send(&w.desk, "POST", &path, approve.clone(), r_version(&w, &path).await).await.status, StatusCode::FORBIDDEN, "not by whoever worked it out");
     let clerk = with_person(&w.app, &["billing.read", "billing.write"]).await;
     assert_eq!(send(&clerk, "POST", &path, approve.clone(), r_version(&w, &path).await).await.status, StatusCode::FORBIDDEN);
+    let (run, me) = (w.get(&path).await, w.desk.get("/v1/session").await.body);
+    assert_eq!((&run["worked_out_by"], &run["worked_out_by_id"]), (&me["name"], &me["id"]));
     // The database holds it too.
     assert!(sqlx::query("UPDATE billing.run SET state = 'running'").execute(&w.pool).await.is_err());
     let finance = with_person(&w.app, billing_help::EVERYTHING).await;

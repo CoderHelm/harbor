@@ -6,6 +6,7 @@ import { ago, date, dayOf, money } from "../../format";
 import { useEverywhere } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, SidePanel, TextButton, Tick, toast, Views } from "../../ui";
 import { sayTime } from "../schedule/plan";
+import { ChooseClub } from "../choose-club";
 import { useChange, useOneClub, usePoints } from "./common";
 
 type Club = Schemas["Club"];
@@ -20,7 +21,7 @@ export function Access() {
   return (
     <Page title="Access" about="Who can come in, and the desks, doors and machines that check them in.">
       <Views label="Access" items={[{ to: "/access", name: "Rules", end: true }, { to: "/access/doors", name: "Desks and doors" }, { to: "/access/machines", name: "Machines" }]} />
-      {view === "machines" ? <Machines club={club} /> : !club ? <Empty title="Choose a club at the top">Each club has its own rules and doors.</Empty> : view === "doors" ? <Doors club={club} /> : view ? <Empty title="There is nothing at this address" /> : <><Rules key={club.id} club={club} /><Plans /></>}
+      {view === "machines" ? <Machines club={club} /> : !club ? <ChooseClub>Each club has its own rules and doors.</ChooseClub> : view === "doors" ? <Doors club={club} /> : view ? <Empty title="There is nothing at this address" /> : <><Rules key={club.id} club={club} /><Plans /></>}
     </Page>
   );
 }
@@ -159,7 +160,7 @@ function Machines({ club }: { club?: Club }) {
     <>
       <Section title="Machines" aside={club && <TextButton onClick={() => setAdding(true)}>Add a machine</TextButton>}>
         {machines.error ? <Failed error={machines.error} again={() => machines.refetch()} /> : !machines.data ? <Loading /> : !machines.data.length ? <Empty title="No machines yet">A desk with a keyboard scanner does not need one. Add one for a door, or for a desk that has to work offline.</Empty> : (
-          <List label="Machines" rows={machines.data} id={(x) => x.id} name={(x) => x.name} sub={(x) => `${x.point}, ${x.club}`} open={(x) => setOpen(x.id)} current={open} columns={[
+          <List headed label="Machines" rows={machines.data} id={(x) => x.id} name={(x) => x.name} sub={(x) => `${x.point}, ${x.club}`} open={(x) => setOpen(x.id)} current={open} columns={[
             { name: "Kind", cell: (x) => x.kind_name }, { name: "Last seen", cell: (x) => (x.last_seen_at ? ago(x.last_seen_at) : <span className="quiet">Never</span>) }, { name: "Status", phone: true, cell: stateOf },
           ]} />
         )}

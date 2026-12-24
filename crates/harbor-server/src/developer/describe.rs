@@ -176,10 +176,13 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
 }
 
+/// What stands in backticks, as code.
+fn code(s: &str) -> String {
+    s.split('`').enumerate().map(|(n, part)| if n % 2 == 1 { format!("<code>{part}</code>") } else { part.to_string() }).collect()
+}
+
 /// Escaped, with `code` in backticks and a blank line between paragraphs.
 fn prose(s: &str) -> String {
-    let code =
-        |s: &str| s.split('`').enumerate().map(|(n, part)| if n % 2 == 1 { format!("<code>{part}</code>") } else { part.to_string() }).collect::<String>();
     safe(s).split("\n\n").map(code).collect::<Vec<_>>().join("</p><p>")
 }
 
@@ -247,7 +250,7 @@ fn route(out: &mut String, spec: &Value, method: &str, path: &str, o: &Value) {
         "<details id=\"{}\"><summary><span class=\"m\">{}</span><b>{}</b><code>{}</code></summary><div>",
         safe(text(o, "operationId")),
         method.to_uppercase(),
-        safe(text(o, "summary").trim_end_matches('.')),
+        code(&safe(text(o, "summary").trim_end_matches('.'))),
         safe(path)
     );
     if !text(o, "description").is_empty() {

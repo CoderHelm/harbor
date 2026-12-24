@@ -61,7 +61,7 @@ Set any of these on `:root` or on an element around ours:
 
 | Variable | Is | When left out |
 |---|---|---|
-| `--harbor-font` | Typeface | Figtree, then the system's |
+| `--harbor-font` | Typeface | Inter where the visitor has it, then the system's |
 | `--harbor-main`, `--harbor-on-main` | The main button and its words | black, white |
 | `--harbor-accent`, `--harbor-on-accent` | Links, focus and the button that pays | `#0058d6`, white |
 | `--harbor-chosen`, `--harbor-on-chosen` | The chosen day and its words | `#171717`, white |
@@ -69,7 +69,7 @@ Set any of these on `:root` or on an element around ours:
 | `--harbor-line`, `--harbor-edge` | Lines between rows, edges of controls | `#e4e4e7`, `#8e8e98` |
 | `--harbor-page` | Behind controls | white |
 | `--harbor-problem` | What went wrong | `#c01c1c` |
-| `--harbor-round`, `--harbor-corner` | Corners of buttons, of cards | `20px`, `10px` |
+| `--harbor-round`, `--harbor-corner` | Corners of buttons, of cards | `6px`, `8px` |
 
 Keep 4.5 to 1 between text and what is behind it.
 

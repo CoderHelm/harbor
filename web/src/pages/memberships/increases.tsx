@@ -99,7 +99,7 @@ export function Increase() {
     <Page title={`${r.plan}, ${how(r).toLowerCase()}`} about={`${standing(r)}, from ${date(r.effective_on)}.`}>
       <Section title="Who pays what">
         {r.steps.length ? (
-          <table className="headed">
+          <table className="headed few">
             <thead><tr><th scope="col">Now</th><th scope="col">Then</th><th scope="col" className="right">Members</th></tr></thead>
             <tbody>{r.steps.map((s) => <tr key={`${s.from_minor}-${s.to_minor}`}><th scope="row">{money(s.from_minor, currency)}</th><td>{money(s.to_minor, currency)}</td><td className="right">{count(s.count)}</td></tr>)}</tbody>
           </table>

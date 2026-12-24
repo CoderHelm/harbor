@@ -68,7 +68,7 @@ export function Invite() {
   });
   const wrong = (field: string) => (send.error instanceof Failure && send.error.field === field ? send.error.message : undefined);
   const error = roles.error ?? clubs.error ?? options.error;
-  if (error) return <Page title="Invite someone"><Failed error={error} /></Page>;
+  if (error) return <Page title="Invite someone"><Failed error={error} again={() => { roles.refetch(); clubs.refetch(); options.refetch(); }} /></Page>;
   if (!roles.data || !clubs.data || !options.data) return <Page title="Invite someone"><Loading /></Page>;
   const effect = changes(blank, { ...blank, roles: grants }, roles.data.roles, roles.data.permissions, clubs.data);
   const submit = (e: FormEvent) => { e.preventDefault(); setChecked(true); if (complete(grants) && !send.isPending) send.mutate(); };
@@ -97,7 +97,7 @@ export function User() {
   const [staff, roles, clubs] = [useStaff(), useRoles(), useClubs()];
   const who = staff.data?.find((s) => s.id === id);
   const error = staff.error ?? roles.error ?? clubs.error;
-  if (error) return <Page title="User"><Failed error={error} /></Page>;
+  if (error) return <Page title="User"><Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} /></Page>;
   if (!staff.data || !roles.data || !clubs.data) return <Page title="User"><Loading /></Page>;
   if (!who) return <Page title="User"><Empty title="Nobody here has this address" action={<LinkButton to="/settings/staff">See all users</LinkButton>} /></Page>;
   return <One key={`${who.id}-${who.version}`} who={who} roles={roles.data.roles} every={roles.data.permissions} clubs={clubs.data} />;

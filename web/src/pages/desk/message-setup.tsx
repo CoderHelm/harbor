@@ -4,6 +4,7 @@ import api, { ask, type Schemas } from "../../api";
 import { date, dayOf } from "../../format";
 import { useEverywhere, useMay } from "../../session";
 import { Area, Button, Dialog, Facts, Failed, Field, Loading, Problem, Section, TextButton, toast } from "../../ui";
+import { ChooseClub } from "../choose-club";
 import { Sure, useChange, useOneClub, when } from "./common";
 import { sayTime } from "../schedule/plan";
 import { Language } from "./message-text";
@@ -16,7 +17,7 @@ export function ClubSending() {
   const close = () => setOpen(undefined), sets = useMay("settings.manage");
   const save = useChange((body: Schemas["MessageRule"], key) => ask(api.PUT("/v1/message-rules", { headers: key, body })), { fresh: ["message-rules", "messages"], done: () => { close(); toast("Saved."); } });
   const r = rule.data, short = (t: string) => t.slice(0, 5);
-  if (!club) return <Section title="Sending"><p className="quiet">Choose a club at the top.</p></Section>;
+  if (!club) return <ChooseClub>Each club decides from when and at what hours it writes to its members.</ChooseClub>;
   if (rule.error) return <Section title="Sending"><Failed error={rule.error} again={() => rule.refetch()} /></Section>;
   if (!r) return <Section title="Sending"><Loading rows={5} /></Section>;
   return (

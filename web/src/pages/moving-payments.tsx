@@ -6,6 +6,7 @@ import { useClub } from "../club";
 import { ago, count, date, many, money, month } from "../format";
 import { useMay } from "../session";
 import { Button, Choose, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, More, Now, Page, Problem, Search, Section, TextButton, Tick, toast, Views } from "../ui";
+import { ChooseClub } from "./choose-club";
 import { Tools } from "./provider-tools";
 import "./moving-payments.css";
 
@@ -48,10 +49,10 @@ const ofLastRun = ["no_last_run", "missed", "one_too_many", "other_method", "oth
 
 export function MovingPayments() {
   const { view = "" } = useParams();
-  const { clubs, club, choose } = useClub();
+  const { clubs, club } = useClub();
   const only = club ?? (clubs.length === 1 ? clubs[0] : undefined);
   const title = "Moving payments";
-  if (!only) return <Page title={title}>{!clubs.length ? <Loading rows={3} /> : <List label="Clubs" first="Choose a club" rows={clubs} id={(c) => c.id} name={(c) => c.name} open={(c) => choose(c.id)} columns={[{ name: "Currency", right: true, phone: true, cell: (c) => c.currency }]} />}</Page>;
+  if (!only) return <Page title={title}><ChooseClub>Payments move one club at a time.</ChooseClub></Page>;
   const Its = { cards: Cards, "last-run": LastRun, open: OpenOnes, "new-cards": NewCards, payments: OldPayments, provider: Provider }[view] ?? Overview;
   return (
     <Page title={title} about={`From the system ${only.name} used before, without charging anybody twice.`}>

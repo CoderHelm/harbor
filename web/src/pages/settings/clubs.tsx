@@ -10,7 +10,7 @@ export function Clubs() {
   return (
     <Page title="Clubs" actions={<LinkButton kind="main" to="/settings/clubs/new">Add a club</LinkButton>}>
       {clubs.error ? <Failed error={clubs.error} again={() => clubs.refetch()} /> : !clubs.data ? <Loading rows={3} /> : !clubs.data.length ? <Empty title="No clubs yet" /> : (
-        <List label="Clubs" rows={clubs.data} id={(c) => c.id} first="Club" name={(c) => c.name} columns={[{ name: "Time zone", cell: (c) => c.time_zone.replaceAll("_", " ") }, { name: "Currency", right: true, phone: true, cell: (c) => c.currency }]} />
+        <List label="Clubs" rows={clubs.data} id={(c) => c.id} first="Club" name={(c) => c.name} columns={[{ name: "Time zone", cell: (c) => c.time_zone.split("/").at(-1)!.replaceAll("_", " ") }, { name: "Currency", right: true, phone: true, cell: (c) => c.currency }]} />
       )}
     </Page>
   );

@@ -37,7 +37,9 @@ It is ready when it prints a link. Leave it running.
     <script defer src="http://127.0.0.1:4600/elements/harbor.js" data-key="hbp_tidewater_demo"></script>
   </head>
   <body>
-    <harbor-schedule level="1"></harbor-schedule>
+    <main>
+      <harbor-schedule level="1"></harbor-schedule>
+    </main>
   </body>
 </html>
 ```
@@ -56,7 +58,7 @@ Go to `http://127.0.0.1:4620`. The classes of the week are there, with the place
 harbor-schedule {
   --harbor-main: #0b5c4a;
   --harbor-chosen: #0b5c4a;
-  --harbor-round: 6px;
+  --harbor-round: 20px;
 }
 ```
 

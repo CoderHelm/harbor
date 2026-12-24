@@ -29,7 +29,7 @@ pub struct ClubStanding {
     pub name: String,
     pub active: i64,
     pub frozen: i64,
-    /// What live monthly memberships are worth each month.
+    /// What the live memberships, frozen ones too, come to in a month. A yearly price counts for a twelfth.
     pub monthly_minor: i64,
     pub currency: String,
 }
@@ -75,10 +75,10 @@ pub async fn overview(State(app): State<App>, caller: Caller) -> Result<Json<Ove
     .await?;
     let clubs = sqlx::query_as(
         "SELECT c.id, c.name, count(m.id) FILTER (WHERE m.state = 'active') AS active, count(m.id) FILTER (WHERE m.state = 'frozen') AS frozen,
-           coalesce(sum(l.amount) FILTER (WHERE m.state = 'active' AND p.billing_cadence = 'monthly'), 0)::bigint AS monthly_minor, c.currency::text AS currency
+           coalesce(sum(CASE p.billing_cadence WHEN 'yearly' THEN round(l.amount / 12.0) ELSE l.amount END) FILTER (WHERE m.state IN ('active', 'frozen') AND p.billing_cadence <> 'once'), 0)::bigint AS monthly_minor, c.currency::text AS currency
          FROM platform.club c LEFT JOIN memberships.membership m ON m.club_id = c.id LEFT JOIN catalog.plan p ON p.id = m.plan_id
          LEFT JOIN LATERAL (SELECT sum(amount_minor) AS amount FROM memberships.membership_price_line
-           WHERE membership_id = m.id AND currency = c.currency AND (ends_on IS NULL OR ends_on >= current_date)) l ON true
+           WHERE membership_id = m.id AND currency = c.currency AND starts_on <= platform.today(c.id) AND (ends_on IS NULL OR ends_on >= platform.today(c.id))) l ON true
          WHERE c.state <> 'closed' AND ($1::uuid[] IS NULL OR c.id = ANY($1)) GROUP BY c.id ORDER BY active DESC, c.name",
     )
     .bind(&mine)
@@ -137,6 +137,8 @@ pub struct AuditFind {
     pub person_id: Option<Uuid>,
     /// The id of the last entry you have.
     pub after: Option<Uuid>,
+    /// `false` leaves out who signed in and out.
+    pub sign_ins: Option<bool>,
     pub limit: Option<i64>,
 }
 
@@ -161,12 +163,14 @@ pub async fn audit_log(State(app): State<App>, caller: Caller, Query(q): Query<A
          FROM platform.audit_log a
          WHERE ($1::uuid IS NULL OR a.person_id = $1) AND ($4::uuid[] IS NULL OR people.at_clubs(a.person_id, $4))
            AND ($2::uuid IS NULL OR (a.occurred_at, a.id) < (SELECT occurred_at, id FROM platform.audit_log WHERE id = $2))
+           AND ($5 OR a.action <> ALL(ARRAY['session.started', 'session.ended', 'session.proved_again', 'member.signed_in', 'member.signed_out']))
          ORDER BY a.occurred_at DESC, a.id DESC LIMIT $3",
     )
     .bind(q.person_id)
     .bind(q.after)
     .bind(limit + 1)
     .bind(mine)
+    .bind(q.sign_ins.unwrap_or(true))
     .fetch_all(&app.pool)
     .await?;
     let more = entries.len() as i64 > limit;

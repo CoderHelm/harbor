@@ -1833,6 +1833,15 @@
             }
           },
           {
+            "name": "sign_ins",
+            "in": "query",
+            "description": "`false` leaves out who signed in and out.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -43769,7 +43778,7 @@
           "monthly_minor": {
             "type": "integer",
             "format": "int64",
-            "description": "What live monthly memberships are worth each month."
+            "description": "What the live memberships, frozen ones too, come to in a month. A yearly price counts for a twelfth."
           },
           "name": {
             "type": "string"
@@ -64552,6 +64561,20 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          },
+          "worked_out_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whoever worked it out, or made the key that did. They cannot approve it."
+          },
+          "worked_out_by_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           }
         }
       },
