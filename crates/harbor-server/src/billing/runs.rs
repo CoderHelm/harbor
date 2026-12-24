@@ -1541,9 +1541,13 @@ pub struct NewRun {
 #[utoipa::path(post, path = "/v1/billing/runs", operation_id = "previewBillingRun", tag = "Billing", request_body = NewRun,
     responses((status = 202, body = BillingRun), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewRun>) -> Result<Answer> {
-    caller.need_any(&["billing.write"])?;
+    for permission in caller.bills_a_club() {
+        caller.need_any(&[permission])?;
+    }
     let Json(body) = body?;
-    caller.need_at("billing.write", body.club_id)?;
+    for permission in caller.bills_a_club() {
+        caller.need_at(permission, body.club_id)?;
+    }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/runs");
     let tx = &mut change.tx;
     let club = settings::club(tx, body.club_id).await?;
@@ -1737,7 +1741,9 @@ pub struct RunAction {
 #[utoipa::path(post, path = "/v1/billing/runs/{id}", operation_id = "changeBillingRun", tag = "Billing", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = RunAction,
     responses((status = 200, body = BillingRun), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<RunAction>) -> Result<Answer> {
-    caller.need_any(&["billing.write"])?;
+    for permission in caller.bills_a_club() {
+        caller.need_any(&[permission])?;
+    }
     let Json(body) = body?;
     if ["approve", "start", "resume"].contains(&body.action.as_str()) {
         caller.proved_person()?;
@@ -1751,7 +1757,9 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
             .fetch_optional(&mut **tx)
             .await?;
     let (club, kind, state, version, created_by, waits) = row.ok_or_else(|| Error::not_found("billing run"))?;
-    caller.need_of("billing.write", club, "billing run")?;
+    for permission in caller.bills_a_club() {
+        caller.need_of(permission, club, "billing run")?;
+    }
     if version != expected {
         return Err(Error::stale());
     }

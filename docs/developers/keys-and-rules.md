@@ -32,9 +32,10 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | Permission | What it allows |
 | --- | --- |
 | `people.read` | See members and contact details |
-| `people.write` | Edit members, families, blocks and companies |
+| `people.write` | Edit members, families and blocks |
 | `memberships.read` | See memberships, and preview a sale or a change |
-| `billing.read` | See bills and balances |
+| `accounts.read` | See one member's balance, bills and payments |
+| `billing.read` | See billing for the whole club, with what `accounts.read` allows |
 | `billing.books` | See the books |
 | `billing.write` | Send bills to accounts that Harbor does not charge by itself, and record cash, checks and wires |
 | `schedule.read` | See the schedule |
@@ -43,6 +44,7 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `imports.run` | Move data in. What changes what somebody pays at a club that Harbor charges is loaded by a person |
 | `export.read` | Take a copy of everything |
 | `audit.read` | See activity |
+| `reports.read` | See reports about whole clubs. Each also asks for the permission of what it counts, and a list of members for `people.read`. The hours of coaches need this or `schedule.write` |
 | `staff.manage` | See staff and roles |
 | `settings.manage` | See keys and sign-in |
 | `health.read` | See answers about health. Only an administrator can give it to a key |
@@ -54,7 +56,7 @@ A key stands for a program, never for a person. So it cannot do what a member or
 - **Memberships.** Selling one, and every change to one: freeze, end, plan, price, people and who pays, and going against the terms. Undoing a change, and price increases.
 - **Taking money.** Charging a card or bank account on file, charging a debt, a card reader, paying with a gift card, installments, and which payment method is charged. Marking a payment as reviewed.
 - **Giving money back.** Refunds, credit, credit notes, gift cards as a present, and waiving a fee.
-- **What somebody owes.** Billing a booking fee, merging two people, changing an agreement with a company or taking somebody off its list, tax and the other billing settings, and who shares a bill.
+- **What somebody owes.** Billing a booking fee, merging two people, companies with their agreements and lists, tax and the other billing settings, and who shares a bill.
 - **The club itself.** Staff, roles, keys, sign in, updates, billing runs, write offs and the payment provider.
 
 A key can preview a sale or a change, and record a payment that was taken elsewhere.
@@ -68,7 +70,7 @@ Where it depends on the account, the answer is `403` too, and says why:
 
 The reference says at each route whether it is only for a person.
 
-`memberships.sell`, `memberships.write`, `memberships.except` and `billing.refund` open nothing else, so no key can be given them. Neither can `schedule.own`, which shows a coach their own classes.
+What `memberships.sell`, `memberships.write`, `memberships.except` and `billing.refund` are for takes a person, so no key can be given them. Neither can `schedule.own`, which shows a coach their own classes.
 
 ## Repeat a request safely
 

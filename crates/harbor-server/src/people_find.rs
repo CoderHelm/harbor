@@ -9,10 +9,10 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::App;
-use crate::auth::Caller;
+use crate::auth::{Caller, overlap};
 use crate::db::fixed;
 use crate::error::{Problem, Result};
-use crate::lists::{Ask, Choice, ChoiceList, Field, Holds, List, ListMarks, ListPlace, Seek};
+use crate::lists::{Ask, Asked, Choice, ChoiceList, Field, Holds, List, ListMarks, ListPlace, Seek};
 
 const STATUSES: &[&str] = &["active", "leaving", "frozen", "starts", "ended", "none"];
 const WHY: &[&str] = &["no_method", "closed", "expired", "funds", "declined", "invoice"];
@@ -109,6 +109,21 @@ const PEOPLE: List = List {
     sums: &[],
 };
 
+/// What may be missing, without a way to pay.
+const NEEDS_BUT_A_WAY: Field = Field::new("needs", Holds::OneOf(&["guardian", "nobody_covered", "no_end"]))
+    .is(concat!(
+        "('guardian' = ANY({}) AND ",
+        no_guardian!("{today}"),
+        ") OR ('nobody_covered' = ANY({}) AND r.pays_for_nobody) OR ('no_end' = ANY({}) AND ",
+        no_end!(),
+        ")"
+    ))
+    .empty(concat!("NOT (", no_guardian!("{today}"), ") AND NOT r.pays_for_nobody AND NOT ", no_end!()))
+    .some(concat!("r.pays_for_nobody OR (", no_guardian!("{today}"), ") OR ", no_end!()));
+
+/// For whoever may not read the bills of all the clubs they ask for.
+const WITHOUT_MONEY: List = List { fields: &[NAME, NUMBER, STATUS, PLAN, CLUB, COMPANY, JOINED, AGE, NEEDS_BUT_A_WAY], ..PEOPLE };
+
 /// One row for each person who owes, with all they owe at the clubs that are looked at.
 const UNPAID: List = List {
     name: "unpaid",
@@ -163,13 +178,15 @@ pub struct MemberRow {
     pub club: Option<String>,
     pub phone: Option<String>,
     pub email: Option<String>,
-    /// What they owe in `currency`, at the clubs you asked for. For somebody who owes in several currencies this is the largest.
-    pub owes_minor: i64,
+    /// What they owe in `currency`, at those of the clubs you asked for whose bills you may read, and null when there are none.
+    /// For somebody who owes in several currencies this is the largest.
+    pub owes_minor: Option<i64>,
     pub currency: Option<String>,
     pub joined: Option<NaiveDate>,
     pub age: Option<i32>,
     /// What is missing: `guardian` for a child nobody signs for, `way_to_pay`, `nobody_covered` for somebody who pays for a membership
-    /// nobody is on, or `no_end` for a freeze without a last day. Only the first of these that holds.
+    /// nobody is on, or `no_end` for a freeze without a last day. Only the first of these that holds. A way to pay is only named
+    /// to whoever may read the bills of all the clubs you asked for.
     pub needs: Option<String>,
     pub company: Option<String>,
 }
@@ -207,22 +224,22 @@ pub struct UnpaidPage {
     pub place: ListPlace,
 }
 
-/// The rows of a page. $1 is the ids, $2 the clubs, $3 the currency and $4 the day.
-fn rows(more: &str, from: &str) -> String {
-    let needs = concat!(
-        "CASE WHEN ",
-        no_guardian!("$4"),
-        " THEN 'guardian' WHEN r.lacks_way THEN 'way_to_pay' WHEN r.pays_for_nobody THEN 'nobody_covered'
+/// The rows of a page. $1 is the ids, $2 the clubs whose bills are read, $3 the currency and $4 the day.
+fn rows(ways: bool, more: &str, from: &str) -> String {
+    let way = if ways { "WHEN r.lacks_way THEN 'way_to_pay' " } else { "" };
+    let needs = format!(
+        "CASE WHEN {} THEN 'guardian' {way}WHEN r.pays_for_nobody THEN 'nobody_covered'
           WHEN EXISTS (SELECT 1 FROM memberships.endless_freeze WHERE person_id = r.id AND membership_id = ANY (ARRAY(
             SELECT membership_id FROM memberships.membership_person WHERE person_id = r.id
-            UNION SELECT m.id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = r.id))) THEN 'no_end' END"
+            UNION SELECT m.id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = r.id))) THEN 'no_end' END",
+        no_guardian!("$4")
     );
     format!(
         "SELECT r.id, p.first_name || ' ' || p.last_name AS name, (SELECT min(value) FROM people.person_external_ref WHERE person_id = r.id) AS number,
            CASE WHEN r.state = 'active' AND r.ends_on <= $4 + 30 THEN 'leaving' ELSE r.state END AS status, m.plan, c.name AS club,
            (SELECT value FROM people.person_contact WHERE person_id = r.id AND kind = 'phone' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1) AS phone,
            (SELECT value FROM people.person_contact WHERE person_id = r.id AND kind = 'email' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1) AS email,
-           coalesce(o.owes, 0)::bigint AS owes_minor, coalesce(o.currency, c.currency)::text AS currency, p.joined_on AS joined,
+           CASE WHEN cardinality($2::uuid[]) = 0 THEN NULL ELSE coalesce(o.owes, 0)::bigint END AS owes_minor, coalesce(o.currency, c.currency)::text AS currency, p.joined_on AS joined,
            date_part('year', age($4, p.birth_date))::int AS age, {needs} AS needs,
            (SELECT min(name) FROM people.company WHERE id = ANY(r.company_ids)) AS company{more}
          FROM unnest($1::uuid[]) WITH ORDINALITY x (id, n) JOIN people.listed r ON r.id = x.id JOIN people.person p ON p.id = r.id LEFT JOIN platform.club c ON c.id = r.home_club_id
@@ -248,13 +265,49 @@ pub async fn later(app: &App) -> Result<()> {
     Ok(tx.commit().await?)
 }
 
-/// A page of the members.
+/// Whether a question is about what somebody owes or how they pay.
+fn about_money(ask: &Ask) -> bool {
+    let sorts = ask.sort.as_deref().is_some_and(|s| s.split(',').any(|name| name.trim().trim_start_matches('-') == "owes"));
+    sorts
+        || ask.filters.iter().any(|w| {
+            let mut parts = w.splitn(3, ':');
+            match parts.next() {
+                Some("owes" | "way_to_pay" | "currency") => true,
+                Some("needs") => parts.nth(1).is_some_and(|v| v.contains("way_to_pay")),
+                _ => false,
+            }
+        })
+}
+
+/// Reads a question about the members, and says whether the caller may read the bills of all these clubs. A question about
+/// money is only answered for the clubs whose bills they may read.
+async fn members(app: &App, caller: &Caller, ask: &Ask) -> Result<(Asked, bool)> {
+    let mine = caller.clubs("people.read")?;
+    let club = ask.scope.as_deref().and_then(|s| s.strip_prefix("club:")?.parse::<Uuid>().ok());
+    let mut db = app.pool.acquire().await?;
+    if about_money(ask) {
+        if let Some(club) = club {
+            caller.need_at("billing.read", club)?;
+        }
+        return Ok((PEOPLE.read(&mut db, ask, overlap(mine, caller.clubs("billing.read")?)).await?, true));
+    }
+    let all = match (caller.clubs_or_none("billing.read"), club, &mine) {
+        (None, _, _) => true,
+        (Some(bills), Some(club), _) => bills.contains(&club),
+        (Some(bills), None, Some(mine)) => mine.iter().all(|c| bills.contains(c)),
+        (Some(_), None, None) => false,
+    };
+    Ok((if all { PEOPLE.read(&mut db, ask, mine).await? } else { WITHOUT_MONEY.read(&mut db, ask, mine).await? }, all))
+}
+
+/// A page of the members. What they owe and whether they have a way to pay, and finding them by it, takes `billing.read`.
 #[utoipa::path(get, path = "/v1/people/page", operation_id = "pagePeople", tag = "People", params(Ask),
     responses((status = 200, body = MemberPage), (status = 422, body = Problem)))]
 pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<MemberPage>> {
-    let asked = PEOPLE.read(&mut *app.pool.acquire().await?, &ask, caller.clubs("people.read")?).await?;
+    let (asked, bills) = members(&app, &caller, &ask).await?;
     let (ids, place) = asked.page(&app.pool).await?;
-    let rows = sqlx::query_as(fixed(rows("", ""))).bind(ids).bind(asked.clubs()).bind(asked.currency()).bind(asked.today()).fetch_all(&app.pool).await?;
+    let read = overlap(asked.clubs().cloned(), caller.clubs_or_none("billing.read"));
+    let rows = sqlx::query_as(fixed(rows(bills, "", ""))).bind(ids).bind(read).bind(asked.currency()).bind(asked.today()).fetch_all(&app.pool).await?;
     Ok(Json(MemberPage { rows, place }))
 }
 
@@ -262,8 +315,7 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
 #[utoipa::path(get, path = "/v1/people/marks", operation_id = "markPeople", tag = "People", params(Ask),
     responses((status = 200, body = ListMarks), (status = 422, body = Problem)))]
 pub async fn marks(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListMarks>> {
-    let asked = PEOPLE.read(&mut *app.pool.acquire().await?, &ask, caller.clubs("people.read")?).await?;
-    Ok(Json(asked.marks(&app.pool).await?))
+    Ok(Json(members(&app, &caller, &ask).await?.0.marks(&app.pool).await?))
 }
 
 /// A page of the people who owe, with why. What a company owes is not in it.
@@ -273,6 +325,7 @@ pub async fn unpaid(State(app): State<App>, caller: Caller, ask: Ask) -> Result<
     let asked = UNPAID.read(&mut *app.pool.acquire().await?, &ask, caller.clubs("billing.read")?).await?;
     let (ids, place) = asked.page(&app.pool).await?;
     let sql = rows(
+        true,
         ", coalesce(greatest(0, $4 - d.late_since), 0)::bigint AS late_days, d.why, d.tries, d.told_on, d.card, d.invoices",
         " CROSS JOIN LATERAL (SELECT min(u.late_since) AS late_since, coalesce(sum(u.tries), 0)::bigint AS tries, max(u.told_on) AS told_on, coalesce(sum(u.invoices), 0)::bigint AS invoices,
             min(billing.why_unpaid(u.why, w.method_until, $4)) AS why,

@@ -20,7 +20,7 @@ use crate::billing::invoices::{hold, reason};
 use crate::billing::ledger::PAYER;
 use crate::billing::owed::{Before, billed_before};
 use crate::billing::provider::{About, Notice, Outcome, RefundOutcome, Seen};
-use crate::billing::{failures, payments};
+use crate::billing::{accounts, failures, payments};
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result, Sent};
@@ -503,10 +503,15 @@ pub struct OldPayments {
     pub last_heard: Option<DateTime<Utc>>,
 }
 
-/// The payments the old system took at a club, newest first. They are only shown.
+/// The payments the old system took at a club, newest first. They are only shown. With the account of one member it takes
+/// `accounts.read`, otherwise `billing.read`.
 #[utoipa::path(get, path = "/v1/clubs/{id}/moving/payments", operation_id = "listOldPayments", tag = "Moving payments", params(("id" = Uuid, Path), OldFind), responses((status = 200, body = OldPayments)))]
 pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<OldFind>) -> Result<Json<OldPayments>> {
-    caller.need_at("billing.read", id)?;
+    let right = match q.account_id {
+        Some(account) => accounts::shown_by(&mut *app.pool.acquire().await?, account).await?,
+        None => "billing.read",
+    };
+    caller.need_at(right, id)?;
     if q.result.as_deref().is_some_and(|r| !["paid", "declined", "pending", "refunded", "disputed"].contains(&r)) {
         return Err(Error::invalid("result", "That is not something these can be filtered by."));
     }
@@ -562,9 +567,10 @@ pub struct OldInvoice {
 /// The bills the old system made for one payer, newest first.
 #[utoipa::path(get, path = "/v1/billing/accounts/{id}/old-invoices", operation_id = "listOldInvoices", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 200, body = [OldInvoice])))]
 pub async fn invoices(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<OldInvoice>>> {
-    caller.need_any(&["billing.read"])?;
+    caller.need_any(&["accounts.read"])?;
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.account WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
-    caller.need_of("billing.read", club.ok_or_else(|| Error::not_found("account"))?, "account")?;
+    let club = club.ok_or_else(|| Error::not_found("account"))?;
+    caller.need_of(accounts::shown_by(&mut *app.pool.acquire().await?, id).await?, club, "account")?;
     Ok(Json(
         sqlx::query_as(
             "SELECT i.id, i.membership_id, i.number, i.description, i.issued_on, i.due_on, i.period_from, i.period_to, i.amount_minor, i.open_minor, a.currency::text AS currency

@@ -11,7 +11,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::App;
-use crate::auth::Caller;
+use crate::auth::{Caller, overlap};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::memberships::changes;
@@ -33,6 +33,9 @@ pub struct CompanyRow {
     /// Agreements that hold today or are still to begin.
     pub agreements: i64,
 }
+
+/// Who sees what a company pays for its people: whoever changes memberships, and whoever sees the billing.
+pub(crate) const SEEN_BY: &[&str] = &["memberships.write", "billing.read"];
 
 /// `$1` holds the clubs whose people and memberships are counted. A company itself has no club.
 const ROWS: &str = "SELECT c.id, c.version, c.name, c.contact_name, c.contact_email,
@@ -94,7 +97,7 @@ pub struct FindCompany {
 
 #[utoipa::path(get, path = "/v1/companies", operation_id = "listCompanies", tag = "Companies", params(FindCompany), responses((status = 200, body = [CompanyRow])))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<FindCompany>) -> Result<Json<Vec<CompanyRow>>> {
-    let clubs = caller.clubs("people.read")?;
+    let clubs = overlap(caller.clubs("people.read")?, caller.clubs_of(SEEN_BY)?);
     let mut db = app.pool.acquire().await?;
     let person = match q.person_id {
         Some(id) => Some(people::known_at(&mut db, id, &clubs).await?),
@@ -107,6 +110,41 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<FindCo
              WHERE me.person_id = $3 AND me.left_on IS NULL)))) ORDER BY lower(c.name) LIMIT 500"
     );
     Ok(Json(sqlx::query_as(crate::db::fixed(sql)).bind(clubs).bind(search).bind(person).fetch_all(&mut *db).await?))
+}
+
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct OfferedAgreement {
+    pub id: Uuid,
+    pub name: String,
+    pub company_id: Uuid,
+    pub company: String,
+    /// None is any plan.
+    pub plan_id: Option<Uuid>,
+    /// The part it pays, in hundredths of a percent.
+    pub basis_points: i32,
+    pub starts_on: NaiveDate,
+    pub ends_on: Option<NaiveDate>,
+}
+
+/// The agreements one person may use, through their own work or that of somebody in their household. Without the ones that are over.
+#[utoipa::path(get, path = "/v1/people/{id}/company-agreements", operation_id = "listCompanyAgreements", tag = "Companies", params(("id" = Uuid, Path)),
+    responses((status = 200, body = [OfferedAgreement]), (status = 404, body = Problem)))]
+pub async fn offered(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<OfferedAgreement>>> {
+    let clubs = caller.clubs("people.read")?;
+    let mut db = app.pool.acquire().await?;
+    let id = people::known_at(&mut db, id, &clubs).await?;
+    let all = sqlx::query_as(
+        "SELECT a.id, a.name, c.id AS company_id, c.name AS company, a.plan_id, a.basis_points, a.starts_on, a.ends_on
+         FROM people.company_agreement a JOIN people.company c ON c.id = a.company_id
+         WHERE (a.ends_on IS NULL OR a.ends_on >= (SELECT min(platform.today(id)) FROM platform.club)) AND EXISTS (SELECT 1 FROM people.company_employee e WHERE e.company_id = c.id AND e.left_on IS NULL
+           AND (e.person_id = $1 OR e.person_id IN (SELECT them.person_id FROM people.household_member me JOIN people.household_member them ON them.household_id = me.household_id AND them.left_on IS NULL
+             WHERE me.person_id = $1 AND me.left_on IS NULL)))
+         ORDER BY lower(c.name), a.starts_on DESC, a.id",
+    )
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
+    Ok(Json(all))
 }
 
 async fn show(db: &mut PgConnection, id: Uuid, clubs: &Option<Vec<Uuid>>) -> Result<Company> {
@@ -144,7 +182,7 @@ async fn show(db: &mut PgConnection, id: Uuid, clubs: &Option<Vec<Uuid>>) -> Res
 #[utoipa::path(get, path = "/v1/companies/{id}", operation_id = "readCompany", tag = "Companies", params(("id" = Uuid, Path)),
     responses((status = 200, body = Company), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Company>> {
-    let clubs = caller.clubs("people.read")?;
+    let clubs = overlap(caller.clubs("people.read")?, caller.clubs_of(SEEN_BY)?);
     let mut db = app.pool.acquire().await?;
     Ok(Json(show(&mut db, id, &clubs).await?))
 }
@@ -201,10 +239,12 @@ async fn changed(db: &mut PgConnection, actor: &Value, id: Uuid, data: Value) ->
     Ok(version)
 }
 
-/// Add a company.
+/// Add a company. Only a person can.
 #[utoipa::path(post, path = "/v1/companies", operation_id = "addCompany", tag = "Companies", request_body = NewCompany, responses((status = 201, body = Company), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewCompany>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
+    caller.need("memberships.write")?;
     let Json(body) = body?;
     let c = checked(&body)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/companies").await? {
@@ -236,11 +276,13 @@ async fn locked(db: &mut PgConnection, id: Uuid, expected: Option<i32>) -> Resul
     }
 }
 
-/// Change a company's name or who to talk to there.
+/// Change a company's name or who to talk to there. Only a person can.
 #[utoipa::path(patch, path = "/v1/companies/{id}", operation_id = "changeCompany", tag = "Companies", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewCompany,
     responses((status = 200, body = Company), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewCompany>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
+    caller.need("memberships.write")?;
     let Json(body) = body?;
     let c = checked(&body)?;
     let expected = change::expected_version(&headers)?;
@@ -281,7 +323,9 @@ pub struct NewAgreement {
 #[utoipa::path(post, path = "/v1/companies/{id}/agreements", operation_id = "addAgreement", tag = "Companies", params(("id" = Uuid, Path)), request_body = NewAgreement,
     responses((status = 201, body = Company), (status = 422, body = Problem)))]
 pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewAgreement>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
+    caller.need("memberships.write")?;
     caller.proved_person()?;
     let Json(body) = body?;
     let (name, who) = (words("name", &body.name, "Give the agreement a name")?, words("who_qualifies", &body.who_qualifies, "Say who qualifies")?);
@@ -340,6 +384,7 @@ pub struct AgreementChange {
 pub async fn change_agreement(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AgreementChange>) -> Result<Answer> {
     caller.person()?;
     caller.need("people.write")?;
+    caller.need("memberships.write")?;
     let Json(body) = body?;
     let who = words("who_qualifies", &body.who_qualifies, "Say who qualifies")?;
     if !(0..=20).contains(&body.family_allowed) {
@@ -425,11 +470,13 @@ pub struct ListAdded {
     pub already: usize,
 }
 
-/// Put people on a company's list. Those with an email Harbor knows are matched to their record.
+/// Put people on a company's list. Those with an email Harbor knows are matched to their record. Only a person can.
 #[utoipa::path(post, path = "/v1/companies/{id}/people", operation_id = "addEmployees", tag = "Companies", params(("id" = Uuid, Path)), request_body = EmployeeList,
     responses((status = 200, body = ListAdded), (status = 422, body = Problem)))]
 pub async fn add_people(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<EmployeeList>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
+    caller.need("memberships.write")?;
     let Json(body) = body?;
     if body.people.is_empty() || body.people.len() > 5_000 {
         return Err(Error::invalid("people", "Add from 1 to 5,000 people at a time."));
@@ -513,6 +560,7 @@ pub async fn add_people(State(app): State<App>, caller: Caller, Path(id): Path<U
 pub async fn remove_person(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.person()?;
     caller.need("people.write")?;
+    caller.need("memberships.write")?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &json!({}), &format!("POST /v1/company-people/{id}/leave {expected}")).await? {
         Begin::New(change) => change,

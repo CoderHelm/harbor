@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::overview::percent;
 use super::span::Span;
-use super::{moment, reaches, scope};
+use super::{hours, moment, reaches, scope};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Result};
@@ -23,7 +23,7 @@ const MOST_DAYS: i64 = 1_750;
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ReportCoachesAsked {
-    /// `club:<id>` for one club. Left out is every club where you may change the schedule.
+    /// `club:<id>` for one club. Left out is every club where you may see reports or change the schedule.
     pub scope: Option<String>,
     /// The first day. Left out it is as many days as `days` says.
     pub from: Option<NaiveDate>,
@@ -205,7 +205,7 @@ pub async fn report_coaches(State(app): State<App>, caller: Caller, Query(q): Qu
     if !SORTS.contains(&sort.strip_prefix('-').unwrap_or(sort)) {
         return Err(Error::invalid("sort", "It cannot be sorted by this."));
     }
-    let reach = caller.clubs("schedule.write")?;
+    let reach = hours(&caller)?;
     let mut tx = moment(&app).await?;
     let only = scope(&mut tx, q.scope.as_deref(), |club| reaches(&reach, club)).await?;
     let clubs: Vec<(Uuid, String, NaiveDate)> =

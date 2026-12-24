@@ -12,7 +12,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::App;
-use crate::auth::Caller;
+use crate::auth::{Caller, overlap};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result, Sent};
@@ -33,7 +33,8 @@ pub struct PersonRow {
     /// The plan of their most current membership.
     pub plan: Option<String>,
     pub membership_state: Option<String>,
-    /// What they owe across clubs, when it is all in one currency. Empty for someone without an account of their own.
+    /// What they owe across clubs, when it is all in one currency. Empty for someone without an account of their own, and for
+    /// whoever does not see the billing of a club.
     pub owes_minor: Option<i64>,
     pub currency: Option<String>,
 }
@@ -68,6 +69,9 @@ type Cursor = (String, String, Uuid);
 fn read_cursor(text: &str) -> Option<Cursor> {
     serde_json::from_slice(&BASE64_URL_SAFE_NO_PAD.decode(text).ok()?).ok()
 }
+
+/// Who owes and who has no way to pay is about the money of a club, so finding them takes `billing.read`.
+const MONEY: &[&str] = &["owes", "no_payment_method"];
 
 /// Makes a search word safe inside a LIKE pattern.
 pub fn like(text: &str) -> String {
@@ -130,18 +134,18 @@ fn at(q: &mut QueryBuilder<Postgres>, home: Option<Uuid>, mine: &Option<Vec<Uuid
 /// What needs someone, in the order it is read.
 const NEEDS: &[&str] = &["owes", "no_payment_method", "nobody_covered", "no_guardian", "endless_freeze", "ending_soon"];
 
-/// How many people the list finds for each of `NEEDS`, so that a number and the list behind it are one count.
-pub async fn count_each(pool: &sqlx::PgPool, club: Option<Uuid>, mine: &Option<Vec<Uuid>>) -> Result<Vec<(String, i64)>> {
+/// How many people the list finds for each of `NEEDS` at `mine`, and at `bills` for what is about money, so that a number and the list behind it are one count.
+pub async fn count_each(pool: &sqlx::PgPool, club: Option<Uuid>, mine: &Option<Vec<Uuid>>, bills: &Option<Vec<Uuid>>) -> Result<Vec<(String, i64)>> {
     let mut q = QueryBuilder::new("");
     for (n, code) in NEEDS.iter().enumerate() {
         q.push(if n > 0 { " UNION ALL " } else { "" }).push(format!("SELECT '{code}', count(*) FROM (SELECT 1 FROM people.listed r WHERE "));
-        standing(&mut q, Some(code), club, mine);
+        standing(&mut q, Some(code), club, if MONEY.contains(code) { bills } else { mine });
         q.push(" LIMIT 1000) x");
     }
     Ok(q.build_query_as().persistent(false).fetch_all(pool).await?)
 }
 
-/// Find people.
+/// Find people. What they owe, and finding people by it, takes `billing.read`.
 #[utoipa::path(get, path = "/v1/people", operation_id = "findPeople", tag = "People", params(Find), responses((status = 200, body = PersonPage)))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>) -> Result<Json<PersonPage>> {
     let mine = caller.clubs("people.read")?;
@@ -156,6 +160,11 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
     {
         return Err(Error::invalid("standing", "That is not a standing people can be filtered by."));
     }
+    let bills = caller.clubs_or_none("billing.read");
+    let mine = match q.standing.as_deref() {
+        Some(s) if MONEY.contains(&s) => overlap(mine, caller.clubs("billing.read")?),
+        _ => mine,
+    };
     let after = match q.after.as_deref() {
         None => None,
         Some(text) => Some(read_cursor(text).ok_or_else(|| Error::invalid("after", "Start from the first page again."))?),
@@ -206,7 +215,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
              FROM billing.account a LEFT JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
              WHERE a.person_id = p.id AND (",
     );
-    page.push_bind(&mine).push("::uuid[] IS NULL OR a.club_id = ANY(").push_bind(&mine).push(
+    page.push_bind(&bills).push("::uuid[] IS NULL OR a.club_id = ANY(").push_bind(&bills).push(
         ")) GROUP BY a.id) s
            HAVING count(*) > 0 AND count(DISTINCT s.currency) FILTER (WHERE s.net <> 0) <= 1) owed ON true
          ORDER BY page.last, page.first, page.at",
@@ -302,7 +311,8 @@ pub struct MembershipTerms {
     pub ends_on: Option<NaiveDate>,
     pub commitment_ends_on: Option<NaiveDate>,
     pub billed_through: Option<NaiveDate>,
-    pub amount_minor: i64,
+    /// What it costs now. Empty for whoever may not see memberships.
+    pub amount_minor: Option<i64>,
     pub currency: String,
     pub payer_id: Uuid,
     pub payer_name: String,
@@ -410,7 +420,7 @@ pub fn no_such(field: &str) -> impl FnOnce(Error) -> Error {
     move |e| if matches!(e, Error::Told(_)) { Error::invalid(field, "There is no such person.") } else { e }
 }
 
-/// One person, with everything staff need to help them.
+/// One person, with everything staff need to help them. Their accounts, and what is said about them, take `accounts.read`.
 #[utoipa::path(get, path = "/v1/people/{id}", operation_id = "readPerson", tag = "People", params(("id" = Uuid, Path)),
     responses((status = 200, body = Person), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
@@ -450,15 +460,16 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
+    let prices = caller.clubs_or_none("memberships.read");
     let terms: Vec<MembershipTerms> = sqlx::query_as(
         "SELECT m.id, pl.name AS plan, pl.billing_cadence, c.name AS club, m.state, m.starts_on, m.ends_on, m.commitment_ends_on, m.billed_through,
-           coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id))), 0)::bigint AS amount_minor,
+           CASE WHEN $3::uuid[] IS NULL OR m.club_id = ANY($3) THEN coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id))), 0)::bigint END AS amount_minor,
            a.currency::text AS currency, payer.id AS payer_id, payer.first_name || ' ' || payer.last_name AS payer_name
          FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN platform.club c ON c.id = m.club_id
          JOIN billing.account a ON a.id = m.account_id JOIN people.person payer ON payer.id = a.person_id
          WHERE (a.person_id = $1 OR m.id IN (SELECT membership_id FROM memberships.membership_person WHERE person_id = $1)) AND ($2::uuid[] IS NULL OR m.club_id = ANY($2))
          ORDER BY array_position(ARRAY['active', 'frozen', 'pending', 'ended'], m.state), m.starts_on DESC, m.id",
-    ).bind(id).bind(&mine).fetch_all(&mut *db).await?;
+    ).bind(id).bind(&mine).bind(&prices).fetch_all(&mut *db).await?;
     let mut memberships = Vec::with_capacity(terms.len());
     for t in terms {
         let people = sqlx::query_as(
@@ -483,7 +494,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
          FROM billing.account a JOIN platform.club c ON c.id = a.club_id
          LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id AND is_default) pm ON true
          WHERE a.person_id = $1 AND ($2::uuid[] IS NULL OR a.club_id = ANY($2)) ORDER BY c.name, a.id",
-    ).bind(id).bind(&mine).fetch_all(&mut *db).await?;
+    ).bind(id).bind(overlap(mine.clone(), caller.clubs_or_none("accounts.read"))).fetch_all(&mut *db).await?;
     let notes: Vec<Note> = sqlx::query_as("SELECT id, body, author, written_at FROM people.person_note WHERE person_id = $1 ORDER BY written_at DESC, id DESC")
         .bind(id)
         .fetch_all(&mut *db)
@@ -540,7 +551,8 @@ fn flags(who: &Profile, memberships: &[Membership], accounts: &[Account], ties: 
         if t.state == "pending" {
             add("info", "starting", format!("{} starts on {}.", t.plan, short(t.starts_on)));
         }
-        let pays = t.payer_id == who.id && matches!(t.state.as_str(), "active" | "frozen") && t.amount_minor > 0 && t.billing_cadence != "once";
+        let pays =
+            t.payer_id == who.id && matches!(t.state.as_str(), "active" | "frozen") && t.amount_minor.is_some_and(|a| a > 0) && t.billing_cadence != "once";
         let account = accounts.iter().find(|a| a.club == t.club && a.currency == t.currency);
         if pays && let Some(a) = account {
             if a.pays_with.is_none() {

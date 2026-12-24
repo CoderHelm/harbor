@@ -6,7 +6,7 @@ import { type Chosen, type Col, type FilterField, Group, Many, PickerField } fro
 
 /** One person in a list. */
 export type Person = {
-  id: string; name: string; number: string | null; status: string; plan: string | null; club: string | null; phone: string | null; email: string | null; owes_minor: number; currency: string | null;
+  id: string; name: string; number: string | null; status: string; plan: string | null; club: string | null; phone: string | null; email: string | null; /** Null for whoever does not see the billing of the club. */ owes_minor: number | null; currency: string | null;
   joined: string | null; age: number | null; needs: string | null; company: string | null;
 };
 

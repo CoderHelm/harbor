@@ -52,7 +52,9 @@ pub async fn create(
     headers: HeaderMap,
     body: Sent<NewLinks>,
 ) -> Result<(StatusCode, Json<Vec<MethodLinkMade>>)> {
-    caller.need_at("billing.write", id)?;
+    for permission in caller.bills_a_club() {
+        caller.need_at(permission, id)?;
+    }
     let Json(body) = body?;
     if !["card", "bank"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose a card or a bank account."));

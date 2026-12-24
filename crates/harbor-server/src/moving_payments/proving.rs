@@ -274,7 +274,9 @@ pub struct ProvingAction {
 #[utoipa::path(post, path = "/v1/clubs/{id}/proving", operation_id = "changeProving", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = ProvingAction,
     responses((status = 202, body = Proving), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ProvingAction>) -> Result<Answer> {
-    caller.need_at("billing.write", id)?;
+    for permission in caller.bills_a_club() {
+        caller.need_at(permission, id)?;
+    }
     let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/proving"));
     let tx = &mut change.tx;
@@ -480,7 +482,9 @@ pub struct Fixed {
 #[utoipa::path(post, path = "/v1/clubs/{id}/proving/fix", operation_id = "fixStoredMethods", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = Fixes,
     responses((status = 200, body = Fixed), (status = 422, body = Problem)))]
 pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Fixes>) -> Result<Answer> {
-    caller.need_at("billing.write", id)?;
+    for permission in caller.bills_a_club() {
+        caller.need_at(permission, id)?;
+    }
     caller.proved_person()?;
     let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/proving/fix"));

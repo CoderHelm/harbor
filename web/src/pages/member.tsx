@@ -15,8 +15,11 @@ import { Merge } from "./memberships/merge";
 import { wrongIn } from "./memberships/saving";
 import { RunBy } from "./moving/run-by";
 import { MemberBookings } from "./schedule/member";
+import { Needs } from "./settings/entry";
 
 type Person = Schemas["Person"];
+/** What the views of a member need beside the right to see members. */
+const needs: Record<string, string[]> = { bookings: ["schedule.read"], payments: ["accounts.read"], history: ["memberships.read"], merge: ["people.write"] };
 const list = new Intl.ListFormat(undefined, { type: "conjunction" });
 
 export function Member() {
@@ -34,22 +37,23 @@ export function Member() {
   const none = others.length ? `Pays for ${others.length > 2 ? `${others.length} people` : list.format(others)}` : "No membership";
   const since = p.joined_on && `since ${month(p.joined_on, true)}`;
   const about = p.status === "closed" ? "This record is closed." : [live ? `${live.plan} member` : none, since && (live ? since : `known ${since}`)].filter(Boolean).join(live ? " " : ", ");
-  const writes = may(session, ["people.write"]), sees = may(session, ["memberships.read"]);
+  const writes = may(session, ["people.write"]), sees = may(session, ["memberships.read"]), books = may(session, ["schedule.read"]);
   const more = [
     ...(may(session, ["memberships.sell"]) ? [{ name: "Sell a membership", to: `/members/join?person=${id}` }] : []),
     ...(everywhere(session, "people.write") ? [{ name: "Make two records one", line: true, to: `/members/${id}/merge` }] : []),
     ...(writes ? [{ name: "Block", do: () => setDoing("block") }] : []),
   ];
+  if (session && needs[view] && !may(session, needs[view])) return <Needs session={session} any={needs[view]}>{null}</Needs>;
   if (view === "merge") return <Merge person={p.id} name={name} />;
   return (
     <Page title={name} initials={name} about={about} actions={<>{more.length > 0 && <Menu words="More" items={more} />}{writes && <Button onClick={() => setDoing("edit")}>Edit details</Button>}</>}>
-      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/household`, name: "Household" }, ...(may(session, ["schedule.read"]) ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(may(session, ["billing.read"]) ? [{ to: `/members/${id}/payments`, name: "Payments" }] : []), ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
+      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/household`, name: "Household" }, ...(sees && books ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(may(session, ["accounts.read"]) ? [{ to: `/members/${id}/payments`, name: "Payments" }] : []), ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
       {!view && may(session, ["imports.run"]) && <RunBy person={id} club={p.home_club_id} />}
       {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view === "payments" ? <MemberPayments person={p.id} /> : view ? <Empty title="There is nothing at this address" /> : (
         <Columns aside={<Beside person={p} />}>
           <Blocked person={p.id} />
           <Attention person={p} />
-          {sees && <Memberships person={p.id} />}
+          {sees ? <Memberships person={p.id} /> : books && <MemberBookings person={p} />}
         </Columns>
       )}
       {doing === "edit" && <Edit person={p} onClose={() => setDoing(undefined)} />}
@@ -60,7 +64,7 @@ export function Member() {
 
 /** What needs doing. The end of a membership and a freeze stand with the membership itself. */
 function Attention({ person: p }: { person: Person }) {
-  const reads = may(useSession().data, ["billing.read"]);
+  const reads = may(useSession().data, ["accounts.read"]);
   const flags = p.flags.filter((f) => !["closed", "frozen", "ending", "starting", ...(reads ? ["owes"] : [])].includes(f.code)).map((f) => local(f.text));
   const owing = reads ? p.accounts.filter((a) => a.owes_minor > 0) : [];
   const [first, ...others] = flags;
@@ -121,10 +125,10 @@ function Beside({ person: p }: { person: Person }) {
         </Aside>
       )}
       {p.old_ids.length > 0 && <Aside title="Numbers"><ul>{p.old_ids.map((o) => <li key={o.system + o.value}>{o.value}<small className="first-big">{o.system.replace(/[-_]+/g, " ")}</small></li>)}</ul></Aside>}
-      <Aside title="Notes">
+      {(writes || p.notes.length > 0) && <Aside title="Notes">
         <ul className="notes">{p.notes.map((n) => <li key={n.id}><p>{n.body}</p><small>{n.author ?? "Unknown"}, {date(n.written_at.slice(0, 10))}</small></li>)}</ul>
         {writes && <TextButton onClick={() => setWriting(true)}>Add a note</TextButton>}
-      </Aside>
+      </Aside>}
       {writing && <Note person={p} onClose={() => setWriting(false)} />}
     </>
   );

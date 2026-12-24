@@ -18,7 +18,7 @@ use super::changes::{Worked, place, reason, save};
 use super::store::{self, Record};
 use super::words::amount;
 use crate::app::{App, Job};
-use crate::auth::Caller;
+use crate::auth::{Caller, overlap};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result, Sent};
 
@@ -241,20 +241,24 @@ pub(crate) async fn count(tx: &mut PgConnection, actor: &Value, body: &NewIncrea
 
 #[utoipa::path(get, path = "/v1/price-increases", operation_id = "listPriceIncreases", tag = "Memberships", responses((status = 200, body = [IncreaseRow])))]
 pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<IncreaseRow>>> {
-    let clubs = caller.clubs("memberships.read")?;
+    let clubs = seen(&caller)?;
     let sql = format!("{ROWS} WHERE r.state <> 'dropped' AND ($1::uuid[] IS NULL OR r.club_id = ANY($1)) ORDER BY r.created_at DESC LIMIT 100");
     Ok(Json(sqlx::query_as(crate::db::fixed(sql)).bind(clubs).fetch_all(&app.pool).await?))
 }
 
+/// Who sees what the members of a club will pay: whoever changes prices, and whoever sees its billing.
+fn seen(caller: &Caller) -> Result<Option<Vec<Uuid>>> {
+    Ok(overlap(caller.clubs("memberships.read")?, caller.clubs_of(&["memberships.write", "billing.read"])?))
+}
+
 /// An increase for every club is there only for those who look after them all.
-async fn may_see(db: &mut PgConnection, caller: &Caller, id: Uuid, permission: &str) -> Result<()> {
-    let clubs = caller.clubs(permission)?;
+async fn may_see(db: &mut PgConnection, clubs: Option<Vec<Uuid>>, id: Uuid) -> Result<()> {
     let club: Option<(Option<Uuid>,)> = sqlx::query_as("SELECT club_id FROM memberships.price_increase WHERE id = $1").bind(id).fetch_optional(db).await?;
     let (club,) = club.ok_or_else(|| Error::not_found("price increase"))?;
     match (clubs, club) {
         (None, _) => Ok(()),
-        (Some(_), Some(club)) => caller.need_of(permission, club, "price increase"),
-        (Some(_), None) => Err(Error::not_found("price increase")),
+        (Some(mine), Some(club)) if mine.contains(&club) => Ok(()),
+        _ => Err(Error::not_found("price increase")),
     }
 }
 
@@ -262,7 +266,7 @@ async fn may_see(db: &mut PgConnection, caller: &Caller, id: Uuid, permission: &
     responses((status = 200, body = Increase), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Increase>> {
     let mut db = app.pool.acquire().await?;
-    may_see(&mut db, &caller, id, "memberships.read").await?;
+    may_see(&mut db, seen(&caller)?, id).await?;
     Ok(Json(show(&mut db, id).await?))
 }
 
@@ -300,7 +304,7 @@ pub struct Items {
     responses((status = 200, body = [IncreaseItem]), (status = 404, body = Problem)))]
 pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<Items>) -> Result<Json<Vec<IncreaseItem>>> {
     let mut db = app.pool.acquire().await?;
-    may_see(&mut db, &caller, id, "memberships.read").await?;
+    may_see(&mut db, seen(&caller)?, id).await?;
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
     let rows = sqlx::query_as(
         "WITH everyone AS (SELECT i.membership_id, p.id AS person_id, p.first_name || ' ' || p.last_name AS person, c.name AS club, i.effective_on, i.from_minor, i.to_minor, i.currency::text AS currency, i.state, i.why, i.by_hand,
@@ -324,7 +328,7 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
 }
 
 async fn drafted(tx: &mut PgConnection, caller: &Caller, id: Uuid, expected: i32) -> Result<()> {
-    may_see(tx, caller, id, "memberships.write").await?;
+    may_see(tx, caller.clubs("memberships.write")?, id).await?;
     let (state, version): (String, i32) =
         sqlx::query_as("SELECT state, version FROM memberships.price_increase WHERE id = $1 FOR UPDATE").bind(id).fetch_one(tx).await?;
     if version != expected {

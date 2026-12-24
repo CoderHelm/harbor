@@ -30,7 +30,9 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `memberships.sell` | Selling at the price of the plan, freezing by the terms, ending a freeze, and undoing a freeze. Never for a key |
 | `memberships.write` | Every other change and undoing it, a price or a freeze fee set by hand, and price increases. It does not include selling or freezing. Never for a key |
 | `memberships.except` | Going against the terms, `waive`, beside the permission for the change. Never for a key |
-| `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments. A key bills accounts that Harbor does not charge by itself, and records what was paid elsewhere |
+| `accounts.read` | Seeing the balance, bills and payments of one member |
+| `billing.read` | Seeing billing for the whole club: lists, totals, runs, payouts, and who owes. It includes `accounts.read` |
+| `billing.write` | Billing, charging and taking payments. For what is about the whole club a person also needs `billing.read`. A key bills accounts that Harbor does not charge by itself, and records what was paid elsewhere |
 | `billing.books` | Seeing the entries in the books behind a payment, a payout or an invoice |
 | `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. Never for a key |
 | `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
@@ -40,6 +42,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `imports.run` | Checking and running imports |
 | `export.read` | Taking all data out |
 | `audit.read` | Reading the audit log |
+| `reports.read` | Reading reports, which count whole clubs, beside the permission for what they count: `memberships.read` or `schedule.read`. Rows about members also take `people.read`. The hours of coaches take this or `schedule.write` |
 | `staff.manage` | Inviting staff and giving roles, never more than one holds |
 | `settings.manage` | Sign-in providers, keys, session times, updates and how a club bills |
 

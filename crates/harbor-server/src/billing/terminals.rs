@@ -50,7 +50,7 @@ pub struct Terminal {
 /// The card readers of a club.
 #[utoipa::path(get, path = "/v1/clubs/{id}/terminals", operation_id = "listTerminals", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = [Terminal])))]
 pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<Terminal>>> {
-    caller.need_at("billing.read", id)?;
+    caller.need_at("accounts.read", id)?;
     Ok(Json(
         sqlx::query_as(
             "SELECT id, provider_account_id, device, name, created_at FROM billing.terminal WHERE club_id = $1 AND ended_at IS NULL ORDER BY name, id",
