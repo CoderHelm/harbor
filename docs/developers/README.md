@@ -35,7 +35,7 @@ It is ready when it prints a link. Leave it running.
     <style>
       body { max-width: 1040px; margin: 40px auto; padding: 0 20px; }
     </style>
-    <script defer src="http://127.0.0.1:4600/elements/harbor.js" data-key="hbp_tidewater_demo"></script>
+    <script defer src="http://localhost:4601/elements/harbor.js" data-key="hbp_tidewater_demo"></script>
   </head>
   <body>
     <main>
@@ -71,10 +71,10 @@ If the page stays empty, open the browser's console. A key that does not belong 
 
 A club's own Harbor shows **Developers** once it answers with that club's classes and plans. In the one that `./dev` started it is there now. Open **Settings**, then **Developers**, and add an app. Write each address your site has as an origin, such as `https://www.example.com`. You get a publishable key that begins with `hbp_`. It is not a secret: it opens only what the club shows everybody, and browsers may only use it from your origins.
 
-Put your Harbor's address and that key in the script:
+Put the address for members and that key in the script. It is on **Settings**, **Members' sign-in**:
 
 ```html
-<script defer src="https://harbor.example.com/elements/harbor.js" data-key="hbp_..."></script>
+<script defer src="https://members.example.com/elements/harbor.js" data-key="hbp_..."></script>
 <harbor-schedule></harbor-schedule>
 ```
 
@@ -103,7 +103,7 @@ import "@harborforclubs/react/styles.css";
 import "@harborforclubs/react/font.css"; // leave this out to use your own typeface
 
 const harbor = createHarbor({
-  url: "https://harbor.example.com",
+  url: "https://members.example.com",
   key: "hbp_...",
   redirect: "https://www.example.com/account", // only when members sign in
 });

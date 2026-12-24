@@ -27,4 +27,4 @@ fi
 echo
 ./target/debug/harbor sign-in-link you@example.com
 # The website of the invented club in examples/club-site needs answers for classes, prices and bills.
-exec ./target/debug/harbor serve --sample-parts
+exec ./target/debug/harbor serve --sample-parts --members-listen "${HARBOR_MEMBERS_LISTEN:-127.0.0.1:4601}"

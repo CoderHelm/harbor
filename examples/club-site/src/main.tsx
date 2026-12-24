@@ -9,7 +9,7 @@ import "./site.css";
 
 // The publishable key is not a secret. It opens only what the club shows everybody.
 const harbor = createHarbor({
-  url: import.meta.env.VITE_HARBOR_URL ?? "http://127.0.0.1:4600",
+  url: import.meta.env.VITE_HARBOR_URL ?? "http://localhost:4601",
   key: import.meta.env.VITE_HARBOR_KEY ?? "hbp_tidewater_demo",
   redirect: `${window.location.origin}/account.html`,
 });

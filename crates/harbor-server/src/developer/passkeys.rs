@@ -33,7 +33,7 @@ fn here(own: &Own) -> Result<Webauthn> {
     let address = own.address.as_deref().ok_or_else(off)?;
     let url = url::Url::parse(address).map_err(|e| Error::Broken(e.into()))?;
     let host = url.host_str().ok_or_else(off)?;
-    WebauthnBuilder::new(host, &url).and_then(|b| b.rp_name("Harbor").build()).map_err(|e| Error::Broken(e.into()))
+    WebauthnBuilder::new(host, &url).and_then(|b| b.rp_name(host).build()).map_err(|e| Error::Broken(e.into()))
 }
 
 pub fn off() -> Error {

@@ -22,6 +22,7 @@ use crate::files::Files;
 use crate::hosted::Place;
 use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
+use crate::side::{self, Side};
 use crate::signin::{self, Install};
 use crate::{
     adults, asks, billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview,
@@ -40,8 +41,12 @@ pub struct App {
     pub directory: Option<Arc<Directory>>,
     /// Other addresses the back office may call: the upload bucket.
     pub may_call: Arc<Vec<String>>,
-    /// Where people open this Harbor, when it was told. Links are built from it.
+    /// Where staff open this Harbor, when it was told. Links are built from it.
     pub address: Option<Arc<str>>,
+    /// Where members open it. Without one no member signs in.
+    pub members: Option<Arc<str>>,
+    /// Whose address this program answers at.
+    pub side: Side,
     /// Set when this is one visitor's copy of the demo. Nothing leaves it.
     pub place: Option<Arc<Place>>,
     /// Set when this is one team of many. Its database, its files and its secrets are its own.
@@ -85,6 +90,15 @@ pub enum Job {
     Heard(Uuid),
     /// Look stored ways to pay up at their provider.
     Prove(Uuid),
+    /// Hand on what was changed at the members' address, where the program may not do that itself.
+    Publish,
+}
+
+impl Job {
+    /// What the program at the members' address may ask for.
+    pub fn is_for_members(&self) -> bool {
+        matches!(self, Job::MemberCode(_) | Job::MemberRefused(..) | Job::Publish)
+    }
 }
 
 impl App {
@@ -94,6 +108,12 @@ impl App {
 
     /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
     pub async fn publish(&self) {
+        if self.side == Side::Members && self.work == Work::Queue {
+            if let Err(e) = self.queue(Job::Publish).await {
+                tracing::error!(error = %e, "events were saved but not handed on yet");
+            }
+            return;
+        }
         if let Err(e) = content::arrive(self).await {
             tracing::error!(error = %e, "versions whose day has come were not noted yet");
         }
@@ -111,7 +131,7 @@ impl App {
     /// Asks the directory something. The answer is found under this id.
     pub async fn ask(&self, id: Uuid, question: Question) -> Result<()> {
         change::something_left();
-        let Some(directory) = self.directory.clone() else { return Ok(directory::send(&self.files, id, &question).await?) };
+        let Some(directory) = self.directory.clone() else { return Ok(directory::send(&self.files, self.side, id, &question).await?) };
         if self.work == Work::Caller {
             return Ok(directory.act(&self.files, id, question).await?);
         }
@@ -145,7 +165,7 @@ impl App {
     }
 
     async fn queue(&self, job: Job) -> Result<()> {
-        self.files.put(&format!("jobs/{}.json", Uuid::now_v7()), serde_json::to_vec(&job)?).await?;
+        self.files.put(&format!("{}/{}.json", self.side.leaves_in("jobs"), Uuid::now_v7()), serde_json::to_vec(&job)?).await?;
         Ok(())
     }
 
@@ -198,6 +218,8 @@ impl App {
                 }
             }
             Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)).await?,
+            // Every job ends with it.
+            Job::Publish => {}
             Job::Prove(id) => {
                 if !moving_payments::proving::go_on(self, id, deadline).await? {
                     self.queue(job).await?;
@@ -576,20 +598,21 @@ pub fn router(app: App) -> Router {
 /// The same, with what answers for classes, prices and bills on a club's own site.
 pub fn router_with(app: App, parts: parts::Shared) -> Router {
     let calls = app.may_call.clone();
-    let routes = on(routes(), app.clone());
+    let routes = on(routes(app.side), app.clone());
     let routes = routes.layer(axum::middleware::from_fn_with_state(app.clone(), developer::door::stand));
     // Around the whole router, which adds the methods of a route to an answer after everything layered on the route itself.
     let routes = Router::new()
         .fallback_service(routes)
-        .layer(axum::middleware::from_fn_with_state(app, developer::open::stand))
+        .layer(axum::middleware::from_fn_with_state(app, side::stand))
         .layer(axum::Extension(parts))
         .layer(axum::Extension(ready::Last::default()));
     dress(routes, &calls)
 }
 
 /// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
-pub(crate) fn routes() -> Router<App> {
-    let (routes, spec) = described();
+pub(crate) fn routes(side: Side) -> Router<App> {
+    let (routes, mut spec) = described();
+    spec.paths.paths.retain(|path, _| side.answers(path));
     developer::pages(routes)
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
@@ -598,7 +621,7 @@ pub(crate) fn routes() -> Router<App> {
         .route("/v1/payments/notices/{id}", axum::routing::post(billing::payments::notice).layer(DefaultBodyLimit::max(256 * 1024)))
         .route("/v1/openapi.json", get(move || async move { ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], axum::Json(spec)) }))
         .route("/v1/{*rest}", axum::routing::any(|| async { crate::error::Error::not_found("page") }))
-        .fallback(web::page)
+        .fallback(move |parts, uri: axum::http::Uri| async move { web::page(parts, side, &uri) })
 }
 
 /// The routes on one database, with what stands before each of them.
@@ -606,6 +629,7 @@ pub(crate) fn on(routes: Router<App>, app: App) -> Router {
     routes
         .route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key))
         .route_layer(axum::middleware::from_fn(change::once_more))
+        .route_layer(axum::middleware::from_fn(change::say_nothing_changed))
         .with_state(app)
 }
 

@@ -278,7 +278,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     };
     let (name, issuer, client_id) = (short("name", &body.name, 50)?, short("issuer", &body.issuer, 500)?, short("client_id", &body.client_id, 500)?);
     if Own::read(&app.pool).await?.address.is_none() {
-        return Err(Error::conflict("Save Harbor's own address first, since the provider sends people back to it."));
+        return Err(Error::conflict("Confirm the address members open Harbor at first, since the provider sends people back to it."));
     }
     let (id, asked) = (Uuid::now_v7(), Uuid::now_v7());
     let sealed = providers::seal(&app, id, &body.client_secret).await?;

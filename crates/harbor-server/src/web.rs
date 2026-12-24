@@ -6,6 +6,7 @@ use axum::response::{IntoResponse, Response};
 use rust_embed::Embed;
 
 use crate::developer::parts::Shared;
+use crate::side::Side;
 
 #[derive(Embed)]
 #[folder = "../../web/dist"]
@@ -15,8 +16,14 @@ struct Built;
 /// Tells the back office to leave out what a club's own site or app needs.
 const NO_APPS: &str = "data-no-apps ";
 
-pub async fn page(parts: Option<Extension<Shared>>, uri: Uri) -> Response {
-    serve(&uri, if parts.is_some_and(|p| p.ready()) { "" } else { NO_APPS })
+/// The pages for members are built apart, so that nobody of them loads the back office.
+const FOR_MEMBERS: &str = "for-members/";
+
+pub fn page(parts: Option<Extension<Shared>>, side: Side, uri: &Uri) -> Response {
+    match side {
+        Side::Staff => serve(uri, if parts.is_some_and(|p| p.ready()) { "" } else { NO_APPS }),
+        Side::Members => from(FOR_MEMBERS, uri, ""),
+    }
 }
 
 /// The same pages, told that they are the demo.
@@ -43,8 +50,12 @@ pub(crate) fn marked_page(uri: &Uri, hosting: &'static str) -> Response {
 }
 
 fn serve(uri: &Uri, mark: &str) -> Response {
+    from("", uri, mark)
+}
+
+fn from(folder: &str, uri: &Uri, mark: &str) -> Response {
     let path = uri.path().trim_start_matches('/');
-    if let Some(file) = Built::get(path).filter(|_| !path.is_empty()) {
+    if let Some(file) = Built::get(&format!("{folder}{path}")).filter(|_| !path.is_empty() && !path.starts_with(FOR_MEMBERS)) {
         // Files under assets carry a fingerprint in their name, so they never change.
         let keep = if path.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
         let kind = mime_guess::from_path(path).first_or_octet_stream();
@@ -53,12 +64,12 @@ fn serve(uri: &Uri, mark: &str) -> Response {
     if path.starts_with("assets/") {
         return StatusCode::NOT_FOUND.into_response();
     }
-    match Built::get("index.html") {
+    match Built::get(&format!("{folder}index.html")) {
         Some(file) => {
             let html = told(&String::from_utf8_lossy(&file.data), mark);
             ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], html).into_response()
         }
-        None => (StatusCode::NOT_FOUND, "The back office is not built into this program. Run: npm --prefix web run build").into_response(),
+        None => (StatusCode::NOT_FOUND, "The pages are not built into this program. Run: npm --prefix web run build").into_response(),
     }
 }
 

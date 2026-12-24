@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { type BrowserContext, expect, type Page, test as plain } from "@playwright/test";
 
 export const base = process.env.HARBOR_URL ?? "http://127.0.0.1:4600";
+/** Where members open the same Harbor. Browsers take no passkey for an address that is only numbers. */
+export const members = process.env.HARBOR_MEMBERS_URL ?? "http://localhost:4601";
 export const harbor = process.env.HARBOR_BIN ?? "../target/debug/harbor";
 
 /** A link that signs a made-up member of staff in once. */

@@ -16,7 +16,7 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
     let app = app(pool);
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     // What members ask for is only there once they can sign in.
-    sqlx::query("UPDATE members.setting SET open = true").execute(&app.pool).await.unwrap();
+    let app = common::members_can_sign_in(app).await;
     let mut asked = 0;
     for (path, methods) in spec["paths"].as_object().unwrap() {
         let path =

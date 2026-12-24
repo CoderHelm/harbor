@@ -113,7 +113,7 @@ The first page then has the classes and prices in it. Nothing about a member is 
 ## Without React
 
 ```html
-<script defer src="https://harbor.example.com/elements/harbor.js" data-key="hbp_..." data-redirect="https://www.example.com/account"></script>
+<script defer src="https://members.example.com/elements/harbor.js" data-key="hbp_..." data-redirect="https://www.example.com/account"></script>
 
 <harbor-schedule></harbor-schedule>
 <harbor-memberships return-url="https://www.example.com/account"></harbor-memberships>
@@ -129,8 +129,8 @@ The first page then has the classes and prices in it. Nothing about a member is 
 | `data-club` | One club. Or `club="..."` on an element |
 | `data-locale` | The page's `lang` when left out |
 | `data-hours` | `12` or `24` |
-| `data-url` | Harbor's address, when you serve the script from somewhere else |
+| `data-url` | The address for members, when you serve the script from somewhere else |
 
 For your own words call `HarborElements.setup({ words: { ... } })` after the script. `level` works on the schedule, the memberships and the account. The elements live in a shadow root: nothing of your page's style gets in, the variables above do, and `harbor-schedule::part(title)` reaches a part.
 
-The content policy needs your Harbor's address in `script-src` and `connect-src`.
+The content policy needs the address for members in `script-src` and `connect-src`.

@@ -58,6 +58,16 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 
 More staff are invited in Harbor, under **Settings, Users**. [Signing in](sign-in.md) says how to connect Microsoft, Okta, Google or another directory.
 
+## An address for members
+
+Members sign in to Harbor themselves at an address of their own, apart from the one your staff use. Without a name of yours it is one that AWS gives you.
+
+1. Update the stack with `MembersAddress` on `on`. For an address such as `members.example.com`, give its name as well, before anybody makes a passkey: passkeys work at one address only.
+2. In Harbor, open **Settings**, then **Members' sign-in**, and press **Confirm this address**.
+3. Tick **Members can sign in**, and save.
+
+Links to pay or to add a card lead to this address from then on. The ones you sent before still work. When you change the address, nobody can sign in until you confirm the new one, and every passkey ends.
+
 ## Set up payments
 
 The stack makes an empty secret whose name begins with `harbor-<name>-payments`. Put the provider's keys in it by hand, in AWS Secrets Manager. The update role cannot read it. What to write in it, and how to switch a provider on for a club, is in [Billing](spec/10-billing.md#set-up-a-provider).

@@ -99,6 +99,9 @@ impl Error {
 /// Marks the answer to a request that another connection may do.
 #[derive(Clone, Copy)]
 pub(crate) struct OldPlan;
+/// Marks the answer to a request whose question the database stopped.
+#[derive(Clone, Copy)]
+pub(crate) struct TooLong;
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -125,7 +128,7 @@ impl From<sqlx::Error> for Error {
         match e.as_database_error().and_then(|d| d.code()).as_deref() {
             Some("53300") => return Error::busy(),
             Some("57014") => {
-                return Error::because(503, "too_long", "This took too long, so Harbor stopped it. Try again, or ask for less at once.");
+                return Error::because(503, "too_long", "This took too long, so it was stopped. Try again, or ask for less at once.");
             }
             _ => {}
         }
@@ -172,6 +175,7 @@ fn ended_for_another(e: &anyhow::Error) -> bool {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let old = self.old_plan();
+        let long = matches!(&self, Error::Told(p) if p.kind == "too_long");
         let problem = match self {
             Error::Told(p) => *p,
             Error::Broken(e) if ended_for_another(&e) => Problem {
@@ -182,7 +186,7 @@ impl IntoResponse for Error {
             },
             Error::Broken(e) => {
                 tracing::error!(error = %format!("{e:#}"), "a request failed");
-                Problem { kind: "broken".into(), status: 500, detail: "Something went wrong in Harbor. Nothing was changed. Try again.".into(), field: None }
+                Problem { kind: "broken".into(), status: 500, detail: "Something went wrong here. Nothing was changed. Try again.".into(), field: None }
             }
         };
         let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
@@ -192,6 +196,9 @@ impl IntoResponse for Error {
         }
         if old {
             answer.extensions_mut().insert(OldPlan);
+        }
+        if long {
+            answer.extensions_mut().insert(TooLong);
         }
         answer
     }

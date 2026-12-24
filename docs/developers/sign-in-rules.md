@@ -14,17 +14,17 @@ For another language, for an OAuth library, or when something is refused. To beg
 1. Make a random `code_verifier` of 43 to 128 characters and a random `state`. Send the browser to
 
    ```
-   https://harbor.example.com/v1/oauth/authorize?response_type=code&client_id=hbp_...
+   https://members.example.com/v1/oauth/authorize?response_type=code&client_id=hbp_...
      &redirect_uri=https%3A%2F%2Fwww.example.com%2Faccount&scope=profile%20bookings
      &state=...&code_challenge=...&code_challenge_method=S256
    ```
 
-2. The member comes back to `redirect_uri` with `code`, `state` and `iss`. Check that `state` is yours, and that `iss` is your Harbor's address. An answer without `iss` is not from a Harbor that knows its address. The code works once, within a minute.
+2. The member comes back to `redirect_uri` with `code`, `state` and `iss`. Check that `state` is yours, and that `iss` is the address for members. An answer without `iss` is not from a Harbor that knows its address. The code works once, within a minute.
 
 3. Turn it into tokens:
 
    ```sh
-   curl https://harbor.example.com/v1/oauth/token \
+   curl https://members.example.com/v1/oauth/token \
      -d grant_type=authorization_code -d client_id=hbp_... -d code=... \
      -d redirect_uri=https://www.example.com/account -d code_verifier=...
    ```
@@ -37,7 +37,7 @@ An app with a secret sends it to both, as `client_secret` or with `Authorization
 
 Send a `DPoP` header ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449.html)) with an ES256 proof when you swap the code, and the tokens work only with that key. `token_type` is then `DPoP`. Send `Authorization: DPoP hbm_a_...` with a new proof for every request. When an answer says `use_dpop_nonce`, put the value of its `DPoP-Nonce` header in the proof and send it again. Refreshing always needs one. `dpop_jkt` on the way to the sign-in page ties the code to the key as well.
 
-A new app has to do this once Harbor's own address is saved. For one that keeps its tokens on a server, staff take away **Tie every sign-in to the device** on the page of the app, or `needs_key` in the API. The app needs a secret for that. Staff see which sign-ins are not tied.
+A new app has to do this once the address for members is confirmed. For one that keeps its tokens on a server, staff take away **Tie every sign-in to the device** on the page of the app, or `needs_key` in the API. The app needs a secret for that. Staff see which sign-ins are not tied.
 
 ## Tokens
 
@@ -76,7 +76,7 @@ Every error has `type` and `detail`. Answers of `/v1/oauth/token` also have `err
 | `invalid_dpop_proof` | Read `detail`. Most often the method, the address or the clock |
 | `use_dpop_nonce` | Make the proof again with the value in `DPoP-Nonce` |
 | `not_found` on `/v1/me` and `/v1/oauth` | Members' sign-in is off. Tick **Members can sign in** under **Settings**, **Members' sign-in** |
-| `address_needed` | Save Harbor's own address under **Settings**, **Members' sign-in** |
+| `address_needed` | Confirm the address for members under **Settings**, **Members' sign-in** |
 | `consent_needed` | Another company runs the app, and the member has not agreed to this. Send them through Harbor's sign-in once. See [Keep your own sign-in](own-sign-in.md) |
 | `link_needed` | The member has to sign in with Harbor once. See [Keep your own sign-in](own-sign-in.md) |
 | `origin_refused` (403) | Add your site's address to the app's origins |

@@ -7,7 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const FILE = "own-sign-in.key";
 const ISSUER = "https://login.example.com";
-const { HARBOR = "http://localhost:4600", KEY, SECRET } = process.env;
+const { HARBOR = "http://localhost:4601", KEY, SECRET } = process.env;
 
 const [who] = process.argv.slice(2);
 if (who === "keys") {

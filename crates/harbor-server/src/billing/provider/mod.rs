@@ -571,6 +571,11 @@ impl What {
     }
 
     /// Whether this asks for money to move, for the first time as far as whoever asks knows.
+    /// What somebody with a link sets off. They pay on a page of the provider, so nothing here charges a stored card or
+    /// gives money back.
+    pub fn is_for_a_link(&self) -> bool {
+        matches!(self, What::StorePage(_) | What::PayPage(_) | What::PayPageState(_) | What::PayPageClose(_))
+    }
     pub fn moves_money(&self) -> bool {
         matches!(self, What::Charge(_) | What::Refund(_) | What::DeskCharge(_))
     }

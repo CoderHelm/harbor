@@ -13,6 +13,7 @@ use axum::http::{Request, StatusCode};
 use harbor::app::{App, Work, router};
 use harbor::directory::{Accounts, Directory, Keep};
 use harbor::files::Files;
+use harbor::side::Side;
 use harbor::signin::Install;
 use harbor_core::check::Folder;
 use harbor_core::format::{MANIFEST, manifest};
@@ -33,6 +34,8 @@ pub fn app(pool: PgPool) -> App {
         directory: Some(Arc::new(directory)),
         may_call: Arc::default(),
         address: None,
+        members: None,
+        side: Side::Staff,
         place: None,
         team: None,
     }
@@ -74,6 +77,22 @@ pub async fn program(app: &App) -> App {
     });
     known.insert((name, most), pool.clone());
     App { pool, ..app.clone() }
+}
+
+/// The same install at the address this path belongs to, as anybody finds it who asks for the right one.
+pub fn at_its_own(app: App, path: &str) -> App {
+    let path = path.split('?').next().unwrap();
+    let side = if app.members.is_some() && Side::of(path) == Some(&[Side::Members][..]) { Side::Members } else { app.side };
+    App { side, ..app }
+}
+
+/// Where members open the installs of the tests.
+pub const MEMBERS: &str = "https://harbor.example.com";
+
+/// Somebody switched on that members can sign in, at the address they have.
+pub async fn members_can_sign_in(app: App) -> App {
+    sqlx::query("UPDATE members.setting SET open = true, address = $1").bind(MEMBERS).execute(&app.pool).await.unwrap();
+    App { members: Some(MEMBERS.into()), ..app }
 }
 
 pub fn actor() -> Value {
@@ -135,6 +154,13 @@ impl Client {
         self
     }
     pub async fn send(&self, method: &str, path: &str, body: Option<Value>) -> Reply {
+        self.send_to(at_its_own(program(&self.app).await, path), method, path, body).await
+    }
+    /// To the address this program answers at, whoever it is for.
+    pub async fn send_here(&self, method: &str, path: &str, body: Option<Value>) -> Reply {
+        self.send_to(program(&self.app).await, method, path, body).await
+    }
+    async fn send_to(&self, app: App, method: &str, path: &str, body: Option<Value>) -> Reply {
         let mut r = Request::builder().method(method).uri(path);
         for (n, v) in &self.headers {
             r = if v == A_NEW_KEY { r.header(n, uuid::Uuid::now_v7().to_string()) } else { r.header(n, v) };
@@ -143,7 +169,7 @@ impl Client {
             Some(b) => r.header("content-type", "application/json").body(Body::from(b.to_string())),
             None => r.body(Body::empty()),
         };
-        let reply = router(program(&self.app).await).oneshot(r.unwrap()).await.unwrap();
+        let reply = router(app).oneshot(r.unwrap()).await.unwrap();
         let (parts, body) = reply.into_parts();
         let bytes = body.collect().await.unwrap().to_bytes().to_vec();
         Reply { status: parts.status, headers: parts.headers, body: serde_json::from_slice(&bytes).unwrap_or(Value::Null), bytes }

@@ -24,6 +24,9 @@ export class Failure extends Error {
  */
 export const spent = (e: unknown) => e instanceof Failure && e.kind === "key_reused";
 
+/** Who answers, on the page. Members know their club, and not the program it uses. */
+const US = import.meta.env.VITE_US ?? "Harbor";
+
 /** Too much at once, in Harbor or in front of it. */
 const crowded = (status: number) => status === 429 || status === 502 || status === 503 || status === 504;
 
@@ -35,14 +38,14 @@ export async function ask<T>(request: Promise<Reply<T>>): Promise<T> {
   try {
     reply = await request;
   } catch {
-    throw new Failure("Harbor could not be reached. Check your connection and try again.", 0);
+    throw new Failure(`${US} could not be reached. Check your connection and try again.`, 0);
   }
   if (reply.response.ok) return reply.data as T;
   const problem = (reply.error ?? {}) as Partial<Schemas["Problem"]>;
   if (problem.type === "locked" || problem.type === "signed_out" || problem.type === "checking") window.dispatchEvent(new CustomEvent("harbor-door", { detail: problem.type }));
   if (problem.type === "key_reused") problem.detail = "An earlier try went through, with other details than these. Look at what was saved before you do this too.";
   const { status, headers } = reply.response;
-  throw new Failure(problem.detail ?? (crowded(status) ? "Harbor is busy right now. Try again in a moment." : "Something went wrong. Try again."), status, problem.field, problem.type, Number(headers.get("retry-after")) || undefined);
+  throw new Failure(problem.detail ?? (crowded(status) ? `${US} is busy right now. Try again in a moment.` : "Something went wrong. Try again."), status, problem.field, problem.type, Number(headers.get("retry-after")) || undefined);
 }
 
 let prove: (() => Promise<boolean>) | undefined;

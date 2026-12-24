@@ -23,7 +23,7 @@ export async function ask<T>(reply: Promise<Reply<T>>): Promise<T> {
 }
 
 type Common = {
-  /** The address of your Harbor, such as `https://harbor.example.com`. */
+  /** The address members open Harbor at, such as `https://members.example.com`. */
   url: string;
   retry?: Retry;
   /** In place of the global `fetch`. */

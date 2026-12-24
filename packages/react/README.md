@@ -9,7 +9,7 @@ import { createHarbor } from "@harborforclubs/client";
 import { HarborProvider, Schedule } from "@harborforclubs/react";
 import "@harborforclubs/react/styles.css";
 
-const harbor = createHarbor({ url: "https://harbor.example.com", key: "hbp_...", redirect: "https://www.example.com/account" });
+const harbor = createHarbor({ url: "https://members.example.com", key: "hbp_...", redirect: "https://www.example.com/account" });
 
 export const Page = () => (
   <HarborProvider harbor={harbor}>

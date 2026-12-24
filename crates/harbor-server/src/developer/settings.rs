@@ -3,7 +3,7 @@
 
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -23,9 +23,14 @@ use crate::error::{Error, Problem, Result};
 pub struct MemberSignInSettings {
     /// Whether members can sign in at all. While it is off, `/v1/me` and `/v1/oauth` answer `404` like an address Harbor does not have.
     pub on: bool,
-    /// Harbor's own address. Members cannot use a passkey, and apps cannot tie tokens to a key, until it is saved.
-    #[schema(example = "https://harbor.example.com")]
+    /// The address members open Harbor at. It belongs to how Harbor was installed. Null when members have none, and then they cannot sign in.
+    #[schema(example = "https://members.example.com")]
+    pub here: Option<String>,
+    /// The address somebody confirmed. While it is not the one in `here`, nobody can sign in.
+    #[schema(example = "https://members.example.com")]
     pub address: Option<String>,
+    /// How many passkeys end when `here` is confirmed, because they work only at the host they were made for.
+    pub passkeys_that_end: i64,
     /// Whether members may sign in with a passkey.
     pub passkeys: bool,
     /// `off`, `alone` when a password is enough by itself, or `with_code` when a code by email follows it.
@@ -42,9 +47,9 @@ pub struct MemberSignInSettings {
 pub struct MemberSignInFields {
     /// Whether members can sign in at all. Left as it is when this is left out.
     pub on: Option<bool>,
-    /// Scheme and host, with nothing after them.
-    #[schema(example = "https://harbor.example.com")]
-    pub address: String,
+    /// The address in `here`, which confirms it. Left as it is when this is left out.
+    #[schema(example = "https://members.example.com")]
+    pub address: Option<String>,
     /// Left as it is when this is left out.
     pub passkeys: Option<bool>,
     /// `off`, `alone` or `with_code`. Left as it is when this is left out.
@@ -54,8 +59,18 @@ pub struct MemberSignInFields {
 }
 
 async fn setting(app: &App, db: &mut PgConnection) -> Result<MemberSignInSettings> {
-    let sql = "SELECT open AS \"on\", address, passkeys, password, old_password, $1::boolean AS sends_codes, version FROM members.setting FOR UPDATE";
-    Ok(sqlx::query_as(sql).bind(super::mail::can_send(app)).fetch_one(db).await?)
+    let sql =
+        "SELECT open AS \"on\", $2 AS here, address, 0::bigint AS passkeys_that_end, passkeys, password, old_password, $1::boolean AS sends_codes, version
+         FROM members.setting FOR UPDATE";
+    let mut found: MemberSignInSettings = sqlx::query_as(sql).bind(super::mail::can_send(app)).bind(app.members.as_deref()).fetch_one(&mut *db).await?;
+    if found.here.is_some() && host(found.here.as_deref()) != host(found.address.as_deref()) {
+        found.passkeys_that_end = sqlx::query_scalar("SELECT count(*) FROM members.passkey").fetch_one(db).await?;
+    }
+    Ok(found)
+}
+
+fn host(address: Option<&str>) -> Option<String> {
+    Url::parse(address?).ok()?.host_str().map(String::from)
 }
 
 /// How members sign in here.
@@ -65,7 +80,7 @@ pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<MemberS
     Ok(Json(setting(&app, &mut *app.pool.acquire().await?).await?))
 }
 
-/// Save whether members can sign in, Harbor's own address, and the ways members may sign in. From a browser it has to be the address the browser is on. Passkeys work only at the host they were made for, so another host ends them.
+/// Save whether members can sign in, the address they do it at, and the ways they may sign in. Passkeys work only at the host they were made for, so confirming another host ends them.
 #[utoipa::path(put, path = "/v1/member-sign-in", operation_id = "changeMemberSignIn", tag = "Developers", params(("If-Match" = String, Header)), request_body = MemberSignInFields,
     responses((status = 200, body = MemberSignInSettings), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<MemberSignInFields>) -> Result<Answer> {
@@ -73,19 +88,12 @@ pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     caller.person()?;
     caller.just_proved()?;
     let expected = expected_version(&headers)?;
-    let bad = |why: &str| Error::invalid("address", why.to_string());
-    let url = Url::parse(body.address.trim()).map_err(|_| bad("Write it like https://harbor.example.com."))?;
-    let here = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    if url.scheme() != "https" && !(url.scheme() == "http" && here) {
-        return Err(bad("It has to start with https."));
+    if (body.address.is_some() || body.on == Some(true)) && app.members.is_none() {
+        return Err(Error::conflict("Members have no address of their own here yet. Add one to this Harbor first."));
     }
-    let address = url.origin().ascii_serialization();
-    if body.address.trim().trim_end_matches('/') != address {
-        return Err(bad("Leave out everything after the host."));
-    }
-    // A wrong address would shut members out, so a browser may only save the one it is on.
-    if headers.get(header::ORIGIN).is_some_and(|o| o.as_bytes() != address.as_bytes()) {
-        return Err(bad("This is not the address Harbor is open at in your browser."));
+    // A wrong address would shut members out, so only the one Harbor answers at can be confirmed.
+    if body.address.as_deref().is_some_and(|a| Some(a.trim_end_matches('/')) != app.members.as_deref()) {
+        return Err(Error::invalid("address", "This is not the address members open Harbor at."));
     }
     if body.password.as_deref().is_some_and(|p| !["off", "alone", "with_code"].contains(&p)) {
         return Err(Error::invalid("password", "Choose off, alone or with_code."));
@@ -102,18 +110,21 @@ pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     if body.password.as_deref() == Some("with_code") && before.password != "with_code" && !before.sends_codes {
         return Err(Error::invalid("password", "Harbor cannot send email here, so no code could follow the password."));
     }
+    let address = body.address.as_ref().and(app.members.as_deref()).or(before.address.as_deref());
+    if body.on == Some(true) && address != app.members.as_deref() {
+        return Err(Error::invalid("address", "Confirm the address members open Harbor at first."));
+    }
     sqlx::query(
         "UPDATE members.setting SET open = coalesce($5, open), address = $1, passkeys = coalesce($2, passkeys), password = coalesce($3, password), old_password = coalesce($4, old_password), version = version + 1, updated_at = now()",
     )
-    .bind(&address)
+    .bind(address)
     .bind(body.passkeys)
     .bind(&body.password)
     .bind(body.old_password)
     .bind(body.on)
     .execute(&mut **tx)
     .await?;
-    let host = |a: &str| Url::parse(a).ok().and_then(|u| u.host_str().map(String::from));
-    if before.address.as_deref().and_then(host) != host(&address) {
+    if host(before.address.as_deref()) != host(address) {
         sqlx::query("DELETE FROM members.passkey").execute(&mut **tx).await?;
     }
     let after = setting(&app, tx).await?;
@@ -198,7 +209,7 @@ pub async fn save_app_proof(
         return Err(Error::stale());
     }
     if body.needs_key && setting(&app, tx).await?.address.is_none() {
-        return Err(Error::invalid("needs_key", "Save Harbor's own address first."));
+        return Err(Error::invalid("needs_key", "Confirm the address members open Harbor at first."));
     }
     if before.needs_key && !body.needs_key && !before.has_secret {
         let detail =

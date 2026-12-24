@@ -542,7 +542,7 @@ export const REFERENCE = [
     ] },
     { slug: "member-sign-in", name: "Member sign-in", object: "MemberSignInSettings", about: "The ways members may sign in.", routes: [
       ["readMemberSignIn", "Get the member sign-in settings", "Returns how members sign in."],
-      ["changeMemberSignIn", "Update the member sign-in settings", "Saves Harbor's own address and the ways members may sign in. Passkeys work only at the host they were made for."],
+      ["changeMemberSignIn", "Update the member sign-in settings", "Saves whether members can sign in, the address they do it at, and the ways they may use. Passkeys work only at the host they were made for."],
       ["listMemberProviders", "List sign-in companies", "Lists the other companies that members may sign in with."],
       ["addMemberProvider", "Add a sign-in company", "Lets members sign in with another company that speaks OpenID Connect. Harbor asks it only who somebody is."],
       ["removeMemberProvider", "Remove a sign-in company", "Stops letting members sign in with a company. Their links to it are removed."],

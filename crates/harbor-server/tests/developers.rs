@@ -85,7 +85,7 @@ impl World {
         ]);
         let done = imports::run_folder(&app, &files, "x", false, &actor()).await.unwrap();
         assert_eq!(serde_json::to_value(&done).unwrap()["state"], "done", "{}", serde_json::to_value(&done).unwrap());
-        sqlx::query("UPDATE members.setting SET open = true").execute(&app.pool).await.unwrap();
+        let app = common::members_can_sign_in(app).await;
         let club = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&app.pool).await.unwrap();
         let mut world = World { app, parts: Arc::new(Sample::default()), club, key: String::new(), id: Uuid::nil() };
         (world.id, world.key) = world.site(json!({ "may_join": true })).await;
@@ -103,6 +103,8 @@ impl World {
         body.as_object_mut().unwrap().extend(with.as_object().unwrap().clone());
         let made = self.admin().await.post("/v1/apps", body).await;
         assert_eq!(made.status, 201, "{}", made.body);
+        // These tests sign in from a server, which keeps no key of a device.
+        sqlx::query("UPDATE members.app SET needs_key = false").execute(&self.app.pool).await.unwrap();
         (made.body["id"].as_str().unwrap().parse().unwrap(), made.body["key"].as_str().unwrap().into())
     }
 
@@ -115,7 +117,7 @@ impl World {
             Some((kind, text)) => r.header("content-type", kind).body(Body::from(text)),
             None => r.body(Body::empty()),
         };
-        let reply = router_with(crate::common::program(&self.app).await, self.parts.clone()).oneshot(r.unwrap()).await.unwrap();
+        let reply = router_with(common::at_its_own(common::program(&self.app).await, path), self.parts.clone()).oneshot(r.unwrap()).await.unwrap();
         let (parts, body) = reply.into_parts();
         let text = String::from_utf8_lossy(&body.collect().await.unwrap().to_bytes()).into_owned();
         Reply { status: parts.status.as_u16(), headers: parts.headers, body: serde_json::from_str(&text).unwrap_or(Value::Null), text }
@@ -582,7 +584,7 @@ async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
         let edge = forwarded.last().and_then(|l| l.rsplit(", ").next());
         let from = Address::behind_the_edge(r.headers(), edge);
         r.extensions_mut().insert(from);
-        router_with(crate::common::program(&w.app).await, w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
+        router_with(common::at_its_own(common::program(&w.app).await, "/v1/public/clubs"), w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
     };
     assert_eq!(ask(&["203.0.113.9, 198.51.100.7"]).await, 200);
     sqlx::query("UPDATE members.rate SET n = 120, starts_at = to_timestamp(floor(extract(epoch FROM now()) / 60) * 60) WHERE bucket LIKE 'site:%'")

@@ -32,6 +32,7 @@ use crate::change::{Answer, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::moving_payments::{history, proving};
+use crate::side::Side;
 
 #[derive(FromRow, Clone)]
 pub struct Pay {
@@ -63,6 +64,8 @@ impl Pay {
     }
 }
 
+/// Where questions wait for the function that can reach a provider.
+const ASKS: &str = "payments/asks";
 const PAY: &str = "SELECT id, club_id, account_id, invoice_id, run_item_id, method_id, provider_account_id, how, amount_minor, taken_minor, currency::text AS currency, state, cause, terminal_id,
    provider_ref, created_at, version, found_ref FROM billing.payment";
 
@@ -220,7 +223,7 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
     }
     match app.work {
         // Nothing leaves a copy of the demo, so its pretend provider answers right here.
-        Work::Queue if leaves(app) => app.files.put(&format!("payments/asks/{}.json", ask.id), serde_json::to_vec(&ask)?).await?,
+        Work::Queue if leaves(app) => app.files.put(&format!("{}/{}.json", app.side.leaves_in(ASKS), ask.id), serde_json::to_vec(&ask)?).await?,
         Work::Caller => {
             Box::pin(ask_now(app.clone(), ask)).await?;
         }
@@ -2791,6 +2794,10 @@ pub async fn tell(files: &crate::files::Files, keys: &std::collections::HashMap<
     // No file means it was answered already.
     let Some(bytes) = files.get(key).await? else { return Ok(()) };
     let mut ask: Ask = serde_json::from_slice(&bytes)?;
+    if Side::left(ASKS, key) == Side::Members && !ask.what.is_for_a_link() {
+        tracing::error!(%key, "the members' side asked a payment provider something it may not ask");
+        return files.remove(key).await;
+    }
     let (begun, ended) = (format!("payments/begun/{}", ask.id), format!("payments/begun/{}.end", ask.id));
     let first = !ask.what.moves_money() || files.put_new(&begun, Vec::new()).await?;
     // The second mark is written by whoever asks once more, or by the first when it was turned down. After that nobody asks

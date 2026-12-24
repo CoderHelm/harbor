@@ -27,6 +27,7 @@ use crate::auth::{self, SAME_SITE_HEADER, hash, secret};
 use crate::error::{Error, Result};
 use crate::hosted::front::{cookie_named, from};
 use crate::mail::{self, Mail};
+use crate::side::Side;
 use crate::web;
 
 /// The host name a request was sent to. Only the code in front of this may put it on a request.
@@ -132,7 +133,7 @@ async fn ready(State(front): Shared) -> Response {
 
 pub fn router(teams: Arc<Teams>) -> Router {
     let calls = teams.parts.main.may_call.clone();
-    let front = Arc::new(Front { ready: Default::default(), teams, routes: routes() });
+    let front = Arc::new(Front { ready: Default::default(), teams, routes: routes(Side::Staff) });
     let own = Router::new()
         .route("/v1/health", get(|| async { Json(json!({ "version": crate::version() })) }))
         .route("/v1/ready", get(ready))

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use aws_sdk_eventbridge::types::PutEventsRequestEntry;
 use axum::extract::Request;
 use axum::middleware::Next;
@@ -32,6 +32,7 @@ use crate::hosted::teams::operator::Ask;
 use crate::hosted::teams::pools::Pools;
 use crate::hosted::teams::{self, FilesOf, Login, OtherServer, Parts, Teams};
 use crate::hosted::{Limits, keeper};
+use crate::side::{Side, through_the_edge};
 
 /// A pass for the database works for 15 minutes. It is renewed well before.
 const PASS_LASTS: Duration = Duration::from_secs(600);
@@ -200,15 +201,25 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
         directory: None,
         may_call: Arc::new(var("HARBOR_MAY_CALL").unwrap_or_default().split_whitespace().map(Into::into).collect()),
         address: var("HARBOR_URL").ok().map(Into::into),
+        members: var("HARBOR_MEMBERS_URL").ok().map(|a| a.trim_end_matches('/').to_string()).filter(|a| !a.is_empty()).map(Into::into),
+        side: side()?,
         place: None,
         team: None,
     })
+}
+
+/// Whose address this function answers at. An install that was made before members had one does not say, and is for staff.
+fn side() -> anyhow::Result<Side> {
+    var("HARBOR_SIDE").unwrap_or_default().parse().map_err(|e: String| anyhow!("HARBOR_SIDE: {e}"))
 }
 
 async fn api() -> Result<(), lambda_http::Error> {
     let (database, app) = open(2).await?;
     let edge = var("HARBOR_EDGE_KEY")?;
     let base = base()?;
+    if app.side == Side::Members && (app.members.is_none() || base.is_some() || is_demo()) {
+        return Err(anyhow!("a members' address needs HARBOR_MEMBERS_URL, and neither the demo nor a server with many teams has one").into());
+    }
     // The same condition as in the template, which gives the edge this function only then.
     let edge_says = is_demo() || base.is_some();
     // The name stands in one of the two, by whether many teams use this server.
@@ -220,7 +231,7 @@ async fn api() -> Result<(), lambda_http::Error> {
     };
     let service = routes.layer(axum::middleware::from_fn(move |mut request: Request, next: Next| {
         let (database, install) = (database.clone(), install.clone());
-        let through_the_edge = request.headers().get("x-harbor-edge").is_some_and(|key| key.as_bytes() == edge.as_bytes());
+        let through_the_edge = through_the_edge(request.headers().get("x-harbor-edge").map(|key| key.as_bytes()), &edge);
         async move {
             if !through_the_edge {
                 return Error::forbidden("Open Harbor at its own address.").into_response();
@@ -277,13 +288,19 @@ async fn worker() -> Result<(), lambda_runtime::Error> {
         for key in keys {
             // No file means the job was already done, and this is a second notice of it.
             let Some(job) = app.files.get(&key).await? else { continue };
+            let job: Job = serde_json::from_slice(&job)?;
+            if Side::left("jobs", &key) == Side::Members && !job.is_for_members() {
+                tracing::error!(%key, "the members' side asked for work it may not ask for");
+                app.files.remove(&key).await?;
+                continue;
+            }
             let place = match demo {
                 Some(demo) => demo.of_job(&key).await.map_err(anyhow::Error::from)?,
                 None => Some(app.clone()),
             };
             // No place means the visitor's time was up and their copy is gone.
             if let Some(place) = place {
-                place.run(serde_json::from_slice(&job)?, Some(time)).await.map_err(anyhow::Error::from)?;
+                place.run(job, Some(time)).await.map_err(anyhow::Error::from)?;
             }
             app.files.remove(&key).await?;
         }

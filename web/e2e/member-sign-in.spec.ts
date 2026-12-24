@@ -1,10 +1,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { base, link } from "./sign-in";
+import { link, members } from "./sign-in";
 
-/** Browsers take no passkey for an address that is only numbers. */
-const members = base.replace("127.0.0.1", "localhost");
 const files = process.env.HARBOR_FILES ?? "../data/files";
 
 /** A picture of a sign-in page at every width, light and dark, with nothing for axe to say. */

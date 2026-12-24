@@ -7,7 +7,7 @@ A typed client for the API of a [Harbor](https://github.com/CoderHelm/harbor) in
 ```ts
 import { ask, createHarbor } from "@harborforclubs/client";
 
-const harbor = createHarbor({ url: "https://harbor.example.com", key: "hbp_...", redirect: "https://www.example.com/account" });
+const harbor = createHarbor({ url: "https://members.example.com", key: "hbp_...", redirect: "https://www.example.com/account" });
 
 const clubs = await ask(harbor.api.GET("/v1/public/clubs"));
 

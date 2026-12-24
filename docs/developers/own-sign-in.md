@@ -25,7 +25,7 @@ To set it up:
 2. Swap a token. The same example does it, or by hand:
 
    ```sh
-   curl https://harbor.example.com/v1/oauth/token \
+   curl https://members.example.com/v1/oauth/token \
      -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
      -d subject_token_type=urn:ietf:params:oauth:token-type:jwt \
      -d subject_token=eyJ... -d client_id=hbp_... -d client_secret=hbc_...
@@ -36,7 +36,7 @@ To set it up:
 | Claim | Has to be |
 | --- | --- |
 | `iss` | The issuer you saved |
-| `aud` | Harbor's address, or the audience you saved. One, not several |
+| `aud` | The address for members, or the audience you saved. One, not several |
 | `sub` | Your id for the member. It never changes and is never given to somebody else |
 | `iat`, `exp` | At most ten minutes apart |
 | `jti` | New every time. A token works once |

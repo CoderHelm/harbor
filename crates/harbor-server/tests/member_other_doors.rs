@@ -428,7 +428,7 @@ async fn one_home_counts_as_one_address(pool: PgPool) {
     for n in 0..121 {
         let mut r = axum::http::Request::get("/v1/oauth/not-me?token=x").body(Body::empty()).unwrap();
         r.extensions_mut().insert(harbor::address::Address(format!("2001:db8:1:2::{n:x}")));
-        last = harbor::app::router(crate::common::program(&w.app).await).oneshot(r).await.unwrap().status().as_u16();
+        last = harbor::app::router(common::at_its_own(common::program(&w.app).await, "/v1/oauth/not-me")).oneshot(r).await.unwrap().status().as_u16();
         if last == 429 {
             break;
         }
@@ -436,7 +436,11 @@ async fn one_home_counts_as_one_address(pool: PgPool) {
     assert_eq!(last, 429);
     let mut r = axum::http::Request::get("/v1/oauth/not-me?token=x").body(Body::empty()).unwrap();
     r.extensions_mut().insert(harbor::address::Address("2001:db8:1:3::1".into()));
-    assert_eq!(harbor::app::router(crate::common::program(&w.app).await).oneshot(r).await.unwrap().status(), 400, "the neighbours are not stopped");
+    assert_eq!(
+        harbor::app::router(common::at_its_own(common::program(&w.app).await, "/v1/oauth/not-me")).oneshot(r).await.unwrap().status(),
+        400,
+        "the neighbours are not stopped"
+    );
 }
 
 // ------------------------------------------------- emails at more than one club
@@ -571,9 +575,6 @@ async fn any_website_may_read_how_to_sign_in(pool: PgPool) {
     let headers = ask("/.well-known/oauth-authorization-server").await;
     assert_eq!(headers["access-control-allow-origin"], "*");
     assert!(!headers.contains_key("access-control-allow-credentials"));
-    // Also when there is nothing to say yet, which is what an app looks for.
-    w.run("UPDATE members.setting SET address = NULL").await;
-    assert_eq!(ask("/.well-known/oauth-authorization-server").await["access-control-allow-origin"], "*");
     assert!(!ask("/v1/session").await.contains_key("access-control-allow-origin"));
 }
 

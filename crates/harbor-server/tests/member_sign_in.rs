@@ -118,11 +118,12 @@ async fn a_proof_that_was_made_up_is_refused(pool: PgPool) {
     let sent = format!("DPoP {}", text(&tokens, "access_token"));
     let (a, b) = (device.sign(&head(json!({})), &claims(json!({}))), device.sign(&head(json!({})), &claims(json!({}))));
     assert_eq!(w.call("GET", "/v1/me", &[("authorization", &sent), ("dpop", &a), ("dpop", &b)], None).await.status, 401);
-    // Without its own address Harbor cannot say what a proof is for, so it takes none.
-    w.run("UPDATE members.setting SET address = NULL").await;
-    assert_eq!(w.me("DPoP", &tokens, Some(&good)).await.error(), "address_needed");
-    let asked = w.call("GET", &w.way_in(&[("dpop_jkt", &device.print())]), &[], None).await.answer();
-    assert_eq!((asked["error"].as_str(), asked["state"].as_str()), ("address_needed", "st&1"), "before the member has typed anything");
+    // A proof is for one address. When members have another than somebody confirmed, nothing of theirs answers.
+    for address in ["NULL", "'https://old.example.com'"] {
+        w.run(&format!("UPDATE members.setting SET address = {address}")).await;
+        assert_eq!(w.me("DPoP", &tokens, Some(&good)).await.status, 404, "{address}");
+        assert_eq!(w.call("GET", &w.way_in(&[("dpop_jkt", &device.print())]), &[], None).await.status, 404, "{address}");
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -259,23 +260,20 @@ async fn harbor_says_who_it_is(pool: PgPool) {
     // The name in the request is not believed.
     let lied = w.call("GET", "/.well-known/oauth-authorization-server", &[("host", "evil.example.com"), ("x-forwarded-host", "evil.example.com")], None).await;
     assert_eq!(lied.body, about.body);
-    // A browser may only save the address it is on.
+    // Only the address Harbor answers members at can be confirmed, whatever a browser says it is on.
     let staff = w.staff().await;
     let at = staff.get("/v1/member-sign-in").await.body["version"].as_i64();
-    for bad in ["http://harbor.example.com", "https://harbor.example.com/x", "harbor.example.com", "https://a@harbor.example.com", "javascript:alert(1)"] {
+    for bad in [
+        "https://club.example.com",
+        "http://harbor.example.com",
+        "https://harbor.example.com/x",
+        "harbor.example.com",
+        "https://a@harbor.example.com",
+        "javascript:alert(1)",
+    ] {
         assert_eq!(staff.send("PUT", "/v1/member-sign-in", at, Some(json!({ "address": bad }))).await.status, 422, "{bad}");
     }
-    let cookie = format!("harbor={}", staff.token());
-    let from = |origin: &str| {
-        common::Client::new(&w.app)
-            .with("cookie", &cookie)
-            .with("x-harbor-request", "1")
-            .with("if-match", &format!("\"{}\"", at.unwrap()))
-            .with("origin", origin)
-    };
-    let body = json!({ "address": "https://club.example.com" });
-    assert_eq!(from(HOME).send("PUT", "/v1/member-sign-in", Some(body.clone())).await.status, 422);
-    assert_eq!(from("https://club.example.com").send("PUT", "/v1/member-sign-in", Some(body)).await.status, 200);
+    assert_eq!(staff.send("PUT", "/v1/member-sign-in", at, Some(json!({ "address": HOME }))).await.status, 200);
 }
 
 // ------------------------------------------------------ what needs more proof
@@ -455,6 +453,8 @@ async fn the_log_says_who_came_in_who_was_refused_and_who_left(pool: PgPool) {
 async fn members_cannot_sign_in_until_somebody_switches_it_on(pool: PgPool) {
     let app = common::app(pool);
     there_is_no_sign_in(&app, &[]).await;
+    let app = harbor::app::App { members: Some(HOME.into()), ..app };
+    there_is_no_sign_in(&app, &[]).await;
     let staff = common::Browser::staff(&app, "ivy@example.com", &[]).await;
     let switch = async |on: Value| {
         let now = staff.get("/v1/member-sign-in").await.body;
@@ -537,14 +537,18 @@ async fn a_code_is_not_offered_where_harbor_cannot_send_one(pool: PgPool) {
     }
 }
 
+async fn switched_on(app: &harbor::app::App) -> bool {
+    sqlx::query_scalar("SELECT open FROM members.setting").fetch_one(&app.pool).await.unwrap()
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_invented_clubs_come_with_sign_in_switched_on_once(pool: PgPool) {
     let app = common::app(pool);
     harbor::demo::fill(&app, 12, false).await.unwrap();
-    assert!(harbor::developer::open::is_on(&app.pool).await.unwrap());
+    assert!(switched_on(&app).await);
     sqlx::query("UPDATE members.setting SET open = false").execute(&app.pool).await.unwrap();
     harbor::developer::demo::add(&app.pool).await.unwrap();
-    assert!(!harbor::developer::open::is_on(&app.pool).await.unwrap(), "somebody turned it off");
+    assert!(!switched_on(&app).await, "somebody turned it off");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -554,7 +558,7 @@ async fn the_demo_refuses_a_database_with_anything_else_and_leaves_sign_in_off(p
     assert_eq!(staff.post("/v1/people", json!({ "first_name": "Ada", "last_name": "Moss" })).await.status, 201);
     assert!(harbor::demo::fill(&app, 12, false).await.is_err());
     assert!(harbor::developer::demo::add(&app.pool).await.is_err());
-    assert!(!harbor::developer::open::is_on(&app.pool).await.unwrap());
+    assert!(!switched_on(&app).await);
     let left: (i64, i64, i64) =
         sqlx::query_as("SELECT (SELECT count(*) FROM people.person), (SELECT count(*) FROM platform.club), (SELECT count(*) FROM members.app)")
             .fetch_one(&app.pool)

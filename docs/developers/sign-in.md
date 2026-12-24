@@ -21,12 +21,12 @@ A server that acts for the club and not for a member uses a [secret API key](key
 
 ## Try it in five minutes
 
-1. In Harbor, open **Settings**, then **Members' sign-in**. Tick **Members can sign in**, and save Harbor's own address, such as `http://localhost:4600`. Then open **Developers** and add an app. Write your site's address as an origin, such as `http://localhost:5180`, and the page members come back to as a redirect address, such as `http://localhost:5180/back`.
+1. In Harbor, open **Settings**, then **Members' sign-in**. Tick **Members can sign in**, and save. The address for members is on the same page, such as `http://localhost:4601`. Then open **Developers** and add an app. Write your site's address as an origin, such as `http://localhost:5180`, and the page members come back to as a redirect address, such as `http://localhost:5180/back`.
 2. On the page of the app, beside **Secret**, press **Make one**. You see it once. Take away the tick at **Tie every sign-in to the device**, since the example keeps its tokens on your server.
 3. Run the [example](../../examples/sign-in/server.mjs). It needs Node 22 and no packages:
 
    ```sh
-   HARBOR=http://localhost:4600 KEY=hbp_... SECRET=hbc_... node examples/sign-in/server.mjs
+   HARBOR=http://localhost:4601 KEY=hbp_... SECRET=hbc_... node examples/sign-in/server.mjs
    ```
 
 On your own machine the email with the code is a file in the `mail` folder of Harbor's files.
@@ -46,7 +46,7 @@ On your own machine the email with the code is a file in the `mail` folder of Ha
 4. Your server sends Harbor the code, the verifier and your secret, and gets tokens.
 5. Your server keeps the tokens and gives the browser your own cookie.
 
-The whole of it is in [server.mjs](../../examples/sign-in/server.mjs), about 100 lines. Any OAuth library can do it too. Give it Harbor's address, and it finds the rest at `/.well-known/oauth-authorization-server`.
+The whole of it is in [server.mjs](../../examples/sign-in/server.mjs), about 100 lines. Any OAuth library can do it too. Give it the address for members, and it finds the rest at `/.well-known/oauth-authorization-server`.
 
 What to get right:
 
@@ -63,7 +63,8 @@ A member can take it back at any time, and your next refresh answers `invalid_gr
 ## Before real members use it
 
 - [ ] **Members can sign in** is ticked under **Settings**, **Members' sign-in**. It is off in every Harbor until somebody at the club ticks it.
-- [ ] Harbor's own address is saved under **Settings**, **Members' sign-in**. Passkeys are made for its host, and **moving to another host ends every one of them**. Choose it before members make any.
+- [ ] The address for members is the one you want to keep, and it is confirmed under **Settings**, **Members' sign-in**. Passkeys are made for its host, and **moving to another host ends every one of them**. [Add an address of your own](../install.md#an-address-for-members) before members make any.
+- [ ] Your site and your apps use the address for members. The one your staff use does not answer them.
 - [ ] A separate app for each website, phone app and environment. No `localhost` among the origins of the live one.
 - [ ] Redirect addresses are on `https`, or are links your phone app owns.
 - [ ] The secret is in your server's secret store, and not in the code or a page. To change it, make a new one: the old one works for another day. If somebody saw it, tick **Stop the old one now**.

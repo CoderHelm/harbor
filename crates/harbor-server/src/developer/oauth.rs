@@ -137,7 +137,7 @@ pub async fn authorize(State(app): State<App>, from: Address, headers: HeaderMap
     let key_print = q.dpop_jkt.filter(|k| !k.is_empty());
     if key_print.is_some() && own.address.is_none() {
         // Said before the member types anything, because no token can be tied to the key afterwards.
-        return back("address_needed", "Harbor does not know its own address yet. Somebody who looks after its settings has to save it.");
+        return back("address_needed", "Nobody has confirmed the address members open Harbor at yet. Somebody who looks after its settings has to.");
     }
     if key_print.as_ref().is_some_and(|k| !BASE64_URL_SAFE_NO_PAD.decode(k).is_ok_and(|b| b.len() == 32)) {
         return back("invalid_request", "dpop_jkt has to be the SHA-256 thumbprint of a key.");
@@ -825,7 +825,7 @@ async fn kept_out(db: &mut PgConnection, email: &str) -> Result<bool> {
 /// Sends the code for an attempt, if there is a reason to. Runs apart from the page, so how
 /// long it takes tells nobody anything.
 pub async fn send_code(app: &App, id: Uuid) -> Result<()> {
-    if !super::open::is_on(&app.pool).await? {
+    if !super::open::is_on(&app).await? {
         return Ok(());
     }
     let row: Option<(String, Option<Uuid>)> = sqlx::query_as(
@@ -837,7 +837,7 @@ pub async fn send_code(app: &App, id: Uuid) -> Result<()> {
     let Some((email, site)) = row else { return Ok(()) };
     // Without an app it is for Harbor's own page, where nobody new can join.
     let (name, may_join) = match site {
-        None => ("Harbor".to_string(), false),
+        None => ("your club".to_string(), false),
         Some(site) => match Site::by_id(app, site).await? {
             Some(site) => (site.name, site.may_join),
             None => return Ok(()),
@@ -1160,7 +1160,7 @@ pub struct AboutSignIn {
     responses((status = 200, body = AboutSignIn), (status = 404, body = Problem)))]
 pub async fn about(State(app): State<App>) -> Result<Response> {
     let own = Own::read(&app.pool).await?;
-    let issuer = own.address.ok_or_else(|| refuse(404, "address_needed", "Harbor does not know its own address yet."))?;
+    let issuer = own.address.ok_or_else(|| refuse(404, "address_needed", "Nobody has confirmed the address members open Harbor at yet."))?;
     let all = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
     let ways = all(&["none", "client_secret_basic", "client_secret_post"]);
     let body = AboutSignIn {

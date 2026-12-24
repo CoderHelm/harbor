@@ -9,9 +9,11 @@ A club can put Harbor inside its own website or app, or let somebody else build 
 | A server of the club or a partner | A secret key in `X-Api-Key`, with named permissions | The routes its permissions name | A server, never a browser |
 | A website or app, with nobody signed in | A publishable key in `X-Harbor-Key` | `/v1/public/...` and nothing else | Anywhere. It is not a secret |
 | A member, in anybody's website or app | A short access token in `Authorization: Bearer` | `/v1/me/...` and nothing else | The member's browser or phone |
-| Staff | The back office cookie | Everything their role allows | Harbor's own address |
+| Staff | The back office cookie | Everything their role allows | The address for staff |
 
 Each kind of caller is its own type in the code. A route for staff reads only the cookie and `X-Api-Key`, a route for members reads only the bearer token, and a public route reads only the publishable key. There is no code that turns one into another, so a member token on a staff route is the same as no token at all.
+
+The first and the last call the address for staff, and the other two the address for members. Neither address answers a route of the other: it gets `404`, letter for letter the answer to an address that does not exist. Which side a route is on is written in one list, `side.rs`, and a route on no list is on neither side.
 
 ## Apps
 

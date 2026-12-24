@@ -13,6 +13,7 @@ use harbor::app::{App, Job, router_with};
 use harbor::developer::passwords::Old;
 use harbor::developer::sample::Sample;
 use harbor::imports;
+use harbor::side::Side;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -20,7 +21,7 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-pub const HOME: &str = "https://harbor.example.com";
+pub use super::MEMBERS as HOME;
 pub const SITE: &str = "https://www.example.com";
 pub const BACK: &str = "https://www.example.com/account";
 pub const VERIFIER: &str = "a-verifier-that-is-long-enough-for-the-rules-0001";
@@ -123,7 +124,7 @@ impl World {
         let files = folder(&[("contacts", "id,person_id,kind,value,is_primary\nE1,P1,email,ada@example.com,true\nE2,P2,email,ada@example.com,true\n")]);
         let done = imports::run_folder(&app, &files, "x", false, &actor()).await.unwrap();
         assert_eq!(serde_json::to_value(&done).unwrap()["state"], "done");
-        sqlx::query("UPDATE members.setting SET open = true, address = $1").bind(HOME).execute(&app.pool).await.unwrap();
+        let app = super::members_can_sign_in(app).await;
         let mut w = World { app, key: String::new(), id: Uuid::nil(), old: None };
         (w.id, w.key) = w.site("Tidewater website").await;
         w
@@ -153,7 +154,7 @@ impl World {
                 .body(Body::from(url::form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish())),
             None => r.body(Body::empty()),
         };
-        let mut router = router_with(program(&self.app).await, std::sync::Arc::new(Sample::default()));
+        let mut router = router_with(super::at_its_own(program(&self.app).await, path), std::sync::Arc::new(Sample::default()));
         if let Some(old) = &self.old {
             router = router.layer(axum::Extension(old.clone()));
         }
@@ -260,15 +261,18 @@ pub async fn there_is_no_sign_in(app: &App, headers: &[(&str, &str)]) {
     let described = spec["paths"].as_object().unwrap().keys().filter(|p| harbor::developer::open::is_for_members(p));
     paths.extend(described.map(|p| p.replace("{id}", "0190a000-0000-7000-8000-000000000000")));
     assert!(paths.len() > 30 && paths.iter().any(|p| p == "/v1/me") && paths.iter().any(|p| p.starts_with("/.well-known/")), "{paths:?}");
-    for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
-        let ask = async |path: &str| {
-            let all = headers.iter().fold(Client::new(app), |c, (name, value)| c.with(name, value));
-            all.send(method, path, (method != "GET").then(|| json!({}))).await
-        };
-        for path in &paths {
-            let nobodys = if path.starts_with("/v1/") { "/v1/nothing-here" } else { "/.well-known/nothing-here" };
-            let (one, other) = (ask(path).await, ask(nobodys).await);
-            assert_eq!((one.status, one.headers, one.bytes), (other.status, other.headers, other.bytes), "{method} {path} with {headers:?}");
+    for side in [Side::Staff, Side::Members] {
+        let here = App { side, ..app.clone() };
+        for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+            let ask = async |path: &str| {
+                let all = headers.iter().fold(Client::new(&here), |c, (name, value)| c.with(name, value));
+                all.send_here(method, path, (method != "GET").then(|| json!({}))).await
+            };
+            for path in &paths {
+                let nobodys = if path.starts_with("/v1/") { "/v1/nothing-here" } else { "/.well-known/nothing-here" };
+                let (one, other) = (ask(path).await, ask(nobodys).await);
+                assert_eq!((one.status, one.headers, one.bytes), (other.status, other.headers, other.bytes), "{method} {path} with {headers:?} for {side:?}");
+            }
         }
     }
 }

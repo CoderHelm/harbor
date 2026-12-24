@@ -4,7 +4,8 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use harbor::address::Address;
-use harbor::app::{App, Job, Work, openapi, router, router_with};
+use harbor::app::{App, Job, Work, openapi, router_with};
+use harbor::developer::parts::{NotYet, Shared};
 use harbor::developer::sample::Sample;
 use harbor::directory::{Accounts, Directory, Keep, Question};
 use harbor::files::Files;
@@ -15,6 +16,7 @@ use harbor::hosted::teams::operator::Ask;
 use harbor::hosted::teams::{self, Login, Parts, Teams};
 use harbor::hosted::{Limits, keeper};
 use harbor::imports::{self, Counts};
+use harbor::side::Side;
 use harbor::signin::Install;
 use harbor::{auth, db, demo, export};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
@@ -52,6 +54,12 @@ enum Command {
         /// The address people open Harbor at, such as https://harbor.example.com. Links are built from it.
         #[arg(long, env = "HARBOR_URL")]
         url: Option<String>,
+        /// Answer members at an address of their own, such as 127.0.0.1:4601. Without it no member signs in.
+        #[arg(long, env = "HARBOR_MEMBERS_LISTEN", conflicts_with_all = ["demo", "teams"])]
+        members_listen: Option<String>,
+        /// The address members open Harbor at, such as https://members.example.com.
+        #[arg(long, env = "HARBOR_MEMBERS_URL", requires = "members_listen")]
+        members_url: Option<String>,
         /// Run as a public demo: every visitor gets a copy of Tidewater, thrown away after three hours.
         /// Refused when the database holds a real club.
         #[arg(long)]
@@ -223,6 +231,8 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
         directory: Some(Arc::new(directory)),
         may_call: Arc::default(),
         address: None,
+        members: None,
+        side: Side::Staff,
         place: None,
         team: None,
     })
@@ -259,7 +269,7 @@ fn start() -> anyhow::Result<()> {
 
 async fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve { store, listen, url, sample_parts, demo, teams, sign_up } => {
+        Command::Serve { store, listen, url, members_listen, members_url, sample_parts, demo, teams, sign_up } => {
             let mut app = open(&store, Work::Here).await?;
             app.address = url.map(|u| Arc::from(u.trim_end_matches('/'))).filter(|u: &Arc<str>| !u.is_empty());
             db::migrate(&app.pool).await?;
@@ -269,10 +279,15 @@ async fn run(command: Command) -> anyhow::Result<()> {
             if let Some(base) = teams {
                 return serve_teams(app, &store, &base, sign_up, &listen).await;
             }
-            // Members' tokens are tied to an address. It is this one until staff save another.
-            let here = app.address.as_deref().filter(|a| a.starts_with("https://")).map(String::from);
-            let here = here.unwrap_or_else(|| format!("http://localhost:{}", listen.rsplit(':').next().unwrap_or("4600")));
-            sqlx::query("UPDATE members.setting SET address = $1 WHERE address IS NULL").bind(here).execute(&app.pool).await?;
+            if let Some(at) = &members_listen {
+                app.members = members_url.map(|u| Arc::from(u.trim_end_matches('/'))).filter(|u: &Arc<str>| !u.is_empty());
+                if app.members.is_none() {
+                    // On somebody's own computer there is nothing to confirm.
+                    let here = format!("http://localhost:{}", at.rsplit(':').next().unwrap_or("4601"));
+                    sqlx::query("UPDATE members.setting SET address = $1 WHERE address IS NULL").bind(&here).execute(&app.pool).await?;
+                    app.members = Some(here.into());
+                }
+            }
             // A load cut off by a stop carries on where it was.
             let left: Vec<(uuid::Uuid, String)> =
                 sqlx::query_as("SELECT id, state FROM platform.import_batch WHERE state IN ('checking', 'loading')").fetch_all(&app.pool).await?;
@@ -332,7 +347,18 @@ async fn run(command: Command) -> anyhow::Result<()> {
             }
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
-            let service = if sample_parts { router_with(app, Arc::new(Sample::default())) } else { router(app) };
+            let parts: Shared = if sample_parts { Arc::new(Sample::default()) } else { Arc::new(NotYet) };
+            if let Some(at) = members_listen {
+                let listener = tokio::net::TcpListener::bind(&at).await.with_context(|| format!("could not listen on {at}"))?;
+                tracing::info!("Members open Harbor at http://{}", listener.local_addr()?);
+                let service = router_with(App { side: Side::Members, ..app.clone() }, parts.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = axum::serve(listener, service.into_make_service_with_connect_info::<std::net::SocketAddr>()).await {
+                        tracing::error!(error = %e, "the members' address stopped answering");
+                    }
+                });
+            }
+            let service = router_with(app, parts);
             axum::serve(listener, service.into_make_service_with_connect_info::<std::net::SocketAddr>())
                 .with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() })
                 .await?;

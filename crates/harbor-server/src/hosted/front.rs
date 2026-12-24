@@ -23,6 +23,7 @@ use crate::app::{App, dress, on, routes};
 use crate::auth::{self, Cookie, SAME_SITE_HEADER};
 use crate::developer::open;
 use crate::error::{Error, Result};
+use crate::side::Side;
 use crate::{db, demo, signin, web};
 
 /// How long the first request waits for a sleeping database before it says so.
@@ -40,7 +41,7 @@ pub struct Demo {
 impl Demo {
     pub fn new(main: App, limits: Limits, connections: u32, open: usize) -> Arc<Self> {
         let places = Places::new(main.clone(), connections, open);
-        Arc::new(Self { main, places, routes: routes(), limits, sound: OnceCell::new(), ready: Default::default() })
+        Arc::new(Self { main, places, routes: routes(Side::Staff), limits, sound: OnceCell::new(), ready: Default::default() })
     }
 
     /// Nothing is served from a database that holds a real club.

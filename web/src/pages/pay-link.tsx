@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useLocation } from "react-router";
 import api, { ask, Failure, type Schemas } from "../api";
 import { money } from "../format";
-import { Button, Failed, Loading, Logo } from "../ui";
+import { Button, Failed, Loading } from "../ui";
 import "./moving-payments.css";
 
 const kept = "harbor-pay-link";
@@ -39,6 +39,17 @@ function words(l: Link): { title: string; says: string; more?: string; go?: stri
   return { title: `Pay ${amount}`, says: `This is what you owe ${l.club} today.`, more: `You pay by ${what} on the page of the club's payment provider. The club never sees the full number.`, go: l.state === "ready" ? "Go on to pay" : "Pay" };
 }
 
+/** A page for members. It carries the name of the club, once that is known. */
+export function MemberPage({ club, title, children }: { club?: string; title?: string; children: ReactNode }) {
+  useEffect(() => { document.title = [title, club].filter(Boolean).join(" · ") || "Your club"; }, [title, club]);
+  return (
+    <div className="member-page">
+      <header className="bar"><div className="wide">{club && <strong>{club}</strong>}</div></header>
+      <main>{title && <h1>{title}</h1>}{children}</main>
+    </div>
+  );
+}
+
 /** Where a member lands who was sent a link to add a card or to pay. It says which club, and nothing about the member. */
 export function PayLink() {
   const { secret, back: cameBack } = useAddress();
@@ -56,24 +67,19 @@ export function PayLink() {
   const l = link.data, url = open.data ? l?.url : undefined;
   const waiting = Boolean(open.data) && l?.state === "asked";
   const said = l && words(l);
-  useEffect(() => { document.title = `${said?.title ?? "Your club"} · Harbor`; }, [said?.title]);
   useEffect(() => { if (url) window.location.assign(url); }, [url]);
   const gone = link.error instanceof Failure && link.error.status === 404;
+  if (!secret) return <MemberPage title="Open your link again"><p>This page only works from the link your club sent you. If you went on in another browser, open the link there or here to see how it went.</p></MemberPage>;
+  if (gone) return <MemberPage title="This link no longer works"><p>Ask your club for a new one.</p></MemberPage>;
+  if (link.error) return <MemberPage title="Your link"><Failed error={link.error} again={() => link.refetch()} /></MemberPage>;
+  if (!l || !said || back.isPending) return <MemberPage club={l?.club}><Loading rows={3} /></MemberPage>;
   return (
-    <div className="member-page">
-      <header className="bar"><div className="wide"><Logo /></div></header>
-      <main>
-        {!secret ? <><h1>Open your link again</h1><p>This page only works from the link your club sent you. If you went on in another browser, open the link there or here to see how it went.</p></> : gone ? <><h1>This link no longer works</h1><p>Ask your club for a new one.</p></> : link.error ? <><h1>Your link</h1><Failed error={link.error} again={() => link.refetch()} /></> : !l || !said || back.isPending ? <Loading rows={3} /> : (
-          <>
-            <h1>{said.title}</h1>
-            <p>{said.says}</p>
-            {said.more && <p className="quiet">{said.more}</p>}
-            {said.go && l.words && <p className="agree">{l.words.text}</p>}
-            {said.go && (open.error || l.state === "failed") && <Failed error={open.error ?? new Failure("The provider's page could not be opened. Try again in a moment.", 0)} />}
-            {said.go && <Button kind="main" busy={open.isPending || waiting || Boolean(url)} onClick={() => open.mutate(l.words?.version)}>{said.go}</Button>}
-          </>
-        )}
-      </main>
-    </div>
+    <MemberPage club={l.club} title={said.title}>
+      <p>{said.says}</p>
+      {said.more && <p className="quiet">{said.more}</p>}
+      {said.go && l.words && <p className="agree">{l.words.text}</p>}
+      {said.go && (open.error || l.state === "failed") && <Failed error={open.error ?? new Failure("The provider's page could not be opened. Try again in a moment.", 0)} />}
+      {said.go && <Button kind="main" busy={open.isPending || waiting || Boolean(url)} onClick={() => open.mutate(l.words?.version)}>{said.go}</Button>}
+    </MemberPage>
   );
 }

@@ -32,6 +32,8 @@ Every command prints its own help with `--help`.
 | `--database-url` | `DATABASE_URL` | The PostgreSQL database. Needed by every command that reads or writes data |
 | `--files` | `HARBOR_FILES` | Where uploaded and exported files are kept. `data/files` unless you say otherwise |
 | `--listen` | `HARBOR_LISTEN` | The address `serve` answers on. `127.0.0.1:4600` unless you say otherwise |
+| `--members-listen` | `HARBOR_MEMBERS_LISTEN` | A second address, for members and their apps, such as `127.0.0.1:4601`. Without it members cannot sign in |
+| `--members-url` | `HARBOR_MEMBERS_URL` | What members type to get there. `http://localhost` and the port unless you say otherwise |
 | `--url` | `HARBOR_URL` | The address `sign-in-link` puts in the link |
 | | `HARBOR_LOG` | How much is logged, such as `info` or `debug` |
 

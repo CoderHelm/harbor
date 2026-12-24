@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use axum::Json;
 use axum::body::{Body, HttpBody};
@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::developer::door::Member;
-use crate::error::{Error, OldPlan, Result};
+use crate::error::{Error, OldPlan, Result, TooLong};
 
 /// Routes that move money or change what somebody owes. They refuse to run without an `Idempotency-Key`, because a program that
 /// repeats one after a timeout would otherwise do it twice.
@@ -101,6 +101,33 @@ tokio::task_local! {
 /// Says that something was asked outside, so that this request is not done a second time.
 pub(crate) fn something_left() {
     let _ = LEFT.try_with(|left| left.store(true, Ordering::Relaxed));
+    now(FAR);
+}
+
+/// How far the change of a member's request has come.
+const BEGUN: u8 = 1;
+/// It may be saved by now, or something was asked outside.
+const FAR: u8 = 2;
+tokio::task_local! {
+    static STANDS: Arc<AtomicU8>;
+}
+fn now(stands: u8) {
+    let _ = STANDS.try_with(|at| at.fetch_max(stands, Ordering::Relaxed));
+}
+
+/// A question at the members' address is stopped after seconds. When the one transaction of a member's change was undone
+/// with it, the answer says so. Every change under `/v1/me` is made with [`Change`], and where that is not certain
+/// nothing is said.
+pub async fn say_nothing_changed(request: Request, next: Next) -> Response {
+    if request.method() == Method::GET || !request.uri().path().starts_with("/v1/me/") && request.uri().path() != "/v1/me" {
+        return next.run(request).await;
+    }
+    let stands = Arc::new(AtomicU8::new(0));
+    let answer = STANDS.scope(stands.clone(), next.run(request)).await;
+    if answer.extensions().get::<TooLong>().is_none() || stands.load(Ordering::Relaxed) != BEGUN {
+        return answer;
+    }
+    Error::because(503, "too_long", "This took too long, so it was stopped. Nothing was changed. Try again.").into_response()
 }
 
 /// Larger ones are files.
@@ -226,7 +253,10 @@ pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &im
 pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
     let fingerprint = auth::hash(&format!("{route}\n{}", serde_json::to_string(request)?));
     let mut tx = app.pool.begin().await?;
-    let Some(key) = sent_key(headers) else { return Ok(Begin::New(Change { tx, key: None })) };
+    let Some(key) = sent_key(headers) else {
+        now(BEGUN);
+        return Ok(Begin::New(Change { tx, key: None }));
+    };
     // The insert waits here while another request holds the same key.
     let fresh = sqlx::query(
         "INSERT INTO platform.request_key (caller, key, request_hash, expires_at) VALUES ($1, $2, $3, $4)
@@ -242,6 +272,7 @@ pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &im
     .await?
     .rows_affected();
     if fresh > 0 {
+        now(BEGUN);
         return Ok(Begin::New(Change { tx, key: Some((who, key.to_string())) }));
     }
     let (hash, status, version, body): (String, i32, Option<i32>, Value) =
@@ -281,6 +312,7 @@ impl Change {
                 .execute(&mut *self.tx)
                 .await?;
         }
+        now(FAR);
         self.tx.commit().await?;
         app.publish().await;
         Ok(answer)

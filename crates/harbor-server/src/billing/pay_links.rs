@@ -11,7 +11,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::accounts::{origin, provider_for};
+use super::accounts::{for_payers, provider_for};
 use super::invoices::{Payer, hold};
 use super::payments::{self, NOT_OURS, Pay, Payment, question, send};
 use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, What};
@@ -86,7 +86,7 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     event(&mut tx, &caller.actor(), "pay_link.made", ("account", id), 1, json!({})).await?;
     tx.commit().await?;
     app.publish().await;
-    let url = Secret(format!("{}/pay#{secret}", origin(&app, &headers)));
+    let url = Secret(format!("{}/pay#{secret}", for_payers(&app, &headers)));
     Answer::unversioned(StatusCode::CREATED, &PayLinkMade { url, amount_minor, currency: payer.currency, expires_at })
 }
 

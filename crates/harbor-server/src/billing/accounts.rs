@@ -25,6 +25,7 @@ use crate::change::{Answer, Secret, audit, begin_change, event, expected_version
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::people;
+use crate::side::Side;
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Method {
@@ -463,8 +464,18 @@ pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
 
 /// Where a page may lead back to: this Harbor's own address, or where the browser says it is
 /// when Harbor was not told.
+/// Where a link for a payer leads. Members have an address of their own, once there is one.
+pub(crate) fn for_payers(app: &App, headers: &HeaderMap) -> String {
+    app.members.as_deref().map_or_else(|| origin(app, headers), String::from)
+}
+
+/// The address this side is open at.
 pub(crate) fn origin(app: &App, headers: &HeaderMap) -> String {
-    if let Some(address) = &app.address {
+    let own = match app.side {
+        Side::Staff => &app.address,
+        Side::Members => &app.members,
+    };
+    if let Some(address) = own {
         return address.to_string();
     }
     let origin = headers

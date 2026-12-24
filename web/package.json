@@ -6,7 +6,7 @@
     "dev": "vite",
     "api": "openapi-typescript openapi.json -o src/schema.d.ts",
     "check": "tsc --noEmit && node --test",
-    "build": "npm run check && vite build",
+    "build": "npm run check && vite build && vite build --config vite.members.ts",
     "test": "playwright test",
     "guide": "GUIDE_PICTURES=../docs/images playwright test e2e/moving.spec.ts --workers=1"
   },

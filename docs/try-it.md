@@ -18,7 +18,7 @@ The first start takes a few minutes, because it builds the program and the scree
 1. starts a PostgreSQL database in Docker
 2. builds the back office and the program
 3. loads Tidewater, with about 1,200 invented people
-4. prints a link that signs you in, and starts Harbor at `http://127.0.0.1:4600`
+4. prints a link that signs you in, and starts Harbor at `http://127.0.0.1:4600`, and for members at `http://localhost:4601`
 
 Open the link within fifteen minutes. It works once. For another one, leave Harbor running and use a second terminal:
 

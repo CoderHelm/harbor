@@ -5,7 +5,7 @@ import { type Page, expect, test } from "@playwright/test";
 
 const files = process.env.HARBOR_FILES ?? "../../data/files";
 const shots = process.env.SHOTS;
-const harbor = process.env.VITE_HARBOR_URL ?? "http://127.0.0.1:4600";
+const harbor = process.env.VITE_HARBOR_URL ?? "http://localhost:4601";
 const psql = process.env.PSQL?.split(" ");
 
 /** Fails the test when the browser refuses or complains about anything, which is how a broken content policy shows. */
@@ -79,7 +79,7 @@ test.describe("the docs", () => {
   test("the page from the first five minutes of the docs shows the classes, in its colors", async ({ page }) => {
     const docs = readFileSync("../../docs/developers/README.md", "utf8");
     const block = (start: string) => docs.split(`\`\`\`${start}\n`)[1]!.split("\n```")[0]!;
-    const html = block('html title="index.html"').replaceAll("http://127.0.0.1:4600", harbor);
+    const html = block('html title="index.html"').replaceAll("http://localhost:4601", harbor);
     const css = block('css title="Your colors"');
     // At the address the docs name, since the key works only there, and from the server, since the browser asks where a page comes from.
     writeFileSync(first, html);

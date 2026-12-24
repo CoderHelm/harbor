@@ -21,12 +21,14 @@ use uuid::Uuid;
 
 use crate::files::{Files, TEAM_KINDS};
 use crate::sealed::{self, Key};
+use crate::side::Side;
 use crate::signin::PasswordPage;
 
 /// The password accounts of the install. Any other way to sign in is the id of a provider.
 pub const PASSWORD: &str = "password";
 /// Where the key that seals things for this function is published.
 const PUBLIC_KEY: &str = "directory/public.json";
+const REQUESTS: &str = "directory/requests";
 /// The name a team's password accounts are kept under.
 pub(crate) const OWN: &str = "accounts";
 const MOST_BYTES: usize = 1_000_000;
@@ -782,16 +784,16 @@ pub(crate) fn whose(team: Option<Uuid>, what: &str) -> String {
     team.map_or_else(|| what.into(), |t| format!("team/{t}/{what}"))
 }
 
-fn request(id: Uuid) -> String {
-    format!("directory/requests/{id}.json")
+fn request(side: Side, id: Uuid) -> String {
+    format!("{}/{id}.json", side.leaves_in(REQUESTS))
 }
 fn reply(id: Uuid) -> String {
     format!("directory/answers/{id}.json")
 }
 
 /// Leaves a question for the directory function.
-pub async fn send(files: &Files, id: Uuid, question: &Question) -> anyhow::Result<()> {
-    files.put(&request(id), serde_json::to_vec(question)?).await
+pub async fn send(files: &Files, side: Side, id: Uuid, question: &Question) -> anyhow::Result<()> {
+    files.put(&request(side, id), serde_json::to_vec(question)?).await
 }
 
 /// The answer to a question, or nothing while there is none.
@@ -812,14 +814,21 @@ impl Directory {
     /// Does what a question file asks. Queues may deliver a notice twice. On a server with many
     /// teams the file is `directory/requests/<team>/<id>.json`, and only the team itself can write there.
     pub async fn act_on_file(&self, files: &Files, key: &str) -> anyhow::Result<()> {
-        if let Some((team, name)) = key.strip_prefix("directory/requests/").and_then(|k| k.split_once('/')) {
+        let side = Side::left(REQUESTS, key);
+        let place = format!("{}/", side.leaves_in(REQUESTS));
+        if let Some((team, name)) = key.strip_prefix(&place).and_then(|k| k.split_once('/')) {
+            anyhow::ensure!(side == Side::Staff, "members sign in to no team");
             let team: Uuid = team.parse()?;
             let its = Files::Within { files: Box::new(files.clone()), place: team.to_string(), kinds: TEAM_KINDS };
             return Box::pin(self.of_team(team).act_on_file(&its, &format!("directory/requests/{name}"))).await;
         }
-        let id: Uuid = key.strip_prefix("directory/requests/").and_then(|k| k.strip_suffix(".json")).context("not a question")?.parse()?;
+        let id: Uuid = key.strip_prefix(&place).and_then(|k| k.strip_suffix(".json")).context("not a question")?.parse()?;
         let Some(file) = files.get(key).await? else { return Ok(()) };
         let question = serde_json::from_slice(&file)?;
+        if side == Side::Members && !matches!(question, Question::Exchange { .. }) {
+            tracing::error!(%key, "the members' side asked the directory something it may not ask");
+            return files.remove(key).await;
+        }
         // Codes and passes work once. Trying one again would look like theft to the provider,
         // so these are given up when cut off, and the person simply asks again.
         let once = matches!(question, Question::Exchange { .. } | Question::Still { .. });

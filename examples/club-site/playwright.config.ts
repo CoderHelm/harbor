@@ -1,6 +1,6 @@
 import { defineConfig } from "@playwright/test";
 
-// Harbor has to be running with the demo: `harbor demo` and then `harbor serve --sample-parts`.
+// Harbor has to be running with the demo: `harbor demo` and then `harbor serve --sample-parts --members-listen 127.0.0.1:4601`.
 export default defineConfig({
   testDir: "e2e",
   workers: 1,

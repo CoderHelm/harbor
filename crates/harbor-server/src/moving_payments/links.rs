@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::ready;
 use crate::app::App;
 use crate::auth::{self, Caller};
-use crate::billing::accounts::{begin_store, origin};
+use crate::billing::accounts::{begin_store, for_payers, origin};
 use crate::billing::agreements::{self, Wording};
 use crate::billing::invoices::{self, hold};
 use crate::billing::ledger::PAYER;
@@ -68,7 +68,7 @@ pub async fn create(
     if payers.is_empty() {
         return Err(Error::invalid("account_ids", "Nobody here needs a link."));
     }
-    let (origin, actor) = (origin(&app, &headers), caller.actor());
+    let (origin, actor) = (for_payers(&app, &headers), caller.actor());
     let part = Uuid::now_v7();
     let mut out = Vec::with_capacity(payers.len());
     for (account_id, payer, email) in payers {

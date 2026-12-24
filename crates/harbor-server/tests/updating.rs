@@ -72,7 +72,7 @@ async fn members_cannot_sign_in_after_an_update_until_somebody_switches_it_on(po
     shape::begin_before(updated).await;
     db::migrate(updated).await.unwrap();
     for (pool, which) in [(new, "new"), (updated, "updated")] {
-        assert!(!harbor::developer::open::is_on(pool).await.unwrap(), "{which}");
+        assert!(!sqlx::query_scalar::<_, bool>("SELECT open FROM members.setting").fetch_one(pool).await.unwrap(), "{which}");
         there_is_no_sign_in(&app(pool.clone()), &[]).await;
     }
     beside.end().await;

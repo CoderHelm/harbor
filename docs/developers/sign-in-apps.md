@@ -14,7 +14,7 @@ Where that is not possible, nobody is signed in, and you get an error instead of
 | `type` | Why | What to do |
 | --- | --- | --- |
 | `no_key` | This browser can keep no key. Some do not in a private window | Say so, and offer another browser |
-| `address_needed` | Harbor does not know its own address, so it cannot say what a proof is for | Save it under **Settings**, **Members' sign-in** |
+| `address_needed` | Nobody has confirmed the address for members, so Harbor cannot say what a proof is for | Confirm it under **Settings**, **Members' sign-in** |
 | `not_tied` | Harbor answered with tokens that are tied to nothing | Update Harbor, and look for a proxy that drops the `DPoP` header |
 
 To sign members in without a key, write `device: false`. The tokens then work for anybody who copies them, for as long as the sign-in lasts. It is refused as long as **Tie every sign-in to the device** is ticked on the page of the app, as it is for a new one. Only an app with a secret can have it taken away.
@@ -29,7 +29,7 @@ To sign members in without a key, write `device: false`. The tokens then work fo
 import { createHarbor } from "@harborforclubs/client";
 
 const harbor = createHarbor({
-  url: "https://harbor.example.com",
+  url: "https://members.example.com",
   key: "hbp_...",
   redirect: "https://www.example.com/account",
   scopes: ["profile", "bookings"],
@@ -61,7 +61,7 @@ Give the client a way to open the browser, and it does the rest:
 import * as WebBrowser from "expo-web-browser";
 
 const harbor = createHarbor({
-  url: "https://harbor.example.com",
+  url: "https://members.example.com",
   key: "hbp_...",
   redirect: "https://www.example.com/app/back", // a link your app owns
   store: secureStore,                           // getItem, setItem, removeItem over the phone's secure storage

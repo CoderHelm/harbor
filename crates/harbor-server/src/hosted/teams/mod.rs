@@ -236,6 +236,7 @@ impl Teams {
             sign_in: Arc::new(team.sign_in.clone()),
             directory,
             address: Some(team.origin.as_str().into()),
+            members: None,
             place: None,
             team: Some(team),
             ..self.parts.main.clone()

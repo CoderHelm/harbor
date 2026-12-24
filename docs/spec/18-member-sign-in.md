@@ -27,6 +27,19 @@ Members cannot sign in at a Harbor until somebody who may change settings, signe
 
 Where Harbor cannot send email, no page offers a code. A passkey, a password or an account somewhere else is offered there only when a member has one already. Members are not told why. The settings page says it.
 
+## Two addresses
+
+Members and staff open Harbor at two addresses, such as `members.example.com` and `harbor.example.com`. On AWS each has a function of its own that runs the same program, and the function decides which side it is, not the name in the request.
+
+- Everything of the back office answers `404` at the address for members: its routes, its sign-in and its files. Everything for members answers `404` at the address for staff. The answer is the one to an address that does not exist.
+- A staff cookie never reaches the address for members, because it belongs to one host.
+- What stands in front of each address proves itself with a key of its own, and the other side does not take it.
+- The function for members leaves work for others in places of its own, and whoever does the work there refuses everything members have no use for. It can ask a payment provider for a page to pay on, and never to charge a stored card or give money back. It can ask the directory to finish a member's sign-in, and nothing about staff.
+- It cannot use up what the front desk needs: it has requests and connections of its own, and a question of it to the database is stopped sooner. When that undoes a change, the answer says that nothing was changed.
+- Members load pages built for them, without the code of the back office.
+
+A server that holds many teams has one address for each team and no sign-in for members.
+
 ## What holds
 
 **Tokens**
@@ -47,7 +60,7 @@ Where Harbor cannot send email, no page offers a code. A passkey, a password or 
 
 | Way | Default | Notes |
 | --- | --- | --- |
-| Passkey | On | Bound to Harbor's address, so it cannot be given to a false page. The phone or computer checks the finger, face or code |
+| Passkey | On | Bound to the address for members, so it cannot be given to a false page. The phone or computer checks the finger, face or code |
 | Code by email | On where Harbor can send email | Eight digits, 10 minutes, five tries, for one browser. Also the way back in |
 | A provider, any that speaks OpenID Connect | Off | Known by the provider and its id for the person, and never by an email it sends. The first time, the member also proves the email the club has. Harbor asks the provider for no name and no email |
 | Password | Off | 15 characters or more, or 8 when a code by email follows. Checked against common ones and the member's own name, stored with Argon2id |
@@ -189,4 +202,4 @@ For each step, what is left to try.
 - **Keys of the club's own sign-in.** Whoever has them, and the app's secret, is every member that was linked. Both are needed, so they should not live in one place.
 - **Filling the limits for one email** slows down a code or a password for that member, for up to an hour. A passkey and a provider still work.
 - **Memory.** Checking a password takes 19 MiB for a moment. No more than four are checked at a time in one copy of the program, and each address has a limit.
-- **Changing Harbor's own address** to another host ends every passkey. Only somebody with `settings.manage` who signed in within the last ten minutes can, and from a browser only to the address it is on.
+- **Changing the address for members** to another host ends every passkey. Harbor takes it from how it was installed and never from a request. Until somebody with `settings.manage` who signed in within the last ten minutes confirms the new one, nobody can sign in.

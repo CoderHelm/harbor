@@ -10,6 +10,7 @@ import { Addresses } from "./email";
 import { Copy, when } from "./parts";
 
 const here = "/settings/member-sign-in";
+const guide = "https://github.com/CoderHelm/harbor/blob/main/docs/install.md#an-address-for-members";
 const useSettings = () => useQuery({ queryKey: ["member-sign-in"], queryFn: () => ask(api.GET("/v1/member-sign-in")), refetchOnMount: "always" });
 const useProviders = () => useQuery({
   queryKey: ["member-providers"], queryFn: () => ask(api.GET("/v1/member-sign-in/providers")), refetchOnMount: "always",
@@ -25,12 +26,13 @@ export function MemberWays() {
       {error ? <Failed error={error} again={() => { settings.refetch(); providers.refetch(); }} /> : !settings.data || !providers.data ? <Loading rows={5} /> : (
         <>
           <EmailsWait />
+          <Address now={settings.data} />
           <Settings key={settings.data.version} now={settings.data} />
-          <Section title="Accounts members have somewhere else" aside={settings.data.address && <Link className="link" to={`${here}/new`}>Add one</Link>}>
+          <Section title="Accounts members have somewhere else" aside={ready(settings.data) && <Link className="link" to={`${here}/new`}>Add one</Link>}>
             {providers.data.length > 0 ? (
               <List label="Accounts members have somewhere else" rows={providers.data} id={(p) => p.id} name={(p) => p.name} sub={(p) => p.issuer} to={(p) => `${here}/${p.id}`}
                 columns={[{ name: "State", phone: true, cell: (p) => (p.state === "problem" ? <Problem>{states.problem}</Problem> : states[p.state]) }, { name: "Members", right: true, cell: (p) => p.people }]} />
-            ) : <p className="quiet">{settings.data.address ? "Let members sign in with an account they have already, such as the one for their email." : "Save the address first. The other company sends members back to it."}</p>}
+            ) : <p className="quiet">{ready(settings.data) ? "Let members sign in with an account they have already, such as the one for their email." : "Confirm the address for members first. The other company sends them back to it."}</p>}
           </Section>
         </>
       )}
@@ -38,49 +40,76 @@ export function MemberWays() {
   );
 }
 
-function Settings({ now }: { now: Schemas["MemberSignInSettings"] }) {
+type Now = Schemas["MemberSignInSettings"];
+/** Whether somebody confirmed the address members open Harbor at now. */
+const ready = (now: Now) => Boolean(now.here) && now.address === now.here;
+
+function useSave(now: Now, done?: () => void) {
   const client = useQueryClient();
-  const [form, setForm] = useState({ on: now.on, address: now.address ?? window.location.origin, passkeys: now.passkeys, password: now.password, old_password: now.old_password });
-  const [moving, setMoving] = useState(false);
-  const save = useKept(
-    (_: void, key) => sure(() => api.PUT("/v1/member-sign-in", { params: { header: { "If-Match": `"${now.version}"` } }, headers: key, body: form })),
-    async () => { setMoving(false); await client.invalidateQueries({ queryKey: ["member-sign-in"] }); client.invalidateQueries({ queryKey: ["audit"] }); toast("Changes saved."); },
-    () => setMoving(false),
+  return useKept(
+    (body: Schemas["MemberSignInFields"], key) => sure(() => api.PUT("/v1/member-sign-in", { params: { header: { "If-Match": `"${now.version}"` } }, headers: key, body })),
+    async () => { done?.(); await client.invalidateQueries({ queryKey: ["member-sign-in"] }); client.invalidateQueries({ queryKey: ["audit"] }); toast("Changes saved."); },
   );
-  const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
-  const elsewhere = Boolean(now.address && now.address !== form.address);
-  const changed = !now.address || elsewhere || form.on !== now.on || form.passkeys !== now.passkeys || form.password !== now.password || form.old_password !== now.old_password;
+}
+
+function Address({ now }: { now: Now }) {
+  const [asking, setAsking] = useState(false);
+  const save = useSave(now, () => setAsking(false));
+  const ends = now.passkeys_that_end;
+  const confirm = () => save.mutate({ address: now.here });
   return (
-    <>
-      <form className="narrow" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (save.isPending) return; if (elsewhere) setMoving(true); else save.mutate(); }}>
-        <Section title="Members' sign-in">
-          <Tick label={<span>Members can sign in<small>While this is off, nobody can sign in on your website or in your apps, and whoever is signed in there gets no answer.</small></span>} checked={form.on} onChange={(e) => setForm({ ...form, on: e.target.checked })} />
-          {!now.sends_codes && <p><Problem>Harbor cannot send email here, so no member is offered a code. Nobody can sign in for the first time without one, unless they come from a sign-in of your own.</Problem></p>}
-        </Section>
-        <Section title="Harbor's address">
-          <Field label="Address" hint="The one this page is open at. Choose it before members make passkeys, because passkeys work at one address only." value={form.address} error={wrong("address")} spellCheck={false} onChange={(e) => setForm({ ...form, address: e.target.value })} />
-        </Section>
-        <Section title="Ways to sign in">
+    <div className="narrow">
+      <Section title="Address for members">
+        {!now.here ? <p>Members need an address of their own before they can sign in. <a className="link" href={guide} target="_blank" rel="noreferrer">Add it to this Harbor</a>, then come back here.</p> : (
+          <>
+            <Facts rows={[["Members open", now.here]]} />
+            {ready(now) ? <p className="quiet">Passkeys work at this address only.</p> : (
+              <>
+                {now.address && <p role="alert"><Problem>{now.on ? "Nobody can sign in until you confirm the new address. " : ""}{`Before, it was ${now.address}.`}</Problem></p>}
+                {ends > 0 && <p>{many(ends, "passkey")} {ends === 1 ? "ends" : "end"} when you confirm it, because a passkey works only at the address it was made for.</p>}
+                {save.error && !asking && <Failed error={save.error} />}
+                <p><Button kind="main" busy={save.isPending} onClick={() => { save.reset(); if (ends > 0) setAsking(true); else confirm(); }}>Confirm this address</Button></p>
+              </>
+            )}
+          </>
+        )}
+      </Section>
+      {asking && (
+        <Dialog title="Confirm the new address?" onClose={() => setAsking(false)}>
           <div className="stack">
-            <Tick label={<span>Passkeys<small>A fingerprint, a face or the lock of their phone. Offered after a member signed in another way.</small></span>} checked={form.passkeys} onChange={(e) => setForm({ ...form, passkeys: e.target.checked })} />
-            <Choose label="Passwords" value={form.password} error={wrong("password")} hint={form.password === "alone" ? "15 characters or more." : form.password === "with_code" ? "8 characters or more, and then a code by email." : now.sends_codes ? "Members use a passkey or a code by email." : "Members use a passkey."} onChange={(e) => setForm({ ...form, password: e.target.value })}>
-              <option value="off">Not used</option><option value="alone">Enough by themselves</option><option value="with_code" disabled={!now.sends_codes}>Followed by a code by email</option>
-            </Choose>
-            <Tick label={<span>The password from the system before<small>Works once for each member, while that system is connected. They can look, and confirm their email before they pay.</small></span>} checked={form.old_password} onChange={(e) => setForm({ ...form, old_password: e.target.checked })} />
-          </div>
-        </Section>
-        {save.error && !wrong("address") && !wrong("password") && <Failed error={save.error} />}
-        {changed && <div className="actions end"><Button type="submit" kind="main" busy={save.isPending}>Save changes</Button></div>}
-      </form>
-      {moving && (
-        <Dialog title="Move to another address?" onClose={() => setMoving(false)}>
-          <div className="stack">
-            <p>Passkeys were made for {now.address}. At another host none of them works any more, and members sign in with a code and make a new one.</p>
-            <footer><Button onClick={() => setMoving(false)}>Cancel</Button><Button kind="main" busy={save.isPending} onClick={() => save.mutate()}>Move</Button></footer>
+            <p>{many(ends, "passkey")} {ends === 1 ? "ends" : "end"}. Those members sign in another way once, and can make a new one.</p>
+            {save.error && <Failed error={save.error} />}
+            <footer><Button onClick={() => setAsking(false)}>Cancel</Button><Button kind="main" busy={save.isPending} onClick={confirm}>Confirm</Button></footer>
           </div>
         </Dialog>
       )}
-    </>
+    </div>
+  );
+}
+
+function Settings({ now }: { now: Now }) {
+  const [form, setForm] = useState({ on: now.on, passkeys: now.passkeys, password: now.password, old_password: now.old_password });
+  const save = useSave(now);
+  const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
+  const changed = form.on !== now.on || form.passkeys !== now.passkeys || form.password !== now.password || form.old_password !== now.old_password;
+  return (
+    <form className="narrow" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (!save.isPending) save.mutate(form.on === now.on ? { ...form, on: undefined } : form); }}>
+      <Section title="Members' sign-in">
+        <Tick label={<span>Members can sign in<small>While this is off, nobody can sign in on your website or in your apps, and whoever is signed in there gets no answer.</small></span>} checked={form.on} disabled={!ready(now) && !now.on} onChange={(e) => setForm({ ...form, on: e.target.checked })} />
+        {!now.sends_codes && <p><Problem>Harbor cannot send email here, so no member is offered a code. Nobody can sign in for the first time without one, unless they come from a sign-in of your own.</Problem></p>}
+      </Section>
+      <Section title="Ways to sign in">
+        <div className="stack">
+          <Tick label={<span>Passkeys<small>A fingerprint, a face or the lock of their phone. Offered after a member signed in another way.</small></span>} checked={form.passkeys} onChange={(e) => setForm({ ...form, passkeys: e.target.checked })} />
+          <Choose label="Passwords" value={form.password} error={wrong("password")} hint={form.password === "alone" ? "15 characters or more." : form.password === "with_code" ? "8 characters or more, and then a code by email." : now.sends_codes ? "Members use a passkey or a code by email." : "Members use a passkey."} onChange={(e) => setForm({ ...form, password: e.target.value })}>
+            <option value="off">Not used</option><option value="alone">Enough by themselves</option><option value="with_code" disabled={!now.sends_codes}>Followed by a code by email</option>
+          </Choose>
+          <Tick label={<span>The password from the system before<small>Works once for each member, while that system is connected. They can look, and confirm their email before they pay.</small></span>} checked={form.old_password} onChange={(e) => setForm({ ...form, old_password: e.target.checked })} />
+        </div>
+      </Section>
+      {save.error && !wrong("password") && <Failed error={save.error} />}
+      {changed && <div className="actions end"><Button type="submit" kind="main" busy={save.isPending}>Save changes</Button></div>}
+    </form>
   );
 }
 
@@ -90,7 +119,7 @@ export function MemberWay() {
   const error = settings.error ?? providers.error;
   if (error) return <Page title="Members' sign-in"><Failed error={error} again={() => { settings.refetch(); providers.refetch(); }} /></Page>;
   if (!settings.data || !providers.data) return <Page title="Members' sign-in"><Loading /></Page>;
-  if (id === "new") return settings.data.address ? <NewWay back={`${settings.data.address}/v1/oauth/back`} /> : <Page title="Members' sign-in"><Empty title="Save the address first" action={<LinkButton to={here}>Go to Members' sign-in</LinkButton>} /></Page>;
+  if (id === "new") return ready(settings.data) ? <NewWay back={`${settings.data.address}/v1/oauth/back`} /> : <Page title="Members' sign-in"><Empty title="Confirm the address for members first" action={<LinkButton to={here}>Go to Members' sign-in</LinkButton>} /></Page>;
   const p = providers.data.find((p) => p.id === id);
   return p ? <OneWay p={p} /> : <Page title="Members' sign-in"><Empty title="This one is gone" action={<LinkButton to={here}>See the others</LinkButton>} /></Page>;
 }

@@ -1,11 +1,11 @@
 // A website with a server of its own: the browser holds a cookie, and only this server holds Harbor's tokens.
 // Run it with Node 22 or newer, and nothing else:
-//   HARBOR=http://localhost:4600 KEY=hbp_... SECRET=hbc_... node server.mjs
+//   HARBOR=http://localhost:4601 KEY=hbp_... SECRET=hbc_... node server.mjs
 // HARBOR is the address saved in Harbor under Settings, Members' sign-in. Set SITE to the address people see when it is not http://localhost:5180.
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 
-const { HARBOR = "http://localhost:4600", KEY, SECRET, PORT = "5180", SITE = `http://localhost:${PORT}` } = process.env;
+const { HARBOR = "http://localhost:4601", KEY, SECRET, PORT = "5180", SITE = `http://localhost:${PORT}` } = process.env;
 if (!KEY || !SECRET) throw new Error("Set KEY and SECRET to those of your app in Harbor.");
 const BACK = `${SITE}/back`;
 
