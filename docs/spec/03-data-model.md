@@ -116,7 +116,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `space_kind`, `space`, `spot` | A room, court, rink or pool, and a bike or mat in it | built |
 | `booking_rule` | When booking opens and closes, until when it can be cancelled, what a late cancellation or a missed session costs, when the waitlist stops moving | built |
 | `pattern`, `pattern_staff`, `pattern_gap` | A weekly pattern, who teaches it, and a date it could not fill with the reason | built |
-| `session`, `session_staff` | One date with its time, room and places, and who leads, assists or covers it with the pay agreed that day | built |
+| `session`, `session_staff` | One date with its time, room and places, how many came, did not come or cancelled late, and who leads, assists or covers it with the pay agreed that day | built |
 | `hold_kind`, `space_hold`, `rental_request` | A room kept for upkeep, own use or a rental, and somebody asking to rent one | built |
 | `booking` | One person's place or wait in one session, how it is covered, and whether they came | built |
 | `pack`, `pack_club` | Sessions paid for ahead: how many, how many are used, until when, where it was bought and the other clubs it is good at | built |
@@ -201,6 +201,7 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `audit_seal` | A fingerprint over each stretch of the audit log and the seal before it | built |
 | `outbox_event` | An event, saved with its change | built |
 | `request_key` | A change request already seen, with its answer | built |
+| `report_day`, `report_day_split`, `report_day_changed` | What a report counted at a club on a day that is over, the classes of all clubs by class and by hour, and the days that changed since and are counted again within the hour | built |
 | `import_batch`, `import_file`, `import_record`, `import_problem` | A load, its files, what each row became, and each refused row | built |
 | `webhook_endpoint`, `webhook_delivery`, `webhook_try` | An address that is told about events, one event for it, and each time it was sent | built |
 | `run_by`, `person_here` | Who runs one kind of data at a club, and a member who moved before the club. The only record of who may charge | built |
