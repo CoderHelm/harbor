@@ -210,11 +210,11 @@ const step = (code: string, state: string, found: string, more = {}) => ({ code,
 
 test("an install on AWS shows what to copy, says more when it takes long, and looks again by itself", async () => {
   const record = { mend: "Add this CNAME record where your domain is managed.", takes: "Usually a few minutes.", otherwise: "Compare the name and the value.", copy: [{ name: "Name", value: "harbor.example.com" }, { name: "Value", value: "d1.example.net" }] };
-  const at = (address: object, checked_at = "2030-01-01T10:00:00Z") => ({ next: "address", can_look: true, checked_at, steps: [address, step("alarms", "done", "Alarms reach one address.")] });
-  let now = at(step("address", "todo", "The internet does not know harbor.example.com yet.", record)), looked = 0;
+  const at = (address: object, checked_at = "2025-01-01T10:00:00Z") => ({ next: "address", can_look: true, checked_at, steps: [address, step("alarms", "done", "Alarms reach one address.")] });
+  let now = at(step("address", "todo", "harbor.example.com does not point to Harbor yet.", record)), looked = 0;
   await ada.route("**/v1/setup", (route) => route.fulfill({ json: now }));
   await ada.route("**/v1/setup/look", (route) => { looked++; return route.fulfill({ status: 202 }); });
-  await opens("Address and certificate", "The internet does not know");
+  await opens("Address and certificate", "does not point to Harbor yet");
   await expect(ada.getByLabel("Name")).toHaveValue("harbor.example.com");
   await expect(ada.getByLabel("Value")).toHaveValue("d1.example.net");
   await ada.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -224,16 +224,18 @@ test("an install on AWS shows what to copy, says more when it takes long, and lo
   await works("address");
   await expect.poll(() => looked, "the open page asks AWS by itself").toBeGreaterThan(0);
 
-  now = at(step("address", "todo", "The internet does not know harbor.example.com yet.", { ...record, late: true }));
+  now = at(step("address", "todo", "harbor.example.com does not point to Harbor yet.", { ...record, late: true }));
   await expect(ada.getByText("Compare the name and the value.")).toBeVisible({ timeout: 20_000 });
   await works("late");
 
   const before = looked;
   await ada.getByRole("button", { name: "Check again" }).click();
-  await expect(ada.getByRole("status").filter({ hasText: "Harbor is asking AWS." })).toBeVisible();
+  // The last answer is years old, so the page says what it waits for and never that it has just checked.
+  await expect(ada.getByRole("status").filter({ hasText: "Harbor is asking AWS now. The last answer is from" })).toBeVisible();
   expect(looked).toBeGreaterThan(before);
-  now = { ...at(step("address", "done", "Harbor answers at harbor.example.com."), "2030-01-01T10:01:00Z"), next: null as never };
+  now = { ...at(step("address", "done", "Harbor answers at harbor.example.com."), new Date().toISOString()), next: null as never };
   await expect(inside()).toContainText("Harbor answers at harbor.example.com.", { timeout: 20_000 });
+  await expect(inside()).toContainText(/Checked (just now|\d)/);
   await ada.unrouteAll();
 });
 

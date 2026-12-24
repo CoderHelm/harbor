@@ -113,14 +113,14 @@ async fn the_address_the_alarms_and_the_backups_are_what_was_found(pool: PgPool)
         unknown["address"]["target"] = json!("d1.cloudfront.net");
         unknown["address"]["since"] = json!(Utc::now() - TimeDelta::minutes(minutes));
         found(&app, 1, unknown).await;
-        is(&ada, "address", "todo", "does not know harbor.example.com").await;
+        is(&ada, "address", "todo", "harbor.example.com does not point").await;
         let now = step(&ada, "address").await;
         assert_eq!(now["late"], late);
         assert_eq!(now["copy"], json!([{ "name": "Name", "value": "harbor.example.com" }, { "name": "Value", "value": "d1.cloudfront.net" }]));
     }
     // Where AWS keeps the domain there is nothing to copy.
     found(&app, 1, wrong("[Errno -2] Name or service not known")).await;
-    is(&ada, "address", "waiting", "does not know").await;
+    is(&ada, "address", "waiting", "does not point").await;
     assert_eq!(step(&ada, "address").await["copy"], json!([]));
     for (problem, words) in [
         ("[SSL: CERTIFICATE_VERIFY_FAILED] Hostname mismatch, certificate is not valid for 'harbor.example.com'", "certificate for another name"),
@@ -171,6 +171,14 @@ async fn another_look_is_asked_of_the_updater(pool: PgPool) {
     }
     assert_eq!(app.files.list("updates/requests/").await.unwrap().len(), 1, "pressing twice asks once");
     let asked: Value = serde_json::from_slice(&app.files.get("updates/requests/look.json").await.unwrap().unwrap()).unwrap();
+    // One that was asked for by somebody else counts for everybody, until a minute has passed.
+    app.files.remove("updates/requests/look.json").await.unwrap();
+    let ben = administrator(&app, "Ben").await;
+    ben.send("POST", "/v1/setup/look", None).await;
+    assert!(app.files.list("updates/requests/").await.unwrap().is_empty());
+    sqlx::query("UPDATE platform.setup_now SET asked_at = now() - interval '1 minute'").execute(&app.pool).await.unwrap();
+    ben.send("POST", "/v1/setup/look", None).await;
+    assert_eq!(app.files.list("updates/requests/").await.unwrap().len(), 1);
     // The updater starts nothing for a request that says this and no version.
     assert_eq!(asked, json!({ "look": true }));
 }
@@ -366,4 +374,36 @@ async fn a_step_that_is_left_goes_from_the_first_page_and_two_of_them_do_not(poo
     assert_eq!((&alarms["state"], &alarms["later"], &alarms["on_today"]), (&json!("done"), &Value::Null, &json!(false)));
     assert_eq!(ada.send("PUT", "/v1/setup/steps/nothing", Some(json!({ "later": true }))).await.status, StatusCode::NOT_FOUND);
     assert_eq!(ada.send("PUT", "/v1/setup/steps/password", Some(json!({ "later": true }))).await.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn how_many_steps_are_left_comes_with_who_is_signed_in(pool: PgPool) {
+    let app = on_aws(pool.clone());
+    let ada = administrator(&app, "Ada").await;
+    let desk = Browser::staff(&app, "cleo@example.com", &[("Club manager", None)]).await;
+    let said = async |who: &Client| who.get("/v1/session").await.body["setup"].clone();
+    // Nobody has looked yet, and asking who is signed in looks at nothing.
+    assert_eq!(said(&ada).await, Value::Null);
+    found(&app, 1, json!({})).await;
+    harbor::setup::keep(&app).await.unwrap();
+    let before = said(&ada).await;
+    let left = before["left"].as_i64().unwrap();
+    assert_eq!(before["finished"], false);
+    // Whoever may not set Harbor up is told nothing about it.
+    assert_eq!(said(&desk).await, Value::Null);
+    let shown = setup(&ada).await["steps"].as_array().unwrap().iter().filter(|s| s["code"] != "password" && s["on_today"] == true).count();
+    assert_eq!(left, shown as i64);
+    assert!(app.files.list("updates/requests/").await.unwrap().is_empty());
+
+    // What breaks is seen by the regular work, without anybody opening the page.
+    found(&app, 60, json!({ "alarms": { "confirmed": 0, "waiting": 0, "problem": null } })).await;
+    assert_eq!(said(&ada).await["left"], left);
+    harbor::setup::keep(&app).await.unwrap();
+    assert_eq!(said(&ada).await["left"], left + 1);
+    // It asks AWS again by itself when the last answer is old.
+    assert_eq!(app.files.list("updates/requests/").await.unwrap().len(), 1);
+    // Opening the page counts as well.
+    found(&app, 1, json!({})).await;
+    setup(&ada).await;
+    assert_eq!(said(&ada).await["left"], left);
 }

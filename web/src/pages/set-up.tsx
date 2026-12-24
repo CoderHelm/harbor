@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { ago, many } from "../format";
+import { ago, date, many } from "../format";
 import { everywhere, type Session, useSession } from "../session";
 import { Button, Columns, Empty, Facts, Failed, Icon, LinkButton, List, Loading, Now, Page, Problem, Section, TextButton } from "../ui";
 import { DEMO } from "./demo";
@@ -41,15 +41,22 @@ const outside = (s: Step) => ["address", "alarms", "backups"].includes(s.code);
 
 /** Whether somebody sees how far Harbor is set up. The demo is set up for everybody. */
 const maySetUp = (session?: Session) => !DEMO && everywhere(session, "settings.manage");
-export const useSetup = (again?: { every?: number; fresh?: number }) => {
+export const useSetup = (every?: number) => {
   const session = useSession().data;
-  return useQuery({ enabled: maySetUp(session), queryKey: ["setup"], queryFn: () => ask(api.GET("/v1/setup")), staleTime: again?.fresh ?? 0, refetchInterval: again?.every });
+  return useQuery({ enabled: maySetUp(session) && (every !== undefined || !session?.setup?.finished), queryKey: ["setup"], queryFn: () => ask(api.GET("/v1/setup")), staleTime: 0, refetchInterval: every });
 };
+/** The server writes a day as 2027-01-31, and everybody reads it as they are used to. */
+const said = (text: string) => text.replace(/\b\d{4}-\d\d-\d\d\b/g, date);
 const howFar = (all: Step[]) => `${all.filter((s) => s.state === "done").length} of ${many(all.length, "step")} are done.`;
 
-/** How many steps are left that nobody put off, and whether every one is settled. Nothing until it is known. */
+/** How many steps are left that nobody put off, and whether every one is settled. It comes with who is signed in, so no page asks for it. */
 export function useLeft() {
-  const steps = useSetup({ fresh: 5 * 60_000 }).data?.steps;
+  const session = useSession(), known = session.data?.setup;
+  // Only a new Harbor, where nothing has looked yet, is asked once.
+  const looked = useQuery({ enabled: maySetUp(session.data) && !known, queryKey: ["setup"], queryFn: () => ask(api.GET("/v1/setup")), staleTime: Infinity });
+  if (!maySetUp(session.data)) return undefined;
+  const steps = looked.data?.steps.filter((s) => s.code !== "password");
+  if (known && (!steps || session.dataUpdatedAt > looked.dataUpdatedAt)) return known;
   return steps && { left: steps.filter((s) => s.on_today).length, finished: steps.every(settled) };
 }
 
@@ -62,7 +69,7 @@ export function StepsLeft() {
 /** Every step on one page. The first that is not done is open, or the one in the address. */
 export function SetUp() {
   const { step: asked } = useParams();
-  const q = useSetup({ every: 10_000 });
+  const q = useSetup(10_000);
   if (!q.data) return <Page title="Set up Harbor">{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={8} />}</Page>;
   const { steps, next } = q.data;
   if (asked && !steps.some((s) => s.code === asked)) {
@@ -82,9 +89,9 @@ export function SetUp() {
 function Guide({ all, asked }: { all: Schemas["Setup"]; asked?: string }) {
   const { steps, next } = all;
   const [open, setOpen] = useState(asked ?? next ?? undefined);
-  // AWS is asked again every minute while something there is not done yet. Its answer comes with the steps.
+  // While the page is open AWS is asked every minute. However many have it open, the server passes on one. The answer comes with the steps.
   useQuery({
-    queryKey: ["look-at-install"], enabled: all.can_look && steps.some((s) => outside(s) && !settled(s) && !s.later), refetchInterval: 60_000, retry: false,
+    queryKey: ["look-at-install"], enabled: all.can_look, refetchInterval: 60_000, retry: false,
     queryFn: async () => { await ask(api.POST("/v1/setup/look")); return true; },
   });
   return (
@@ -107,7 +114,7 @@ function One({ step: s, all, open, onOpen }: { step: Step; all: Schemas["Setup"]
         <button type="button" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => onOpen(open ? undefined : s.code)}>
           <span className={done ? "mark done" : "mark"} aria-hidden="true">{done ? <Icon name="check" size={14} /> : all.steps.indexOf(s) + 1}</span>
           <span className="name">{nameOf(s.code)}</span>
-          {!open && <span className="found">{s.found}</span>}
+          {!open && <span className="found">{said(s.found)}</span>}
           <span className="standing"><Standing of={s} /></span>
           <Icon name="down" />
         </button>
@@ -138,12 +145,11 @@ function Inside({ step: s, all, onOpen }: { step: Step; all: Schemas["Setup"]; o
     },
     onSuccess: (now) => { if (now) client.setQueryData(["setup"], now); },
   });
-  const checked = outside(s) && all.checked_at && <p className="quiet">Last checked {ago(all.checked_at)}.</p>;
   if (settled(s)) {
     return (
       <>
-        <p>{s.found}</p>
-        {checked}
+        <p>{said(s.found)}</p>
+        {fromAws && <Checked at={all.checked_at} />}
         {next && <div className="actions"><Button kind="main" onClick={() => onOpen(next)}>Go on: {nameOf(next)}</Button></div>}
       </>
     );
@@ -151,7 +157,7 @@ function Inside({ step: s, all, onOpen }: { step: Step; all: Schemas["Setup"]; o
   const values = s.copy.length > 0 && <div className="to-copy">{s.copy.map((c) => <Copy key={c.name} label={c.name} text={c.value} />)}</div>;
   return (
     <>
-      <p><strong>{s.found}</strong></p>
+      <p><strong>{said(s.found)}</strong></p>
       {s.mend && <p>{s.mend}</p>}
       {s.state !== "waiting" && values}
       {!s.may && <p className="quiet">You may not do this yourself. {s.who} can.</p>}
@@ -163,13 +169,25 @@ function Inside({ step: s, all, onOpen }: { step: Step; all: Schemas["Setup"]; o
         <TextButton disabled={leave.isPending} onClick={() => leave.mutate(!s.later)}>{s.later ? "Take it up again" : "Leave for later"}</TextButton>
         {read && <a className="link" href={read[0]} target="_blank" rel="noreferrer">{read[1]}</a>}
       </div>
-      {fromAws && <p role="status" className="quiet">{look.isPending ? "Harbor is asking AWS. It waits up to two minutes, and you can go on with another step." : look.isSuccess && !look.data && "AWS has not answered in two minutes. Harbor asks again by itself, so you can go on with another step."}</p>}
+      {fromAws && <Checked at={all.checked_at} />}
       <details open={s.late}>
         <summary>Not working?</summary>
         {s.state === "waiting" && values}
-        <Facts rows={[["How long", s.takes], ["What to try", s.otherwise], ["Who can do it", s.who], ["Last checked", outside(s) && all.checked_at && ago(all.checked_at)], ["Left for later", s.later && `${s.later.by ? `By ${s.later.by}, ` : ""}${ago(s.later.at)}`]]} />
+        <Facts rows={[["How long", s.takes], ["What to try", s.otherwise], ["Who can do it", s.who], ["Left for later", s.later && `${s.later.by ? `By ${s.later.by}, ` : ""}${ago(s.later.at)}`]]} />
       </details>
     </>
+  );
+}
+
+/** When AWS was last looked at, or why there is no new answer. The page asks every minute, so an old one is on its way or did not come. */
+function Checked({ at }: { at?: string | null }) {
+  const [now, setNow] = useState(Date.now), [since] = useState(Date.now);
+  useEffect(() => { const tick = setInterval(() => setNow(Date.now()), 5000); return () => clearInterval(tick); }, []);
+  const last = at ? `The last answer is from ${ago(at)}.` : "";
+  return (
+    <p className="quiet" role="status">
+      {at && now - Date.parse(at) < 150_000 ? `Checked ${ago(at)}.` : now - since < 150_000 ? `Harbor is asking AWS now. ${last}` : `AWS does not answer. ${last} Harbor asks again every minute.`}
+    </p>
   );
 }
 
@@ -189,7 +207,7 @@ export function SetUpToday() {
 
 /** The first page of a Harbor with nobody in it is the guide itself. */
 export function FirstDay({ name, beside }: { name: string; beside?: ReactNode }) {
-  const all = useSetup({ every: 10_000 }).data;
+  const all = useSetup(10_000).data;
   if (!all) return null;
   return (
     <Page title={`Welcome to ${name}`} about="Harbor checks each step by itself, and any of them can wait. Nothing you bring in is saved until you have looked at it.">
