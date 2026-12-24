@@ -5,8 +5,9 @@ mod adyen_help;
 mod billing_help;
 mod common;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 
 use adyen_help::{ACCOUNT, Fake, OTHER_ACCOUNT, OTHER_KEY, item};
 use axum::extract::{Path, State};
@@ -1692,12 +1693,16 @@ async fn a_payment_is_stopped_in_a_bucket_too(pool: PgPool) {
     assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len()), ("missed", 0));
 }
 
-#[derive(Clone, Default)]
-struct Lines(Arc<Mutex<Vec<u8>>>);
+thread_local! {
+    static LINES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Keeps the lines of each test apart, as every test has a thread of its own.
+struct Lines;
 
 impl std::io::Write for Lines {
     fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend(line);
+        LINES.with_borrow_mut(|l| l.extend(line));
         Ok(line.len())
     }
 
@@ -1708,13 +1713,16 @@ impl std::io::Write for Lines {
 
 /// The lines that set off the alarm, as the function on AWS writes them.
 async fn alarms(app: &App) -> (Vec<&'static str>, Vec<Value>) {
-    let lines = Lines::default();
-    let to = lines.clone();
-    let log = tracing_subscriber::fmt().json().without_time().with_writer(move || to.clone()).finish();
-    let quiet = tracing::subscriber::set_default(log);
+    // One for the whole program: whether a line is written at all is remembered for every thread, and a test that
+    // does not listen could have been the first to ask.
+    static LISTENS: Once = Once::new();
+    LISTENS.call_once(|| {
+        tracing_subscriber::fmt().json().without_time().with_writer(|| Lines).init();
+        tracing::callsite::rebuild_interest_cache();
+    });
+    LINES.take();
     let left = harbor::billing::daily(app).await;
-    drop(quiet);
-    let all = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+    let all = String::from_utf8(LINES.take()).unwrap();
     let all = all.lines().map(|l| serde_json::from_str::<Value>(l).unwrap());
     (left, all.filter(|l| l["fields"]["alarm"].is_string()).collect())
 }
