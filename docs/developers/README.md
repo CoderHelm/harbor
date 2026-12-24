@@ -84,7 +84,7 @@ Add the page members come back to as a redirect address of the app, letter by le
 
 ## With React
 
-The two packages are **not on npm yet**. Do not install `@harborforclubs/client` or `@harborforclubs/react` by name until this page says you can: whatever answers to those names there is not ours. Build them from the repository, and install the two files together:
+Build the two packages from the repository, and install the two files together. Do not install them by name from npm: whatever answers to those names there is not ours.
 
 ```sh
 git clone https://github.com/CoderHelm/harbor.git

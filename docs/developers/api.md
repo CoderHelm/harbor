@@ -39,7 +39,7 @@ Show `detail` to a person. Let your program look at `type`, and accept types you
 | 412 | `stale` | Somebody changed it since you read it |
 | 422 | `key_reused` | The same `Idempotency-Key` came with another request |
 | 429 | `too_many` | Wait for `Retry-After` seconds |
-| 501 | `not_ready` | This Harbor does not have that part yet |
+| 501 | `not_ready` | This Harbor does not have that part |
 
 `/v1/oauth/token` also has `error` and `error_description`, which OAuth libraries read.
 

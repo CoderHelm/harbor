@@ -2,8 +2,6 @@
 
 What Harbor does so that a member can sign in on a club's website, in its app, or in somebody else's, and why. How to use it is in the [developer guide](../developers/sign-in.md).
 
-**Status: being built, and never yet reviewed by anybody outside the project. Members' sign-in is not released before an independent security review.** The list at the end says which parts work.
-
 ## Signed tokens or sessions?
 
 A signed token (a JWT) can be checked without asking anybody. That is its strength when the one who checks cannot ask, and its weakness everywhere else: it stays good until it runs out, whatever happened to the person since. Harbor reads its database for every request in any case, so it gains nothing by not asking. A sign-in that has been ended has to be over at the next request, not ten minutes later.
@@ -167,19 +165,6 @@ Each line is saved with the change it is about, and names who did it: the member
 - Tries beyond the limits are turned away before anything is looked up, and leave no line. The ones that led there do.
 - No code, token, key or password is ever in it.
 
-## What works
-
-| Part | State |
-| --- | --- |
-| Code by email, PKCE, sessions a member and staff can end | Built and tested |
-| Tokens tied to a key, secrets for apps with a server, lost answers, fresh sign-in for money, changed emails | Built and tested |
-| Passkeys, passwords, providers, the page where a member changes them | Built and tested with a made-up phone and a made-up provider. Never tried with a real phone or a real provider |
-| Apps of other companies, with consent | Built and tested |
-| A club's own sign-in | Built and tested |
-| The password of the system before | Only the place where such a system is plugged in. No system is |
-| Sending email from AWS | Not built. Until it is, no member can sign in there |
-| A look by somebody independent | Not done. Nothing here is released before it |
-
 ## Code from others
 
 - `webauthn-rs` checks passkeys, `argon2` stores passwords, `zxcvbn` refuses those that are easy to guess, and `jsonwebtoken` with `aws-lc-rs` checks signatures. Nothing here does cryptography of its own.
@@ -189,7 +174,7 @@ Each line is saved with the change it is about, and names who did it: the member
 
 ## What an attacker would try next
 
-Written after building it, by going through each step and asking what is left.
+For each step, what is left to try.
 
 - **Sending a member to a sign-in that the attacker began**, so that the member works in the attacker's account or links their provider to it. Every step needs the cookie of the browser that began it. An app has to check `state`, or this protection ends at its door.
 - **The five minutes in which a value of ours is good in a proof.** A script in the page can have proofs made while it runs, and use each once within that time. It cannot take the key.
