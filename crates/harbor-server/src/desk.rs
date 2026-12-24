@@ -623,7 +623,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<FindAt
          page AS (
            SELECT s.*, count(*) OVER () AS total, row_number() OVER (ORDER BY here_today DESC, (status = 'active' AND home_club_id = $4) IS TRUE DESC, (status = 'active') DESC,
              (lower(first_name) LIKE $5 OR lower(last_name) LIKE $5) DESC, lower(last_name), lower(first_name), id) AS place
-           FROM seen s ORDER BY place LIMIT 8)
+           FROM seen s ORDER BY place LIMIT 10)
          SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, p.here_today, p.total, (SELECT count(*) FROM hit) >= $9 AS more,
            CASE WHEN $11 AND people.at_clubs(p.id, $12) THEN p.birth_date END AS birth_date,
            CASE WHEN n.name LIKE $1 OR n.name LIKE $5 THEN 'name'
