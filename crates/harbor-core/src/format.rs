@@ -170,7 +170,11 @@ pub const FILES: &[File] = &[
             must("starts_on", Kind::Date, "First day"),
             may("ends_on", Kind::Date, "Last day. Needed when it has ended"),
             may("commitment_ends_on", Kind::Date, "Last day of the commitment"),
-            may("billed_through", Kind::Date, "Last day already billed"),
+            may(
+                "billed_through",
+                Kind::Date,
+                "Last day already billed. A membership that began before today needs it at a club Harbor bills. When nothing was billed yet, the day before it began",
+            ),
             must("amount", Kind::Money, "Price each billing period before tax, such as `129.00`"),
             must("currency", Kind::Currency, "Currency of the amount"),
             may("payment_method_id", Kind::Text(200), "The `id` in `payment_methods.csv` it is charged to. Leave it empty when the payer's default is used"),
