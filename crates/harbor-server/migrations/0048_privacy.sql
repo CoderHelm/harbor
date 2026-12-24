@@ -371,6 +371,13 @@ BEGIN
     UNION SELECT f.object_key, this FROM platform.import_file f JOIN platform.import_batch b ON b.id = f.batch_id WHERE b.state IN ('done', 'failed') AND f.object_key IS NOT NULL
     ON CONFLICT DO NOTHING;
   UPDATE platform.import_batch SET files_removed_at = coalesce(files_removed_at, now()), sketch = NULL, preview = NULL WHERE state IN ('done', 'failed');
+  -- One that waits for staff keeps its files for a week at most. What it shows of the first rows loses them now.
+  UPDATE platform.import_batch SET sketch = privacy.without(sketch, words) WHERE sketch IS NOT NULL;
+  -- What another system sent before Harbor knew whose it was, and rows about others that name them.
+  DELETE FROM platform.incoming_change c USING platform.import_record r
+    WHERE c.person_id IS NULL AND r.file = 'people' AND r.target_id = ANY (ids) AND r.source = c.source AND (c.file = 'people' AND c.source_key = r.source_key
+      OR r.source_key IN (c.values ->> 'person_id', c.values ->> 'payer_person_id', c.values ->> 'primary_person_id', c.values ->> 'from_person_id', c.values ->> 'to_person_id'));
+  UPDATE platform.incoming_change SET values = privacy.without(values, words) WHERE (person_id IS NULL OR person_id <> ALL (ids)) AND values::text ~* privacy.any_of(words);
   -- Everybody is in a full export. One that is still being written is thrown away when it is ready.
   INSERT INTO privacy.file_to_go (object_key, erasure_id) SELECT object_key, this FROM platform.export WHERE person_id IS NULL AND object_key IS NOT NULL AND file_removed_at IS NULL ON CONFLICT DO NOTHING;
   UPDATE platform.export SET state = CASE state WHEN 'writing' THEN 'failed' ELSE state END, file_removed_at = now(), finished_at = coalesce(finished_at, now())

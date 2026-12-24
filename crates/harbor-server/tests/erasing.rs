@@ -349,6 +349,24 @@ async fn an_import_does_not_bring_them_back(pool: PgPool) {
     let first = load(both, mail).await;
     assert_eq!(first.state, "done", "{:?}", first.failure);
     let dana: Uuid = sqlx::query_scalar("SELECT id FROM people.person WHERE first_name = 'Dana'").fetch_one(&app.pool).await.unwrap();
+    // What came before Harbor knew whose it was, what names them beside somebody else, and an import that still waits.
+    for sql in [
+        "INSERT INTO platform.incoming_change (id, source, file, source_key, person_id, values, fingerprint, batch_id)
+         SELECT gen_random_uuid(), r.source, x.file, x.key, CASE WHEN x.key = 'm2' THEN (SELECT target_id FROM platform.import_record WHERE source_key = 'p2') END, x.values::jsonb, 'x', r.batch_id
+         FROM platform.import_record r, (VALUES ('people', 'p1', '{\"first_name\": \"Dana\"}'), ('visits', 'v1', '{\"person_id\": \"p1\"}'), ('visits', 'v2', '{\"person_id\": \"p2\"}'),
+           ('memberships', 'm2', '{\"note\": \"Paid by Dana Saltmarsh\"}')) x (file, key, values) WHERE r.source_key = 'p1'",
+        "INSERT INTO platform.import_problem (batch_id, severity, file, message) SELECT batch_id, 'warning', 'people', 'Line 4 is about Dana Saltmarsh too' FROM platform.import_record WHERE source_key = 'p1'",
+        "INSERT INTO platform.import_batch (id, name, state, started_by, sketch) VALUES (gen_random_uuid(), 'waits', 'mapping', '{}', '[{\"rows\": [[\"dana@example.com\", \"kim@example.com\"]]}]')",
+    ] {
+        assert!(sqlx::query(sql).execute(&app.pool).await.unwrap().rows_affected() > 0, "{sql}");
+    }
+    sqlx::query("INSERT INTO platform.import_file (batch_id, name, object_key, size_bytes) SELECT id, 'people.csv', 'imports/waits/people.csv', 1 FROM platform.import_batch WHERE name = 'waits'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let seen = two(&app).await[0].get(&format!("/v1/people/{dana}/erasure")).await.body;
+    let named = |s: &Value| s["what"] == "Files of the import waits" && s["until"].is_string();
+    assert!(seen["stays"].as_array().unwrap().iter().any(named), "{seen}");
     let erasure = Uuid::now_v7();
     sqlx::query("INSERT INTO privacy.erasure (id, person_id, why, asked_by, agreed_by, agreed_at) VALUES ($1, $2, 'x', '{}', '{}', now())")
         .bind(erasure)
@@ -360,6 +378,12 @@ async fn an_import_does_not_bring_them_back(pool: PgPool) {
     let left: Vec<Option<String>> =
         sqlx::query_scalar("SELECT source_key FROM platform.import_record WHERE source_key IN ('p1', 'e1')").fetch_all(&app.pool).await.unwrap();
     assert!(left.is_empty(), "{left:?}");
+    let left: Vec<(String, String)> =
+        sqlx::query_as("SELECT source_key, values::text FROM platform.incoming_change ORDER BY 1").fetch_all(&app.pool).await.unwrap();
+    assert_eq!(left, [("m2".to_string(), r#"{"note": "Paid by Erased"}"#.to_string()), ("v2".into(), r#"{"person_id": "p2"}"#.into())]);
+    let said: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.import_problem WHERE message ILIKE '%dana%'").fetch_one(&app.pool).await.unwrap();
+    let sketch: String = sqlx::query_scalar("SELECT sketch::text FROM platform.import_batch WHERE name = 'waits'").fetch_one(&app.pool).await.unwrap();
+    assert_eq!((said, sketch.as_str()), (0, r#"[{"rows": [["Erased", "kim@example.com"]]}]"#));
 
     // The same file, and a file of another system with the same name and birth date.
     for people in [both, "x9,DANA,saltmarsh,1980-01-02,c1\np2,Kim,Reed,1991-01-02,c1\n"] {
