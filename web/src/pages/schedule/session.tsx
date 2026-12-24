@@ -5,7 +5,7 @@ import api, { Failure, once, type Schemas } from "../../api";
 import { useZone } from "../../club";
 import { count, many } from "../../format";
 import { useMay } from "../../session";
-import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, SidePanel, type Someone, TextButton, toast } from "../../ui";
+import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, Panel, type Someone, TextButton, toast } from "../../ui";
 import { ChangeForm } from "./class-form";
 import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, wrong } from "./data";
 import { dayOf, span } from "./plan";
@@ -20,10 +20,10 @@ export function SessionPanel({ id, own, onClose }: { id: string; /** It is taugh
   const [doing, setDoing] = useState<"change" | "cancel" | "cover">();
   const writes = useMay("schedule.write"), looks = useMay("schedule.read");
   const s = q.data, zone = useZone(s?.club_id);
-  if (!s) return <SidePanel title="Class" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={5} />}</SidePanel>;
+  if (!s) return <Panel title="Class" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={5} />}</Panel>;
   const over = new Date(s.ends_at) <= new Date(), live = s.state !== "cancelled";
   return (
-    <SidePanel
+    <Panel
       title={s.name} about={`${longDay(dayOf(s.starts_local))}, ${span(s)}`} onClose={onClose}
       foot={writes && live && !over && <><Button onClick={() => setDoing("cancel")}>Cancel class</Button><Button onClick={() => setDoing("change")}>Change</Button>{s.state === "planned" && <PublishOne s={s} />}</>}
     >
@@ -38,7 +38,7 @@ export function SessionPanel({ id, own, onClose }: { id: string; /** It is taugh
       {doing === "change" && <ChangeForm s={s} onClose={() => setDoing(undefined)} />}
       {doing === "cancel" && <CancelForm s={s} onClose={() => setDoing(undefined)} />}
       {doing === "cover" && <CoverForm s={s} onClose={() => setDoing(undefined)} />}
-    </SidePanel>
+    </Panel>
   );
 }
 
