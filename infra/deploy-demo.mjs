@@ -22,6 +22,7 @@ import { parseArgs } from "node:util";
 import { aws, awsInTerminal } from "../installer/lib/aws.mjs";
 import { missing, namesOf, output, settle, signedIn, stackOf, why, withTemplate } from "../installer/lib/commands.mjs";
 import { fetchRelease } from "../installer/lib/release.mjs";
+import { mayDeploy } from "./lib/needs.mjs";
 import { answers, sayer, version } from "./lib/quiet.mjs";
 
 // CloudFront reads its certificate, and the firewall in front of it, only from here.
@@ -64,6 +65,8 @@ export async function deploy(o, io) {
   if (now === release.version) { io.say(`The demo already runs ${now}. A changed program needs another version.`); return 0; }
 
   io.say(`Account  ${account}\nStack    ${name}, ${REGION}\nAddress  https://${o.host}\nVersion  ${now ? `${now} to ` : ""}${release.version}`);
+  // With your own sign-in and no role, you may do what you may do.
+  if (o.role && o.boundary) await mayDeploy(io, { role: o.role, boundary: o.boundary, template: release.template, host: o.host, zone, there, region: REGION });
   if (there) io.say("Every copy of the demo that is open now ends.");
   if (!o.yes && !/^y(es)?$/i.test(await io.ask("Deploy (yes/no)"))) { io.say("Nothing was changed."); return 1; }
 
