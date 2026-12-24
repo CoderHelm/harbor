@@ -38,6 +38,7 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Job | The team is in the name of its file | `links_files_jobs_events_and_exports_stay_in_their_team`, `a_team_has_so_many_jobs_at_once_and_the_others_wait` |
 | Work of the clock | One job for each open team. What a team publishes for a later day begins in its own database | `what_a_team_publishes_is_shown_only_at_its_own_address` |
 | Regular work on payments | Part of that one job for each team, in its own database: pages payers have open, card readers, and cards that are looked up before a switch | `the_regular_work_on_payments_is_done_for_each_team` |
+| The money of many clubs | Its sums are in the team's own database, beside the lines they are made of, and the clubs are the ones in it | `no_route_opens_for_the_login_or_the_key_of_another_team`, over every route of the API |
 | Old payments, exceptions of a switch and card readers | The records are in the team's own database, and the clubs they belong to as well | `old_payments_exceptions_and_card_readers_stay_in_their_team` |
 | Link to pay or to add a card | Its secret is in the team's own database, and it leads to that team's own address, whoever asks for it | `a_link_leads_to_the_address_of_its_own_team`, and `old_payments_exceptions_and_card_readers_stay_in_their_team` for the secret |
 | Event | Written to the team's own table, and says the team when it leaves | `links_files_jobs_events_and_exports_stay_in_their_team` |

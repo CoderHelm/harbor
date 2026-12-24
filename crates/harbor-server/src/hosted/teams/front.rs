@@ -69,6 +69,7 @@ pub const OPEN: &[&str] = &[
     "membership-choices",
     "memberships",
     "method-links",
+    "money",
     "moves",
     "my-day",
     "old-payments",

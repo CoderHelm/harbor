@@ -398,9 +398,10 @@ pub struct MoneyBy {
 #[utoipa::path(get, path = "/v1/money/by/{what}", operation_id = "readMoneyBy", tag = "Billing", params(("what" = String, Path, description = "`club`, `plan`, `way` or `provider`"), MoneyFind),
     responses((status = 200, body = [MoneyBy]), (status = 422, body = Problem)))]
 pub async fn by(State(app): State<App>, caller: Caller, Path(what): Path<String>, Query(q): Query<MoneyFind>) -> Result<Json<Vec<MoneyBy>>> {
+    caller.need_any(&["billing.read"])?;
     let (key, names) = match what.as_str() {
         "club" => ("club_id::text", "SELECT id::text, name FROM platform.club WHERE id::text = ANY($1)"),
-        "plan" => ("plan_id::text", "SELECT i.id::text, i.name FROM catalog.item i WHERE i.id::text = ANY($1)"),
+        "plan" => ("plan_id::text", "SELECT id::text, name FROM catalog.plan WHERE id::text = ANY($1)"),
         "way" => ("how", "SELECT NULL::text, NULL::text WHERE $1::text[] IS NULL"),
         "provider" => ("provider_account_id::text", "SELECT id::text, provider FROM billing.provider_account WHERE id::text = ANY($1)"),
         _ => return Err(Error::invalid("what", "Choose club, plan, way or provider.")),
@@ -485,6 +486,7 @@ pub struct MoneyLines {
 #[utoipa::path(get, path = "/v1/money/lines", operation_id = "listMoneyLines", tag = "Billing", params(MoneyFind, MoneyLinesFind),
     responses((status = 200, body = MoneyLines), (status = 422, body = Problem)))]
 pub async fn lines(State(app): State<App>, caller: Caller, Query(q): Query<MoneyFind>, Query(of): Query<MoneyLinesFind>) -> Result<Json<MoneyLines>> {
+    caller.need_any(&["billing.read"])?;
     let n = NUMBERS.iter().find(|n| n.name == of.number).ok_or_else(|| Error::invalid("number", "There is no number of this name."))?;
     let limit = of.limit.unwrap_or(50).clamp(1, 200);
     let after: Option<(NaiveDate, Uuid)> = match &of.after {

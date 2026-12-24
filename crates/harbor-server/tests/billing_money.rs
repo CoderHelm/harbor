@@ -804,6 +804,9 @@ async fn the_demo_has_money_in_it_and_adds_up(pool: PgPool) {
     }
     let sum: i64 = sqlx::query_scalar("SELECT sum(amount_minor)::bigint FROM billing.ledger_entry").fetch_one(&pool).await.unwrap();
     assert_eq!(sum, 0);
+    // Opening balances and all: what the payments page keeps ready is what the lines come to.
+    let off: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.club c, billing.money_off(c.id, '2000-01-01', '2100-01-01')").fetch_one(&pool).await.unwrap();
+    assert_eq!(off, 0);
     // Once is enough.
     harbor::billing::demo::fill(&app).await.unwrap();
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.run").fetch_one(&pool).await.unwrap(), 5);
