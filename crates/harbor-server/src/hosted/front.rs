@@ -7,8 +7,9 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Query, Request, State};
+use axum::extract::{MatchedPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -20,7 +21,7 @@ use tower::ServiceExt;
 
 use super::{Limits, Place, Places, ROLES, Staff, ask_keeper};
 use crate::address::Address;
-use crate::app::{App, dress, on, routes};
+use crate::app::{App, NOBODYS, dress, on, routes};
 use crate::auth::{self, Cookie, SAME_SITE_HEADER};
 use crate::error::{Error, Result};
 use crate::{db, demo, signin, web};
@@ -32,6 +33,7 @@ pub struct Demo {
     main: App,
     places: Places,
     routes: Router<App>,
+    outside: Router,
     limits: Limits,
     sound: OnceCell<()>,
     ready: crate::ready::Last,
@@ -40,7 +42,7 @@ pub struct Demo {
 impl Demo {
     pub fn new(main: App, limits: Limits, connections: u32, open: usize) -> Arc<Self> {
         let places = Places::new(main.clone(), connections, open);
-        Arc::new(Self { main, places, routes: routes(), limits, sound: OnceCell::new(), ready: Default::default() })
+        Arc::new(Self { outside: outside(main.clone()), main, places, routes: routes(), limits, sound: OnceCell::new(), ready: Default::default() })
     }
 
     /// Nothing is served from a database that holds a real club.
@@ -103,6 +105,13 @@ fn is_off(method: &Method, path: &str) -> bool {
             || area == "session" && *method != Method::DELETE)
 }
 
+/// Answers whoever has no copy: an address that nobody has is not there for them either, and every other one asks
+/// them to come in first. Nothing behind it is reached.
+fn outside(app: App) -> Router {
+    let say = |path: MatchedPath, _: Request, _: Next| async move { if path.as_str() == NOBODYS { Error::not_found("page") } else { Error::signed_out() } };
+    routes().route_layer(from_fn(say)).with_state(app)
+}
+
 async fn pass_on(State(demo): State<Arc<Demo>>, mut request: Request) -> Result<Response> {
     let path = request.uri().path();
     if is_off(request.method(), path) {
@@ -115,8 +124,10 @@ async fn pass_on(State(demo): State<Arc<Demo>>, mut request: Request) -> Result<
         // The same for everyone, and read from no database.
         demo.main.clone()
     } else {
-        let found = demo.find(request.headers()).await?;
-        demo.places.app(found.ok_or_else(Error::signed_out)?)
+        let Some(place) = demo.find(request.headers()).await? else {
+            return Ok(demo.outside.clone().oneshot(request).await.unwrap_or_else(|never| match never {}));
+        };
+        demo.places.app(place)
     };
     request.extensions_mut().insert(app.clone());
     // The answer is always one, because a router turns every failure into an answer.
