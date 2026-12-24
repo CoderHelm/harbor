@@ -152,9 +152,9 @@ impl Client {
     }
 }
 
-/// A caller with a key that can do these things.
+/// A caller with a key that can do these things, as far as a key can be given them.
 pub async fn with_key(app: &App, permissions: &[&str]) -> Client {
-    let permissions: Vec<String> = permissions.iter().map(|p| p.to_string()).collect();
+    let permissions: Vec<String> = permissions.iter().filter(|p| !harbor::auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect();
     let key = harbor::auth::create_key(&app.pool, "test", &permissions).await.unwrap();
     Client::new(app).with("x-api-key", &key)
 }
