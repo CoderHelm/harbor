@@ -4,7 +4,7 @@
 mod common;
 
 use common::front::{Front, followed_with, nobody_knows_yet};
-use common::{A_NEW_KEY, Client, Reply, actor, folder, with_key};
+use common::{A_NEW_KEY, Client, Reply, actor, folder, program, with_key};
 use harbor::connected::command::due;
 use harbor::imports::run_folder;
 use harbor_core::acting::Call;
@@ -48,8 +48,9 @@ async fn club(pool: PgPool) -> Club {
     f.faults(system, &[]).await;
     let membership = sqlx::query_scalar("SELECT id FROM memberships.membership").fetch_one(&f.pool).await.unwrap();
     let plan = sqlx::query_scalar("SELECT id FROM catalog.plan").fetch_one(&f.pool).await.unwrap();
-    let staff =
-        with_key(&f.app, &["people.read", "people.write", "memberships.read", "memberships.sell", "memberships.write", "desk.use"]).await.with("idempotency-key", A_NEW_KEY);
+    let staff = with_key(&f.app, &["people.read", "people.write", "memberships.read", "memberships.sell", "memberships.write", "desk.use"])
+        .await
+        .with("idempotency-key", A_NEW_KEY);
     Club { f, staff, membership, plan }
 }
 
@@ -103,7 +104,7 @@ async fn a_new_person_whose_answer_is_lost_is_found_and_not_made_again(pool: PgP
     assert_eq!((open.status.as_u16(), &open.body["state"]), (202, &json!("checking")), "{}", open.body);
     assert_eq!(c.count("people.person").await, 2, "nobody is here before it is known");
     c.f.pass(6).await;
-    due(&c.f.app).await.unwrap();
+    due(&program(&c.f.app).await).await.unwrap();
     assert_eq!((c.count("people.person").await, c.f.system().await.other.people.len()), (3, 3));
 }
 

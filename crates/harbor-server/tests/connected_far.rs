@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use chrono::{SubsecRound, TimeDelta, Utc};
 use common::far::{self, BLIND, KEY, LOOK, SLY, Stand, Trouble};
 use common::front::{Front, followed_with};
-use common::{Client, Reply, with_key};
+use common::{Client, Reply, program, with_key};
 use harbor::app::{App, Job, Work};
 use harbor::connected::command::due;
 use harbor::connected::{Link, wire};
@@ -86,7 +86,8 @@ impl Club {
     }
     /// A round of the worker, while the second function carries what it asks.
     async fn round(&self, files: &Files) {
-        let mut looking = Box::pin(due(&self.f.app));
+        let works = program(&self.f.app).await;
+        let mut looking = Box::pin(due(&works));
         loop {
             tokio::select! {
                 done = &mut looking => return done.unwrap(),
@@ -161,7 +162,7 @@ async fn an_answer_lost_on_a_real_line_is_one_booking(pool: PgPool) {
     let again = c.book().await;
     assert_eq!((again.status.as_u16(), &again.body["id"]), (202, &first.body["id"]), "somebody else presses as well");
     c.f.pass(60).await;
-    due(&c.f.app).await.unwrap();
+    due(&program(&c.f.app).await).await.unwrap();
     assert_eq!(c.request(&first).await["state"], "done");
     assert_eq!((c.far.bookings(), c.far.calls("/bookings/new")), (vec!["P1 booked".to_string()], 1), "it was asked for once");
     let here: i64 = sqlx::query_scalar("SELECT count(*) FROM bookings.booking").fetch_one(&c.f.pool).await.unwrap();
@@ -176,10 +177,10 @@ async fn a_system_that_sends_harbor_elsewhere_is_not_followed(pool: PgPool) {
     assert_eq!(asked.status, 202, "nobody knows what it did before it said that: {}", asked.body);
     // It is looked for only as long as it could still arrive. After that it is certain.
     c.f.pass(30).await;
-    due(&c.f.app).await.unwrap();
+    due(&program(&c.f.app).await).await.unwrap();
     assert_eq!(c.request(&asked).await["state"], "checking");
     c.f.pass(60).await;
-    due(&c.f.app).await.unwrap();
+    due(&program(&c.f.app).await).await.unwrap();
     assert_eq!(c.request(&asked).await["state"], "refused");
     assert_eq!((c.far.calls("/bookings/new"), c.far.bookings().len()), (1, 0));
 }
@@ -252,7 +253,7 @@ async fn an_errand_that_waited_too_long_is_not_sent_and_that_is_certain(pool: Pg
         told |= serde_json::from_slice::<Job>(&files.get(&job).await.unwrap().unwrap()).unwrap() == Job::Carried(id);
     }
     assert!(told, "the worker is told that there is a reply");
-    c.f.app.run(Job::Carried(id), None).await.unwrap();
+    program(&c.f.app).await.run(Job::Carried(id), None).await.unwrap();
     assert_eq!(state().await, "refused");
     assert_eq!(files.list("reading/replies").await.unwrap(), Vec::<String>::new());
 }
@@ -320,7 +321,7 @@ async fn staff_are_told_what_to_look_at_when_harbor_cannot_look(pool: PgPool) {
     assert_eq!(asked.status, 202, "{}", asked.body);
     for _ in 0..3 {
         c.f.pass(86_400).await;
-        due(&c.f.app).await.unwrap();
+        due(&program(&c.f.app).await).await.unwrap();
     }
     let waits = c.request(&asked).await;
     assert_eq!((&waits["state"], &waits["by_hand"]), (&json!("checking"), &json!(LOOK)), "{waits}");

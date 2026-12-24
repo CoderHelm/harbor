@@ -5,7 +5,7 @@ mod common;
 
 use chrono::{DateTime, Duration, SubsecRound, Utc};
 use common::front::{Front, followed_with, nobody_knows_yet};
-use common::{Client, Reply, actor, folder, with_key};
+use common::{Client, Reply, actor, folder, program, with_key};
 use harbor::connected::command::due;
 use harbor::imports::run_folder;
 use harbor_core::acting::faults::Fault;
@@ -142,7 +142,7 @@ async fn a_booking_whose_answer_is_lost_is_one_booking(pool: PgPool) {
     let again = c.book(c.f.ada).await;
     assert_eq!((again.status.as_u16(), &again.body["id"]), (202, &first.body["id"]));
     c.f.pass(6).await;
-    due(&c.f.app).await.unwrap();
+    due(&program(&c.f.app).await).await.unwrap();
     let known = same.send("POST", "/v1/bookings", Some(body)).await;
     assert_eq!((known.status.as_u16(), &known.body["state"]), (201, &json!("booked")), "the same key hears how it ended: {}", known.body);
     assert_eq!((c.here().await, c.there().await), (vec!["Ada booked".to_string()], vec!["P1 booked".to_string()]));
@@ -180,7 +180,7 @@ async fn a_booking_in_the_middle_of_a_switch_is_made_once_in_harbor(pool: PgPool
     assert_eq!(c.book(c.f.ada).await.status, 202);
     assert!(take().await.is_err());
     c.f.pass(6).await;
-    due(&c.f.app).await.unwrap();
+    due(&program(&c.f.app).await).await.unwrap();
     assert_eq!(c.here().await, ["Ada booked"]);
 
     // One is asked for while the switch waits. By Harbor's own rules Ben has no membership here, and hears so.
@@ -189,7 +189,7 @@ async fn a_booking_in_the_middle_of_a_switch_is_made_once_in_harbor(pool: PgPool
     assert_eq!((ben.status.as_u16(), &ben.body["held"]), (202, &json!(true)), "{}", ben.body);
     take().await.unwrap();
     c.f.pass(61).await;
-    due(&c.f.app).await.unwrap();
+    due(&program(&c.f.app).await).await.unwrap();
     let ended = c.staff.get(&format!("/v1/requests/{}", ben.body["id"].as_str().unwrap())).await.body;
     assert_eq!(ended["state"], "refused", "{ended}");
     assert_eq!(c.there().await, ["P1 booked"], "nothing was sent after the switch");

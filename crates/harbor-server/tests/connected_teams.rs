@@ -7,7 +7,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::payer::{Club, club};
-use common::{Client, someone};
+use common::{Client, program, someone};
 use harbor::connected::{command, debits};
 use harbor::db;
 use harbor_core::acting::faults::Fault;
@@ -142,7 +142,7 @@ async fn a_payment_on_its_way_is_looked_up_ended_and_waited_for_only_by_its_team
     a.f.pass(3700).await;
     b.f.pass(6).await;
     let before = whole(a).await;
-    command::due(&b.f.app).await.unwrap();
+    command::due(&program(&b.f.app).await).await.unwrap();
     same(&before, &whole(a).await, "the regular work");
     assert_eq!(b.request(&lost).await["state"], "done");
     assert_eq!((a.payments().await.len(), b.payments().await), (1, taken(5000)));
@@ -152,7 +152,7 @@ async fn a_payment_on_its_way_is_looked_up_ended_and_waited_for_only_by_its_team
     assert!(a.switch().await.unwrap_err().contains("Ada Moss"));
     let before = whole(b).await;
     a.f.pass(3700).await;
-    command::due(&a.f.app).await.unwrap();
+    command::due(&program(&a.f.app).await).await.unwrap();
     assert!(a.request(&debit).await["by_hand"].as_str().unwrap().contains("bank"));
 
     // Whether the last payment has ended is asked in the team's own system.
@@ -172,9 +172,9 @@ async fn a_payment_on_its_way_is_looked_up_ended_and_waited_for_only_by_its_team
     sqlx::query("UPDATE platform.last_charge SET said_at = said_at - interval '2 hours'").execute(&a.f.pool).await.unwrap();
     a.f.pass(3700).await;
     let waiting = whole(a).await;
-    command::due(&b.f.app).await.unwrap();
+    command::due(&program(&b.f.app).await).await.unwrap();
     same(&waiting, &whole(a).await, "the regular work after the bank's answer");
-    command::due(&a.f.app).await.unwrap();
+    command::due(&program(&a.f.app).await).await.unwrap();
     assert_eq!((a.request(&debit).await["state"].as_str(), open().await), (Some("done"), false));
     assert_eq!(a.switch().await, Ok(()));
 

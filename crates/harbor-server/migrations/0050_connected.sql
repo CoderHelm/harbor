@@ -378,3 +378,6 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER guard_payment BEFORE INSERT ON desk.sale FOR EACH ROW WHEN (NEW.kind = 'payment') EXECUTE FUNCTION desk.guard_payment();
+
+-- A database that got the desk after 0026 made this view anew, without the day of the club.
+ALTER VIEW bookings.booking_block ALTER COLUMN starts_on SET DEFAULT platform.today(NULL);

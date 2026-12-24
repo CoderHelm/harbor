@@ -5,7 +5,7 @@ mod common;
 
 use chrono::{Duration, SubsecRound, Utc};
 use common::front::{Front, followed_with};
-use common::{Client, Reply, someone, with_key};
+use common::{Client, Reply, program, someone, with_key};
 use harbor::app::Job;
 use harbor_core::acting::faults::Fault;
 use harbor_core::acting::pretend::{Membership, Person, Session, System};
@@ -142,7 +142,7 @@ async fn a_switch_waits_for_the_last_answer_and_then_harbor_decides(pool: PgPool
     c.pass().await;
     let started = c.press(false).await;
     assert_eq!(started.status, 202, "{}", started.body);
-    c.f.app.run(Job::Turn(started.body["id"].as_str().unwrap().parse().unwrap()), None).await.unwrap();
+    program(&c.f.app).await.run(Job::Turn(started.body["id"].as_str().unwrap().parse().unwrap()), None).await.unwrap();
     let state: String = sqlx::query_scalar("SELECT state FROM platform.command").fetch_one(&c.f.pool).await.unwrap();
     assert_eq!(state, "done", "the booking was found there first");
     let front = c.front().await;
@@ -151,7 +151,7 @@ async fn a_switch_waits_for_the_last_answer_and_then_harbor_decides(pool: PgPool
         assert_eq!(front["holding_until"], json!(null), "nobody waits any longer");
         c.looked().await;
         let again = c.press(false).await;
-        c.f.app.run(Job::Turn(again.body["id"].as_str().unwrap().parse().unwrap()), None).await.unwrap();
+        program(&c.f.app).await.run(Job::Turn(again.body["id"].as_str().unwrap().parse().unwrap()), None).await.unwrap();
     }
     let front = c.front().await;
     assert!(front["areas"].as_array().unwrap().iter().all(|a| a["state"] == "harbor"), "{front}");
@@ -174,7 +174,7 @@ async fn the_log_says_who_asked_and_how_it_ended(pool: PgPool) {
     c.f.next(&[Fault::AnswerLost]).await;
     assert_eq!(c.book().await.status, 202);
     c.f.pass(6).await;
-    harbor::connected::command::due(&c.f.app).await.unwrap();
+    harbor::connected::command::due(&program(&c.f.app).await).await.unwrap();
     let lines: Vec<(String, String, Value)> =
         sqlx::query_as("SELECT action, actor ->> 'kind', after FROM platform.audit_log WHERE starts_with(action, 'book.') ORDER BY occurred_at, id")
             .fetch_all(&c.f.pool)

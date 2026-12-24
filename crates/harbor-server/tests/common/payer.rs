@@ -9,7 +9,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::front::{Front, followed_with};
-use super::{Client, Reply, someone, with_key};
+use super::{Client, Reply, program, someone, with_key};
 
 pub struct Club {
     pub f: Front,
@@ -63,7 +63,7 @@ impl Club {
     }
     pub async fn later(&self, seconds: i32) {
         self.f.pass(seconds).await;
-        due(&self.f.app).await.unwrap();
+        due(&program(&self.f.app).await).await.unwrap();
     }
     pub async fn settle(&self, by: &Client, first: &Reply, done: bool) -> Reply {
         let path = format!("/v1/requests/{}/settle", first.body["id"].as_str().unwrap());

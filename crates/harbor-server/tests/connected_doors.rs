@@ -6,7 +6,7 @@ mod common;
 use std::time::Duration;
 
 use common::front::{Front, connected};
-use common::{Client, Reply};
+use common::{Client, Reply, program};
 use harbor::connected::command::due;
 use harbor_core::acting::faults::Fault;
 use harbor_core::acting::pretend::{Membership, Person, System};
@@ -228,7 +228,7 @@ async fn a_visit_reaches_the_other_system_when_it_is_back(pool: PgPool) {
     assert_eq!(visits(&f, 0).await, 0);
     assert!(f.boss.get("/v1/requests?open=true").await.body.as_array().unwrap().iter().all(|r| r["state"] == "checking"), "nobody has to do anything yet");
     f.pass(11).await;
-    due(&f.app).await.unwrap();
+    due(&program(&f.app).await).await.unwrap();
     assert_eq!(visits(&f, 1).await, 1);
 }
 
@@ -244,6 +244,6 @@ async fn doors_go_on_through_a_switch(pool: PgPool) {
     f.faults(System::default(), &[]).await;
     assert_eq!(at_door(&door, "TW0007").await["allowed"], json!(true), "the same card opens, and nobody was asked");
     f.pass(61).await;
-    due(&f.app).await.unwrap();
+    due(&program(&f.app).await).await.unwrap();
     assert_eq!(f.system().await.other.visits.len(), 0, "the visit of that minute stays in Harbor");
 }

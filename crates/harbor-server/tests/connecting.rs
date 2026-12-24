@@ -4,7 +4,7 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{Browser, app};
+use common::{Browser, app, program};
 use harbor::app::{App, Job};
 use harbor::connectors::{PRETEND_KEY, PRETEND_LESS_KEY, add_the_pretend_one};
 use serde_json::{Value, json};
@@ -36,12 +36,12 @@ async fn a_club(app: &App, name: &str) -> Uuid {
 
 /// Everything that was read is checked and loaded.
 async fn arrive(app: &App) {
-    app.run(Job::Follow, None).await.unwrap();
+    program(&app).await.run(Job::Follow, None).await.unwrap();
     let came: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.import_batch WHERE state = 'checking' ORDER BY id").fetch_all(&app.pool).await.unwrap();
     assert!(!came.is_empty(), "nothing was read");
     for batch in came {
-        app.run(Job::Check(batch), None).await.unwrap();
-        app.run(Job::Load(batch), None).await.unwrap();
+        program(&app).await.run(Job::Check(batch), None).await.unwrap();
+        program(&app).await.run(Job::Load(batch), None).await.unwrap();
         let (state, why): (String, Option<String>) =
             sqlx::query_as("SELECT state, failure FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&app.pool).await.unwrap();
         assert_eq!((state.as_str(), why), ("done", None));
@@ -119,7 +119,7 @@ async fn a_matched_club_is_connected_keeps_its_name_and_starts_with_everything_o
     assert_eq!((&of(&on.body, "classes")["state"], &of(&on.body, "classes")["differ"]), (&json!("connected"), &json!(0)));
 
     // Pressed again, there is nothing left to connect.
-    app.run(Job::Follow, None).await.unwrap();
+    program(&app).await.run(Job::Follow, None).await.unwrap();
     let again = ada.send("POST", CONNECT, None, Some(soon())).await;
     assert_eq!((again.status, &again.body["clubs"]), (StatusCode::OK, &json!(0)), "{}", again.body);
     let moves: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.move").fetch_one(&app.pool).await.unwrap();
@@ -156,7 +156,7 @@ async fn a_new_club_is_made_and_one_that_is_left_out_never_comes(pool: PgPool) {
 
     // A month after it was stopped the connection goes, with what was saved about its clubs. The club and its data stay.
     sqlx::query("UPDATE platform.feed SET stopped_at = now() - interval '31 days'").execute(&app.pool).await.unwrap();
-    app.run(Job::Follow, None).await.unwrap();
+    program(&app).await.run(Job::Follow, None).await.unwrap();
     let left: (i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM platform.app_connection), (SELECT count(*) FROM platform.connected_match), (SELECT count(*) FROM platform.club)",
     )

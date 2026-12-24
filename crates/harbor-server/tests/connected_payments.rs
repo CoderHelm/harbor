@@ -5,6 +5,7 @@ mod common;
 
 use common::front::nobody_knows_yet;
 use common::payer::club;
+use common::program;
 use common::someone;
 use harbor::connected::command::due;
 use harbor_core::acting::faults::Fault;
@@ -239,7 +240,7 @@ async fn the_other_system_fills_the_list_of_last_payments(pool: PgPool) {
     let id = c.f.system().await.other.payments[0].id.clone();
     c.there("/payments/end", json!({ "id": id })).await;
     sqlx::query("UPDATE platform.last_charge SET said_at = said_at - interval '2 hours'").execute(&c.f.pool).await.unwrap();
-    due(&c.f.app).await.unwrap();
+    due(&program(&c.f.app).await).await.unwrap();
     assert!(!open().await);
     let said: Vec<String> =
         sqlx::query_scalar("SELECT actor ->> 'kind' FROM platform.audit_log WHERE action LIKE 'last_charge.%'").fetch_all(&c.f.pool).await.unwrap();

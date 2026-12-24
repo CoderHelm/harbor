@@ -5,6 +5,7 @@ mod common;
 
 use chrono::Utc;
 use common::front::{Front, choice, connected, followed};
+use common::program;
 use harbor::connected::command::{Command, New, due, open, read, settled};
 use harbor::connected::{About, Way, way};
 use harbor_core::acting::Act;
@@ -57,7 +58,7 @@ async fn visits(f: &Front) -> usize {
 /// Time goes by, and Harbor goes on with what is due.
 async fn later(f: &Front, seconds: i32) {
     f.pass(seconds).await;
-    due(&f.app).await.unwrap();
+    due(&program(&f.app).await).await.unwrap();
 }
 
 /// Harbor takes over the doors, as a switch does.
@@ -200,7 +201,7 @@ async fn what_stopped_halfway_goes_on(pool: PgPool) {
         .execute(&f.pool)
         .await
         .unwrap();
-    due(&f.app).await.unwrap();
+    due(&program(&f.app).await).await.unwrap();
     assert_eq!(now(&f, first.id).await.state, "saved", "somebody may still be about to send it");
     later(&f, 61).await;
     assert_eq!(now(&f, first.id).await.state, "done");
@@ -336,7 +337,8 @@ async fn what_somebody_just_sent_is_not_given_up(pool: PgPool) {
     // One program is sending it at the moment another one finds it too old to send.
     f.pass(300).await;
     f.next(&[Fault::AnswerLost]).await;
-    let (sent, given_up) = tokio::join!(settled(&f.app, made.id), due(&f.app));
+    let works = program(&f.app).await;
+    let (sent, given_up) = tokio::join!(settled(&works, made.id), due(&works));
     sent.unwrap();
     given_up.unwrap();
     let ended = now(&f, made.id).await;

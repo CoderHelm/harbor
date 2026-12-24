@@ -10,6 +10,7 @@ use axum::http::Request;
 use chrono::{DateTime, Days, Duration, SubsecRound, Utc};
 use common::front::{Front, followed_with};
 use common::members::{Device, HOME, Reply, World};
+use common::program;
 use harbor::app::router_with;
 use harbor::connected::command::due;
 use harbor::developer::parts::{CancelOption, ChangeAsk, ChangeEffect, ChangeOptions, FreezeOption, Later, MemberBooking, Money, Parts};
@@ -215,7 +216,7 @@ async fn an_answer_that_is_late_is_checked_and_only_its_member_can_read_it(pool:
     assert_eq!(p.send(&p.other, "x", "GET", url, None).await.status, 404, "somebody else finds nothing there");
 
     p.f.pass(60).await;
-    due(&p.f.app).await.unwrap();
+    due(&program(&p.f.app).await).await.unwrap();
     let now = p.ada("GET", url, None).await;
     assert_eq!((&now.body["state"], &now.body["booking"]["state"]), (&json!("done"), &json!("booked")), "{}", now.text);
     let again = p.send(&p.bearer, "the same", "POST", "/v1/me/bookings", p.ask()).await;
@@ -342,7 +343,7 @@ async fn a_member_freezes_and_leaves_there_after_hearing_that_it_may_cost_someth
     let url = asked.body["url"].as_str().unwrap();
     assert_eq!(p.send(&p.other, "x", "GET", url, None).await.status, 404);
     p.f.pass(120).await;
-    due(&p.f.app).await.unwrap();
+    due(&program(&p.f.app).await).await.unwrap();
     assert_eq!(p.ada("GET", url, None).await.body["state"], "done");
     assert!(p.f.system().await.other.memberships["MP1"].frozen.is_some());
 
