@@ -14991,6 +14991,112 @@
         }
       }
     },
+    "/v1/reports/coaches": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "What each coach taught in a span, their hours in class, their pay and their cover, against the span before or a year before.",
+        "operationId": "readReportCoaches",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club where you may change the schedule.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day. Left out it is as many days as `days` says.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "1 to 364 days up to `to`. Left out is 28, or as many as `most_days` allows.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day. Left out is the last one that is over at all of these clubs.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "description": "`coach` or `club`. Left out is `coach`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "against",
+            "in": "query",
+            "description": "`before` is the span before, moved by whole weeks, and `year` is 52 weeks earlier. Left out is `before`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words that the name has to contain.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`name`, `led`, `assisted`, `covered`, `minutes`, `cover_asked`, `cover_found`, `no_rate` or `change`, with `-` before it for the largest first. Left out is `name`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportCoaches"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/reports/members": {
       "get": {
         "tags": [
@@ -15167,7 +15273,7 @@
           {
             "name": "number",
             "in": "query",
-            "description": "The code of the number, such as `joined`, or `left` for the memberships whose last day it was.",
+            "description": "The code of the number, such as `joined`, `left` for the memberships whose last day it was, or `taught` for the classes of one coach.",
             "required": true,
             "schema": {
               "type": "string"
@@ -35853,6 +35959,76 @@
           }
         }
       },
+      "ReportCoaches": {
+        "type": "object",
+        "description": "What coaches taught in a span: classes, courses and appointments that were held and are over.",
+        "required": [
+          "from",
+          "to",
+          "before_from",
+          "before_to",
+          "as_of",
+          "clubs",
+          "clubs_compared",
+          "total",
+          "rows",
+          "found"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "before_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "before_to": {
+            "type": "string",
+            "format": "date"
+          },
+          "clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs it counts."
+          },
+          "clubs_compared": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them had classes in the first week of the span before, so that they can be compared with it."
+          },
+          "found": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "most_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many days can be asked for at once at these clubs, when it is less than a year."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportTaughtRow"
+            },
+            "description": "Up to 5,000 of them."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "total": {
+            "$ref": "#/components/schemas/ReportTaught"
+          }
+        }
+      },
       "ReportCompared": {
         "type": "object",
         "description": "A number beside the one of an earlier day. Only clubs that have both days are in it.",
@@ -36259,6 +36435,22 @@
           }
         }
       },
+      "ReportPay": {
+        "type": "object",
+        "required": [
+          "currency",
+          "amount_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          }
+        }
+      },
       "ReportRow": {
         "type": "object",
         "required": [
@@ -36369,6 +36561,13 @@
             ],
             "format": "int64",
             "description": "What the membership costs, without what holds only for a while."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the coach did in a class they taught: `lead`, `assistant` or `cover`."
           },
           "sold_by": {
             "type": [
@@ -36548,6 +36747,105 @@
               "format": "int64"
             },
             "description": "Those of them that still went on so many months after their first day. Null while that day is not over for all of them."
+          }
+        }
+      },
+      "ReportTaught": {
+        "type": "object",
+        "description": "A class with two coaches counts once for each of them.",
+        "required": [
+          "led",
+          "assisted",
+          "covered",
+          "minutes",
+          "now",
+          "cover_asked",
+          "cover_found",
+          "no_rate",
+          "pay"
+        ],
+        "properties": {
+          "assisted": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The minutes at these clubs in the span before. Null when none can be compared."
+          },
+          "cover_asked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How often somebody asked for cover in this span, without those who took it back."
+          },
+          "cover_found": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How often somebody took such a class over."
+          },
+          "covered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Classes taken over from somebody else."
+          },
+          "led": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The length of all of these together. It is not the time somebody worked: Harbor knows only what is in the schedule."
+          },
+          "no_rate": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Classes for which no rate was set on their day. They are not in `pay`."
+          },
+          "now": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of `minutes` at clubs that can be compared."
+          },
+          "pay": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportPay"
+            },
+            "description": "What the classes come to, each at the rate of its day, for each currency."
+          },
+          "percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The change in percent. Null when the earlier number is under 50, where a percentage says nothing."
+          }
+        }
+      },
+      "ReportTaughtRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "sums"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The coach or the club."
+          },
+          "name": {
+            "type": "string"
+          },
+          "sums": {
+            "$ref": "#/components/schemas/ReportTaught"
           }
         }
       },

@@ -341,7 +341,10 @@ pub async fn report_attendance(State(app): State<App>, caller: Caller, Query(q):
     let kept = ready(&mut tx, number, &ids, &days).await?;
     let counted: Vec<NaiveDate> = days.iter().copied().filter(|d| !kept.contains(d)).collect();
     if counted.len() * ids.len() > MOST_COUNTED {
-        return Err(Error::invalid("days", "The sums of these days are not ready yet. Choose a shorter time or one club, or ask again in an hour."));
+        return Err(Error::invalid(
+            "sums",
+            "Harbor is still adding up these days for all clubs. Look again in an hour, or choose one club or a shorter time now.",
+        ));
     }
     let wholes: Vec<Whole> = sqlx::query_as(sqlx::AssertSqlSafe(wholes(number)))
         .bind(&ids)

@@ -4644,6 +4644,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/coaches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What each coach taught in a span, their hours in class, their pay and their cover, against the span before or a year before. */
+        get: operations["readReportCoaches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/reports/members": {
         parameters: {
             query?: never;
@@ -11523,6 +11540,39 @@ export interface components {
             /** @description Without the numbers you may not see at this club. */
             numbers: components["schemas"]["ReportFigure"][];
         };
+        /** @description What coaches taught in a span: classes, courses and appointments that were held and are over. */
+        ReportCoaches: {
+            /** Format: date-time */
+            as_of: string;
+            /** Format: date */
+            before_from: string;
+            /** Format: date */
+            before_to: string;
+            /**
+             * Format: int64
+             * @description How many clubs it counts.
+             */
+            clubs: number;
+            /**
+             * Format: int64
+             * @description How many of them had classes in the first week of the span before, so that they can be compared with it.
+             */
+            clubs_compared: number;
+            /** Format: int64 */
+            found: number;
+            /** Format: date */
+            from: string;
+            /**
+             * Format: int64
+             * @description How many days can be asked for at once at these clubs, when it is less than a year.
+             */
+            most_days?: number | null;
+            /** @description Up to 5,000 of them. */
+            rows: components["schemas"]["ReportTaughtRow"][];
+            /** Format: date */
+            to: string;
+            total: components["schemas"]["ReportTaught"];
+        };
         /** @description A number beside the one of an earlier day. Only clubs that have both days are in it. */
         ReportCompared: {
             /**
@@ -11704,6 +11754,11 @@ export interface components {
             /** Format: date */
             year_before: string;
         };
+        ReportPay: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+        };
         ReportRow: {
             /** Format: int64 */
             booked?: number | null;
@@ -11744,6 +11799,8 @@ export interface components {
              * @description What the membership costs, without what holds only for a while.
              */
             price_minor?: number | null;
+            /** @description What the coach did in a class they taught: `lead`, `assistant` or `cover`. */
+            role?: string | null;
             /** @description Who sold it, or the name of the key that did. */
             sold_by?: string | null;
             /** @description When a class began, as the club's clock shows it. */
@@ -11821,6 +11878,64 @@ export interface components {
             month: string;
             /** @description Those of them that still went on so many months after their first day. Null while that day is not over for all of them. */
             stayed: (number | null)[];
+        };
+        /** @description A class with two coaches counts once for each of them. */
+        ReportTaught: {
+            /** Format: int64 */
+            assisted: number;
+            /**
+             * Format: int64
+             * @description The minutes at these clubs in the span before. Null when none can be compared.
+             */
+            before?: number | null;
+            /**
+             * Format: int64
+             * @description How often somebody asked for cover in this span, without those who took it back.
+             */
+            cover_asked: number;
+            /**
+             * Format: int64
+             * @description How often somebody took such a class over.
+             */
+            cover_found: number;
+            /**
+             * Format: int64
+             * @description Classes taken over from somebody else.
+             */
+            covered: number;
+            /** Format: int64 */
+            led: number;
+            /**
+             * Format: int64
+             * @description The length of all of these together. It is not the time somebody worked: Harbor knows only what is in the schedule.
+             */
+            minutes: number;
+            /**
+             * Format: int64
+             * @description Classes for which no rate was set on their day. They are not in `pay`.
+             */
+            no_rate: number;
+            /**
+             * Format: int64
+             * @description Those of `minutes` at clubs that can be compared.
+             */
+            now: number;
+            /** @description What the classes come to, each at the rate of its day, for each currency. */
+            pay: components["schemas"]["ReportPay"][];
+            /**
+             * Format: double
+             * @description The change in percent. Null when the earlier number is under 50, where a percentage says nothing.
+             */
+            percent?: number | null;
+        };
+        ReportTaughtRow: {
+            /**
+             * Format: uuid
+             * @description The coach or the club.
+             */
+            id: string;
+            name: string;
+            sums: components["schemas"]["ReportTaught"];
         };
         /** @description A number that lies further from the middle of the same weekdays of the twelve months before than any of them did. */
         ReportUnusual: {
@@ -23431,6 +23546,50 @@ export interface operations {
             };
         };
     };
+    readReportCoaches: {
+        parameters: {
+            query?: {
+                /** @description `club:<id>` for one club. Left out is every club where you may change the schedule. */
+                scope?: string;
+                /** @description The first day. Left out it is as many days as `days` says. */
+                from?: string;
+                /** @description 1 to 364 days up to `to`. Left out is 28, or as many as `most_days` allows. */
+                days?: number;
+                /** @description The last day. Left out is the last one that is over at all of these clubs. */
+                to?: string;
+                /** @description `coach` or `club`. Left out is `coach`. */
+                by?: string;
+                /** @description `before` is the span before, moved by whole weeks, and `year` is 52 weeks earlier. Left out is `before`. */
+                against?: string;
+                /** @description Words that the name has to contain. */
+                search?: string;
+                /** @description `name`, `led`, `assisted`, `covered`, `minutes`, `cover_asked`, `cover_found`, `no_rate` or `change`, with `-` before it for the largest first. Left out is `name`. */
+                sort?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportCoaches"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readReportMembers: {
         parameters: {
             query?: {
@@ -23512,7 +23671,7 @@ export interface operations {
     listReportRows: {
         parameters: {
             query: {
-                /** @description The code of the number, such as `joined`, or `left` for the memberships whose last day it was. */
+                /** @description The code of the number, such as `joined`, `left` for the memberships whose last day it was, or `taught` for the classes of one coach. */
                 number: string;
                 day: string;
                 /** @description The first day, when it is about several. Then `day` is the last one. */
