@@ -75,4 +75,4 @@ The table asks for a record that does not exist, so it cannot see whether `Its` 
 
 ## 5. Hide what a person may not use
 
-A page names what it `needs` in `web/src/areas.tsx`, and with `below` what a page under it needs instead. A button inside a page asks `useMay("x.write")`, or `everywhere(session, "x.write")` for what every club shares.
+A page names what it `needs` in `web/src/areas.tsx`, and with `below` what a page under it needs instead. The menu shows what somebody may open: `web/e2e/roles.spec.ts` compares the two for every role Harbor begins with, and a page that is hidden while its data is open needs its reason there. A button inside a page asks `useMay("x.write")`, or `everywhere(session, "x.write")` for what every club shares.
