@@ -39,6 +39,7 @@ use crate::moves::{self, feeds};
 use crate::schedule::outside::Ref;
 
 pub mod twice;
+mod whose;
 
 use twice::Listed;
 
@@ -47,6 +48,8 @@ pub const MAX_BYTES: usize = 150 * 1024 * 1024;
 const CHUNK: usize = 500;
 /// How many problems are kept for one import. The counts are always complete.
 const MAX_PROBLEMS: usize = 10_000;
+/// How many refused rows are listed. With more than that, no club goes on.
+const MAX_REFUSED: usize = 100_000;
 
 // ------------------------------------------------------------ reading folders
 
@@ -1324,10 +1327,10 @@ async fn write_classes(db: &mut PgConnection, w: &Writing<'_>, ready: &mut [Read
 async fn save_problems(db: &mut PgConnection, batch: Uuid, problems: &[Value]) -> Result<()> {
     for chunk in problems.chunks(1_000) {
         sqlx::query(
-            "INSERT INTO platform.import_problem (batch_id, severity, file, line, source_key, column_name, message, their_file, their_line)
-             SELECT $1, severity, file, line, old_id, \"column\", message, their_file, their_line
-             FROM ROWS FROM (jsonb_to_recordset($2) AS (severity text, file text, line bigint, old_id text, \"column\" text, message text, their_file text, their_line bigint))
-               WITH ORDINALITY r(severity, file, line, old_id, \"column\", message, their_file, their_line, place)
+            "INSERT INTO platform.import_problem (batch_id, severity, file, line, source_key, column_name, message, their_file, their_line, kind, value)
+             SELECT $1, severity, file, line, old_id, \"column\", message, their_file, their_line, kind, value
+             FROM ROWS FROM (jsonb_to_recordset($2) AS (severity text, file text, line bigint, old_id text, \"column\" text, message text, their_file text, their_line bigint, kind text, value text))
+               WITH ORDINALITY r(severity, file, line, old_id, \"column\", message, their_file, their_line, kind, value, place)
              WHERE NOT EXISTS (SELECT 1 FROM platform.import_problem p WHERE p.batch_id = $1 AND (p.file, p.severity, p.source_key, p.message) = (r.file, r.severity, r.old_id, r.message))
              ORDER BY r.place",
         )
@@ -1549,13 +1552,14 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     // Refusals first, so the limit never hides one behind a warning.
     let mut problems: Vec<_> = checked.problems.iter().collect();
     problems.sort_by_key(|p| p.severity == Severity::Warning);
+    let refused = problems.partition_point(|p| p.severity == Severity::Refused);
     let mut problems = problems
         .into_iter()
-        .take(MAX_PROBLEMS)
+        .take(refused.clamp(MAX_PROBLEMS, MAX_REFUSED))
         .map(|p| Ok(origin.mark(serde_json::to_value(p)?)))
         .collect::<std::result::Result<Vec<_>, serde_json::Error>>()?;
-    problems.extend(twice.into_iter().take(MAX_PROBLEMS - problems.len()).map(|p| origin.mark(p)));
-    let told = origin.told.iter().take(MAX_PROBLEMS - problems.len());
+    problems.extend(twice.into_iter().take(MAX_PROBLEMS.saturating_sub(problems.len())).map(|p| origin.mark(p)));
+    let told = origin.told.iter().take(MAX_PROBLEMS.saturating_sub(problems.len()));
     problems.extend(
         told.map(|((file, line), why)| json!({ "severity": "warning", "file": file, "line": line, "message": why, "their_file": file, "their_line": line })),
     );
@@ -1563,7 +1567,7 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     let total: usize = checked.files.iter().map(|f| f.rows.len()).sum();
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'ready', source = $2, preview = $3, rows_total = $4, rows_done = 0, counts = '[]', reconcile = NULL,
-           failure = NULL, shares = $5, never_billed = $6, taken_up = 0, updated_at = now() WHERE id = $1 AND state = 'checking'",
+           failure = NULL, shares = $5, never_billed = $6, more_refused = $7, taken_up = 0, updated_at = now() WHERE id = $1 AND state = 'checking'",
     )
     .bind(batch)
     .bind(&checked.source)
@@ -1571,6 +1575,7 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     .bind(total as i32)
     .bind(json!(checked.shares))
     .bind(json!(checked.never_billed))
+    .bind(refused > MAX_REFUSED)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1755,6 +1760,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     let left_out = left_out(&mut tx, batch, &checked, &origin).await?;
     let mut proof = reconcile(&mut tx, &checked, &around.stands).await?;
     keep_balances(&mut tx, batch, &checked, &origin, around.whole).await?;
+    Box::pin(whose::note(&mut tx, batch, &checked)).await?;
     proof.out = Some(money_out(&mut tx, batch, &checked, &around.stands, &left_out).await?);
     // Everything there was makes up for a load of the same system that was given up before.
     sqlx::query("UPDATE platform.import_batch SET half_written = false WHERE half_written AND (id = $1 OR ($2 AND source = $3))")

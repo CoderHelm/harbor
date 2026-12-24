@@ -119,7 +119,7 @@ pub(crate) fn settle(files: &mut [CheckedFile], seen: &mut Seen, known: &Known, 
         let ids: HashSet<&str> = gone.iter().map(|u| u.id.as_str()).collect();
         // Their rows go with them, and whom they cover is still told.
         seen.covered.extend(covered(files).filter(|(membership, _)| ids.contains(membership)).map(|(m, p)| (m.into(), p.into())));
-        drop_with(files, &ids, known, &mut found);
+        drop_with(files, &ids, known, &mut found, &mut seen.dropped);
     }
     for r in files.iter_mut().filter(|f| f.spec.name == "memberships").flat_map(|f| &mut f.rows) {
         if ended.contains(&r.id) {

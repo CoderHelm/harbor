@@ -160,11 +160,15 @@ async fn of_import(db: &mut PgConnection, id: Uuid) -> Result<Vec<BalanceOut>> {
     Ok(sqlx::query_as(crate::db::fixed(sql)).bind(id).fetch_all(db).await?)
 }
 
-/// Those of a club that still wait, or of these people there. One whose club or payer cannot be told could be any.
+/// Those of a club that still wait, or of these people there. One whose club or payer cannot be told could be any, and
+/// whoever pays at two clubs is asked about at both.
 pub(super) async fn open(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) -> Result<Vec<BalanceOut>> {
     let (Some(club), Some(source)) = (about.club_id, about.source.as_deref()) else { return Ok(Vec::new()) };
     let sql = format!(
-        "{LIST} WHERE w.source = $1 AND w.open AND (w.club_id = $2 OR w.club_id IS NULL) AND ($3::uuid[] IS NULL OR w.person_id = ANY($3) OR coalesce(w.person_id, w.company_id) IS NULL)
+        "{LIST} WHERE w.source = $1 AND w.open AND (w.club_id = $2 OR w.club_id IS NULL OR w.id IN (SELECT b.id FROM platform.balance_out b JOIN platform.import_problem p
+             ON p.batch_id = b.batch_id AND p.severity = 'refused' AND coalesce(p.their_file, p.file) = b.file AND coalesce(p.their_line, p.line) = b.line
+             WHERE b.source = $1 AND b.gone_at IS NULL AND coalesce($2 = ANY(platform.clubs_of($1, p.club_keys)), true)))
+         AND ($3::uuid[] IS NULL OR w.person_id = ANY($3) OR coalesce(w.person_id, w.company_id) IS NULL)
          ORDER BY w.cause, w.file, w.line, w.id"
     );
     Ok(sqlx::query_as(crate::db::fixed(sql)).bind(source).bind(club).bind(people).fetch_all(db).await?)
