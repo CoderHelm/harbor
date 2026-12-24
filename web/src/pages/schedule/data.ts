@@ -1,7 +1,7 @@
 import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, useSyncExternalStore } from "react";
-import api, { ask as plainAsk, Failure, once, type Schemas } from "../../api";
-import { useClub } from "../../club";
+import api, { ask as plainAsk, Failure, once, spent, type Schemas } from "../../api";
+import { useClub, useOnly } from "../../club";
 import { local } from "../../format";
 import { toast } from "../../ui";
 import { sayTime, type Session, type Timetable } from "./plan";
@@ -20,13 +20,20 @@ export type Instructor = Schemas["Instructor"];
 
 /** A schedule is always of one club. With none chosen at the top it is the last one used, or else the one with the most classes today. */
 export function useOneClub() {
+  const its = useFirstClub();
+  useOnly(its.id);
+  return its;
+}
+
+/** The same for a form that has its own choice of club, on a page about all of them. */
+export function useFirstClub() {
   const client = useQueryClient();
-  const { clubs, club, last, id, choose } = useClub();
+  const { clubs, club, last } = useClub();
   const asks = !club && !last && clubs.length > 1;
   // Asked once, so that nobody is moved to another club while they work.
   const busiest = useQuery({ queryKey: ["busiest-club"], enabled: asks, staleTime: Infinity, queryFn: async () => (await client.fetchQuery(setupQuery)).busiest_club_id ?? null });
   const one = club ?? last ?? (asks && busiest.isPending ? undefined : (clubs.find((c) => c.id === busiest.data) ?? clubs[0]));
-  return { clubs, club: one, id: one?.id ?? "", chosen: id !== "", choose };
+  return { clubs, club: one, id: one?.id ?? "" };
 }
 
 const narrow = window.matchMedia("(max-width: 820px)");
@@ -74,8 +81,8 @@ export function useChange<A, T>(send: (its: A, key: Key) => Promise<T>, done?: (
       if (typeof said === "string") toast(said);
       else if (said) toast(said.says, said.undo && (async () => { await said.undo!(); fresh(client); }));
     },
-    // Refused: the next press is a new request. With no answer the same one goes again, as it may have arrived.
-    onError: (e) => { if (e instanceof Failure && e.status >= 400 && e.status < 500) Object.assign(key, once()); },
+    // With no answer the same one goes again, as it may have arrived.
+    onError: (e) => { if (spent(e)) Object.assign(key, once()); },
   });
 }
 

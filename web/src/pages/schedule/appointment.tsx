@@ -3,12 +3,12 @@ import { useState } from "react";
 import api from "../../api";
 import { useToday } from "../../club";
 import { Button, Choose, Dialog, Failed, Field, Loading } from "../../ui";
-import { ask, longDay, loose, useChange, useLists, useOneClub, wrong } from "./data";
+import { ask, longDay, loose, useChange, useLists, useFirstClub, wrong } from "./data";
 import { clockOf, dayOf, shift } from "./plan";
 
 /** Time with a coach: what for, then the first two weeks of free times. */
 export function AppointmentForm({ person, onClose }: { person: { id: string; first_name: string }; onClose: () => void }) {
-  const { clubs, id: first } = useOneClub();
+  const { clubs, id: first } = useFirstClub();
   const [other, setClub] = useState<string>();
   const club = other ?? first;
   const lists = useLists(club);
