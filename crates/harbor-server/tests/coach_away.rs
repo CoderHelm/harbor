@@ -4,6 +4,7 @@
 mod common;
 mod town;
 
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use chrono::Duration;
@@ -447,7 +448,7 @@ async fn a_big_club_does_not_wait_and_every_suggestion_can_be_taken(pool: PgPool
     let classes: Vec<Value> = left
         .iter()
         .filter(|c| c["coaches"][0].is_object())
-        .take(200)
+        .take(50)
         .map(|c| json!({ "session_id": c["session_id"], "version": c["version"], "action": "assign", "instructor_id": c["coaches"][0]["id"] }))
         .collect();
     assert!(classes.len() > 40, "{}", classes.len());
@@ -456,6 +457,68 @@ async fn a_big_club_does_not_wait_and_every_suggestion_can_be_taken(pool: PgPool
     println!("{} classes settled in {} ms", said.len(), began.elapsed().as_millis());
     let refused: Vec<&Value> = said.iter().filter(|c| c["done"] != true).collect();
     assert!(refused.is_empty(), "{refused:?}");
+}
+
+/// 200 in parts of 50, where every other one was changed by somebody in the meantime.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn of_two_hundred_settled_in_parts_each_is_whole_or_untouched(pool: PgPool) {
+    let t = Town::new(pool).await;
+    big(&t, 20).await;
+    let ill: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM bookings.instructor WHERE name BETWEEN 'Coach 060' AND 'Coach 083'").fetch_all(&t.app.pool).await.unwrap();
+    for who in &ill {
+        t.made(&format!("/v1/instructors/{who}/away"), days(1, 20)).await;
+    }
+    let (mut busy, mut classes) = (HashSet::new(), Vec::new());
+    let left = t.get(&format!("{SETTLE}?club_id={}&to={}", t.club, day(20))).await;
+    println!("{} of {} classes on the list", left["classes"].as_array().unwrap().len(), left["total"]);
+    for c in left["classes"].as_array().unwrap() {
+        let free = c["coaches"].as_array().unwrap().iter().find(|w| busy.insert(format!("{} {}", w["id"], c["starts_local"])));
+        if let Some(coach) = free {
+            classes.push(json!({ "session_id": c["session_id"], "version": c["version"], "action": "assign", "instructor_id": coach["id"] }));
+        }
+    }
+    classes.truncate(200);
+    assert_eq!(classes.len(), 200);
+    let stale: Vec<String> = classes.iter().skip(1).step_by(2).map(|c| c["session_id"].as_str().unwrap().into()).collect();
+    t.sql(&format!("UPDATE bookings.session SET version = version + 1 WHERE id IN ('{}')", stale.join("', '"))).await.unwrap();
+    let staffed = async || -> HashMap<String, String> {
+        let on: Vec<(String, String)> = sqlx::query_as("SELECT session_id::text, instructor_id::text FROM bookings.session_staff WHERE removed_at IS NULL")
+            .fetch_all(&t.app.pool)
+            .await
+            .unwrap();
+        on.into_iter().collect()
+    };
+    let before = staffed().await;
+    t.refused(SETTLE, json!({ "classes": classes[..51] }), 422).await;
+    let mut said = Vec::new();
+    for part in classes.chunks(50) {
+        let began = Instant::now();
+        let r = t.made(SETTLE, json!({ "classes": part })).await;
+        println!("50 classes, half of them refused: {} ms", began.elapsed().as_millis());
+        assert_eq!((&r["done"], &r["refused"]), (&json!(25), &json!(25)));
+        said.extend(r["classes"].as_array().unwrap().clone());
+    }
+    let now = staffed().await;
+    let mut again = Vec::new();
+    for (sent, answer) in classes.iter().zip(&said) {
+        let id = sent["session_id"].as_str().unwrap();
+        assert_eq!(answer["session_id"], id, "in the order they were sent");
+        let given = now.get(id).map(String::as_str) == sent["instructor_id"].as_str();
+        assert_eq!((given, &answer["done"], answer["why"].is_null()), (!stale.contains(&id.to_string()), &json!(given), given), "{answer}");
+        if !given {
+            assert_eq!(now.get(id), before.get(id), "it is as it was");
+            let mut sent = sent.clone();
+            sent["version"] = json!(sent["version"].as_i64().unwrap() + 1);
+            again.push(sent);
+        }
+    }
+    assert_eq!((t.events("session.covered").await.len(), t.number("SELECT count(*) FROM platform.audit_log WHERE action = 'cover.given'").await), (100, 100));
+    for part in again.chunks(50) {
+        let began = Instant::now();
+        assert_eq!(t.made(SETTLE, json!({ "classes": part })).await["done"], 50);
+        println!("50 classes settled: {} ms", began.elapsed().as_millis());
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
