@@ -144,9 +144,10 @@ export function alarms(add, resources) {
   });
   add("AlertsPolicy", "AWS::SNS::TopicPolicy", {
     Topics: [ref("Alerts")],
+    // A topic takes no two statements without a name of their own.
     PolicyDocument: policy(
-      { Effect: "Allow", Principal: { Service: "cloudwatch.amazonaws.com" }, Action: "sns:Publish", Resource: ref("Alerts"), Condition: { ArnLike: { "aws:SourceArn": sub(its) } } },
-      { Effect: "Allow", Principal: { Service: "events.amazonaws.com" }, Action: "sns:Publish", Resource: ref("Alerts"), Condition: { ArnEquals: { "aws:SourceArn": att("FineAgain") } } },
+      { Sid: "Alarms", Effect: "Allow", Principal: { Service: "cloudwatch.amazonaws.com" }, Action: "sns:Publish", Resource: ref("Alerts"), Condition: { ArnLike: { "aws:SourceArn": sub(its) } } },
+      { Sid: "FineAgain", Effect: "Allow", Principal: { Service: "events.amazonaws.com" }, Action: "sns:Publish", Resource: ref("Alerts"), Condition: { ArnEquals: { "aws:SourceArn": att("FineAgain") } } },
     ),
   });
 }
