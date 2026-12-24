@@ -55,6 +55,7 @@ async fn a_payment_is_traced_from_its_price_to_the_payout(pool: PgPool) {
     assert_eq!((&first["run"]["id"], &bill["paid_minor"], &bill["total_minor"]), (&json!(run), &json!(12_900), &json!(12_900)));
     let line = &bill["lines"][0];
     assert_eq!((&line["net_minor"], &line["price"]["amount_minor"]), (&json!(12_900), &json!(12_900)));
+    assert_eq!(line["price"]["cadence"], "monthly");
     assert!(line["membership_id"].is_string() && line["price"]["reason"].is_string(), "{line}");
     assert_eq!(states(&first), ["sent", "paid"]);
     let question = step(&first, "question");

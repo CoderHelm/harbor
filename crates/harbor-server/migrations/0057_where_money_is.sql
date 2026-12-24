@@ -227,6 +227,7 @@ CREATE TABLE billing.debt_contact (
 CREATE INDEX debt_contact_account ON billing.debt_contact (account_id, spoke_at DESC);
 
 CREATE INDEX payout_line_refund ON billing.payout_line (refund_id) WHERE refund_id IS NOT NULL;
+CREATE INDEX payout_line_dispute ON billing.payout_line (provider_ref) WHERE kind = 'dispute';
 
 -- Payments that were taken and are in no payout and no deposit yet. Kept, since looking for them among all payments takes too long.
 CREATE TABLE billing.not_banked (

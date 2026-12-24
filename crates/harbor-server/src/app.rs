@@ -423,7 +423,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::overview::read))
         .routes(routes!(billing::money::read))
         .routes(routes!(billing::money::by))
-        .routes(routes!(billing::money::lines))
+        .routes(routes!(billing::money_lines::list))
         .routes(routes!(billing::not_paid::read))
         .routes(routes!(billing::payouts::list))
         .routes(routes!(billing::payouts::read))

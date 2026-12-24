@@ -11,20 +11,20 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::ledger::PAYER;
+use super::not_paid::declined;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
 /// A number of the page, and the lines it is made of.
-struct Number {
-    name: &'static str,
+pub(super) struct Number {
+    pub(super) name: &'static str,
     half: Half,
     /// The account of the books and the kind of entry.
-    lines: &'static [(&'static str, &'static str)],
+    pub(super) lines: &'static [(&'static str, &'static str)],
     /// Whether it is read from the other side of the entry.
-    other_side: bool,
+    pub(super) other_side: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -39,8 +39,8 @@ enum Half {
     Bills,
 }
 
-const OWED: &[&str] = &["receivable"];
-const HELD: &[&str] = &["clearing", "undeposited", "unmatched"];
+pub(super) const OWED: &[&str] = &["receivable"];
+pub(super) const HELD: &[&str] = &["clearing", "undeposited", "unmatched"];
 
 const fn number(name: &'static str, half: Half, lines: &'static [(&'static str, &'static str)]) -> Number {
     Number { name, half, lines, other_side: false }
@@ -50,7 +50,7 @@ const fn left(name: &'static str, lines: &'static [(&'static str, &'static str)]
     Number { name, half: Half::Held, lines, other_side: true }
 }
 
-const NUMBERS: &[Number] = &[
+pub(super) const NUMBERS: &[Number] = &[
     number("billed", Half::Owed, &[("receivable", "invoice")]),
     number("credit_notes", Half::Owed, &[("receivable", "credit_note"), ("receivable", "overpaid")]),
     number("desk_on_account", Half::Owed, &[("receivable", "desk_sale")]),
@@ -160,6 +160,9 @@ pub struct MoneyPart {
     pub amount_minor: i64,
     pub lines: i64,
     pub before_minor: i64,
+    /// Whether it is further from the middle of the twelve months before than any of them was. Null unless these are the
+    /// days of one whole month with at least six months before it.
+    pub unusual: Option<bool>,
 }
 
 /// Start and parts come to the end, to the cent.
@@ -171,6 +174,25 @@ pub struct MoneyHalf {
     pub parts: Vec<MoneyPart>,
     /// Entries that belong to no number. Zero, unless something is wrong.
     pub other_minor: i64,
+    /// The same as `unusual`, for what it comes to in the end.
+    pub end_unusual: Option<bool>,
+}
+
+/// Money that is not in the bank yet, by where it is.
+#[derive(Serialize, ToSchema, Debug)]
+pub struct HeldBy {
+    /// `clearing` for money at a provider, `undeposited` for cash and checks, `unmatched` for parts of payouts and deposits
+    /// nobody has placed.
+    pub code: String,
+    pub provider: Option<String>,
+    pub amount_minor: i64,
+}
+
+/// Payments that were asked for and have no answer yet. They are in none of the other numbers.
+#[derive(Serialize, FromRow, ToSchema, Debug)]
+pub struct Asked {
+    pub count: i64,
+    pub amount_minor: i64,
 }
 
 /// The bills made out in these days, and what was paid on them until `as_of`, whenever that was.
@@ -190,7 +212,8 @@ pub struct BillsPaid {
 pub struct Money {
     pub from: NaiveDate,
     pub to: NaiveDate,
-    /// The time before that it is compared with: whole months with whole months, otherwise as many days.
+    /// The time before that it is compared with: whole months with whole months, the first days of a month with the same days
+    /// of the month before, and otherwise as many days.
     pub before_from: NaiveDate,
     pub before_to: NaiveDate,
     /// The last day whose entries are in it.
@@ -204,6 +227,10 @@ pub struct Money {
     pub owed: MoneyHalf,
     /// Taken and not in the bank.
     pub held: MoneyHalf,
+    /// They come to the end of `held`.
+    pub held_by: Vec<HeldBy>,
+    /// Now, whatever days were asked for.
+    pub asked: Asked,
     pub beside: Vec<MoneyPart>,
     /// Held back by the provider while disputes are open, on the last day.
     pub in_disputes_minor: i64,
@@ -276,30 +303,46 @@ fn ends_month(day: NaiveDate) -> bool {
     (day + Days::new(1)).day() == 1
 }
 
-/// The time before: whole months for whole months, and otherwise as many days.
+/// The time before: whole months for whole months, the same days for the first days of a month, and otherwise as many days.
 pub(super) fn before(from: NaiveDate, to: NaiveDate) -> (NaiveDate, NaiveDate) {
     let end = from - Days::new(1);
     if from.day() == 1 && ends_month(to) {
         let months = (to.year() - from.year()) * 12 + to.month() as i32 - from.month() as i32 + 1;
         return (from - Months::new(months as u32), end);
     }
+    if from.day() == 1 && (from.year(), from.month()) == (to.year(), to.month()) {
+        return (from - Months::new(1), to - Months::new(1));
+    }
     (from - Days::new((to - from).num_days() as u64 + 1), end)
 }
 
-const EVER: NaiveDate = NaiveDate::from_ymd_opt(1900, 1, 1).unwrap();
+pub(super) const EVER: NaiveDate = NaiveDate::from_ymd_opt(1900, 1, 1).unwrap();
 
 #[derive(FromRow)]
-struct Sum {
-    key: Option<String>,
-    code: String,
-    kind: String,
-    amount: i64,
+pub(super) struct Sum {
+    pub(super) key: Option<String>,
+    pub(super) code: String,
+    pub(super) kind: String,
+    pub(super) amount: i64,
     lines: i64,
+}
+
+/// Leaves only a part of the sums.
+#[derive(Default)]
+pub(super) struct Only {
+    pub(super) way: Option<String>,
+    pub(super) plan: Option<Uuid>,
+    /// Accounts at providers.
+    pub(super) providers: Option<Vec<Uuid>>,
 }
 
 /// Sums of some days as they stood on `as_of`: whole months from their sums, the days around them from theirs.
 /// `key` is a column to tell them apart by, or NULL.
 async fn sums(db: &mut PgConnection, a: &About, key: &str, from: NaiveDate, to: NaiveDate, as_of: NaiveDate) -> Result<Vec<Sum>> {
+    sums_of(db, a, key, from, to, as_of, &Only::default()).await
+}
+
+pub(super) async fn sums_of(db: &mut PgConnection, a: &About, key: &str, from: NaiveDate, to: NaiveDate, as_of: NaiveDate, only: &Only) -> Result<Vec<Sum>> {
     let first = month_from(from);
     let end = if ends_month(to) { to + Days::new(1) } else { to.with_day(1).unwrap_or(to) };
     // Without a whole month in it, the days are all there is.
@@ -314,40 +357,114 @@ async fn sums(db: &mut PgConnection, a: &About, key: &str, from: NaiveDate, to: 
              WHERE club_id = ANY($1) AND currency = $2 AND day >= $6 AND day <= $4 AND $5 < $6
            UNION ALL SELECT club_id, code, kind, how, provider_account_id, plan_id, -amount_minor, -lines FROM billing.money_by_day
              WHERE club_id = ANY($1) AND currency = $2 AND day BETWEEN $3 AND $4 AND known_on > $7) x
+         WHERE ($8::text IS NULL OR how = $8) AND ($9::uuid IS NULL OR plan_id = $9) AND ($10::uuid[] IS NULL OR provider_account_id = ANY($10))
          GROUP BY 1, 2, 3"
     );
-    Ok(sqlx::query_as(fixed(sql)).bind(&a.clubs).bind(&a.currency).bind(from).bind(to).bind(first).bind(end).bind(as_of).fetch_all(db).await?)
+    let sums = sqlx::query_as(fixed(sql)).bind(&a.clubs).bind(&a.currency).bind(from).bind(to).bind(first).bind(end).bind(as_of);
+    Ok(sums.bind(&only.way).bind(only.plan).bind(&only.providers).fetch_all(db).await?)
 }
 
 /// The sum of a number, and how many lines it has.
-fn of(n: &Number, sums: &[Sum]) -> (i64, i64) {
+pub(super) fn of(n: &Number, sums: &[Sum]) -> (i64, i64) {
     let (amount, lines) = sums.iter().filter(|s| n.lines.contains(&(s.code.as_str(), s.kind.as_str()))).fold((0, 0), |t, s| (t.0 + s.amount, t.1 + s.lines));
     (if n.other_side { -amount } else { amount }, lines)
 }
 
-fn on(codes: &[&str], sums: &[Sum]) -> i64 {
+pub(super) fn on(codes: &[&str], sums: &[Sum]) -> i64 {
     sums.iter().filter(|s| codes.contains(&s.code.as_str())).map(|s| s.amount).sum()
 }
 
-fn parts(half: Half, now: &[Sum], then: &[Sum]) -> Vec<MoneyPart> {
-    NUMBERS
-        .iter()
-        .filter(|n| n.half == half)
-        .map(|n| {
-            let (amount_minor, lines) = of(n, now);
-            MoneyPart { number: n.name.into(), amount_minor, lines, before_minor: of(n, then).0 }
-        })
-        .collect()
+/// The twelve months before a month, the last one first. Nothing when fewer than six of them have anything in the books.
+async fn months_before(db: &mut PgConnection, a: &About, from: NaiveDate, to: NaiveDate) -> Result<Vec<Vec<Sum>>> {
+    if from.day() != 1 || !ends_month(to) || from + Months::new(1) != to + Days::new(1) || a.as_of < to {
+        return Ok(vec![]);
+    }
+    let since = from - Months::new(12);
+    let rows: Vec<Sum> = sqlx::query_as(
+        "SELECT month::text AS key, code, kind, sum(amount_minor)::bigint AS amount, sum(lines)::bigint AS lines FROM (
+           SELECT month, code, kind, amount_minor, lines FROM billing.money_by_month WHERE club_id = ANY($1) AND currency = $2 AND month >= $3 AND month < $4 AND code NOT IN ('plan', 'bill')
+           UNION ALL SELECT date_trunc('month', day)::date, code, kind, -amount_minor, -lines FROM billing.money_by_day
+             WHERE club_id = ANY($1) AND currency = $2 AND day >= $3 AND day < $4 AND known_on > $5 AND code NOT IN ('plan', 'bill')) x
+         GROUP BY 1, 2, 3",
+    )
+    .bind(&a.clubs)
+    .bind(&a.currency)
+    .bind(since)
+    .bind(from)
+    .bind(a.as_of)
+    .fetch_all(db)
+    .await?;
+    let mut months: Vec<Vec<Sum>> = (0..12).map(|_| Vec::new()).collect();
+    for s in rows {
+        let month: Option<NaiveDate> = s.key.as_deref().and_then(|m| m.parse().ok());
+        if let Some(back) = month.map(|m| (from.year() - m.year()) * 12 + from.month() as i32 - m.month() as i32)
+            && let Some(its) = months.get_mut(back as usize - 1)
+        {
+            its.push(s);
+        }
+    }
+    while months.last().is_some_and(Vec::is_empty) {
+        months.pop();
+    }
+    if months.len() < 6 {
+        months.clear();
+    }
+    Ok(months)
 }
 
-fn half(half: Half, codes: &[&str], start: &[Sum], now: &[Sum], then: &[Sum]) -> MoneyHalf {
-    let parts = parts(half, now, then);
-    let (start_minor, change) = (on(codes, start), on(codes, now));
+/// Further from the middle of the months before than any of them was.
+fn unusual(now: i64, before: &[i64]) -> Option<bool> {
+    let mut all = before.to_vec();
+    all.sort_unstable();
+    let half = all.len() / 2;
+    // Twice the middle, so that nothing is rounded.
+    let middle = all.get(half)? + all.get(all.len() - 1 - half)?;
+    let far = all.iter().map(|m| (2 * m - middle).abs()).max()?;
+    Some((2 * now - middle).abs() > far)
+}
+
+fn part(n: &Number, now: &[Sum], then: &[Sum], months: &[Vec<Sum>]) -> MoneyPart {
+    let (amount_minor, lines) = of(n, now);
+    let before: Vec<i64> = months.iter().map(|m| of(n, m).0).collect();
+    MoneyPart { number: n.name.into(), amount_minor, lines, before_minor: of(n, then).0, unusual: unusual(amount_minor, &before) }
+}
+
+fn parts(half: Half, now: &[Sum], then: &[Sum], months: &[Vec<Sum>]) -> Vec<MoneyPart> {
+    NUMBERS.iter().filter(|n| n.half == half).map(|n| part(n, now, then, months)).collect()
+}
+
+/// What the books of some days are held against.
+struct Then {
+    /// Up to the day before the first.
+    start: Vec<Sum>,
+    before: Vec<Sum>,
+    /// What came between the time before and the first day. Only when that is a part of a month.
+    between: Vec<Sum>,
+    months: Vec<Vec<Sum>>,
+}
+
+fn half(half: Half, codes: &[&str], now: &[Sum], then: &Then) -> MoneyHalf {
+    let parts = parts(half, now, &then.before, &then.months);
+    let (start_minor, change) = (on(codes, &then.start), on(codes, now));
     let other_minor = change - parts.iter().map(|p| p.amount_minor).sum::<i64>();
     if other_minor != 0 {
         tracing::error!(alarm = "money_unnamed", other_minor, "entries in the books belong to no number of the payments page");
     }
-    MoneyHalf { start_minor, end_minor: start_minor + change, before_start_minor: start_minor - on(codes, then), parts, other_minor }
+    let mut end = start_minor;
+    let mut ends = Vec::new();
+    for month in &then.months {
+        ends.push(end);
+        end -= on(codes, month);
+    }
+    let end_minor = start_minor + change;
+    let before_start_minor = start_minor - on(codes, &then.between) - on(codes, &then.before);
+    MoneyHalf { start_minor, end_minor, before_start_minor, parts, other_minor, end_unusual: unusual(end_minor, &ends) }
+}
+
+/// The provider of each account that some sums are told apart by.
+async fn providers(db: &mut PgConnection, ids: impl Iterator<Item = &String>) -> Result<BTreeMap<String, String>> {
+    let ids: Vec<Uuid> = ids.filter_map(|id| id.parse().ok()).collect();
+    Ok(sqlx::query_as("SELECT id::text, provider FROM billing.provider_account WHERE id = ANY($1)").bind(ids).fetch_all(db).await?.into_iter().collect())
 }
 
 /// What became of what was owed, and where the money is, for some days of the clubs you may see.
@@ -357,17 +474,43 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MoneyF
     let mut tx = read_only(&app).await?;
     let a = about(&mut tx, &caller, &q).await?;
     let (before_from, before_to) = before(q.from, q.to);
-    let start = sums(&mut tx, &a, "NULL::text", EVER, q.from - Days::new(1), a.as_of).await?;
-    let now = sums(&mut tx, &a, "NULL::text", q.from, q.to, a.as_of).await?;
+    // By provider, since the books of many years are added up here only once.
+    let start = sums(&mut tx, &a, "provider_account_id::text", EVER, q.from - Days::new(1), a.as_of).await?;
+    let now = sums(&mut tx, &a, "provider_account_id::text", q.from, q.to, a.as_of).await?;
     let then = sums(&mut tx, &a, "NULL::text", before_from, before_to, a.as_of).await?;
+    let gap = before_to + Days::new(1);
+    let between = if gap < q.from { sums(&mut tx, &a, "NULL::text", gap, q.from - Days::new(1), a.as_of).await? } else { vec![] };
+    let months = months_before(&mut tx, &a, q.from, q.to).await?;
     let before_as_of = before_to + (a.as_of - q.to).max(chrono::TimeDelta::zero());
     let bills_then = sums(&mut tx, &a, "NULL::text", before_from, before_to, before_as_of).await?;
+    let asked = sqlx::query_as(
+        "SELECT count(*) AS count, coalesce(sum(amount_minor), 0)::bigint AS amount_minor FROM billing.payment WHERE state IN ('sent', 'unknown', 'pending') AND club_id = ANY($1) AND currency = $2",
+    )
+    .bind(&a.clubs)
+    .bind(&a.currency)
+    .fetch_one(&mut *tx)
+    .await?;
+    let names = providers(&mut tx, start.iter().chain(&now).filter_map(|s| s.key.as_ref())).await?;
     drop(tx);
+    let mut held_by: BTreeMap<(usize, Option<&String>), i64> = BTreeMap::new();
+    for s in start.iter().chain(&now) {
+        if let Some(code) = HELD.iter().position(|c| *c == s.code) {
+            // What nobody has placed is one line, whoever paid it out.
+            let provider = s.key.as_ref().filter(|_| HELD[code] == "clearing").and_then(|k| names.get(k));
+            *held_by.entry((code, provider)).or_default() += s.amount;
+        }
+    }
+    let held_by = held_by
+        .into_iter()
+        .filter(|h| h.1 != 0)
+        .map(|((code, provider), amount_minor)| HeldBy { code: HELD[code].into(), provider: provider.cloned(), amount_minor })
+        .collect();
     let bills = |sums: &[Sum]| {
         let of = |name: &str| NUMBERS.iter().find(|n| n.name == name).map_or(0, |n| of(n, sums).0);
         (of("bills") - of("bills_credited") - of("bills_written_off"), of("bills_paid"))
     };
     let ((to_pay_minor, paid_minor), (before_to_pay_minor, before_paid_minor)) = (bills(&now), bills(&bills_then));
+    let then = Then { start, before: then, between, months };
     Ok(Json(Money {
         from: q.from,
         to: q.to,
@@ -376,10 +519,12 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MoneyF
         as_of: a.as_of,
         clubs: a.clubs.len() as i64,
         whole: a.whole,
-        owed: half(Half::Owed, OWED, &start, &now, &then),
-        held: half(Half::Held, HELD, &start, &now, &then),
-        beside: parts(Half::Beside, &now, &then),
-        in_disputes_minor: on(&["disputes"], &start) + on(&["disputes"], &now),
+        owed: half(Half::Owed, OWED, &now, &then),
+        held: half(Half::Held, HELD, &now, &then),
+        held_by,
+        asked,
+        beside: parts(Half::Beside, &now, &then.before, &then.months),
+        in_disputes_minor: on(&["disputes"], &then.start) + on(&["disputes"], &now),
         bills: BillsPaid { to_pay_minor, paid_minor, open_minor: to_pay_minor - paid_minor, before_to_pay_minor, before_paid_minor, before_as_of },
         currency: a.currency,
         currencies: a.currencies,
@@ -388,10 +533,25 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MoneyF
 
 #[derive(Serialize, ToSchema, Debug)]
 pub struct MoneyBy {
-    /// The id of the club, plan or provider account, or the way of paying. Empty for what has none.
+    /// The id of the club or plan, the way of paying, or the provider. Empty for what has none.
     pub key: Option<String>,
     pub name: Option<String>,
     pub parts: Vec<MoneyPart>,
+    /// What was declined in these days, each bill once. Null where it cannot be told apart like this.
+    pub failed_minor: Option<i64>,
+    /// What is owed at the end of the last day. Only by club.
+    pub owed_minor: Option<i64>,
+    /// What is not in the bank at the end of the last day. Only by club and by provider.
+    pub held_minor: Option<i64>,
+}
+
+#[derive(Default)]
+struct Apart {
+    now: Vec<Sum>,
+    then: Vec<Sum>,
+    owed: i64,
+    held: i64,
+    failed: i64,
 }
 
 /// The same numbers told apart. What a row does not have is not known for it: a bill has no way of paying.
@@ -403,151 +563,72 @@ pub async fn by(State(app): State<App>, caller: Caller, Path(what): Path<String>
         "club" => ("club_id::text", "SELECT id::text, name FROM platform.club WHERE id::text = ANY($1)"),
         "plan" => ("plan_id::text", "SELECT id::text, name FROM catalog.plan WHERE id::text = ANY($1)"),
         "way" => ("how", "SELECT NULL::text, NULL::text WHERE $1::text[] IS NULL"),
-        "provider" => ("provider_account_id::text", "SELECT id::text, provider FROM billing.provider_account WHERE id::text = ANY($1)"),
+        "provider" => ("provider_account_id::text", "SELECT DISTINCT provider, provider FROM billing.provider_account WHERE provider = ANY($1)"),
         _ => return Err(Error::invalid("what", "Choose club, plan, way or provider.")),
     };
     let mut tx = read_only(&app).await?;
     let a = about(&mut tx, &caller, &q).await?;
     let (before_from, before_to) = before(q.from, q.to);
-    let now = sums(&mut tx, &a, key, q.from, q.to, a.as_of).await?;
-    let then = sums(&mut tx, &a, key, before_from, before_to, a.as_of).await?;
-    let mut rows: BTreeMap<Option<String>, (Vec<Sum>, Vec<Sum>)> = BTreeMap::new();
+    let mut now = sums(&mut tx, &a, key, q.from, q.to, a.as_of).await?;
+    let mut then = sums(&mut tx, &a, key, before_from, before_to, a.as_of).await?;
+    let ends = matches!(what.as_str(), "club" | "provider");
+    let mut start = if ends { sums(&mut tx, &a, key, EVER, q.from - Days::new(1), a.as_of).await? } else { vec![] };
+    let failed = if what == "plan" { vec![] } else { declined(&mut tx, &a, q.from, q.to, a.as_of).await? };
+    let by_provider = what == "provider";
+    let accounts: Vec<String> = failed.iter().filter(|_| by_provider).filter_map(|d| d.provider_account_id.map(|p| p.to_string())).collect();
+    // A club has an account of its own at a provider, and the page is about the provider.
+    let whose = if by_provider {
+        providers(&mut tx, now.iter().chain(&then).chain(&start).filter_map(|s| s.key.as_ref()).chain(&accounts)).await?
+    } else {
+        BTreeMap::new()
+    };
+    if by_provider {
+        for s in now.iter_mut().chain(&mut then).chain(&mut start) {
+            s.key = s.key.as_ref().and_then(|k| whose.get(k).cloned());
+        }
+    }
+    let mut rows: BTreeMap<Option<String>, Apart> = BTreeMap::new();
+    for s in start.iter().chain(&now).filter(|_| ends) {
+        let row = rows.entry(s.key.clone()).or_default();
+        row.owed += if OWED.contains(&s.code.as_str()) { s.amount } else { 0 };
+        row.held += if HELD.contains(&s.code.as_str()) { s.amount } else { 0 };
+    }
     for s in now {
-        rows.entry(s.key.clone()).or_default().0.push(s);
+        rows.entry(s.key.clone()).or_default().now.push(s);
     }
     for s in then {
-        rows.entry(s.key.clone()).or_default().1.push(s);
+        rows.entry(s.key.clone()).or_default().then.push(s);
+    }
+    for d in &failed {
+        let key = match what.as_str() {
+            "club" => Some(d.club_id.to_string()),
+            "way" => Some(d.how.clone()),
+            _ => d.provider_account_id.and_then(|p| whose.get(&p.to_string()).cloned()),
+        };
+        rows.entry(key).or_default().failed += d.amount_minor;
     }
     let keys: Vec<String> = rows.keys().flatten().cloned().collect();
     let names: BTreeMap<String, String> = sqlx::query_as(names).bind(keys).fetch_all(&mut *tx).await?.into_iter().collect();
-    let out = rows.into_iter().filter_map(|(key, (now, then))| {
+    let out = rows.into_iter().filter_map(|(key, row)| {
         let has = |n: &&Number| match what.as_str() {
             "club" => !n.name.starts_with("plan_") && n.half != Half::Bills,
             "plan" => n.name.starts_with("plan_"),
             // What is owed has neither a way of paying nor a provider.
             _ => n.half == Half::Held || n.name == "given_back_from_the_bank",
         };
-        let parts: Vec<MoneyPart> = NUMBERS
-            .iter()
-            .filter(has)
-            .map(|n| {
-                let (amount_minor, lines) = of(n, &now);
-                MoneyPart { number: n.name.into(), amount_minor, lines, before_minor: of(n, &then).0 }
-            })
-            .filter(|p| p.lines != 0 || p.before_minor != 0)
-            .collect();
-        (!parts.is_empty()).then(|| MoneyBy { name: key.as_ref().and_then(|k| names.get(k).cloned()), key, parts })
+        let parts: Vec<MoneyPart> =
+            NUMBERS.iter().filter(has).map(|n| part(n, &row.now, &row.then, &[])).filter(|p| p.lines != 0 || p.before_minor != 0).collect();
+        let nothing = parts.is_empty() && row.failed == 0 && row.held == 0 && (what != "club" || row.owed == 0);
+        (!nothing).then(|| MoneyBy {
+            name: key.as_ref().and_then(|k| names.get(k).cloned()),
+            key,
+            parts,
+            failed_minor: (what != "plan").then_some(row.failed),
+            owed_minor: (what == "club").then_some(row.owed),
+            held_minor: ends.then_some(row.held),
+        })
     });
     Ok(Json(out.collect()))
-}
-
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct MoneyLinesFind {
-    /// The name of a number on `/v1/money`.
-    pub number: String,
-    /// Only one way of paying.
-    pub way: Option<String>,
-    /// Only one plan, for `plan_billed` and `plan_credited`.
-    pub plan_id: Option<Uuid>,
-    /// `next` of the page you have.
-    pub after: Option<String>,
-    pub limit: Option<i64>,
-}
-
-#[derive(FromRow, Serialize, ToSchema, Debug)]
-pub struct MoneyLine {
-    pub id: Uuid,
-    pub day: NaiveDate,
-    pub club_id: Uuid,
-    pub club: String,
-    /// What was posted, such as `payment` or `refund`.
-    pub kind: String,
-    /// The bill, payment, refund, dispute, payout or other record behind it.
-    pub source_id: Option<Uuid>,
-    pub payment_id: Option<Uuid>,
-    pub account_id: Option<Uuid>,
-    pub payer: Option<String>,
-    pub way: Option<String>,
-    pub amount_minor: i64,
-}
-
-#[derive(Serialize, ToSchema, Debug)]
-pub struct MoneyLines {
-    pub rows: Vec<MoneyLine>,
-    pub next: Option<String>,
-    /// Of all rows, not only of these.
-    pub lines: i64,
-    pub amount_minor: i64,
-    pub currency: String,
-}
-
-/// The rows a number is made of, the newest first. They come to the number, to the cent.
-#[utoipa::path(get, path = "/v1/money/lines", operation_id = "listMoneyLines", tag = "Billing", params(MoneyFind, MoneyLinesFind),
-    responses((status = 200, body = MoneyLines), (status = 422, body = Problem)))]
-pub async fn lines(State(app): State<App>, caller: Caller, Query(q): Query<MoneyFind>, Query(of): Query<MoneyLinesFind>) -> Result<Json<MoneyLines>> {
-    caller.need_any(&["billing.read"])?;
-    let n = NUMBERS.iter().find(|n| n.name == of.number).ok_or_else(|| Error::invalid("number", "There is no number of this name."))?;
-    let limit = of.limit.unwrap_or(50).clamp(1, 200);
-    let after: Option<(NaiveDate, Uuid)> = match &of.after {
-        None => None,
-        Some(a) => Some(
-            a.split_once('_')
-                .and_then(|(day, id)| Some((day.parse().ok()?, id.parse().ok()?)))
-                .ok_or_else(|| Error::invalid("after", "Load the list again."))?,
-        ),
-    };
-    let mut tx = read_only(&app).await?;
-    let a = about(&mut tx, &caller, &q).await?;
-    let view = match n.lines[0].0 {
-        "bill" => "bill_line",
-        "plan" => "plan_line",
-        _ => "money_line",
-    };
-    // The newest of each kind, and of these the newest: nobody has to read a whole month to see fifty rows.
-    let newest: Vec<String> = n
-        .lines
-        .iter()
-        .map(|(code, kind)| {
-            format!(
-                "(SELECT x.* FROM billing.{view} x WHERE x.code = '{code}' AND x.kind = '{kind}' AND x.club_id = ANY($1) AND x.currency = $2 AND x.day BETWEEN $3 AND $4 AND x.known_on <= $5
-                  AND ($6::text IS NULL OR x.how = $6) AND ($7::uuid IS NULL OR x.plan_id = $7) AND ($8::date IS NULL OR (x.day, x.id) < ($8, $9)) ORDER BY x.day DESC, x.id DESC LIMIT $10)"
-            )
-        })
-        .collect();
-    let sign = if n.other_side { "-" } else { "" };
-    let sql = format!(
-        "SELECT x.id, x.day, x.club_id, c.name AS club, x.kind, x.source_id, x.payment_id, x.account_id, {PAYER} AS payer, x.how AS way, {sign}x.amount_minor AS amount_minor
-         FROM (SELECT * FROM ({}) x ORDER BY day DESC, id DESC LIMIT $10) x
-         JOIN platform.club c ON c.id = x.club_id LEFT JOIN billing.account a ON a.id = x.account_id ORDER BY x.day DESC, x.id DESC",
-        newest.join(" UNION ALL ")
-    );
-    let mut rows: Vec<MoneyLine> = sqlx::query_as(fixed(sql))
-        .bind(&a.clubs)
-        .bind(&a.currency)
-        .bind(q.from)
-        .bind(q.to)
-        .bind(a.as_of)
-        .bind(&of.way)
-        .bind(of.plan_id)
-        .bind(after.map(|a| a.0))
-        .bind(after.map(|a| a.1))
-        .bind(limit + 1)
-        .fetch_all(&mut *tx)
-        .await?;
-    let more = rows.len() as i64 > limit;
-    rows.truncate(limit as usize);
-    let key = match (&of.way, of.plan_id) {
-        (Some(_), None) => "how",
-        (None, Some(_)) => "plan_id::text",
-        (None, None) => "NULL::text",
-        _ => return Err(Error::invalid("way", "A plan has no way of paying.")),
-    };
-    let wanted = of.way.clone().or(of.plan_id.map(|p| p.to_string()));
-    let all: Vec<Sum> = sums(&mut tx, &a, key, q.from, q.to, a.as_of).await?.into_iter().filter(|s| s.key == wanted || wanted.is_none()).collect();
-    let (amount_minor, lines) = self::of(n, &all);
-    let next = rows.last().filter(|_| more).map(|r| format!("{}_{}", r.day, r.id));
-    Ok(Json(MoneyLines { rows, next, lines, amount_minor, currency: a.currency }))
 }
 
 /// Moves what has been added into the sums.
@@ -599,6 +680,24 @@ mod tests {
         assert_eq!(before(day("2026-11-01"), day("2026-11-30")), (day("2026-10-01"), day("2026-10-31")));
         assert_eq!(before(day("2026-01-01"), day("2026-03-31")), (day("2025-10-01"), day("2025-12-31")));
         assert_eq!(before(day("2026-11-10"), day("2026-11-16")), (day("2026-11-03"), day("2026-11-09")));
+    }
+
+    #[test]
+    fn the_first_days_of_a_month_are_held_against_the_same_days() {
+        assert_eq!(before(day("2026-11-01"), day("2026-11-23")), (day("2026-10-01"), day("2026-10-23")));
+        assert_eq!(before(day("2026-03-01"), day("2026-03-30")), (day("2026-02-01"), day("2026-02-28")));
+        assert_eq!(before(day("2026-10-20"), day("2026-11-05")), (day("2026-10-03"), day("2026-10-19")));
+    }
+
+    #[test]
+    fn only_what_no_month_before_had_is_unusual() {
+        let before = [100, 110, 90, 105, 95, 100];
+        assert_eq!(unusual(110, &before), Some(false));
+        assert_eq!(unusual(111, &before), Some(true));
+        assert_eq!(unusual(89, &before), Some(true));
+        assert_eq!(unusual(1, &[0; 12]), Some(true));
+        assert_eq!(unusual(0, &[0; 12]), Some(false));
+        assert_eq!(unusual(5, &[]), None);
     }
 
     #[test]

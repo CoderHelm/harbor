@@ -284,13 +284,13 @@ export const REFERENCE = [
   { name: "Finance", resources: [
     { slug: "money", name: "Money", object: "Money", about: "The money of one club or of many, for any days. Every number is a sum of lines in the books, and opens to them.", routes: [
       ["readMoney", "Get the money of some days", "Returns what became of what was owed, and where the money is. Each half begins with a sum, and its parts come to the sum it ends with. Amounts are never added across currencies."],
-      ["readMoneyBy", "Get the money by club, plan or way of paying", "Returns the same numbers told apart by club, plan, way of paying or provider account."],
+      ["readMoneyBy", "Get the money by club, plan or way of paying", "Returns the same numbers told apart by club, plan, way of paying or provider, with what failed, what is owed and what is on its way where that can be told."],
       ["listPayouts", "List payouts", "Lists what the providers paid out, the newest first, with the fees and how many payments are in each. The sums are of all that fit the filters."],
       ["tracePayout", "Trace a payout", "Returns one payout with every payment, refund, dispute and fee it is made of, and the payer and invoice behind each. The lines come to its sum."],
       ["listOpenMoney", "List what does not add up", "Lists what needs somebody, the oldest first: money at the provider that fits nobody here, payout lines that do not match, payments without an answer, and money that is on its way for more than a week."],
       ["takeCareOfOpenMoney", "Say who takes care", "Says who takes care of something that does not add up, with a note. It moves no money."],
       ["closeOpenMoney", "Close what does not add up", "Closes something that has turned out to be fine, with a reason and the name of the person. It moves no money and changes nothing that is owed. A line of a payout, a deposit or a payment without an answer is closed by saying where the money belongs or what became of it, so this route answers `409` for them. An API key cannot close anything."],
-      ["listMoneyLines", "List the lines of a number", "Lists the rows one number is made of, the newest first. They come to the number to the cent."],
+      ["listMoneyLines", "List the lines of a number", "Lists the rows one number is made of, the newest first. They come to the number to the cent. Besides the numbers of the money of some days you can ask for `owed`, `held` and `failed`. Find a row by payer, invoice, reference or amount with `search`."],
       ["readNotPaid", "Get declined payments", "Returns why payments were declined, and how much of it was paid later."],
     ] },
     { slug: "payouts", name: "Payouts and deposits", object: "Matching", about: "What reached the bank, matched with the payments it is made of.", routes: [

@@ -17,6 +17,7 @@ pub mod ledger;
 pub mod life;
 pub mod matching;
 pub mod money;
+pub mod money_lines;
 pub mod not_paid;
 pub mod open_money;
 pub mod overview;

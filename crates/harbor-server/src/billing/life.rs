@@ -86,6 +86,8 @@ pub struct LifeLine {
 #[derive(Serialize, ToSchema)]
 pub struct LifePrice {
     pub amount_minor: i64,
+    /// What it is for: `monthly`, `yearly` or `once`.
+    pub cadence: String,
     /// The first day it holds.
     pub since: NaiveDate,
     /// Why it is this price, such as `List price` or `Price increase`.
@@ -238,8 +240,9 @@ async fn prices(db: &mut PgConnection, bills: &mut [LifeBill]) -> Result<()> {
     let reasons: HashMap<String, String> = reasons.into_iter().collect();
     for line in bills.iter_mut().flat_map(|b| &mut b.lines) {
         let (Some(id), Some(day)) = (line.membership_id, line.period_start) else { continue };
-        line.price = known.get(&id).and_then(|life| life.base_on(day)).map(|p| LifePrice {
+        line.price = known.get(&id).and_then(|life| life.base_on(day).map(|p| (p, life.term_on(day).cadence))).map(|(p, cadence)| LifePrice {
             amount_minor: p.amount_minor,
+            cadence: cadence.text().into(),
             since: p.from,
             reason: reasons.get(&p.reason).unwrap_or(&p.reason).clone(),
         });

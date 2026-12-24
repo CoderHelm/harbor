@@ -54,7 +54,7 @@ pub struct PaymentsFound {
 const COUNTED: i64 = 10_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Means {
+pub(super) enum Means {
     Amount(i64),
     Day(NaiveDate),
     LastFour(String),
@@ -87,7 +87,7 @@ impl Means {
         }
     }
 
-    fn push(&self, sql: &mut QueryBuilder<Postgres>, clubs: &[Uuid]) {
+    pub(super) fn push(&self, sql: &mut QueryBuilder<Postgres>, clubs: &[Uuid]) {
         match self {
             Means::Amount(minor) => {
                 sql.push("coalesce(p.taken_minor, p.amount_minor) = ").push_bind(*minor);
@@ -176,7 +176,7 @@ fn amount(word: &str) -> Option<i64> {
     (digits(whole) && whole.len() <= 9 && part.len() == 2 && digits(part)).then(|| format!("{whole}{part}").parse().ok()).flatten()
 }
 
-fn meanings(word: &str) -> Vec<Means> {
+pub(super) fn meanings(word: &str) -> Vec<Means> {
     let mut out = Vec::new();
     let all_digits = word.bytes().all(|b| b.is_ascii_digit());
     if let Some(minor) = amount(word).filter(|a| *a > 0) {

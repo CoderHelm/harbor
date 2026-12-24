@@ -39,6 +39,31 @@ async fn pay(w: &World, n: usize, amount: i64, how: &str) -> String {
     id(&w.done("POST", "/v1/payments", body).await)
 }
 
+fn sum_of(rows: &[Value]) -> i64 {
+    rows.iter().map(|r| minor(&r["amount_minor"])).sum()
+}
+
+/// All rows behind a number, page by page, and what is said about all of them.
+async fn every_row(w: &World, find: &str, number: &str) -> (Vec<Value>, Value) {
+    let (mut rows, mut next, mut seen) = (Vec::new(), String::new(), std::collections::BTreeSet::new());
+    let mut first = Value::Null;
+    loop {
+        let page = w.get(&format!("/v1/money/lines?{find}&number={number}&limit=7{next}")).await;
+        if first.is_null() {
+            first = page.clone();
+        }
+        assert_eq!((&page["amount_minor"], &page["lines"]), (&first["amount_minor"], &first["lines"]), "{number} says the same on every page");
+        for row in page["rows"].as_array().unwrap() {
+            assert!(seen.insert(id(row)), "{number} has a row twice");
+            rows.push(row.clone());
+        }
+        match page["next"].as_str() {
+            Some(n) => next = format!("&after={n}"),
+            None => return (rows, first),
+        }
+    }
+}
+
 /// Every number of these days against the rows it opens to, read page by page, and against the books themselves.
 async fn opens(w: &World, find: &str) -> Value {
     let all = w.get(&format!("/v1/money?{find}")).await;
@@ -65,21 +90,44 @@ async fn opens(w: &World, find: &str) -> Value {
     let parts = [&all["owed"]["parts"], &all["held"]["parts"], &all["beside"]];
     for part in parts.iter().flat_map(|p| p.as_array().unwrap()) {
         let number = part["number"].as_str().unwrap();
-        let (mut sum, mut lines, mut next, mut seen) = (0, 0, String::new(), std::collections::BTreeSet::new());
-        loop {
-            let page = w.get(&format!("/v1/money/lines?{find}&number={number}&limit=7{next}")).await;
-            assert_eq!((&page["amount_minor"], &page["lines"]), (&part["amount_minor"], &part["lines"]), "{number}");
-            for row in page["rows"].as_array().unwrap() {
-                assert!(seen.insert(id(row)), "{number} has a row twice");
-                sum += minor(&row["amount_minor"]);
-                lines += 1;
-            }
-            match page["next"].as_str() {
-                Some(n) => next = format!("&after={n}"),
-                None => break,
+        let (rows, page) = every_row(w, find, number).await;
+        assert_eq!((&page["amount_minor"], &page["lines"]), (&part["amount_minor"], &part["lines"]), "{number}");
+        let (sum, lines) = (sum_of(&rows), rows.len() as i64);
+        assert_eq!((sum, lines), (minor(&part["amount_minor"]), minor(&part["lines"])), "{number}");
+    }
+    // What is owed and on its way at the end, and what failed.
+    let failed = w.get(&format!("/v1/money/not-paid?{find}")).await["total"].clone();
+    let (owed_end, held_end, failed_sum) = (minor(&all["owed"]["end_minor"]), minor(&all["held"]["end_minor"]), minor(&failed["bills_minor"]));
+    for (number, whole) in [("owed", owed_end), ("held", held_end), ("failed", failed_sum)] {
+        let (rows, page) = every_row(w, find, number).await;
+        assert_eq!((sum_of(&rows), minor(&page["amount_minor"])), (whole, whole), "{number}: {rows:?}");
+        assert!(rows.iter().all(|r| r["kind"] != "rest" && r["amount_minor"] != 0), "{number} has something that cannot be told apart: {rows:?}");
+        if number != "owed" {
+            assert_eq!(minor(&page["lines"]), rows.len() as i64, "{number}");
+        }
+    }
+    assert_eq!(every_row(w, find, "failed").await.0.len() as i64, minor(&failed["bills"]));
+    let places = all["held_by"].as_array().unwrap();
+    assert_eq!(sum_of(places), held_end, "{places:?}");
+    for place in places {
+        let provider = place["provider"].as_str().map_or(String::new(), |p| format!("&provider={p}"));
+        let (rows, _) = every_row(w, &format!("{find}&code={}{provider}", place["code"].as_str().unwrap()), "held").await;
+        assert_eq!(sum_of(&rows), minor(&place["amount_minor"]), "{place}: {rows:?}");
+    }
+    for (what, ends) in [
+        ("club", [Some(owed_end), Some(held_end), Some(failed_sum)]),
+        ("way", [None, None, Some(failed_sum)]),
+        ("provider", [None, Some(held_end), Some(failed_sum)]),
+        ("plan", [None; 3]),
+    ] {
+        let rows = w.get(&format!("/v1/money/by/{what}?{find}")).await;
+        for (key, whole) in ["owed_minor", "held_minor", "failed_minor"].into_iter().zip(ends) {
+            let of: Vec<Option<i64>> = rows.as_array().unwrap().iter().map(|r| r[key].as_i64()).collect();
+            match whole {
+                Some(whole) => assert_eq!(of.iter().map(|o| o.unwrap()).sum::<i64>(), whole, "{what}: {key}"),
+                None => assert!(of.iter().all(Option::is_none), "{what}: {key} cannot be known"),
             }
         }
-        assert_eq!((sum, lines), (minor(&part["amount_minor"]), minor(&part["lines"])), "{number}");
     }
     // Told apart by club, way and provider, they come to the same.
     for (what, halves) in [("club", vec!["owed", "held"]), ("way", vec!["held"]), ("provider", vec!["held"])] {
@@ -347,9 +395,148 @@ async fn somebody_sees_the_money_of_their_own_clubs_only(pool: PgPool) {
     let by = desk.get(&format!("/v1/money/by/club?{days}")).await.body;
     assert_eq!(by.as_array().unwrap().iter().map(|r| r["key"].clone()).collect::<Vec<_>>(), [json!(here.club)]);
     // A club that is not theirs gets the very answer of one that does not exist.
-    for path in ["/v1/money?", "/v1/money/by/club?", "/v1/money/lines?number=billed&"] {
+    for number in ["owed", "held", "failed"] {
+        let rows = desk.get(&format!("/v1/money/lines?{days}&number={number}")).await.body;
+        assert!(rows["rows"].as_array().unwrap().iter().all(|r| r["club_id"] == json!(here.club)), "{number}: {rows}");
+    }
+    let found = |body: &Value| body["rows"].as_array().unwrap().iter().map(|r| r["club_id"].clone()).collect::<Vec<_>>();
+    let by_sum = desk.get(&format!("/v1/money/lines?{days}&number=collected&search=129.00")).await.body;
+    assert_eq!(found(&by_sum), [json!(here.club)], "a search finds nothing of another club either");
+    for path in [
+        "/v1/money?",
+        "/v1/money/by/club?",
+        "/v1/money/lines?number=billed&",
+        "/v1/money/lines?number=owed&",
+        "/v1/money/lines?number=held&",
+        "/v1/money/lines?number=failed&",
+        "/v1/money/not-paid?",
+    ] {
         let theirs = desk.get(&format!("{path}{days}&scope=club:{}", there.club)).await;
         let nobodys = desk.get(&format!("{path}{days}&scope=club:{}", Uuid::now_v7())).await;
         assert_eq!((theirs.status.as_u16(), &theirs.body), (422, &nobodys.body), "{path}");
     }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_was_on_its_way_then_is_told_by_the_books_of_that_day(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "", ""]).await;
+    w.billed().await;
+    let line = |n: &str, provider_ref: Option<String>, gross_minor| PayoutLine {
+        line_ref: n.into(),
+        kind: "payment".into(),
+        provider_ref,
+        payment_ref: None,
+        gross_minor,
+        fee_minor: 345,
+    };
+    let refunded = w.last(0).await;
+    w.done("POST", &format!("/v1/payments/{}/refunds", refunded.0), json!({ "amount_minor": 2_000, "reason": "Closed pool" })).await;
+    let (bill, cash) = (invoice(&w, 2, 5_000).await, pay(&w, 2, 5_000, "cash").await);
+    assert!(!bill.is_empty());
+    // All of that three days ago, and what follows today.
+    let back = "disable trigger user; UPDATE billing.ledger_entry SET entry_date = entry_date - 3, created_at = created_at - interval '3 days'; ALTER TABLE billing.ledger_entry enable trigger user";
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("ALTER TABLE billing.ledger_entry {back}"))).execute(&w.pool).await.unwrap();
+    let lines = vec![line("1", refunded.2, 12_900), line("2", Some("demo_nobody".into()), 700)];
+    let payout = Payout { provider_ref: "po_1".into(), arrived_on: month().0, net_minor: 12_910, currency: "USD".into(), lines };
+    assert_eq!(w.notice(About::Payouts(vec![payout]), "1").await, 200);
+    let deposit =
+        json!({ "club_id": w.club, "kind": "cash", "amount_minor": 5_000, "received_on": settings::today("America/New_York"), "payment_ids": [cash] });
+    w.done("POST", "/v1/billing/deposits", deposit).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "TRUNCATE billing.money_change, billing.money_day, billing.money_month; INSERT INTO billing.money_change SELECT * FROM billing.money_off('{}', '2000-01-01', '2100-01-01')",
+        w.club
+    )))
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    let today = settings::today("America/New_York");
+    let then = today - chrono::Days::new(2);
+    let on = |day: chrono::NaiveDate| format!("scope=club:{}&from={day}&to={day}", w.club);
+    let before = opens(&w, &on(then)).await;
+    assert_eq!(minor(&before["held"]["end_minor"]), 2 * 12_900 - 2_000 + 5_000);
+    let now = opens(&w, &on(today)).await;
+    assert_eq!(minor(&now["held"]["end_minor"]), 12_900 - 2_000 - 700, "one payment, the refund of the other and a line nobody knows");
+    let (rows, _) = every_row(&w, &on(today), "held").await;
+    let mut sums: Vec<i64> = rows.iter().map(|r| minor(&r["amount_minor"])).collect();
+    sums.sort_unstable();
+    assert_eq!(sums, [-2_000, -700, 12_900]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_rows_behind_a_number_are_found_by_payer_bill_reference_and_amount(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "declined", ""]).await;
+    w.billed().await;
+    invoice(&w, 3, 4_200).await;
+    for (account, name) in w.accounts.iter().zip(["Grace", "Ines", "Noor", "Jonah"]) {
+        sqlx::query("UPDATE people.person SET first_name = $2 WHERE id = (SELECT person_id FROM billing.account WHERE id = $1)")
+            .bind(account)
+            .bind(name)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+    let find = this_month(&w);
+    let (payment, _, provider_ref) = w.last(0).await;
+    let (rows, _) = every_row(&w, &find, "collected").await;
+    let its = rows.iter().find(|r| r["payment_id"] == json!(payment)).unwrap().clone();
+    let (payer, bill, reference) = (its["payer"].as_str().unwrap(), its["invoice"].as_str().unwrap(), its["reference"].as_str().unwrap());
+    assert_eq!(Some(reference), provider_ref.as_deref());
+    let first = payer.split(' ').next().unwrap();
+    for search in [bill, reference, payer, &format!("{first} 129.00"), &format!("129.00 {bill}")] {
+        let (found, page) = every_row(&w, &format!("{find}&search={}", search.replace(' ', "%20")), "collected").await;
+        assert!(found.iter().any(|r| r["id"] == its["id"]), "{search}: {found:?}");
+        assert_eq!((minor(&page["lines"]), minor(&page["amount_minor"])), (found.len() as i64, sum_of(&found)), "{search}");
+        assert!(found.iter().all(|r| r["payer"] == payer), "{search} finds nobody else: {found:?}");
+    }
+    let (found, page) = every_row(&w, &format!("{find}&search=129.00"), "collected").await;
+    assert_eq!((found.len(), minor(&page["amount_minor"])), (2, 25_800));
+    assert_eq!(every_row(&w, &format!("{find}&search=1.01"), "collected").await.0.len(), 0);
+    assert_eq!(every_row(&w, &format!("{find}&way=cash"), "collected").await.0.len(), 0);
+
+    // The one who was declined owes it, and stands there with a reason.
+    let (failed, _) = every_row(&w, &find, "failed").await;
+    let (who, why) = (failed[0]["payer"].as_str().unwrap().replace(' ', "%20"), failed[0]["detail"].as_str().unwrap());
+    assert_eq!(every_row(&w, &format!("{find}&cause={why}&saved=false&search={who}"), "failed").await.0.len(), 1);
+    assert_eq!(every_row(&w, &format!("{find}&saved=true"), "failed").await.0.len(), 0);
+    let (owes, _) = every_row(&w, &format!("{find}&search={who}"), "owed").await;
+    assert_eq!((owes.len(), sum_of(&owes)), (1, 12_900));
+    for (path, status) in [
+        ("number=owed&search=129.00", 422),
+        ("number=owed&way=card", 422),
+        ("number=billed&cause=expired", 422),
+        ("number=collected&code=clearing", 422),
+        ("number=nothing", 422),
+        ("number=collected&search=!!", 422),
+    ] {
+        assert_eq!(w.desk.get(&format!("/v1/money/lines?{find}&{path}")).await.status.as_u16(), status, "{path}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_month_is_unusual_when_none_of_the_months_before_was_like_it(pool: PgPool) {
+    let w = world(app(pool), &[""]).await;
+    let this = month().0 - chrono::Months::new(1);
+    // Months of written off debts, the oldest first, and the one that is asked for last.
+    for (back, amount) in [(7, 900), (6, 1_100), (5, 1_000), (4, 1_050), (3, 950), (2, 1_000), (1, 980), (0, 1_300)] {
+        sqlx::query("INSERT INTO billing.money_change (club_id, day, known_on, currency, code, kind, amount_minor, lines) VALUES ($1, $2, $2, 'USD', 'receivable', 'write_off', $3, 1), ($1, $2, $2, 'USD', 'receivable', 'invoice', 1000, 1)")
+            .bind(w.club)
+            .bind(this - chrono::Months::new(back))
+            .bind(-amount)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+    let last = this + chrono::Months::new(1) - chrono::Days::new(1);
+    let said = w.get(&format!("/v1/money?scope=club:{}&from={this}&to={last}", w.club)).await;
+    assert_eq!(part(&said["owed"], "written_off")["unusual"], true, "none was as far from 1,000");
+    assert_eq!(part(&said["owed"], "billed")["unusual"], false);
+    let half = w.get(&format!("/v1/money?scope=club:{}&from={this}&to={}", w.club, this + chrono::Days::new(9))).await;
+    assert_eq!(part(&half["owed"], "written_off")["unusual"], Value::Null, "a part of a month is not held against whole ones");
+    assert_eq!(
+        (half["before_from"].clone(), half["before_to"].clone()),
+        (json!(this - chrono::Months::new(1)), json!(this + chrono::Days::new(9) - chrono::Months::new(1)))
+    );
+    let short = &half["owed"];
+    let earlier = w.get(&format!("/v1/money?scope=club:{}&from={}&to={}", w.club, this - chrono::Months::new(1), this - chrono::Days::new(1))).await;
+    assert_eq!(short["before_start_minor"], earlier["owed"]["start_minor"], "the days between the two are not left out");
 }

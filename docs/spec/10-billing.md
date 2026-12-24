@@ -48,7 +48,11 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 | `owed` | What payers owe | Billed, credit notes, sold on account at a desk, paid with money, with credit and with gift cards, owed again, written off, brought over |
 | `held` | Money that was taken and is not in the bank | Collected, given back, taken and won back in disputes, reached the bank, fees, differences |
 
-Every part opens to its rows with `GET /v1/money/lines`, and `GET /v1/money/by/{what}` tells the parts apart by club, plan, way of paying or provider account. Amounts are never added across currencies. Someone who may see some clubs gets the sums of these, and `whole` is false.
+Every part opens to its rows with `GET /v1/money/lines`, and `GET /v1/money/by/{what}` tells the parts apart by club, plan, way of paying or provider. Amounts are never added across currencies. Someone who may see some clubs gets the sums of these, and `whole` is false.
+
+Three more names open to rows: `owed` for who owes something at the end of the last day, `held` for every payment that is not in the bank by then, and `failed` for each bill that was declined. The rows can be searched by payer, invoice, reference and amount. `held_by` says where the money on its way is.
+
+The time before is the month before for a whole month, and the same days of the month before for the first days of a month. `unusual` is true when a month is further from the middle of the twelve months before it than any of those months was. It is null with less than six months to compare.
 
 `bills` is another question: how much of the bills made in these days is paid by now, whenever the money came. `GET /v1/money/not-paid` says why payments were declined and how much of that was paid later.
 

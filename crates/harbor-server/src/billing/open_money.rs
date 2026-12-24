@@ -112,6 +112,8 @@ pub struct OpenKind {
     pub count: i64,
     /// How many of them no one takes care of.
     pub nobody: i64,
+    /// Since when the oldest of them is open.
+    pub oldest: DateTime<Utc>,
     /// How many have no amount, so that they are in no sum.
     pub without_amount: i64,
     #[schema(value_type = Vec<OpenSum>)]
@@ -172,10 +174,10 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<OpenFi
     }
     let all = format!("WITH open AS MATERIALIZED ({OPEN}), known AS ({WITH_WHO})");
     let mut kinds: Vec<OpenKind> = sqlx::query_as(fixed(format!(
-        "{all} SELECT kind, sum(n)::bigint AS count, sum(nobody)::bigint AS nobody, sum(n) FILTER (WHERE amount IS NULL)::bigint AS without_amount,
+        "{all} SELECT kind, sum(n)::bigint AS count, sum(nobody)::bigint AS nobody, min(oldest) AS oldest, sum(n) FILTER (WHERE amount IS NULL)::bigint AS without_amount,
            coalesce(jsonb_agg(jsonb_build_object('currency', currency, 'amount_minor', amount) ORDER BY currency) FILTER (WHERE amount IS NOT NULL), '[]') AS sums
-         FROM (SELECT kind, currency, count(*) AS n, count(*) FILTER (WHERE staff_id IS NULL) AS nobody, sum(amount)::bigint AS amount
-             FROM (SELECT kind, currency, staff_id, CASE WHEN currency IS NOT NULL THEN amount_minor END AS amount FROM known) y GROUP BY kind, currency, amount IS NULL) x GROUP BY kind"
+         FROM (SELECT kind, currency, count(*) AS n, count(*) FILTER (WHERE staff_id IS NULL) AS nobody, min(since) AS oldest, sum(amount)::bigint AS amount
+             FROM (SELECT kind, currency, staff_id, since, CASE WHEN currency IS NOT NULL THEN amount_minor END AS amount FROM known) y GROUP BY kind, currency, amount IS NULL) x GROUP BY kind"
     )))
     .bind(&clubs)
         .bind(q.closed)
