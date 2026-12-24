@@ -51,6 +51,8 @@ const LATER: i64 = 2 * PRICE;
 #[derive(Clone, Copy, Debug)]
 pub enum Before {
     Memberships,
+    /// Who pays a part of them.
+    Parts,
     Freezes,
     PriceChanges,
 }
@@ -59,6 +61,7 @@ impl Before {
     fn table(self) -> &'static str {
         match self {
             Self::Memberships => "memberships.membership",
+            Self::Parts => "billing.split",
             Self::Freezes => "memberships.membership_freeze",
             Self::PriceChanges => "memberships.brought_price",
         }
@@ -153,18 +156,36 @@ impl World {
 
     /// Somebody who has just signed in says that Harbor charges for everything that waits.
     pub async fn says_yes(&self, who: usize, path: &str) -> Result<()> {
-        let choices: Vec<Value> = self.waits_in(path).await?.iter().map(|w| json!({ "number": w["number"], "other": w["other"], "same": false })).collect();
-        ensure!(!choices.is_empty(), "nothing waits in this import, so nobody was asked");
+        ensure!(!self.waits_in(path).await?.is_empty(), "nothing waits in this import, so nobody was asked");
+        self.answers(who, path, false).await
+    }
+
+    /// The same, or that each one is what Harbor has under another number.
+    pub async fn answers(&self, who: usize, path: &str, same: bool) -> Result<()> {
+        let waits = self.waits_in(path).await?;
+        let choices: Vec<Value> = waits.iter().map(|w| json!({ "number": w["number"], "other": w["other"], "same": same })).collect();
+        if choices.is_empty() {
+            return Ok(());
+        }
         self.post_as(who, &format!("{path}/arrivals"), json!({ "choices": choices })).await?.done()?;
         self.import_becomes(path, &["ready"]).await?;
         let left = self.waits_in(path).await?;
-        ensure!(left.is_empty(), "somebody said yes to everything, and these still wait: {left:?}");
+        ensure!(left.is_empty(), "somebody answered for everything, and these still wait: {left:?}");
         Ok(())
     }
 
     /// Presses Load. Gives whether Harbor took it.
     pub async fn presses_load(&self, who: usize, path: &str) -> Result<bool> {
-        let said = self.send(who, "POST", &format!("{path}/load"), &[World::fresh_key()], Some(json!({}))).await?;
+        self.presses_load_and(who, path, json!({})).await
+    }
+
+    /// The same, and the file wins over what was changed in Harbor since.
+    pub async fn presses_load_over(&self, who: usize, path: &str) -> Result<bool> {
+        self.presses_load_and(who, path, json!({ "overwrite": true })).await
+    }
+
+    async fn presses_load_and(&self, who: usize, path: &str, choice: Value) -> Result<bool> {
+        let said = self.send(who, "POST", &format!("{path}/load"), &[World::fresh_key()], Some(choice)).await?;
         if !said.went()? {
             eprintln!("the load was refused: {}", said.body["detail"]);
             return Ok(false);
@@ -233,42 +254,51 @@ impl World {
     }
 
     /// Loads until just before this file of the export, and there the power goes, or on AWS the function is stopped
-    /// at its time limit. Harbor is started again, and the load gets no further until it may.
-    pub async fn is_stopped_in_a_load(&mut self, path: &str, file: Before) -> Result<Standing> {
-        let standing = self.stands_before(file).await?;
+    /// at its time limit. A server is started again, and there the database has no room for what comes next, so
+    /// the load stops for good until somebody presses again. On AWS nobody gets the message for now.
+    pub async fn is_stopped_in_a_load(&mut self, path: &str, file: Before) -> Result<()> {
+        let mut standing = self.stands_before(file).await?;
         if let Some(cloud) = self.cloud() {
             cloud.quiet().await?;
-            // Whoever is given the message next would only stand there as well.
             cloud.stop_before_saving(0, true);
             cloud.stop("worker", Duration::from_secs(20));
         }
         ensure!(self.presses_load(FINANCE, path).await?, "the load did not begin");
         let there = self.who_stands(file, Duration::from_secs(60)).await?;
         ensure!(!there.is_empty(), "the load never came to {file:?}, so it was not stopped there");
-        match self.cloud() {
-            Some(cloud) => {
-                let mut on = 0;
-                while !cloud.keeps_one_away() {
-                    on += 1;
-                    ensure!(on < 600, "the function that loads was not stopped at its time limit");
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
+        if let Some(cloud) = self.cloud() {
+            let mut on = 0;
+            while !cloud.keeps_one_away() {
+                on += 1;
+                ensure!(on < 600, "the function that loads was not stopped at its time limit");
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            None => self.power_cut().await?,
+            // The database notices that it is gone.
+            self.hang_up(&there).await?;
+            standing.goes_on().await?;
+        } else {
+            self.power_cut().await?;
+            self.hang_up(&there).await?;
+            let no_room = format!(
+                "CREATE FUNCTION public.no_room() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'this story has no room for it' USING ERRCODE = '53100'; END $$;
+                 CREATE TRIGGER no_room BEFORE INSERT ON {} FOR EACH ROW EXECUTE FUNCTION public.no_room()",
+                file.table()
+            );
+            sqlx::raw_sql(sqlx::AssertSqlSafe(no_room)).execute(&mut *standing.0).await?;
+            standing.0.commit().await?;
+            self.start().await?;
+            self.import_becomes(path, &["failed"]).await?;
         }
-        // The database notices that they are gone, which here would only be when it may go on.
-        self.hang_up(&there).await?;
-        self.start().await?;
-        let state = string(&self.get(path).await?, "/state");
-        ensure!(state != "done", "the load is over, so there is no half of it");
-        Ok(standing)
+        let now = self.get(path).await?;
+        ensure!(now["state"] != "done", "the load is over, so there is no half of it: {now}");
+        Ok(())
     }
 
-    /// What a load stood before is there again, and it goes on to its end.
-    pub async fn goes_on_loading(&self, path: &str, standing: Standing) -> Result<()> {
-        standing.goes_on().await?;
-        if let Some(cloud) = self.cloud() {
-            cloud.hand_on();
+    /// What stopped the load is over, and it goes on to its end.
+    pub async fn goes_on_loading(&self, path: &str) -> Result<()> {
+        match self.cloud() {
+            Some(cloud) => cloud.hand_on(),
+            None => drop(sqlx::raw_sql("DROP FUNCTION public.no_room CASCADE").execute(&self.pool).await?),
         }
         self.is_loaded(FINANCE, path).await?;
         self.quiet().await
@@ -357,7 +387,7 @@ impl World {
         self.told[n].owed_besides += amount;
     }
 
-    async fn everybody_paid(&self, owe: [i64; 3]) -> Result<()> {
+    pub async fn everybody_paid(&self, owe: [i64; 3]) -> Result<()> {
         self.nobody_paid_too_much(owe, "The files were loaded to their end.").await?;
         for (n, owes) in owe.into_iter().enumerate() {
             let paid = self.paid_in_all(n).await?;

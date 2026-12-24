@@ -40,12 +40,12 @@ async fn a_load_goes_on_after_the_power_was_cut_anywhere() -> Result<()> {
 async fn billed_from_half_a_file(file: Before) -> Result<()> {
     let mut w = World::with_three_payers().await?;
     let path = w.children_are_agreed_to().await?;
-    let standing = w.is_stopped_in_a_load(&path, file).await?;
+    w.is_stopped_in_a_load(&path, file).await?;
     let billed = w.bills_unless_told_to_wait().await?;
     eprintln!("the load stood before {file:?}, and the month was {}", if billed { "billed" } else { "not billed" });
     w.nobody_paid_too_much(MARCH, &format!("Harbor billed them while the load stood before {file:?}, and had not read that Bea is frozen or Cal is free"))
         .await?;
-    w.goes_on_loading(&path, standing).await?;
+    w.goes_on_loading(&path).await?;
     w.nothing_came_twice(6).await?;
     w.children_are_billed_once().await
 }
