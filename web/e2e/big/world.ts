@@ -121,6 +121,31 @@ const priced = records.filter((r) => ["plan", "pack", "service", "fee", "retail"
   return { id: r.id, kind: r.kind, name: r.name, where: r.where, club: r.club, club_ids: r.clubs, every: r.every, lowest_minor: Math.min(...paid), highest_minor: Math.max(...paid), currency: r.currency, currencies: 1, prices: paid.length, clubs: paid.length, missing: all.length - paid.length, next_on: r.changes_on ?? (dated ? "2027-03-01" : null) };
 });
 
+/** Everyone who signs in to Harbor: 6,000 people, most of them at one club. */
+const jobs = ["Front desk", "Front desk", "Front desk", "Coach", "Coach", "Club manager", "Membership adviser", "Finance", "Maintenance"];
+const roleIds = ["role-desk", "role-desk", "role-desk", "role-coach", "role-coach", "role-manager", "role-sales", "role-finance", "role-care"];
+const byName = <T extends { name: string }>(rows: T[]) => { const last = (s: string) => s.replace(/^\S+ /, ""); return rows.sort((a, b) => a.name.localeCompare(b.name) || last(a.name).localeCompare(last(b.name))); };
+export const staff = byName(Array.from({ length: 6000 }, (_, n): Row & { name: string } => {
+  const name = `${of(givens, h(n, 61))} ${of(bases, h(n, 62))}`, own = of(clubs, h(n, 63)), job = h(n, 64) % jobs.length, wide = n % 97 === 5, area = !wide && n % 23 === 7 ? clubs.filter((c) => c.region === own.region) : [own];
+  const status = n % 131 === 9 ? "waiting" : n % 71 === 11 ? "invited" : n % 29 === 13 ? "off" : "active", held = status !== "waiting";
+  return {
+    id: `staff-${n}`, name, email: `${name.replaceAll(" ", ".").toLowerCase()}@tidewater.example.com`, number: n % 9 ? String(20_000 + n) : null, status, problem: n === 47 ? "The password account could not be made" : null, two_step: status === "invited" ? null : n % 7 !== 2, version: 1,
+    last_seen_at: status === "invited" ? null : `${day(status === "off" ? 40 + (h(n, 65) % 400) : h(n, 65) % 9)}T14:20:00Z`, last_seen: status === "invited" ? null : day(status === "off" ? 40 + (h(n, 65) % 400) : h(n, 65) % 9),
+    every_club: held && wide, clubs: !held || wide ? [] : area.map((c) => c.id), role_id: held ? [roleIds[job]] : [],
+    roles: held ? [{ id: roleIds[job], name: jobs[job], by_group: n % 5 === 1, club_count: wide ? null : area.length, clubs: wide ? [] : area.slice(0, 3).map((c) => ({ id: c.id, name: c.name })) }] : [],
+  };
+}));
+const taught = ["Yoga", "Swimming", "Cycling", "Strength", "Tennis", "Pilates", "First aid", "Lifeguard"];
+/** Everyone who teaches: 4,200 people. */
+export const teachers = byName(Array.from({ length: 4200 }, (_, n): Row & { name: string } => {
+  const own = of(clubs, h(n, 71)), at = [own, ...(n % 3 ? [] : clubs.filter((c) => c.region === own.region && c.id !== own.id).slice(0, 1 + (n % 4)))], status = n % 37 === 5 ? "left" : "active";
+  const qualifications = n % 53 === 9 ? [] : Array.from({ length: 1 + (h(n, 72) % 3) }, (_, k) => ({ qualification_id: `q-${n}-${k}`, name: of(taught, h(n, 73) + k * 3), level: 1, expires_on: (n + k) % 4 ? day(12 - (h(n + k, 74) % 700)) : null }));
+  return {
+    id: `coach-${n}`, name: `${of(givens, h(n, 75))} ${of(bases, h(n, 76))}`, number: String(4000 + n), has_photo: false, status, staff_user_id: n % 4 ? `staff-${n}` : null, signs_in: n % 4 > 0, next_week: status === "left" ? 0 : h(n, 77) % 19, version: 1,
+    club_ids: at.map((c) => c.id), clubs: at.slice(0, 3).map((c) => ({ id: c.id, name: c.name })), club_count: at.length, qualifications, runs_out: qualifications.flatMap((q) => q.expires_on ?? []).sort()[0] ?? null,
+  };
+}));
+
 /** One list: how many there are, the row of a number, and the words that are looked in. */
 const lists: Record<string, { n: number; row: (i: number) => Row; sorted?: string; words: (r: Row) => string; sums?: string[] }> = {
   people: { n: PEOPLE, row: person, sorted: "name", words: (r) => `${r.name} ${r.number} ${r.phone} ${r.email} ${r.club}` },
@@ -129,6 +154,8 @@ const lists: Record<string, { n: number; row: (i: number) => Row; sorted?: strin
   plans: { n: plans.length, row: (i) => plans[i]!, words: (r) => `${r.name} ${r.number} ${r.where}`, sums: ["billed_minor"] },
   content: { n: records.length, row: (i) => records[i]!, words: (r) => String(r.name) },
   prices: { n: priced.length, row: (i) => priced[i]!, words: (r) => String(r.name) },
+  staff: { n: staff.length, row: (i) => staff[i]!, sorted: "name", words: (r) => `${r.name} ${r.email} ${r.number}` },
+  instructors: { n: teachers.length, row: (i) => teachers[i]!, sorted: "name", words: (r) => `${r.name} ${r.number}` },
   "club-hours": { n: hours.length, row: (i) => hours[i]!, words: (r) => String(r.name) },
 };
 const fieldOf: Record<string, string> = { lowest: "lowest_minor", highest: "highest_minor", owes: "owes_minor", price: "amount_minor", last_visit: "visit", billed: "billed_minor" };
@@ -137,7 +164,7 @@ const kept = new Map<string, Int32Array>();
 function test(where: string) {
   const [f = "", op = "", ...rest] = where.split(":"), v = rest.join(":"), any = new Set(v.split(",").map(decodeURIComponent)), field = fieldOf[f] ?? f;
   return (r: Row) => {
-    const x = r[field] ?? (f === "plan_id" ? r.plan_ids : f === "club_id" ? (Array.isArray(r.clubs) ? r.clubs : r.club_ids) : undefined), all = Array.isArray(x) ? (x as unknown[]) : [x];
+    const x = r[field] ?? (f === "plan_id" ? r.plan_ids : f === "club_id" ? (r.club_ids ?? r.clubs) : undefined), all = Array.isArray(x) ? (x as unknown[]) : [x];
     if (op === "any") return all.some((y) => any.has(String(y)));
     if (op === "none") return !all.some((y) => any.has(String(y)));
     if (op === "over") return Number(x) > Number(v);
@@ -157,7 +184,7 @@ function fits(name: string, q: URLSearchParams, may: Set<string> | null): Int32A
   const at = scope?.startsWith("club:") ? new Set([scope.slice(5)]) : scope?.startsWith("region:") ? new Set(regionRows.find((r) => r.id === scope.slice(7))?.clubs) : may;
   const tests = where.map(test), out: number[] = [];
   for (let i = 0; i < list.n; i++) {
-    const r = list.row(i), its = (Array.isArray(r.clubs) ? r.clubs : r.club_ids) as string[] | undefined;
+    const r = list.row(i), its = (r.club_ids ?? r.clubs) as string[] | undefined;
     if (name === "unpaid" && !r.owes_minor) continue;
     if (at && !(its ? !its.length || its.some((c) => at.has(c)) : at.has(r.club_id as string))) continue;
     if (!tests.every((t) => t(r))) continue;
@@ -333,6 +360,7 @@ export function answer(method: string, address: string, body: string | null, rol
   }
   if (path.startsWith("find/")) return found(path.slice(5), q, seen, may);
   if (path === "schedule/setup") return ok(setup);
+  if (path === "cover") return ok([]);
   if (path === "instructors") return ok(coaches.map((c) => ({ id: c.id, name: c.name, club_ids: ["club-0-3", "club-0-0"], state: "active", qualifications: [], hours: [], has_photo: false, next_week: 6, bio: null, staff_user_id: null, version: 1 })));
   if (path === "schedule") return ok({ club_id: q.get("club_id"), sessions: [], holds: [], busy: [], now_local: `${NOW}T17:52`, open_covers: 0, open_rentals: 0, planned: 0, time_zone: "America/New_York" });
   if (path === "signature-rules" && method === "POST") return ok({ ...rules[0]!, ...sent(), id: "rule-1", state: "draft", signed: 0, changed_by: who.name, changed_at: `${NOW}T22:52:00Z`, version: 1 }, 201);

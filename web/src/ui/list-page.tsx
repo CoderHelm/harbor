@@ -36,7 +36,7 @@ type Its<T> = {
   /** What the panel shows of the open row. */ panel?: (row: T, close: () => void) => ReactNode;
   empty: { title: string; children?: ReactNode; action?: ReactNode };
   /** Conditions that always hold. */ always?: string[];
-  /** Pages of the same kind that are not this list. They stand among the views. */ besides?: { name: string; to: string; later?: boolean }[];
+  /** Pages of the same kind that are not this list. They stand among the views. */ besides?: { name: string; to: string; waits?: number; later?: boolean }[];
   /** The same, before the views. */ ahead?: { name: string; to: string }[];
   /** Whether one can go to a letter or a day of a list that is too long to look through. */ jump?: boolean;
 };

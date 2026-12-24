@@ -97,8 +97,36 @@ test("a server that cannot do things to many shows no button for it", async ({ p
   await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(0);
 });
 
+test("one of 6,000 staff is found by name, and who waits for a role is one view", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/settings/staff");
+  await expect(row(page, 1).locator(".lead a")).toBeVisible();
+  await expect(grid(page)).toHaveAttribute("aria-rowcount", "6001");
+  await page.getByRole("link", { name: "No role yet" }).click();
+  await expect(row(page, 1)).toContainText("No role yet");
+  const name = (await row(page, 1).locator(".lead a").textContent())!;
+  await row(page, 1).locator(".lead a").click();
+  await expect(panel(page)).toContainText("so they see nothing");
+  await page.goto("/settings/staff");
+  await page.getByRole("searchbox", { name: "Search people" }).fill(name);
+  await expect(row(page, 1).locator(".lead a")).toHaveText(name);
+});
+
+test("coaches open on those who teach, with cover and hours beside them", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/coaches");
+  await expect(row(page, 1).locator(".lead a")).toBeVisible();
+  const views = page.getByRole("navigation", { name: "Views" });
+  await expect(views.getByRole("link")).toHaveText(["Everyone", "Cover", "Hours and pay"]);
+  await views.getByRole("button", { name: "Views" }).click();
+  await page.getByRole("option", { name: "No longer teach" }).click();
+  await row(page, 1).locator(".lead a").click();
+  await expect(panel(page)).toContainText("No longer teaches");
+});
+
 const seen: [string, string, ((page: Page) => Promise<unknown>)?][] = [
   ["products", "/plans"], ["prices with a panel", "/prices", (p) => p.locator(".row .lead a").first().click()], ["club hours", "/settings/club-hours"],
+  ["staff", "/settings/staff"], ["staff with a panel", "/settings/staff?view=waiting", (p) => p.locator(".row .lead a").first().click()], ["coaches", "/coaches"], ["coaches with a panel", "/coaches?view=runs_out", (p) => p.locator(".row .lead a").first().click()],
   ["members", "/members"], ["members with a panel", "/members?own=1&search=mateo+abara+north+shore", (p) => p.locator(".row .lead a").first().click()], ["unpaid", "/owed"],
   ["unpaid with a panel", "/owed?own=1&search=mateo+abara+north+shore", async (p) => { await p.locator(".row .lead a").first().click(); await p.getByRole("button", { name: "Take payment" }).waitFor(); }], ["who to call", "/owed?filter=person"],
 ];
