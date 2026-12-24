@@ -468,6 +468,57 @@ async fn says(p: &Place, who: Uuid, purpose: &str, agreed: bool) {
     p.made(&format!("/v1/people/{who}/consents"), json!({ "channel": "email", "purpose": purpose, "agreed": agreed, "how": "Said at the desk" })).await;
 }
 
+async fn says_to_photos(p: &Place, who: Uuid, agreed: bool) {
+    sqlx::query(
+        "INSERT INTO privacy.consent (id, person_id, about, agreed, wording_id, how, given_by_id, actor)
+         SELECT $1, $2, 'photo', $3, id, 'Said at the desk', $2, '{}' FROM privacy.wording WHERE about = 'photo'",
+    )
+    .bind(Uuid::now_v7())
+    .bind(who)
+    .bind(agreed)
+    .execute(&p.app.pool)
+    .await
+    .unwrap();
+}
+
+/// Consent, limits and requests of the record that goes are about the one that stays. Nobody is less limited than before.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn privacy_follows_a_merge(pool: PgPool) {
+    let p = place(pool).await;
+    let other = twice(&p).await;
+    says_to_photos(&p, other, false).await;
+    says_to_photos(&p, p.ada, true).await;
+    for (who, what) in [(p.ada, "news"), (other, "news"), (other, "use")] {
+        sqlx::query("INSERT INTO privacy.limit_on (id, person_id, what, why, made_by) VALUES ($1, $2, $3, 'Asked for it', '{}')")
+            .bind(Uuid::now_v7())
+            .bind(who)
+            .bind(what)
+            .execute(&p.app.pool)
+            .await
+            .unwrap();
+    }
+    // Somebody agreed to erase one record after looking at that one only.
+    let erasure = Uuid::now_v7();
+    sqlx::query("INSERT INTO privacy.erasure (id, person_id, why, asked_by) VALUES ($1, $2, 'x', '{}')")
+        .bind(erasure)
+        .bind(other)
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
+    let both = p.staff.get(&format!("/v1/people/{}/merge/{other}", p.ada)).await.body;
+    assert!(both["stops"][0]["text"].as_str().unwrap().contains("is being erased"), "{both}");
+    sqlx::query("UPDATE privacy.erasure SET stopped_at = now()").execute(&p.app.pool).await.unwrap();
+
+    made_one(&p, other).await;
+    let agreed: bool = p.one("SELECT agreed FROM privacy.consent WHERE about = 'photo' ORDER BY id DESC LIMIT 1").await;
+    let whose: i64 = p.one("SELECT count(DISTINCT (person_id, given_by_id)) FROM privacy.consent WHERE given_by_id IS NOT NULL").await;
+    assert_eq!((agreed, whose), (false, 1));
+    for what in ["news", "use"] {
+        let limited: bool = sqlx::query_scalar("SELECT privacy.limited($1, $2)").bind(p.ada).bind(what).fetch_one(&p.app.pool).await.unwrap();
+        assert!(limited, "{what}");
+    }
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_moves_to_another_person_without_a_merge(pool: PgPool) {
     let p = place(pool).await;
@@ -475,6 +526,7 @@ async fn nothing_moves_to_another_person_without_a_merge(pool: PgPool) {
     comes_and_buys(&p, other).await;
     signs_a_paper(&p, other).await;
     says(&p, other, "news", true).await;
+    says_to_photos(&p, other, true).await;
     let mut moved = Vec::new();
     for sql in [
         "UPDATE documents.document SET person_id = $1",
@@ -483,6 +535,8 @@ async fn nothing_moves_to_another_person_without_a_merge(pool: PgPool) {
         "UPDATE desk.sale SET person_id = $1",
         "UPDATE desk.sale_payment SET account_id = (SELECT id FROM billing.account WHERE person_id = $1)",
         "UPDATE messages.consent SET person_id = $1",
+        "UPDATE privacy.consent SET person_id = $1",
+        "UPDATE privacy.consent SET given_by_id = $1",
         "UPDATE documents.document SET person_id = $1, signed_name = 'X'",
     ] {
         let mut tx = p.app.pool.begin().await.unwrap();

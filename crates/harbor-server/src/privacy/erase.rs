@@ -158,6 +158,20 @@ async fn look(db: &mut PgConnection, person: Uuid) -> Result<Erasing> {
             until => stays.push(ErasureStays { what, rows: 1, why: "It may be needed when there is a claim.".into(), until }),
         }
     }
+    // An import that waits for staff has files nobody has looked through yet. They go a week after the last work on it.
+    let waiting: Vec<(String, i64, NaiveDate)> = sqlx::query_as(
+        "SELECT b.name, count(*), (b.updated_at + interval '8 days')::date FROM platform.import_batch b JOIN platform.import_file f ON f.batch_id = b.id
+         WHERE b.files_removed_at IS NULL AND b.state NOT IN ('done', 'failed') AND b.created_at < coalesce($1, now()) GROUP BY b.id ORDER BY b.id",
+    )
+    .bind(erased_at)
+    .fetch_all(&mut *db)
+    .await?;
+    stays.extend(waiting.into_iter().map(|(name, rows, until)| ErasureStays {
+        what: format!("Files of the import {name}"),
+        rows,
+        why: "The import has not ended, and its files may name them. Harbor does not load their row.".into(),
+        until: Some(until),
+    }));
     let elsewhere = sqlx::query_as(
         "SELECT w.id, w.what, w.note, w.done_by->>'name' AS done_by, w.done_at FROM privacy.elsewhere w JOIN privacy.erasure e ON e.id = w.erasure_id WHERE e.person_id = ANY($1) ORDER BY w.id",
     )
