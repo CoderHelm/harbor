@@ -5,6 +5,7 @@
 //! into a folder in Harbor's own format, which is then checked and loaded like any other.
 //! Nothing is filled in quietly: what the files do not say is asked, or refused with a reason.
 
+mod bank;
 mod convert;
 mod fields;
 mod guess;
@@ -15,6 +16,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+pub use bank::{bank_column, bank_numbers};
 pub use convert::{Converted, Example, Need, Review, Skipped, Unknown, convert, review};
 pub use fields::{Field, FieldKind, SUBJECTS, Subject, SubjectSpec, choices, field, fields};
 pub use guess::{guess, reuse};

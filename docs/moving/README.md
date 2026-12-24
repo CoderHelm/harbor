@@ -81,4 +81,5 @@ Press **Try it with invented files** under **Move data**. You get the exports of
 
 - [Timeline of a move](how-long-it-takes.md)
 - [What to ask for](what-to-ask-for.md), with a letter you can send today
+- [Connect the app you use today](your-app.md), if it gives out a key. Harbor reads it over the web
 - [Connect your current system](connect.md), if you may read its database. Nobody has to make files then

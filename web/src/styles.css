@@ -71,7 +71,7 @@ code, .code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 /* A table under a heading has the line already */
 .section > header + table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .section > header + table.headed > thead { position: static; width: auto; height: auto; clip-path: none; overflow: visible; } .headed thead th { padding-top: 14px; border-color: var(--line); }
 .section > header + :is(p, form, div) { margin-top: 16px; } table + .section { margin-top: 44px; }
-.facts > div { display: grid; grid-template-columns: 160px minmax(0, 1fr); border-bottom: 1px solid var(--line); } .facts :is(dt, dd) { padding: 14px 0; } .facts dt { padding-right: 16px; color: var(--mute); } .facts dd { color: var(--ink); overflow-wrap: anywhere; }
+.facts > div { display: grid; grid-template-columns: 200px minmax(0, 1fr); border-bottom: 1px solid var(--line); } .facts :is(dt, dd) { padding: 14px 0; } .facts dt { padding-right: 16px; color: var(--mute); } .facts dd { color: var(--ink); overflow-wrap: anywhere; }
 .aside { overflow-wrap: anywhere; } .aside + .aside { margin-top: 28px; } .aside h3 { margin-bottom: 6px; } .aside li + li { margin-top: 2px; } .may { margin-top: 8px; } .aside a:not(.link) { color: inherit; font-weight: 400; } .aside a:not(.link):hover { text-decoration: underline; text-underline-offset: 3px; }
 .now { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 44px; padding: 22px 24px; border: 1px solid var(--edge); border-radius: 10px; } .now p { color: var(--mute); }
 .sum > div { display: flex; justify-content: space-between; gap: 24px; padding: 8px 0; } .sum dt { color: var(--mute); } .sum dd { white-space: nowrap; } .sum > :last-child { margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--ink); font-weight: 600; } .sum > :last-child dt { color: var(--ink); }
@@ -155,7 +155,7 @@ dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px);
   .person { gap: 16px; } .person .initials { width: 64px; height: 64px; font-size: 1.25rem; } .person > div:not(.actions) { flex: 1 0 calc(100% - 80px); }
   .views { margin-inline: -20px; padding-inline: 20px; } .views a { padding-top: 10px; padding-bottom: 8px; }
   .columns { grid-template-columns: minmax(0, 1fr); gap: 0; } .section, .now { margin-bottom: 36px; } .section > header { flex-wrap: wrap; gap: 4px 24px; }
-  .facts > div { grid-template-columns: 120px minmax(0, 1fr); } .now { flex-wrap: wrap; padding: 18px; } .now .actions, .now .button { width: 100%; }
+  .now { flex-wrap: wrap; padding: 18px; } .now .actions, .now .button { width: 100%; }
   .button.small, .link { min-height: 40px; } .links { align-items: center; } .search > input[type] { width: 100%; } .search select { flex: 1; }
   /* A row is its name, and at the right the one thing most needed */
   .list :is(td, thead th):not(:first-child, .phone) { display: none; } .list tbody > tr > * { padding-block: 14px; } .list tbody th { min-width: 0; } .list .phone { text-align: right; padding-right: 0; white-space: nowrap; } .list .phone small { white-space: normal; } .list .phone.wraps { width: 50%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
@@ -163,5 +163,7 @@ dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px);
   dialog, dialog.large { width: 100%; max-width: none; margin: auto 0 0; border-width: 1px 0 0; border-radius: 10px 10px 0 0; } .dialog > header { padding: 20px 12px 0 20px; } .dialog-body { padding: 16px 20px 20px; } .dialog footer { flex-direction: column-reverse; } .palette { width: 100%; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; } .palette ul { max-height: calc(100dvh - 60px); }
   .drawer { width: 100%; border: 0; z-index: 7; } .toast { width: calc(100vw - 32px); } .toast p { flex: 1; } .finish { flex-direction: column; align-items: stretch; gap: 10px; } .finish .button { flex: 1; } body:has(.finish) .toast { bottom: 128px; }
 }
+@media (max-width: 767px) { .facts > div { grid-template-columns: 144px minmax(0, 1fr); } }
+@media (min-width: 768px) { :is(aside, dialog) .facts > div { grid-template-columns: 160px minmax(0, 1fr); } }
 @media (max-width: 480px) { .two { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; transition: none !important; } .spinner { animation-duration: 2s !important; } }

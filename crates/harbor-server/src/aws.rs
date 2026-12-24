@@ -115,18 +115,24 @@ async fn files_of(config: &aws_config::SdkConfig, bucket: &str, role: &str, team
     Files::Bucket { client: aws_sdk_s3::Client::from_conf(config), bucket: bucket.into(), kept: String::new(), lists: false }
 }
 
+/// Whether a team writes files of this kind itself.
+fn may_write(kind: &str) -> bool {
+    !matches!(kind, "directory/answers" | "directory/public" | "reading/answers" | "reading/public" | "reading/parts" | "incoming")
+}
+
 fn only_its_own(bucket: &str, team: uuid::Uuid) -> Value {
     let place = |kind: &str| match kind {
         "directory/public" | "reading/public" => format!("arn:aws:s3:::{bucket}/{kind}/{team}.json"),
         _ => format!("arn:aws:s3:::{bucket}/{kind}/{team}/*"),
     };
-    // The directory and the reader write these, and nobody else may answer for them. Each place stands here
-    // once, because AWS takes no policy of more than 2,048 characters.
-    let (answers, its): (Vec<&str>, Vec<&str>) =
-        TEAM_KINDS.iter().copied().partition(|k| ["/answers", "/public", "incoming"].iter().any(|end| k.ends_with(end)));
+    // The directory function and the reader write the answers, and nobody else may answer for them. Each place
+    // stands here once, and the reader's as one, because AWS takes no policy of more than 2,048 characters.
+    let (theirs, its): (Vec<&str>, Vec<&str>) = TEAM_KINDS.iter().copied().partition(|k| !may_write(k));
     let places = |kinds: Vec<&str>| kinds.into_iter().map(place).collect::<Vec<_>>();
+    let mut answers = places(theirs.into_iter().filter(|k| !k.starts_with("reading/")).collect());
+    answers.push(format!("arn:aws:s3:::{bucket}/reading/*/{team}*"));
     json!({ "Version": "2012-10-17", "Statement": [
-        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": places(answers) },
+        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": answers },
         { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": places(its) },
     ] })
 }
@@ -669,15 +675,15 @@ mod tests {
         let bucket = "h".repeat(63);
         let policy = only_its_own(&bucket, team);
         let places = |n: usize| policy["Statement"][n]["Resource"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect::<Vec<_>>();
-        assert_eq!((places(0).len(), places(1).len()), (5, TEAM_KINDS.len() - 5));
-        assert!(!places(1).iter().any(|p| p.contains("answers") || p.contains("public") || p.contains("incoming")));
-        assert!(
-            places(0).iter().all(|p| p.contains("answers") || p.contains("public") || p.contains("incoming"))
-                && !policy["Statement"][0]["Action"].to_string().contains("Put")
-        );
+        let of = |kind: &str| format!("arn:aws:s3:::{bucket}/{kind}/{team}");
+        assert_eq!(places(0), [of("directory/answers") + "/*", of("directory/public") + ".json", of("incoming") + "/*", of("reading/*") + "*"]);
+        assert!(!policy["Statement"][0]["Action"].to_string().contains("Put"));
+        // Never the answers, the public keys or what was brought.
+        let written = ["imports", "exports", "jobs", "moves", "photos", "images", "events", "directory/requests", "reading/requests"];
+        assert_eq!(places(1), written.map(|k| of(k) + "/*"));
         for place in places(0).into_iter().chain(places(1)) {
             assert!(place.contains(&format!("/{team}")) && place.starts_with(&format!("arn:aws:s3:::{bucket}/")), "{place}");
-            assert_eq!(place.matches('*').count(), usize::from(place.ends_with("/*")), "{place}");
+            assert!(!place.split(&team.to_string()).nth(1).unwrap().trim_end_matches('*').contains('*'), "{place}");
         }
         // What AWS accepts for a session policy.
         assert!(policy.to_string().len() < 2048);

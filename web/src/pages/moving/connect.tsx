@@ -3,14 +3,28 @@ import { Link } from "react-router";
 import api, { sure } from "../../api";
 import { ago, moment } from "../../format";
 import { Button, Dialog, Facts, Failed, Problem, Section, TextButton } from "../../ui";
+import { useApp } from "./apps";
 import { useConnection } from "./database";
-import { type Move, useDo } from "./use";
+import { type Move, useDo, when } from "./use";
 
 /** How the current system's database is read: by Harbor itself, or by a program where the database already lets it in, with a key that can only hand over files. */
 export function Connect({ move: m, source, minutes }: { move: Move; source: string; minutes?: number }) {
   const [open, setOpen] = useState(false);
-  const c = useConnection(source).data;
+  const c = useConnection(source).data, app = useApp(source).data;
+  if (app) {
+    return (
+      <Section title={`From ${app.name}`} aside={<Link to={`/move/club/${m.id}/files/app`}>Open</Link>}>
+        <Facts rows={[["Harbor reads", app.keeps ? "By itself" : "Not by itself"], ["Last read", app.read_at && when(app.read_at)], ["Problem", app.problem && <Problem key="p">{app.problem}</Problem>]]} />
+      </Section>
+    );
+  }
   return (
+    <>
+    {!c && (
+      <Section title="From the app you use today" aside={<Link to={`/move/club/${m.id}/files/app`}>Pick your app</Link>}>
+        <p>Find it in the list and paste its key. Harbor tries it first and loads nothing before you say so.</p>
+      </Section>
+    )}
     <Section title="From its database" aside={<Link to={`/move/club/${m.id}/files/database`}>{c ? "Open" : "Connect the database"}</Link>}>
       {c ? (
         <Facts rows={[["Server", c.host], ["Harbor reads", c.keeps ? "By itself" : "Not by itself"], ["Last read", c.read_at && `${moment(c.read_at)}, ${ago(c.read_at)}`], ["Problem", c.problem && <Problem key="p">{c.problem}</Problem>]]} />
@@ -19,6 +33,7 @@ export function Connect({ move: m, source, minutes }: { move: Move; source: stri
       )}
       {open && minutes !== undefined && <Reader source={source} minutes={minutes} onClose={() => setOpen(false)} />}
     </Section>
+    </>
   );
 }
 

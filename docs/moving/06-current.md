@@ -23,6 +23,7 @@ Set up regular updates, so that each new export comes in by itself and Harbor lo
 | --- | --- | --- | --- |
 | By hand | Yes | Yes | Press **Send files now** |
 | By a program | Yes | Yes | [A key and a few requests](by-a-program.md) |
+| Nobody sends any | Yes | Yes | [Connect the system itself](your-app.md) with a key it gives out, and Harbor reads it |
 | Nobody sends any | Yes | Yes | [Connect the database](connect.md) of your current system, and Harbor reads it by itself |
 | By a command, where the `harbor` program reaches your database | No | Yes | `harbor import deliver <folder> --source old-system` |
 | Into the storage of your install | No | Yes | Put the files in `incoming/old-system/<a new folder>/`, and `ready.json` last, with `{}` in it |

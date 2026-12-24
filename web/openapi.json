@@ -399,6 +399,29 @@
         }
       }
     },
+    "/v1/apps": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The apps Harbor reads by itself.",
+        "operationId": "listAppConnections",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AppConnection"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/audit-log": {
       "get": {
         "tags": [
@@ -5325,6 +5348,29 @@
         }
       }
     },
+    "/v1/connectors": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The apps Harbor knows how to read.",
+        "operationId": "listConnectors",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Connector"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/content": {
       "get": {
         "tags": [
@@ -7041,6 +7087,185 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/feeds/{source}/app": {
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Connect the app a club uses today, or change how. Harbor tries it at once and keeps nothing of what it reads.",
+        "operationId": "saveAppConnection",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectApp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppConnection"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Try an app, start reading, or stop.",
+        "operationId": "useAppConnection",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DoConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppConnection"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Take an app and its key away. What was brought stays.",
+        "operationId": "forgetAppConnection",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {},
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -18953,6 +19178,141 @@
           }
         }
       },
+      "AppConnection": {
+        "type": "object",
+        "required": [
+          "source",
+          "connector",
+          "name",
+          "settings",
+          "doing",
+          "keeps",
+          "version"
+        ],
+        "properties": {
+          "connector": {
+            "type": "string",
+            "description": "The code of its connector."
+          },
+          "doing": {
+            "type": "string",
+            "description": "`trying`, `reading` or `quiet`."
+          },
+          "found": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AppFound",
+                "description": "What the last trial found. Nothing of it was kept."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "keeps": {
+            "type": "boolean",
+            "description": "Harbor reads there again and again by itself."
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "read_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "settings": {
+            "type": "object",
+            "description": "What was typed in besides the key.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "source": {
+            "type": "string",
+            "description": "The short name of the system."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "AppFound": {
+        "type": "object",
+        "description": "What a read of an app found.",
+        "required": [
+          "at",
+          "whole",
+          "files",
+          "problems"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the read began. No app here says how old its data is."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppFoundFile"
+            }
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The first rows that the import would refuse, and why."
+          },
+          "whole": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AppFoundFile": {
+        "type": "object",
+        "required": [
+          "file",
+          "rows",
+          "refused"
+        ],
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "refused": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them the import would refuse.",
+            "minimum": 0
+          },
+          "rows": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "Approver": {
         "type": "object",
         "required": [
@@ -21284,6 +21644,36 @@
           }
         }
       },
+      "ConnectApp": {
+        "type": "object",
+        "required": [
+          "connector"
+        ],
+        "properties": {
+          "connector": {
+            "type": "string",
+            "description": "The code in the list of connectors."
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kept encrypted where only the reader can open it, and never shown again. Leave it out to keep the one there is.",
+            "writeOnly": true
+          },
+          "settings": {
+            "type": "object",
+            "description": "What the connector asks for besides the key.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "ConnectTo": {
         "type": "object",
         "required": [
@@ -21376,6 +21766,154 @@
             ]
           }
         }
+      },
+      "Connector": {
+        "type": "object",
+        "description": "An app in the list.",
+        "required": [
+          "code",
+          "name",
+          "acts",
+          "by",
+          "gives",
+          "lacks",
+          "asks",
+          "key",
+          "guide",
+          "reports"
+        ],
+        "properties": {
+          "acts": {
+            "type": "boolean",
+            "description": "It also passes on what people do in Harbor."
+          },
+          "asks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorAsks"
+            },
+            "description": "What to type in besides the key."
+          },
+          "by": {
+            "type": "string",
+            "description": "`api` or `files`."
+          },
+          "code": {
+            "type": "string"
+          },
+          "gives": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The files of the import format it brings."
+          },
+          "guide": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "How to get the key or the exports, step by step."
+          },
+          "key": {
+            "type": "string",
+            "description": "What the app calls its key."
+          },
+          "lacks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorLacks"
+            },
+            "description": "What it cannot give, and why."
+          },
+          "name": {
+            "type": "string",
+            "description": "The plain name of the app it reads from."
+          },
+          "reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorReport"
+            },
+            "description": "The reports to export, when the app is read from its files."
+          },
+          "tried": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The month a real club was brought over with it. Nothing when it was tried with test data only."
+          }
+        }
+      },
+      "ConnectorAsks": {
+        "type": "object",
+        "description": "Something the club types in besides the key.",
+        "required": [
+          "name",
+          "label",
+          "kind"
+        ],
+        "properties": {
+          "hint": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ConnectorAsksFor"
+          },
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConnectorAsksFor": {
+        "type": "string",
+        "enum": [
+          "name",
+          "currency",
+          "country",
+          "time_zone"
+        ]
+      },
+      "ConnectorLacks": {
+        "type": "object",
+        "description": "Something the app does not give, and why. The move asks for it in another way.",
+        "required": [
+          "what",
+          "why"
+        ],
+        "properties": {
+          "what": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConnectorReport": {
+        "type": "object",
+        "description": "A report the app can export, and the headings it is known by.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "headings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "Contact": {
         "type": "object",
@@ -36514,7 +37052,7 @@
           },
           "can": {
             "type": "boolean",
-            "description": "Only an install on AWS can have an address that never changes."
+            "description": "Only an install on AWS for one organization can have an address that never changes."
           },
           "changing": {
             "type": "boolean",

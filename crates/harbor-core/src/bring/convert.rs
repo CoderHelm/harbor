@@ -154,6 +154,7 @@ pub fn convert(tables: &[Table], recipe: &Recipe, today: NaiveDate) -> Converted
         Subject::Companies,
         Subject::People,
         Subject::Memberships,
+        Subject::Payers,
         Subject::PriceChanges,
         Subject::Freezes,
         Subject::Payers,

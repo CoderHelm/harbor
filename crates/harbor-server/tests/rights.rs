@@ -26,7 +26,7 @@ const OWNER_ONLY: [(&str, &str, &str); 8] = [
 ];
 
 /// Where the table is put in later, or stands apart from the words that hold its rows: the tables it can be.
-const PUT_TOGETHER: [(&str, &str, &[&str]); 16] = [
+const PUT_TOGETHER: [(&str, &str, &[&str]); 17] = [
     ("copy.rs", "{}", &["every table"]),
     (
         "hosted/teams/ending.rs",
@@ -72,6 +72,7 @@ const PUT_TOGETHER: [(&str, &str, &[&str]); 16] = [
         ],
     ),
     ("keys.rs", "{ROW} WHERE id = $1 FOR UPDATE", &["platform.api_key"]),
+    ("moves/feeds.rs", "platform.{table}", &["platform.connection", "platform.app_connection"]),
     ("moves/turn.rs", "{} WHERE id = $1 FOR UPDATE", &["platform.move"]),
     ("moves/turn.rs", "{CHANGES} AND c.id = $2 FOR UPDATE OF c", &["platform.move_change"]),
     ("people.rs", "FOR UPDATE", &["people.person"]),

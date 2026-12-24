@@ -27,8 +27,8 @@ use crate::reader::outside::{self, Outside};
 use crate::signin::{self, Install};
 use crate::{access, desk, documents, keeping, machines, messages, routing, sales, seal, signing, stock, webhooks};
 use crate::{
-    adults, billing, blocks, change, companies, connected, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments,
-    overview, people, plans, providers, schedule, staff, updates, web,
+    adults, billing, blocks, change, companies, connected, connectors, content, events, export, family, imports, keys, mapping, memberships, merge,
+    moving_payments, overview, people, plans, providers, schedule, staff, updates, web,
 };
 
 #[derive(Clone)]
@@ -229,7 +229,8 @@ impl App {
     /// Asks the reader something. The answer is found under this id.
     pub async fn read(&self, id: Uuid, question: outside::Question) -> Result<()> {
         if self.place.is_some() {
-            return Err(Error::conflict("The demo reads no other system."));
+            let read = outside::act_in_the_demo(&self.files, id, question).await?;
+            return if read { Ok(()) } else { Err(Error::conflict("The demo reads no other system.")) };
         }
         let Some(reader) = self.reader.clone() else { return Ok(outside::send(&self.files, id, &question).await?) };
         if self.work == Work::Caller {
@@ -546,6 +547,9 @@ fn moving_routes() -> OpenApiRouter<App> {
         .routes(routes!(connections::list))
         .routes(routes!(connections::save, connections::act, connections::remove))
         .routes(routes!(connections::address, connections::fix_address))
+        .routes(routes!(connectors::list))
+        .routes(routes!(connectors::connected))
+        .routes(routes!(connectors::save, connectors::act, connectors::remove))
         .routes(routes!(moves::list, moves::create))
         .routes(routes!(moves::read, moves::update))
         .routes(routes!(moves::drop_move))

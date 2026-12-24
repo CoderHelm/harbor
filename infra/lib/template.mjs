@@ -41,7 +41,9 @@ const oneOnly = { Condition: "HoldsOne" };
 const makesDatabases = { Condition: "MakesDatabases" };
 /** What a team keeps in the bucket, each under the team's own name. The program has the same list. */
 const TEAM_KINDS = ["imports", "exports", "jobs", "moves", "photos", "images", "events", "directory/requests", "directory/answers", "directory/public",
-  "reading/requests", "reading/answers", "reading/public", "incoming"];
+  "reading/requests", "reading/answers", "reading/public", "reading/parts", "incoming"];
+/** Of these, what other functions write for it. */
+const FOR_A_TEAM = ["directory/answers", "directory/public", "reading/answers", "reading/public", "reading/parts", "incoming"];
 const clubOnly = { Condition: "IsForAClub" };
 
 export function template({ version, files, source, helper, updater, mailer }) {
@@ -74,7 +76,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("payments", "payments/", 15), expire("demo", "hosted/", 2), expire("outgoing", "outgoing/", 15), expire("sent", "sent/", 30),
       expire("directory-requests", "directory/requests/", 1), expire("directory-answers", "directory/answers/", 1),
       // Deliveries nobody took hold people's data, and the other system still has it.
-      expire("reading-requests", "reading/requests/", 1), expire("reading-answers", "reading/answers/", 1), expire("incoming", "incoming/", 15),
+      expire("reading-requests", "reading/requests/", 1), expire("reading-answers", "reading/answers/", 1), expire("reading-parts", "reading/parts/", 1), expire("incoming", "incoming/", 15),
       ifMany(expire("mail", "mail/", 1)),
       // The program throws copies of teams away after 30 days. This is for what it lost sight of.
       ifMany(expire("copies", "copies/data/", 60)),
@@ -276,8 +278,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
     AssumeRolePolicyDocument: policy({ Effect: "Allow", Principal: { AWS: ["Api", "Worker", "Keeper", "Migrate", "Operator"].map((f) => att(`${f}Role`)) }, Action: "sts:AssumeRole" }),
     Policies: [{ PolicyName: "own", PolicyDocument: policy(
       allow(["s3:GetObject", "s3:DeleteObject"], TEAM_KINDS.map((k) => s3("files", `/${k}/*`))),
-      // Only the directory function and the reader write these.
-      allow("s3:PutObject", TEAM_KINDS.filter((k) => !["directory/answers", "directory/public", "reading/answers", "reading/public", "incoming"].includes(k)).map((k) => s3("files", `/${k}/*`))),
+      // Only the directory function and the reader write answers.
+      allow("s3:PutObject", TEAM_KINDS.filter((k) => !FOR_A_TEAM.includes(k)).map((k) => s3("files", `/${k}/*`))),
     ) }],
   }, manyOnly);
   // Without this, S3 says "not allowed" about a file that is not there, instead of "not there".
@@ -316,10 +318,12 @@ export function template({ version, files, source, helper, updater, mailer }) {
   custom("ConnectionsEnd", { Kind: "secrets", Path: sub(`/${NAME}/connections`) }, { DependsOn: "HelperRole" });
 
   // Copies of the demo are databases and files, so only a demo's owner may make and remove them.
-  const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports/*", "exports/*", "jobs/*", "moves/*", "photos/*", "images/*", "payments/demo/*", "documents/harbor_demo_*"].map((p) => s3("files", `/${p}`)))];
+  const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports/*", "exports/*", "jobs/*", "moves/*", "photos/*", "images/*", "payments/demo/*", "reading/answers/*", "incoming/*", "documents/harbor_demo_*"].map((p) => s3("files", `/${p}`)))];
   const looksAfter = [canTellMissing, allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/jobs/*")), allow("s3:PutObject", s3("files", "/mail/requests/*"))];
   // The books of the pretend payment provider. In a demo the copies keep them, and there is no other provider.
   const pretends = allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/demo/*"));
+  // In a demo the reader does nothing. A copy reads the invented app by itself.
+  const readsPretend = allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], [s3("files", "/reading/answers/*"), s3("files", "/incoming/*")]);
   fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], inDemo: keeps, forMany: [...asATeam, ...looksAfter], DependsOn: ["Release", "BucketDoor"] });
   // Runs before the new program is put in place. Database changes always work with the release before.
   custom("Migration", { Kind: "migrate", Version: version, Program: program, Demo: ref("Demo"), ServiceTimeout: when("HoldsMany", 3600, 890) }, { DependsOn: ["Migrate", "DatabaseUsers", "MigrateRole", "Files"] });
@@ -339,11 +343,11 @@ export function template({ version, files, source, helper, updater, mailer }) {
     // Each holds a few connections for each of the teams it served last. This many can never use up what the database allows.
     ReservedConcurrentExecutions: when("HoldsMany", 60),
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
-    inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends],
+    inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends, readsPretend],
     statements: [connect("harbor_app"), canTellMissing],
     forOne: [allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "images", "documents"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/imports/images/*"), s3("files", "/documents/photos/*")]),
       allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/documents/signed/*")), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "reading/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
-      allow("s3:GetObject", [s3("files", "/directory/public.json"), s3("files", "/reading/public.json")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/directory/answers/*"), s3("files", "/reading/answers/*")])],
+      allow("s3:GetObject", [s3("files", "/directory/public.json"), s3("files", "/reading/public.json")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/directory/answers/*"), s3("files", "/reading/answers/*")]), allow("s3:DeleteObject", s3("files", "/reading/parts/*"))],
     forMany: [...asATeam, allow("s3:PutObject", [s3("files", "/hosted/*"), s3("files", "/mail/requests/*")])],
   });
   // Who the emails of a server with many teams come from.
@@ -376,6 +380,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
     statements: [
       inQueue("ReaderRequests"), canTellMissing, allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/reading/requests/*")),
       allow("s3:PutObject", [s3("files", "/reading/answers/*"), s3("files", "/reading/public.json"), ifMany(sub(s3("files", "/reading/public/*"))), s3("files", "/incoming/*")]),
+      // How far a long read has come.
+      allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/reading/parts/*")),
       allow(["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"], `${passwords}/*`), parameterKey,
     ],
     forMany: [allow("ssm:GetParametersByPath", `${passwords}/teams/*`)],
@@ -389,7 +395,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow("rds-db:connect", arn("rds-db", "dbuser:*/harbor_owner"))],
   });
   fn("Worker", "worker", {
-    ...rust("worker", { ...database("harbor_app"), ...readsFrom }), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration", inDemo: [pretends],
+    ...rust("worker", { ...database("harbor_app"), ...readsFrom }), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration", inDemo: [pretends, readsPretend],
     statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/jobs/*"))],
     forOne: [allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")),
       allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*")),
@@ -399,7 +405,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow("s3:GetObject", s3("files", "/documents/*")), allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/seals/*")),
       allow(["s3:GetObject", "s3:DeleteObject", "s3:DeleteObjectVersion"], s3("kept", "/documents/signed/*")), allow("s3:ListBucketVersions", s3("kept")),
       // It asks for the next read, and has the address taken away when nothing needs it any more.
-      allow("s3:PutObject", [s3("files", "/reading/requests/*"), s3("files", "/updates/requests/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/reading/answers/*")), allow("s3:GetObject", s3("files", "/updates/status.json")),
+      allow("s3:PutObject", [s3("files", "/reading/requests/*"), s3("files", "/updates/requests/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/reading/answers/*")), allow("s3:DeleteObject", s3("files", "/reading/parts/*")), allow("s3:GetObject", s3("files", "/updates/status.json")),
       allow(["s3:GetObject", "s3:PutObject"], s3("files", "/outgoing/*")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/sent/*"))],
     forMany: asATeam,
   });

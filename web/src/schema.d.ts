@@ -123,6 +123,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The apps Harbor reads by itself. */
+        get: operations["listAppConnections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/audit-log": {
         parameters: {
             query?: never;
@@ -1605,6 +1622,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The apps Harbor knows how to read. */
+        get: operations["listConnectors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/content": {
         parameters: {
             query?: never;
@@ -2147,6 +2181,25 @@ export interface paths {
         put: operations["saveFeed"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/feeds/{source}/app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Connect the app a club uses today, or change how. Harbor tries it at once and keeps nothing of what it reads. */
+        put: operations["saveAppConnection"];
+        /** Try an app, start reading, or stop. */
+        post: operations["useAppConnection"];
+        /** Take an app and its key away. What was brought stays. */
+        delete: operations["forgetAppConnection"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5898,6 +5951,51 @@ export interface components {
             /** Format: date-time */
             revoked_at?: string | null;
         };
+        AppConnection: {
+            /** @description The code of its connector. */
+            connector: string;
+            /** @description `trying`, `reading` or `quiet`. */
+            doing: string;
+            found?: components["schemas"]["AppFound"] | null;
+            /** @description Harbor reads there again and again by itself. */
+            keeps: boolean;
+            name: string;
+            /** Format: date-time */
+            next_at?: string | null;
+            problem?: string | null;
+            /** Format: date-time */
+            read_at?: string | null;
+            /** @description What was typed in besides the key. */
+            settings: {
+                [key: string]: string;
+            };
+            /** @description The short name of the system. */
+            source: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @description What a read of an app found. */
+        AppFound: {
+            /**
+             * Format: date-time
+             * @description When the read began. No app here says how old its data is.
+             */
+            at: string;
+            files: components["schemas"]["AppFoundFile"][];
+            /** @description The first rows that the import would refuse, and why. */
+            problems: string[];
+            whole: boolean;
+        };
+        AppFoundFile: {
+            file: string;
+            /**
+             * Format: int64
+             * @description How many of them the import would refuse.
+             */
+            refused: number;
+            /** Format: int64 */
+            rows: number;
+        };
         Approver: {
             /** Format: uuid */
             id: string;
@@ -6692,6 +6790,16 @@ export interface components {
              */
             payers: number;
         };
+        ConnectApp: {
+            /** @description The code in the list of connectors. */
+            connector: string;
+            /** @description Kept encrypted where only the reader can open it, and never shown again. Leave it out to keep the one there is. */
+            key?: string | null;
+            /** @description What the connector asks for besides the key. */
+            settings?: {
+                [key: string]: string;
+            };
+        };
         ConnectTo: {
             /** @description Certificates to trust besides the public ones, as PEM. Leave it out to keep them, and send nothing in it to remove them. */
             certificates?: string | null;
@@ -6717,6 +6825,49 @@ export interface components {
             /** Format: uuid */
             id: string;
             note?: string | null;
+        };
+        /** @description An app in the list. */
+        Connector: {
+            /** @description It also passes on what people do in Harbor. */
+            acts: boolean;
+            /** @description What to type in besides the key. */
+            asks: components["schemas"]["ConnectorAsks"][];
+            /** @description `api` or `files`. */
+            by: string;
+            code: string;
+            /** @description The files of the import format it brings. */
+            gives: string[];
+            /** @description How to get the key or the exports, step by step. */
+            guide: string[];
+            /** @description What the app calls its key. */
+            key: string;
+            /** @description What it cannot give, and why. */
+            lacks: components["schemas"]["ConnectorLacks"][];
+            /** @description The plain name of the app it reads from. */
+            name: string;
+            /** @description The reports to export, when the app is read from its files. */
+            reports: components["schemas"]["ConnectorReport"][];
+            /** @description The month a real club was brought over with it. Nothing when it was tried with test data only. */
+            tried?: string | null;
+        };
+        /** @description Something the club types in besides the key. */
+        ConnectorAsks: {
+            hint?: string;
+            kind: components["schemas"]["ConnectorAsksFor"];
+            label: string;
+            name: string;
+        };
+        /** @enum {string} */
+        ConnectorAsksFor: "name" | "currency" | "country" | "time_zone";
+        /** @description Something the app does not give, and why. The move asks for it in another way. */
+        ConnectorLacks: {
+            what: string;
+            why: string;
+        };
+        /** @description A report the app can export, and the headings it is known by. */
+        ConnectorReport: {
+            headings?: string[];
+            name: string;
         };
         Contact: {
             city?: string | null;
@@ -11767,7 +11918,7 @@ export interface components {
         ReaderAddress: {
             /** @description The address to let in. Nothing while it is another one each time. */
             address?: string | null;
-            /** @description Only an install on AWS can have an address that never changes. */
+            /** @description Only an install on AWS for one organization can have an address that never changes. */
             can: boolean;
             /** @description AWS is still making it or taking it away. */
             changing: boolean;
@@ -14067,6 +14218,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listAppConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppConnection"][];
                 };
             };
         };
@@ -17230,6 +17400,25 @@ export interface operations {
             };
         };
     };
+    listConnectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connector"][];
+                };
+            };
+        };
+    };
     listContent: {
         parameters: {
             query?: {
@@ -18374,6 +18563,147 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveAppConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectApp"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppConnection"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    useAppConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DoConnection"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppConnection"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    forgetAppConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -18,6 +18,7 @@ pub mod catalog;
 pub mod change;
 pub mod companies;
 pub mod connected;
+pub mod connectors;
 pub mod content;
 pub mod copy;
 pub mod db;

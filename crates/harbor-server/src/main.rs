@@ -252,6 +252,9 @@ fn start() -> anyhow::Result<()> {
     let logs = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("HARBOR_LOG").unwrap_or_else(|_| "info,sqlx=warn".into()))
         .with_writer(std::io::stderr);
+    if let Some(folder) = std::env::var_os("HARBOR_CONNECTORS") {
+        harbor::connectors::add_from(folder.as_ref())?;
+    }
     #[cfg(feature = "aws")]
     if std::env::var_os("AWS_LAMBDA_RUNTIME_API").is_some() {
         logs.json().without_time().init();

@@ -297,7 +297,7 @@ pub struct Directory {
 }
 
 /// Refuses to look up names that lead into a private network.
-struct PublicOnly;
+pub(crate) struct PublicOnly;
 impl Resolve for PublicOnly {
     fn resolve(&self, name: Name) -> Resolving {
         Box::pin(async move {

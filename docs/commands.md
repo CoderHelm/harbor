@@ -34,6 +34,7 @@ Every command prints its own help with `--help`.
 | `--listen` | `HARBOR_LISTEN` | The address `serve` answers on. `127.0.0.1:4600` unless you say otherwise |
 | `--url` | `HARBOR_URL` | The address `sign-in-link` puts in the link |
 | | `HARBOR_LOG` | How much is logged, such as `info` or `debug` |
+| | `HARBOR_CONNECTORS` | A folder with [connectors](connectors.md) to add to the list |
 
 `harbor serve` is for trying Harbor and for working on it. It speaks plain HTTP, so keep it on your own machine.
 

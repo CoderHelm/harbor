@@ -17,6 +17,7 @@ use common::provider::{self, CLIENT, Provider};
 use common::{Client, Reply, actor, folder, shape};
 use futures_util::future::join_all;
 use harbor::app::{App, Job, Work};
+use harbor::connectors::{PRETEND_KEY, add_the_pretend_one};
 use harbor::directory::{self, Accounts, Answer, Directory, Keep, Question, Trouble, TroubleKind};
 use harbor::files::Files;
 use harbor::hosted::front::Address;
@@ -972,7 +973,7 @@ async fn a_password_for_another_system_opens_only_for_its_own_team(pool: PgPool)
         "ask": "look", "connection": connection, "password": sealed, "source": "desk", "time_zone": "UTC", "recipe": null,
         "place": { "engine": "postgres", "host": "db.example.com", "port": 5432, "database": "desk", "user": "reader", "certificates": null }
     });
-    assert_eq!(ask(b, look).await.trouble.unwrap().text, "The password could not be read. Type it again.");
+    assert_eq!(ask(b, look).await.trouble.unwrap().text, "What you typed could not be read. Type it again.");
 
     // Throwing one team away leaves the other.
     std::fs::write(kept(a).join(connection.to_string()), "{}").unwrap();
@@ -1837,6 +1838,77 @@ async fn later(s: &Server, sql: &str) {
     s.teams.keep().await.unwrap();
 }
 
+/// Where a team connects the app it uses today. Every team here names it the same.
+const APP: &str = "/v1/feeds/harbour/app";
+
+/// Connects the invented app with a key, and says which connection that is.
+async fn connect(s: &Server, v: &mut Visitor, address: &str, key: &str) -> Uuid {
+    add_the_pretend_one().unwrap();
+    let app = json!({ "connector": "harbour-cloud", "settings": { "account": "tidewater", "currency": "USD", "country": "US" }, "key": key });
+    let r = v.at(address).send("PUT", APP, Some(app)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    sqlx::query_scalar("SELECT id FROM platform.app_connection").fetch_one(&s.app(address).await.pool).await.unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_app_a_team_connects_is_read_for_that_team_alone(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let (mut a, mut b) = (s.team("tidewater", "ada@example.com").await, s.team("saltmarsh", "ben@example.com").await);
+    let (id_a, id_b) = (s.found("tidewater").await.id, s.found("saltmarsh").await.id);
+    let (files, reader) = (&s.main.files, s.main.reader.as_ref().unwrap());
+    let Files::Folder(folder) = files else { unreachable!() };
+
+    let connection = connect(&s, &mut a, "tidewater", PRETEND_KEY).await;
+    let kept = |team: Uuid, name: &str| folder.join("secrets/connections/teams").join(team.to_string()).join(name);
+    assert!(kept(id_a, &connection.to_string()).exists() && !folder.join("secrets/connections").join(connection.to_string()).exists());
+    assert_eq!(b.get("/v1/connected-apps").await.body, json!([]));
+    assert_eq!(b.post(APP, json!({ "do": "try" })).await.status, 404);
+
+    // A question of the second team about the connection of the first finds no key, and is answered where it was asked.
+    let asked = Uuid::now_v7();
+    let of_b = s.app("saltmarsh").await;
+    let look = json!({ "ask": "look_at_app", "connection": connection, "connector": "harbour-cloud", "settings": { "account": "tidewater", "currency": "USD", "country": "US" }, "key": null, "go_on": false });
+    of_b.files.put(&format!("reading/requests/{asked}.json"), look.to_string().into_bytes()).await.unwrap();
+    reader.act_on_file(files, &format!("reading/requests/{id_b}/{asked}.json"), Duration::from_secs(60)).await.unwrap();
+    let answer = outside::answer_to(&of_b.files, asked).await.unwrap().unwrap();
+    assert!(answer.in_app.is_none() && answer.trouble.unwrap().text.contains("does not have the key"));
+    assert!(outside::answer_to(&s.app("tidewater").await.files, asked).await.unwrap().is_none());
+
+    // What is sealed for one names it, and opens with no other name or key.
+    connect(&s, &mut b, "saltmarsh", PRETEND_KEY).await;
+    let sealed = outside::seal_key(&s.app("tidewater").await.files, Some(id_a), connection, "a key").await.unwrap().unwrap();
+    let key = |team: Uuid| harbor::sealed::Key::from_text(&std::fs::read_to_string(kept(team, "key")).unwrap()).unwrap();
+    let named = |team: Uuid| format!("team/{team}/app/{connection}/reading/key");
+    assert_eq!(key(id_a).open(&named(id_a), &sealed).unwrap(), b"a key");
+    assert!(key(id_a).open(&named(id_b), &sealed).is_none() && key(id_b).open(&named(id_a), &sealed).is_none());
+
+    // The clock reads for every team that follows its app, and what comes is the team's own.
+    a.at("tidewater").get("/v1/connected-apps").await;
+    assert_eq!(a.post(APP, json!({ "do": "keep" })).await.status, 200);
+    let of_a = s.app("tidewater").await;
+    assert!(files.list(&format!("incoming/{id_a}")).await.unwrap().len() > 2 && files.list(&format!("incoming/{id_b}")).await.unwrap().is_empty());
+    s.teams.tidy_all().await.unwrap();
+    let came = "SELECT id FROM platform.import_batch";
+    let here: Vec<Uuid> = sqlx::query_scalar(came).fetch_all(&of_a.pool).await.unwrap();
+    assert_eq!((here.len(), sqlx::query(came).fetch_all(&of_b.pool).await.unwrap().len()), (1, 0));
+    of_a.run(Job::Check(here[0]), None).await.unwrap();
+    of_a.run(Job::Load(here[0]), None).await.unwrap();
+    assert!(!a.people("").await.is_empty() && b.people("").await.is_empty());
+    // It is taken once.
+    s.teams.tidy_all().await.unwrap();
+    assert!(files.list(&format!("incoming/{id_a}")).await.unwrap().is_empty());
+    assert_eq!(sqlx::query(came).fetch_all(&of_a.pool).await.unwrap().len(), 1);
+
+    // The address of the reader is the same for all, so no team turns it on or off.
+    assert_eq!(a.get("/v1/connections/address").await.body["can"], false);
+    assert_eq!(a.send("PUT", "/v1/connections/address", Some(json!({ "on": true }))).await.status, 409);
+
+    assert_eq!(a.send("DELETE", APP, None).await.status, 200);
+    assert!(!kept(id_a, &connection.to_string()).exists());
+    assert_eq!(b.get("/v1/connected-apps").await.body.as_array().unwrap().len(), 1);
+    s.end().await;
+}
+
 /// Everything the server has with this team's id or database in it.
 async fn traces(s: &Server, id: Uuid, database: &str) -> Vec<String> {
     let mut found = vec![];
@@ -1879,6 +1951,7 @@ async fn a_team_closes_itself_and_is_gone_after_a_month(pool: PgPool) {
     bring(&s.app("saltmarsh").await, "Birchwood").await;
     s.app("tidewater").await.files.put("photos/a.webp", b"a picture".to_vec()).await.unwrap();
     send_image(a.at("tidewater")).await;
+    connect(&s, &mut a, "tidewater", PRETEND_KEY).await;
     s.teams.copy_all(None).await.unwrap();
     let copy = copies_of(&s, "tidewater").await.0[0].id.to_string();
     let first = name_of(&s, "tidewater").await;

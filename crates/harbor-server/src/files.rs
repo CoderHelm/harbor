@@ -29,9 +29,9 @@ pub enum Files {
 }
 
 /// What a place may keep. Everything that leaves Harbor leaves as a file of another kind,
-/// such as `events/`, `outgoing/` or `payments/asks/`, so nothing can leave a place. The last is where the
-/// pretend payment provider keeps its books.
-pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves", "photos", "images", "documents", "payments/demo"];
+/// such as `events/`, `outgoing/` or `payments/asks/`, so nothing can leave a place. `payments/demo` is where the
+/// pretend payment provider keeps its books, and the last two are what the invented app says.
+pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves", "photos", "images", "documents", "payments/demo", "reading/answers", "incoming"];
 
 /// What a team may keep. The last ones are read by functions that know the team from the
 /// place in the store, so what a team writes there can only ever be its own.
@@ -49,6 +49,7 @@ pub(crate) const TEAM_KINDS: &[&str] = &[
     "reading/requests",
     "reading/answers",
     "reading/public",
+    "reading/parts",
     "incoming",
 ];
 
@@ -220,7 +221,9 @@ impl Files {
     pub async fn list(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
         match self {
             Files::Within { files, place, kinds } => {
-                let whole = Self::within(place, kinds, prefix)?;
+                // All files of one kind too, such as `incoming/`.
+                let prefix = prefix.trim_end_matches('/');
+                let whole = if kinds.contains(&prefix) { format!("{prefix}/{place}") } else { Self::within(place, kinds, prefix)? };
                 let found = Box::pin(files.list(&whole)).await?;
                 Ok(found.iter().filter_map(|key| Some(format!("{prefix}{}", key.strip_prefix(&whole)?))).collect())
             }
@@ -357,6 +360,14 @@ mod tests {
         assert_eq!(whole.get("payments/demo/a/charges/1.json").await.unwrap().unwrap(), b"mine");
         assert_eq!(a.list("payments/demo/charges").await.unwrap(), ["payments/demo/charges/1.json"]);
         assert!(b.list("payments/demo/charges").await.unwrap().is_empty());
+        a.put("incoming/old/1/ready.json", b"mine".to_vec()).await.unwrap();
+        for all in ["incoming", "incoming/", "incoming/old"] {
+            assert_eq!(a.list(all).await.unwrap(), ["incoming/old/1/ready.json"], "{all}");
+            assert!(b.list(all).await.unwrap().is_empty(), "{all}");
+        }
+        for not_a_kind in ["reading/", "payments/", "updates/requests/", "incoming/../a", "/", ""] {
+            assert!(a.list(not_a_kind).await.is_err(), "{not_a_kind}");
+        }
         for key in ["payments/asks/1.json", "payments/answers/1.json", "payments/demo", "events/1", "updates/status.json", "hosted/1", "imports", ""] {
             assert!(a.put(key, vec![]).await.is_err() && a.get(key).await.is_err(), "{key}");
         }
@@ -376,14 +387,14 @@ mod tests {
         for (its, whole_key) in [
             ("directory/public.json", "directory/public/t.json"),
             ("directory/requests/1.json", "directory/requests/t/1.json"),
-            ("events/2/1", "events/t/2/1"),
             ("reading/public.json", "reading/public/t.json"),
-            ("incoming/old/1/ready.json", "incoming/t/old/1/ready.json"),
+            ("incoming/old/1/people.csv", "incoming/t/old/1/people.csv"),
+            ("events/2/1", "events/t/2/1"),
         ] {
             team.put(its, vec![1]).await.unwrap();
             assert_eq!(whole.get(whole_key).await.unwrap(), Some(vec![1]), "{its}");
         }
-        for key in ["directory/other", "directory/publicity/1", "mail/requests/1.json", "hosted/1.json", "updates/requests/1.json"] {
+        for key in ["directory/other", "directory/publicity/1", "reading/work/1", "mail/requests/1.json", "hosted/1.json", "updates/requests/1.json"] {
             assert!(team.put(key, vec![]).await.is_err(), "{key}");
         }
         whole.remove_under("imports/a/").await.unwrap();

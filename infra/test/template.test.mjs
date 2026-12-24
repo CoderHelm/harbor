@@ -94,6 +94,19 @@ test("on a server with many teams a function reaches a team's files only by beco
   assert.deepEqual(door.Properties.PolicyDocument.Statement.map((s) => [s.Action, s.Resource]), [["sts:AssumeRole", { "Fn::GetAtt": ["TeamFilesRole", "Arn"] }]]);
 });
 
+test("a team can never write what the directory or the reader answers", () => {
+  const own = t.Resources.TeamFilesRole.Properties.Policies.flatMap((p) => p.PolicyDocument.Statement);
+  // As AWS reads it: a star stands for anything, a slash too.
+  const fits = (pattern, key) => new RegExp(`^${pattern.split("*").map((part) => part.replace(/[.\\]/g, "\\$&")).join(".*")}$`).test(key);
+  const can = (action, key) => own.some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && [s.Resource].flat().some((r) => fits(r["Fn::Sub"][0].replace(/^[^/]*/, ""), key)));
+  const team = "0190a000-0000-7000-8000-000000000000";
+  for (const key of [`directory/answers/${team}/1.json`, `directory/public/${team}.json`, `reading/answers/${team}/1.json`, `reading/public/${team}.json`, `reading/parts/${team}/1.json`, `incoming/${team}/old/1/ready.json`]) {
+    assert.ok(can("s3:GetObject", `/${key}`) && !can("s3:PutObject", `/${key}`), key);
+  }
+  for (const key of ["directory/public.json", "reading/public.json"]) assert.ok(!can("s3:PutObject", `/${key}`), key);
+  assert.ok(can("s3:PutObject", `/reading/requests/${team}/1.json`));
+});
+
 test("what CloudFront keeps is kept for each address apart", () => {
   const many = where(t.Resources.Edge.Properties.DistributionConfig, "HoldsMany", "MakesDatabases", "HasHostname");
   assert.equal(many.DefaultCacheBehavior.CachePolicyId, "4135ea2d-6df8-44a3-9df3-4b5a84be39ad");
@@ -235,8 +248,10 @@ test("only the directory function can read a client secret, and only it can answ
 });
 
 test("only the reader holds the password of a club's current system, and it cannot reach Harbor's database", () => {
+  // A copy of the demo answers itself, from the invented app.
+  const real = (role) => ["HoldsOne", "HoldsMany"].flatMap((kind) => where(role.Properties.Policies, kind).flatMap((p) => p.PolicyDocument.Statement));
   const can = (action, on) => of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole")
-    .filter(([, r]) => statements(r).some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && text(s.Resource).includes(on))).map(([id]) => id);
+    .filter(([, r]) => real(r).some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && text(s.Resource).includes(on))).map(([id]) => id);
   assert.deepEqual(can("ssm:GetParameter", "/connections"), ["ReaderRole"]);
   assert.deepEqual(can("s3:PutObject", "/reading/answers"), ["ReaderRole"]);
   const own = statements(t.Resources.ReaderRole);

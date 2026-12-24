@@ -20,6 +20,7 @@ use super::connections;
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, Secret, audit, begin_change, event, expected_version};
+use crate::connectors;
 use crate::db::lock_key;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::files::Files;
@@ -187,6 +188,8 @@ pub async fn look(app: &App) -> Result<()> {
     imports::take_up(app, imports::STILL).await?;
     connections::settle(app).await?;
     connections::upkeep(app).await?;
+    connectors::settle(app).await?;
+    connectors::upkeep(app).await?;
     collect(app).await?;
     let waiting: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM platform.import_batch WHERE feed_id IS NOT NULL AND state = 'ready' AND held_why = '{}' AND updated_at < now() - interval '30 seconds' ORDER BY taken_at NULLS FIRST, created_at",
@@ -256,15 +259,15 @@ pub async fn put(app: &App, source: &str, files: &Folder, whole: bool, taken_at:
 }
 
 async fn collect(app: &App) -> Result<()> {
-    // A copy of the demo has no such folder, and nobody sends it anything.
-    if app.place.is_some() {
-        return Ok(());
-    }
     let mut folders: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let there: Vec<String> = match &app.team {
         None => app.files.list(INCOMING).await?,
         // A team on a server with others has no such folder, and may not look through one. It has what the reader brought it.
-        Some(_) => sqlx::query_scalar("SELECT unnest(brought) FROM platform.connection").fetch_all(&app.pool).await?,
+        Some(_) => {
+            sqlx::query_scalar("SELECT unnest(brought) FROM platform.connection UNION ALL SELECT unnest(brought) FROM platform.app_connection")
+                .fetch_all(&app.pool)
+                .await?
+        }
     };
     for key in there {
         if let Some((folder, _)) = key.rsplit_once('/') {
@@ -326,10 +329,10 @@ async fn collect(app: &App) -> Result<()> {
             app.files.remove(key).await?;
         }
         if app.team.is_some() {
-            sqlx::query("UPDATE platform.connection SET brought = ARRAY(SELECT k FROM unnest(brought) k WHERE k <> ALL($1)) WHERE brought && $1")
-                .bind(&keys)
-                .execute(&app.pool)
-                .await?;
+            for table in ["connection", "app_connection"] {
+                let sql = format!("UPDATE platform.{table} SET brought = ARRAY(SELECT k FROM unnest(brought) k WHERE k <> ALL($1)) WHERE brought && $1");
+                sqlx::query(crate::db::fixed(sql)).bind(&keys).execute(&app.pool).await?;
+            }
         }
     }
     sqlx::query("UPDATE platform.feed SET not_taken = $1 ->> source WHERE not_taken IS DISTINCT FROM ($1 ->> source)")

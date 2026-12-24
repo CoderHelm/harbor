@@ -516,6 +516,50 @@ async fn a_copy_connects_to_no_database_and_calls_no_address(pool: PgPool) {
     end(&main).await;
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_copy_reads_the_invented_app_and_no_other(pool: PgPool) {
+    let other = harbor_core::connectors::PRETEND.replace("harbour-cloud", "other-cloud").replace("Harbour Cloud", "Other Cloud");
+    harbor_core::connectors::add(Arc::new(harbor_core::connectors::Described::parse(&other).unwrap())).unwrap();
+    let main = app(pool);
+    let small = Limits { ready: 1, ..limits() };
+    keep(&main, &small, true).await.unwrap();
+    let demo = Demo::new(main.clone(), small, 2, 4);
+    let mut a = Visitor::new(&demo, "192.0.2.1");
+    a.enter().await;
+    let listed = a.get("/v1/connectors").await.body;
+    assert_eq!(listed.as_array().unwrap().iter().map(|c| c["code"].as_str().unwrap()).collect::<Vec<_>>(), ["harbour-cloud"]);
+
+    let there = "/v1/feeds/harbour/app";
+    let typed = |code: &str| json!({ "connector": code, "settings": { "account": "tidewater", "currency": "USD", "country": "US" }, "key": harbor::connectors::PRETEND_KEY });
+    let said = a.send("PUT", there, typed("other-cloud")).await;
+    assert!(said.status == 409 && said.body.to_string().contains("The demo reads no other system."), "{}", said.body);
+    let said = a.send("PUT", there, typed("harbour-cloud")).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    let shown = a.get("/v1/apps").await.body[0].clone();
+    assert!(shown["found"]["files"].as_array().is_some_and(|f| !f.is_empty()) && shown["problem"].is_null(), "{shown}");
+
+    // What it brings is taken by the regular work of that copy.
+    let place = a.place(&main).await;
+    let said = a.send("POST", there, json!({ "do": "keep" })).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    job(&demo, &place, Job::Follow).await;
+    let came: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.import_batch WHERE source = 'harbour'").fetch_one(&place.pool).await.unwrap();
+    assert_eq!(came, 1);
+
+    // Not when its database says another one either, by hand or by the clock.
+    sqlx::query("UPDATE platform.app_connection SET connector = 'other-cloud', keeps = true").execute(&place.pool).await.unwrap();
+    for act in ["try", "keep", "read"] {
+        assert_eq!(a.send("POST", there, json!({ "do": act })).await.status, 409, "{act}");
+    }
+    job(&demo, &place, Job::Follow).await;
+    let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.app_connection WHERE asked IS NOT NULL").fetch_one(&place.pool).await.unwrap();
+    assert_eq!(asked, 0);
+    let asked: Vec<String> = stored(&main).into_iter().filter(|f| f.starts_with("reading/")).collect();
+    assert_eq!(asked, Vec::<String>::new());
+    assert_eq!(a.send("DELETE", there, json!({})).await.status, 200);
+    end(&main).await;
+}
+
 /// Every file in the store, by its key.
 fn stored(main: &App) -> Vec<String> {
     let harbor::files::Files::Folder(top) = &main.files else { unreachable!() };
