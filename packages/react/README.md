@@ -2,7 +2,7 @@
 
 React elements and hooks for a club's own site on [Harbor](https://github.com/CoderHelm/harbor). React 18 and 19.
 
-Not on npm yet: do not install it by name until this page says you can. [Build it from the repository](https://github.com/CoderHelm/harbor/blob/main/docs/developers/README.md#with-react) for now.
+Not on npm yet: do not install it by name until this page says you can. [Build it from the repository](https://github.com/CoderHelm/harbor/blob/main/docs/spec/11-developers.md) for now.
 
 ```tsx
 import { createHarbor } from "@harborforclubs/client";
@@ -20,4 +20,4 @@ export const Page = () => (
 
 `<Schedule>`, `<Plans>`, `<JoinButton>`, `<BookButton>`, `<SignIn>` and `<Account>` are ready to use. The hooks behind them (`useSchedule`, `usePlans`, `useMember`, `useBook` and more) let you draw everything yourself.
 
-The whole guide is in [docs/developers](https://github.com/CoderHelm/harbor/tree/main/docs/developers).
+The whole guide is in [Building on Harbor](https://github.com/CoderHelm/harbor/blob/main/docs/spec/11-developers.md).

@@ -13,8 +13,12 @@ import { codeBlock } from "./code.mjs";
 import { samples } from "./samples.mjs";
 
 const ROOT = join(import.meta.dirname, "../..");
-export const SPEC_TEXT = readFileSync(join(ROOT, "web/openapi.json"), "utf8");
-const spec = JSON.parse(SPEC_TEXT), SHAPES = spec.components.schemas;
+const spec = JSON.parse(readFileSync(join(ROOT, "web/openapi.json"), "utf8"));
+/** What no server of Harbor answers is not told either. */
+const CLOSED = [...readFileSync(join(ROOT, "crates/harbor-server/src/developer/open.rs"), "utf8").match(/CLOSED: &\[&str\] =([^;]*);/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+for (const path of Object.keys(spec.paths)) if (CLOSED.some((area) => path === area || path.startsWith(`${area}/`))) delete spec.paths[path];
+export const SPEC_TEXT = JSON.stringify(spec, null, 2);
+const SHAPES = spec.components.schemas;
 const at = join(ROOT, "site/record/examples.json"), EXAMPLES = existsSync(at) ? JSON.parse(readFileSync(at, "utf8")) : {};
 
 const words = (text = "") => esc(text).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>').replace(/\n/g, " ");
@@ -48,8 +52,8 @@ export const PARTS = [...REFERENCE, ...(left.length ? [{ name: "Other", resource
     const resource = { ...r, part: part.name, path: `/docs/api/${r.slug}/` };
     resource.routes = r.routes.filter(([id]) => BY_ID.has(id)).map(([id, title, says]) => ({ ...BY_ID.get(id), title, says: says ?? summaryOf(BY_ID.get(id).op), resource, address: `${resource.path}${slug(title)}/` }));
     return resource;
-  }),
-}));
+  }).filter((r) => r.routes.length),
+})).filter((part) => part.resources.length);
 export const RESOURCES = PARTS.flatMap((p) => p.resources);
 const ROUTES = RESOURCES.flatMap((r) => r.routes);
 /** The summary without what the tables of the page say already. */

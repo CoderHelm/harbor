@@ -63,7 +63,7 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 ## 429
 
-`too_many`: too many requests or codes in a short time. Wait as many seconds as the header `Retry-After` says. [The limits](api.md#limits) for a website, a member and signing in.
+`too_many`: too many requests or codes in a short time. Wait as many seconds as the header `Retry-After` says.
 
 ## 500
 

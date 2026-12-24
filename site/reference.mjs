@@ -17,6 +17,8 @@ export const REFERENCE = [
       ["addNote", "Add a note", "Writes a note on a person's record."],
       ["comparePeople", "Compare two people", "Returns two records side by side, to look at before they are merged."],
       ["mergePeople", "Merge two people", "Moves everything from the other record to this one. The other id goes on working."],
+      ["listMemberSignIns", "List a member's sign-ins", "Lists where a member is signed in."],
+      ["endMemberSignIns", "Sign a member out", "Signs a member out of every website and app."],
     ] },
     { slug: "households", name: "Households", object: "Home", about: "People who live together or are looked after together.", routes: [
       ["startHousehold", "Create a household", "Creates a household."],
@@ -674,53 +676,6 @@ export const REFERENCE = [
       ["sayWhatOldPaymentWasFor", "Record what a previous payment was for", "Records what a payment was for that the previous system took beside Harbor. Days that Harbor has billed already are refused: one of the two has to be given back."],
     ] },
   ] },
-  { name: "Websites and apps", resources: [
-    { slug: "apps", name: "Apps", object: "RegisteredApp", about: "The websites and apps that may use Harbor for members.", routes: [
-      ["listApps", "List apps", "Lists the websites and apps that may use Harbor."],
-      ["addApp", "Create an app", "Lets a website or an app in. The answer has its publishable key."],
-      ["changeApp", "Update an app", "Changes an app. Send every field. What it may no longer ask for is also taken from members who are signed in."],
-      ["endApp", "Delete an app", "Turns an app off for good. Its key stops working, and every member signed in through it is signed out."],
-      ["listMemberSignIns", "List a member's sign-ins", "Lists where a member is signed in."],
-      ["endMemberSignIns", "Sign a member out", "Signs a member out of every website and app."],
-    ] },
-    { slug: "public", name: "Public information", object: "PublicClub", about: "What a club shows everyone, for an app with its publishable key.", routes: [
-      ["listPublicClubs", "List open clubs", "Lists the clubs that are open."],
-      ["listPublicPlans", "List plans on sale", "Lists the plans a club shows on its website, with today's prices."],
-      ["readPublicSchedule", "Get the public schedule", "Returns the timetable of a club."],
-    ] },
-    { slug: "member-sign-in", name: "Member sign-in", object: "Tokens", about: "How a member signs in to a website or an app.", routes: [
-      ["authorizeMember", "Open the sign-in page", "The page a member signs in on. Send the browser there, and do not fetch it."],
-      ["makeMemberTokens", "Get tokens", "Turns a code into tokens, or a refresh token into new ones."],
-      ["signMemberOut", "Sign out a member", "Ends the whole sign-in, whichever of its tokens is sent."],
-    ] },
-    { slug: "me", name: "The signed in member", object: "Me", about: "What members see and do by themselves.", routes: [
-      ["readMe", "Get the member", "Returns the member who is signed in."],
-      ["changeMe", "Update the member", "Changes what members can change by themselves. The name, birth date and email are changed at the club."],
-      ["readMyHousehold", "List the member's children", "Lists the children the member is responsible for."],
-      ["listMySessions", "List the member's sessions", "Lists where the member is signed in."],
-      ["endMySession", "End a session of the member", "Signs the member out somewhere else, or here."],
-    ] },
-    { slug: "my-memberships", name: "The member's memberships", object: "MyMembership", about: "Joining, freezing and canceling without staff.", routes: [
-      ["listMyMemberships", "List the member's memberships", "Lists the member's memberships, and those that cover their children."],
-      ["quoteMembership", "Preview joining", "Returns what joining would cost and mean. Nothing is saved."],
-      ["joinPlan", "Join a plan", "Joins the member. When there is something to pay, send them to `pay_url`."],
-      ["readMembershipOptions", "List what the member can change", "Returns what members can change about a membership by themselves. The plan decides."],
-      ["previewMyChange", "Preview the member's change", "Returns what a freeze or a cancellation does. Nothing is saved."],
-      ["changeMyMembership", "Change the member's membership", "Freezes or cancels, where the plan allows it."],
-    ] },
-    { slug: "my-bookings", name: "The member's bookings", object: "MemberBooking", about: "Classes the member and their children come to.", routes: [
-      ["listMyBookings", "List the member's bookings", "Lists the bookings of the member and of the children they may see."],
-      ["bookClass", "Book a class", "Books a class for the member, or for a child they may book for."],
-      ["cancelMyBooking", "Cancel the member's booking", "Cancels a booking, or leaves the waitlist. The booking says beforehand what a late one costs."],
-    ] },
-    { slug: "my-bills", name: "The member's bills and documents", object: "Balance", about: "What the member owes, has paid and still has to sign.", routes: [
-      ["readMyBalance", "Get the member's balance", "Returns what the member owes, at each club where they pay."],
-      ["listMyReceipts", "List the member's receipts", "Lists the member's own bills and receipts, newest first."],
-      ["makeMyPaymentPage", "Create a payment page", "Makes a page of the payment provider, to pay or to store a card. Send the member there."],
-      ["listMyDocuments", "List the member's documents", "Lists documents that still have to be signed, for the member and the children they may sign for."],
-      ["makeMySignLink", "Create the member's signing link", "Makes a link to Harbor's own page for signing. It works once, and only for this member."],
-    ] },
-  ] },
   { name: "Administration", resources: [
     { slug: "staff", name: "Staff", object: "StaffMember", about: "Who can sign in, and what they may do.", routes: [
       ["listStaff", "List staff", "Lists everyone who can sign in, or could."],
@@ -1073,5 +1028,4 @@ export const AFTER = {
   listEventTypes: ["booking.attended", "membership.joined", "person.created"],
   stopNews: { stopped: true },
   readNewsStop: { stopped: false },
-  makeMyPaymentPage: { url: "https://pay.example.com/tidewater" },
 };

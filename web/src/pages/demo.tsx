@@ -54,7 +54,7 @@ export function DemoBar({ name }: { name: string }) {
   const role = roles.find((r) => r.who === name);
   const asked = roleOf(here.pathname + here.search);
   // Who may come in is the same in every copy, and the server refuses to change it.
-  const looking = /^\/(settings|developers|updates)(\/|$)/.test(here.pathname);
+  const looking = /^\/(settings|updates)(\/|$)/.test(here.pathname);
   const visit = useQuery({ queryKey: ["visit"], queryFn: () => read("/v1/demo") as Promise<Visit>, staleTime: Infinity });
   const [problem, setProblem] = useState<string>();
   const ends = visit.data?.ends_at;
