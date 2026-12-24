@@ -5,7 +5,7 @@ import api, { ask, Failure, type Schemas } from "../api";
 import { useKept } from "../kept";
 import { age, date, local, money, month, phone } from "../format";
 import { everywhere, may, useSession } from "../session";
-import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, Problem, TextButton, toast, Views } from "../ui";
+import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, TextButton, toast, Views } from "../ui";
 import { AdultOrNot } from "./adult";
 import { MemberPayments, Owes } from "./billing/account";
 import { MemberMessages, MemberPapers, MemberVisits } from "./desk/member-parts";

@@ -328,6 +328,7 @@ mod tests {
     }
 
     /// Answers one encrypted call with these words, and counts who came.
+    #[cfg(target_os = "linux")]
     async fn answers(listener: tokio::net::TcpListener, names: &str, words: &'static str) -> (Vec<u8>, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio_rustls::rustls::{ServerConfig, crypto::aws_lc_rs, pki_types::PrivateKeyDer};

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, Failure, once } from "../../api";
 import { useClub } from "../../club";
-import { moment } from "../../format";
+import { moment, momentIn } from "../../format";
 import { Button, Dialog, lettersOf } from "../../ui";
 
 export type Once = ReturnType<typeof once>;
@@ -42,7 +42,7 @@ export const dayThere = (text: string, zone?: string) => inZone(zone, { dateStyl
 export const todayThere = (zone?: string) => dayThere(new Date().toISOString(), zone);
 export const clockThere = (text: string, zone?: string) => inZone(zone, { timeStyle: "short" }).format(new Date(text));
 /** A time of today is a time, and any other has its day. */
-export const when = (text: string, zone?: string) => (dayThere(text, zone) === todayThere(zone) ? clockThere(text, zone) : moment(text, zone));
+export const when = (text: string, zone?: string) => (dayThere(text, zone) === todayThere(zone) ? clockThere(text, zone) : zone ? momentIn(text, zone) : moment(text));
 
 /** A question before something that cannot be taken back. */
 export function Sure({ title, children, does, busy, onDo, onClose }: { title: string; children: React.ReactNode; does: string; busy?: boolean; onDo: () => void; onClose: () => void }) {

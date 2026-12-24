@@ -116,7 +116,7 @@ impl Reach {
 
     /// A row that says again what another one says.
     pub fn leave_out(&mut self, file: &'static str, id: String) {
-        self.0.entry(file).or_default().insert(id, Stand::NotChosen);
+        self.rows.entry(file).or_default().insert(id, Stand::NotChosen);
     }
 }
 
@@ -516,4 +516,21 @@ pub async fn keep_incoming(db: &mut PgConnection, source: &str, file: &str, batc
     .execute(db)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_left_out_is_not_written_and_says_nothing_about_who_charges() {
+        let mut reach =
+            Reach { rows: HashMap::from([("memberships", HashMap::from([("m1".to_string(), Stand::Here)]))]), ways: HashSet::from(["w1".to_string()]) };
+        reach.leave_out("memberships", "m1".into());
+        reach.leave_out("membership_people", "m2".into());
+        assert_eq!([reach.of("memberships", "m1"), reach.of("membership_people", "m2")], [Stand::NotChosen; 2]);
+        // The same number in another file, and other rows of the same one, are written as before.
+        assert_eq!([reach.of("memberships", "m2"), reach.of("payment_methods", "m1")], [Stand::Take; 2]);
+        assert_eq!((reach.always_ours("w1"), reach.always_ours("m1")), (true, false));
+    }
 }

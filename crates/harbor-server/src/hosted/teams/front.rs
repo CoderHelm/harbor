@@ -221,7 +221,7 @@ async fn pass_on(front: &Front, host: &str, mut request: Request) -> Result<Resp
             return Ok(page);
         }
     };
-    let Some(area) = path.strip_prefix("/v1/").map(|p| p.split('/').next().unwrap_or_default()) else { return Ok(web::marked_page(request.uri(), "team")) };
+    let Some(area) = path.strip_prefix("/v1/").map(|p| p.split('/').next().unwrap_or_default()) else { return Ok(web::team_page(request.uri())) };
     if area == "team" {
         let span = tracing::info_span!("request", team = %team.address);
         return own::answer(teams, team, request).instrument(span).await;

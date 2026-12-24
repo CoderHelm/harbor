@@ -24,9 +24,9 @@ pub fn demo_page(uri: &Uri) -> Response {
     serve(uri, &format!("data-demo {NO_APPS}"))
 }
 
-/// The page of one team on a server with many. `apps` is whether it answers a club's own site or app.
-pub(crate) fn team_page(uri: &Uri, apps: bool) -> Response {
-    serve(uri, &format!("data-hosting=\"team\" {}", if apps { "" } else { NO_APPS }))
+/// The page of one team on a server with many, where no club's own site or app is let in.
+pub(crate) fn team_page(uri: &Uri) -> Response {
+    serve(uri, &format!("data-hosting=\"team\" {NO_APPS}"))
 }
 
 /// The same pages where no team answers, told what is at the address they were opened at.

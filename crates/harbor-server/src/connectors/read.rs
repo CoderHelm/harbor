@@ -179,7 +179,10 @@ fn way<'a>(it: &'a dyn Connector, settings: &'a Settings, key: &'a Secret, recor
 /// Which rights the key does not have, as the acting half of the connector asks. Only the invented app says it.
 async fn lacks(code: &str, key: &Secret) -> Option<Vec<String>> {
     let it = acting::find(code).filter(|it| code == PRETEND_CODE && it.about().knows_rights)?;
-    let mut system = System { lacks: if key.open() == PRETEND_LESS_KEY { vec!["Freeze memberships".into()] } else { Vec::new() }, ..System::default() };
+    let mut system = System::default();
+    if key.open() == PRETEND_LESS_KEY {
+        system.lacks.push("Freeze memberships".into());
+    }
     let (settings, mark) = (Settings::new(), String::new());
     let said = acting::talk(
         |heard| it.ask(Place { settings: &settings, mark: &mark }, &Ask::Rights, heard),
