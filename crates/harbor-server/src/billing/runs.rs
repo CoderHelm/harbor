@@ -1399,7 +1399,7 @@ pub struct RunRow {
     pub started_by: Option<String>,
     /// It is billing the first group, and pauses after them.
     pub first_only: bool,
-    /// How many memberships were neither billed nor excused when it ended. `checkBillingRun` lists them.
+    /// How many things somebody has to look at when it ended: who was not billed or did not pay, credit nobody uses, days that changed and booking fees. `checkBillingRun` lists them.
     pub left_over: Option<i32>,
     pub previewed_at: Option<DateTime<Utc>>,
     pub started_at: Option<DateTime<Utc>>,
@@ -1487,6 +1487,14 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingRun> {
     let mut next = tallies.into_iter();
     let mut take = || next.next().unwrap_or_default();
     Ok(BillingRun { row, net_minor, tax_minor, previous_minor, by_state: take(), by_how: take(), by_change: take(), odd: take(), by_line: take(), corrections })
+}
+
+/// The newest billing run of each club.
+pub async fn newest(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<RunRow>> {
+    let sql = format!(
+        "{ROWS} WHERE r.id IN (SELECT DISTINCT ON (club_id) id FROM billing.run WHERE kind = 'bill' AND state <> 'dropped' AND ($1::uuid[] IS NULL OR club_id = ANY($1)) ORDER BY club_id, created_at DESC, id DESC)"
+    );
+    Ok(sqlx::query_as(fixed(sql)).bind(clubs).fetch_all(db).await?)
 }
 
 #[derive(Deserialize, IntoParams)]

@@ -166,6 +166,8 @@ impl Database {
         let quiet = match var("HARBOR_ROLE")?.as_str() {
             "api" if is_demo() => "60s",
             "worker" if is_demo() => "20min",
+            // Functions that are gone or asleep would otherwise hold on to connections others need.
+            "api" => "5min",
             _ => "0",
         };
         Ok(PgConnectOptions::new()

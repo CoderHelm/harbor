@@ -75,6 +75,8 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 ## 503
 
-`busy`: too many requests at once. Do the same as after `broken`.
+`busy`: every connection to the database is taken. Wait for as many seconds as the header `Retry-After` says and send the same request again, with the same `Idempotency-Key`. It is done once at most.
 
 `still_checking`: the club's current system may have done it, and Harbor is finding out. Do not ask with a new `Idempotency-Key`. The old one tells how it stands. The same type comes with `409` when somebody asks for something else about the same person or booking in the meantime.
+
+`/v1/ready` answers with `503` and `{"ok": false}` while Harbor cannot read its database.

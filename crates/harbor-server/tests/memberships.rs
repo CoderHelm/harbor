@@ -21,14 +21,8 @@ async fn rows_agree(c: &Club) {
         let (state, ends, _) = c.row(&id.to_string()).await;
         assert_eq!(held["state"], json!(state));
         assert_eq!(held["outlook"]["ends_on"], json!(ends));
-        let (price,): (i64,) = sqlx::query_as(
-            "SELECT coalesce(sum(amount_minor), 0)::bigint FROM memberships.membership_price_line WHERE membership_id = $1 AND starts_on <= $2::date AND (ends_on IS NULL OR ends_on >= $2::date)",
-        )
-        .bind(id)
-        .bind(day(0))
-        .fetch_one(&c.pool)
-        .await
-        .unwrap();
+        let (price,): (i64,) =
+            sqlx::query_as("SELECT amount_minor FROM memberships.price_on($1, $2::date)").bind(id).bind(day(0)).fetch_one(&c.pool).await.unwrap();
         if ["active", "frozen"].contains(&state.as_str()) {
             assert_eq!(held["price_minor"], json!(price), "{held}");
         }
@@ -159,6 +153,21 @@ async fn work_that_is_stopped_carries_on(pool: PgPool) {
     assert_eq!(c.count("SELECT count(*) FROM memberships.membership WHERE state = 'frozen'").await, 0);
     assert!(harbor::memberships::settle::run(&c.app, later, None).await.unwrap());
     assert_eq!(c.count("SELECT count(*) FROM memberships.membership WHERE state = 'frozen'").await, 3);
+}
+
+#[sqlx::test]
+async fn work_that_is_overdue_is_noticed(pool: PgPool) {
+    let c = open(pool).await;
+    let id = c.old(FAMILY, ADA, 12900, -10, None).await;
+    c.settle(0).await;
+    c.app.publish().await;
+    assert_eq!(harbor::watch::overdue(&c.app).await.unwrap(), [], "a day like any other");
+    // A day nobody changed the membership on, and an event nobody handed on.
+    sqlx::query("UPDATE memberships.membership SET next_on = (now() - interval '3 days')::date WHERE id = $1::uuid").bind(&id).execute(&c.pool).await.unwrap();
+    let late = "INSERT INTO platform.outbox_event (id, occurred_at, type, subject_type, subject_id, sequence, actor, data)
+                VALUES (gen_random_uuid(), now() - interval '3 hours', 'person.updated', 'person', gen_random_uuid(), 1, '{}', '{}')";
+    sqlx::query(late).execute(&c.pool).await.unwrap();
+    assert_eq!(harbor::watch::overdue(&c.app).await.unwrap(), [("memberships_late", 1), ("events_late", 1)]);
 }
 
 #[sqlx::test]
@@ -723,6 +732,20 @@ async fn a_club_that_another_system_still_runs_is_left_alone(pool: PgPool) {
     let ask = |amount: i64| json!({ "plan_id": FAMILY, "effective_on": day(40), "how": "by", "amount": amount, "reason": "Yearly review" });
     let before = c.post("/v1/price-increases", None, ask(500)).await.body;
     assert_eq!((before["waiting"].as_i64(), before["left_out"].as_i64()), (Some(3), Some(0)), "{before}");
+
+    // Its members are read by last name, also a page at a time.
+    let members = format!("/v1/price-increases/{}/members", before["id"].as_str().unwrap());
+    let all = c.desk.get(&members).await.body;
+    let last = |m: &Value| m["person"].as_str().unwrap().rsplit(' ').next().unwrap().to_lowercase();
+    assert!(all.as_array().unwrap().len() == 3 && all.as_array().unwrap().is_sorted_by_key(last), "{all}");
+    let mut paged = Vec::new();
+    while paged.len() < 3 {
+        let after = paged.last().map(|m: &Value| format!("&after={}", m["membership_id"].as_str().unwrap())).unwrap_or_default();
+        let page = c.desk.get(&format!("{members}?limit=1{after}")).await.body;
+        assert_eq!(page.as_array().map(Vec::len), Some(1), "{page}");
+        paged.push(page[0].clone());
+    }
+    assert_eq!(all, Value::Array(paged));
 
     runs_there(&c, Some(SOUTH)).await;
     let was = c.row(&south).await;

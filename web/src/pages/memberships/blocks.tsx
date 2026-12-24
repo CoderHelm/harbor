@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import api, { ask, once, type Schemas } from "../../api";
+import api, { ask, onceFor, type Schemas } from "../../api";
 import { useClub, useToday } from "../../club";
 import { date } from "../../format";
 import { everywhere, may, useSession } from "../../session";
@@ -11,7 +11,7 @@ import { Ask, useSave, wrongIn } from "./saving";
 
 type Block = Schemas["Block"];
 const scopes: [string, string][] = [["enter", "Coming in"], ["book", "Booking"], ["buy", "Buying"], ["sign_in", "Signing in online"]];
-const lift = (b: Block) => ask(api.POST("/v1/blocks/{id}/lift", { params: seen(b.id, b.version), headers: once() }));
+const lift = (b: Block) => ask(api.POST("/v1/blocks/{id}/lift", { params: seen(b.id, b.version), headers: onceFor(b.id, b.version) }));
 
 export function BlockDialog({ person, name, onClose }: { person: string; name: string; onClose: () => void }) {
   const { clubs, id } = useClub();

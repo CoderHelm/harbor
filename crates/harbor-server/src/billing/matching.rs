@@ -351,7 +351,24 @@ pub struct Waiting {
     pub currency: String,
     pub taken_on: NaiveDate,
     pub days: i32,
+    /// How long the provider usually takes to pay out at this club. Empty for money that does not go through one.
+    pub usual_days: Option<i32>,
 }
+
+/// For each provider account whose payout reports have named a payment: how many days pass from the payment to the payout. Nineteen out of
+/// twenty took no longer, in the ninety days up to the last payout. `first` is the first payout anybody heard of.
+pub const USUAL: &str = "usual AS MATERIALIZED (
+  SELECT provider_account_id, first, (percentile_disc(0.95) WITHIN GROUP (ORDER BY took))::int AS days FROM (
+    SELECT o.provider_account_id, o.arrived_on, greatest(o.arrived_on - (p.settled_at AT TIME ZONE c.time_zone)::date, 1) AS took,
+      min(o.arrived_on) OVER every AS first, max(o.arrived_on) OVER every AS last
+    FROM billing.payout o JOIN billing.payout_line l ON l.payout_id = o.id AND l.kind = 'payment' JOIN billing.payment p ON p.id = l.payment_id JOIN platform.club c ON c.id = p.club_id
+    WINDOW every AS (PARTITION BY o.provider_account_id)) x
+  WHERE arrived_on > last - 90 GROUP BY provider_account_id, first)";
+
+/// Whether the payment `p`, taken on the day `t.on`, should have been in a payout by the day `t.today` and is in none. Only where `usual u`
+/// is known, and not for one that a payout from before the reports can have held.
+pub const LATE: &str = "p.how IN ('card', 'bank') AND t.on + u.days < t.today AND t.on + u.days >= u.first
+  AND NOT EXISTS (SELECT 1 FROM billing.payout_line WHERE payment_id = p.id) AND NOT EXISTS (SELECT 1 FROM billing.dispute WHERE payment_id = p.id AND state <> 'won')";
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct DepositRow {
@@ -377,7 +394,9 @@ pub struct Matching {
     pub billed_elsewhere: bool,
     pub payouts: Vec<PayoutRow>,
     pub problems: Vec<PayoutLine>,
-    /// Card and bank payments that no payout has held after a week.
+    /// Whether the provider has reported a payout with a payment in it. Until then nobody can say what is `late`.
+    pub reports: bool,
+    /// Card and bank payments that no payout has named, though the provider usually needs less time.
     pub late: Vec<Waiting>,
     /// Cash, checks and wires that are in no deposit. Cash taken at a desk is with its drawer.
     pub by_hand: Vec<Waiting>,
@@ -413,20 +432,21 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
     let problems = sqlx::query_as(fixed(sql)).bind(q.club_id).fetch_all(&app.pool).await?;
     let waiting = |filter: &str| {
         format!(
-            "SELECT * FROM (SELECT p.id AS payment_id, {PAYER} AS payer, p.how, p.reference,
+            "WITH {USUAL} SELECT * FROM (SELECT p.id AS payment_id, {PAYER} AS payer, p.how, p.reference,
                p.taken_minor - (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state = 'done') AS amount_minor,
-               p.currency::text AS currency, t.on AS taken_on, (now() AT TIME ZONE c.time_zone)::date - t.on AS days
-             FROM billing.payment p JOIN billing.account a ON a.id = p.account_id JOIN platform.club c ON c.id = p.club_id
-             CROSS JOIN LATERAL (SELECT coalesce(p.received_on, (p.settled_at AT TIME ZONE c.time_zone)::date) AS on) t
+               p.currency::text AS currency, t.on AS taken_on, t.today - t.on AS days, u.days AS usual_days
+             FROM billing.payment p JOIN billing.account a ON a.id = p.account_id JOIN platform.club c ON c.id = p.club_id LEFT JOIN usual u ON u.provider_account_id = p.provider_account_id
+             CROSS JOIN LATERAL (SELECT coalesce(p.received_on, (p.settled_at AT TIME ZONE c.time_zone)::date) AS on, (now() AT TIME ZONE c.time_zone)::date AS today) t
              WHERE p.club_id = $1 AND p.state = 'paid' AND p.cause <> 'history' AND {filter}) x WHERE amount_minor > 0 ORDER BY taken_on, payment_id LIMIT 300"
         )
     };
-    let late = sqlx::query_as(fixed(waiting(
-        "p.how IN ('card', 'bank') AND p.settled_at < now() - interval '7 days' AND NOT EXISTS (SELECT 1 FROM billing.payout_line WHERE payment_id = p.id)
-         AND NOT EXISTS (SELECT 1 FROM billing.dispute WHERE payment_id = p.id AND state <> 'won')",
-    )))
+    let late = sqlx::query_as(fixed(waiting(LATE))).bind(q.club_id).fetch_all(&app.pool).await?;
+    let reports = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.payout o JOIN billing.provider_account v ON v.id = o.provider_account_id JOIN billing.payout_line l ON l.payout_id = o.id
+         WHERE v.club_id = $1 AND l.kind = 'payment' AND l.payment_id IS NOT NULL)",
+    )
     .bind(q.club_id)
-    .fetch_all(&app.pool)
+    .fetch_one(&app.pool)
     .await?;
     let by_hand = sqlx::query_as(fixed(waiting(
         "p.how IN ('cash', 'check', 'wire') AND p.cause <> 'deposit' AND NOT EXISTS (SELECT 1 FROM billing.deposit_payment WHERE payment_id = p.id)
@@ -439,7 +459,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
     let deposits = sqlx::query_as(fixed(sql)).bind(q.club_id).fetch_all(&app.pool).await?;
     let billed_elsewhere = sqlx::query_scalar("SELECT coalesce(platform.runner($1, 'payments') = 'there', false)").bind(q.club_id).fetch_one(&app.pool).await?;
     let desk = till::waiting(&mut *app.pool.acquire().await?, q.club_id).await?;
-    Ok(Json(Matching { billed_elsewhere, payouts, problems, late, by_hand, desk, deposits }))
+    Ok(Json(Matching { billed_elsewhere, payouts, problems, reports, late, by_hand, desk, deposits }))
 }
 
 const DEPOSITS: &str =

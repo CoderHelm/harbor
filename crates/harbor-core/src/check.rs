@@ -35,6 +35,10 @@ pub struct Problem {
     pub old_id: Option<String>,
     pub column: Option<String>,
     pub message: String,
+    /// The same sentence for every row with this mistake, when `message` names a value of its own.
+    pub kind: Option<String>,
+    /// The value that `message` names.
+    pub value: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -88,6 +92,8 @@ pub struct Checked {
     pub as_is: HashSet<String>,
     /// What the files say about shared bills.
     pub shares: Told,
+    /// Refused rows whose columns could be read, by file, with the ids they point at as written.
+    pub refused_rows: Vec<(&'static str, Row)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -165,6 +171,8 @@ pub fn check(folder: &Folder, known: &Known) -> Result<Checked, Unreadable> {
                 old_id: None,
                 column: None,
                 message: "This file is not part of the format and was ignored.".into(),
+                kind: None,
+                value: None,
             });
         }
     }
@@ -173,9 +181,13 @@ pub fn check(folder: &Folder, known: &Known) -> Result<Checked, Unreadable> {
     let mut files = Vec::new();
     let own = source == format::HARBOR_SOURCE;
     let mut seen = Seen::default();
+    let mut refused_rows = Vec::new();
     for spec in FILES {
         let Some(bytes) = folder.get(&format!("{}.csv", spec.name)) else { continue };
-        let checked = FileCheck { spec, own, accepted: &accepted, known, problems: &mut problems, seen: &mut seen, doubled: Vec::new() }.read(bytes);
+        let mut reader =
+            FileCheck { spec, own, accepted: &accepted, known, problems: &mut problems, seen: &mut seen, doubled: Vec::new(), refused: Vec::new() };
+        let checked = reader.read(bytes);
+        refused_rows.extend(reader.refused.drain(..).map(|r| (spec.name, r)));
         accepted.insert(spec.name, checked.rows.iter().map(|r| r.id.clone()).collect());
         files.push(checked);
     }
@@ -189,8 +201,9 @@ pub fn check(folder: &Folder, known: &Known) -> Result<Checked, Unreadable> {
     let (unclear, unbilled, as_is) = shares::settle(&mut files, &mut seen, known, own, &mut problems);
     unsettled.extend(unclear);
     shares::hints(&files, &seen, known, own, &mut problems);
+    refused_rows.append(&mut seen.dropped);
     let shares = shares::told(&files, known, own, &mut problems);
-    Ok(Checked { source, files, problems, unsettled, never_billed, unbilled, owing: seen.owing, as_is, shares })
+    Ok(Checked { source, files, problems, unsettled, never_billed, unbilled, owing: seen.owing, as_is, shares, refused_rows })
 }
 
 struct FileCheck<'a> {
@@ -203,6 +216,7 @@ struct FileCheck<'a> {
     seen: &'a mut Seen,
     /// Lines about one thing that do not agree: the first, and the one that says otherwise.
     doubled: Vec<(u64, u64)>,
+    refused: Vec<Row>,
 }
 
 /// Files where the first of two rows about one thing is no better than the second. Loading either
@@ -210,11 +224,38 @@ struct FileCheck<'a> {
 const NEVER_GUESSED: &[&str] = &["payment_methods", "balances", "payments", "invoices", "price_changes", "freezes"];
 
 /// What is wrong with a value: the column and a sentence that follows its name.
-type Wrong = (&'static str, String);
+type Wrong = (&'static str, Said);
+
+/// A sentence, and how it goes for every row alike when it names a value of this one.
+struct Said {
+    text: String,
+    alike: Option<(String, String)>,
+}
+
+impl From<String> for Said {
+    fn from(text: String) -> Self {
+        Said { text, alike: None }
+    }
+}
+
+impl From<&str> for Said {
+    fn from(text: &str) -> Self {
+        text.to_string().into()
+    }
+}
+
+/// `{}` in the sentence stands for the value.
+fn said(sentence: &str, value: impl ToString, alike: &str) -> Said {
+    let value = value.to_string();
+    Said { text: sentence.replacen("{}", &value, 1), alike: Some((alike.into(), value)) }
+}
 
 impl FileCheck<'_> {
-    fn report(&mut self, severity: Severity, line: Option<u64>, id: Option<&str>, column: Option<&str>, message: String) {
-        self.problems.push(Problem { severity, file: self.spec.name.into(), line, old_id: id.map(Into::into), column: column.map(Into::into), message });
+    fn report(&mut self, severity: Severity, line: Option<u64>, id: Option<&str>, column: Option<&str>, message: impl Into<Said>) {
+        let Said { text: message, alike } = message.into();
+        let (kind, value) = alike.unzip();
+        let (file, old_id, column) = (self.spec.name.into(), id.map(Into::into), column.map(Into::into));
+        self.problems.push(Problem { severity, file, line, old_id, column, message, kind, value });
     }
 
     fn read(&mut self, bytes: &[u8]) -> CheckedFile {
@@ -224,7 +265,7 @@ impl FileCheck<'_> {
         let headers: Vec<String> = match csv.headers() {
             Ok(h) => h.iter().map(|h| h.trim().to_lowercase()).collect(),
             Err(_) => {
-                self.report(Severity::Refused, Some(1), None, None, "The heading row could not be read. Save the file as CSV in UTF-8.".into());
+                self.report(Severity::Refused, Some(1), None, None, "The heading row could not be read. Save the file as CSV in UTF-8.");
                 Vec::new()
             }
         };
@@ -261,7 +302,7 @@ impl FileCheck<'_> {
                         "balances" => self.seen.owing.push(Owing { line: line.unwrap_or_default(), ..Owing::default() }),
                         _ => {}
                     }
-                    self.report(Severity::Refused, line, None, None, "The file could not be read past this line.".into());
+                    self.report(Severity::Refused, line, None, None, "The file could not be read past this line.");
                     break;
                 }
             }
@@ -294,7 +335,11 @@ impl FileCheck<'_> {
         let (kept, back) = rows.drain(..).partition(|r| !doubled.contains_key(&r.line));
         *rows = kept;
         for row in back {
-            let message = format!("Line {} is about the same and does not agree, so neither is loaded. Keep the one that is right.", doubled[&row.line]);
+            let message = said(
+                "Line {} is about the same and does not agree, so neither is loaded. Keep the one that is right.",
+                doubled[&row.line],
+                "Another line is about the same and does not agree, so neither is loaded. Keep the one that is right.",
+            );
             self.report(Severity::Refused, Some(row.line), Some(&row.id), None, message);
             if self.spec.name == "balances" {
                 let amount = money::format(row.values["amount"].as_i64().unwrap_or_default(), row.text("currency").unwrap_or_default());
@@ -302,6 +347,7 @@ impl FileCheck<'_> {
                 let raw = texts.chain([("amount", amount.as_str())]).collect();
                 self.remember(row.line, &row.id, Some(&raw));
             }
+            self.refused.push(row);
         }
     }
 
@@ -316,7 +362,7 @@ impl FileCheck<'_> {
             row.values.insert("is_default".into(), json!(false));
             row.values.insert("said_default".into(), json!(true));
             let message = "Several ways to pay are marked as the default of this payer at this club, so none of them is. Choose one before the switch.";
-            self.report(Severity::Warning, Some(row.line), Some(&row.id), Some("is_default"), message.into());
+            self.report(Severity::Warning, Some(row.line), Some(&row.id), Some("is_default"), message);
         }
     }
 
@@ -349,7 +395,11 @@ impl FileCheck<'_> {
                 Some(line),
                 Some(&id).filter(|i| !i.is_empty()).map(|i| i.as_str()),
                 None,
-                format!("This line has {} values and the heading has {}. A value with a comma in it needs quotes.", record.len(), headers.len()),
+                said(
+                    &format!("This line has {{}} values and the heading has {}. A value with a comma in it needs quotes.", headers.len()),
+                    record.len(),
+                    "This line does not have as many values as the heading. A value with a comma in it needs quotes.",
+                ),
             );
             return None;
         }
@@ -423,8 +473,12 @@ impl FileCheck<'_> {
         }
         for (column, message) in wrong {
             let id = Some(row.id.as_str()).filter(|i| !i.is_empty());
-            self.report(Severity::Refused, Some(line), id, Some(column), format!("{column} {message}."));
+            let message = Said { text: format!("{column} {}.", message.text), alike: message.alike.map(|(kind, value)| (format!("{column} {kind}."), value)) };
+            self.report(Severity::Refused, Some(line), id, Some(column), message);
         }
+        let points = self.spec.columns.iter().filter(|c| matches!(c.kind, Kind::Ref(_)));
+        row.values = points.map(|c| (c.name.to_string(), raw.get(c.name).filter(|v| !v.is_empty()).map_or(Value::Null, |v| json!(v)))).collect();
+        self.refused.push(row);
         None
     }
 
@@ -486,11 +540,11 @@ impl FileCheck<'_> {
         self.accepted.get(file).is_some_and(|ids| ids.contains(id)) || self.known.get(file).is_some_and(|ids| ids.contains(id))
     }
 
-    fn value(&self, column: &Column, text: &str, raw: &HashMap<&'static str, &str>) -> Result<Value, String> {
+    fn value(&self, column: &Column, text: &str, raw: &HashMap<&'static str, &str>) -> Result<Value, Said> {
         Ok(match column.kind {
             Kind::Text(max) => {
                 if text.chars().count() > max {
-                    return Err(format!("is longer than {max} characters"));
+                    return Err(format!("is longer than {max} characters").into());
                 }
                 if text.contains('\0') {
                     return Err("holds a character that cannot be stored".into());
@@ -520,7 +574,7 @@ impl FileCheck<'_> {
             Kind::Currency | Kind::Country => {
                 let length = if column.kind == Kind::Currency { 3 } else { 2 };
                 if text.len() != length || !text.bytes().all(|b| b.is_ascii_alphabetic()) {
-                    return Err(format!("should be {} letters", if length == 3 { "three" } else { "two" }));
+                    return Err(format!("should be {} letters", if length == 3 { "three" } else { "two" }).into());
                 }
                 json!(text.to_uppercase())
             }
@@ -531,7 +585,7 @@ impl FileCheck<'_> {
             Kind::OneOf(items) => {
                 let text = text.to_lowercase();
                 if !items.contains(&text.as_str()) {
-                    return Err(format!("should be one of {}", items.join(", ")));
+                    return Err(format!("should be one of {}", items.join(", ")).into());
                 }
                 json!(text)
             }
@@ -541,7 +595,7 @@ impl FileCheck<'_> {
                     match items.iter().find(|i| **i == word) {
                         Some(i) if !picked.contains(i) => picked.push(i),
                         Some(_) => {}
-                        None => return Err(format!("can hold only {}", items.join(", "))),
+                        None => return Err(format!("can hold only {}", items.join(", ")).into()),
                     }
                 }
                 picked.sort_unstable();
@@ -549,7 +603,11 @@ impl FileCheck<'_> {
             }
             Kind::Ref(to) => {
                 if !self.is_there(to, text) {
-                    return Err(format!("points at \"{}\", which is not in {to}.csv or was refused there", clip(text)));
+                    return Err(said(
+                        &format!("points at \"{{}}\", which is not in {to}.csv or was refused there"),
+                        clip(text),
+                        &format!("points at something that is not in {to}.csv or was refused there"),
+                    ));
                 }
                 json!(text)
             }
@@ -570,7 +628,7 @@ impl FileCheck<'_> {
                     } else {
                         "commitment_ends_on"
                     },
-                    format!("is before {from}"),
+                    format!("is before {from}").into(),
                 ));
             }
         }
@@ -617,7 +675,10 @@ impl FileCheck<'_> {
             "old_ids" => {
                 let earlier = first(format!("{}\n{}", get("system"), get("value")));
                 if earlier != line {
-                    wrong.push(("value", format!("is already used in line {earlier} for the same system")));
+                    wrong.push((
+                        "value",
+                        said("is already used in line {} for the same system", earlier, "is already used in another line for the same system"),
+                    ));
                 }
             }
             "contacts" => {
@@ -657,7 +718,7 @@ impl FileCheck<'_> {
                 if row.text("left_on").is_none() {
                     let earlier = first(format!("{}\n{}", get("household_id"), get("person_id")));
                     if earlier != line {
-                        wrong.push(("person_id", format!("is already in this household in line {earlier}")));
+                        wrong.push(("person_id", said("is already in this household in line {}", earlier, "is already in this household in another line")));
                     }
                 }
             }
@@ -678,7 +739,10 @@ impl FileCheck<'_> {
                 if row.text("ends_on").is_none() {
                     let earlier = first(format!("{}\n{}", get("membership_id"), get("person_id")));
                     if earlier != line {
-                        wrong.push(("person_id", format!("is already covered by this membership in line {earlier}")));
+                        wrong.push((
+                            "person_id",
+                            said("is already covered by this membership in line {}", earlier, "is already covered by this membership in another line"),
+                        ));
                     }
                 }
             }
@@ -696,7 +760,7 @@ impl FileCheck<'_> {
                 }
                 let earlier = first(format!("token\n{}\n{}", get("provider"), get("token_ref")));
                 if earlier != line {
-                    wrong.push(("token_ref", format!("is already used in line {earlier}")));
+                    wrong.push(("token_ref", said("is already used in line {}", earlier, "is already used in another line")));
                     self.doubled.push((earlier, line));
                 }
                 if row.text("last_four").is_some_and(|v| v.len() != 4 || !v.bytes().all(|b| b.is_ascii_digit())) {
@@ -730,7 +794,12 @@ impl FileCheck<'_> {
                 if row.text("payment_ref").is_some() {
                     let earlier = first(format!("{}\n{}", get("provider"), get("payment_ref")));
                     if earlier != line {
-                        wrong.push(("payment_ref", format!("is already used in line {earlier}. One payment is one row, with what was given back in refunded")));
+                        let message = said(
+                            "is already used in line {}. One payment is one row, with what was given back in refunded",
+                            earlier,
+                            "is already used in another line. One payment is one row, with what was given back in refunded",
+                        );
+                        wrong.push(("payment_ref", message));
                         self.doubled.push((earlier, line));
                     }
                 }
@@ -740,10 +809,12 @@ impl FileCheck<'_> {
                 one_payer(row, "person_id", "company_id", wrong);
                 let earlier = first(format!("{}\n{}\n{}\n{}", get("person_id"), get("company_id"), get("club_id"), get("currency")));
                 if earlier != line {
-                    wrong.push((
-                        if row.text("company_id").is_some() { "company_id" } else { "person_id" },
-                        format!("already has a balance at this club in line {earlier}. Add them into one row"),
-                    ));
+                    let message = said(
+                        "already has a balance at this club in line {}. Add them into one row",
+                        earlier,
+                        "already has a balance at this club in another line. Add them into one row",
+                    );
+                    wrong.push((if row.text("company_id").is_some() { "company_id" } else { "person_id" }, message));
                     self.doubled.push((earlier, line));
                 }
             }
@@ -762,7 +833,10 @@ impl FileCheck<'_> {
             "class_bookings" if get("state") != "cancelled" => {
                 let earlier = first(format!("{}\n{}", get("session_id"), get("person_id")));
                 if earlier != line {
-                    wrong.push(("person_id", format!("is already booked into this class in line {earlier}")));
+                    wrong.push((
+                        "person_id",
+                        said("is already booked into this class in line {}", earlier, "is already booked into this class in another line"),
+                    ));
                 }
             }
             "notes" if holds_card_number(&get("body")) => {
@@ -782,7 +856,7 @@ impl FileCheck<'_> {
 fn one_payer(row: &Row, person: &'static str, company: &'static str, wrong: &mut Vec<Wrong>) {
     match (row.text(person), row.text(company)) {
         (None, None) => wrong.push((person, "is empty".into())),
-        (Some(_), Some(_)) => wrong.push((company, format!("and {person} are both filled. One of them pays"))),
+        (Some(_), Some(_)) => wrong.push((company, format!("and {person} are both filled. One of them pays").into())),
         _ => {}
     }
 }

@@ -119,15 +119,16 @@ pub(crate) fn settle(files: &mut [CheckedFile], seen: &mut Seen, known: &Known, 
         let ids: HashSet<&str> = gone.iter().map(|u| u.id.as_str()).collect();
         // Their rows go with them, and whom they cover is still told.
         seen.covered.extend(covered(files).filter(|(membership, _)| ids.contains(membership)).map(|(m, p)| (m.into(), p.into())));
-        drop_with(files, &ids, known, &mut found);
+        drop_with(files, &ids, known, &mut found, &mut seen.dropped);
     }
     for r in files.iter_mut().filter(|f| f.spec.name == "memberships").flat_map(|f| &mut f.rows) {
         if ended.contains(&r.id) {
             let last = r.values.get("ends_on").cloned().unwrap_or_default();
             r.values.insert("billed_through".into(), last);
         } else if r.text("billed_through") == Some(NEVER) {
-            r.values.insert("billed_through".into(), Value::Null);
-            r.values.insert("never_billed".into(), json!(true));
+            // Billed up to the day before it began, which is how Harbor keeps that nothing was billed.
+            let before = day(r, "starts_on").and_then(|d| d.pred_opt()).map_or(Value::Null, |d| json!(d.to_string()));
+            r.values.insert("billed_through".into(), before);
         }
     }
     problems.splice(0..0, found);

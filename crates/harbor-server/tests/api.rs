@@ -30,7 +30,7 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
             // Images a website shows are open, and only once something published shows them.
             let open = matches!(
                 (method.as_str(), path.as_str()),
-                ("get", "/v1/health" | "/v1/session/options")
+                ("get", "/v1/health" | "/v1/ready" | "/v1/session/options")
                     | (
                         "post",
                         "/v1/session"
@@ -187,11 +187,18 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
     let overview = me.get("/v1/overview").await.body;
     assert_eq!(overview["clubs"].as_array().unwrap().len(), 4);
     assert_eq!(overview["months"].as_array().unwrap().len(), 12);
-    // What the overview counts, the member list can show.
-    for a in overview["attention"].as_array().unwrap() {
-        let code = a["code"].as_str().unwrap();
-        let list = me.get(&format!("/v1/people?standing={code}")).await.body;
-        assert!(list["count"].as_i64().unwrap() >= 1 && list["count"].as_i64() <= a["count"].as_i64(), "{code}");
+    // What the overview counts is what the member list shows, for all clubs and for each.
+    let needs = ["owes", "no_payment_method", "nobody_covered", "no_guardian", "endless_freeze", "ending_soon"];
+    let clubs: Vec<String> = overview["clubs"].as_array().unwrap().iter().map(|c| format!("club_id={}", c["id"].as_str().unwrap())).collect();
+    for at in std::iter::once(String::new()).chain(clubs) {
+        let overview = me.get(&format!("/v1/overview?{at}")).await.body;
+        let attention = overview["attention"].as_array().unwrap();
+        assert!(!at.is_empty() || !attention.is_empty());
+        for code in needs {
+            let list = me.get(&format!("/v1/people?standing={code}&{at}")).await.body;
+            let counted = attention.iter().find(|a| a["code"] == code).map_or(0, |a| a["count"].as_i64().unwrap());
+            assert_eq!(list["count"].as_i64(), Some(counted), "{code} {at}");
+        }
     }
     let person = me.get("/v1/people?standing=owes").await.body;
     if let Some(p) = person["people"].get(0) {
@@ -214,4 +221,42 @@ async fn files_that_are_not_an_import_say_so(pool: PgPool) {
         (failed["state"].as_str(), failed["failure"].as_str()),
         (Some("failed"), Some("The zip could not be read. Make it again and send it once more."))
     );
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whether_harbor_is_ready_is_said_to_anybody_and_nothing_else(pool: PgPool) {
+    let ask = async |from: &axum::Router| {
+        let asked = axum::http::Request::get("/v1/ready").body(axum::body::Body::empty()).unwrap();
+        let reply = tower::ServiceExt::oneshot(from.clone(), asked).await.unwrap();
+        let status = reply.status().as_u16();
+        (status, axum::body::to_bytes(reply.into_body(), 1000).await.unwrap())
+    };
+    let harbor = harbor::app::router(app(pool.clone()));
+    assert_eq!(ask(&harbor).await, (200, r#"{"ok":true}"#.into()));
+    pool.close().await;
+    // The answer is kept for some seconds, and another server has none yet.
+    assert_eq!(ask(&harbor).await.0, 200);
+    assert_eq!(ask(&harbor::app::router(app(pool))).await, (503, r#"{"ok":false}"#.into()));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn when_every_connection_is_taken_a_request_is_told_soon_when_to_come_back(pool: PgPool) {
+    let small = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_millis(300))
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
+        .unwrap();
+    let app = app(small.clone());
+    let staff = with_key(&app, ALL).await;
+    let person = json!({ "first_name": "Ada", "last_name": "Moss" });
+    let taken = small.acquire().await.unwrap();
+    let begun = std::time::Instant::now();
+    for reply in [staff.get("/v1/people").await, staff.send("POST", "/v1/people", Some(person.clone())).await] {
+        assert_eq!((reply.status.as_u16(), reply.body["type"].as_str()), (503, Some("busy")));
+        assert_eq!(reply.headers["retry-after"], "3");
+    }
+    assert!(begun.elapsed().as_secs() < 5);
+    drop(taken);
+    assert_eq!(staff.send("POST", "/v1/people", Some(person)).await.status, 201);
 }

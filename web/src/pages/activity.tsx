@@ -40,6 +40,8 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "person.email_objected": return own ? "Said the new email is not theirs" : "Said the new email is not theirs:";
     case "person.email_settled": return `Settled which email is right. ${after.reason}${own ? "" : ":"}`;
     case "import.started": return "Sent files to move in";
+    case "import.same_membership": return `Said that memberships ${after.number} and ${after.other} are the same one`;
+    case "import.membership_allowed": return after.other ? `Let in membership ${after.number}, a second one beside ${after.other}` : `Let in membership ${after.number}, which Harbor charges for`;
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "import.balance_entered": return `Entered a balance by hand that did not come in: ${owing(after)}`;
     case "import.balance_left_out": return `Left out a balance that did not come in: ${owing(after)}`;

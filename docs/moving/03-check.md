@@ -22,6 +22,8 @@ A membership that somebody pays for, and that was refused, stands under **Switch
 
 In the invented files two rows need a decision. Abe Nolan has a birth date that does not exist: correct it to 11/12/1986. The agreement of member 1999 belongs to nobody, and its reason is "test account".
 
+With several clubs, each has its own list. A row holds up the clubs it is about: the club it names, and every other club where the same person pays. A reason counts for the rows you were shown, not for those of another club.
+
 ## Troubleshooting
 
 | What happens | What to do |
@@ -30,7 +32,8 @@ In the invented files two rows need a decision. Abe Nolan has a birth date that 
 | Memberships belong to people who are not on the list. | The export of people was filtered. Ask for everyone. |
 | The same person is there twice. | Decide in your current system which one stays. Harbor does not join people by itself. |
 | New memberships stay out. | Harbor charges this club already, so a person decides about each one that costs something. Open the import and answer under **New memberships Harbor would charge for**. When one may be a membership Harbor has under another number, it shows both. |
-| The last billed day is missing, or earlier than the one Harbor has. | At a club Harbor charges the row stays out, because those days would be billed again. Correct the day in the export. If days were given back, give the member a credit in Harbor. |
+| The last billed day is missing, or earlier than the one Harbor has. | The row stays out, because days could be billed twice. Correct the day in the export, or write `never` when nobody was billed for it yet. If days were given back, give the member a credit in Harbor. |
+| Every club waits for a few rows. | They name no club, or one that is not in the files. Write the club in your current system and export again. If they should stay out, one reason counts for all clubs. |
 | An email address is not valid. | The person comes over without it, with a warning. Ask them at the desk. |
 
 ## Next steps

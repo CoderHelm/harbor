@@ -266,7 +266,12 @@ pub(crate) async fn still_billed(db: &mut PgConnection, source: &str, keys: &[&s
 async fn left_out(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) -> Result<Vec<(PayersApart, bool)>> {
     let (Some(club), Some(source)) = (about.club_id, about.source.as_deref()) else { return Ok(Vec::new()) };
     let rows: Vec<LeftOutRow> = sqlx::query_as(
-        "SELECT u.it, coalesce(pl.name, 'Plan ' || nullif(u.it ->> 'plan', ''), 'No plan') AS plan,
+        "WITH b AS (SELECT id, shares FROM platform.import_batch WHERE source = $2 AND state = 'done' AND whole ORDER BY finished_at DESC, id DESC LIMIT 1),
+           u AS MATERIALIZED (SELECT x.it, x.at FROM b CROSS JOIN LATERAL jsonb_array_elements(b.shares -> 'unbilled') WITH ORDINALITY x(it, at)),
+           p AS (SELECT DISTINCT coalesce(their_file, file) AS file, coalesce(their_line, line) AS line, coalesce(club_keys, '{}') AS keys
+             FROM platform.import_problem WHERE batch_id = (SELECT id FROM b) AND severity = 'refused'),
+           k AS MATERIALIZED (SELECT keys, platform.clubs_of($2, keys) AS clubs FROM (SELECT DISTINCT keys FROM p) d)
+         SELECT u.it, coalesce(pl.name, 'Plan ' || nullif(u.it ->> 'plan', ''), 'No plan') AS plan,
            ARRAY(SELECT coalesce(p.first_name || ' ' || p.last_name, co.name, 'Number ' || (w.who ->> 'key')) FROM jsonb_array_elements(u.it -> 'payers') WITH ORDINALITY w(who, at)
              LEFT JOIN platform.import_record h ON h.source = $2 AND h.file = w.who ->> 'file' AND h.source_key = w.who ->> 'key'
              LEFT JOIN people.person p ON p.id = h.target_id LEFT JOIN people.company co ON co.id = h.target_id ORDER BY w.at) AS payers,
@@ -274,12 +279,13 @@ async fn left_out(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]
              LEFT JOIN platform.import_record h ON h.source = $2 AND h.file = 'people' AND h.source_key = w.key LEFT JOIN people.person p ON p.id = h.target_id ORDER BY w.at) AS covers,
            ARRAY(SELECT h.target_id FROM (SELECT jsonb_array_elements_text(u.it -> 'covers') UNION SELECT w ->> 'key' FROM jsonb_array_elements(u.it -> 'payers') w WHERE w ->> 'file' = 'people') k(key)
              JOIN platform.import_record h ON h.source = $2 AND h.file = 'people' AND h.source_key = k.key) AS concerns
-         FROM (SELECT shares FROM platform.import_batch WHERE source = $2 AND state = 'done' AND whole ORDER BY finished_at DESC, id DESC LIMIT 1) b
-         CROSS JOIN LATERAL jsonb_array_elements(b.shares -> 'unbilled') WITH ORDINALITY u(it, at)
+         FROM u
          LEFT JOIN platform.import_record c ON c.source = $2 AND c.file = 'clubs' AND c.source_key = u.it ->> 'club'
          LEFT JOIN platform.import_record l ON l.source = $2 AND l.file = 'plans' AND l.source_key = u.it ->> 'plan' LEFT JOIN catalog.plan pl ON pl.id = l.target_id
-         -- One whose club cannot be told could be of any club.
-         WHERE c.target_id = $1 OR c.target_id IS NULL ORDER BY u.at",
+         -- One whose club cannot be told could be of any club, and one row can be about several.
+         WHERE c.target_id = $1 OR c.target_id IS NULL OR u.at IN (SELECT o.at FROM u o CROSS JOIN LATERAL jsonb_array_elements(o.it -> 'rows') r(at_row)
+           JOIN p ON p.file = r.at_row ->> 'file' AND p.line = (r.at_row ->> 'line')::bigint JOIN k ON k.keys = p.keys WHERE k.clubs IS NULL OR $1 = ANY(k.clubs))
+         ORDER BY u.at",
     )
     .bind(club)
     .bind(source)

@@ -1,9 +1,10 @@
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useDeferredValue, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import api, { ask, Failure, once, type Schemas, sure } from "../api";
+import api, { ask, Failure, type Key, type Schemas, sure } from "../api";
+import { useKept } from "../kept";
 import { useClub } from "../club";
-import { ago, count, date, many, money, month } from "../format";
+import { ago, count, date, dayIn, many, money, month } from "../format";
 import { useMay } from "../session";
 import { Button, Choose, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, More, Now, Page, Problem, Search, Section, TextButton, Tick, toast, Views } from "../ui";
 import { Tools } from "./provider-tools";
@@ -62,9 +63,9 @@ export function MovingPayments() {
 }
 
 /** Everything here is read again after a change, since one thing settles another. */
-function useAct<A, R>(act: (what: A) => Promise<R>, done?: (result: R) => void) {
+function useAct<A, R>(act: (what: A, key: Key) => Promise<R>, done?: (result: R) => void) {
   const client = useQueryClient();
-  return useMutation({ mutationFn: act, onSuccess: async (r) => { await client.invalidateQueries({ queryKey: ["moving"] }); done?.(r); } });
+  return useKept(act, async (r: R) => { await client.invalidateQueries({ queryKey: ["moving"] }); done?.(r); });
 }
 const wrong = (error: unknown, field: string) => (error instanceof Failure && error.field === field ? error.message : undefined);
 
@@ -141,8 +142,8 @@ function Cards({ club }: { club: Club }) {
     queryFn: ({ pageParam }) => ask(api.GET("/v1/clubs/{id}/proving/methods", { params: { ...path, query: { finding: only || undefined, search: search || undefined, offset: pageParam, limit: LIMIT } } })),
     getNextPageParam: (last, all) => (last.length === LIMIT ? all.length * LIMIT : undefined),
   });
-  const act = useAct((body: Schemas["ProvingAction"]) => ask(api.POST("/v1/clubs/{id}/proving", { params: path, headers: once(), body })), () => setAsking(false));
-  const fix = useAct((fixes: Schemas["Fix"][]) => sure(() => api.POST("/v1/clubs/{id}/proving/fix", { params: path, headers: once(), body: { fixes } })), (r) => { setChoosing(undefined); toast(`${many(r.fixed, "reference")} replaced.${r.left.length ? ` ${count(r.left.length)} could not be, because the card is on file for somebody else.` : ""}`); });
+  const act = useAct((body: Schemas["ProvingAction"], key) => ask(api.POST("/v1/clubs/{id}/proving", { params: path, headers: key, body })), () => setAsking(false));
+  const fix = useAct((fixes: Schemas["Fix"][], key) => sure(() => api.POST("/v1/clubs/{id}/proving/fix", { params: path, headers: key, body: { fixes } })), (r) => { setChoosing(undefined); toast(`${many(r.fixed, "reference")} replaced.${r.left.length ? ` ${count(r.left.length)} could not be, because the card is on file for somebody else.` : ""}`); });
   if (state.error) return <Failed error={state.error} again={() => state.refetch()} />;
   if (!state.data) return <Loading rows={8} />;
   const { last, findings: counts } = state.data;
@@ -322,7 +323,7 @@ function TakeOn({ club, turn, chosen, onDone, onClose }: { club: Club; turn?: st
   const [note, setNote] = useState(""), [first, setFirst] = useState(false);
   // What is about the whole club can be taken on for those who move first alone.
   const wide = !turn && chosen.some((o) => !o.account_id);
-  const save = useAct(() => sure(() => api.POST("/v1/clubs/{id}/moving/exceptions", { params: { path: { id: club.id } }, headers: once(), body: { note, turn, covers: wide && first ? "people" : undefined, accept: chosen.map((o) => ({ problem: o.problem, account_id: o.account_id, membership_id: o.membership_id })) } })), () => { toast("Taken on."); onDone(); });
+  const save = useAct((_: void, key) => sure(() => api.POST("/v1/clubs/{id}/moving/exceptions", { params: { path: { id: club.id } }, headers: key, body: { note, turn, covers: wide && first ? "people" : undefined, accept: chosen.map((o) => ({ problem: o.problem, account_id: o.account_id, membership_id: o.membership_id })) } })), () => { toast("Taken on."); onDone(); });
   return (
     <Dialog title={takeOn(chosen.length)} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(undefined); }}>
@@ -343,14 +344,14 @@ function NewCards({ club }: { club: Club }) {
   const [made, setMade] = useState<Schemas["MethodLinkMade"][]>(), writes = useMay("billing.write");
   const [asking, setAsking] = useState(false);
   const links = useQuery({ queryKey: ["moving", "links", club.id], queryFn: () => ask(api.GET("/v1/clubs/{id}/method-links", { params: { path: { id: club.id } } })) });
-  const make = useAct((body: Schemas["NewLinks"]) => ask(api.POST("/v1/clubs/{id}/method-links", { params: { path: { id: club.id } }, headers: once(), body })), (all) => { setAsking(false); setMade(all); });
+  const make = useAct((body: Schemas["NewLinks"], key) => ask(api.POST("/v1/clubs/{id}/method-links", { params: { path: { id: club.id } }, headers: key, body })), (all) => { setAsking(false); setMade(all); });
   return (
     <>
       {writes && <div className="both"><ToSend club={club} /><FromFile club={club} /></div>}
       <Section title="Links to add a card" aside={writes && <TextButton onClick={() => setAsking(true)}>Make links</TextButton>}>
         {links.error ? <Failed error={links.error} again={() => links.refetch()} /> : !links.data ? <Loading rows={3} /> : !links.data.length ? <p className="note quiet">For people whose card cannot be moved. Each gets a link of their own to the provider's page.</p> : (
           <List headed label="Links to add a card" first="Payer" rows={links.data} id={(l) => l.id} name={(l) => l.payer ?? "A company"} sub={(l) => kindWord(l.kind)} to={(l) => (l.person_id ? `/members/${l.person_id}` : at("new-cards"))} columns={[
-            { name: "Made", cell: (l) => ago(l.created_at) }, { name: "Works until", cell: (l) => date(l.expires_at.slice(0, 10)) }, { name: "Status", right: true, phone: true, cell: (l) => linkWords[l.state] ?? l.state },
+            { name: "Made", cell: (l) => ago(l.created_at) }, { name: "Works until", cell: (l) => date(dayIn(l.expires_at, club.time_zone)) }, { name: "Status", right: true, phone: true, cell: (l) => linkWords[l.state] ?? l.state },
           ]} />
         )}
       </Section>
@@ -396,9 +397,9 @@ function FromFile({ club }: { club: Club }) {
   const [file, setFile] = useState<File>();
   const providers = useQuery({ queryKey: ["moving", "providers", club.id], queryFn: () => ask(api.GET("/v1/clubs/{id}/billing", { params: { path: { id: club.id } } })) });
   const provider = providers.data?.providers.find((p) => p.provider === "adyen")?.provider ?? providers.data?.providers[0]?.provider ?? "adyen";
-  const read = useAct(async ({ from, save }: { from: File; save: boolean }) => {
+  const read = useAct(async ({ from, save }: { from: File; save: boolean }, key) => {
     const text = await from.text();
-    return sure(() => api.POST("/v1/clubs/{id}/moving/stored-file", { params: { path: { id: club.id }, query: { provider, save } }, headers: { ...once(), "content-type": "text/csv" }, body: text, bodySerializer: (b) => b as string }));
+    return sure(() => api.POST("/v1/clubs/{id}/moving/stored-file", { params: { path: { id: club.id }, query: { provider, save } }, headers: { ...key, "content-type": "text/csv" }, body: text, bodySerializer: (b) => b as string }));
   });
   const r = read.data;
   return (

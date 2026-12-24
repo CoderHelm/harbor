@@ -34,9 +34,11 @@ pub(crate) fn query(file: &str) -> &'static str {
         "household_members" => "SELECT id::text, household_id::text, person_id::text, role, joined_on::text, left_on::text FROM people.household_member ORDER BY household_member.id",
         "relationships" => "SELECT id::text, from_person_id::text, to_person_id::text, kind, array_to_string(rights, ' ') AS rights, starts_on::text, ends_on::text FROM people.relationship ORDER BY relationship.id",
         "plans" => "SELECT id::text, name, description, billing_cadence, commitment_months::text, notice_days::text, people_covered::text FROM catalog.plan ORDER BY plan.id",
-        "memberships" => "SELECT m.id::text, m.plan_id::text, m.club_id::text, a.person_id::text AS payer_person_id, m.state, m.starts_on::text, m.ends_on::text, m.commitment_ends_on::text, coalesce(m.billed_through::text, 'never') AS billed_through,
-            coalesce((SELECT amount_minor FROM memberships.membership_price_line WHERE membership_id = m.id AND NOT for_a_while
-              ORDER BY reason = 'imported' AND NOT EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id) DESC, starts_on DESC LIMIT 1), 0)::text AS amount, a.currency::text,
+        "memberships" => "SELECT m.id::text, m.plan_id::text, m.club_id::text, a.person_id::text AS payer_person_id, m.state, m.starts_on::text, m.ends_on::text, m.commitment_ends_on::text, CASE WHEN m.billed_through IS NOT NULL THEN m.billed_through::text
+              WHEN NOT EXISTS (SELECT 1 FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM platform.import_record WHERE target_id = m.id AND file = 'memberships') THEN 'never' END AS billed_through,
+            coalesce((SELECT amount_minor FROM memberships.membership_price_line WHERE membership_id = m.id AND reason = 'imported' AND NOT EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id)),
+              (SELECT x.usual_minor FROM memberships.price_on(m.id, platform.today(m.club_id)) x), 0)::text AS amount, a.currency::text,
             CASE WHEN m.payment_method_id IS NULL THEN m.payment_method_was ELSE (SELECT id::text FROM billing.payment_method WHERE id = m.payment_method_id AND ended_at IS NULL) END AS payment_method_id
             FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id ORDER BY m.id",
         "membership_payers" => "SELECT x.id::text, x.membership_id::text, x.person_id::text, x.company_id::text, x.pays, x.amount::text, x.currency, x.percent, x.starts_on::text, x.ends_on::text, x.note FROM (

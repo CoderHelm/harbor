@@ -1,6 +1,6 @@
 //! Balances an import could not bring: who, how much, and what a person decided about each.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -31,10 +31,10 @@ pub(crate) struct Lost {
 }
 
 /// Keeps what an import could not bring. `here` are the rows it did bring, and `all` is whether it had every balance there is. One that was decided stays so as long as it says the same.
-/// Where Harbor charges already, the other system's balances count no more.
-pub(crate) async fn keep(db: &mut PgConnection, batch: Uuid, source: &str, all: bool, lost: &[Lost], here: &[&str]) -> Result<()> {
+/// Where a person confirmed that Harbor charges, nothing waits for the other system's balances any more. Those come back by their place in `lost`.
+pub(crate) async fn keep(db: &mut PgConnection, batch: Uuid, source: &str, all: bool, lost: &[Lost], here: &[&str]) -> Result<Vec<usize>> {
     let mut times: HashMap<Vec<u8>, usize> = HashMap::new();
-    let mut rows = Vec::new();
+    let (mut rows, mut keys) = (Vec::new(), Vec::new());
     for l in lost {
         let it = &l.it;
         let payer = it.payer.as_ref().map(|p| (&p.file, &p.key));
@@ -44,25 +44,26 @@ pub(crate) async fn keep(db: &mut PgConnection, batch: Uuid, source: &str, all: 
         let n = times.entry(says.clone()).or_default();
         *n += 1;
         let key = hex::encode(&Sha256::digest([says.as_slice(), n.to_string().as_bytes()].concat())[..12]);
+        keys.push(key.clone());
         rows.push(json!({
             "key": key, "old_id": it.id, "payer_file": payer.map(|p| p.0), "payer_key": payer.map(|p| p.1), "club_key": it.club, "currency": it.currency,
             "amount_text": it.amount, "amount_minor": it.amount_minor, "file": l.file, "line": l.line, "cause": l.cause, "why": l.why,
         }));
     }
-    sqlx::query(
+    let kept: Vec<String> = sqlx::query_scalar(
         "INSERT INTO platform.balance_out AS b (id, source, key, batch_id, old_id, payer_file, payer_key, club_key, currency, amount_text, amount_minor, file, line, cause, why)
          SELECT gen_random_uuid(), $1, r.key, $2, r.old_id, r.payer_file, r.payer_key, r.club_key, r.currency, r.amount_text, r.amount_minor, r.file, r.line, r.cause, r.why
          FROM jsonb_to_recordset($3) r(key text, old_id text, payer_file text, payer_key text, club_key text, currency text, amount_text text, amount_minor bigint, file text, line bigint, cause text, why text)
          LEFT JOIN platform.import_record c ON c.source = $1 AND c.file = 'clubs' AND c.source_key = r.club_key
          LEFT JOIN platform.import_record p ON p.source = $1 AND p.file = 'people' AND r.payer_file = 'people' AND p.source_key = r.payer_key
-         WHERE NOT EXISTS (SELECT 1 FROM platform.run_by h WHERE h.club_id = c.target_id AND h.area = 'payments' AND h.activity_id IS NULL AND h.runner = 'here' AND h.charge_from IS NOT NULL)
-           AND NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.club_id = c.target_id AND h.person_id = p.target_id AND h.ended_at IS NULL AND h.charge_from IS NOT NULL)
-         ON CONFLICT (source, key) DO UPDATE SET batch_id = excluded.batch_id, file = excluded.file, line = excluded.line, cause = excluded.cause, why = excluded.why, gone_at = NULL",
+         WHERE NOT (platform.harbor_began(c.target_id, p.target_id) AND (platform.runner(c.target_id, 'payments', p.target_id) IS NOT NULL OR billing.charged_here(c.target_id, $2)))
+         ON CONFLICT (source, key) DO UPDATE SET batch_id = excluded.batch_id, file = excluded.file, line = excluded.line, cause = excluded.cause, why = excluded.why, gone_at = NULL
+         RETURNING b.key",
     )
     .bind(source)
     .bind(batch)
     .bind(Value::Array(rows))
-    .execute(&mut *db)
+    .fetch_all(&mut *db)
     .await?;
     sqlx::query("UPDATE platform.balance_out SET gone_at = now() WHERE source = $1 AND gone_at IS NULL AND batch_id <> $2 AND ($3 OR old_id = ANY($4))")
         .bind(source)
@@ -72,7 +73,41 @@ pub(crate) async fn keep(db: &mut PgConnection, batch: Uuid, source: &str, all: 
         .execute(&mut *db)
         .await?;
     sqlx::query("UPDATE platform.import_batch SET balances_kept = true WHERE id = $1").bind(batch).execute(db).await?;
-    Ok(())
+    let kept: HashSet<String> = kept.into_iter().collect();
+    Ok(keys.iter().enumerate().filter(|(_, key)| !kept.contains(*key)).map(|(n, _)| n).collect())
+}
+
+/// What a person has to know about each balance that did not come in and that nothing waits for.
+pub(crate) async fn told(db: &mut PgConnection, source: &str, lost: &[&Lost]) -> Result<Vec<String>> {
+    let of = |n: usize| lost.iter().map(|l| l.it.payer.as_ref().map(|p| if n == 0 { p.file.clone() } else { p.key.clone() })).collect::<Vec<_>>();
+    let names: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT coalesce(p.first_name || ' ' || p.last_name, c.name, 'Number ' || nullif(l.key, ''))
+         FROM unnest($2::text[], $3::text[]) WITH ORDINALITY l(file, key, place) LEFT JOIN platform.import_record r ON r.source = $1 AND r.file = l.file AND r.source_key = l.key
+           LEFT JOIN people.person p ON l.file = 'people' AND p.id = r.target_id LEFT JOIN people.company c ON l.file = 'companies' AND c.id = r.target_id ORDER BY l.place",
+    )
+    .bind(source)
+    .bind(of(0))
+    .bind(of(1))
+    .fetch_all(db)
+    .await?;
+    let text = |(l, name): (&&Lost, Option<String>)| {
+        let name = name.unwrap_or_else(|| "Somebody the row does not name".into());
+        let (currency, here) = (&l.it.currency, "Harbor charges them already, so nothing waits for this.");
+        match l.it.amount_minor {
+            Some(n) if n > 0 => {
+                format!("{name}: {} {currency} owed did not come in. {here} If it is still owed, bill it in Harbor.", money::format(n, currency))
+            }
+            Some(n) => {
+                let credit = money::format(-n, currency);
+                format!("{name}: {credit} {currency} in credit did not come in. {here} Give it to them in Harbor as a credit, or they pay too much.")
+            }
+            None => format!(
+                "{name}: the balance \"{}\" cannot be read, and it may be credit. {here} Look it up in your current system. If it is credit, give it to them in Harbor.",
+                l.it.amount
+            ),
+        }
+    };
+    Ok(lost.iter().zip(names).map(text).collect())
 }
 
 /// A balance that did not come in.
@@ -125,11 +160,15 @@ async fn of_import(db: &mut PgConnection, id: Uuid) -> Result<Vec<BalanceOut>> {
     Ok(sqlx::query_as(crate::db::fixed(sql)).bind(id).fetch_all(db).await?)
 }
 
-/// Those of a club that still wait, or of these people there. One whose club or payer cannot be told could be any.
+/// Those of a club that still wait, or of these people there. One whose club or payer cannot be told could be any, and
+/// whoever pays at two clubs is asked about at both.
 pub(super) async fn open(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) -> Result<Vec<BalanceOut>> {
     let (Some(club), Some(source)) = (about.club_id, about.source.as_deref()) else { return Ok(Vec::new()) };
     let sql = format!(
-        "{LIST} WHERE w.source = $1 AND w.open AND (w.club_id = $2 OR w.club_id IS NULL) AND ($3::uuid[] IS NULL OR w.person_id = ANY($3) OR coalesce(w.person_id, w.company_id) IS NULL)
+        "{LIST} WHERE w.source = $1 AND w.open AND (w.club_id = $2 OR w.club_id IS NULL OR w.id IN (SELECT b.id FROM platform.balance_out b JOIN platform.import_problem p
+             ON p.batch_id = b.batch_id AND p.severity = 'refused' AND coalesce(p.their_file, p.file) = b.file AND coalesce(p.their_line, p.line) = b.line
+             WHERE b.source = $1 AND b.gone_at IS NULL AND coalesce($2 = ANY(platform.clubs_of($1, p.club_keys)), true)))
+         AND ($3::uuid[] IS NULL OR w.person_id = ANY($3) OR coalesce(w.person_id, w.company_id) IS NULL)
          ORDER BY w.cause, w.file, w.line, w.id"
     );
     Ok(sqlx::query_as(crate::db::fixed(sql)).bind(source).bind(club).bind(people).fetch_all(db).await?)

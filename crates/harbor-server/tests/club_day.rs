@@ -371,7 +371,6 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/moves/demo.rs", &[]),
     ("src/overview.rs", &[]),
     ("src/people.rs", &["$5 = 'no_guardian'", "to_person_id = p.id AND 'sign_for'", "$5 = 'ending_soon'", "Duration::hours(14)"]),
-    ("src/plans.rs", &["LEFT JOIN memberships.membership_price_line l"]),
     ("src/schedule/demo.rs", &[]),
     ("src/schedule/instructors.rs", &["SET warned_at = now()"]),
     ("migrations/0026_club_day.sql", &["platform.club c WHERE at_club IS NULL"]),

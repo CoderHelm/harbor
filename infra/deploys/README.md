@@ -20,6 +20,8 @@ aws iam list-open-id-connect-providers
 gh api repos/<owner>/<repository>/actions/oidc/customization/sub --jq .sub_claim_prefix
 # The website's distribution.
 aws cloudformation describe-stacks --stack-name harbor-site --query "Stacks[0].Outputs[?OutputKey=='Distribution'].OutputValue" --output text
+# The website's policy for headers.
+aws cloudformation describe-stack-resource --stack-name harbor-site --logical-resource-id Headers --query StackResourceDetail.PhysicalResourceId --output text
 # For a demo or a hosted Harbor that runs already: its gateway, and the secret with the database's password.
 aws cloudformation describe-stack-resource --stack-name harbor-demo --logical-resource-id Gateway --query StackResourceDetail.PhysicalResourceId --output text
 aws rds describe-db-clusters --db-cluster-identifier harbor-demo --query "DBClusters[0].MasterUserSecret.SecretArn" --output text
@@ -30,7 +32,7 @@ aws rds describe-db-clusters --db-cluster-identifier harbor-demo --query "DBClus
 ```sh
 aws cloudformation deploy --stack-name harbor-deploys --template-file infra/deploys/template.yaml \
   --capabilities CAPABILITY_NAMED_IAM --parameter-overrides \
-  SiteDistribution=<id> Zone=<zone id> \
+  SiteDistribution=<id> SiteHeaders=<id> Zone=<zone id> \
   DemoHost=demo.example.com DemoGateway=<id> DemoSecret=<arn> \
   HostedHost=app.example.com Making=hosted
 aws cloudformation describe-stacks --stack-name harbor-deploys --query "Stacks[0].Outputs" --output table

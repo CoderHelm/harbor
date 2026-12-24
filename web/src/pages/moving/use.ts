@@ -1,11 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import api, { ask, Failure, once, type Schemas } from "../../api";
+import api, { ask, Failure, type Key, type Schemas } from "../../api";
+import { useKept } from "../../kept";
 import { clock, moment } from "../../format";
 
 export type Move = Schemas["Move"];
 export type Turn = Schemas["Turn"];
-type Key = ReturnType<typeof once>;
 
 /** Harbor reads its own data for this, so everything on the page of a move may have changed after a change. */
 const touched = ["moves", "move", "imports", "feeds", "run-by", "clubs"];
@@ -13,15 +13,9 @@ const touched = ["moves", "move", "imports", "feeds", "run-by", "clubs"];
 /** One change of a move. When the answer was lost, pressing again sends the same key, so it never happens twice. */
 export function useDo<V = void, T = unknown>(run: (value: V, key: Key) => Promise<T>, done?: (made: T, value: V) => void) {
   const client = useQueryClient();
-  const key = useRef(once());
-  return useMutation({
-    mutationFn: (value: V) => run(value, key.current),
-    onSuccess: (made, value) => {
-      key.current = once();
-      for (const k of touched) client.invalidateQueries({ queryKey: [k] });
-      done?.(made, value);
-    },
-    onError: (e) => { if (e instanceof Failure && e.status > 0) key.current = once(); },
+  return useKept(run, (made: T, value: V) => {
+    for (const k of touched) client.invalidateQueries({ queryKey: [k] });
+    done?.(made, value);
   });
 }
 
