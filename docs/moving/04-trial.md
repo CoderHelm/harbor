@@ -25,7 +25,7 @@
 
 ## How to check
 
-The step is done when all rows are accounted for and the money of this club is the same on both sides. Another club's trouble does not hold this one up.
+The step is done when all rows are accounted for and the money of this club is the same on both sides. A refused row of another club does not hold this one up.
 
 ## What goes wrong
 
