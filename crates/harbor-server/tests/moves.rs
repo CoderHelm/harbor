@@ -4273,7 +4273,7 @@ async fn what_has_ended_here_is_no_question_and_the_list_names_its_import(pool: 
     let open = who_pays(&boss, &north).await;
     assert_eq!((open.len(), &open[0]["says"]), (1, &json!(["ends_here_only"])), "the other system would go on billing");
 
-    sqlx::query("UPDATE memberships.membership SET ends_on = $2 WHERE id = $1").bind(m4).bind(day() - chrono::Days::new(1)).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE memberships.membership SET ends_on = platform.today(club_id) - 1 WHERE id = $1").bind(m4).execute(&pool).await.unwrap();
     assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new(), "over is no question");
 }
 
@@ -4423,7 +4423,11 @@ async fn nobody_goes_back_alone_who_pays_for_somebody_who_stays(pool: PgPool) {
     let no = give().await;
     assert_eq!(no.status, 409, "{}", no.body);
     assert!(no.body["detail"].as_str().unwrap().starts_with("Cy Moss pays for Fay Lund, who stays in Harbor."), "{}", no.body);
-    sqlx::query("UPDATE billing.split SET ends_on = current_date - 1 WHERE membership_id = $1").bind(membership).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE billing.split s SET ends_on = platform.today(m.club_id) - 1 FROM memberships.membership m WHERE m.id = s.membership_id AND m.id = $1")
+        .bind(membership)
+        .execute(&pool)
+        .await
+        .unwrap();
     let yes = give().await;
     assert_eq!(yes.status, 202, "{}", yes.body);
 }
