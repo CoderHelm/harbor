@@ -33,7 +33,7 @@
   "desk.loan": { "returned_at": "now" },
   "desk.sale": { "total_minor": 2, "kind": "sale", "returns_id": null },
   "desk.sale_payment": { "method": "check", "drawer_id": null, "hands_back": null },
-  "desk.stock_movement": { "kind": "recount", "transfer_id": null, "sale_id": null },
+  "desk.stock_movement": { "kind": "return", "transfer_id": null },
   "documents.document": { "object_key": "documents/{w}.pdf", "signed_through": "email", "signed_as": "self", "signed_in": null, "recorded_by": null, "size_bytes": 1, "electronic_at": "now", "created_at": "2026-01-01T10:00:00Z" },
   "documents.forget_request": { "approved_by": null },
   "documents.hold": { "ended_at": "now" },

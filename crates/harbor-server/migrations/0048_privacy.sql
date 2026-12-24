@@ -399,6 +399,9 @@ BEGIN
     SELECT DISTINCT d.person_id, 'Erased', e.asked_by, e.agreed_by, now() FROM documents.document d WHERE d.person_id = ANY (ids)
     ON CONFLICT (person_id) DO UPDATE SET why = 'Erased', approved_by = coalesce(documents.forget_request.approved_by, excluded.approved_by), approved_at = coalesce(documents.forget_request.approved_at, now());
 
+  -- Somebody else's class that was booked from a pack of theirs stays booked.
+  UPDATE bookings.booking SET pack_id = NULL, pack_used = false WHERE person_id <> ALL (ids) AND pack_id IN (SELECT id FROM bookings.pack WHERE person_id = ANY (ids));
+
   FOR h IN SELECT * FROM privacy.held WHERE ends = 'goes' ORDER BY step, table_name LOOP
     EXECUTE format('DELETE FROM %s t WHERE %s', h.table_name, h.of_people) USING ids;
     GET DIAGNOSTICS n = ROW_COUNT;

@@ -177,6 +177,27 @@ async fn erasing_leaves_nothing_behind(pool: PgPool) {
     assert_eq!(refused.unwrap_err().as_database_error().unwrap().code().unwrap(), "HB021");
 }
 
+/// A class somebody else booked from a pack of theirs is still booked when the pack goes.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_class_booked_from_their_pack_stays_booked(pool: PgPool) {
+    let app = common::app(pool);
+    let staff = two(&app).await;
+    let [ada, ben] = filled(&app).await;
+    sqlx::query("UPDATE bookings.booking SET pack_id = (SELECT id FROM bookings.pack WHERE person_id = $1), pack_used = true WHERE person_id = $2")
+        .bind(ada)
+        .bind(ben)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let erasure = agreed(&app, &staff, ada).await;
+    app.run(Job::Erase(erasure), None).await.unwrap();
+    let packs: i64 = sqlx::query_scalar("SELECT count(*) FROM bookings.pack WHERE person_id = $1").bind(ada).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(packs, 0, "their pack is still there");
+    let left: Vec<(String, Option<Uuid>, bool)> =
+        sqlx::query_as("SELECT state, pack_id, pack_used FROM bookings.booking WHERE person_id = $1").bind(ben).fetch_all(&app.pool).await.unwrap();
+    assert_eq!(left, [("attended".to_string(), None, false)]);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_is_not_settled_stands_against_it(pool: PgPool) {
     let p = place(pool).await;

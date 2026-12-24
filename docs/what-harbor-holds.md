@@ -94,7 +94,8 @@ To bill, to take payments and to keep the books.
 | Which payment was in which deposit | `billing.deposit_payment` | Stays for the books. It has numbers, days and codes only |
 | What they bought at the front desk | `desk.sale` | Stays without the person, for the numbers in reports |
 | Each thing they bought | `desk.sale_line` | Stays without the person, for the numbers in reports |
-| How it was paid | `desk.sale_payment` | Stays. It hangs on a row that no longer names the person |
+| How it was paid | `desk.sale_payment` | Stays. The number of a check or a transfer belongs to the books. The sale no longer names the person |
+| Things that left the shelf for them, or came back | `desk.stock_movement` | Stays without the person, for the numbers in reports |
 
 ## Visits
 

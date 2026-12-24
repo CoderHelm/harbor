@@ -35,8 +35,18 @@ pub const HELD: &[Held] = &[
         .free("off_reason")
         .plain("name"),
     held("desk.loan", "Things they borrowed at the desk", Visits).of("person_id = ANY($1)").goes().free("item").staff("lent_by returned_by"),
-    held("desk.sale_payment", "How it was paid", Money).see(SALE).plain("method reference"),
-    held("desk.stock_movement", "Things that left the shelf", Club).staff("actor").plain("kind reason"),
+    held("desk.sale_payment", "How it was paid", Money)
+        .of(SALE)
+        .end(End::Stays("The number of a check or a transfer belongs to the books. The sale no longer names the person"))
+        .them("reference")
+        .keeps("reference")
+        .plain("method"),
+    held("desk.stock_movement", "Things that left the shelf for them, or came back", Money)
+        .of(SALE)
+        .end(End::Loose(&[("reason", "CASE WHEN reason IS NULL THEN NULL ELSE 'Erased' END")]))
+        .free("reason")
+        .staff("actor")
+        .plain("kind"),
     held("desk.balance_payment", "A payment on account at the desk", Club),
     held("desk.club_pay_method", "How a club can be paid", Club).plain("method"),
     held("desk.deposit_part", "What was in a deposit", Club),
