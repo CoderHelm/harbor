@@ -14,7 +14,7 @@ Harbor looks for a release every hour and shows it under **Settings**, **Updates
 ## What a club sees after the update that moves payments
 
 - Payments that failed or were disputed before the update are read by the rules that hold now. A card that was reported stolen, an account that was closed and a permission that was taken back are not charged again, and the payer is asked for another way to pay.
-- Some payers stand under **Billing**, **Needs attention**, until a person has looked: those with an open or lost dispute, with a bank debit that came back, or with a payment that failed for a reason Harbor does not know. Each says why. Whoever has looked allows the charge or asks for another way to pay.
+- Some payers stand under **Billing**, **Billing runs**, **Needs attention**, until a person has looked: those with an open or lost dispute, with a bank debit that came back, or with a payment that failed for a reason Harbor does not know. Each says why. Whoever has looked allows the charge or asks for another way to pay.
 - A card that worked again since then goes on as before. Nothing is charged twice, also not on the day of the update.
 - A club whose members or cards were brought over from another system, and that Harbor has never billed, counts as charged by that system. Every billing page says so. Harbor charges nobody there until somebody [confirms the switch](moving/09-switch.md). A club that Harbor bills already changes nothing.
 

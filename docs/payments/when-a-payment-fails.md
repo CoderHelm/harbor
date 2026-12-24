@@ -41,7 +41,7 @@ Do not take cash for a bill while a card payment for it has no answer yet. Harbo
 4. If you win, Harbor goes on as before by itself.
 5. If you lose, the amount is owed again and Harbor charges nothing. Agree with the member how it is paid, or give the debt up.
 
-**The last day to answer** stands beside the dispute under **Owed**, **To decide**. The provider can still change it, and Harbor shows what the provider said last. Disputes with less than three days left are counted under **Billing**, **Needs attention**, until somebody presses **Allow charging again** or the dispute is over. Harbor does not know whether you have answered already. When it says **Last day not reported by the provider**, look the dispute up there the same day.
+**The last day to answer** stands beside the dispute under **Unpaid**, **To decide**. The provider can still change it, and Harbor shows what the provider said last. Disputes with less than three days left are counted under **Billing**, **Billing runs**, **Needs attention**, until somebody presses **Allow charging again** or the dispute is over. Harbor does not know whether you have answered already. When it says **Last day not reported by the provider**, look the dispute up there the same day.
 
 **A dispute is not a refund.** Do not refund a payment that is disputed. The member would have the money twice. If a refund was already on its way when the payment was taken back, it can still go out. The payment says so. Do not give the money back a second time, and wait for what the provider says.
 
