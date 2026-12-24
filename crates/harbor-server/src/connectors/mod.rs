@@ -10,7 +10,8 @@ use std::sync::Arc;
 use anyhow::Context;
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use harbor_core::connectors::{self, Asks, Described, Lacks, PRETEND, Report, Settings, Stop};
 use serde::{Deserialize, Serialize};
@@ -23,7 +24,8 @@ pub use read::AppFound;
 
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin_change, expected_version};
+use crate::change::{Answer, audit, begin_change, etag, expected_version};
+use crate::connected::area::{self, AreaCan};
 use crate::db::lock_key;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::moves::connections::{ConnectionAct, DoConnection, admin, hidden, password, unsaid};
@@ -34,6 +36,8 @@ use crate::reader::outside::{self, Question};
 pub(crate) const PRETEND_CODE: &str = "harbour-cloud";
 /// The key of the invented app. Any other is refused, to try that as well.
 pub const PRETEND_KEY: &str = "harbour-key";
+/// Another one, which may read everything and may not freeze memberships.
+pub const PRETEND_LESS_KEY: &str = "harbour-key-less";
 
 /// Adds the invented app to the list, to try the whole way without a real one.
 pub fn add_the_pretend_one() -> anyhow::Result<()> {
@@ -80,6 +84,17 @@ pub struct Listed {
     pub reports: Vec<Report>,
     /// The month a real club was brought over with it. Nothing when it was tried with test data only.
     pub tried: Option<String>,
+    /// The areas in which people can work in Harbor while this system still decides.
+    pub passes_on: Vec<String>,
+    /// What its key needs to be allowed for that, as the system calls it.
+    pub rights: Vec<ConnectorRights>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ConnectorRights {
+    /// Such as `classes`.
+    pub area: String,
+    pub names: Vec<String>,
 }
 
 /// The apps Harbor knows how to read.
@@ -101,6 +116,8 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Lis
             guide: a.guide.clone(),
             reports: a.reports.clone(),
             tried: a.tried.clone(),
+            passes_on: area::passed_on(&a.code),
+            rights: area::rights(&a.code),
         }
     });
     Ok(Json(listed.collect()))
@@ -112,7 +129,7 @@ fn allowed(app: &App, code: &str) -> Result<()> {
 }
 
 /// No key of value can be typed into the demo, so nobody has to sign in again there.
-fn may_change(app: &App, caller: &Caller) -> Result<()> {
+pub(crate) fn may_change(app: &App, caller: &Caller) -> Result<()> {
     if app.place.is_some() { caller.need("imports.run") } else { admin(app, caller) }
 }
 
@@ -130,6 +147,9 @@ pub struct AppConnection {
     /// What the last trial found. Nothing of it was kept.
     #[sqlx(json(nullable))]
     pub found: Option<AppFound>,
+    /// What people can do in Harbor for each area, once somebody turns it on. Empty when this system is only read.
+    #[sqlx(skip)]
+    pub areas: Vec<AreaCan>,
     /// `trying`, `reading` or `quiet`.
     pub doing: String,
     /// Harbor reads there again and again by itself.
@@ -149,10 +169,11 @@ fn named(mut c: AppConnection) -> AppConnection {
     if let Some(it) = connectors::find(&c.connector) {
         c.name.clone_from(&it.about().name);
     }
+    c.areas = area::all(&c.connector, c.found.as_ref());
     c
 }
 
-async fn one(db: &mut PgConnection, source: &str) -> Result<Option<AppConnection>> {
+pub(crate) async fn one(db: &mut PgConnection, source: &str) -> Result<Option<AppConnection>> {
     Ok(sqlx::query_as(crate::db::fixed(format!("{ROW} WHERE f.source = $1"))).bind(source).fetch_optional(db).await?.map(named))
 }
 
@@ -196,7 +217,7 @@ async fn asks(db: &mut PgConnection, id: Uuid, trial: bool) -> Result<Uuid> {
 }
 
 /// The next read of a source. None while another one runs, or when nobody follows it.
-async fn read(db: &mut PgConnection, source: &str, go_on: bool) -> Result<Option<(Uuid, Question)>> {
+pub(crate) async fn read(db: &mut PgConnection, source: &str, go_on: bool) -> Result<Option<(Uuid, Question)>> {
     let Some(kept) = Kept::of(db, source).await?.filter(|k| !k.busy) else { return Ok(None) };
     let Some(feed) = feeds::fetch(db, source).await?.filter(|f| f.stopped_at.is_none()) else { return Ok(None) };
     let next = feeds::next_of(db, &feed).await?;
@@ -264,7 +285,7 @@ pub async fn settle(app: &App) -> Result<bool> {
     Ok(arrived)
 }
 
-async fn catch_up(app: &App) -> Result<()> {
+pub(crate) async fn catch_up(app: &App) -> Result<()> {
     if settle(app).await? {
         app.start(Job::Follow).await?;
     }
@@ -314,6 +335,16 @@ pub async fn connected(State(app): State<App>, caller: Caller) -> Result<Json<Ve
     catch_up(&app).await?;
     let all: Vec<AppConnection> = sqlx::query_as(crate::db::fixed(format!("{ROW} ORDER BY f.source"))).fetch_all(&app.pool).await?;
     Ok(Json(all.into_iter().map(named).collect()))
+}
+
+/// One app Harbor reads, and what its last trial found.
+#[utoipa::path(get, path = "/v1/feeds/{source}/app", operation_id = "readAppConnection", tag = "Moving data", params(("source" = String, Path)),
+    responses((status = 200, body = AppConnection), (status = 404, body = Problem)))]
+pub async fn get(State(app): State<App>, caller: Caller, Path(source): Path<String>) -> Result<Response> {
+    caller.need("imports.run")?;
+    catch_up(&app).await?;
+    let it = one(&mut *app.pool.acquire().await?, &source).await?.ok_or_else(|| Error::not_found("app"))?;
+    Ok(([(header::ETAG, etag(it.version)?)], Json(it)).into_response())
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

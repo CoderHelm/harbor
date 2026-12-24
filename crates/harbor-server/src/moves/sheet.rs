@@ -20,23 +20,24 @@ use crate::error::{Error, Problem, Result, Sent};
 
 /// Fills both sheets with Harbor's own lines. The rehearsal is two days before the switch.
 pub(crate) async fn seed(db: &mut PgConnection, move_id: Uuid, switch_on: NaiveDate) -> Result<()> {
-    for rehearsal in [true, false] {
-        let day = if rehearsal { switch_on - Days::new(2) } else { switch_on };
-        for l in SHEET.iter().filter(|l| l.rehearsal.is_none_or(|r| r == rehearsal)) {
-            sqlx::query("INSERT INTO platform.move_line (id, move_id, rehearsal, key, title, detail, day, starts_at, minutes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
-                .bind(Uuid::now_v7())
-                .bind(move_id)
-                .bind(rehearsal)
-                .bind(l.key)
-                .bind(l.title)
-                .bind(l.detail)
-                .bind(day + chrono::Duration::days(l.day.into()))
-                .bind(NaiveTime::from_hms_opt(l.hour, l.minute, 0))
-                .bind(l.minutes)
-                .execute(&mut *db)
-                .await?;
-        }
-    }
+    let days = |rehearsal: bool| if rehearsal { switch_on - Days::new(2) } else { switch_on };
+    let lines = || [true, false].into_iter().flat_map(|r| SHEET.iter().filter(move |l| l.rehearsal.is_none_or(|only| only == r)).map(move |l| (r, l)));
+    sqlx::query(
+        "INSERT INTO platform.move_line (id, move_id, rehearsal, key, title, detail, day, starts_at, minutes)
+         SELECT l.id, $1, l.rehearsal, l.key, l.title, l.detail, l.day, l.starts_at, l.minutes
+         FROM unnest($2::uuid[], $3::bool[], $4::text[], $5::text[], $6::text[], $7::date[], $8::time[], $9::int[]) l (id, rehearsal, key, title, detail, day, starts_at, minutes)",
+    )
+    .bind(move_id)
+    .bind(lines().map(|_| Uuid::now_v7()).collect::<Vec<_>>())
+    .bind(lines().map(|(r, _)| r).collect::<Vec<_>>())
+    .bind(lines().map(|(_, l)| l.key).collect::<Vec<_>>())
+    .bind(lines().map(|(_, l)| l.title).collect::<Vec<_>>())
+    .bind(lines().map(|(_, l)| l.detail).collect::<Vec<_>>())
+    .bind(lines().map(|(r, l)| days(r) + chrono::Duration::days(l.day.into())).collect::<Vec<_>>())
+    .bind(lines().map(|(_, l)| NaiveTime::from_hms_opt(l.hour, l.minute, 0)).collect::<Vec<_>>())
+    .bind(lines().map(|(_, l)| l.minutes).collect::<Vec<_>>())
+    .execute(db)
+    .await?;
     Ok(())
 }
 

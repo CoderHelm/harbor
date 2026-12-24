@@ -194,6 +194,8 @@ pub enum Ask {
     Asked {
         person: String,
     },
+    /// Which of the rights that Harbor needs its key does not have.
+    Rights,
 }
 
 /// How the key goes along. The connector itself never sees it.
@@ -226,6 +228,14 @@ pub struct Can {
     pub find: Find,
 }
 
+/// Something the key has to be allowed in the other system, by the name it has there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Right {
+    /// The kind of data it is for: `access`, `classes`, `people`, `memberships` or `payments`.
+    pub area: &'static str,
+    pub name: &'static str,
+}
+
 #[derive(Clone, Debug)]
 pub struct About {
     /// The same code as the connector's reading half.
@@ -244,6 +254,10 @@ pub struct About {
     /// Asking whether somebody may come in may write a visit there. True when that is not known. Then Harbor asks only
     /// when somebody stands at the door, and does not write the visit a second time.
     pub asking_is_a_visit: bool,
+    /// What the key needs to be allowed there, for the person who makes it.
+    pub rights: &'static [Right],
+    /// It can say which of them the key has.
+    pub knows_rights: bool,
     /// What nobody could find out about this system, in sentences. Staff see it.
     pub unknown: &'static [&'static str],
 }
@@ -436,6 +450,8 @@ pub enum Word {
     },
     /// Oldest first, with whatever mark each one has.
     Asked(Vec<Marked>),
+    /// The names of the rights the key does not have. Empty when it has all of them.
+    Lacks(Vec<String>),
     Unclear(String),
 }
 

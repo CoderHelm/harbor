@@ -3,6 +3,9 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use harbor_core::acting::faults::Other;
+use harbor_core::acting::pretend::System;
+use harbor_core::acting::{self, Ask, Ended, Place, Word};
 use harbor_core::check::{Checked, Folder, Known, Problem, Severity, check};
 use harbor_core::connectors::proof::{Pretend, Recorded};
 use harbor_core::connectors::{Connector, Gathered, PRETEND_ANSWERS, Settings, Stop, Wire};
@@ -12,7 +15,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::wire::Web;
-use super::{PRETEND_CODE, PRETEND_KEY};
+use super::{PRETEND_CODE, PRETEND_KEY, PRETEND_LESS_KEY};
 use crate::files::Files;
 use crate::moves::feeds::{self, Ready};
 use crate::reader::Secret;
@@ -33,6 +36,23 @@ pub struct AppFound {
     pub files: Vec<AppFoundFile>,
     /// The first rows that the import would refuse, and why.
     pub problems: Vec<String>,
+    /// The clubs that are there, to say which of them is which club here.
+    #[serde(default)]
+    pub clubs: Vec<AppFoundClub>,
+    /// How long the read took, in milliseconds.
+    #[serde(default)]
+    pub took_ms: u64,
+    /// The rights the key still needs for work in Harbor. Null when the app does not say.
+    #[serde(default)]
+    pub lacks: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct AppFoundClub {
+    /// Its id there.
+    pub id: String,
+    pub name: String,
+    pub time_zone: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -88,6 +108,7 @@ impl Asked<'_> {
     /// Reads and says what was found, or that there is more. With a source, what came is left as a delivery of it,
     /// and its files are named.
     pub async fn answer(&self, files: &Files, key: &Secret, source: Option<&str>) -> anyhow::Result<Result<(Option<AppFound>, bool, Vec<String>), Stop>> {
+        let began = Instant::now();
         let recorded = recorded(&self.it.about().code)?;
         let mut wire = match way(self.it, self.settings, key, &recorded) {
             Ok(wire) => wire,
@@ -103,7 +124,9 @@ impl Asked<'_> {
             Ok(folder) => folder,
             Err(stop) => return Ok(Err(stop)),
         };
-        let found = found(at, whole, &folder, rows)?;
+        let mut found = found(at, whole, &folder, rows)?;
+        found.took_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        found.lacks = lacks(&self.it.about().code, key).await;
         let left = match source {
             Some(source) => deliver(files, source, at, whole, folder).await?,
             None => Vec::new(),
@@ -147,10 +170,25 @@ impl Asked<'_> {
 /// The way to the app. The invented one answers from this program.
 fn way<'a>(it: &'a dyn Connector, settings: &'a Settings, key: &'a Secret, recorded: &'a Option<Recorded>) -> Result<Box<dyn Wire + 'a>, Stop> {
     match recorded {
-        Some(recorded) if key.open() == PRETEND_KEY => Ok(Box::new(Pretend::new(it, recorded))),
+        Some(recorded) if [PRETEND_KEY, PRETEND_LESS_KEY].contains(&key.open()) => Ok(Box::new(Pretend::new(it, recorded))),
         Some(_) => Err(Stop::Key),
         None => Ok(Box::new(Web::new(it, settings, key)?)),
     }
+}
+
+/// Which rights the key does not have, as the acting half of the connector asks. Only the invented app says it.
+async fn lacks(code: &str, key: &Secret) -> Option<Vec<String>> {
+    let it = acting::find(code).filter(|it| code == PRETEND_CODE && it.about().knows_rights)?;
+    let mut system = System { lacks: if key.open() == PRETEND_LESS_KEY { vec!["Freeze memberships".into()] } else { Vec::new() }, ..System::default() };
+    let (settings, mark) = (Settings::new(), String::new());
+    let said = acting::talk(
+        |heard| it.ask(Place { settings: &settings, mark: &mark }, &Ask::Rights, heard),
+        |call| {
+            let reply = system.answer(&call, Utc::now());
+            async move { Ok(reply) }
+        },
+    );
+    if let Ended::Said(Word::Lacks(all)) = said.await { Some(all) } else { None }
 }
 
 fn recorded(code: &str) -> anyhow::Result<Option<Recorded>> {
@@ -167,7 +205,12 @@ fn found(at: DateTime<Utc>, whole: bool, folder: &Folder, rows: Vec<(String, u64
     let files = rows.into_iter().map(|(file, rows)| AppFoundFile { refused: refused(&file), rows, file }).collect();
     let problems = checked.iter().flat_map(|c| &c.problems).filter(|p| p.severity == Severity::Refused).take(SHOWN);
     let problems = problems.map(in_words).collect();
-    Ok(AppFound { at, whole, files, problems })
+    let clubs = checked.iter().flat_map(|c| &c.files).filter(|f| f.spec.name == "clubs").flat_map(|f| &f.rows).map(|r| AppFoundClub {
+        id: r.id.clone(),
+        name: r.text("name").unwrap_or_default().into(),
+        time_zone: r.text("time_zone").unwrap_or_default().into(),
+    });
+    Ok(AppFound { at, whole, files, problems, clubs: clubs.collect(), took_ms: 0, lacks: None })
 }
 
 /// A refusal for somebody who never saw the files, because Harbor made them.

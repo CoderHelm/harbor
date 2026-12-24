@@ -3,7 +3,7 @@
 
 CREATE TABLE platform.connected (
   club_id        uuid PRIMARY KEY REFERENCES platform.club (id),
-  connection_id  uuid NOT NULL REFERENCES platform.app_connection (id),
+  connection_id  uuid NOT NULL REFERENCES platform.app_connection (id) ON DELETE CASCADE,
   -- what Harbor passes on. The program allows payments only for the invented system so far
   areas          text[] NOT NULL DEFAULT '{}' CHECK (areas <@ ARRAY['people', 'memberships', 'classes', 'access', 'payments']),
   -- the longest a door waits for the other system
@@ -25,6 +25,24 @@ CREATE TABLE platform.connected (
   created_at     timestamptz NOT NULL DEFAULT now(),
   updated_at     timestamptz NOT NULL DEFAULT now()
 );
+
+-- Which club there is which one here, as somebody said before the first data came.
+CREATE TABLE platform.connected_match (
+  connection_id  uuid NOT NULL REFERENCES platform.app_connection (id) ON DELETE CASCADE,
+  -- its id there
+  key            text NOT NULL,
+  -- nothing, when Harbor makes a new one for it
+  club_id        uuid REFERENCES platform.club (id),
+  left_out       boolean NOT NULL DEFAULT false,
+  -- the move that began when it was connected
+  move_id        uuid REFERENCES platform.move (id),
+  PRIMARY KEY (connection_id, key),
+  CHECK (NOT left_out OR (club_id IS NULL AND move_id IS NULL))
+);
+CREATE UNIQUE INDEX connected_match_club ON platform.connected_match (club_id) WHERE club_id IS NOT NULL;
+CREATE UNIQUE INDEX connected_match_move ON platform.connected_match (move_id) WHERE move_id IS NOT NULL;
+-- how often that was saved
+ALTER TABLE platform.app_connection ADD COLUMN matches int NOT NULL DEFAULT 0;
 
 -- One action for the other system, saved before anything is sent.
 CREATE TABLE platform.command (

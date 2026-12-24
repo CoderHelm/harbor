@@ -16,6 +16,22 @@ pub const CODE: &str = "harbour-cloud";
 const CODE_SECONDS: i64 = 60;
 /// How long a request may still be on its way there after the caller gave up.
 pub const LATE_SECONDS: u32 = 20;
+const fn right(area: &'static str, name: &'static str) -> Right {
+    Right { area, name }
+}
+const RIGHTS: &[Right] = &[
+    right("access", "Read codes and cards"),
+    right("access", "Write visits"),
+    right("classes", "Book"),
+    right("classes", "Cancel bookings"),
+    right("classes", "Mark attendance"),
+    right("people", "Add members"),
+    right("people", "Change members"),
+    right("memberships", "Sell memberships"),
+    right("memberships", "Freeze memberships"),
+    right("memberships", "End memberships"),
+    right("payments", "Take payments"),
+];
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -30,6 +46,8 @@ pub struct System {
     pub prices: BTreeMap<String, i64>,
     /// What cancelling within 12 hours, or not coming, costs.
     pub late_fee_minor: i64,
+    /// Rights that Harbor's key was not given.
+    pub lacks: Vec<String>,
     changes: u64,
 }
 
@@ -137,6 +155,7 @@ impl System {
         let day = |name: &str| text(name).parse::<NaiveDate>().map_err(|_| (400, "bad_request", "A day is missing."));
         let today = now.date_naive();
         match path {
+            "/key" => Ok(json!({ "lacks": self.lacks })),
             "/codes/who" => {
                 let said = text("text");
                 let by_card = self.people.iter().find(|(_, p)| p.card.as_deref() == Some(&said)).map(|(id, _)| id.clone());
@@ -431,6 +450,8 @@ impl Connector for Pretend {
             gives_codes: true,
             knows_charges: true,
             asking_is_a_visit: false,
+            rights: RIGHTS,
+            knows_rights: true,
             unknown: &[],
         }
     }
@@ -525,6 +546,7 @@ impl Connector for Pretend {
                 Ask::MayEnter { person, place } => ("/entry", json!({ "person": person, "place": place })),
                 Ask::CodeFor { person } => ("/codes/new", json!({ "person": person })),
                 Ask::LastCharge { person } | Ask::Asked { person } => ("/payments/list", json!({ "person": person })),
+                Ask::Rights => ("/key", json!({})),
             };
             return Step::Send(Call::json(path, &body, false));
         };
@@ -548,6 +570,9 @@ impl Connector for Pretend {
                 good_until: said["good_until"].as_str().and_then(|t| t.parse().ok()),
             }),
             (Ask::LastCharge { .. }, Some(Ok(Value::Array(rows)))) => Some(Word::LastCharge { ended: rows.iter().all(|r| r["state"] != "on_its_way") }),
+            (Ask::Rights, Some(Ok(said))) => {
+                said["lacks"].as_array().map(|all| Word::Lacks(all.iter().filter_map(|r| Some(r.as_str()?.to_string())).collect()))
+            }
             _ => None,
         };
         Step::Say(word.unwrap_or_else(|| Word::Unclear(STRANGE.into())))
@@ -634,6 +659,7 @@ mod tests {
                 (Ask::Asked { person: "cy".into() }, Word::Asked(vec![])),
                 (Ask::WhoHas { text: "0042".into() }, Word::Person(Some("ada".into()))),
                 (Ask::WhoHas { text: "9999".into() }, Word::Person(None)),
+                (Ask::Rights, Word::Lacks(vec![])),
                 (enter("ada"), says(true, "Welcome.")),
                 (enter("ben"), says(false, "No membership for today.")),
                 (enter("dee"), says(false, "Please ask at the desk.")),

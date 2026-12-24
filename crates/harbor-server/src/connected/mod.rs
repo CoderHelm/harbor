@@ -2,7 +2,9 @@
 //! command to the other system, which answers for it.
 
 pub mod apply;
+pub mod area;
 pub mod classes;
+pub mod clubs;
 pub mod command;
 pub mod debits;
 pub mod door;

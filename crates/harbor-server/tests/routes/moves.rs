@@ -22,6 +22,7 @@ pub fn routes() -> Vec<Route> {
         ("forgetConnection", person(May("imports.run", Every)), none()),
         ("listConnectors", May("imports.run", Every), none()),
         ("listAppConnections", May("imports.run", Every), none()),
+        ("readAppConnection", May("imports.run", Every), none()),
         ("saveAppConnection", person(May("imports.run", Every)), json!({"connector": "x"})),
         ("useAppConnection", May("imports.run", Every), json!({"do": "stop"})),
         ("forgetAppConnection", person(May("imports.run", Every)), none()),

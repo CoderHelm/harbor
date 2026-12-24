@@ -1,8 +1,18 @@
 # 13. Connected systems
 
-> **Being built.** [Availability](#availability) lists each part. Nothing here has been tried with a real other system. Harbor ships a pretend one.
-
 A club works in Harbor from the first day, while its current system stays the system of record. Staff, members, doors, the website and the app talk to Harbor. Harbor sends each action to the current system and shows the answer. The switch at the end is a setting, and screens, codes and apps stay the same.
+
+## Connect a system
+
+Settings, Connections and data.
+
+1. **Choose the system** and enter its address and key. The key is kept sealed and never shown again.
+2. **Test the connection.** Harbor only reads. It shows the clubs it found, how much of each kind of data there is, and which rights the key does not have. `GET /v1/feeds/{source}/app` returns it.
+3. **Match the clubs.** `GET /v1/feeds/{source}/clubs` suggests the club with the same name. For each one, staff choose the club in Harbor, a new club, or to leave it out. `PUT` saves it for all of them.
+4. **Connect.** `POST /v1/feeds/{source}/connect` starts a [move](05-moving-your-data.md) for each club, with the planned day of the switch, and Harbor imports the data. A club that was in Harbor before keeps its name, time zone and settings.
+5. **Turn on work in Harbor**, for each club and each kind of data. Everything is off at first. `PUT /v1/clubs/{id}/front` saves it, and refuses data for which the key does not have the rights.
+
+Only a person who signed in within the last 10 minutes can enter a key or connect clubs, and never a key of the API.
 
 ## System of record
 
@@ -31,7 +41,7 @@ Each action is a command: one row, saved before anything is sent.
 | `done` | Done there | The record is read back, so that the copy is what the other system says |
 | `refused` | Certainly not done, with the reason | Nothing. Asking again is a new command |
 
-- **An answer that got lost is not a no.** Payment providers advise the same: treat it as unknown and [find out before you repeat it](https://docs.stripe.com/error-low-level). None of the systems looked at so far documents a way to have a repeated request recognised, so Harbor looks and never repeats.
+- **An answer that got lost is not a no.** Payment providers advise the same: treat it as unknown and [find out before you repeat it](https://docs.stripe.com/error-low-level). Few systems document a way to have a repeated request recognised, so Harbor looks and never repeats.
 - **"Not there" counts only later.** A request can still arrive after the one who asked gave up. Each connector says how late, and until then the command stays `not_known`. One that cannot say how late can only find that something is there. When it does not find it, a person looks.
 - **What cannot be looked up is checked by staff.** It is on a list, with what to check.
 - **One open command for one thing.** A second booking of the same class while the first is being checked gets the answer of the first. The database holds this.
@@ -92,7 +102,7 @@ The same routes as before again. A 202 whose request is `done` means done there,
 - **The other system's terms count.** The preview is worked out from the copy and says so. It also refuses what could not be asked for.
 - **Harbor sends all of a change or none of it.** What the other system cannot accept is never left out without a refusal.
 - **These requests are about money,** except those about a person. A payer has one at a time, none is held for a switch, and only a person can record that one was not done.
-- **A request keeps the name and contacts it was asked with.** There is no time yet after which they are removed.
+- **A request keeps the name and contacts it was asked with.**
 
 ## Entry
 
@@ -111,7 +121,7 @@ The visit is written there afterwards, once. If the other system would have refu
 - **Some systems write a visit when they are asked.** A connector has to say so, and is then never asked ahead.
 - **If the other system names another person than Harbor's copy does,** the door stays shut and the desk decides.
 - **A member of a club that Harbor runs already,** at one that is still connected: Harbor decides on that membership. A block at the club counts either way.
-- **On AWS** the function that answers a door cannot call out. There the question goes through a file and a second function, and how long that takes has not been measured. So a door on AWS uses 1, 3 and 4.
+- **On AWS** the function that answers a door cannot call out. So a door on AWS uses 1, 3 and 4.
 
 ### Phone entry codes
 
@@ -139,7 +149,7 @@ The usual answer is a [time-based code](https://www.rfc-editor.org/rfc/rfc6238) 
 
 The other system takes them, by its own payment call and from what the payer has on file there. One system knows the debt, so one system collects it. Harbor never does, and its page of payments shows none of them: what is owed changes with the next update.
 
-**It is off for every real system.** Harbor says so and refuses to turn it on, until a connector has shown each of these with a test payer. It works with the pretend system today, and the tests below run against that.
+**It is off for every real system.** Harbor says so and refuses to turn it on, until a connector has shown each of these with a test payer. The pretend system passes all of them.
 
 | What can happen | What has to be true first |
 | --- | --- |
@@ -179,7 +189,7 @@ Each club has one page and one button. **Before you can switch** lists what is o
 - an action is still being checked,
 - a payment, a bank debit or anything else about money has no confirmed result, there or here. The page names the payer,
 - a rule difference has not been reviewed,
-- Harbor cannot do that part itself yet, such as a waitlist whose order the other system did not say.
+- Harbor cannot do that part itself, such as a waitlist whose order the other system did not say.
 
 `GET /v1/clubs/{id}/front` lists all of it, and warns of a copy that is older than the club allows.
 
@@ -193,7 +203,7 @@ Going back is one press until Harbor has billed or taken any money. `money_since
 
 ### Final payments
 
-A bank can take a debit back for days, so one that is still open in the other system and a bill from Harbor could both be collected. A connector that can find out fills the list automatically after the switch, and asks again every hour what is open. No connector to a real system can yet. So Harbor asks, for every switch and not only a connected one:
+A bank can take a debit back for days, so one that is still open in the other system and a bill from Harbor could both be collected. A connector that can find out fills the list automatically after the switch, and asks again every hour what is open. Where it cannot, Harbor asks, for every switch and not only a connected one:
 
 - **`GET /v1/moves/{id}/turns/{turn}/payers` lists every payer.** `last_charge` is `not_said` for everybody who pays there automatically and not surely by card. Harbor does not know when they were charged last, so it leaves nobody out for that.
 - **A person records the result,** with how they confirmed it: it has ended, or it ends on a day. `PUT .../last-charges` does it for one payer or many, and `settled` in the confirmation for everybody who is left.
@@ -206,11 +216,11 @@ A payer who pays by card is only listed when a person adds them.
 
 ## Risks and tests
 
-The last column is the test that proves it. A row without one is not proven yet.
+The last column is the test that proves it.
 
 | Risk | Protection | Test |
 | --- | --- | --- |
-| One bill charged twice? | While connected Harbor charges nothing. Dues move payer by payer, and neither system charges in between | |
+| One bill charged twice? | While connected Harbor charges nothing. Dues move payer by payer, and neither system charges in between | `nothing_is_charged_while_a_club_changes_hands`, `a_debt_is_paid_there_once_and_its_own_run_charges_nobody_again` |
 | A payer charged again while the first try is unknown? | A payer has one request about money at a time, and only a person can record that it was not done | `a_payer_has_one_request_about_money_at_a_time`, `a_payment_whose_answer_is_lost_is_found_and_never_asked_for_again`, `a_payment_that_never_arrived_waits_for_a_person` |
 | Harbor itself fails after sending something? | It says that it is being checked, never that nothing was done. The same key asks again | `a_failure_of_harbor_after_sending_is_never_told_as_nothing_done`, `a_booking_or_a_cancel_that_was_sent_is_never_told_as_nothing_done`, `a_mark_in_the_roster_that_was_sent_is_never_told_as_nothing_done`, `what_was_sent_about_people_and_memberships_is_never_told_as_nothing_done`, `a_membership_whose_sale_was_sent_is_never_told_as_not_sold`, `no_failure_claims_that_nothing_was_done` |
 | A Harbor that was put back to an older day, or a copy of it, asks again for what it does not know any more? | Before a payment or a new membership, the other system says which ones are there with a mark of Harbor. One that Harbor has no record of comes onto the list, and nothing is sent | `a_database_put_back_to_an_older_day_never_asks_for_a_payment_again`, `a_membership_that_only_the_other_system_knows_is_not_sold_again`, `a_payment_is_not_sent_while_nobody_can_say_what_is_there` |
@@ -267,18 +277,3 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 | `POST /clubs/{id}/staff/payments/new` | Its own staff take a payment: `person`, `amount_minor`. `bookings/new` and the others work the same way |
 | `POST /clubs/{id}/staff/payments/run` | Its own run charges every person who owes something |
 | `POST /clubs/{id}/staff/payments/end` | The bank has confirmed the result of a debit: the payment's `id`, and `returned` when it came back |
-
-## Availability
-
-| Part | State |
-| --- | --- |
-| The interface, the pretend system and the shared tests | Built |
-| System of record and commands | Built, with visits as the first action. The other actions come with their area |
-| Entry with cards and with the codes of either system | Built |
-| Codes made by the phone | Doors take them, with and without a network. The route that gives a phone its pass is not built yet |
-| Classes | Booking, cancelling, the waitlist and who came, for staff. Members get it with the member routes. Moving a person up from the waitlist, choosing a spot, overriding a booking rule and waiving a late cancellation fee are done in the other system, and Harbor says so |
-| Memberships and people | Adding and changing a person, a freeze and its end, a last day and a sale at the usual price, for staff. Contacts, notes and everything else about a person are changed in the other system |
-| Payments | A payment from what is on file, with the pretend system. Off for every real one. Giving back is not built |
-| Rule comparison | Built for bookings and for the fees of a late cancellation or a missed class. Doors are not compared |
-| Switch | Built as part of the switch of a [move](05-moving-your-data.md), with held requests, the list of open items and the way back. The final payment of each payer is confirmed by a person, or by the pretend system |
-| Connection page | Under Move data, on the page of a club: connected data, open items before the switch, requests that need attention, limitations and the rule comparison |

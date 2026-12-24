@@ -1477,6 +1477,7 @@ impl Origin {
 
 async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let told = |e: check::Unreadable| Error::invalid("files", e.0);
+    crate::connected::clubs::take_over(&app.pool, batch).await?;
     let folder = stored_folder(app, batch).await?;
     let (mut folder, bank) = tokio::task::spawn_blocking(move || {
         let bank = bring::bank_numbers(&folder);
@@ -1594,7 +1595,7 @@ async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked) -> Result
             .await?;
     let chosen: Option<Chosen> = chosen.map(serde_json::from_value).transpose()?;
     // Leaving people out is not the same as their being gone.
-    let whole = whole && chosen.as_ref().is_none_or(Chosen::is_empty);
+    let whole = whole && chosen.as_ref().is_none_or(|c| c.is_empty() || c.is_by_club());
     Ok(Around { stands: Stands::read(db, checked, Some(batch), last_for, chosen.as_ref()).await?, open: Open::read(db, &checked.source).await?, whole, taken })
 }
 

@@ -92,6 +92,9 @@ const FREE: &[&str] = &[
     "DELETE /v1/feeds/{source}/app",
     "POST /v1/feeds/{source}/app",
     "PUT /v1/feeds/{source}/app",
+    // A club that is connected stays so, and is not connected twice.
+    "PUT /v1/feeds/{source}/clubs",
+    "POST /v1/feeds/{source}/connect",
     "POST /v1/imports/{id}/nobody-shares",
     // Looking at stored ways to pay and asking for new ones. The provider is asked, and nobody is charged.
     "POST /v1/billing/provider-accounts/{id}/test",

@@ -151,22 +151,46 @@ pub async fn before_load(db: &mut PgConnection, batch: Uuid, source: &str, last_
         Some((true, false)) => return Err(Error::conflict("Stop the regular imports for this club first. Then this can be its last one.")),
         _ => return Err(Error::invalid("last_for", "This move is not from this system, or it is not being prepared.")),
     }
-    let whole: bool = sqlx::query_scalar("SELECT whole AND chosen IS NULL FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(db).await?;
-    if whole { Ok(()) } else { Err(Error::conflict("The last import has to hold everything. This one holds only a part.")) }
+    let (whole, chosen, club): (bool, Option<sqlx::types::Json<choose::Chosen>>, Option<String>) = sqlx::query_as(
+        "SELECT b.whole, b.chosen, (SELECT r.source_key FROM platform.import_record r JOIN platform.move m ON m.club_id = r.target_id WHERE m.id = $2 AND r.source = $3 AND r.file = 'clubs' LIMIT 1)
+         FROM platform.import_batch b WHERE b.id = $1",
+    )
+    .bind(batch)
+    .bind(id)
+    .bind(source)
+    .fetch_one(db)
+    .await?;
+    // Clubs that are left out are not in the way of one that comes.
+    let holds = chosen.is_none_or(|c| c.is_by_club() && club.is_some_and(|key| c.clubs.contains(&key)));
+    if whole && holds { Ok(()) } else { Err(Error::conflict("The last import has to hold everything. This one holds only a part.")) }
 }
 
 /// Ties clubs that just arrived to their moves, and remembers a last import.
 pub async fn loaded(db: &mut PgConnection, batch: Uuid, source: &str) -> Result<()> {
-    let new: Vec<(Uuid, Uuid)> = sqlx::query_as(
+    // Where somebody said which club is which, that counts and not the name.
+    let mut new: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "UPDATE platform.move m SET club_id = r.target_id, updated_at = now(), version = m.version + 1
+         FROM platform.connected_match x JOIN platform.app_connection a ON a.id = x.connection_id JOIN platform.feed f ON f.id = a.feed_id
+         JOIN platform.import_record r ON r.source = f.source AND r.file = 'clubs' AND r.source_key = x.key
+         WHERE x.move_id = m.id AND f.source = $1 AND m.club_id IS NULL AND m.state = 'preparing'
+           AND NOT EXISTS (SELECT 1 FROM platform.move o WHERE o.club_id = r.target_id AND o.state IN ('preparing', 'switched'))
+         RETURNING m.id, r.target_id",
+    )
+    .bind(source)
+    .fetch_all(&mut *db)
+    .await?;
+    let named: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "UPDATE platform.move m SET club_id = c.id, updated_at = now(), version = m.version + 1
          FROM platform.club c JOIN platform.import_record r ON r.file = 'clubs' AND r.target_id = c.id
          WHERE m.club_id IS NULL AND m.state = 'preparing' AND m.source = $1 AND r.source = $1 AND lower(c.name) = lower(m.name)
+           AND NOT EXISTS (SELECT 1 FROM platform.connected_match x WHERE x.move_id = m.id)
            AND NOT EXISTS (SELECT 1 FROM platform.move o WHERE o.club_id = c.id AND o.state IN ('preparing', 'switched'))
          RETURNING m.id, c.id",
     )
     .bind(source)
     .fetch_all(&mut *db)
     .await?;
+    new.extend(named);
     for (_, club) in new {
         follow_club(db, club).await?;
     }
@@ -312,7 +336,7 @@ async fn write(db: &mut PgConnection, id: Uuid, body: &MoveChoice) -> Result<()>
     Ok(())
 }
 
-async fn begin_move(db: &mut PgConnection, actor: &Value, id: Uuid, body: &MoveChoice) -> Result<()> {
+pub(crate) async fn begin_move(db: &mut PgConnection, actor: &Value, id: Uuid, body: &MoveChoice) -> Result<()> {
     write(db, id, body).await?;
     sheet::seed(db, id, body.switch_on).await?;
     noted(db, actor, "move.started", id, None, None, Some(json!(body))).await?;

@@ -28,6 +28,11 @@ impl Chosen {
     pub fn is_empty(&self) -> bool {
         self.clubs.is_empty() && self.plans.is_empty() && self.people.is_empty()
     }
+
+    /// It leaves out whole clubs and nobody of the others. What is missing from a complete export is gone there then.
+    pub fn is_by_club(&self) -> bool {
+        !self.clubs.is_empty() && self.plans.is_empty() && self.people.is_empty() && self.leave_out.is_empty()
+    }
 }
 
 pub fn in_words(tie: Tie, other: &str) -> String {
