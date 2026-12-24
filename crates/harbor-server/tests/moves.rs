@@ -346,7 +346,14 @@ async fn a_delivery_that_looks_odd_waits_and_changes_nothing(pool: PgPool) {
 
     let first = send("0", phone.clone(), json!({ "whole": false })).await;
     assert!(first["state"] == "ready" && first["held_why"][0].as_str().unwrap().starts_with("The first delivery"), "{first}");
-    assert_eq!(send("1", clubs(&[]), json!({ "taken_at": "2030-01-01T10:00:00Z" })).await["state"], "done");
+    // It brings a new club with memberships, so a person looks at it first.
+    let whole = send("1", clubs(&[]), json!({ "taken_at": "2030-01-01T10:00:00Z" })).await;
+    assert!(whole["state"] == "ready" && whole["held_why"][0].as_str().unwrap().contains("A person has to look at it"), "{whole}");
+    let path = format!("/v1/imports/{}", whole["id"].as_str().unwrap());
+    let r = boss.send("POST", &format!("{path}/load"), Some(json!({ "files_sum": whole["files_sum"] }))).await;
+    assert_eq!(r.status, 202, "{}", r.body);
+    app.run(Job::Load(whole["id"].as_str().unwrap().parse().unwrap()), None).await.unwrap();
+    assert_eq!(boss.get(&path).await.body["state"], "done");
     let part = send("2", phone, json!({ "whole": false, "taken_at": "2030-01-01T10:05:00Z" })).await;
     assert_eq!((&part["state"], &part["counts"][0]["updated"], &part["counts"][0]["missing"]), (&json!("done"), &json!(1), &json!(0)), "{part}");
 
