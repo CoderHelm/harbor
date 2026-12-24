@@ -1,0 +1,204 @@
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useToday } from "../../../club";
+import { count, many } from "../../../format";
+import { useMay } from "../../../session";
+import { Button, Choose, DateField, Dialog, Empty, Failed, Icon, IconButton, Loading, Menu, Page, Segments, useKeys } from "../../../ui";
+import { ClassForm, type Start } from "../class-form";
+import { dayName, daySpan, longDay, shortDay, spanKey, useLists, useNarrow, useOneClub, useSpan } from "../data";
+import { clock, dayOf, hourOf, hoursOf, lanes, localOf, minutesOf, type Place, type Session, shift, startOf, week, weekday } from "../plan";
+import { Publish } from "../publish";
+import { SessionPanel } from "../session";
+import { Agenda } from "./agenda";
+import type { Kinds } from "./block";
+import { type CoachRow, CoachRows, freeUntil } from "./coach-rows";
+import { CoverPanel } from "./cover";
+import type { Handling } from "./hands";
+import { Hint } from "./hint";
+import { grouped } from "./layout";
+import { hoursAt, withClosed } from "./plans";
+import { type Column, TimeGrid } from "./time-grid";
+import { byStart, counted, type Crew, crews, has, matching, type Side, sides, type Trouble, troubles, useView, type View, views } from "./view";
+import { type Row, WeekRows } from "./week-rows";
+import { type Doing, useWork } from "./work";
+import "./calendar.css";
+
+const viewWords: Record<View, string> = { day: "Day", week: "Week", list: "List" }, sideWords: Record<Side, string> = { room: "By room", coach: "By coach", time: "By time" }, zoomWords = ["Lines every 60 min", "Lines every 30 min", "Lines every 15 min"];
+const FOLDED = "harbor-calendar-folded";
+/** Classes without anybody stand with those who teach. */
+const crewOf = (r: CoachRow): Crew => (!r.coach || r.sessions.some((s) => s.state !== "cancelled") ? "teaching" : r.busy.some((b) => !b.club) ? "away" : "free");
+const order = Object.keys(crews) as Crew[];
+/** So few rooms are seen at once, and need no headings. */
+const FEW = 8;
+
+/** The classes of a club. A day or a week, by room, by coach or by time, and it is worked in where it stands. */
+export function Calendar() {
+  const { club, id } = useOneClub(), here = useToday(id), v = useView(here), phone = useNarrow(), root = useRef<HTMLDivElement>(null);
+  const { day, set } = v, days = useMemo(() => week(day), [day]), from = days[0]!, to = days[6]!;
+  const span = useSpan(id, from, to), lists = useLists(id), writes = useMay("schedule.write");
+  const [adding, setAdding] = useState<Start>(), [publishing, setPublishing] = useState(false), [asking, setAsking] = useState<"date" | "filters">(), [choosing, setChoosing] = useState(false), [ids, setIds] = useState<Set<string>>(new Set());
+  const [folded, setFolded] = useState(() => new Set((localStorage.getItem(FOLDED) ?? "").split(",").filter(Boolean)));
+  const view = phone ? "list" : v.view, step = view === "week" ? 7 : 1, turned = view === "day" && v.by === "coach";
+  const kinds = useMemo<Kinds>(() => new Map((lists.setup?.groups ?? []).map((g, n) => [g.id, { name: g.name, color: (n % 8) + 1 }])), [lists.setup]);
+  const all = useMemo(() => span.data && withClosed(span.data), [span.data]), table = useMemo(() => new Map((all ?? []).map((s) => [s.id, s])), [all]);
+  const found = useMemo(() => (all ? matching(all, v).toSorted(byStart) : []), [all, v.kinds.join(), v.rooms.join(), v.coaches.join(), v.shows.join(), v.search]);
+  const inDay = useMemo(() => found.filter((s) => dayOf(s.starts_local) === day), [found, day]);
+  const now = span.data?.now_local ?? `${here}T00:00`, today = dayOf(now), at = minutesOf(now), holds = useMemo(() => span.data?.holds ?? [], [span.data]), filtered = found.length !== all?.length;
+  const chosen = useMemo(() => [...ids].flatMap((x) => table.get(x) ?? []), [ids, table]), clear = () => { setIds(new Set()); setChoosing(false); };
+  const work = useWork({ timetable: span.data, queryKey: spanKey(id, from, to), lists, chosen, clear });
+  const open = (sessionId: string) => set({ class: sessionId, cover: undefined });
+  const pick = (more: string[]) => setIds((was) => { const next = new Set(was), off = more.every((x) => next.has(x)); for (const x of more) if (off) next.delete(x); else next.add(x); return next; });
+  const press = (sessionId: string, e: MouseEvent) => (writes && (choosing || e.metaKey || e.ctrlKey || e.shiftKey) ? pick([sessionId]) : open(sessionId));
+  // The panel takes room from the calendar, and the class it is about stays in sight.
+  useEffect(() => { const n = requestAnimationFrame(() => requestAnimationFrame(() => root.current?.querySelector(".cal-entry[aria-current], .cal-block[aria-current], .cal-bar[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" }))); return () => cancelAnimationFrame(n); }, [v.open]);
+  const byId = useCallback((x: string) => table.get(x), [table]);
+
+  const words = (s: Session | undefined, p: Place) => {
+    const where = p.space_id ? lists.rooms.get(p.space_id) : undefined, who = p.staff[0] && lists.coaches.find((c) => c.id === p.staff[0])?.name, others = s && ids.size > 1 && ids.has(s.id);
+    return [view === "week" && dayName(dayOf(localOf(p.start)), true), `${clock(p.start % 1440)} to ${clock((p.start % 1440) + p.minutes)}`, others ? many(ids.size, "class", "classes") : v.by === "coach" ? who ?? "No coach" : where].filter(Boolean).join(", ");
+  };
+  const handling: Handling = {
+    byId, may: (s) => writes && s.state !== "cancelled" && startOf(s) > at, check: work.check, words, drop: work.drop, choose: (more) => { if (writes) setIds((was) => new Set([...was, ...more])); },
+    ...(writes ? { draw: (p: Place) => setAdding({ local: localOf(p.start), space: p.space_id, coach: p.staff[0], minutes: p.minutes }) } : {}),
+  };
+  useKeys([
+    { key: "t", says: "Today", run: () => set({ day: undefined }) },
+    { key: "]", says: view === "week" ? "Next week" : "Next day", run: () => set({ day: shift(day, step) }) }, { key: "[", says: view === "week" ? "Week before" : "Day before", run: () => set({ day: shift(day, -step) }) },
+    { key: "g", says: "Go to a date", run: () => setAsking("date") },
+    ...views.map((x, n) => ({ key: String(n + 1), says: viewWords[x], run: () => set({ view: x }) })),
+    { key: "r", says: "By room", run: () => set({ by: "room" }) }, { key: "c", says: "By coach", run: () => set({ by: "coach" }) }, { key: "h", says: "By time", run: () => set({ by: "time" }) },
+    { key: "+", says: "Closer", run: () => set({ zoom: String(Math.min(2, v.zoom + 1)) }) }, { key: "-", says: "Further away", run: () => set({ zoom: String(Math.max(0, v.zoom - 1)) }) },
+    ...(writes ? [
+      { key: "n", says: "New class", run: () => setAdding({ local: `${day}T09:00` }) },
+      { key: "x", says: "Choose the class in focus", run: () => { const x = (document.activeElement as HTMLElement | null)?.dataset.id; if (x && table.has(x)) pick([x]); } },
+      { key: "a", says: "Choose every class shown", run: () => pick((view === "week" ? found : inDay).map((s) => s.id)) },
+    ] : []),
+  ]);
+
+  const hours = useMemo(() => hoursOf([...(all ?? []).map((s) => ({ start: startOf(s), minutes: s.minutes })), ...holds.map((h) => ({ start: minutesOf(h.starts_local), minutes: h.minutes }))]), [all, holds]);
+  /** The rooms in their groups, such as studios, pools and courts. */
+  const rooms = useMemo(() => {
+    const names = new Map((lists.setup?.space_kinds ?? []).map((k) => [k.code, k.name])), its = lists.spaces.filter((r) => !v.rooms.length || v.rooms.includes(r.id)).map((r) => ({ id: r.id, name: r.name, group: names.get(r.kind) ?? "Other rooms" }));
+    const order = [...new Set(its.map((r) => r.group))];
+    return order.length > 1 && its.length > FEW ? order.flatMap((g) => its.filter((r) => r.group === g)) : its.map((r) => ({ ...r, group: "" }));
+  }, [lists.setup, lists.spaces, v.rooms.join()]);
+  const busyOnly = v.busyOnly || filtered;
+  const columns = useMemo<Column[]>(() => {
+    if (view === "week") return days.map((d) => ({ key: d, day: d, name: longDay(d), head: <button type="button" onClick={() => set({ view: "day", day: d })}>{dayName(d, true)} <b>{Number(d.slice(8))}</b></button>, now: d === today, sessions: found.filter((s) => dayOf(s.starts_local) === d), holds: [] }));
+    if (v.by === "time") return [{ key: day, day, name: longDay(day), sub: many(inDay.length, "class", "classes"), sessions: inDay, holds: [] }];
+    const by = grouped(inDay, (s) => s.space_id ?? ""), known = new Set(rooms.map((r) => r.id));
+    const its = [...rooms.map((r) => ({ ...r, space: r.id as string | null })), ...[...by.keys()].filter((k) => !known.has(k)).map((k) => ({ id: k, name: lists.rooms.get(k) ?? "No room", group: "", space: k || null }))];
+    return its.map((r) => { const sessions = by.get(r.id) ?? []; return { key: r.id, space: r.space, name: r.name, group: r.group, day, sub: sessions.length ? many(sessions.length, "class", "classes") : "No classes", sessions, holds: holds.filter((h) => h.space_id === r.id && dayOf(h.starts_local) === day) }; }).filter((c) => !busyOnly || c.sessions.length > 0);
+  }, [view, v.by, day, days, found, inDay, holds, rooms, lists.rooms, today, busyOnly, set]);
+  const rows = useMemo<Row[]>(() => {
+    if (view !== "week" || v.by === "time") return [];
+    const by = new Map<string, Row>(), row = (key: string, name: string) => { let r = by.get(key); if (!r) by.set(key, r = { key, name, days: days.map(() => []) }); return r; }, sum = (r: Row) => r.days.reduce((n, d) => n + d.length, 0);
+    if (v.by === "room") for (const r of rooms) row(r.id, r.name);
+    for (const s of found) {
+      const n = days.indexOf(dayOf(s.starts_local));
+      if (n < 0) continue;
+      if (v.by === "room") row(s.space_id ?? "", s.space ?? "No room").days[n]!.push(s);
+      else if (!s.staff.length) row("", "No coach").days[n]!.push(s);
+      else for (const x of s.staff) row(x.instructor_id, x.name).days[n]!.push(s);
+    }
+    const out = [...by.values()].map((r) => ({ ...r, sub: sum(r) ? many(sum(r), "class", "classes") : "No classes" }));
+    if (v.by === "coach") return out.sort((a, b) => Number(b.key === "") - Number(a.key === "") || a.name.localeCompare(b.name));
+    const group = new Map(rooms.map((r) => [r.id, r.group])), kept = busyOnly ? out.filter((r) => sum(r) > 0) : out;
+    if (!rooms.some((r) => r.group)) return kept;
+    return [...grouped(kept, (r) => group.get(r.key) || "Other rooms")].flatMap(([name, its]) => [{ key: name, name, sub: `${many(its.length, "room", "rooms")}, ${many(its.reduce((n, r) => n + sum(r), 0), "class", "classes")}`, days: [], group: { folded: folded.has(name) } }, ...(folded.has(name) ? [] : its)]);
+  }, [view, v.by, days, found, rooms, busyOnly, folded]);
+  const coachRows = useMemo<CoachRow[]>(() => {
+    if (!turned || !span.data) return [];
+    const by = new Map<string, Session[]>(), none = inDay.filter((s) => !s.staff.length), lane = lanes(none, startOf, (s) => startOf(s) + s.minutes), busy = grouped(span.data.busy.filter((b) => dayOf(b.starts_local) === day), (b) => b.instructor_id);
+    for (const s of inDay) for (const x of s.staff) { const its = by.get(x.instructor_id); if (its) its.push(s); else by.set(x.instructor_id, [s]); }
+    const nobody = [...grouped(none, (s) => lane.get(s)!.lane)].map(([n, sessions]): CoachRow => ({ key: `nobody ${n}`, name: "No coach", sub: many(sessions.length, "class", "classes"), sessions, busy: [] }));
+    const its = lists.coaches.filter((c) => by.has(c.id) || (!filtered && hoursAt(c, id, weekday(day)).length > 0) || (filtered && v.free !== undefined)).map((c): CoachRow => ({ key: c.id, name: c.name, sub: by.has(c.id) ? many(by.get(c.id)!.length, "class", "classes") : "No classes", coach: c, sessions: by.get(c.id) ?? [], busy: busy.get(c.id) ?? [] }));
+    // Who teaches comes first, then who is free, then who is away.
+    if (v.free === undefined) return [...nobody, ...its.toSorted((a, b) => order.indexOf(crewOf(a)) - order.indexOf(crewOf(b)))];
+    // Whoever is looked for has nothing else then, whatever the filter hides.
+    const whole = grouped(span.data.sessions.filter((s) => dayOf(s.starts_local) === day).flatMap((s) => s.staff.map((x) => ({ who: x.instructor_id, s }))), (x) => x.who);
+    return its.flatMap((r) => { const until = freeUntil({ ...r, sessions: (whole.get(r.key) ?? []).map((x) => x.s) }, id, day, v.free!); return until === null ? [] : [{ row: { ...r, sub: `Free until ${clock(until % 1440)}` }, until }]; }).sort((a, b) => b.until - a.until).map((x) => x.row);
+  }, [turned, span.data, inDay, lists.coaches, id, day, filtered, v.free]);
+  const counts = useMemo(() => { const out = new Map<string, number>(); for (const s of found) if (s.state !== "cancelled") out.set(dayOf(s.starts_local), (out.get(dayOf(s.starts_local)) ?? 0) + 1); return out; }, [found]);
+  /** By time holds only as long as the classes of one moment can be read side by side. */
+  const crowd = useMemo(() => (v.by !== "time" || view === "list" ? 0 : Math.max(0, ...columns.map((c) => Math.max(0, ...[...lanes(c.sessions, startOf, (s) => startOf(s) + s.minutes).values()].map((l) => l.lane + 1))))), [v.by, view, columns]);
+  const fits = view === "week" ? 4 : 12;
+
+  const inView = view === "week" ? found : inDay, on = inView.filter((s) => s.state !== "cancelled"), ahead = inView.filter((s) => startOf(s) > at), planned = span.data?.planned ?? 0;
+  const toggle = (name: "kind" | "show", its: string[], one: string) => set({ [name]: its.includes(one) ? its.filter((x) => x !== one) : [...its, one] });
+  const number = (t: Trouble) => ahead.filter((s) => has(s, t)).length, open1 = number("cover") + number("coach");
+  const title = view === "week" ? daySpan(from, to) : phone ? `${dayName(day, true)}, ${shortDay(day)}` : longDay(day), before = view === "week" ? "Week before" : "Day before", after = view === "week" ? "Next week" : "Next day";
+  const clearFilters = () => set({ kind: "", show: undefined, q: undefined, room: undefined, coach: undefined, free: undefined });
+  const chips: [string, string, () => void][] = [
+    ...v.kinds.map((k): [string, string, () => void] => [k, kinds.get(k)?.name ?? "Class type", () => toggle("kind", v.kinds, k)]), ...v.shows.map((t): [string, string, () => void] => [t, troubles[t], () => toggle("show", v.shows, t)]),
+    ...(turned && v.free !== undefined ? [["free", `Free at ${v.free % 60 ? clock(v.free) : hourOf(v.free / 60)}`, () => set({ free: undefined })] as [string, string, () => void]] : []),
+  ];
+  const fold = (name: string) => setFolded((was) => { const next = new Set(was); if (!next.delete(name)) next.add(name); localStorage.setItem(FOLDED, [...next].join()); return next; });
+  const views1 = views.map((x) => ({ value: x, name: viewWords[x] })), sides1 = sides.map((x) => ({ value: x, name: sideWords[x] }));
+
+  const crew = v.free === undefined ? v.crew : undefined, crewed = useMemo(() => (crew ? coachRows.filter((r) => crewOf(r) === crew) : coachRows), [coachRows, crew]), persons = coachRows.filter((r) => r.coach);
+
+  let body: ReactNode;
+  if (span.error || lists.error) body = <Failed error={span.error ?? lists.error} again={() => { void span.refetch(); lists.again(); }} />;
+  else if (!span.data || !lists.ready) body = <Loading rows={12} />;
+  else if (view === "list") body = <Agenda day={day} sessions={inDay} now={now} kinds={kinds} open={v.open} counts={counts} onDay={(d) => set({ day: d })} onOpen={open} />;
+  else if (!inView.length && filtered && !(turned && v.free !== undefined)) body = <Empty title="No class matches" action={<Button onClick={clearFilters}>Clear filters</Button>} />;
+  else if (turned) body = crewed.length ? <CoachRows label={`${title}, by coach`} day={day} rows={crewed} club={id} hours={hours} zoom={v.zoom} now={now} kinds={kinds} open={v.open} chosen={ids} free={v.free} handling={handling} onPress={press} onFree={(m) => set({ free: v.free === m ? undefined : String(m) })} /> : <Empty title={v.free !== undefined ? "Nobody is free then" : crew === "away" ? "Nobody is away" : crew === "free" ? "Everybody who works teaches" : "Nobody works on this day"} action={(v.free !== undefined || crew) && <Button onClick={() => set({ free: undefined, who: undefined })}>Show everybody</Button>} />;
+  else if (view === "week" && v.by !== "time") body = <WeekRows key={v.by} label={`${title}, ${sideWords[v.by].toLowerCase()}`} first={v.by === "room" ? "Room" : "Coach"} days={days.map((d) => ({ day: d, head: <button type="button" onClick={() => set({ view: "day", day: d })}>{dayName(d, true)} <b>{Number(d.slice(8))}</b><span>{count(counts.get(d) ?? 0)}</span></button> }))} rows={rows} now={now} kinds={kinds} open={v.open} chosen={ids} lines={v.lines} by={v.by} handling={handling} onPress={press} onFold={fold} />;
+  else if (crowd > fits) body = <Empty title={`${crowd} classes at the same time`} action={<Button onClick={() => set({ by: "room" })}>Show by room</Button>}>That is more than fit side by side. Choose a class type, or look at it by room.</Empty>;
+  else body = <TimeGrid key={`${view} ${v.by}`} label={`${title}, ${sideWords[v.by].toLowerCase()}`} columns={columns} least={view === "week" ? Math.max(150, crowd * 88) : v.by === "time" ? Math.max(600, crowd * 116) : 132} block={v.by === "time" && view === "day" ? 112 : 76} hours={hours} zoom={v.zoom} now={now} kinds={kinds} tells={v.by === "time" ? "room" : "coach"} open={v.open} chosen={ids} handling={handling} onPress={press} onRest={(c) => set({ view: "day", by: "room", day: c.day })} />;
+
+  const statuses = Object.entries(troubles) as [Trouble, string][];
+  return (
+    <Page
+      fill title={title}
+      beside={<nav className="cal-steps" aria-label="Dates">{!phone && <><IconButton icon="back" label={before} onClick={() => set({ day: shift(day, -step) })} /><IconButton icon="next" label={after} onClick={() => set({ day: shift(day, step) })} /></>}{(!phone || day !== here) && <Button small onClick={() => set({ day: undefined })}>Today</Button>}{!phone && <IconButton icon="calendar" label="Go to a date" onClick={() => setAsking("date")} />}</nav>}
+      actions={phone ? <><IconButton icon="filter" label={chips.length ? `Filters, ${chips.length} on` : "Filters"} onClick={() => setAsking("filters")} />{writes && <IconButton icon="plus" label="New class" onClick={() => setAdding({ local: `${day}T09:00` })} />}</>
+        : writes && <><Button onClick={() => setChoosing(true)}>Choose several</Button>{planned > 0 && <Button onClick={() => setPublishing(true)}>Publish</Button>}<Button kind="main" onClick={() => setAdding({ local: `${day}T09:00` })}>New class</Button></>}
+    >
+      <div className="cal" ref={root}>
+        {!phone && <div className="tool-row cal-tools">
+          <Segments quiet label="View" value={view} options={views1} onChange={(x) => set({ view: x })} />
+          {view !== "list" && <Segments quiet label="Arranged" value={v.by} options={sides1} onChange={(x) => set({ by: x, free: undefined })} />}
+          <Menu words="Class type" look="button plain small" end={false} items={[...kinds].map(([key, k]) => ({ name: k.name, on: v.kinds.includes(key), do: () => toggle("kind", v.kinds, key) }))} />
+          <Menu words="Status" look="button plain small" end={false} items={statuses.map(([key, name]) => ({ name, on: v.shows.includes(key), do: () => toggle("show", v.shows, key) }))} />
+          <Menu label="How it looks" words={<Icon name="columns" size={16} />} look="button plain small" end={false} items={[
+            ...(view === "week" && v.by !== "time" ? [{ name: "As many lines as it needs", on: !v.lines, do: () => set({ rows: "" }) }, { name: "One line for each class", on: v.lines === "one", do: () => set({ rows: "one" }) }, { name: "Two lines for each class", on: v.lines === "two", do: () => set({ rows: "two" }) }] : view === "list" ? [] : zoomWords.map((name, n) => ({ name, on: n === v.zoom, do: () => set({ zoom: String(n) }) }))),
+            ...(v.by === "room" && view !== "list" ? [{ name: "Only rooms with classes", line: true, on: v.busyOnly, do: () => set({ empty: v.busyOnly ? "all" : "no" }) }] : []),
+          ]} />
+          <input type="search" className="cal-search" placeholder="Class, room or coach" aria-label="Find a class, room or coach" value={v.search} onChange={(e) => set({ q: e.target.value })} />
+          {chips.map(([key, name, off]) => <button type="button" key={key} className="cal-chip" aria-label={`Remove ${name}`} onClick={off}>{name}<Icon name="close" size={14} /></button>)}
+          {span.data && <p className="cal-facts" role="status">
+            {open1 > 0 && <button type="button" className="bad" onClick={() => set({ cover: "yes", class: undefined })}>{[number("cover") && `${count(number("cover"))} ${counted("cover", number("cover"))}`, number("coach") && `${count(number("coach"))} no coach`].filter(Boolean).join(", ")}</button>}
+            {number("closed") > 0 && <button type="button" className="bad" aria-pressed={v.shows.includes("closed")} onClick={() => toggle("show", v.shows, "closed")}>{count(number("closed"))} {counted("closed", number("closed"))}</button>}
+            {number("planned") > 0 && <span className="cal-extra">{count(number("planned"))} not published</span>}
+            <span className="cal-extra">{many(on.length, "class", "classes")}</span><span className="cal-extra">{count(on.reduce((n, s) => n + s.taken, 0))} booked</span>
+          </p>}
+        </div>}
+        {turned && span.data && lists.ready && <div className="tool-row cal-crew">
+          {v.free === undefined && <Segments quiet label="Coaches" value={crew ?? "all"} options={[{ value: "all" as const, name: `Everybody ${count(persons.length)}` }, ...order.map((x) => ({ value: x, name: `${crews[x]} ${count(persons.filter((r) => crewOf(r) === x).length)}` }))]} onChange={(x) => set({ who: x === "all" ? undefined : x })} />}
+          <p><span><i />Not working</span><span><i className="away" />Away or at another club</span></p>
+        </div>}
+        {body}
+        {(ids.size > 0 || choosing) && <div className="cal-chosen" role="region" aria-label="Chosen classes">
+          <b role="status">{many(chosen.length, "class", "classes")} chosen</b>
+          {([["move", "Move"], ["copy", "Copy"], ["room", "Room"], ["coach", "Coach"], ["cancel", "Cancel classes"]] as [Doing, string][]).map(([what, name]) => <Button small key={what} disabled={!chosen.length} onClick={() => work.many(what)}>{name}</Button>)}
+          <IconButton icon="close" label="Choose none" onClick={clear} />
+        </div>}
+        {!phone && <Hint root={root} byId={byId} kinds={kinds} />}
+      </div>
+      {v.open && <SessionPanel key={v.open} id={v.open} onClose={() => set({ class: undefined })} />}
+      {v.covers && !v.open && span.data && <CoverPanel club={id} title={title} sessions={inView} timetable={span.data} coaches={lists.coaches} setup={lists.setup} writes={writes} onOpen={(s) => set({ class: s.id })} onClose={() => set({ cover: undefined })} />}
+      {adding && <ClassForm club={id} start={adding} onClose={() => setAdding(undefined)} />}
+      {publishing && club && <Publish club={club} from={today} onClose={() => setPublishing(false)} />}
+      {work.dialogs}
+      {asking === "date" && <Dialog title="Go to a date" onClose={() => setAsking(undefined)}><DateField label="Date" value={day} onChange={(d) => { if (d) { set({ day: d }); setAsking(undefined); } }} /></Dialog>}
+      {asking === "filters" && <Dialog title="Filters" onClose={() => setAsking(undefined)}><form onSubmit={(e) => { e.preventDefault(); setAsking(undefined); }}>
+        <Choose label="Class type" value={v.kinds[0] ?? ""} onChange={(e) => set({ kind: e.target.value })}><option value="">Every type</option>{[...kinds].map(([key, k]) => <option key={key} value={key}>{k.name}</option>)}</Choose>
+        <Choose label="Status" value={v.shows[0] ?? ""} onChange={(e) => set({ show: e.target.value || undefined })}><option value="">Every status</option>{statuses.map(([key, name]) => <option key={key} value={key}>{name}</option>)}</Choose>
+        <DateField label="Date" value={day} onChange={(d) => { if (d) set({ day: d }); }} />
+        {(open1 > 0 || (writes && planned > 0)) && <p className="cal-also">{open1 > 0 && <Button onClick={() => { setAsking(undefined); set({ cover: "yes", class: undefined }); }}>{many(open1, "class", "classes")} without a coach</Button>}{writes && planned > 0 && <Button onClick={() => { setAsking(undefined); setPublishing(true); }}>Publish</Button>}</p>}
+        <footer>{chips.length > 0 && <Button onClick={clearFilters}>Clear</Button>}<Button type="submit" kind="main">Show {many(inDay.length, "class", "classes")}</Button></footer></form>
+      </Dialog>}
+    </Page>
+  );
+}
