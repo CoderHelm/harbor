@@ -275,6 +275,9 @@ test("two months of billing are compared, by cause", async () => {
   await view("Steps");
   await expect(page.getByRole("row", { name: /Keep current/ })).toContainText(/The newest data is from [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s[AP]M\./);
   await expect(page.getByRole("row", { name: /1\. Collect/ })).toContainText(/[A-Z][a-z]{2} \d{1,2}(, \d{4})? to ([A-Z][a-z]{2} )?\d{1,2}/);
+  // Nobody would bill two memberships, and that comes before the first step that is only not done yet.
+  await expect(page.getByRole("heading", { name: "Step 3 of 11: Check" })).toBeVisible();
+  await expect(page.getByRole("row", { name: /3\. Check/ })).toContainText("Needs you");
   await fine("steps", { high: 900 });
 });
 
