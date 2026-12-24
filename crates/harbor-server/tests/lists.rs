@@ -325,7 +325,7 @@ async fn ways(app: &App, by: i32, rest: i32) -> Uuid {
     let directory = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO platform.sign_in_provider (id, kind, name, issuer, client_id, address, domains, checked_at, tried_at, on_at)
-         VALUES ($1, 'openid', 'Tidewater', 'https://login.tidewater.example.com', 'harbor', 'https://desk.example.com/sign-in', '{example.com}', now(), now(), now())",
+         VALUES ($1, 'openid', 'Microsoft', 'https://login.tidewater.example.com', 'harbor', 'https://desk.example.com/sign-in', '{example.com}', now(), now(), now())",
     )
     .bind(directory)
     .execute(&app.pool)
@@ -368,7 +368,7 @@ async fn staff_are_found_by_how_they_sign_in(pool: PgPool) {
         );
     }
     let came = page(&boss, &format!("where=signs_in:any:{directory}&where=status:any:active&limit=1")).await;
-    assert_eq!((&came["rows"][0]["roles"][0]["waits"], &came["rows"][0]["ways"][0]["name"]), (&json!(false), &json!("Tidewater")));
+    assert_eq!((&came["rows"][0]["roles"][0]["waits"], &came["rows"][0]["ways"][0]["name"]), (&json!(false), &json!("Microsoft")));
 }
 
 /// What the page of the staff asks, at 6,000 people over 250 clubs.

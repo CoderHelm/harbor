@@ -50,7 +50,7 @@ SELECT 'none ' || n || ' ' || d, pg_temp.id('staff', n), now() + interval '8 hou
 FROM generate_series(1, 6000) n CROSS JOIN generate_series(0, 29) d WHERE n % 29 <> 0 AND n % 37 <> 0 AND (n + d) % 3 = 0;
 -- Most come with the company directory. A few have only a password, and those in Finance wait for the directory.
 INSERT INTO platform.sign_in_provider (id, kind, name, issuer, client_id, address, domains, checked_at, tried_at, on_at)
-VALUES (pg_temp.id('directory', 1), 'openid', 'Tidewater directory', 'https://login.tidewater.example.com', 'harbor', 'https://desk.tidewater.example.com/sign-in', '{tidewater.example.com}', now(), now(), now());
+VALUES (pg_temp.id('directory', 1), 'openid', 'Microsoft', 'https://login.tidewater.example.com', 'harbor', 'https://desk.tidewater.example.com/sign-in', '{tidewater.example.com}', now(), now(), now());
 INSERT INTO platform.staff_identity (id, staff_user_id, provider_id, issuer, subject, email, two_step, last_sign_in_at)
 SELECT pg_temp.id('way', n), u.id, CASE WHEN n % 19 <> 0 THEN pg_temp.id('directory', 1) END, 'https://login.tidewater.example.com', u.number, u.email, true, u.last_sign_in_at
 FROM generate_series(2, 6000) n JOIN platform.staff_user u ON u.id = pg_temp.id('staff', n) WHERE u.last_sign_in_at IS NOT NULL;
