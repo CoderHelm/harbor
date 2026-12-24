@@ -78,7 +78,7 @@ pub fn money(minor: i64, currency: &str) -> String {
 }
 
 /// A day and a time on the club's clock.
-fn moment(club: &Club, country: &str, when: DateTime<Utc>) -> String {
+pub(super) fn moment(club: &Club, country: &str, when: DateTime<Utc>) -> String {
     let how = if ["US", "CA", "AU", "NZ", "PH", "IN"].contains(&country) { "%A, %B %-d at %-I:%M %p" } else { "%A, %-d %B at %H:%M" };
     club.clock(when).format(how).to_string()
 }
@@ -122,7 +122,8 @@ pub async fn gather(db: &mut PgConnection, about: About, e: &Happened) -> Result
             _ => payment(db, e).await,
         },
         // A text around others and a code are filled in by whoever sends them.
-        About::Frame | About::Code => Ok(None),
+        // What coaches are told has more than one reader, each with classes of their own.
+        About::Frame | About::Code | About::Cover => Ok(None),
     }
 }
 
