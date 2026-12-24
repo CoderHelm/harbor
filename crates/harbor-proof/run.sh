@@ -148,7 +148,6 @@ prove one_bill "$@"
 prove steps "$@"
 prove billed_again "$@"
 # Harbor tries again after two of its transactions waited for each other, so no story fails of it. The database says who they were.
-deadlocks=$(docker logs "$name" 2>&1 | grep -A 14 'deadlock detected' | head -n 200 || true)
-if [ -n "$deadlocks" ]; then printf '== transactions that waited for each other\n%s\n' "$deadlocks"; fi
+docker logs "$name" 2>&1 | "$here/waits.py"
 echo "==$said"
 case "$said" in *FAILED* | *"DID NOT START"*) exit 1 ;; '') echo "There is no such part: $parts"; exit 1 ;; esac
