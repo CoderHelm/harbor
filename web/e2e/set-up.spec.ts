@@ -45,10 +45,11 @@ async function works(name: string) {
 /** The step the guide opens by itself. */
 async function opens(step: string, found?: string) {
   await ada.goto("/set-up");
-  await expect(ada.getByRole("heading", { level: 2, name: step })).toBeVisible();
-  if (found) await expect(ada.locator(".facts")).toContainText(found);
+  await expect(row(step)).toHaveAttribute("aria-expanded", "true");
+  if (found) await expect(inside()).toContainText(found);
 }
-const state = (step: string) => ada.getByRole("table", { name: "Steps" }).getByRole("row", { name: step });
+const row = (step: string) => ada.locator(".guide").getByRole("button", { name: step });
+const inside = () => ada.locator(".guide .inside");
 
 async function ask<T>(page: Page, method: string, path: string, data?: object, version?: number) {
   const headers = { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID(), ...(version ? { "if-match": `"${version}"` } : {}) };
@@ -70,12 +71,15 @@ async function hours(name: string, club: string) {
   await publish(id);
 }
 
-test("the first sign in shows every step, and begins with the first that is not done", async () => {
+test("the first page is the guide, with the first step that is not done open", async () => {
   await expect(ada.getByRole("heading", { level: 1, name: "Welcome to Harbor" })).toBeVisible();
-  await expect(ada.getByRole("table", { name: "Steps" }).locator("tbody tr")).toHaveCount(8);
+  // Outside AWS there is no address, no alarm and no backup to look at.
+  await expect(ada.locator(".guide h2")).toHaveText(["Your people", "Your club"]);
+  await expect(ada.locator(".guide li")).toHaveCount(7);
+  await expect(row("A second administrator")).toHaveAttribute("aria-expanded", "true");
   await works("first-day");
-  await ada.getByRole("link", { name: "Begin" }).click();
-  await expect(ada.getByRole("heading", { level: 2, name: "A second administrator" })).toBeVisible();
+  await ada.getByRole("link", { name: "7 steps left" }).click();
+  await expect(ada.getByRole("heading", { level: 1, name: "Set up Harbor" })).toBeVisible();
   await works("step");
 });
 
@@ -89,17 +93,21 @@ test("a second administrator is invited, and counts once they were in", async ({
   await ada.getByRole("button", { name: "Send the invitation" }).click();
   await expect(ada.getByRole("heading", { level: 1, name: "Ben Hart" })).toBeVisible();
   await ada.getByRole("link", { name: "Back to the steps" }).click();
-  await expect(ada.locator(".facts")).toContainText("Ben Hart has not signed in yet.");
+  await expect(inside()).toContainText("Ben Hart has not signed in yet.");
   ben = await into(browser, "ben@example.com", "Ben Hart");
-  await ada.getByRole("button", { name: "Check again" }).click();
-  await expect(ada.locator(".facts")).toContainText("Ada Moss and Ben Hart have signed in as administrators.");
+  // Nobody presses anything: the open page finds it by itself.
+  await expect(inside()).toContainText("Ada Moss and Ben Hart have signed in as administrators.", { timeout: 20_000 });
+  await expect(ada.getByRole("link", { name: "6 steps left" })).toBeVisible();
+  await ada.getByRole("button", { name: "Go on: Staff sign-in" }).click();
+  await expect(row("Staff sign-in")).toHaveAttribute("aria-expanded", "true");
   await expect(ada.getByRole("region", { name: "Set up Harbor" })).toHaveCount(0);
 });
 
 test("a step is left for later, and coming back opens the next one", async () => {
   await opens("Staff sign-in");
   await ada.getByRole("button", { name: "Leave for later" }).click();
-  await expect(state("Staff sign-in")).toContainText("For later");
+  await expect(row("Staff sign-in")).toContainText("For later");
+  await expect(row("Your first club")).toHaveAttribute("aria-expanded", "true");
   await opens("Your first club", "There is no club yet.");
 });
 
@@ -110,7 +118,7 @@ test("the first club has a time zone, a currency and hours", async () => {
   await expect(ada.getByLabel("Currency")).toHaveValue("EUR");
   await ada.getByRole("button", { name: "Add club" }).click();
   await ada.getByRole("link", { name: "Back to the steps" }).click();
-  await expect(ada.locator(".facts")).toContainText("No opening hours yet: Tidewater North.");
+  await expect(inside()).toContainText("No opening hours yet: Tidewater North.");
   await expect(ada.getByRole("link", { name: "Write opening hours" })).toHaveAttribute("href", "/website/club_details");
   const [club] = await ask<{ id: string }[]>(ada, "GET", "/v1/clubs");
   await hours("Tidewater North", club!.id);
@@ -140,7 +148,7 @@ test("a plan is written, approved by somebody else and gets a price", async () =
   const release = await ask<{ id: string; version: number }>(ada, "POST", "/v1/content/releases", { name: "Opening", add: [plan, price, account] });
   await ask(ada, "POST", `/v1/content/releases/${release.id}/publish`, undefined, release.version);
   await opens("Your data");
-  await expect(state("Plans and prices")).toContainText("Done");
+  await expect(row("Plans and prices")).toContainText("Done");
   await ada.getByRole("button", { name: "Leave for later" }).click();
 });
 
@@ -152,7 +160,7 @@ test("the demo provider is connected, and a membership is sold and paid", async 
   await ada.getByRole("dialog").getByRole("button", { name: "Save" }).click();
   await expect(ada.getByRole("dialog")).toHaveCount(0);
   await ada.getByRole("link", { name: "Back to the steps" }).click();
-  await expect(ada.locator(".facts")).toContainText("It takes no real money.");
+  await expect(inside()).toContainText("It takes no real money.");
   await opens("A test payment", "No payment was taken");
 
   const [club] = await ask<{ id: string }[]>(ada, "GET", "/v1/clubs");
@@ -177,41 +185,68 @@ test("the demo provider is connected, and a membership is sold and paid", async 
   await ask(ada, "POST", "/v1/invoices", { account_id: account!.id, lines: [{ description: "Locker", amount_minor: 1000 }] });
   await ask(ada, "POST", "/v1/payments", { account_id: account!.id, amount_minor: 1000, how: "stored" });
   await expect.poll(async () => (await ask<{ steps: { code: string; state: string }[] }>(ada, "GET", "/v1/setup")).steps.find((s) => s.code === "test_payment")!.state).toBe("done");
-  await opens("Members’ website");
-  await expect(state("A test payment")).toContainText("Done");
+  await ada.goto("/set-up");
+  await expect(row("A test payment")).toContainText("Done");
 });
 
 test("when the rest is left for later the first page is about the club, and the guide stays in Settings", async () => {
-  await ada.getByRole("button", { name: "Leave for later" }).click();
   await ada.goto("/");
   await expect(ada.getByRole("heading", { name: "Clubs" })).toBeVisible();
+  await expect(ada.getByRole("link", { name: /steps? left/ })).toHaveCount(0);
   await expect(ada.getByText("Set up Harbor")).toHaveCount(0);
   await ada.goto("/set-up");
   await expect(ada.getByRole("heading", { level: 1, name: "Set up Harbor" })).toBeVisible();
+  await expect(ada.getByRole("heading", { level: 2, name: "2 steps for later" })).toBeVisible();
   await works("all");
-  await state("Staff sign-in").getByRole("link").click();
+  await row("Staff sign-in").click();
   await ada.getByRole("button", { name: "Take it up again" }).click();
+  await expect(ada.getByRole("link", { name: "1 step left" })).toBeVisible();
   await ada.goto("/");
   await expect(ada.getByRole("region", { name: "Set up Harbor" })).toContainText("Next: Staff sign-in.");
   await works("today");
 });
 
-test("an install on AWS says what is wrong and how to mend it, and looks again", async () => {
-  const at = (checked_at: string, alarms: object) => ({ next: "alarms", can_look: true, checked_at, steps: [
-    { code: "address", state: "done", part: null, found: "Harbor answers at harbor.example.com.", mend: null, who: "x", may: true, later: null, on_today: false },
-    { code: "alarms", part: null, who: "Whoever reads the email the alarms go to", may: true, later: null, on_today: true, ...alarms },
-  ] });
-  let now = at("2030-01-01T10:00:00Z", { state: "waiting", found: "AWS waits for somebody to confirm the email address. Until then no alarm reaches anybody.", mend: "Open the email \"AWS Notification - Subscription Confirmation\" and follow its link.", takes: "AWS keeps the link good for two days, and then forgets the address.", otherwise: "Look in the spam folder." }), looked = 0;
+const step = (code: string, state: string, found: string, more = {}) => ({ code, state, part: null, found, mend: null, takes: null, otherwise: null, late: false, copy: [], who: "Whoever manages your domain", may: true, later: null, on_today: state !== "done", ...more });
+
+test("an install on AWS shows what to copy, says more when it takes long, and looks again by itself", async () => {
+  const record = { mend: "Add this CNAME record where your domain is managed.", takes: "Usually a few minutes.", otherwise: "Compare the name and the value.", copy: [{ name: "Name", value: "harbor.example.com" }, { name: "Value", value: "d1.example.net" }] };
+  const at = (address: object, checked_at = "2030-01-01T10:00:00Z") => ({ next: "address", can_look: true, checked_at, steps: [address, step("alarms", "done", "Alarms reach one address.")] });
+  let now = at(step("address", "todo", "The internet does not know harbor.example.com yet.", record)), looked = 0;
   await ada.route("**/v1/setup", (route) => route.fulfill({ json: now }));
-  await ada.route("**/v1/setup/look", (route) => { looked++; now = at("2030-01-01T10:01:00Z", { state: "done", found: "Alarms reach one address.", mend: null, on_today: false }); return route.fulfill({ status: 202 }); });
-  await opens("Alarms", "AWS waits for somebody to confirm");
-  await expect(ada.locator(".facts")).toContainText("good for two days");
-  await expect(ada.locator(".facts")).toContainText("Look in the spam folder.");
-  await works("alarms");
+  await ada.route("**/v1/setup/look", (route) => { looked++; return route.fulfill({ status: 202 }); });
+  await opens("Address and certificate", "The internet does not know");
+  await expect(ada.getByLabel("Name")).toHaveValue("harbor.example.com");
+  await expect(ada.getByLabel("Value")).toHaveValue("d1.example.net");
+  await ada.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await ada.getByRole("button", { name: "Copy value" }).click();
+  expect(await ada.evaluate(() => navigator.clipboard.readText())).toBe("d1.example.net");
+  await expect(ada.getByText("Compare the name and the value.")).toBeHidden();
+  await works("address");
+  await expect.poll(() => looked, "the open page asks AWS by itself").toBeGreaterThan(0);
+
+  now = at(step("address", "todo", "The internet does not know harbor.example.com yet.", { ...record, late: true }));
+  await expect(ada.getByText("Compare the name and the value.")).toBeVisible({ timeout: 20_000 });
+  await works("late");
+
+  const before = looked;
   await ada.getByRole("button", { name: "Check again" }).click();
   await expect(ada.getByRole("status").filter({ hasText: "Harbor is asking AWS." })).toBeVisible();
-  await expect(ada.locator(".facts")).toContainText("Alarms reach one address.", { timeout: 15_000 });
-  expect(looked).toBe(1);
+  expect(looked).toBeGreaterThan(before);
+  now = { ...at(step("address", "done", "Harbor answers at harbor.example.com."), "2030-01-01T10:01:00Z"), next: null as never };
+  await expect(inside()).toContainText("Harbor answers at harbor.example.com.", { timeout: 20_000 });
+  await ada.unrouteAll();
+});
+
+test("when every step is done the page says so and leaves the menu", async () => {
+  await ada.route("**/v1/setup", (route) => route.fulfill({ json: { next: null, can_look: false, checked_at: null, steps: [step("club", "done", "Tidewater North has its opening hours.")] } }));
+  await ada.goto("/set-up");
+  await expect(ada.getByRole("heading", { level: 2, name: "Harbor is set up" })).toBeVisible();
+  await works("finished");
+  await ada.goto("/settings/clubs");
+  const pages = ada.getByRole("navigation").getByRole("link", { name: "Clubs", exact: true });
+  await expect(pages).toBeVisible();
+  await expect(ada.getByRole("link", { name: "Set up Harbor" })).toHaveCount(0);
+  await expect(ada.getByRole("link", { name: /steps? left/ })).toHaveCount(0);
   await ada.unrouteAll();
 });
 
@@ -220,9 +255,9 @@ test("a second club needs a price of its own", async () => {
   const south = await ask<{ id: string }>(ada, "POST", "/v1/clubs", { name: "Tidewater South", time_zone: "America/New_York", currency: "USD", country: "US" });
   await hours("Tidewater South", south.id);
   await ada.goto("/set-up/plans");
-  await expect(ada.locator(".facts")).toContainText("No plan has a price at Tidewater South.");
+  await expect(inside()).toContainText("No plan has a price at Tidewater South.");
   await works("wrong");
   await publish(await approved("price", { product: items[0]!.id, clubs: [south.id], amount: { amount_minor: 9900, currency: "USD" } }));
   await ada.goto("/set-up/plans");
-  await expect(ada.locator(".facts")).toContainText("One plan can be sold.");
+  await expect(inside()).toContainText("One plan can be sold.");
 });

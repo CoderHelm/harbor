@@ -107,8 +107,22 @@ async fn the_address_the_alarms_and_the_backups_are_what_was_found(pool: PgPool)
     is(&ada, "backups", "done", "14 days").await;
 
     let wrong = |problem: &str| json!({ "address": { "host": "harbor.example.com", "answers": false, "certificate_until": null, "problem": problem } });
+    // The record stands there to copy, and the help opens by itself after an hour.
+    for (minutes, late) in [(5, false), (90, true)] {
+        let mut unknown = wrong("[Errno -2] Name or service not known");
+        unknown["address"]["target"] = json!("d1.cloudfront.net");
+        unknown["address"]["since"] = json!(Utc::now() - TimeDelta::minutes(minutes));
+        found(&app, 1, unknown).await;
+        is(&ada, "address", "todo", "does not know harbor.example.com").await;
+        let now = step(&ada, "address").await;
+        assert_eq!(now["late"], late);
+        assert_eq!(now["copy"], json!([{ "name": "Name", "value": "harbor.example.com" }, { "name": "Value", "value": "d1.cloudfront.net" }]));
+    }
+    // Where AWS keeps the domain there is nothing to copy.
+    found(&app, 1, wrong("[Errno -2] Name or service not known")).await;
+    is(&ada, "address", "waiting", "does not know").await;
+    assert_eq!(step(&ada, "address").await["copy"], json!([]));
     for (problem, words) in [
-        ("[Errno -2] Name or service not known", "does not know harbor.example.com"),
         ("[SSL: CERTIFICATE_VERIFY_FAILED] Hostname mismatch, certificate is not valid for 'harbor.example.com'", "certificate for another name"),
         ("It answered with 403, and not as Harbor does.", "It answered with 403"),
     ] {
@@ -123,12 +137,13 @@ async fn the_address_the_alarms_and_the_backups_are_what_was_found(pool: PgPool)
 
     for (alarms, state, words) in [
         (json!({ "confirmed": 0, "waiting": 1, "problem": null }), "waiting", "AWS waits for somebody to confirm"),
-        (json!({ "confirmed": 0, "waiting": 0, "problem": null }), "wrong", "No email address"),
+        (json!({ "confirmed": 0, "waiting": 0, "problem": null, "topic": "harbor-alerts" }), "wrong", "No email address"),
         // Not being allowed to ask is not the same as nobody.
         (json!({ "problem": "AccessDenied" }), "unknown", "could not ask"),
     ] {
         found(&app, 1, json!({ "alarms": alarms })).await;
         is(&ada, "alarms", state, words).await;
+        assert_eq!(step(&ada, "alarms").await["copy"].as_array().unwrap().len(), usize::from(state == "wrong"));
     }
     for (backups, state, words) in [
         (json!({ "newest": null, "days": 14, "problem": null }), "waiting", "not reported a backup yet"),
@@ -165,7 +180,7 @@ async fn outside_aws_there_is_nothing_to_look_at_from_outside(pool: PgPool) {
     let app = app(pool);
     let ada = administrator(&app, "Ada").await;
     let all = setup(&ada).await;
-    assert_eq!(codes(&all), ["administrator", "sign_in", "club", "plans", "data", "payments", "test_payment", "website"]);
+    assert_eq!(codes(&all), ["administrator", "sign_in", "club", "plans", "data", "payments", "test_payment"]);
     assert_eq!((&all["can_look"], &all["checked_at"], &all["next"]), (&json!(false), &Value::Null, &json!("administrator")));
     assert_eq!(ada.send("POST", "/v1/setup/look", None).await.status, StatusCode::CONFLICT);
     assert_eq!(ada.send("PUT", "/v1/setup/steps/address", Some(json!({ "later": true }))).await.status, StatusCode::NOT_FOUND);
@@ -186,6 +201,9 @@ async fn a_second_administrator_counts_once_they_were_in(pool: PgPool) {
 
     sqlx::query("UPDATE platform.staff_user SET last_sign_in_at = NULL WHERE email = 'ben@example.com'").execute(&pool).await.unwrap();
     is(&ada, "administrator", "waiting", "ben has not signed in").await;
+    assert_eq!(step(&ada, "administrator").await["late"], false);
+    sqlx::query("UPDATE platform.staff_user SET created_at = now() - interval '2 days' WHERE email = 'ben@example.com'").execute(&pool).await.unwrap();
+    assert_eq!(step(&ada, "administrator").await["late"], true);
     sqlx::query("UPDATE platform.staff_user SET problem = 'The email was refused.' WHERE email = 'ben@example.com'").execute(&pool).await.unwrap();
     is(&ada, "administrator", "wrong", "The email was refused.").await;
     sqlx::query("UPDATE platform.staff_user SET disabled_at = now() WHERE email = 'ben@example.com'").execute(&pool).await.unwrap();
@@ -217,12 +235,11 @@ async fn staff_sign_in_is_done_when_a_provider_is_on(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_club_has_hours_a_plan_with_a_price_and_a_page(pool: PgPool) {
+async fn a_club_has_hours_and_a_plan_with_a_price(pool: PgPool) {
     let app = app(pool.clone());
     let (ada, ben) = (administrator(&app, "Ada").await, administrator(&app, "Ben").await);
     is(&ada, "club", "todo", "no club yet").await;
     is(&ada, "plans", "todo", "no plan yet").await;
-    is(&ada, "website", "todo", "No page").await;
 
     let north = add_club(&ada, "Tidewater North", "EUR").await;
     is(&ada, "club", "todo", "Tidewater North").await;
@@ -258,13 +275,6 @@ async fn a_club_has_hours_a_plan_with_a_price_and_a_page(pool: PgPool) {
     dollars["clubs"] = json!([south]);
     publish(&ada, &ben, "price", dollars).await;
     is(&ada, "plans", "done", "One plan").await;
-
-    ada.send("POST", "/v1/content", Some(json!({ "kind": "page", "values": { "title": "Welcome", "body": [], "path": "welcome" } }))).await;
-    is(&ada, "website", "waiting", "not published").await;
-    sqlx::query("DELETE FROM catalog.draft").execute(&pool).await.unwrap();
-    let body = json!([{ "type": "text", "text": [{ "text": "Come in." }] }]);
-    publish(&ada, &ben, "page", json!({ "title": "Welcome", "body": body, "path": "hello" })).await;
-    is(&ada, "website", "done", "One page").await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -301,10 +311,11 @@ async fn a_payment_through_the_provider_is_the_proof(pool: PgPool) {
     w.ask("POST", "/v1/payments", pay(1)).await;
     is(&ada, "test_payment", "wrong", "reported stolen").await;
     w.done("POST", "/v1/invoices", owed(0)).await;
-    let paid = w.done("POST", "/v1/payments", pay(0)).await;
+    w.done("POST", "/v1/payments", pay(0)).await;
     is(&ada, "test_payment", "done", "It was not real money").await;
-    w.done("POST", &format!("/v1/payments/{}/refunds", paid["id"].as_str().unwrap()), json!({ "reason": "Only a test" })).await;
-    is(&ada, "test_payment", "done", "given back").await;
+    // What the old system took says nothing about this provider.
+    sqlx::query("UPDATE billing.payment SET cause = 'history' WHERE state = 'paid'").execute(&w.pool).await.unwrap();
+    is(&ada, "test_payment", "wrong", "reported stolen").await;
 
     // A second club without a provider, then one whose keys are refused.
     add_club(&ada, "Tidewater South", "EUR").await;
@@ -327,18 +338,19 @@ async fn a_step_that_is_left_goes_from_the_first_page_and_two_of_them_do_not(poo
         all["steps"].as_array().unwrap().iter().filter(|s| s["on_today"] == true).map(|s| s["code"].as_str().unwrap().to_string()).collect::<Vec<_>>()
     };
     let first = setup(&ada).await;
-    assert_eq!(codes(&first), ["address", "administrator", "sign_in", "alarms", "backups", "club", "plans", "data", "payments", "test_payment", "website"]);
-    assert_eq!(first["next"], "administrator", "the address is right, so it comes after it");
+    assert_eq!(codes(&first), ["address", "alarms", "backups", "administrator", "sign_in", "club", "plans", "data", "payments", "test_payment"]);
+    assert_eq!(first["next"], "alarms", "the address is right, so it comes after it");
 
+    leave("alarms", true).await;
     let now = leave("administrator", true).await;
     assert_eq!(now["next"], "sign_in");
     let left = step(&ada, "administrator").await;
     assert_eq!((&left["later"]["by"], &left["on_today"]), (&json!("ada"), &json!(true)));
-    for code in ["sign_in", "alarms", "club", "plans", "data", "payments", "test_payment"] {
+    for code in ["sign_in", "club", "plans", "data", "payments"] {
         leave(code, true).await;
     }
-    let now = leave("website", true).await;
-    assert_eq!((&now["next"], today(&now)), (&Value::Null, vec!["administrator".to_string(), "alarms".into()]));
+    let now = leave("test_payment", true).await;
+    assert_eq!((&now["next"], today(&now)), (&Value::Null, vec!["alarms".to_string(), "administrator".into()]));
 
     // Taken up again, it is the next one.
     assert_eq!(leave("data", false).await["next"], "data");
