@@ -12,7 +12,7 @@ With these steps the class gets another coach, or you learn that no coach is fre
 ## Ask for cover
 
 1. Open the class and press **Ask for cover**.
-2. Write a note if it helps, such as "At the dentist".
+2. Write a note if it helps, such as "Bring the small hoops". Every coach you ask can read it.
 3. Press **Ask for cover**.
 
 Harbor offers the class to coaches who are qualified and free. They see it under **My day**, and the first to press **Take it** has it. Harbor sends no message, so tell them to look.

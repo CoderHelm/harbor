@@ -17,6 +17,8 @@ pub fn routes() -> Vec<Route> {
         ("readProfile", SignedIn, none()),
         ("lockSession", SignedIn, none()),
         ("endSession", SignedIn, none()),
+        ("readOwnLanguage", SignedIn, none()),
+        ("changeOwnLanguage", SignedIn, json!({ "language": "es" })),
         ("listClubs", AnyRole, none()),
         ("addClub", May("settings.manage", Every), json!({ "name": "X", "time_zone": "Europe/Amsterdam", "currency": "EUR", "country": "NL" })),
         ("readHelp", May("settings.manage", Every), none()),

@@ -8,6 +8,7 @@ import { useMay } from "../../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, LinkButton, List, Loading, Page, Problem, Section, Views } from "../../ui";
 import { Profile } from "./coach";
 import { ask, dayName, type Instructor, longDay, useChange, useInstructors, useOneClub } from "./data";
+import { when } from "../settings/parts";
 import { places } from "./grid";
 import { clockOf, dayOf, monday, shift, span } from "./plan";
 import { SessionPanel } from "./session";
@@ -163,6 +164,9 @@ export function MyDay() {
       <nav className="days" aria-label="Days"><ol>{Array.from({ length: 7 }, (_, n) => shift(monday(at), n)).map((x) => (
         <li key={x}><button type="button" aria-current={x === at ? "date" : undefined} onClick={() => setDay(x)}><span><span className="long">{dayName(x)}</span><span className="short" aria-hidden="true">{dayName(x, true)}</span></span><b>{Number(x.slice(8))}</b>{d.busy_days.includes(x) && <span className="hidden">, you teach</span>}</button></li>
       ))}</ol></nav>
+      {d.news.length > 0 && (
+        <Section title="Changes to your classes"><List label="Changes to your classes" first="What changed" rows={d.news} id={(n) => n.id} name={(n) => n.text} columns={[{ name: "Told", quiet: true, cell: (n) => when(n.said_at) }]} /></Section>
+      )}
       {d.sessions.length > 0 && (
         <div className="section"><List label="Your classes" first="Class" rows={d.sessions} id={(s) => s.id} name={(s) => `${clockOf(s.starts_local)} ${s.name}`} sub={(s) => `${s.minutes} min, ${s.space ?? "no room"}`} to={looks ? (s) => `/schedule?day=${dayOf(s.starts_local)}&class=${s.id}` : undefined} open={(s) => setOpen(s.id)} columns={[{ name: "Booked", phone: true, right: true, cell: (s) => (s.state === "cancelled" ? "Cancelled" : places(s)) }]} /></div>
       )}
