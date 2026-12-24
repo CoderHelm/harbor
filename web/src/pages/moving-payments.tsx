@@ -4,7 +4,7 @@ import { Link, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, type Key, type Schemas, sure } from "../api";
 import { useKept } from "../kept";
 import { useClub } from "../club";
-import { ago, count, date, many, money, month } from "../format";
+import { ago, count, date, dayIn, many, money, month } from "../format";
 import { useMay } from "../session";
 import { Button, Choose, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, More, Now, Page, Problem, Search, Section, TextButton, Tick, toast, Views } from "../ui";
 import { Tools } from "./provider-tools";
@@ -351,7 +351,7 @@ function NewCards({ club }: { club: Club }) {
       <Section title="Links to add a card" aside={writes && <TextButton onClick={() => setAsking(true)}>Make links</TextButton>}>
         {links.error ? <Failed error={links.error} again={() => links.refetch()} /> : !links.data ? <Loading rows={3} /> : !links.data.length ? <p className="note quiet">For people whose card cannot be moved. Each gets a link of their own to the provider's page.</p> : (
           <List headed label="Links to add a card" first="Payer" rows={links.data} id={(l) => l.id} name={(l) => l.payer ?? "A company"} sub={(l) => kindWord(l.kind)} to={(l) => (l.person_id ? `/members/${l.person_id}` : at("new-cards"))} columns={[
-            { name: "Made", cell: (l) => ago(l.created_at) }, { name: "Works until", cell: (l) => date(l.expires_at.slice(0, 10)) }, { name: "Status", right: true, phone: true, cell: (l) => linkWords[l.state] ?? l.state },
+            { name: "Made", cell: (l) => ago(l.created_at) }, { name: "Works until", cell: (l) => date(dayIn(l.expires_at, club.time_zone)) }, { name: "Status", right: true, phone: true, cell: (l) => linkWords[l.state] ?? l.state },
           ]} />
         )}
       </Section>

@@ -182,6 +182,56 @@ pub async fn owed_now(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -
     Ok(owed.into_iter().filter(|o| o.from <= today).collect())
 }
 
+/// A paid membership from the previous system that has no last billed day. What was billed for it nobody has said.
+#[derive(FromRow)]
+pub struct Unsaid {
+    pub membership_id: Uuid,
+    /// The person or the company that pays.
+    pub payer: Option<Uuid>,
+    pub name: String,
+    pub plan: String,
+    /// The period it is in.
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub amount_minor: i64,
+    pub currency: String,
+}
+
+/// These memberships as far as nobody has said how far they are billed, whatever they cost just now. Without a list, all of the club.
+pub async fn unsaid(db: &mut PgConnection, club: Uuid, memberships: Option<&[Uuid]>) -> Result<Vec<Unsaid>> {
+    Ok(sqlx::query_as(
+        "SELECT m.id AS membership_id, coalesce(h.id, co.id) AS payer, coalesce(h.first_name || ' ' || h.last_name, co.name, 'A payer without a name') AS name, p.name AS plan, b.day AS \"from\", (b.day + CASE p.billing_cadence WHEN 'yearly' THEN interval '1 year' ELSE interval '1 month' END)::date - 1 AS \"to\",
+           l.amount_minor, l.currency::text AS currency
+         FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id CROSS JOIN LATERAL (SELECT billing.today($1) AS today) t
+           LEFT JOIN billing.account a ON a.id = m.account_id LEFT JOIN people.person h ON h.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
+           CROSS JOIN LATERAL (SELECT CASE p.billing_cadence WHEN 'yearly' THEN (m.starts_on + date_part('year', age(t.today, m.starts_on)) * interval '1 year')::date
+             ELSE greatest(m.starts_on, date_trunc('month', t.today)::date) END AS day) b
+           JOIN LATERAL (SELECT sum(x.amount_minor)::bigint AS amount_minor, min(x.currency) AS currency FROM memberships.membership_price_line x
+             WHERE x.membership_id = m.id AND (x.ends_on IS NULL OR x.ends_on >= t.today)) l ON l.amount_minor > 0
+         WHERE m.club_id = $1 AND ($2::uuid[] IS NULL OR m.id = ANY($2)) AND p.billing_cadence <> 'once' AND m.billed_through IS NULL AND m.state <> 'ended' AND m.starts_on < t.today AND (m.ends_on IS NULL OR m.ends_on >= t.today)
+           AND NOT EXISTS (SELECT 1 FROM billing.billed_days d WHERE d.membership_id = m.id AND d.addon_id IS NULL)
+           AND EXISTS (SELECT 1 FROM platform.import_record r WHERE r.file = 'memberships' AND r.source <> 'harbor' AND r.target_id = m.id)
+         ORDER BY lower(coalesce(h.last_name, co.name)), lower(h.first_name), m.id",
+    )
+    .bind(club)
+    .bind(memberships)
+    .fetch_all(db)
+    .await?)
+}
+
+/// All of a club that nobody has answered for in this move.
+pub async fn unanswered(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<Vec<Unsaid>> {
+    let said: HashSet<String> =
+        sqlx::query_scalar("SELECT split_part(key, ' ', 1) FROM platform.move_reason WHERE move_id = $1 AND about = 'due' AND ended_at IS NULL")
+            .bind(move_id)
+            .fetch_all(&mut *db)
+            .await?
+            .into_iter()
+            .collect();
+    let all = unsaid(db, club, None).await?;
+    Ok(all.into_iter().filter(|u| !said.contains(&u.membership_id.to_string())).collect())
+}
+
 /// Records what the previous system billed, where Harbor keeps what it billed itself.
 pub async fn billed_there(tx: &mut PgConnection, membership_id: Uuid, from: NaiveDate, to: NaiveDate, source: &str, why: &str) -> Result<()> {
     owed::billed_before(tx, owed::Before { membership_id, from, to, billed_by: source, reference: Some(why), amount_minor: None }).await?;
@@ -326,6 +376,9 @@ pub struct PayerReady {
     /// Why this payer needs none, and who said so.
     pub reason: Option<String>,
     pub reason_by: Option<String>,
+    /// Their plans that came without a last billed day. Harbor charges nobody here until somebody has said who billed them.
+    #[sqlx(default)]
+    pub no_last_day: Vec<String>,
 }
 
 impl PayerReady {
@@ -337,7 +390,7 @@ impl PayerReady {
 
 /// Every active payer of a club, also of a part of a bill. One who pays with several is only `matched` when all of them are.
 pub async fn payers(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<Vec<PayerReady>> {
-    Ok(sqlx::query_as(
+    let mut payers: Vec<PayerReady> = sqlx::query_as(
         "WITH paid AS (
            SELECT w.payer, w.account_id, w.person_id, w.name, w.sorted_by, w.collect, CASE WHEN w.own THEN (billing.pays_with(w.membership_id)).method_id ELSE u.id END AS method_id
            FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
@@ -355,8 +408,16 @@ pub async fn payers(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<
     )
     .bind(club)
     .bind(move_id)
-    .fetch_all(db)
-    .await?)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut open: HashMap<Uuid, Vec<String>> = HashMap::new();
+    for u in unanswered(db, club, move_id).await? {
+        open.entry(u.payer.unwrap_or_default()).or_default().push(u.plan);
+    }
+    for p in &mut payers {
+        p.no_last_day = open.remove(&p.id).unwrap_or_default();
+    }
+    Ok(payers)
 }
 
 /// One type of class at a club, and what comes along when Harbor takes it over.

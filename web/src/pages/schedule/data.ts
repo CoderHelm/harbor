@@ -103,14 +103,14 @@ export const dayName = (day: string, short = false) => (short ? weekdayShort : w
 export const shortDay = (day: string) => dayMonth.format(at(day));
 export const daySpan = (from: string, to: string) => `${shortDay(from)} to ${shortDay(to)}`;
 /** A moment on the clock of the club, which is not always the clock of this device. */
-export function clubMoment(text: string, zone?: string) {
+export function clubMoment(text: string, zone: string) {
   const [day = "", time] = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "short", timeZone: zone }).format(new Date(text)).split(" ");
   return `${shortDay(day)}, ${sayTime(time!)}`;
 }
-const wall = (at: number, zone?: string) => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "short", timeZone: zone }).format(at).replace(" ", "T");
+const wall = (at: number, zone: string) => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "short", timeZone: zone }).format(at).replace(" ", "T");
 /** A moment as 2030-01-31T09:00 on the clock of the club, and back. */
-export const clubLocal = (text: string, zone?: string) => wall(Date.parse(text), zone);
-export function momentOf(local: string, zone?: string) {
+export const clubLocal = (text: string, zone: string) => wall(Date.parse(text), zone);
+export function momentOf(local: string, zone: string) {
   const meant = Date.parse(`${local}Z`), off = (at: number) => Date.parse(`${wall(at, zone)}Z`) - at;
   // Twice, since the clock may have changed between the two.
   return new Date(meant - off(meant - off(meant))).toISOString();
