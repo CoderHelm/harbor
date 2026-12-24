@@ -227,6 +227,7 @@ export const REFERENCE = [
     ] },
     { slug: "billing", name: "Billing settings", object: "BillingSettings", about: "What a club decided about its billing, and how it stands today.", routes: [
       ["readBilling", "Get the billing overview", "Returns a club's billing at a glance."],
+      ["listBillingClubs", "List the billing of every club", "Returns a line for each club, with its newest billing run and what waits there."],
       ["readBillingSettings", "Get billing settings", "Returns everything a club decided about its billing."],
       ["changeBillingSettings", "Update billing settings", "Changes a club's billing settings."],
       ["setBillingPart", "Set one part of the settings", "Adds or replaces one part of a club's billing settings. Only a person can change the payment provider."],
@@ -238,7 +239,7 @@ export const REFERENCE = [
     { slug: "payments", name: "Payments", object: "Payment", about: "Money that came in, and what was given back.", routes: [
       ["findPayments", "List payments", "Lists payments, newest first."],
       ["readPayment", "Get a payment", "Returns one payment, with what it paid for and what was refunded."],
-      ["takePayment", "Create a payment", "Takes a payment. A payment method on file is charged, and the answer says how that went. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`."],
+      ["takePayment", "Create a payment", "Takes a payment. A payment method on file is charged, and the answer says how that went. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`. The same amount within ten minutes is refused with the field `again` until you send `again` as true. When you name an invoice, an earlier payment for another invoice does not count."],
       ["refundPayment", "Refund a payment", "Refunds a payment or a part of it, the way it was paid."],
       ["askAboutPayment", "Refresh a payment", "Asks the provider again what became of a payment and its refunds."],
       ["cancelPayment", "Cancel a payment", "Asks the provider to stop a payment that has no answer yet. The provider says later whether that worked."],
@@ -257,7 +258,7 @@ export const REFERENCE = [
     { slug: "card-readers", name: "Card readers", object: "Terminal", about: "The readers at a club's desk that members hold a card to.", routes: [
       ["listTerminals", "List card readers", "Lists the card readers of a club."],
       ["addTerminal", "Create a card reader", "Adds a card reader to a club."],
-      ["payAtTerminal", "Take a payment at a card reader", "Takes a payment at a card reader. The answer comes once the member has held the card to it, or a little later."],
+      ["payAtTerminal", "Take a payment at a card reader", "Takes a payment at a card reader. The answer comes once the member has held the card to it, or a little later. The same amount within ten minutes is refused with the field `again`, as when you create a payment."],
       ["removeTerminal", "Remove a card reader", "Takes a card reader out of use."],
     ] },
     { slug: "payment-methods", name: "Payment methods", object: "StoreSetup", about: "Storing a card or a bank account at the club's payment provider.", routes: [
@@ -271,7 +272,7 @@ export const REFERENCE = [
       ["useGiftCard", "Pay with a gift card", "Pays with a gift card."],
     ] },
     { slug: "debts", name: "Debts", object: "DebtNow", about: "What is due and not paid, and the steps taken to collect it.", routes: [
-      ["findDebts", "List debts", "Lists every account that owes something that is due."],
+      ["findDebts", "List debts", "Lists every account with something that is not paid, and why nothing is done about it yet when Harbor does not collect it."],
       ["chargeDebt", "Charge a debt", "Charges what is due now to the usual payment method."],
       ["promiseToPay", "Record a promise to pay", "Records that the payer promised to pay. No step is taken until that day has passed."],
       ["askToWriteOff", "Request a write off", "Asks to give up on a debt. Another person has to approve it."],
@@ -355,6 +356,7 @@ export const REFERENCE = [
       ["saveMapping", "Save the mapping", "Saves what the files are and checks every row. Read the import again until it is `ready`."],
       ["mappingFile", "Download the mapping", "Returns the mapping as a file. Kept beside the next export, it lets a move run by itself."],
       ["checkImport", "Check an import", "Checks the files that were sent and writes no data. Read the import again until it is `ready`."],
+      ["settleArrivals", "Let new memberships in", "Says that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again."],
       ["loadImport", "Load an import", "Loads what was checked. Read the import again until it is `done`."],
       ["importProblems", "List import problems", "Lists what was refused or is worth knowing, 100 at a time."],
       ["importProblemsFile", "Download import problems as CSV", "Returns the same list as a spreadsheet file."],
@@ -508,11 +510,9 @@ export const REFERENCE = [
     ] },
     { slug: "install", name: "Health and updates", object: "Updates", about: "Whether an install answers, which version it runs, and support access.", routes: [
       ["health", "Check health", "Returns whether Harbor and its database answer."],
+      ["ready", "Check that Harbor is ready", "Returns whether Harbor can read its database, for a program that asks every minute. The answer is up to five seconds old, and is `503` when it cannot. It says nothing else."],
       ["readUpdates", "Get updates", "Returns where the install stands with updates."],
       ["startUpdate", "Start an update"],
-      ["readSetupSteps", "Get the setup", "Returns every step of setting Harbor up, and how it stands now."],
-      ["checkSetupSteps", "Check the setup again", "Looks at the address, the alarms and the backups again."],
-      ["leaveSetupStep", "Leave a setup step for later", "Leaves a step for later, or takes it up again."],
       ["readHelp", "Get support access", "Returns whether support is let in."],
       ["allowHelp", "Allow support access", "Lets support in for some hours. It can read and change nothing."],
       ["endHelp", "End support access", "Stops support access. Whoever is in is out at once."],
@@ -558,8 +558,7 @@ const BANK_WORDS = { version: "2026-12-22", text: "I authorize Tidewater Harbour
 export const SAMPLES = {
   // People
   first_name: "June", last_name: "Harrow", preferred_name: "June", email: "june.harrow@example.com", "NewStaff.email": "lena.marsh@tidewater.example.com", "OwnWay.email": "lena.marsh@tidewater.example.com", "StaffWay.email": "lena.marsh@tidewater.example.com", phone: "+12125550134", birth_date: "1991-04-12",
-  "SetupStep.code": "administrator", "SetupStep.state": "waiting", "SetupStep.found": "Lena Marsh has not signed in yet.", "SetupStep.mend": "Send the invitation again, or invite somebody else.", "SetupStep.who": "An administrator", "SetupStep.takes": null, "SetupStep.otherwise": "Look in the spam folder together, then send it again under Users.", "SetupStep.part": null, "SetupStep.later": null, "Setup.next": "administrator",
-  person: "June Harrow", payer: "June Harrow", member: "June Harrow", instructor: "Rafael Moss",
+  charged_there: "Tidewater North", no_last_day: "One Club", person: "June Harrow", payer: "June Harrow", member: "June Harrow", instructor: "Rafael Moss",
   by: "Lena Marsh", approved_by: "Lena Marsh", started_by: "Lena Marsh", lead: "Lena Marsh", owner: "Lena Marsh",
   "PayerReady.name": "June Harrow", "SampleMember.name": "June Harrow", "Player.name": "June Harrow", "Coming.name": "June Harrow", "OffPayer.name": "June Harrow", "PaidFor.name": "June Harrow",
   ".name": "Lena Marsh", "InstructorForm.name": "Rafael Moss", "DeskStaff.name": "Lena Marsh", "DeskStaffChoice.name": "Lena Marsh", "NewStaff.name": "Lena Marsh", "StaffProfile.name": "Lena Marsh", "Turn.name": "Tidewater Harbour",
@@ -628,6 +627,11 @@ export const SAMPLES = {
   "Invoice.credit_notes": [], "Invoice.settlements": [], "Installment.amount_minor": 13020, "BillingAccount.entries": [], "BillingAccount.booking_fees": [], "BillingAccount.way_to_pay": "chosen",
   "BillingRun.kind": "bill", "BillingRun.odd": [], "BillingRun.payers": 185, "BillingRun.total_minor": 4216404, "BillingRun.net_minor": 3900094, "BillingRun.tax_minor": 316310, "BillingRun.previous_minor": 3575658,
   "Payment.refunds": [], "Payment.disputes": [], "DepositRow.payments": 0,
+  "DebtPage.count": 1, "DebtPage.people": 1, "DebtPage.companies": 0, "DebtPage.total": [{ amount_minor: 12900, currency: "USD" }],
+  "Debt.open_minor": 12900, "Debt.due_minor": 12900, "Debt.by_invoice": false, "Debt.method_expired": false, "Debt.in_flight": false, "Debt.needs_person": false, "Debt.ask_for_card": true, "Debt.promises_broken": 0, "Debt.tries": 0,
+  "PayoutRow.net_minor": 11400, "PayoutRow.problems": 0, "Matching.problems": [], "Matching.late": [], "Matching.reports": true, "Waiting.how": "cash", "Waiting.days": 1,
+  "PayoutLine.payout_ref": "demo_po_2030-01-14", "BillingOverview.left_out": [], "BillingOverview.next_month": "2030-02-01", "ClubBilling.left_out": [], "ClubBilling.missing": [], "ClubBilling.late": 0,
+  "BillingOverview.look": 0, "BillingOverview.decide": 0, "BillingOverview.unmatched": 0, "BillingOverview.unanswered": 0, "BillingOverview.needs_person": 0, "BillingOverview.write_offs": 0, "ClubBilling.look": 0, "ClubBilling.decide": 0, "ClubBilling.unmatched": 0, "ClubBilling.unanswered": 0, "ClubBilling.needs_person": 0, "ClubBilling.write_offs": 0,
   "ContentChecked.ready": false, "ContentRelease.ready": false, "ContentDraft.outdated": false, "ContentDraft.retires": false, "ContentVersion.retires": false, "ContentReleaseItem.retires": false, "ContentChange.long": false, "Content.missing": [], "Content.later": [],
   "Import.held_why": [], "NewImportFile.name": "members.csv", "SendTo.name": "members.csv", "Feed.full_late": false, "Feed.waiting": 0, "RunBy.waits_to_charge": false, "Refused.rows": 1,
   "AskNow.why": "Everything else points at a person by member number.", "AskNow.holds": "Member number, name and birth date.", "AskNow.state": "here", "AskNow.later": false, "AskNow.from_payments": false, "Asks.cannot_move": [["Passwords", "No system can read them back. Members choose a new one."]],
@@ -690,6 +694,7 @@ export const AFTER = {
   settlePayoutLine: { unmatched_minor: 0 },
   publishRelease: { found: [], ready: true, published_at: "2030-01-15T14:00:00Z", items: [{ id: "01a2a01b-365b-7524-9e54-4ee67f35a849", kind: "plan", title: "One Club", summary: ["Monthly, 129.00 USD"], changes: [], retires: false, to_fix: 0 }] },
   checkImport: { state: "checking", rows_done: 2410 },
+  settleArrivals: { state: "checking", rows_done: 0 },
   loadImport: { state: "loading", rows_done: 2410 },
   startMove: {
     state: "preparing", turns: [],
