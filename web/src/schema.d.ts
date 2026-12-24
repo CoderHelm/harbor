@@ -4661,6 +4661,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/staying": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How long members stay: of those who joined in each month, how many were still there after 1, 3, 6, 12 and 24 months. */
+        get: operations["readReportStaying"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/reports/unusual": {
         parameters: {
             query?: never;
@@ -11665,6 +11682,42 @@ export interface components {
              * @description About how many days it can show at once: whole weeks, when it is one at least.
              */
             days: number;
+        };
+        /**
+         * @description Of the memberships that began in a month, those that still went on some months after their first day. Never an average of those who left,
+         *     as that knows only the ones who left early.
+         */
+        ReportStaying: {
+            /** @description The months after the first day that `stayed` of each row is about, in its order. */
+            after: number[];
+            /** Format: date-time */
+            as_of: string;
+            /**
+             * Format: int64
+             * @description Memberships that began in these months and were brought in from another system. They are not counted: those that ended before the move are not known, so more would seem to stay.
+             */
+            brought_in: number;
+            /**
+             * Format: int64
+             * @description How many clubs it counts.
+             */
+            clubs: number;
+            /** @description The latest month first. */
+            rows: components["schemas"]["ReportStayingRow"][];
+        };
+        ReportStayingRow: {
+            /**
+             * Format: int64
+             * @description Memberships that began in it, at the club where they began.
+             */
+            joined: number;
+            /**
+             * Format: date
+             * @description The first day of the month.
+             */
+            month: string;
+            /** @description Those of them that still went on so many months after their first day. Null while that day is not over for all of them. */
+            stayed: (number | null)[];
         };
         /** @description A number that lies further from the middle of the same weekdays of the twelve months before than any of them did. */
         ReportUnusual: {
@@ -23304,6 +23357,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportRows"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readReportStaying: {
+        parameters: {
+            query?: {
+                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                scope?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportStaying"];
                 };
             };
             422: {
