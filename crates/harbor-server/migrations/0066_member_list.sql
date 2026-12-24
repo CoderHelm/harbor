@@ -89,7 +89,8 @@ CREATE VIEW people.to_list AS
   WHERE p.merged_into IS NULL;
 
 -- Works these people out anew. Whoever does so at the same moment waits, and then sees what the other one wrote.
-CREATE FUNCTION people.list_again(who uuid[]) RETURNS void LANGUAGE plpgsql AS $$
+-- Mostly it is one person, and then planning takes longer than the work. So the plan is kept.
+CREATE FUNCTION people.list_again(who uuid[]) RETURNS void LANGUAGE plpgsql SET plan_cache_mode = force_generic_plan AS $$
 BEGIN
   PERFORM 1 FROM people.listed WHERE id = ANY (who) ORDER BY id FOR UPDATE;
   DELETE FROM people.listed l WHERE l.id = ANY (who) AND NOT EXISTS (SELECT 1 FROM people.person p WHERE p.id = l.id AND p.merged_into IS NULL);
@@ -194,7 +195,7 @@ CREATE VIEW billing.to_unpaid AS
   WHERE o.open_minor > 0 AND o.person_id IS NOT NULL;
 
 -- Works out anew what is said about these people. Whoever does so at the same moment waits here too.
-CREATE FUNCTION billing.unpaid_again(who uuid[]) RETURNS void LANGUAGE plpgsql AS $$
+CREATE FUNCTION billing.unpaid_again(who uuid[]) RETURNS void LANGUAGE plpgsql SET plan_cache_mode = force_generic_plan AS $$
 BEGIN
   INSERT INTO billing.unpaid (account_id, person_id) SELECT o.account_id, o.person_id FROM billing.owing o WHERE o.person_id = ANY (who) AND o.open_minor > 0 ORDER BY o.account_id ON CONFLICT DO NOTHING;
   PERFORM 1 FROM billing.unpaid WHERE person_id = ANY (who) ORDER BY account_id FOR UPDATE;
