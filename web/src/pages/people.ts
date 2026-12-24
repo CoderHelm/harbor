@@ -15,6 +15,8 @@ const problems: Record<string, (n: number) => string> = {
   ending_soon: (n) => (n === 1 ? "person has a membership ending in the next 30 days" : "people have a membership ending in the next 30 days"),
 };
 /** A newer server may count something this page has no words for yet. */
+/** What of it waits for somebody. */
+export const attention = Object.keys(problems);
 export const known = (code: string) => code in problems;
 export const problemOf = (standing: string, n: number) => `${howMany(n)} ${problems[standing]!(n)}`;
 

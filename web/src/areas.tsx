@@ -23,6 +23,9 @@ import { Join } from "./pages/memberships/join";
 import { Import, MoveData } from "./pages/move";
 import { MoveOf } from "./pages/moving";
 import { MovingPayments } from "./pages/moving-payments";
+import { Attendance } from "./pages/reports/attendance";
+import { Members as MembersReport } from "./pages/reports/members";
+import { Overview } from "./pages/reports/overview";
 import { Classes } from "./pages/schedule/classes";
 import { Closures } from "./pages/schedule/closures";
 import { Coach } from "./pages/schedule/coach";
@@ -39,7 +42,6 @@ import { Check, RolePage, Roles } from "./pages/settings/roles";
 import { Invite, User, Users } from "./pages/settings/users";
 import { Way, Ways } from "./pages/settings/ways";
 import { YourTeam } from "./pages/team";
-import { Today } from "./pages/today";
 import { Updates } from "./pages/updates";
 import { may, type Session } from "./session";
 
@@ -68,7 +70,7 @@ export type Place = {
 
 /** Every page of Harbor. A new one adds its line here: the menu, the settings, the search and the address all read this list. */
 export const places: Place[] = [
-  { area: "Overview", name: "Overview", to: "/", page: Today, needs: ["people.read"], also: "overview home start today" },
+  { area: "Overview", name: "Overview", to: "/", page: Overview, needs: ["people.read", "memberships.read", "schedule.read"], also: "overview home start today" },
   { area: "Overview", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], also: "coach teach own classes" },
   { area: "Calendar", name: "Calendar", to: "/schedule", page: Classes, needs: ["schedule.read"], also: "timetable calendar week check in classes" },
   { area: "Calendar", name: "Edit the usual week", to: "/weekly", page: Weekly, needs: ["schedule.write"], also: "pattern repeat series" },
@@ -91,6 +93,8 @@ export const places: Place[] = [
   { area: "Products", name: "Paperwork", to: "/paperwork", page: Paperwork, needs: ["content.read"], menu: ["content.write", "content.publish"], inner: { ":kind": Paperwork, ":kind/:id/*": Entry }, also: "documents waivers contracts forms signatures" },
   { area: "Products", name: "Price changes", to: "/price-increases", page: Increases, needs: ["memberships.read"], menu: ["content.write", "content.publish"], inner: { ":id": Increase } },
   { area: "Products", name: "Approvals", to: "/changes", page: Reviews, needs: ["content.read"], inner: { releases: Releases, "releases/:id": OneRelease, calendar: Calendar }, also: "review approve publish release calendar changes yes second person", linked: true },
+  { area: "Reports", name: "Memberships", to: "/reports/members", page: MembersReport, needs: ["memberships.read"], also: "reports members joined left frozen growth plans" },
+  { area: "Reports", name: "Attendance", to: "/reports/attendance", page: Attendance, needs: ["schedule.read"], also: "reports classes fill rate no-shows coaches rooms" },
   { area: "Settings", part: "Organization", name: "Clubs", to: "/settings/clubs", page: Clubs, needs: ["settings.manage"], inner: { new: NewClub }, also: "locations sites time zone currency" },
   { area: "Settings", part: "Organization", name: "Website and news", to: "/website", page: Website, needs: ["content.read"], website: true, inner: { ":kind": Website, ":kind/:id/*": Entry }, also: "clubs hours content cms" },
   { area: "Settings", part: "Organization", name: "Images", to: "/images", page: Images, needs: ["content.read"], also: "photos pictures media library" },
