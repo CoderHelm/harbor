@@ -11,7 +11,7 @@ What is published under **Plans**, **Rules** is what Harbor does, from its day o
 
 1. Open **Plans**, then **Rules**, and choose **Freezes**, **Leaving**, **Changing plan** or **Exceptions**.
 2. Open the rule, or press **New freeze rule**.
-3. Fill in the form. A change is saved as a draft while you write.
+3. Fill in the form. A freeze rule is saved with **Save draft**, the others while you write.
 4. Press **Send for review**. Somebody else approves it.
 5. Press **Publish**, and choose the day it starts. It says first how many memberships the rule is for, how many keep what they signed, and how many freezes are longer than it allows.
 
@@ -30,7 +30,7 @@ The notice and the shortest stay are on the plan. Under **Other terms at some cl
 
 ## What a freeze rule can ask for
 
-What you leave empty is not asked for.
+The sentence at the top of the form says the whole rule, and changes as you type. The form shows the limits the rule has. **Add a limit** has the others, and the cross beside a limit takes it off. What you leave empty is not asked for.
 
 | Field | What it does |
 | --- | --- |
