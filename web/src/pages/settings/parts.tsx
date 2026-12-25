@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, type Schemas, unknown } from "../../api";
 import { clock } from "../../format";
 import type { Session } from "../../session";
 import { Button, Choose, Effect, Labelled, Section, TextButton, Tick } from "../../ui";
@@ -11,7 +11,13 @@ export type Role = Schemas["Role"];
 export type Grant = Schemas["Grant"];
 export type Club = Schemas["Club"];
 
-export const useStaff = (id: string) => useQuery({ queryKey: ["staff", id], queryFn: () => ask(api.GET("/v1/staff/{id}", { params: { path: { id } } })), enabled: id !== "", refetchOnMount: "always" });
+/** During an update the server can still be the one that only knows the whole list. */
+const someone = (id: string) => ask(api.GET("/v1/staff/{id}", { params: { path: { id } } })).catch(async (e: unknown) => {
+  const who = unknown(e) && (await ask(api.GET("/v1/staff"))).find((s) => s.id === id);
+  if (who) return who;
+  throw e;
+});
+export const useStaff = (id: string) => useQuery({ queryKey: ["staff", id], queryFn: () => someone(id), enabled: id !== "", refetchOnMount: "always" });
 export const useRoles = () => useQuery({ queryKey: ["roles"], queryFn: () => ask(api.GET("/v1/roles")), refetchOnMount: "always" });
 export const useClubs = () => useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000 });
 export const useOptions = () => useQuery({ queryKey: ["sign-in"], queryFn: () => ask(api.GET("/v1/session/options")), staleTime: 60_000 });
