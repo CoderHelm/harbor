@@ -172,11 +172,13 @@ async fn two_jobs_in_the_same_second_make_one_run(pool: PgPool) {
         on_and_due(&w).await;
         let p = program(&app).await;
         let (one, two) = tokio::join!(by_itself::look(&p), by_itself::look(&p));
-        (one.unwrap(), two.unwrap());
+        one.unwrap();
+        two.unwrap();
         let run: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM billing.run WHERE club_id = $1").bind(w.club).fetch_all(&w.pool).await.unwrap();
         assert_eq!(run.len(), 1);
         let (one, two) = tokio::join!(p.run(Job::Preview(run[0]), None), p.run(Job::Preview(run[0]), None));
-        (one.unwrap(), two.unwrap());
+        one.unwrap();
+        two.unwrap();
         let (one, two) = tokio::join!(work(&w), work(&w));
         assert_eq!((one, two), ((), ()));
         all_once(&w).await;
