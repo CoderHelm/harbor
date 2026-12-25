@@ -191,6 +191,10 @@ async fn a_card_reader_is_answered_in_time(pool: PgPool) {
     let (said, late) = l.press(&path, pay.clone()).await;
     assert_eq!(said["state"], "sent");
     assert_eq!(in_time(l.w.ask("POST", &path, pay)).await.status, StatusCode::CONFLICT);
+    let cash = json!({ "account_id": l.w.accounts[0], "amount_minor": OWED, "how": "cash", "even_if_open": true });
+    let no = in_time(l.w.ask("POST", "/v1/payments", cash)).await;
+    assert_eq!((no.status, no.body["type"].as_str()), (StatusCode::CONFLICT, Some("being_asked")));
+    assert!(no.body["detail"].as_str().unwrap().starts_with("The card reader is waiting"));
     late.1.notify_one();
     l.becomes(id(&said), "paid").await;
     let at_reader = l.fake.books.lock().unwrap().terminal.len();
@@ -220,6 +224,46 @@ async fn a_charge_that_is_stopped_meanwhile_is_not_repeated(pool: PgPool) {
     // The payer is still held, since nobody knows how it ended.
     let cash = json!({ "account_id": l.w.accounts[0], "amount_minor": OWED, "how": "cash", "again": true });
     assert_eq!(l.w.ask("POST", "/v1/payments", cash).await.status, StatusCode::CONFLICT);
+}
+
+/// What is owed is read again before a question is repeated, also when nobody has written a mark.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_repeat_reads_again_what_is_owed(pool: PgPool) {
+    let l = late(pool, "TOK1", SOON).await;
+    l.fake.books.lock().unwrap().lose.insert("SHOP1".into());
+    let (said, late) = l.press("/v1/payments", l.pay()).await;
+    sqlx::query("UPDATE billing.payment_method SET is_default = false, ended_at = now()").execute(&l.w.pool).await.unwrap();
+    late.1.notify_one();
+    l.becomes(id(&said), "unknown").await;
+    until(async || l.w.app.asking.open() == 0).await;
+    assert_eq!((l.asks(), l.fake.taken().len()), (1, 1));
+    assert!(l.w.app.files.get(&format!("payments/stopped/{}", id(&said))).await.unwrap().is_some());
+}
+
+/// The first answer is lost, and the second question is out. Cash waits for it, and nothing is taken twice.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn cash_waits_for_the_round_that_is_running(pool: PgPool) {
+    let l = late(pool, "TOK1", SOON).await;
+    l.fake.books.lock().unwrap().lose.insert("SHOP1".into());
+    let (said, first) = l.press("/v1/payments", l.pay()).await;
+    let cash = json!({ "account_id": l.w.accounts[0], "amount_minor": OWED, "how": "cash", "again": true, "even_if_open": true });
+    let refused = async || {
+        let no = in_time(l.w.ask("POST", "/v1/payments", cash.clone())).await;
+        assert_eq!((no.status, no.body["type"].as_str()), (StatusCode::CONFLICT, Some("being_asked")));
+    };
+    refused().await;
+    let second = l.holds_the_answer();
+    first.1.notify_one();
+    // Between two tries too.
+    refused().await;
+    is_held(&second).await;
+    refused().await;
+    second.1.notify_one();
+    l.becomes(id(&said), "paid").await;
+    let after = l.w.ask("POST", "/v1/payments", cash).await;
+    assert!(!after.status.is_success(), "nothing is owed any more");
+    assert_eq!((l.fake.taken().len(), l.w.owes(0).await, l.w.credit(0).await), (1, 0, 0));
+    l.w.sound().await;
 }
 
 /// While the card is there the same question is repeated, under the same key.

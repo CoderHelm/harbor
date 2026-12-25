@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::failures;
 use super::invoices::{Payer, hold, put, reason, use_credit};
 use super::ledger::{self, OWING, PAYER, Post, post};
-use super::payments::{Began, NOT_SAVED, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send, send_saved};
+use super::payments::{self, Began, NOT_SAVED, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send, send_saved};
 use super::settings::{self, Club};
 use super::{harbor, stops};
 use crate::app::App;
@@ -119,8 +119,11 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     for account in late {
         let mut tx = app.pool.begin().await?;
         let payer = hold(&mut tx, account).await?;
-        use_credit(&mut tx, &c, &payer, &harbor()).await?;
+        let used = use_credit(&mut tx, &c, &payer, &harbor()).await?;
         look(&mut tx, &c, account).await?;
+        if used > 0 && !payments::may_settle(app, &mut tx, account).await? {
+            continue;
+        }
         tx.commit().await?;
     }
     let cases: Vec<(Uuid, Uuid)> = sqlx::query_as(
@@ -142,8 +145,11 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
 async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     let payer = hold(&mut tx, account).await?;
-    use_credit(&mut tx, club, &payer, &harbor()).await?;
+    let used = use_credit(&mut tx, club, &payer, &harbor()).await?;
     look(&mut tx, club, account).await?;
+    if used > 0 && !payments::may_settle(app, &mut tx, account).await? {
+        return Ok(());
+    }
     let row: Option<(NaiveDate, Option<NaiveDate>)> =
         sqlx::query_as("SELECT opened_on, promised_on FROM billing.debt_case WHERE id = $1 AND state = 'open' FOR UPDATE")
             .bind(case)
@@ -271,7 +277,9 @@ pub async fn installments(app: &App, club: Uuid) -> Result<()> {
         let mut tx = app.pool.begin().await?;
         let payer = hold(&mut tx, account).await?;
         let actor = harbor();
-        use_credit(&mut tx, &c, &payer, &actor).await?;
+        if use_credit(&mut tx, &c, &payer, &actor).await? > 0 && !payments::may_settle(app, &mut tx, account).await? {
+            continue;
+        }
         let amount: i64 = sqlx::query_scalar("SELECT billing.late($1, $2)").bind(invoice).bind(tomorrow).fetch_one(&mut *tx).await?;
         let want = Want { amount, invoice: Some(invoice), run_item: None, cause: "installment", method: None, actor: &actor };
         let began = if amount > 0 && payer.collect == "charge" { begin_charge(&mut tx, &payer, want).await? } else { Began::No("") };

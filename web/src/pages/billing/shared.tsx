@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import api, { ask, Failure, type Key, type Schemas } from "../../api";
 import { choose, useClub } from "../../club";
 import { local, money } from "../../format";
 import { useKept } from "../../kept";
 import { useSession } from "../../session";
-import { Button, type Column, Dialog, Empty, Failed, List, Loading, Page } from "../../ui";
+import { Area, Button, type Column, Dialog, Empty, Failed, List, Loading, Page } from "../../ui";
 import { right } from "../settings/rights";
 import "../billing.css";
 
@@ -79,6 +79,34 @@ export function Sure({ title, children, button, busy, error, blue, onYes, onClos
         {children}
         <Wrong error={error} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind={blue ? "blue" : "main"} busy={busy}>{button}</Button></footer>
+      </form>
+    </Dialog>
+  );
+}
+
+/** What whoever takes other money says about a payment that can still come. */
+export type Besides = { even_if_open?: boolean; open_reason?: string };
+const beside: Record<string, { title: string; twice: string }> = {
+  no_final_answer: { title: "An earlier payment has no answer yet", twice: "If it was paid after all, they have paid twice and it has to be given back." },
+  page_open: { title: "They can still pay on a page", twice: "If the member also pays on the page, they pay twice and it has to be given back." },
+  with_bank: { title: "The bank already has this", twice: "If the bank pays the debit as well, they pay twice and it has to be given back." },
+};
+/** Whether other money was refused because of a payment that can still come. */
+export const comesBeside = (error: unknown) => error instanceof Failure && Boolean(error.kind && beside[error.kind]);
+
+/** Says what taking other money can mean while a payment can still come, and lets somebody go on. */
+export function Beside({ error, button, busy, onGo, onClose }: { error: unknown; button: string; busy: boolean; onGo: (what: Besides) => void; onClose: () => void }) {
+  const [first] = useState(error), [reason, setReason] = useState("");
+  const kind = error instanceof Failure && error.kind && beside[error.kind] ? error : first as Failure;
+  const about = beside[kind.kind!]!, asks = kind.kind !== "no_final_answer";
+  return (
+    <Dialog title={about.title} onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!busy && (!asks || reason.trim())) onGo(asks ? { even_if_open: true, open_reason: reason.trim() } : { even_if_open: true }); }}>
+        <p role="alert">{local(kind.message)}</p>
+        <p>{about.twice}</p>
+        {asks && <Area label="Why you take it all the same" rows={2} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} error={wrong(error, "open_reason")} />}
+        {!comesBeside(error) && <Wrong error={error} fields={["open_reason"]} />}
+        <footer><Button data-first onClick={onClose}>Close</Button><Button type="submit" busy={busy} disabled={asks && !reason.trim()}>{button}</Button></footer>
       </form>
     </Dialog>
   );

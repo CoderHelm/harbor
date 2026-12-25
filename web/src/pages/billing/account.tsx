@@ -7,7 +7,7 @@ import { date, dayIn, moment, money } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
 import { howMuch } from "./share";
-import { type Can, how, Sure, useAccounts, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { Beside, type Besides, type Can, comesBeside, how, Sure, useAccounts, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
 const kinds: Record<string, string> = {
@@ -282,10 +282,12 @@ function Credit({ account: a, onClose }: { account: Account; onClose: () => void
 
 function GiftCard({ account: a, onClose }: { account: Account; onClose: () => void }) {
   const [code, setCode] = useState("");
-  const use = useDo((_: void, key) => ask(api.POST("/v1/billing/accounts/{id}/gift-card", { params: { path: { id: a.id } }, headers: key, body: { code, amount_minor: null } })), () => { toast("Gift card used."); onClose(); });
+  const [besides, setBesides] = useState<Besides>();
+  const use = useDo((more: Besides, key) => sure(() => api.POST("/v1/billing/accounts/{id}/gift-card", { params: { path: { id: a.id } }, headers: key, body: { code, amount_minor: null, ...more } })), () => { toast("Gift card used."); onClose(); });
+  if (comesBeside(use.error) || besides) return <Beside error={use.error} busy={use.isPending} button="Use it all the same" onClose={onClose} onGo={(what) => { setBesides(what); use.mutate(what); }} />;
   return (
     <Dialog title="Use a gift card" onClose={onClose}>
-      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!use.isPending) use.mutate(); }}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!use.isPending) use.mutate({}); }}>
         <Field label="Code on the card" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" spellCheck={false} error={wrong(use.error, "code")} hint="The whole card is put on the account." />
         <Wrong error={use.error} fields={["code"]} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={use.isPending} disabled={!code.trim()}>Use it</Button></footer>

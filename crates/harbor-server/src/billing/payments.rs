@@ -111,6 +111,8 @@ pub const NOT_SAVED: &str = "This payment could not be saved, so nothing was tak
 pub const TRIED_TODAY: &str = "This card or account was tried already today.";
 /// Another system took a payment since Harbor charges this payer, and nobody has said what it was for.
 pub const PAID_THERE: &str = "The old system took a payment too. Say what it was for before Harbor charges.";
+/// It was stopped while its question waited, and none was ever asked.
+pub(super) const STOPPED: &str = "This payment was stopped before the provider was asked for it. Nothing was taken.";
 const REMOVED: &str = "The card or account was removed, so this payment was not sent.";
 const HELD: &str = "The bank questioned an earlier payment, so this one was not sent.";
 pub const NOT_OURS: &str = "Harbor does not charge this payer yet.";
@@ -202,7 +204,8 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
         Moves::Nothing => None,
     };
     match stopped {
-        Some(why) if first => {
+        // What was asked for once may have been taken, whatever kind of question this is.
+        Some(why) if first && never_asked(app, &ask.what).await? => {
             record(app.clone(), Heard { ask, said: Said::Refused { why } }).await?;
             return Ok(());
         }
@@ -225,6 +228,29 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
         Work::Here | Work::Queue => ask_beside(app, ask).await?,
     }
     Ok(())
+}
+
+/// Whether no program ever put a question that could move this money.
+async fn never_asked(app: &App, what: &What) -> Result<bool> {
+    match what.of() {
+        Some(of) if leaves(app) => Ok(!marks(app, of).await?.ever),
+        _ => Ok(true),
+    }
+}
+
+/// Whether what a question asks for became wrong since it was put the first time. Then nothing asks for it again.
+pub(super) async fn became_wrong(app: &App, what: &What) -> anyhow::Result<bool> {
+    let read = |e: Error| anyhow::anyhow!("what is owed could not be read again: {e:?}");
+    let mut db = app.pool.acquire().await?;
+    let (of, wrong) = match what.moves() {
+        Moves::Charge(c) => (c.reference, no_longer(&mut db, c.reference, false).await.map_err(read)?),
+        Moves::Refund(r) => (r.reference, not_given_back(&mut db, r.reference).await.map_err(read)?),
+        Moves::Nothing => return Ok(false),
+    };
+    if wrong.is_some() && leaves(app) {
+        provider::stop(&app.files, of).await?;
+    }
+    Ok(wrong.is_some())
 }
 
 /// Asks to the end, however long a provider takes. A request that cannot wait for that goes on, and finds the payment as
@@ -275,6 +301,11 @@ pub(super) async fn stop(app: &App, of: Uuid) -> Result<bool> {
     if !leaves(app) {
         return Ok(false);
     }
+    let said = stop_and_read(app, of).await?;
+    Ok(said.open || !said.answers.is_empty())
+}
+
+async fn stop_and_read(app: &App, of: Uuid) -> Result<provider::Asked> {
     provider::stop(&app.files, of).await.map_err(|e| {
         tracing::error!(%of, error = %e, "a payment could not be stopped");
         Error::because(503, "not_stopped", NOT_STOPPED)
@@ -326,6 +357,49 @@ async fn marks(app: &App, of: Uuid) -> Result<provider::Asked> {
 /// It comes right before the commit, whoever brought the news: a person, a provider or a report. When it fails, nothing
 /// may be saved, so that the news is read again.
 pub(crate) async fn stop_what_is_wrong(app: &App, tx: &mut PgConnection, payer: Option<Uuid>) -> Result<bool> {
+    stop_wrong(app, tx, payer, false).await
+}
+
+/// The same for what a person does and for the regular work, which can both wait. While a charge is being asked for,
+/// nothing may be saved that makes less owed than it asks for.
+pub(crate) async fn stop_or_refuse(app: &App, tx: &mut PgConnection, payer: Option<Uuid>) -> Result<()> {
+    stop_wrong(app, tx, payer, true).await.map(|_| ())
+}
+
+/// The same for the regular work at one payer. No means that nothing of it may be saved, and that their turn comes again in an hour.
+pub(super) async fn may_settle(app: &App, tx: &mut PgConnection, payer: Uuid) -> Result<bool> {
+    match stop_or_refuse(app, tx, Some(payer)).await {
+        Ok(()) => Ok(true),
+        Err(Error::Told(p)) if p.kind == BEING_ASKED => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Lets the regular work go on without somebody whose payment is being asked for at this moment.
+pub(super) fn unless_asked(went: Result<()>) -> Result<()> {
+    match went {
+        Err(Error::Told(p)) if p.kind == BEING_ASKED => Ok(()),
+        went => went,
+    }
+}
+
+/// The kind of refusal that is over as soon as the provider has answered.
+pub(super) const BEING_ASKED: &str = "being_asked";
+
+fn being_asked(asked: &provider::Asked, at_reader: bool) -> Option<Error> {
+    let why = if !asked.answers.is_empty() {
+        "The provider has just answered about a payment for this, and Harbor is writing that down. Nothing was changed. Look again in a minute, and before you take other money. If it still says this in an hour, tell whoever looks after Harbor."
+    } else if !asked.now {
+        return None;
+    } else if at_reader {
+        "The card reader is waiting for this payment. Cancel it there first. Nothing was written down."
+    } else {
+        "The card or bank account is being charged for this right now. Nothing was written down. Look again in a minute, and before you take other money."
+    };
+    Some(Error::because(409, BEING_ASKED, why))
+}
+
+async fn stop_wrong(app: &App, tx: &mut PgConnection, payer: Option<Uuid>, refuses: bool) -> Result<bool> {
     if !leaves(app) {
         return Ok(false);
     }
@@ -336,27 +410,41 @@ pub(crate) async fn stop_what_is_wrong(app: &App, tx: &mut PgConnection, payer: 
     let theirs = "EXISTS (SELECT 1 FROM platform.run_by o WHERE o.club_id = p.club_id AND o.area = 'payments' AND o.since = now())";
     let back = "EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.updated_at = now())";
     let sql = format!(
-        "SELECT p.id, NULL::uuid FROM billing.payment p WHERE p.state IN ('sent', 'unknown') AND p.cause <> 'link' AND p.created_at < now()
+        "SELECT p.id, NULL::uuid, p.terminal_id IS NOT NULL, p.account_id, p.amount_minor, {owed} FROM billing.payment p WHERE p.state IN ('sent', 'unknown') AND p.cause <> 'link' AND p.created_at < now()
            AND ($1::uuid IS NULL OR p.account_id = $1 OR p.method_id IN (SELECT unnest(billing.same_card(id)) FROM billing.payment_method WHERE account_id = $1)) AND ({owed} OR {method} OR {theirs})
-         UNION ALL SELECT p.id, r.id FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE r.state IN ('sent', 'unknown') AND r.created_at < now() AND ($1::uuid IS NULL OR p.account_id = $1) AND ({owed} OR {back})"
+         UNION ALL SELECT p.id, r.id, false, p.account_id, r.amount_minor, false FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE r.state IN ('sent', 'unknown') AND r.created_at < now() AND ($1::uuid IS NULL OR p.account_id = $1) AND ({owed} OR {back})"
     );
-    let open: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(fixed(sql)).bind(payer).fetch_all(&mut *tx).await?;
-    let mut asking = false;
-    for (payment, refund) in open {
-        let wrong = match refund {
+    let open: Vec<(Uuid, Option<Uuid>, bool, Uuid, i64, bool)> = sqlx::query_as(fixed(sql)).bind(payer).fetch_all(&mut *tx).await?;
+    let mut wrong = Vec::new();
+    for (payment, refund, at_reader, account, amount, owes_other) in open {
+        let why = match refund {
             Some(refund) => not_given_back(tx, refund).await?,
             None => no_longer(tx, payment, false).await?,
         };
-        if wrong.is_some() {
-            let now = stop(app, refund.unwrap_or(payment)).await?;
-            if now && refund.is_none() {
-                sqlx::query("UPDATE billing.payment SET look = $2, version = version + 1 WHERE id = $1 AND look IS NULL")
-                    .bind(payment)
-                    .bind(ASKED_TOO_LATE)
-                    .execute(&mut *tx)
-                    .await?;
-                asking = true;
-            }
+        if why.is_none() {
+            continue;
+        }
+        let waits = refuses && owes_other && !still_owed(tx, payment, account, amount).await?;
+        // Before any mark is written, so that a refusal leaves the charge as it was.
+        if let Some(no) = if waits { being_asked(&marks(app, payment).await?, at_reader) } else { None } {
+            return Err(no);
+        }
+        wrong.push((payment, refund, at_reader, waits));
+    }
+    let mut asking = false;
+    for (payment, refund, at_reader, waits) in wrong {
+        let asked = stop_and_read(app, refund.unwrap_or(payment)).await?;
+        // It began since. The mark stays, since somebody else may count on it.
+        if let Some(no) = if waits { being_asked(&asked, at_reader) } else { None } {
+            return Err(no);
+        }
+        if !waits && refund.is_none() && (asked.open || !asked.answers.is_empty()) {
+            sqlx::query("UPDATE billing.payment SET look = $2, version = version + 1 WHERE id = $1 AND look IS NULL")
+                .bind(payment)
+                .bind(ASKED_TOO_LATE)
+                .execute(&mut *tx)
+                .await?;
+            asking = true;
         }
     }
     Ok(asking)
@@ -364,12 +452,10 @@ pub(crate) async fn stop_what_is_wrong(app: &App, tx: &mut PgConnection, payer: 
 
 const ASKED_TOO_LATE: &str = "Harbor was asking for this payment when it became known that it should not be taken. It may still go through. Harbor does not ask for it again, and only looks for how it ended.";
 
-pub(super) const ASKING_NOW: &str = "This is recorded. Harbor was asking for a payment for the same at this very moment, and it may still go through. It stays on the list until that is known. If it was taken, it is their credit, and Harbor puts it on no other bill by itself.";
-
 async fn ask_now(app: App, ask: Ask) -> Result<Taken> {
     stops::here().await;
     let files = app.files.clone();
-    let gate = if leaves(&app) { Gate::new(&files, ask.id, tokio::time::Instant::now() + provider::ASKS_FOR) } else { Gate::open() };
+    let gate = if leaves(&app) { Gate::new(&files, ask.id, tokio::time::Instant::now() + provider::ASKS_FOR) } else { Gate::open() }.looking_again(&app);
     let said = if let Some(why) = provider::refused(&app, &ask.provider) {
         Said::Refused { why: why.into() }
     } else {
@@ -1085,7 +1171,7 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
                 .execute(&mut *tx)
                 .await?;
             item_said(tx, &pay, "declined", Some(why)).await?;
-            if ![NOT_OURS, REMOVED, HELD, SETTLED].contains(&why.as_str()) {
+            if ![NOT_OURS, REMOVED, HELD, SETTLED, STOPPED].contains(&why.as_str()) {
                 failures::note(tx, &pay, failures::Heard { kind: "declined", code: "provider", answer_by: None }).await?;
             }
             return debts::look(tx, &club, payer.id).await;
@@ -2832,9 +2918,11 @@ pub struct NewPayment {
     /// Take more than they owe. The rest becomes account credit.
     #[serde(default)]
     pub more_than_owed: bool,
-    /// Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken.
+    /// Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment.
     #[serde(default)]
     pub even_if_open: bool,
+    /// Why cash, a check or a wire is taken although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. If that is paid too, they have paid twice and it has to be given back. Only for a person who has just signed in.
+    pub open_reason: Option<String>,
 }
 
 /// Uses up account credit, and refuses to take more than is owed then unless that is meant. For a bill it never takes more
@@ -2956,39 +3044,158 @@ pub(crate) async fn within_bill(tx: &mut PgConnection, payer: &Payer, bill: Uuid
 }
 
 /// Closes the page a payer may have open, so that they do not pay there as well.
-pub(crate) async fn close_page(app: &App, caller: &Caller, account: Uuid) -> Result<()> {
+async fn close_page(app: &App, caller: &Caller, account: Uuid) -> Result<()> {
     let payer = invoices::payer(&mut *app.pool.acquire().await?, account).await?;
     caller.need_of("billing.write", payer.club_id, "account")?;
     pay_links::close(app, account).await
 }
 
-fn page_open(payer: &Payer, minor: i64, then: &str) -> Error {
+fn page_open(payer: &Payer, minor: i64) -> Error {
     Error::conflict(format!(
-        "They have a page on which they can pay {} {}, or have just paid there. Harbor is closing it, and knows after half an hour at the earliest.{then}",
+        "They have a page on which they can pay {} {}, or have just paid there. Harbor is closing it, and knows after half an hour at the earliest.",
         harbor_core::money::format(minor, &payer.currency),
         payer.currency
     ))
 }
 
-/// Refuses other money while a card or bank payment may still be taken.
-pub(crate) async fn none_open(tx: &mut PgConnection, payer: &Payer, meant: bool) -> Result<()> {
-    if let Some(asks) = pay_links::asks_for(tx, payer.id).await?.filter(|_| !meant) {
-        return Err(page_open(payer, asks, " Wait for it, or say that this is taken as well."));
+const JUST_PAID: &str = "They have just paid this on their page. Nothing was written down.";
+const PAGE_STILL_OPEN: &str = "A page to pay this is still open. Harbor is closing it. Nothing was written down.";
+const TAKEN_BESIDE: &str =
+    "Other money was taken for this while it could still be paid. If it is paid as well, they have paid twice, and one of the two has to be given back.";
+
+/// What whoever takes other money knows about a payment without an end, and says about it.
+pub(crate) struct Beside {
+    /// Taken although a payment has no answer.
+    meant: bool,
+    /// Why it is taken beside a page that is still open, or a bank debit the bank has already.
+    reason: Option<String>,
+    /// The page was paid while Harbor was closing it.
+    page_paid: bool,
+}
+
+/// Before other money is taken: closes the page a payer may have open, waits for what the provider says about that, and
+/// records the answers that wait. Only a person who has just signed in can go on with a reason.
+pub(crate) async fn before_other_money(app: &App, caller: &Caller, account: Uuid, meant: bool, reason: Option<&str>) -> Result<Beside> {
+    let payer = invoices::payer(&mut *app.pool.acquire().await?, account).await?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
+    let reason = match reason {
+        Some(reason) => {
+            caller.proved_person()?;
+            let reason = invoices::reason(reason).map_err(|_| Error::invalid("open_reason", "Say why, in up to 500 characters."))?;
+            Some(reason.to_string())
+        }
+        None => None,
+    };
+    if leaves(app) {
+        let open: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM billing.payment WHERE account_id = $1 AND state IN ('sent', 'unknown') AND cause <> 'link' ORDER BY id")
+                .bind(account)
+                .fetch_all(&app.pool)
+                .await?;
+        for id in open {
+            record_what_waits(app, id).await?;
+        }
     }
-    let open: Option<i64> = sqlx::query_scalar(
-        "SELECT amount_minor FROM billing.payment WHERE account_id = $1 AND state IN ('sent', 'unknown', 'pending') ORDER BY id DESC LIMIT 1",
+    let page_paid = pay_links::close_and_hear(app, account).await?;
+    Ok(Beside { meant, reason, page_paid })
+}
+
+/// A payment without an end, beside which other money is about to be taken.
+pub(crate) struct Open {
+    id: Uuid,
+    amount: i64,
+    /// Its page is open for all Harbor knows.
+    page: bool,
+}
+
+/// Refuses other money while a card payment has no answer or a page is open, unless that is meant. Gives back what has to be
+/// looked at again with `go_on`, once the money is written down.
+pub(crate) async fn none_open(tx: &mut PgConnection, payer: &Payer, beside: &Beside) -> Result<Vec<Open>> {
+    if beside.page_paid {
+        return Err(Error::conflict(JUST_PAID));
+    }
+    let page = pay_links::not_closed(tx, payer.id).await?;
+    if let Some((_, _, done)) = page {
+        if done {
+            return Err(Error::conflict(JUST_PAID));
+        }
+        if beside.reason.is_none() {
+            return Err(Error::because(409, "page_open", PAGE_STILL_OPEN));
+        }
+    }
+    let open: Vec<(Uuid, i64, String)> = sqlx::query_as(
+        "SELECT id, amount_minor, state FROM billing.payment WHERE account_id = $1 AND state IN ('sent', 'unknown', 'pending') AND cause <> 'link' ORDER BY id DESC",
     )
     .bind(payer.id)
-    .fetch_optional(tx)
+    .fetch_all(&mut *tx)
     .await?;
-    match open.filter(|_| !meant) {
-        None => Ok(()),
-        Some(open) => Err(Error::conflict(format!(
-            "A payment of {} {} has no final answer yet and may still be taken. Wait for it, or say that this is taken as well.",
-            harbor_core::money::format(open, &payer.currency),
-            payer.currency
-        ))),
+    let mut later: Vec<Open> = page.into_iter().map(|(id, amount, _)| Open { id, amount, page: true }).collect();
+    for (id, amount, state) in open {
+        if state != "pending" {
+            if !beside.meant && beside.reason.is_none() {
+                return Err(no_final_answer(payer, amount));
+            }
+        } else if still_owed(tx, id, payer.id, amount).await? {
+            later.push(Open { id, amount, page: false });
+        } else if !beside.meant && beside.reason.is_none() {
+            return Err(no_final_answer(payer, amount));
+        }
     }
+    Ok(later)
+}
+
+fn no_final_answer(payer: &Payer, minor: i64) -> Error {
+    Error::because(
+        409,
+        "no_final_answer",
+        format!(
+            "A payment of {} {} has no final answer yet and may still be taken. Wait for it, or say that this is taken as well.",
+            harbor_core::money::format(minor, &payer.currency),
+            payer.currency
+        ),
+    )
+}
+
+/// Refuses money for what a bank debit pays that the bank has already, unless a person said why, and writes down what was
+/// taken beside a payment that can still come. It comes after the money, which shows what the debit would still pay.
+pub(crate) async fn go_on(
+    tx: &mut PgConnection,
+    payer: &Payer,
+    beside: &Beside,
+    open: Vec<Open>,
+    taken: (&'static str, Uuid, i64),
+    actor: &Value,
+) -> Result<bool> {
+    let mut any = false;
+    for Open { id, amount, page } in open {
+        if !page && still_owed(tx, id, payer.id, amount).await? {
+            if !beside.meant && beside.reason.is_none() {
+                return Err(no_final_answer(payer, amount));
+            }
+            continue;
+        }
+        let Some(reason) = &beside.reason else {
+            return Err(Error::because(
+                409,
+                "with_bank",
+                format!(
+                    "The bank already has a debit of {} {} for this, and Harbor cannot stop it. The bank usually needs two to five working days, and most of them are paid. Nothing was written down.",
+                    harbor_core::money::format(amount, &payer.currency),
+                    payer.currency
+                ),
+            ));
+        };
+        sqlx::query("UPDATE billing.payment SET look = $2, version = version + 1 WHERE id = $1 AND found_ref IS NULL")
+            .bind(id)
+            .bind(TAKEN_BESIDE)
+            .execute(&mut *tx)
+            .await?;
+        let (kind, subject, minor) = taken;
+        let about = json!({ "reason": reason, "club_id": payer.club_id, "amount_minor": minor, "currency": payer.currency, "with_id": id });
+        audit(tx, actor, "payment.taken_beside", (kind, subject), payer.person_id, None, Some(about)).await?;
+        any = true;
+    }
+    Ok(any)
 }
 
 /// Take a payment. One on file is charged, and the answer says how that went. On a hosted
@@ -3000,7 +3207,12 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000_000 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
     }
-    close_page(&app, &caller, body.account_id).await?;
+    let beside = if body.how == "stored" {
+        close_page(&app, &caller, body.account_id).await?;
+        None
+    } else {
+        Some(before_other_money(&app, &caller, body.account_id, body.even_if_open, body.open_reason.as_deref()).await?)
+    };
     let mut change = match crate::change::begin(&app, &caller, &headers, &body, "POST /v1/payments").await? {
         crate::change::Begin::New(change) => change,
         crate::change::Begin::Repeat(answer) => return fresh(&app, answer).await,
@@ -3010,10 +3222,12 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     caller.need_of("billing.write", payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     let actor = caller.actor();
-    if body.how != "stored" {
-        none_open(tx, &payer, body.even_if_open).await?;
-    } else if let Some(asks) = pay_links::asks_for(tx, payer.id).await? {
-        return Err(page_open(&payer, asks, ""));
+    let open = match &beside {
+        Some(beside) => none_open(tx, &payer, beside).await?,
+        None => Vec::new(),
+    };
+    if let (None, Some(asks)) = (&beside, pay_links::asks_for(tx, payer.id).await?) {
+        return Err(page_open(&payer, asks));
     }
     as_seen(tx, &payer, &Meant { bill: body.invoice_id, amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again }).await?;
     not_too_much(tx, &club, &payer, body.invoice_id, body.amount_minor, body.more_than_owed, &actor).await?;
@@ -3061,8 +3275,12 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         Some(json!({ "amount_minor": body.amount_minor, "currency": payer.currency, "how": body.how })),
     )
     .await?;
+    let doubt = match &beside {
+        Some(beside) => go_on(tx, &payer, beside, open, ("payment", id, body.amount_minor), &actor).await?,
+        None => false,
+    };
     let mut payment = one(tx, id).await?;
-    payment.note = change.stop_what_is_wrong(&app).await?.then(|| ASKING_NOW.into());
+    payment.note = doubt.then(|| "This is recorded. The other payment can still come, and stays on the list until it has ended.".into());
     let answer = Answer::new(StatusCode::CREATED, payment.row.version, &payment)?;
     let answer = change.finish(&app, answer).await?;
     if let Some(ask) = ask {
@@ -3295,6 +3513,9 @@ pub async fn looked(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     }
     if pay.found_ref.is_some() && matches!(pay.state.as_str(), "sent" | "unknown" | "pending") {
         return Err(Error::conflict("Somebody found this at the provider. It stays listed until the provider's notice comes."));
+    }
+    if before.as_deref() == Some(TAKEN_BESIDE) && matches!(pay.state.as_str(), "sent" | "unknown" | "pending") {
+        return Err(Error::conflict("Other money was taken for this, and it can still be paid. It stays listed until it has ended."));
     }
     if let Some(before) = before {
         sqlx::query("UPDATE billing.payment SET look = NULL, version = version + 1 WHERE id = $1").bind(id).execute(&mut *tx).await?;

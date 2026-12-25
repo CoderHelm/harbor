@@ -262,11 +262,11 @@ macro_rules! begin_change {
 pub(crate) use begin_change;
 
 impl Change {
-    /// Stops the charges that are wrong because of this change, before it is saved. Gives back whether one of them is
-    /// being asked for at this moment. Nothing more may be posted after it.
-    pub async fn stop_what_is_wrong(&mut self, app: &App) -> Result<bool> {
+    /// Stops the charges that are wrong because of this change, before it is saved. While one of them is being asked for
+    /// nothing is saved. Nothing more may be posted after it.
+    pub async fn stop_what_is_wrong(&mut self, app: &App) -> Result<()> {
         self.looked = true;
-        crate::billing::payments::stop_what_is_wrong(app, &mut self.tx, None).await
+        crate::billing::payments::stop_or_refuse(app, &mut self.tx, None).await
     }
 
     /// Saves everything, with the answer for a repeat. Dropping a change instead undoes it.

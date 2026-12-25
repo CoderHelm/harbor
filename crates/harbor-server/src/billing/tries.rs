@@ -49,6 +49,7 @@ pub(super) fn words(e: &Error) -> &'static str {
         return CUT_OFF;
     }
     match e {
+        Error::Told(p) if p.kind == super::payments::BEING_ASKED => "A payment of somebody here was being asked for at that moment.",
         Error::Told(p) if p.detail == BUSY => "Somebody else was changing the same thing for too long.",
         _ => "Something went wrong in Harbor, and its log says what.",
     }

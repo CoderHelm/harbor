@@ -265,7 +265,7 @@ async fn next(tx: &mut PgConnection, open: &Open) -> Result<Option<Ask>> {
 
 /// Asks about the page a payer has open, if any. With `close` it is closed first. The browser of
 /// whoever comes back from a page is not believed, so this is all that happens then too.
-async fn look(app: &App, account: Uuid, close: bool, pause: TimeDelta) -> Result<()> {
+async fn look(app: &App, account: Uuid, close: bool, pause: TimeDelta) -> Result<Option<Uuid>> {
     let mut tx = app.pool.begin().await?;
     not_long(&mut tx).await?;
     hold(&mut tx, account).await?;
@@ -280,8 +280,12 @@ async fn look(app: &App, account: Uuid, close: bool, pause: TimeDelta) -> Result
     }
     tx.commit().await?;
     match ask {
-        Some(ask) => send(app, ask).await,
-        None => Ok(()),
+        Some(ask) => {
+            let asked = ask.id;
+            send(app, ask).await?;
+            Ok(Some(asked))
+        }
+        None => Ok(None),
     }
 }
 
@@ -292,16 +296,49 @@ pub(super) async fn asks_for(db: &mut PgConnection, account: Uuid) -> Result<Opt
 
 /// The payer is back from the page. Whoever has the link can say so, so it asks only now and then.
 pub(crate) async fn back(app: &App, account: Uuid) -> Result<()> {
-    look(app, account, false, TimeDelta::seconds(5)).await
+    look(app, account, false, TimeDelta::seconds(5)).await.map(|_| ())
 }
 
 pub(super) async fn asked_by_staff(app: &App, account: Uuid) -> Result<()> {
-    look(app, account, false, TimeDelta::zero()).await
+    look(app, account, false, TimeDelta::zero()).await.map(|_| ())
 }
 
 /// Closes the page a payer has open, before staff take their money another way.
 pub(super) async fn close(app: &App, account: Uuid) -> Result<()> {
-    look(app, account, true, TimeDelta::zero()).await
+    look(app, account, true, TimeDelta::zero()).await.map(|_| ())
+}
+
+/// How long whoever takes other money waits for the provider to close a page.
+const CLOSES_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Closes the page a payer has open and waits for the answer, as long as a request may. Says whether they have paid there.
+pub(super) async fn close_and_hear(app: &App, account: Uuid) -> Result<bool> {
+    let page = open(&mut *app.pool.acquire().await?, account).await?.filter(Open::is_page);
+    let Some(page) = page else { return Ok(false) };
+    let latest = tokio::time::Instant::now() + CLOSES_WITHIN;
+    let latest = crate::asking::until().map_or(latest, |until| until.min(latest));
+    let asked = look(app, account, true, TimeDelta::zero()).await?;
+    loop {
+        let (paid, answered): (bool, bool) = sqlx::query_as(
+            "SELECT p.state = 'paid' OR l.page_state IS NOT DISTINCT FROM 'done', NOT EXISTS (SELECT 1 FROM billing.provider_ask WHERE id = $2 AND answered_at IS NULL)
+             FROM billing.payment p JOIN billing.method_link l ON l.payment_id = p.id WHERE p.id = $1",
+        )
+        .bind(page.id)
+        .bind(asked)
+        .fetch_one(&app.pool)
+        .await?;
+        if paid || answered || tokio::time::Instant::now() >= latest {
+            return Ok(paid);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+}
+
+/// The page a payer can still pay on for all Harbor knows, what it asks for, and whether they have paid there.
+pub(super) async fn not_closed(db: &mut PgConnection, account: Uuid) -> Result<Option<(Uuid, i64, bool)>> {
+    let page = open(db, account).await?.filter(Open::is_page);
+    let page = page.map(|o| (o.gone_at.is_some(), o.page_state.as_deref() == Some("done"), o));
+    Ok(page.filter(|(gone, done, _)| *done || !*gone).map(|(_, done, o)| (o.id, o.amount_minor, done)))
 }
 
 /// Closes every page the payers of a club have open, and opens none for two hours. For handing the

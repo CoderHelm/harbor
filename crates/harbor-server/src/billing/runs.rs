@@ -1283,6 +1283,7 @@ impl Run<'_> {
                 out.push(i.id);
             }
         }
+        payments::stop_or_refuse(self.app, &mut tx, None).await?;
         tx.commit().await?;
         stops::here().await;
         Ok(Some(out))
@@ -1302,7 +1303,9 @@ impl Run<'_> {
         .await?;
         let Some((invoice, method)) = row else { return Ok(()) };
         let actor = harbor();
-        use_credit(&mut tx, self.club, &payer, &actor).await?;
+        if use_credit(&mut tx, self.club, &payer, &actor).await? > 0 {
+            payments::stop_or_refuse(self.app, &mut tx, Some(account)).await?;
+        }
         let open: i64 = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1").bind(invoice).fetch_one(&mut *tx).await?;
         let mut ask = None;
         let mut held_back = false;
@@ -1380,7 +1383,7 @@ pub async fn held_back(app: &App, club: &Club) -> Result<()> {
     let mut went = Ok(());
     for (item, run, month) in held {
         let run = Run { app, id: run, club, month, actor: &actor, deadline: None };
-        if let Err(e) = run.charge(item).await {
+        if let Err(e) = payments::unless_asked(run.charge(item).await) {
             tracing::error!(%item, error = %e, "a bill that had to wait could not be charged");
             went = Err(e);
         }

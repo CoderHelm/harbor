@@ -242,6 +242,37 @@ async fn one_clubs_notice_cannot_speak_for_another(pool: PgPool) {
     );
 }
 
+/// The bank has the debit and nobody can stop it, so cash for the same bill needs a reason. For another bill it needs a yes.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn cash_beside_a_bank_debit_needs_a_reason(pool: PgPool) {
+    let w = world(app(pool), &["pending"]).await;
+    sqlx::query("UPDATE billing.payment_method SET kind = 'bank'").execute(&w.pool).await.unwrap();
+    let bill = async |amount: i64| {
+        let made = w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[0], "lines": [{ "description": "Locker", "amount_minor": amount }] })).await;
+        made["id"].as_str().unwrap().to_string()
+    };
+    let pay = |how: &str, bill: &str, amount: i64, yes: bool, why: Value| json!({ "account_id": w.accounts[0], "invoice_id": bill, "amount_minor": amount, "how": how, "even_if_open": yes, "open_reason": why });
+    let first = bill(5_000).await;
+    w.done("POST", "/v1/payments", pay("stored", &first, 5_000, false, Value::Null)).await;
+    let (debit, state, _) = w.last(0).await;
+    assert_eq!(state, "pending");
+    for yes in [false, true] {
+        let no = w.ask("POST", "/v1/payments", pay("cash", &first, 5_000, yes, Value::Null)).await;
+        assert_eq!((no.status, no.body["type"].as_str()), (StatusCode::CONFLICT, Some("with_bank")), "yes: {yes}");
+        assert!(no.body["detail"].as_str().unwrap().contains("50.00 USD"));
+    }
+    let second = bill(3_000).await;
+    assert_eq!(w.ask("POST", "/v1/payments", pay("cash", &second, 3_000, false, Value::Null)).await.status, StatusCode::CONFLICT);
+    w.done("POST", "/v1/payments", pay("cash", &second, 3_000, true, Value::Null)).await;
+    assert_eq!(w.owes(0).await, 5_000);
+    w.done("POST", "/v1/payments", pay("cash", &first, 5_000, true, json!("Their bank closed the account"))).await;
+    assert!(w.get(&format!("/v1/payments/{debit}")).await["look"].as_str().unwrap().contains("paid twice"));
+    assert_eq!(w.number("SELECT count(*) FROM platform.audit_log WHERE action = 'payment.taken_beside' AND after ->> 'club_id' = $1::text").await, 1);
+    assert_eq!(w.notice(paid(debit, 5_000), "1").await, StatusCode::OK);
+    assert_eq!((w.owes(0).await, w.credit(0).await.abs()), (0, 5_000));
+    w.sound().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_bank_payment_can_come_back_after_it_cleared(pool: PgPool) {
     let w = world(app(pool), &["pending"]).await;

@@ -912,9 +912,11 @@ pub struct UseGiftCard {
     /// Use the same amount although it was used for them in the last ten minutes.
     #[serde(default)]
     pub again: bool,
-    /// Use it although a card or bank payment has no answer yet, so both may be taken.
+    /// Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment.
     #[serde(default)]
     pub even_if_open: bool,
+    /// Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in.
+    pub open_reason: Option<String>,
 }
 
 /// Pay with a gift card.
@@ -922,15 +924,15 @@ pub struct UseGiftCard {
     responses((status = 200, body = BillingAccount), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<UseGiftCard>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
-    payments::close_page(&app, &caller, id).await?;
+    let beside = payments::before_other_money(&app, &caller, id, body.even_if_open, body.open_reason.as_deref()).await?;
     // The code is left out of what is kept for a repeat.
-    let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor, "even_if_open": body.even_if_open, "again": body.again });
+    let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor, "even_if_open": body.even_if_open, "open_reason": body.open_reason, "again": body.again });
     let mut change = begin_change!(app, caller, headers, kept, &format!("POST /v1/billing/accounts/{id}/gift-card"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
     caller.need_of("billing.write", payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
-    payments::none_open(tx, &payer, body.even_if_open).await?;
+    let open = payments::none_open(tx, &payer, &beside).await?;
     let card: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.gift_card WHERE code_hash = $1 AND club_id = $2 FOR UPDATE")
         .bind(crate::auth::hash(&plain_code(&body.code)))
         .bind(club.id)
@@ -981,6 +983,7 @@ pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Pat
     let p = Post { club: club.id, kind: "gift_card", source, on: club.today, currency: &payer.currency, memo: "Gift card", actor: &actor };
     post(tx, p, &[("gift_cards", None, amount), ("receivable", Some(id), left - amount), ("credit", Some(id), -left)]).await?;
     debts::look(tx, &club, id).await?;
+    payments::go_on(tx, &payer, &beside, open, ("account", id, amount), &actor).await?;
     audit(tx, &actor, "gift_card.used", ("account", id), payer.person_id, None, Some(json!({ "amount_minor": amount, "gift_card": now.ends_with }))).await?;
     event(tx, &actor, "gift_card.used", ("account", id), 1, json!({ "gift_card_id": card })).await?;
     let account = one(tx, id).await?;
