@@ -517,7 +517,11 @@ async fn a_notice_that_waits_and_had_to_give_way_is_read(pool: PgPool) {
     let s = shared(pool, "TOK1").await;
     s.near.billed().await;
     let reference = s.reference(&s.near).await;
-    let to = |state: &'static str| sqlx::query("UPDATE billing.payment SET state = $2 WHERE provider_ref = $1").bind(reference.clone()).bind(state);
+    let to = |state: &'static str| {
+        sqlx::query("UPDATE billing.payment SET state = $2, taken_minor = CASE WHEN $2 = 'paid' THEN amount_minor END WHERE provider_ref = $1")
+            .bind(reference.clone())
+            .bind(state)
+    };
     to("pending").execute(&s.near.pool).await.unwrap();
     s.hears("open", disputed(reference.clone(), "open")).await;
     to("paid").execute(&s.near.pool).await.unwrap();
