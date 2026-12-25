@@ -2542,6 +2542,7 @@ impl PaymentRow {
                 Cause::NeedsPayer => "Payer has to confirm",
                 Cause::Unknown => "No reason given",
                 Cause::SuspectedFraud => "Suspected fraud",
+                Cause::Expired if self.how == "card" => "Card expired",
                 Cause::Expired => "Expired",
                 Cause::WrongDetails => "Wrong number",
                 Cause::Closed => "Closed, lost or stolen",
