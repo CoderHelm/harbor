@@ -48,7 +48,7 @@ impl Sight {
     pub fn row(&self, mut p: PaymentRow) -> PaymentRow {
         if !self.works(p.club_id) {
             p.look = p.look.is_some().then(|| warning(&p).into());
-            p.to_do = None;
+            (p.to_do, p.twice_minor) = (None, None);
         }
         if !self.sees(p.club_id) {
             p.decline_text = p.decline_text.is_some().then(|| refusal(&p).into());

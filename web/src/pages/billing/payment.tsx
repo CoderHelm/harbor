@@ -105,11 +105,12 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
   const q = usePayment(id);
   const again = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/ask", { params: { path: { id } }, headers: key })), (p) => toast(tell(p)));
   const looked = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/looked", { params: { path: { id } }, headers: key })), () => toast("Marked as looked at."));
-  const [lettingGo, setLettingGo] = useState(false);
+  const [lettingGo, setLettingGo] = useState(false), [keeping, setKeeping] = useState(false);
   const p = q.data, can = useCan(p?.club_id ?? ""), writes = can("billing.write"), decides = can("billing.refund");
   if (!p) return <SidePanel title="Payment" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={4} />}</SidePanel>;
   const late = Boolean(p.collects_until) && new Date(p.collects_until!) <= new Date();
   const c = p.currency, left = (p.taken_minor ?? 0) - p.refunded_minor, open = ["sent", "unknown", "pending"].includes(p.state);
+  const twice = p.twice_minor ?? 0, held = p.disputes.some((d) => d.state === "open") || p.refunds.some((r) => ["sent", "unknown"].includes(r.state));
   const madeOf: [ReactNode, ReactNode][] = p.paid.map((x) => [<Link key={x.invoice_id} className="link" to={`/invoices/${x.invoice_id}`}>{x.number}</Link>, money(x.amount_minor, c)]);
   if (p.to_credit_minor) madeOf.push(["Kept as credit", money(p.to_credit_minor, c)]);
   const rest = (p.taken_minor ?? 0) - p.paid.reduce((s, x) => s + x.amount_minor, 0) - p.to_credit_minor;
@@ -119,8 +120,9 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
       <>
         {open && <Button busy={again.isPending} onClick={() => again.mutate()}>Ask the provider</Button>}
         {decides && open && p.look && <Button onClick={() => setLettingGo(true)}>What became of it</Button>}
-        {p.look && !late && !open && <Button busy={looked.isPending} onClick={() => looked.mutate()}>Looked at</Button>}
-        {p.state === "paid" && left > 0 && <Button onClick={() => setRefunding(true)}>Refund</Button>}
+        {p.look && !late && !open && !twice && <Button busy={looked.isPending} onClick={() => looked.mutate()}>Looked at</Button>}
+        {twice > 0 && !held && <Button onClick={() => setKeeping(true)}>Keep it as credit</Button>}
+        {p.state === "paid" && left > 0 && <Button onClick={() => setRefunding(true)}>{twice > 0 ? "Give it back" : "Refund"}</Button>}
       </>
     }>
       {p.look && <p className="problem">{p.look}</p>}
@@ -137,9 +139,26 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
       {madeOf.length > 0 && p.state === "paid" && <div className="part"><h3>What it paid</h3><Sum lines={madeOf} total={["Total", money(p.taken_minor ?? 0, c)]} /></div>}
       {p.refunds.length > 0 && <div className="part"><h3>Given back</h3><Facts rows={p.refunds.map((r) => [date(dayOf(r.created_at)), <>{money(r.amount_minor, c)}{r.state === "failed" || r.failure ? <small className="problem">{r.failure ?? "It did not go through"}</small> : r.state !== "done" && <small>On its way</small>}<small>{r.reason}{r.by && `, ${r.by}`}</small></>])} /></div>}
       {p.disputes.length > 0 && <div className="part"><h3>{p.collects_until ? "Not collected so far" : "Disputed"}</h3><Facts rows={p.disputes.map((d) => [date(dayOf(d.created_at)), <>{money(d.amount_minor, c)}<small>{{ open: p.collects_until ? "Nobody knows yet" : "Waiting for the bank", won: "Won", lost: "Lost" }[d.state] ?? d.state}{d.reason && `, ${d.reason}`}</small></>])} /></div>}
+      {keeping && twice > 0 && <KeepCredit payment={p} twice={twice} onClose={() => setKeeping(false)} />}
       {lettingGo && open && <LetGo payment={p} onClose={() => setLettingGo(false)} />}
-      {refunding && writes && p.state === "paid" && left > 0 && <Refund payment={p} left={left} first={refund} onClose={() => setRefunding(false)} />}
+      {refunding && writes && p.state === "paid" && left > 0 && <Refund payment={p} left={left} first={refund ?? (twice || undefined)} onClose={() => setRefunding(false)} />}
     </SidePanel>
+  );
+}
+
+/** Keeps what came twice as credit, once somebody says why. */
+function KeepCredit({ payment: p, twice, onClose }: { payment: Payment; twice: number; onClose: () => void }) {
+  const [reason, setReason] = useState(""), sum = money(twice, p.currency);
+  const keep = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/keep-credit", { params: { path: { id: p.id } }, headers: key, body: { reason: reason.trim() } })), () => { toast(`${sum} is kept as credit.`); onClose(); });
+  return (
+    <Dialog title={`Keep ${sum} as credit`} onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!keep.isPending && reason.trim()) keep.mutate(); }}>
+        <p>{p.payer ?? "The payer"} does not get this back. The credit pays their next bills.</p>
+        <Area label="Reason" rows={2} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} error={wrong(keep.error, "reason")} />
+        <Wrong error={keep.error} fields={["reason"]} />
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={keep.isPending} disabled={!reason.trim()}>Keep as credit</Button></footer>
+      </form>
+    </Dialog>
   );
 }
 

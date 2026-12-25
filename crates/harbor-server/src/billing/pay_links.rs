@@ -485,12 +485,8 @@ async fn over(tx: &mut PgConnection, payment: Uuid, why: &str) -> Result<()> {
 /// A second payment on one page. It counts, so that the money can be given back.
 pub(super) async fn paid_again(tx: &mut PgConnection, payer: &Payer, pay: &Pay, provider_ref: &str, amount_minor: i64, currency: &str) -> Result<()> {
     if currency != pay.currency || amount_minor <= 0 {
-        sqlx::query("UPDATE billing.payment SET look = $2, version = version + 1 WHERE id = $1")
-            .bind(pay.id)
-            .bind(format!("The provider took something else on the same page, as {provider_ref}. Look at the provider, and give it back there."))
-            .execute(tx)
-            .await?;
-        return Ok(());
+        let what = format!("The provider took something else on the same page, as {provider_ref}. Look at the provider, and give it back there.");
+        return payments::note(tx, pay.id, Some(&what)).await;
     }
     let id = Uuid::now_v7();
     let new = sqlx::query(
@@ -502,7 +498,7 @@ pub(super) async fn paid_again(tx: &mut PgConnection, payer: &Payer, pay: &Pay, 
     .bind(pay.id)
     .bind(amount_minor)
     .bind(provider_ref)
-    .bind("They paid twice on the same page. What is not owed is their credit. Give one of the two back.")
+    .bind(payments::TWICE_ON_PAGE)
     .execute(&mut *tx)
     .await?;
     if new.rows_affected() == 0 {

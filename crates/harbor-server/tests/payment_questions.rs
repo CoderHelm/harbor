@@ -1341,7 +1341,7 @@ async fn credit_beside_a_charge(pool: PgPool, being_asked: bool) {
     let made = b.w.done("POST", "/v1/payments", json!({ "account_id": b.w.accounts[0], "amount_minor": 2_000, "how": "stored" })).await;
     let (second, key) = (made["id"].as_str().unwrap().parse::<Uuid>().unwrap(), b.waiting().await);
     let asking = if being_asked { Some(b.while_it_asks(&key).await) } else { None };
-    b.w.done("POST", &format!("/v1/payments/{first}/looked"), json!({})).await;
+    b.w.done("POST", &format!("/v1/payments/{first}/keep-credit"), json!({ "reason": "They want it for the towels" })).await;
     sqlx::query(
         "INSERT INTO billing.debt_case (id, club_id, account_id, opened_on) VALUES (gen_random_uuid(), $1, $2, billing.today($1)) ON CONFLICT DO NOTHING",
     )
@@ -1388,9 +1388,9 @@ async fn a_charge_that_waits_is_not_sent_once_the_bill_was_taken_off(pool: PgPoo
     assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len(), b.w.owes(0).await), ("missed", 0, 0));
 }
 
-/// Three questions had no answer, and cash was taken. The money that came twice is credit that pays nothing else until somebody has looked.
+/// Three questions had no answer, and cash was taken. The money that came twice is credit that pays nothing else until somebody has decided.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn what_was_taken_beside_cash_stays_apart_until_somebody_looks(pool: PgPool) {
+async fn what_was_taken_beside_cash_stays_apart_until_somebody_decides(pool: PgPool) {
     let b = bucket(pool).await;
     let (payment, key) = b.charge().await;
     b.gets_no_answer(&key).await;
@@ -1413,7 +1413,19 @@ async fn what_was_taken_beside_cash_stays_apart_until_somebody_looks(pool: PgPoo
     b.w.done("POST", "/v1/invoices", towels.clone()).await;
     assert_eq!((b.w.owes(0).await, b.w.credit(0).await), (4_000, OWED));
 
-    b.w.done("POST", &format!("/v1/payments/{payment}/looked"), json!({})).await;
+    let no = b.w.ask("POST", &format!("/v1/payments/{payment}/looked"), json!({})).await;
+    assert_eq!((no.status, no.body["type"].as_str()), (StatusCode::CONFLICT, Some("paid_twice")), "looking at it gives nobody their money back");
+    b.after(72).await;
+    let (to_look_at, keep) = (format!("/v1/payments?account_id={}&state=look", b.w.accounts[0]), format!("/v1/payments/{payment}/keep-credit"));
+    assert_eq!(b.w.get(&to_look_at).await["payments"][0]["twice_minor"], OWED, "it is still listed days later");
+    assert_eq!(b.w.ask("POST", &keep, json!({ "reason": " " })).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(b.w.done("POST", &keep, json!({ "reason": "They want it for the towels" })).await["twice_minor"], Value::Null);
+    assert_eq!(b.w.get(&to_look_at).await["payments"], json!([]));
+    assert_eq!(b.w.ask("POST", &keep, json!({ "reason": "Again" })).await.status, StatusCode::CONFLICT);
+    let line = "SELECT count(*) FROM platform.audit_log WHERE action = 'payment.kept_as_credit' AND after ->> 'reason' = 'They want it for the towels'
+        AND (after ->> 'amount_minor')::bigint = $1 AND after ->> 'currency' = 'USD' AND after ->> 'club_id' = $2::text";
+    let kept: i64 = sqlx::query_scalar(line).bind(OWED).bind(b.w.club).fetch_one(&b.w.pool).await.unwrap();
+    assert_eq!(kept, 1);
     b.w.done("POST", "/v1/invoices", towels).await;
     assert_eq!((b.w.owes(0).await, b.w.credit(0).await), (4_000, OWED - 2_000), "from now on it pays what comes next");
     b.w.sound().await;
