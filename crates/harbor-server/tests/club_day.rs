@@ -410,7 +410,7 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/reports/overview.rs", &["c.today).max().unwrap_or_else("]),
     ("src/reports/span.rs", &["let over = today.unwrap_or_else("]),
     ("src/reports/staying.rs", &["c.1).min().unwrap_or_else("]),
-    ("src/reports/sums.rs", &["let today = now.date_naive();"]),
+    ("src/reports/sums.rs", &["let today = now.date_naive();", "Duration::days(OVER + now.timestamp()", "(now.date_naive() - once_more(now))"]),
     ("src/schedule/demo.rs", &[]),
     ("src/schedule/instructors.rs", &["SET warned_at = now()"]),
     ("migrations/0026_club_day.sql", &["platform.club c WHERE at_club IS NULL"]),

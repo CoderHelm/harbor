@@ -102,7 +102,7 @@ async fn close(tx: &mut PgConnection, account: Uuid, case: Uuid, state: &str) ->
 /// Opens new debts and takes the steps that are due. Each step is taken once for a debt.
 pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     let c = settings::club(&mut *app.pool.acquire().await?, club).await?;
-    super::runs::held_back(app, &c).await?;
+    let mut went = super::runs::held_back(app, &c).await;
     let grace = c.today - Days::new(c.settings.grace_days as u64);
     // Not while a run is still working on them.
     let late: Vec<Uuid> = sqlx::query_scalar(
@@ -133,9 +133,10 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     for (case, account) in cases {
         if let Err(e) = Box::pin(steps(app, &c, case, account)).await {
             tracing::error!(%case, error = %e, "the steps of a debt could not be taken");
+            went = Err(e);
         }
     }
-    compare(app, club).await
+    went.and(compare(app, club).await)
 }
 
 async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> {

@@ -34,7 +34,7 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `people.read` | See members and contact details |
 | `people.write` | Edit members, families and blocks |
 | `memberships.read` | See memberships, and preview a sale or a change |
-| `accounts.read` | See one member's balance, bills and payments |
+| `accounts.read` | See one member's balance, bills and payments, without the provider's numbers and words |
 | `billing.read` | See billing for the whole club, with what `accounts.read` allows |
 | `billing.books` | See the books |
 | `billing.write` | Send bills to accounts that Harbor does not charge by itself, and record cash, checks and wires |

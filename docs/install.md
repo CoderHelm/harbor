@@ -19,6 +19,7 @@ Everything Harbor makes is in one CloudFormation stack, named `harbor-<name>`. U
 3. Name the stack `harbor-prod` and type your email. Everything else has a good answer already.
 4. Agree that the stack makes named roles, and create it.
 5. When the stack says `CREATE_COMPLETE`, open **Outputs** and follow **Address**. AWS has emailed you a first password. You choose your own and set up an authenticator app, such as the one in your password manager or phone.
+6. AWS also asks you by email to confirm a subscription to alerts. Choose **Confirm subscription**. Without it you are not told when something in Harbor is stuck.
 
 ## Install from a terminal
 

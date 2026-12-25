@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::desk::Sight;
 use crate::billing::harbor;
 use crate::billing::invoices::{hold, reason};
 use crate::billing::ledger::PAYER;
@@ -171,6 +172,7 @@ pub(crate) async fn disputed(tx: &mut PgConnection, account: Uuid, payment_ref: 
         .fetch_optional(&mut *tx)
         .await?;
     let Some((old, payer)) = old else { return Ok(false) };
+    hold(tx, payer).await?;
     let state = back.outcome();
     sqlx::query("UPDATE billing.old_payment SET dispute = $2, updated_at = now() WHERE id = $1 AND (dispute IS NULL OR dispute = 'open')")
         .bind(old)
@@ -527,7 +529,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
            coalesce((SELECT label FROM billing.payment_method WHERE id = p.method_id), p.method_was) AS method, p.provider, p.payment_ref, p.dispute, p.heard_by, p.payment_id
          {from} ORDER BY p.paid_on DESC, p.id LIMIT $7 OFFSET $8"
     );
-    let payments = sqlx::query_as(fixed(page))
+    let payments: Vec<OldPayment> = sqlx::query_as(fixed(page))
         .bind(id)
         .bind(q.account_id)
         .bind(&q.result)
@@ -544,6 +546,8 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     );
     let (count, paid_minor, refunded_minor, declined, last_heard) =
         sqlx::query_as(fixed(sums)).bind(id).bind(q.account_id).bind(&q.result).bind(q.from).bind(q.to).bind(&search).fetch_one(&app.pool).await?;
+    let sight = Sight::of(&caller);
+    let payments = payments.into_iter().map(|p| sight.old(id, p)).collect();
     Ok(Json(OldPayments { payments, count, paid_minor, refunded_minor, declined, last_heard }))
 }
 

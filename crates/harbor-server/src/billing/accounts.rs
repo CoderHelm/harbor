@@ -37,7 +37,8 @@ pub struct Method {
     pub expires_on: Option<NaiveDate>,
     pub expired: bool,
     pub is_default: bool,
-    pub provider: String,
+    /// Only with `billing.read` at the club.
+    pub provider: Option<String>,
     /// The bank says that the account has new details, so the payer has to store it again.
     pub new_details: bool,
     /// Nothing is charged to it any more, for this reason.
@@ -123,7 +124,7 @@ pub struct BillingAccount {
     pub debt: Option<Debt>,
     /// The latest first.
     pub entries: Vec<AccountEntry>,
-    /// The provider that new ways to pay are stored with. Empty when none is switched on.
+    /// The provider that new ways to pay are stored with. Empty when none is switched on, or without `billing.read` at the club.
     pub provider: Option<String>,
     pub version: i32,
 }
@@ -315,7 +316,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let mut db = app.pool.acquire().await?;
     let account = one(&mut db, id).await?;
     caller.need_of(shown_by(&mut db, id).await?, account.club_id, "account")?;
-    Ok(Json(account))
+    Ok(Json(super::desk::Sight::of(&caller).account(account)))
 }
 
 /// Every field is replaced.
