@@ -106,7 +106,7 @@ def tell(harbor, story, on, before=None, bucket=None):
 
 def run(harbor, part, words, on, before=None, bucket=None):
     """Runs the stories of a part that have these words in their name. Gives whether each passed, and what was printed."""
-    env = {**os.environ, "PROOF_HARBOR": str(harbor), "PROOF_PLACES": "12", "PROOF_PARTS": part}
+    env = {**os.environ, "PROOF_HARBOR": str(harbor), "PROOF_PLACES": "12", "PROOF_PARTS": part, "PROOF_SHOW": "yes"}
     env.pop("PROOF_PATH", None)
     env.pop("PROOF_BEFORE", None)
     env.pop("PROOF_BUCKET", None)
@@ -122,8 +122,8 @@ def run(harbor, part, words, on, before=None, bucket=None):
 
 
 def why(said, story):
-    """What this story says went wrong. A run can tell others too, whose names go on after this one."""
-    part = said.partition("\nfailures:\n")[2].partition("\nfailures:\n")[0]
+    """What this story printed, and what went wrong if it failed. A run can tell others too, whose names go on after this one."""
+    part = said.partition("\nfailures:\n")[2].partition("\nfailures:\n")[0] or said.partition("\nsuccesses:\n")[2].partition("\nsuccesses:\n")[0]
     own = part.partition(f"---- {story} stdout ----\n")[2]
     return re.split(r"^---- \S+ stdout ----$", own, maxsplit=1, flags=re.M)[0].strip()
 
@@ -233,6 +233,9 @@ def show(folder):
     older = program_before(folder) if any(b.get("program") == "before" for b in breaks) else None
     for b in breaks:
         root = older if b.get("program") == "before" else ROOT
+        if gone := [c["file"] for c in b.get("change", []) if not (root / c["file"]).exists()]:
+            lost.append(f"{b['name']}: there is no file {gone[0]}")
+            continue
         for c in b.get("change", []):
             if later := written_anew(root, c["file"], c["line"], pathlib.Path.read_text):
                 lost.append(f"{b['name']}: takes nothing away, since {later} writes that function anew")
@@ -309,6 +312,7 @@ def show(folder):
                 passed, said = tell(harbor, story, given.on, was, b.get("bucket"))
                 if passed and b.get("still_green"):
                     note(b["name"], story, "still green, as it should be", True)
+                    print(why(said, story)[-3000:], flush=True)
                 elif passed is False and b.get("still_green"):
                     note(b["name"], story, "RED, ALTHOUGH ANOTHER LINE HOLDS THE RULE", False)
                     print(why(said, story)[-3000:], flush=True)
@@ -317,6 +321,7 @@ def show(folder):
                     print(said[-3000:], flush=True)
                 elif passed:
                     note(b["name"], story, "STAYED GREEN", False)
+                    print(why(said, story)[-3000:], flush=True)
                 else:
                     reason = why(said, story)
                     fits = re.search(reason_wanted(b, story), reason) is not None

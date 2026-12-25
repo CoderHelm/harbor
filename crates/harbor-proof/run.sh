@@ -4,6 +4,7 @@
 # CARGO, PROOF_TARGET and PROOF_HARBOR can point to another cargo, folder or built Harbor.
 # PROOF_PARTS names the files in tests/ to run, all of them without it, and PROOF_LIMIT the seconds
 # each may take.
+# PROOF_SHOW prints what a story said also when it passed.
 # PROOF_SKIP leaves stories out that have these words in their names, for a group that is told in parts.
 # PROOF_BEFORE is a built Harbor from before the update that tests/updated.rs tells of.
 # PROOF_PATH=aws runs them through Harbor's functions, with a stand-in for the services of AWS.
@@ -105,7 +106,7 @@ prove() {
   # One that does not compile is no story that failed.
   if ! "$cargo" test --locked -p harbor-proof --features stories,beside,people,links,teams,updated --test "$part" --no-run; then
     said="$said $part: DID NOT START."
-  elif ${PROOF_LIMIT:+timeout -k 30 "$PROOF_LIMIT"} "$cargo" test --locked -p harbor-proof --features stories,beside,people,links,teams,updated --test "$part" -- "$story" "$@"; then
+  elif ${PROOF_LIMIT:+timeout -k 30 "$PROOF_LIMIT"} "$cargo" test --locked -p harbor-proof --features stories,beside,people,links,teams,updated --test "$part" -- "$story" ${PROOF_SHOW:+--show-output} "$@"; then
     said="$said $part: passed."
   else
     said="$said $part: FAILED."

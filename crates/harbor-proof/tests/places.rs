@@ -228,7 +228,19 @@ async fn many_disputes_and_answers_about_one_card_at_once_are_all_kept() -> Resu
     p.each_shows_its_dispute(&disputed).await
 }
 
-/// The files name the card of one person for another. That line is refused and named, the other one is billed and
+/// Two people belong to one group of clubs, and never to the same of the other two. The files name the card of the first
+/// for the second. That line is refused although no club has the card twice, and nobody pays for somebody else.
+#[tokio::test]
+async fn a_card_pays_for_nobody_else_at_another_club() -> Result<()> {
+    let more = vec![Month::new(0, 1, "USD", 4_900).with_the_card_of_the_first_club(), Month::new(1, 2, "USD", 5_900).with_the_card_of(0)];
+    let p = Places::open(2, &[Club::new("Tidewater South", "USD"), Club::new("Tidewater West", "USD")], more).await?;
+    for club in [0, 1, 2] {
+        p.bills(club).await?;
+    }
+    p.proven(&[0, 1, 2]).await
+}
+
+/// The files name the card of one person for another at the same club. That line is refused and named, the other one is billed and
 /// listed, and their month is never taken from the person whose card it is.
 #[tokio::test]
 async fn a_card_pays_for_nobody_but_its_payer() -> Result<()> {
