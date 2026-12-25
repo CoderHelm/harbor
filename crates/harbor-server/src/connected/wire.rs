@@ -65,14 +65,16 @@ struct Turn {
 }
 
 impl Turn {
-    /// The first free place, or nothing when none becomes free in time.
+    /// A free place, or nothing when none becomes free in time. A question leaves the places of changes for last.
     async fn wait(app: &App, connection: Uuid, (places, length): (i32, Duration), within: Duration) -> Result<Option<Self>> {
         let (call, end) = (Uuid::now_v7(), Instant::now() + within);
+        // Soon at first, since of many who come at once only one gets the place that all of them saw free.
+        let mut wait = Duration::from_millis(5);
         loop {
             let mine: Option<i32> = sqlx::query_scalar(
                 "INSERT INTO platform.connected_call (connection_id, place, call_id, until)
                  SELECT $1, n, $2, now() + make_interval(secs => $4) FROM generate_series(1, $3) n
-                 WHERE NOT EXISTS (SELECT 1 FROM platform.connected_call c WHERE c.connection_id = $1 AND c.place = n AND c.until > now()) ORDER BY n DESC LIMIT 1
+                 WHERE NOT EXISTS (SELECT 1 FROM platform.connected_call c WHERE c.connection_id = $1 AND c.place = n AND c.until > now()) ORDER BY n <= $5, random() LIMIT 1
                  ON CONFLICT (connection_id, place) DO UPDATE SET call_id = excluded.call_id, until = excluded.until WHERE connected_call.until <= now()
                  RETURNING place",
             )
@@ -80,6 +82,7 @@ impl Turn {
             .bind(call)
             .bind(places)
             .bind((within + length + Duration::from_secs(2)).as_secs_f64())
+            .bind(CHANGES_AT_ONCE)
             .fetch_optional(&app.pool)
             .await?;
             if mine.is_some() {
@@ -88,7 +91,8 @@ impl Turn {
             if Instant::now() >= end {
                 return Ok(None);
             }
-            tokio::time::sleep(Duration::from_millis(60)).await;
+            tokio::time::sleep(wait).await;
+            wait = (wait * 2).min(Duration::from_millis(60));
         }
     }
 

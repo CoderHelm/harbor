@@ -188,7 +188,7 @@ impl Stand {
             return Some(says(401, "", ""));
         }
         if body.contains("SLOW") {
-            tokio::time::sleep(Duration::from_millis(1500)).await;
+            tokio::time::sleep(Duration::from_millis(2200)).await;
         }
         let trouble = self.next.lock().unwrap().pop_front();
         match trouble {

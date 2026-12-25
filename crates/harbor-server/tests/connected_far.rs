@@ -392,18 +392,34 @@ async fn a_slow_system_holds_up_only_its_own_clubs(pool: PgPool) {
     .await
     .unwrap();
     far::keep_key(&c.keys, connection, far::CODE);
-    let quick = Link { connection, ..slow.clone() };
+    let club: Uuid = sqlx::query_scalar(
+        "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES (gen_random_uuid(), 'Tidewater South', 'America/New_York', 'USD', 'US') RETURNING id",
+    )
+    .fetch_one(&c.f.pool)
+    .await
+    .unwrap();
+    let quick = Link { connection, club, ..slow.clone() };
+    let held = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM platform.connected_call WHERE connection_id = $1 AND until > now()")
+            .bind(slow.connection)
+            .fetch_one(&c.f.pool)
+            .await
+            .unwrap()
+    };
     let mut waiting = tokio::task::JoinSet::new();
     for n in 0..30 {
         let (app, slow) = (c.f.app.clone(), slow.clone());
         waiting.spawn(async move { who(&app, &slow, &format!("SLOW {n}")).await });
     }
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let most = c.far.most();
-    assert!((8..=12).contains(&most), "{most} calls to one connection at once");
+    let began = Instant::now();
+    while c.far.most() < 12 && began.elapsed() < Duration::from_secs(2) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!((held().await, c.far.most()), (12, 12), "the slow system has every one of its places");
     let began = Instant::now();
     assert_eq!(who(&c.f.app, &quick, "0042").await, Ended::Said(Word::Person(Some("P1".into()))));
     assert!(began.elapsed() < Duration::from_millis(900), "the other connection answers while the first is busy: {:?}", began.elapsed());
+    assert_eq!(held().await, 12, "none of its places became free before the other club had its answer");
     let mut turned_away = 0;
     while let Some(ended) = waiting.join_next().await {
         turned_away += usize::from(matches!(ended.unwrap(), Ended::NotReached(why) if why.starts_with("Too many requests")));
@@ -411,8 +427,7 @@ async fn a_slow_system_holds_up_only_its_own_clubs(pool: PgPool) {
     assert!(turned_away >= 18, "with no place free nobody stands waiting: {turned_away}");
     // Whoever gave up has given its place back.
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let taken: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.connected_call WHERE until > now()").fetch_one(&c.f.pool).await.unwrap();
-    let began = Instant::now();
+    let (taken, began) = (held().await, Instant::now());
     assert_eq!(who(&c.f.app, &slow, "0042").await, Ended::Said(Word::Person(Some("P1".into()))), "{taken} places taken, {:?}", began.elapsed());
 }
 
