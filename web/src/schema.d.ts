@@ -5521,6 +5521,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every step of setting Harbor up, and how each one stands now. */
+        get: operations["readSetupSteps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/setup/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Look at the address, the alarms and the backups again. AWS is asked once a minute at most, whoever asks. The answer comes under a later `checked_at`. */
+        post: operations["checkSetupSteps"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/setup/steps/{step}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Leave a step for later, or take it up again. */
+        put: operations["leaveSetupStep"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sign-in/emergency/read": {
         parameters: {
             query?: never;
@@ -9258,6 +9309,10 @@ export interface components {
             /** Format: uuid */
             membership_id: string;
             why?: string | null;
+        };
+        LeaveStep: {
+            /** @description True to leave it for later, false to take it up again. */
+            later: boolean;
         };
         LedgerAccount: {
             /**
@@ -13338,6 +13393,7 @@ export interface components {
             /** @description Roles this person holds that count only after a sign in with the company directory. */
             waiting_roles: string[];
             way?: components["schemas"]["Way"] | null;
+            setup?: components["schemas"]["SetupLeft"] | null;
         };
         /** @description Only the fields you send are changed. Send an empty text to clear one. */
         SessionChange: {
@@ -13525,6 +13581,60 @@ export interface components {
             label?: string | null;
             /** Format: uuid */
             source_id?: string | null;
+        };
+        Setup: {
+            /** @description Whether you can ask for another look at them. */
+            can_look: boolean;
+            /**
+             * Format: date-time
+             * @description When the address, the alarms and the backups were last looked at. Only an install on AWS does.
+             */
+            checked_at?: string | null;
+            /** @description The first step that is neither done nor left for later. */
+            next?: string | null;
+            steps: components["schemas"]["SetupStep"][];
+        };
+        SetupCopy: {
+            name: string;
+            value: string;
+        };
+        SetupLater: {
+            /** Format: date-time */
+            at: string;
+            by?: string | null;
+        };
+        /** @description How many steps are left that nobody put off, and whether every one is settled. */
+        SetupLeft: {
+            finished: boolean;
+            /** Format: int32 */
+            left: number;
+        };
+        SetupStep: {
+            /** @description Such as `address` or `club`. */
+            code: string;
+            /** @description What has to be put in somewhere else, letter by letter. */
+            copy: components["schemas"]["SetupCopy"][];
+            /** @description What was found. */
+            found: string;
+            /** @description Whether it has waited longer than it usually takes. */
+            late: boolean;
+            later?: components["schemas"]["SetupLater"] | null;
+            /** @description Whether you may do it yourself. */
+            may: boolean;
+            /** @description How to go on, or how to mend it. */
+            mend?: string | null;
+            /** @description Whether the first page still speaks of it. */
+            on_today: boolean;
+            /** @description What to do when it does not come. */
+            otherwise?: string | null;
+            /** @description The part of the step to go on with, where it has more than one. */
+            part?: string | null;
+            /** @description `done`, `todo`, `waiting` for somebody or something, `wrong`, `unknown`, or `not_yet` when this Harbor cannot do it yet. */
+            state: string;
+            /** @description How long it takes, where that is known. */
+            takes?: string | null;
+            /** @description Who can do it. */
+            who: string;
         };
         ShareChange: {
             /** Format: int64 */
@@ -26676,6 +26786,83 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSetupSteps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Setup"];
+                };
+            };
+        };
+    };
+    checkSetupSteps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    leaveSetupStep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                step: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveStep"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Setup"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
