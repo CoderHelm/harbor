@@ -44,10 +44,10 @@ function Those({ club }: { club: Schemas["Club"] }) {
   const named = month(b.next_month, true), onTop = hasNext(b.by_itself, live);
   const more = can("billing.write") && <Menu label="More" look="button plain icon-only" words={<Icon name="more" size={18} />} items={[{ name: "Compare with another system", do: () => ask_(true) }]} />;
   return (
-    <Page title="Billing runs" about={club.name} actions={can("billing.write") &&
+    <Page title="Billing runs" about={club.name} actions={can("billing.write") && !onTop &&
       <>
         {!live && !itself && <Button kind="main" busy={look.isPending} onClick={() => ask_(false)}>Work out {named}</Button>}
-        {!onTop && more}
+        {more}
       </>
     }>
       <WhoCan to={live ? "compare a month with another system" : `work out ${named}`} needs={["billing.write"]} club={club.id} />
