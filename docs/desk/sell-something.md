@@ -42,13 +42,13 @@ With several clubs in sight, **Stock** opens on what runs low, and what is missi
 
 ## Say how this club can be paid
 
-Under **Sales**, **Ways to pay**, press **Switch on** beside each way this club takes.
+Whoever may manage doors, entry and what is sold opens **Sales**, **Ways to pay** and presses **Switch on** beside each way this club takes.
 
 ## What can go wrong
 
 | What it says | What to do |
 | --- | --- |
-| No way to pay is switched on for this desk. | Switch one on under **Sales**, **Ways to pay**. |
+| No way to pay is switched on for this desk. | A manager switches one on under **Sales**, **Ways to pay**. |
 | Payment already taken | The same sum was taken from them a few minutes ago. Look at their bills before you take it again. |
 | Nothing is for sale yet. | Add an item under **Front desk**, **Stock**. |
 | None left | The count says there are none. If there are, open the item under **Stock** and press **Change the count**. |
