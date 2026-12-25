@@ -281,8 +281,9 @@ async fn suggestions(db: &mut PgConnection, sees: &Option<Vec<Uuid>>, all: &[Ses
         busy.entry(who).or_default().push(Filled { from, to, club });
     }
     let taught: Vec<(Uuid, Uuid, Uuid, i64)> = sqlx::query_as(
-        "SELECT st.instructor_id, s.activity_id, s.club_id, count(*) FROM bookings.session s JOIN bookings.session_staff st ON st.session_id = s.id AND st.removed_at IS NULL
-         WHERE s.club_id = ANY($1) AND s.activity_id = ANY($2) AND s.on_date >= current_date - 57 AND s.starts_at BETWEEN now() - interval '56 days' AND now()
+        "SELECT st.instructor_id, s.activity_id, s.club_id, count(*) FROM (SELECT id, platform.today(id) AS today FROM platform.club WHERE id = ANY($1) OFFSET 0) c
+         JOIN bookings.session s ON s.club_id = c.id AND s.on_date >= c.today - 57 JOIN bookings.session_staff st ON st.session_id = s.id AND st.removed_at IS NULL
+         WHERE s.activity_id = ANY($2) AND s.starts_at BETWEEN now() - interval '56 days' AND now()
            AND s.state = 'published' AND st.role <> 'assistant' GROUP BY 1, 2, 3",
     )
     .bind(&clubs)
