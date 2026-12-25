@@ -35,6 +35,7 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 | Credit is given as goodwill | `goodwill` | `credit` |
 | A gift card is used | `gift_cards` | `receivable`, `credit` |
 | A debt is given up | `write_offs` | `receivable` |
+| A credit note takes off what was written off | the account of the line, `tax` | `write_offs` |
 | A payment is disputed | `disputes` | `clearing` |
 
 **Billing** then **Settings** shows each account with its balance. The journal by account and day can be taken out as CSV, from the screen or `GET /v1/billing/journal.csv`.
@@ -71,7 +72,7 @@ What a membership costs is worked out in one place, `harbor_core::membership`, f
 - The plan and each extra have their own billed days in `billed_days`, and the database refuses a day it has already.
 - Something owed once, such as the price of leaving early, has no days. Its record is the invoice line: `once_key` is `once:` and the id of the change that led to it, and no two lines can have the same one.
 - A fee for a late cancel or a no show is on the next bill of whoever pays for the membership the person came with, whatever month the class was in. Somebody without a membership gets a bill of their own, and a company never pays the fee of its staff. Its record is the invoice line too, with `booking:` and the id of the booking. The club chooses the income account and the tax.
-- Staff can let such a fee go with a reason, `POST /v1/bookings/{id}/waive-fee`. When it was billed already, a credit note takes exactly that line and its tax off, once.
+- Staff can let such a fee go with a reason, `POST /v1/bookings/{id}/waive-fee`. When it was billed already, a credit note takes exactly that line and its tax off, once. While the payment for that bill is disputed or on its way back, the fee is let go and stays listed with the reason until somebody gives it back.
 - A fee from before Harbor began to charge for a club or a person is never billed by itself, nor one of a payer whom another system charges again. This goes by the moment it happened, also on the day itself, while dues go by the day. `platform.may_charge_for` says so and `platform.why_not_charged` says why. These stay listed with the reason until somebody bills them once, `POST /v1/bookings/{id}/bill-fee` with a yes that the other system did not charge them, or lets them go.
 - A run looks one month back for days nobody was billed for. Anything older is shown to a person and not billed.
 - Days that were billed stay billed. If a change makes them cost something else afterwards, the next run bills the difference, as the next section says.
@@ -274,6 +275,7 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 - A promise to pay holds the steps back until its day has passed.
 - Paying ends the debt and lifts the block at once.
 - A debt is written off only when somebody other than the person who asked approves it.
+- What was written off was never paid, so a credit note on that bill never gives it back. The write off gets smaller first, and only what was really paid for the bill becomes account credit. Money that a card holder disputes, or that a refund on its way takes back, does not become credit until that has ended. The invoice says how much can come off now, and why the rest has to wait.
 - **Who owes is one number.** Today, Members and Owed count the same people: everybody with an account that has something unpaid, at the club it is owed to. What is not due yet counts too, and account credit does not, because it pays what is owed as soon as it is given. Somebody who owes at two clubs is one person with two lines. Companies are counted beside the people. The database keeps one row for each of them, written together with what changed it, so that the list is as fast with sixty thousand as with ten. It is only for lists and counts. What is charged, held back or written to somebody is asked of the ledger itself. Once a day every row is compared with the ledger, and one that differs is put right and written to the log as an error.
 - Owed also lists whoever is not being collected from yet, and says why: the day it is due, a payment on its way, a billing run that is not finished, the day the steps begin, or that Harbor may not charge them. The other views, such as Refused, hold only what is being collected.
 - An unpaid bill is not added to the next billing run. The steps collect it.

@@ -3,7 +3,7 @@ import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { useZone } from "../../club";
-import { date, dayIn, moment, money } from "../../format";
+import { date, dayIn, local, moment, money } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
 import { howMuch } from "./share";
@@ -98,8 +98,8 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
           {a.booking_fees.some((f) => f.reason === "not_billed") && <p className="quiet">Fees that are not billed yet come with the next bill.</p>}
           {!a.booking_fees.some((f) => settles(can, f.reason)) && <WhoCan to="let a fee go" needs={["bookings.write"]} club={a.club_id} />}
           <Facts rows={a.booking_fees.map((f) => [date(f.on), (
-            <span key={f.booking_id} className="method"><span>{money(f.amount_minor, c)}<small>{f.what}, {f.missed ? "did not come" : "cancelled late"}{a.person_id !== f.person_id && `, ${f.person}`}</small>{f.reason !== "not_billed" && <small><Problem>{feeWords[f.reason]}</Problem></small>}</span>
-              {settles(can, f.reason) && <span className="links"><TextButton onClick={() => setWaiving(f)}>{f.reason === "give_back" ? "Give it back" : f.reason === "not_billed" ? "Let it go" : "Settle it"}</TextButton></span>}</span>
+            <span key={f.booking_id} className="method"><span>{money(f.amount_minor, c)}<small>{f.what}, {f.missed ? "did not come" : "cancelled late"}{a.person_id !== f.person_id && `, ${f.person}`}</small>{f.waits ? <>{feeWords[f.reason]}<small>{local(f.waits)}</small></> : f.reason !== "not_billed" && <small><Problem>{feeWords[f.reason]}</Problem></small>}</span>
+              {settles(can, f.reason) && !f.waits && <span className="links"><TextButton onClick={() => setWaiving(f)}>{f.reason === "give_back" ? "Give it back" : f.reason === "not_billed" ? "Let it go" : "Settle it"}</TextButton></span>}</span>
           )])} />
         </Section>
       )}
@@ -133,7 +133,7 @@ const finishedWords: Record<string, string> = {
 /** Why a fee is listed. */
 export const feeWords: Record<string, string> = {
   not_billed: "Not billed", before_harbor: "From before Harbor charged here", went_back: "The payer went back to the other system before it was billed",
-  theirs: "Another system charges this payer", give_back: "Billed, and not owed any more",
+  theirs: "Another system charges this payer", give_back: "Not owed any more, still on the bill",
 };
 
 /** Whether somebody may do anything about a fee, which depends on whether it was billed. */
@@ -162,6 +162,7 @@ export function SettleFee({ fee: f, club, currency, onClose }: { fee: Schemas["B
 function WaiveFee({ fee: f, currency, onClose }: { fee: Schemas["BookingFee"]; currency: string; onClose: () => void }) {
   const [reason, setReason] = useState(""), billed = f.reason === "give_back";
   const waive = useDo((_: void, key) => sure(() => api.POST("/v1/bookings/{id}/waive-fee", { params: { path: { id: f.booking_id } }, headers: key, body: { reason } })), () => { toast(billed ? "Given back." : "The fee is let go."); onClose(); });
+  if (f.waits) return <Dialog title={`${money(f.amount_minor, currency)} cannot be given back yet`} onClose={onClose}><p>{f.person}, {f.what} on {date(f.on)}.</p><p>{local(f.waits)}</p><p>The fee stays in this list until somebody gives it back.</p><footer><Button onClick={onClose}>Close</Button></footer></Dialog>;
   return (
     <Dialog title={billed ? `Give back ${money(f.amount_minor, currency)}?` : `Let the fee of ${money(f.amount_minor, currency)} go?`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!waive.isPending) waive.mutate(); }}>
