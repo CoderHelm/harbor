@@ -122,6 +122,9 @@ test("a balance that did not come in waits for a decision", async () => {
   const lost = section("Balances not imported")(page);
   await expect(lost.getByText("1 balance waits for a decision, and the club cannot switch before that.")).toBeVisible({ timeout: 30_000 });
   await fine("balances", { part: section("Balances not imported") });
+  await page.setViewportSize({ width: 390, height: 900 });
+  expect((await lost.getByRole("rowheader").first().boundingBox())!.width).toBeGreaterThan(140);
+  await page.setViewportSize({ width: 1200, height: 860 });
   await lost.getByRole("button", { name: /^Decide/ }).click();
   await page.getByRole("dialog").getByRole("radio", { name: "Enter manually" }).check();
   await page.getByRole("dialog").getByLabel("Which way").selectOption({ label: "They have credit" });
