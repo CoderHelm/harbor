@@ -17313,6 +17313,82 @@
         }
       }
     },
+    "/v1/roles/{id}/directory": {
+      "put": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Say whether a role needs the company directory. Someone who came in another way keeps their other roles.",
+        "operationId": "changeRoleDirectory",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleDirectory"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Role"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/run-by": {
       "get": {
         "tags": [
@@ -18591,80 +18667,30 @@
         }
       }
     },
-    "/v1/setup": {
-      "get": {
-        "tags": [
-          "Setup"
-        ],
-        "summary": "Every step of setting Harbor up, and how each one stands now.",
-        "operationId": "readSetupSteps",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Setup"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/setup/look": {
+    "/v1/sign-in/emergency/read": {
       "post": {
         "tags": [
-          "Setup"
+          "Administration"
         ],
-        "summary": "Look at the address, the alarms and the backups again. AWS is asked once a minute at most, whoever asks. The answer comes under a later `checked_at`.",
-        "operationId": "checkSetupSteps",
-        "responses": {
-          "202": {},
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/setup/steps/{step}": {
-      "put": {
-        "tags": [
-          "Setup"
-        ],
-        "summary": "Leave a step for later, or take it up again.",
-        "operationId": "leaveSetupStep",
-        "parameters": [
-          {
-            "name": "step",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+        "summary": "Mark what happened with the emergency account as read, up to this one. Other administrators still see it.",
+        "operationId": "readEmergencyNotices",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LeaveStep"
+                "$ref": "#/components/schemas/EmergencyRead"
               }
             }
           },
           "required": true
         },
         "responses": {
-          "200": {
+          "204": {},
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Setup"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -18937,6 +18963,65 @@
         }
       }
     },
+    "/v1/sign-in/providers/{id}/invitations": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Let people who already have an account come in with this directory. It finds them by the email it says is theirs, once.",
+        "operationId": "inviteToDirectory",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryInvitations"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryInvited"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/sign-in/providers/{id}/off": {
       "post": {
         "tags": [
@@ -19006,6 +19091,91 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/rule": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Who has to sign in with the company directory, and who can still come in when it does not work.",
+        "operationId": "readSignInRule",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInRule"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Change who has to sign in with the company directory. It takes an administrator who signed in with it a moment ago.",
+        "operationId": "saveSignInRule",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInRuleChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInRule"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "content": {
               "application/json": {
                 "schema": {
@@ -26346,6 +26516,39 @@
           }
         }
       },
+      "DirectoryInvitations": {
+        "type": "object",
+        "properties": {
+          "staff": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Left out for everyone who has no way in with a directory."
+          }
+        }
+      },
+      "DirectoryInvited": {
+        "type": "object",
+        "required": [
+          "invited",
+          "more"
+        ],
+        "properties": {
+          "invited": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Whether there are more. Send the same again with a new key."
+          }
+        }
+      },
       "DisputeRow": {
         "type": "object",
         "required": [
@@ -26469,6 +26672,63 @@
             "type": "integer",
             "format": "int32",
             "description": "Send this in `If-Match` to save. It no longer fits if anything changed in between."
+          }
+        }
+      },
+      "EmergencyNotice": {
+        "type": "object",
+        "description": "Something about the emergency account that every administrator should know.",
+        "required": [
+          "id",
+          "what",
+          "name",
+          "by",
+          "own",
+          "used_before",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": "string",
+            "description": "Who did it."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "The emergency administrator."
+          },
+          "own": {
+            "type": "boolean",
+            "description": "Whether it was you."
+          },
+          "used_before": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How often this account signed in for an emergency before."
+          },
+          "what": {
+            "type": "string",
+            "description": "`signed_in`, `second_step_reset` or `rule_off`."
+          }
+        }
+      },
+      "EmergencyRead": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The newest one that was on the page."
           }
         }
       },
@@ -29919,18 +30179,6 @@
               "string",
               "null"
             ]
-          }
-        }
-      },
-      "LeaveStep": {
-        "type": "object",
-        "required": [
-          "later"
-        ],
-        "properties": {
-          "later": {
-            "type": "boolean",
-            "description": "True to leave it for later, false to take it up again."
           }
         }
       },
@@ -37656,11 +37904,19 @@
         "required": [
           "code",
           "name",
-          "settings"
+          "settings",
+          "events"
         ],
         "properties": {
           "code": {
             "type": "string"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What to choose for the address that takes the notices, by the provider's own names. Empty when its guide says more."
           },
           "name": {
             "type": "string"
@@ -40279,6 +40535,8 @@
           "offered_away",
           "people",
           "groups",
+          "needs_directory",
+          "without_directory",
           "version"
         ],
         "properties": {
@@ -40300,6 +40558,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "needs_directory": {
+            "type": "boolean",
+            "description": "Whether it counts only for someone who signed in with the company directory."
           },
           "offered": {
             "type": "array",
@@ -40329,6 +40591,11 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          },
+          "without_directory": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of those who hold it by name have no way in with a directory."
           }
         }
       },
@@ -40343,12 +40610,25 @@
           }
         }
       },
+      "RoleDirectory": {
+        "type": "object",
+        "required": [
+          "needs_directory"
+        ],
+        "properties": {
+          "needs_directory": {
+            "type": "boolean",
+            "description": "True makes the role count only for someone who signed in with the company directory."
+          }
+        }
+      },
       "RoleHeld": {
         "type": "object",
         "required": [
           "id",
           "name",
           "by_group",
+          "waits",
           "clubs"
         ],
         "properties": {
@@ -40377,6 +40657,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "waits": {
+            "type": "boolean",
+            "description": "Whether it waits, because it needs the company directory and they have not signed in with it."
           }
         }
       },
@@ -41597,6 +41881,9 @@
           "email",
           "kind",
           "permissions",
+          "emergency",
+          "waiting_roles",
+          "notices",
           "coach"
         ],
         "properties": {
@@ -41606,6 +41893,10 @@
           },
           "email": {
             "type": "string"
+          },
+          "emergency": {
+            "type": "boolean",
+            "description": "Whether this is the emergency administrator, who can only repair how staff sign in."
           },
           "expires_at": {
             "type": [
@@ -41633,6 +41924,13 @@
           "name": {
             "type": "string"
           },
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmergencyNotice"
+            },
+            "description": "What happened with the emergency account since this administrator last read it."
+          },
           "permissions": {
             "type": "object",
             "description": "Each permission held, with the clubs it is held at. Null is every club.",
@@ -41658,23 +41956,19 @@
             "format": "date-time",
             "description": "Until when the most serious actions need no new sign in."
           },
-          "setup": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/SetupLeft",
-                "description": "How far this Harbor is set up, only for somebody who may do it. Null also until it is known."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "team": {
             "type": [
               "string",
               "null"
             ],
             "description": "The name of the team, on a server that holds many."
+          },
+          "waiting_roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Roles this person holds that count only after a sign in with the company directory."
           },
           "way": {
             "oneOf": [
@@ -42371,179 +42665,6 @@
           }
         }
       },
-      "Setup": {
-        "type": "object",
-        "required": [
-          "steps",
-          "can_look"
-        ],
-        "properties": {
-          "can_look": {
-            "type": "boolean",
-            "description": "Whether you can ask for another look at them."
-          },
-          "checked_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "description": "When the address, the alarms and the backups were last looked at. Only an install on AWS does."
-          },
-          "next": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The first step that is neither done nor left for later."
-          },
-          "steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SetupStep"
-            }
-          }
-        }
-      },
-      "SetupCopy": {
-        "type": "object",
-        "required": [
-          "name",
-          "value"
-        ],
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "value": {
-            "type": "string"
-          }
-        }
-      },
-      "SetupLater": {
-        "type": "object",
-        "required": [
-          "at"
-        ],
-        "properties": {
-          "at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "by": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "SetupLeft": {
-        "type": "object",
-        "description": "How many steps are left that nobody put off, and whether every one is settled.",
-        "required": [
-          "left",
-          "finished"
-        ],
-        "properties": {
-          "finished": {
-            "type": "boolean"
-          },
-          "left": {
-            "type": "integer",
-            "format": "int32"
-          }
-        }
-      },
-      "SetupStep": {
-        "type": "object",
-        "required": [
-          "code",
-          "state",
-          "found",
-          "late",
-          "copy",
-          "who",
-          "may",
-          "on_today"
-        ],
-        "properties": {
-          "code": {
-            "type": "string",
-            "description": "Such as `address` or `club`."
-          },
-          "copy": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SetupCopy"
-            },
-            "description": "What has to be put in somewhere else, letter by letter."
-          },
-          "found": {
-            "type": "string",
-            "description": "What was found."
-          },
-          "late": {
-            "type": "boolean",
-            "description": "Whether it has waited longer than it usually takes."
-          },
-          "later": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/SetupLater",
-                "description": "Somebody left it for later."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "may": {
-            "type": "boolean",
-            "description": "Whether you may do it yourself."
-          },
-          "mend": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "How to go on, or how to mend it."
-          },
-          "on_today": {
-            "type": "boolean",
-            "description": "Whether the first page still speaks of it."
-          },
-          "otherwise": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "What to do when it does not come."
-          },
-          "part": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The part of the step to go on with, where it has more than one."
-          },
-          "state": {
-            "type": "string",
-            "description": "`done`, `todo`, `waiting` for somebody or something, `wrong`, `unknown`, or `not_yet` when this Harbor cannot do it yet."
-          },
-          "takes": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "How long it takes, where that is known."
-          },
-          "who": {
-            "type": "string",
-            "description": "Who can do it."
-          }
-        }
-      },
       "ShareChange": {
         "type": "object",
         "required": [
@@ -42964,12 +43085,27 @@
         "type": "object",
         "required": [
           "ways",
-          "links"
+          "links",
+          "not_answering"
         ],
         "properties": {
+          "emergency": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How the emergency administrator comes in, where staff use the company directory only: `password` or `link`."
+          },
           "links": {
             "type": "boolean",
             "description": "Whether one time links are used here."
+          },
+          "not_answering": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of directories that do not answer at the moment."
           },
           "team": {
             "type": [
@@ -42984,6 +43120,73 @@
               "$ref": "#/components/schemas/Way"
             },
             "description": "The ways that are on, in the order to show them."
+          }
+        }
+      },
+      "SignInRule": {
+        "type": "object",
+        "required": [
+          "directory_only",
+          "can_be_emergency",
+          "needs_emergency",
+          "has_directory",
+          "left_out"
+        ],
+        "properties": {
+          "can_be_emergency": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StaffName"
+            },
+            "description": "Administrators who could be that one: each has signed in with a password before."
+          },
+          "directory_only": {
+            "type": "boolean",
+            "description": "Whether staff come in with the company directory only."
+          },
+          "emergency": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StaffName",
+                "description": "The one administrator who can still come in with a password."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_directory": {
+            "type": "boolean",
+            "description": "Whether a directory is on."
+          },
+          "left_out": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many people could not sign in under the rule, the emergency administrator left out. The staff list names them with\n`where=only_password:is:yes`."
+          },
+          "needs_emergency": {
+            "type": "boolean",
+            "description": "Whether an emergency administrator has to stay named, because of this rule or because the role that can do everything needs the directory."
+          }
+        }
+      },
+      "SignInRuleChange": {
+        "type": "object",
+        "required": [
+          "directory_only"
+        ],
+        "properties": {
+          "directory_only": {
+            "type": "boolean",
+            "description": "True lets staff come in with the company directory only, and signs everybody out who came in another way."
+          },
+          "emergency_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The administrator who can still come in with a password."
           }
         }
       },
@@ -43463,6 +43666,7 @@
           "roles",
           "group_roles",
           "ways",
+          "has_directory",
           "added_at",
           "open_sessions",
           "version"
@@ -43481,6 +43685,10 @@
               "$ref": "#/components/schemas/Grant"
             },
             "description": "Roles that come from directory groups."
+          },
+          "has_directory": {
+            "type": "boolean",
+            "description": "Whether one of these is a company directory that is on. A role that needs one waits without it."
           },
           "id": {
             "type": "string",
@@ -43550,6 +43758,26 @@
             "items": {
               "$ref": "#/components/schemas/StaffWay"
             }
+          }
+        }
+      },
+      "StaffName": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -43625,6 +43853,7 @@
           "email",
           "status",
           "roles",
+          "ways",
           "version"
         ],
         "properties": {
@@ -43679,6 +43908,13 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          },
+          "ways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StaffWay"
+            },
+            "description": "The ways they have signed in, the first one first."
           }
         }
       },
