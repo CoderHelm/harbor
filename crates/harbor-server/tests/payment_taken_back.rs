@@ -271,3 +271,51 @@ async fn a_notice_after_the_time_is_over_counts_once_before_and_after_the_decisi
         }
     }
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_pages_of_what_needs_a_look_leave_nobody_out(pool: PgPool) {
+    let w = billing_help::club(app(pool.clone()), "pages", &["silent"; 7]).await;
+    w.billed().await;
+    let mut ids = Vec::new();
+    for n in 0..7 {
+        ids.push(w.last(n).await.0);
+    }
+    // Two that nobody has to look at, one of them on its way since yesterday.
+    for n in [0, 1, 2, 3] {
+        told(&w, paid(ids[n], PRICE)).await;
+    }
+    for n in [1, 2] {
+        told(&w, named(ids[n], "capture", PRICE, "open")).await;
+    }
+    sqlx::query("UPDATE billing.dispute SET created_at = created_at - interval '11 days'").execute(&w.pool).await.unwrap();
+    for (n, set) in [
+        (1, "look = 'Look at it.'"),
+        (2, "look = NULL"),
+        (3, "look = 'Look at it.'"),
+        (4, "state = 'pending', look = NULL, created_at = now() - interval '11 days'"),
+        (5, "state = 'unknown', provider_ref = NULL, look = NULL, created_at = now() - interval '3 days'"),
+        (6, "state = 'pending', look = NULL, created_at = now() - interval '1 day'"),
+    ] {
+        let sql = format!("UPDATE billing.payment SET {set} WHERE id = $1");
+        sqlx::query(sqlx::AssertSqlSafe(sql)).bind(ids[n]).execute(&w.pool).await.unwrap();
+    }
+    let mut expected = ids[1..6].to_vec();
+    expected.sort_unstable_by(|a, b| b.cmp(a));
+    let list = format!("/v1/payments?club_id={}&state=look", w.club);
+    for limit in 1..=5 {
+        let (mut seen, mut after) = (Vec::new(), String::new());
+        loop {
+            let page = w.get(&format!("{list}&limit={limit}{after}")).await;
+            seen.extend(page["payments"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().parse::<Uuid>().unwrap()));
+            let Some(next) = page["next"].as_str() else { break };
+            after = format!("&after={next}");
+        }
+        assert!(seen == expected, "{limit} on a page");
+    }
+    for n in 0..7 {
+        let page = w.get(&format!("{list}&limit=1&account_id={}", w.accounts[n])).await;
+        let found = page["payments"].as_array().unwrap().first().map(|p| p["id"] == json!(ids[n]));
+        assert_eq!(found, (1..6).contains(&n).then_some(true), "payer {n}");
+        assert!(page["next"].is_null(), "payer {n}");
+    }
+}

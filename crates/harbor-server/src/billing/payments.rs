@@ -2564,6 +2564,23 @@ fn rows() -> String {
     )
 }
 
+/// Picks the page before anything is joined to it. With one payer or a search the page is only known afterwards, so then it picks all of them.
+fn needs_a_look() -> String {
+    let at = "($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) AND ($7::uuid IS NULL OR p.id < $7)";
+    let late = late();
+    let on_its_way = ON_ITS_WAY_AT_MOST.num_hours();
+    let no_answer = asks_for(Some("adyen"), false).min(NO_ANSWER).num_hours();
+    // The age stands beside `late` once more because only then the index on it is used.
+    format!(
+        "WHERE p.id IN (
+           SELECT p.id FROM billing.payment p WHERE p.look IS NOT NULL AND {at}
+           UNION SELECT p.id FROM billing.payment p WHERE p.state = 'pending' AND p.created_at < now() - interval '{on_its_way} hours' AND {late} AND {at}
+           UNION SELECT p.id FROM billing.payment p WHERE p.state IN ('sent', 'unknown') AND p.created_at < now() - interval '{no_answer} hours' AND {late} AND {at}
+           UNION SELECT p.id FROM billing.dispute x JOIN billing.payment p ON p.id = x.payment_id WHERE x.state = 'open' AND x.provider_ref LIKE 'capture:%' AND {COLLECTS_UNTIL} <= now() AND {at}
+           ORDER BY id DESC LIMIT CASE WHEN $3::uuid IS NULL AND $6::text IS NULL THEN $8 END)"
+    )
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct PaymentPage {
     pub payments: Vec<PaymentRow>,
@@ -2587,17 +2604,19 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Paymen
         Some(_) => return Err(Error::invalid("state", "That is not something payments can be filtered by.")),
     };
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
+    let look = q.state.as_deref() == Some("look");
     let sql = format!(
-        "SELECT * FROM ({}) x WHERE ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR club_id = $2) AND ($3::uuid IS NULL OR account_id = $3) AND ($4::text[] IS NULL OR state = ANY($4))
+        "SELECT * FROM ({} {}) x WHERE ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR club_id = $2) AND ($3::uuid IS NULL OR account_id = $3) AND ($4::text[] IS NULL OR state = ANY($4))
          AND (NOT $5 OR look IS NOT NULL OR late OR collects_until <= now()) AND ($6::text IS NULL OR lower(payer) LIKE $6 OR lower(reference) LIKE $6) AND ($7::uuid IS NULL OR id < $7) ORDER BY id DESC LIMIT $8",
-        rows()
+        rows(),
+        if look { needs_a_look() } else { String::new() }
     );
     let mut payments: Vec<PaymentRow> = sqlx::query_as(fixed(sql))
         .bind(&clubs)
         .bind(q.club_id)
         .bind(q.account_id)
         .bind(&states)
-        .bind(q.state.as_deref() == Some("look"))
+        .bind(look)
         .bind(&search)
         .bind(q.after)
         .bind(limit + 1)
