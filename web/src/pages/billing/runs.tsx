@@ -67,6 +67,7 @@ function waiting(b: Schemas["Waits"] & { currency: string; left_out: Schemas["Le
   const all: { say: string; to: string; more?: string; n: number }[] = [
     { n: b.debts, say: n(b.debts, "payer owes money", "payers owe money"), more: money(b.debts_minor, b.currency), to: "/owed" },
     ...b.left_out.map((l) => ({ n: l.payers, say: `${n(l.payers, "payer was", "payers were")} not billed for ${month(l.month)}`, to: `/billing/${l.run_id}?state=held` })),
+    { n: b.answer_soon, say: `${n(b.answer_soon, "dispute", "disputes")} to answer within three days`, to: "/owed?filter=decide" },
     { n: b.needs_person, say: n(b.needs_person, "payer needs a call", "payers need a call"), to: "/owed?filter=person" },
     { n: b.decide, say: n(b.decide, "payment to decide on", "payments to decide on"), to: "/owed?filter=decide" },
     { n: b.write_offs, say: n(b.write_offs, "write off to approve", "write offs to approve"), to: "/owed?filter=write_off" },
@@ -80,5 +81,5 @@ function waiting(b: Schemas["Waits"] & { currency: string; left_out: Schemas["Le
 function Waiting({ overview: b }: { overview: Schemas["BillingOverview"] }) {
   const rows = waiting(b).filter((r) => r.n > 0);
   if (!rows.length) return <p className="quiet">Nothing right now.</p>;
-  return <List label="Needs attention" rows={rows} id={(r) => r.to} name={(r) => r.say} to={(r) => r.to} columns={[{ name: "Amount", right: true, phone: true, cell: (r) => r.more ?? <span className="link" aria-hidden="true">View</span> }]} />;
+  return <List label="Needs attention" rows={rows} id={(r) => r.say} name={(r) => r.say} to={(r) => r.to} columns={[{ name: "Amount", right: true, phone: true, cell: (r) => r.more }]} />;
 }

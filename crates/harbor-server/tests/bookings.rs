@@ -4,6 +4,9 @@
 mod common;
 mod town;
 
+use std::collections::BTreeMap;
+
+use common::{Client, Reply};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -14,61 +17,94 @@ use uuid::Uuid;
 /// One rush at a time, so that all of them fit into the connections a database allows.
 static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Every person asks for the same thing in the same moment, over forty connections. Answers how each was told.
-async fn rush(pool: &PgPool, t: &mut Town, options: PgConnectOptions, asks: Vec<Value>) -> Vec<(u16, Value)> {
-    let _one = ONE.lock().await;
-    let wide = PgPoolOptions::new().max_connections(40).acquire_timeout(std::time::Duration::from_secs(120)).connect_with(options).await.unwrap();
-    let narrow = std::mem::replace(&mut t.app.pool, wide.clone());
-    t.staff.app.pool = wide.clone();
-    let many = asks.len();
-    let answers = futures_util::stream::iter(asks)
-        .map(|body| async { t.post("/v1/bookings", body).await })
-        .buffer_unordered(many)
-        .map(|r| (r.status.as_u16(), r.body))
-        .collect::<Vec<_>>()
-        .await;
-    t.app.pool = narrow;
-    t.staff.app.pool = pool.clone();
-    wide.close().await;
-    answers
+/// How many can be at it in one moment, and how many come. Never more than that reach for a place at once, so the others only wait.
+const AT_ONCE: u32 = 40;
+const CROWD: i32 = 200;
+
+/// Whoever is told to come back does, as the docs say: after a while, with the same key.
+async fn until_told(t: &Town, body: &Value) -> Reply {
+    let key = Uuid::now_v7().to_string();
+    for _ in 0..60 {
+        let mut client = Client::new(&t.app).with("idempotency-key", &key);
+        client.headers.extend(t.staff.headers.clone());
+        let r = client.send("POST", "/v1/bookings", Some(body.clone())).await;
+        assert!(r.status != 500, "a fault in Harbor: {}", r.body);
+        if !r.headers.contains_key("retry-after") {
+            return r;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    panic!("never got an answer about {body}")
 }
 
-fn counted(answers: &[(u16, Value)], status: u16) -> usize {
-    answers.iter().filter(|a| a.0 == status).count()
+/// Everybody asks for something of one session. It is held until every connection waits for it, so on any machine they all
+/// reach for the same place. Answers how many were told what, by status and type.
+async fn rush(pool: &PgPool, t: &mut Town, options: PgConnectOptions, session: &Value, asks: Vec<Value>) -> BTreeMap<String, usize> {
+    let _one = ONE.lock().await;
+    let wide = PgPoolOptions::new().max_connections(AT_ONCE).acquire_timeout(std::time::Duration::from_secs(120)).connect_with(options).await.unwrap();
+    let narrow = std::mem::replace(&mut t.app.pool, wide.clone());
+    let mut held = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM bookings.session WHERE id = $1::text::uuid FOR UPDATE").bind(id(session)).execute(&mut *held).await.unwrap();
+    let all_wait = async {
+        let waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        let mut most = 0;
+        for _ in 0..600 {
+            sqlx::query("SELECT pg_stat_clear_snapshot()").execute(&mut *held).await.unwrap();
+            most = most.max(sqlx::query_scalar::<_, i64>(waiting).fetch_one(&mut *held).await.unwrap());
+            if most == i64::from(AT_ONCE) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        held.rollback().await.unwrap();
+        most
+    };
+    let (many, town) = (asks.len(), &*t);
+    let answers = futures_util::stream::iter(asks).map(|body| async move { until_told(town, &body).await }).buffer_unordered(many).collect::<Vec<_>>();
+    let (most, answers) = tokio::join!(all_wait, answers);
+    assert_eq!(most, i64::from(AT_ONCE), "so many reached for it at the same time");
+    t.app.pool = narrow;
+    wide.close().await;
+    let mut told = BTreeMap::new();
+    for r in answers {
+        *told.entry(format!("{} {}", r.status.as_u16(), r.body["type"].as_str().unwrap_or("booked"))).or_default() += 1;
+    }
+    told
+}
+
+fn told<const N: usize>(all: [(&str, i32); N]) -> BTreeMap<String, usize> {
+    all.map(|(what, many)| (what.to_string(), many as usize)).into()
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_thousand_people_want_the_last_place_and_one_gets_it(options: PgPoolOptions, connect: PgConnectOptions) {
+async fn a_crowd_wants_the_last_place_and_one_gets_it(options: PgPoolOptions, connect: PgConnectOptions) {
     let pool = options.connect_with(connect.clone()).await.unwrap();
     let mut t = Town::new(pool.clone()).await;
     let s = t.add(&at(3, "18:00"), json!({ "capacity": 3, "waitlist_size": 0 })).await;
-    let people = t.members(1_002).await;
+    let people = t.members(CROWD + 2).await;
     for p in &people[..2] {
         t.made("/v1/bookings", json!({ "session_id": s["id"], "person_id": p })).await;
     }
     let asks = people[2..].iter().map(|p| json!({ "session_id": s["id"], "person_id": p })).collect();
-    let answers = rush(&pool, &mut t, connect, asks).await;
-    assert_eq!((answers.len(), counted(&answers, 201), counted(&answers, 409)), (1_000, 1, 999));
-    assert!(answers.iter().filter(|a| a.0 == 409).all(|a| a.1["type"] == "full"), "everyone else is told that it is full");
+    assert_eq!(rush(&pool, &mut t, connect, &s, asks).await, told([("201 booked", 1), ("409 full", CROWD - 1)]));
     assert_eq!(t.read(&s).await["taken"], 3);
     assert_eq!(t.number("SELECT count(*) FROM bookings.booking WHERE state = 'booked'").await, 3);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_thousand_people_want_five_waitlist_places(options: PgPoolOptions, connect: PgConnectOptions) {
+async fn a_crowd_wants_five_waitlist_places(options: PgPoolOptions, connect: PgConnectOptions) {
     let pool = options.connect_with(connect.clone()).await.unwrap();
     let mut t = Town::new(pool.clone()).await;
     let s = t.add(&at(3, "18:00"), json!({ "capacity": 1, "waitlist_size": 5 })).await;
-    let people = t.members(1_000).await;
+    let people = t.members(CROWD).await;
     let asks = people.iter().map(|p| json!({ "session_id": s["id"], "person_id": p, "or_wait": true })).collect();
-    let answers = rush(&pool, &mut t, connect, asks).await;
-    assert_eq!((counted(&answers, 201), counted(&answers, 409)), (6, 994));
+    assert_eq!(rush(&pool, &mut t, connect, &s, asks).await, told([("201 booked", 6), ("409 full", CROWD - 6)]));
     let now = t.read(&s).await;
     assert_eq!((now["taken"].clone(), now["waiting"].clone()), (json!(1), json!(5)));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_thousand_people_want_the_same_bike(options: PgPoolOptions, connect: PgConnectOptions) {
+async fn a_crowd_wants_the_same_bike(options: PgPoolOptions, connect: PgConnectOptions) {
     let pool = options.connect_with(connect.clone()).await.unwrap();
     let mut t = Town::new(pool.clone()).await;
     let ride = t.activity(json!({ "name": "Ride", "picks_spot": true, "capacity": 900 })).await;
@@ -76,11 +112,43 @@ async fn a_thousand_people_want_the_same_bike(options: PgPoolOptions, connect: P
     let room = id(&t.made("/v1/spaces", json!({ "club_id": t.club, "kind": "studio", "name": "Ride Room", "spots": spots })).await);
     let s = t.add(&at(3, "18:00"), json!({ "activity_id": ride, "space_id": room, "capacity": 900 })).await;
     let bike = t.read(&s).await["spots"][6]["id"].clone();
-    let people = t.members(1_000).await;
+    let people = t.members(CROWD).await;
     let asks = people.iter().map(|p| json!({ "session_id": s["id"], "person_id": p, "spot_id": bike })).collect();
-    let answers = rush(&pool, &mut t, connect, asks).await;
-    assert_eq!((counted(&answers, 201), counted(&answers, 409)), (1, 999));
+    assert_eq!(rush(&pool, &mut t, connect, &s, asks).await, told([("201 booked", 1), ("409 conflict", CROWD - 1)]));
     assert_eq!(t.number("SELECT count(*) FROM bookings.booking WHERE spot_id IS NOT NULL").await, 1);
+
+    // In a full class the bike is no reason to turn away somebody who would wait.
+    let small = t.add(&at(4, "18:00"), json!({ "activity_id": ride, "space_id": room, "capacity": 1, "waitlist_size": 1 })).await;
+    let ask = |p: Uuid| json!({ "session_id": small["id"], "person_id": p, "spot_id": bike, "or_wait": true });
+    assert_eq!(t.made("/v1/bookings", ask(people[0])).await["state"], "booked");
+    assert_eq!(t.made("/v1/bookings", ask(people[1])).await["state"], "waiting");
+}
+
+/// Somebody else is at the class and does not let go of it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_is_gone_is_said_at_once_and_a_long_wait_ends_with_come_back(pool: PgPool) {
+    let t = Town::new(pool.clone()).await;
+    let (filled, free) = (t.add(&at(3, "18:00"), json!({ "capacity": 1, "waitlist_size": 0 })).await, t.add(&at(4, "18:00"), json!({})).await);
+    let people = t.members(3).await;
+    t.made("/v1/bookings", json!({ "session_id": filled["id"], "person_id": people[0] })).await;
+    let mut other = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM bookings.session FOR UPDATE").execute(&mut *other).await.unwrap();
+
+    let desk = common::with_key(&t.app, &["bookings.write"]).await.with("idempotency-key", "one press");
+    let ask = |s: &Value, p: usize| Some(json!({ "session_id": s["id"], "person_id": people[p], "or_wait": true }));
+    let begun = std::time::Instant::now();
+    let r = t.post("/v1/bookings", ask(&filled, 1).unwrap()).await;
+    assert_eq!((r.status.as_u16(), &r.body["type"]), (409, &json!("full")), "{}", r.body);
+    // Who has it already hears that, and not that it is full.
+    assert_eq!(t.refused("/v1/bookings", ask(&filled, 0).unwrap(), 409).await, "They are already booked.");
+    assert!(begun.elapsed().as_secs() < 9, "nobody waited for the class");
+
+    let r = desk.send("POST", "/v1/bookings", ask(&free, 2)).await;
+    assert_eq!((r.status.as_u16(), &r.body["type"], r.headers["retry-after"].to_str().unwrap()), (409, &json!("in_use"), "3"), "{}", r.body);
+    assert!(r.body["detail"].as_str().unwrap().contains("Nothing was changed."));
+    other.rollback().await.unwrap();
+    let r = desk.send("POST", "/v1/bookings", ask(&free, 2)).await;
+    assert_eq!((r.status.as_u16(), &r.body["state"]), (201, &json!("booked")), "{}", r.body);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

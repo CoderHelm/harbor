@@ -20,7 +20,7 @@ This makes a record and sells nothing. To sell, see [Sell a membership](../membe
 
 ## Edit a member
 
-1. Open the person and press **Edit details**.
+1. Open the person. Beside **Details**, press **Edit**.
 2. Change the name, the name they go by, the birth date or the home club.
 3. Press **Save changes**. If you change a birth date that was there already, Harbor may ask you to sign in again first.
 

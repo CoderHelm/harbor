@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { problems } from "./readable";
 import { provider } from "./provider";
 import { signIn } from "./sign-in";
 
@@ -10,8 +10,7 @@ async function works(page: Page, what: string) {
   for (const width of [390, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${what} at ${width}`).toBeLessThanOrEqual(0);
-    const { violations } = await new AxeBuilder({ page }).analyze();
-    expect(violations.map((v) => `${what} ${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+    expect((await problems(page)).map((v) => `${what} ${width}: ${v}`)).toEqual([]);
   }
 }
 const unique = Date.now().toString(36);
@@ -48,7 +47,8 @@ test("someone is invited, gets a role at one club, and is turned off", async ({ 
   await expect(page.getByText("turned off access for Iris Vale").first()).toBeVisible();
   await page.setViewportSize({ width: 390, height: 900 });
   await page.reload();
-  await expect(page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Activity" })).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await expect(page.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: "Activity" })).toBeInViewport({ ratio: 1 });
 });
 
 test("a role is copied, changed and deleted", async ({ page }) => {
@@ -94,6 +94,47 @@ test("a permission that is new is offered once", async ({ page }) => {
   await expect(page.getByText("Role saved.")).toBeVisible();
   expect(answered).toContain("memberships.sell");
   await expect(offer).toHaveCount(0);
+});
+
+test("a role that can do more than its work needs gives it back when somebody says so", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/settings/roles");
+  let answered: string[] | undefined;
+  await page.route("**/v1/roles", async (route) => {
+    const got = await route.fetch(), body = await got.json();
+    const desk = body.roles.find((r: { name: string }) => r.name === "Front desk");
+    if (!answered) Object.assign(desk, { permissions: [...desk.permissions, "billing.read", "content.read"], offered_away: ["billing.read", "content.read"] });
+    await route.fulfill({ response: got, json: body });
+  });
+  // The answer is only looked at, so that the role stays as it is for the other tests.
+  await page.route("**/v1/roles/*", async (route) => { answered = route.request().postDataJSON().permissions; await route.fulfill({ status: 200, json: {} }); });
+  await page.reload();
+  const offer = page.getByRole("group", { name: "New for Front desk" });
+  await expect(offer).toContainText("Front desk can do more than this work needs. Take these away?");
+  await expect(offer.getByRole("listitem")).toHaveText(["See billing for the whole club", "See drafts of plans and club hours"]);
+  await works(page, "roles with something to take away");
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.screenshot({ path: `shots/roles-take-away-${width}.png` });
+  }
+  await offer.getByRole("button", { name: "Take away" }).click();
+  await expect(page.getByText("Front desk can no longer: See billing for the whole club, See drafts of plans and club hours.")).toBeVisible();
+  expect(answered).toContain("accounts.read");
+  expect(answered).not.toContain("billing.read");
+  expect(answered).not.toContain("content.read");
+  await expect(offer).toHaveCount(0);
+});
+
+test("what is wrong with a role is said at its field, and the first one has the focus", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/settings/roles/new");
+  await page.getByRole("button", { name: "Add role" }).click();
+  await expect(page.getByText("Give the role a name of up to 80 characters.")).toBeInViewport();
+  await expect(page.getByLabel("Name")).toBeFocused();
+  await page.getByLabel("Name").fill(`Empty ${unique}`);
+  await page.getByRole("button", { name: "Add role" }).click();
+  await expect(page.getByText("Choose at least one thing this role can do.")).toBeInViewport();
+  await expect(page.getByRole("checkbox", { name: "See members and contact details" })).toBeFocused();
 });
 
 test("a key is shown once", async ({ page }) => {
@@ -160,7 +201,7 @@ test("a company directory is connected, tried, turned on and used", async ({ pag
   await page.getByRole("link", { name: `Tidewater ${unique}` }).click();
   await page.getByRole("button", { name: `Remove Tidewater ${unique}` }).click();
   await page.getByRole("dialog").getByRole("button", { name: `Remove Tidewater ${unique}` }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Sign-in" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
   p.close();
 });
 
@@ -173,7 +214,7 @@ test("a locked screen opens with a new sign in and an account shows its sessions
   await expect(page.getByRole("heading", { name: "Harbor is locked" })).toBeVisible();
   const again = await context.newPage();
   await signIn(again);
-  await expect(page.getByRole("heading", { level: 1, name: "Users" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Staff" })).toBeVisible();
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -182,7 +223,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await signIn(page, "priya.santoro@tidewater.example.com", "Priya Santoro");
     // Whoever may only teach comes in on their own day.
     await expect(page).toHaveURL(/\/my-day$/);
-    await expect(page.getByRole("navigation", { name: "Areas" }).getByRole("link")).toHaveCount(1);
+    await expect(page.getByRole("navigation", { name: "Menu" }).getByRole("link")).toHaveCount(1);
     const days = page.getByRole("navigation", { name: "Days" });
     await days.getByRole("button", { name: /, you teach$/ }).last().click();
     const classes = page.getByRole("table", { name: "Your classes" });

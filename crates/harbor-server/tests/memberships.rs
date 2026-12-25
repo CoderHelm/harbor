@@ -555,6 +555,7 @@ async fn someone_at_one_club_learns_nothing_of_another(pool: PgPool) {
         ("GET", "/v1/people/{}/timeline", &ben, Value::Null),
         ("GET", "/v1/people/{}/family", &ben, Value::Null),
         ("GET", "/v1/companies?person_id={}", &ben, Value::Null),
+        ("GET", "/v1/people/{}/company-agreements", &ben, Value::Null),
         ("POST", "/v1/people/{}/blocks", &ben, block(Some(NORTH))),
     ]);
     for rise in &rises {

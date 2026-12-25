@@ -30,11 +30,12 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | Permission | What it allows |
 | --- | --- |
 | `people.read` | See members and contact details |
-| `people.write` | Edit members, families, blocks and companies |
+| `people.write` | Edit members, families and blocks. With `memberships.write` also companies |
 | `memberships.read` | See memberships |
 | `memberships.sell` | Sell and freeze memberships |
 | `memberships.write` | Change terms, prices and end memberships |
-| `billing.read` | See bills and balances |
+| `accounts.read` | See one member's balance, bills and payments, without the provider's numbers and words |
+| `billing.read` | See billing for the whole club, with what `accounts.read` allows |
 | `billing.books` | See the books |
 | `billing.write` | Send bills and take payments, also from a card on file |
 | `billing.refund` | Give money back, up to the limit of the club |
@@ -44,6 +45,7 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `imports.run` | Move data in |
 | `export.read` | Take a copy of everything |
 | `audit.read` | See activity |
+| `reports.read` | See reports about whole clubs. Each also asks for the permission of what it counts, and a list of members for `people.read`. The hours of coaches need this or `schedule.write` |
 | `staff.manage` | See staff and roles |
 | `settings.manage` | See keys and sign-in |
 | `health.read` | See answers about health. Only an administrator can give it to a key |

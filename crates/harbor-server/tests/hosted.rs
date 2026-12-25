@@ -272,9 +272,9 @@ async fn a_visitor_sees_the_invented_pictures_and_adds_their_own(pool: PgPool) {
             assert_eq!(shown(&a.get(&format!("/v1/content/images/{}/{width}", i["id"].as_str().unwrap())).await), size);
         }
     }
-    // As a website shows it, on a page that is published.
-    let pages = a.get("/v1/content?kind=page").await.body["items"].as_array().unwrap().clone();
-    let picture = pages.iter().find_map(|p| p["image"].as_str()).unwrap().to_string();
+    // As a website shows it, with a plan that is published.
+    let plans = a.get("/v1/content?kind=plan").await.body["items"].as_array().unwrap().clone();
+    let picture = plans.iter().filter(|p| p["live"] == true).find_map(|p| p["image"].as_str()).unwrap().to_string();
     for visitor in [&mut a, &mut b] {
         shown(&visitor.get(&format!("/v1/published/images/{picture}/800")).await);
     }

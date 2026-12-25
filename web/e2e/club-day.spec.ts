@@ -90,7 +90,7 @@ async function withoutClubs(page: Page) {
   const there = new Promise<void>((done) => { arrive = done; });
   await page.route((url) => url.pathname === "/v1/clubs", async (route) => { await there; await route.continue(); });
   const offered = async (what: Locator) => {
-    await expect(page.getByRole("navigation", { name: "Areas" }).first()).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Menu" }).first()).toBeVisible();
     return what.first().waitFor({ timeout: 3_000 }).then(() => true, () => false);
   };
   /** Presses as early as the page lets somebody. */
@@ -157,6 +157,9 @@ test.describe("before the clubs are known", () => {
     test("a link to pay ends on the club's day", async ({ page }) => {
       const { debts } = await get<{ debts: { person_id: string | null; in_flight: boolean }[] }>(page, "/v1/billing/debts?limit=100");
       const debt = debts.find((d) => d.person_id && !d.in_flight)!;
+      // They still owe here, also when another test takes their payment meanwhile.
+      const accounts = await get<object[]>(page, `/v1/billing/accounts?person_id=${debt.person_id}`);
+      await page.route((url) => url.pathname === "/v1/billing/accounts", (route) => route.fulfill({ json: accounts.map((a) => ({ ...a, owes_minor: 4900 })) }));
       // The evening of January 7 at every club of the demo, and already the next day in UTC.
       await page.route("**/v1/billing/accounts/*/pay-link", (route) => route.fulfill({ status: 201, json: { url: "https://example.com/pay#secret", amount_minor: 4900, currency: "USD", expires_at: "2031-01-08T02:00:00Z" } }));
       const clubs = await withoutClubs(page);

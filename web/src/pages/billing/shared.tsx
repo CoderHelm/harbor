@@ -18,10 +18,21 @@ export type Sum = Schemas["Sum"];
 export function useDo<A, R>(act: (what: A, key: Key) => Promise<R>, done?: (result: R) => void) {
   const client = useQueryClient();
   return useKept(act, async (result: R) => {
-    await Promise.all(["billing", "person", "people", "audit"].map((k) => client.invalidateQueries({ queryKey: [k] })));
+    await Promise.all(["billing", "person", "people", "list", "audit"].map((k) => client.invalidateQueries({ queryKey: [k] })));
     done?.(result);
   });
 }
+
+/** Whether something was asked for so lately that the provider's answer can still come while somebody looks. */
+export const lately = (at?: string | null) => Boolean(at) && Date.now() - Date.parse(at!) < 180_000;
+/** Accounts are read again while a payment that was just asked for has no answer. */
+export const followed = (all: (Schemas["BillingAccount"] | undefined)[]) => (all.some((a) => a?.debt?.in_flight && lately(a.debt.last_at)) ? 3000 : false);
+
+/** What one person has to pay, at each club. */
+export const useAccounts = (person: string) => useQuery({
+  queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })),
+  refetchInterval: (it) => followed(it.state.data ?? []),
+});
 
 /** What whoever is signed in may do at one club. Null asks for every club. The server checks everything again. */
 export function useCan(club: string | null) {
@@ -30,11 +41,14 @@ export function useCan(club: string | null) {
 }
 export type Can = ReturnType<typeof useCan>;
 
-/** Says who may do something, where somebody would look for the button. Nothing for whoever has the button. */
+/** The words of the roles page for some rights. */
+export const rightsOf = (needs: string[]) => needs.map((n) => `"${right(n)}"`).join(" and ");
+
+/** Says who may do something, where somebody would look for the button. Nothing for whoever has the button, or whose work is not the billing. */
 export function WhoCan({ to, needs, club }: { to: string; needs: string[]; club: string | null }) {
   const known = useSession().data !== undefined, can = useCan(club);
-  if (!known || needs.every(can)) return null;
-  return <p className="quiet">To {to}, ask somebody whose role has {needs.map((n) => `"${right(n)}"`).join(" and ")}{club === null && " at every club"}.</p>;
+  if (!known || needs.every(can) || (needs.some((n) => n.startsWith("billing.")) && !can("billing.read"))) return null;
+  return <p className="quiet">To {to}, ask somebody whose role has {rightsOf(needs)}{club === null && " at every club"}.</p>;
 }
 
 /** What is wrong with one field, and whatever is wrong with the whole. */

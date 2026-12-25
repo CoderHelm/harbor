@@ -48,7 +48,7 @@ Kept in the schema `members`. See [developers](11-developers.md).
 | Table | One row is | |
 | --- | --- | --- |
 | `plan` | A membership plan and its terms | built |
-| `kind` | A kind of record, such as a plan, a price or a page, with its fields. A new kind is a row and needs no new screen | built |
+| `kind` | A kind of record, such as a plan, a price or a form, with its fields. A new kind is a row and needs no new screen | built |
 | `item` | One record of a kind, for life | built |
 | `draft` | What is being written about a record. At most one, with everybody who wrote part of it | built |
 | `approval` | A second person's answer, with a copy of exactly what they looked at | built |
@@ -56,8 +56,9 @@ Kept in the schema `members`. See [developers](11-developers.md).
 | `called_off`, `due` | A version stopped before its day, and a version whose day has not come at a club | built |
 | `release` | Drafts that go out together | built |
 | `image` | An image, what it shows, and its web sizes | built |
+| `website_record` | Pages and news from before, each with its draft and its versions. Harbor only keeps them, and no screen shows them | built |
 
-The kinds that come with Harbor are plans, session packs, services, fees, retail items, prices, offers, entitlements, freeze, cancellation, unpaid balance and booking policies, account mappings, documents, forms, document requirements, messages, club details, pages and news. [Content](15-content.md) says how they are changed.
+The kinds that come with Harbor are plans, session packs, services, fees, retail items, prices, offers, entitlements, freeze, cancellation, unpaid balance and booking policies, account mappings, documents, forms, document requirements, messages and club details. [Content](15-content.md) says how they are changed.
 
 A plan has the same id in `item` and in `plan`. `plan` is the copy that memberships, imports and exports read. Publishing a plan writes it, and an import that writes it adds a version.
 

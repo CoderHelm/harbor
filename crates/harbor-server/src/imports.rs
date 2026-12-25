@@ -1498,6 +1498,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
                 .bind(json!(all))
                 .execute(&mut *tx)
                 .await?;
+            crate::billing::payments::stop_what_is_wrong(app, &mut tx, None).await?;
             tx.commit().await?;
         }
         start = end;
@@ -1543,6 +1544,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     moves::loaded(&mut tx, batch, source).await?;
     audit(&mut tx, &actor, "import.finished", ("import", batch), None, None, Some(told.clone())).await?;
     event(&mut tx, &actor, "import.finished", ("import", batch), 1, told).await?;
+    crate::billing::payments::stop_what_is_wrong(app, &mut tx, None).await?;
     tx.commit().await?;
     Ok(true)
 }

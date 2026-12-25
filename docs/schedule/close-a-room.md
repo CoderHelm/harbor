@@ -12,7 +12,7 @@ While a room is closed, no class can be put in it.
 
 ## Close a room
 
-1. Open **Schedule**, **Closures** and press **Close a room**.
+1. Open **Calendar**, **Room bookings**, **Closures** and press **Close a room**.
 2. Choose the room and what it is for: your own use, a rental or upkeep.
 3. Give the day and from when until when.
 4. Press **Close room**.
@@ -28,7 +28,7 @@ To take it back, open it and press **Open the room again**.
 
 ## View all rooms
 
-**Courts and pools** shows one day in every room, side by side.
+**Room bookings** shows one day in every room, side by side.
 
 ## Troubleshooting
 

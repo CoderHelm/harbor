@@ -11,6 +11,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use harbor::app::{App, Work, router};
+use harbor::asking::Asking;
 use harbor::directory::{Accounts, Directory, Keep};
 use harbor::files::Files;
 use harbor::signin::Install;
@@ -33,8 +34,23 @@ pub fn app(pool: PgPool) -> App {
         directory: Some(Arc::new(directory)),
         may_call: Arc::default(),
         address: None,
+        asking: Asking::default(),
         place: None,
         team: None,
+    }
+}
+
+/// Five minutes go by for every question that may still be on its way to a provider.
+pub fn marks_are_old(files: &Files) {
+    marks_are(files, 301);
+}
+
+pub fn marks_are(files: &Files, seconds: u64) {
+    let Files::Folder(root) = files else { return };
+    let Ok(all) = std::fs::read_dir(root.join("payments/asking")) else { return };
+    for mark in all.flat_map(|of| std::fs::read_dir(of.unwrap().path()).unwrap()) {
+        let file = std::fs::File::options().write(true).open(mark.unwrap().path()).unwrap();
+        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(seconds)).unwrap();
     }
 }
 

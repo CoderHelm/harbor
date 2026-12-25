@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
+import { problems } from "./readable";
 import { test } from "./sign-in";
 
 type Run = { id: string; club_id: string; state: string };
@@ -13,10 +13,41 @@ const runs = (page: Page) => get<Run[]>(page, "/v1/billing/runs");
 const debts = async (page: Page) => (await get<{ debts: Debt[] }>(page, "/v1/billing/debts?limit=100")).debts;
 const billed = async (page: Page) => (await runs(page)).find((r) => r.state === "done")!;
 
-/** A live membership of somebody who owes, and somebody else to share it with. */
+type Shares = { payer: string; opens_on: string; agreements: { company: string; ends_on: string | null }[]; parts: { ends_on: string | null }[]; bills: { total_minor: number }[]; changes: { what: string }[] };
+const shares = (page: Page, id: string) => get<Shares>(page, `/v1/memberships/${id}/shares`);
+/** What of these still counts for a bill that comes. */
+const counts = <T extends { ends_on: string | null }>(s: Shares, all: T[]) => all.filter((x) => !x.ends_on || x.ends_on >= s.opens_on);
+
+/** The first live membership with a price, of these people, that is what the test needs. */
+async function membershipOf(page: Page, people: string[], fits: (s: Shares) => boolean, what: string) {
+  for (const person of people) {
+    for (const m of await get<{ id: string; state: string; price_minor: number }[]>(page, `/v1/people/${person}/memberships`)) {
+      if (m.state !== "active" || m.price_minor <= 0) continue;
+      const s = await shares(page, m.id);
+      if (s.bills.length && fits(s)) return { id: m.id, shares: s };
+    }
+  }
+  throw new Error(`None of the ${people.length} people looked at in the sample data has ${what}.`);
+}
+
+/** A live membership of somebody who owes, for which nobody else pays now or later. */
 async function shared(page: Page) {
-  const all = await Promise.all((await debts(page)).filter((d) => d.person_id).slice(0, 8).map((d) => get<{ id: string; state: string; price_minor: number }[]>(page, `/v1/people/${d.person_id}/memberships`)));
-  return all.flat().find((m) => m.state === "active" && m.price_minor > 0)!;
+  const people = (await debts(page)).flatMap((d) => d.person_id ?? []);
+  return membershipOf(page, people, (s) => !counts(s, s.agreements).length && !counts(s, s.parts).length, "a live membership that only its own payer pays for");
+}
+
+/** A live membership that a company pays a part of by an agreement. */
+async function sharedByCompany(page: Page) {
+  const companies = await get<{ id: string }[]>(page, "/v1/companies");
+  const lists = await Promise.all(companies.map((c) => get<{ people: { person_id: string | null }[] }>(page, `/v1/companies/${c.id}`)));
+  const people = lists.flatMap((l) => l.people.flatMap((p) => p.person_id ?? []));
+  return membershipOf(page, people, (s) => counts(s, s.agreements).length > 0, "a live membership that a company pays a part of");
+}
+
+/** Somebody who can pay a part, and is not the payer already. */
+async function somebodyElse(page: Page, payer: string) {
+  const { people } = await get<{ people: { first_name: string; last_name: string }[] }>(page, "/v1/people?limit=50");
+  return people.map((p) => `${p.first_name} ${p.last_name}`).find((n) => n !== payer)!;
 }
 
 async function sound(page: Page, name: string) {
@@ -28,8 +59,7 @@ async function sound(page: Page, name: string) {
     // Soft, so every width is looked at. The test still fails.
     expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
     if (width === 1024) continue;
-    const { violations } = await new AxeBuilder({ page }).analyze();
-    expect.soft(violations.map((v) => `${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+    expect.soft((await problems(page)).map((v) => `${width}: ${v}`)).toEqual([]);
   }
 }
 
@@ -205,7 +235,6 @@ test("who owes is one number on every page", async ({ page }) => {
     await page.goto("/owed");
     await expect(page.getByText(new RegExp(`^${people} people`))).toBeVisible({ timeout: 3000 });
   }).toPass();
-  await expect(page.getByText(/^Pays by invoice, due /).first()).toBeVisible();
 });
 
 test("a total opens to what it is made of", async ({ page }) => {
@@ -242,7 +271,7 @@ test("with all clubs chosen the pages of one club open with a line about each", 
     const first = clubs.locator(".opens").first(), club = await first.innerText();
     await first.click();
     await expect(clubs).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^Club: / })).toHaveAccessibleName(`Club: ${club}. Change`);
+    await expect(page.getByRole("button", { name: /^Shown: / })).toHaveAccessibleName(`Shown: ${club}. Change`);
   }
 });
 
@@ -301,7 +330,7 @@ test("whoever may only look sees who can do the rest", async ({ page }) => {
   await chooseClub(page);
   await page.route("**/v1/session", async (route) => {
     const answer = await route.fetch(), session = await answer.json();
-    await route.fulfill({ response: answer, json: { ...session, permissions: { "billing.read": null, "people.read": null, "memberships.read": null } } });
+    await route.fulfill({ response: answer, json: { ...session, permissions: { "billing.read": null, "accounts.read": null, "people.read": null, "memberships.read": null } } });
   });
   const debt = (await debts(page)).find((d) => d.person_id)!, open = (await runs(page)).find((r) => r.state === "ready")!;
   const { invoices } = await get<{ invoices: { id: string }[] }>(page, "/v1/invoices?state=open&limit=1");
@@ -327,17 +356,15 @@ test("whoever may only look sees who can do the rest", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
   }
   await page.goto("/owed");
-  await page.locator("table .opens").first().click();
-  await expect(page.locator(".drawer").getByText("ask somebody whose role has")).toBeVisible();
-  await expect(page.locator(".drawer").getByRole("button", { name: "Take payment" })).toHaveCount(0);
+  await page.locator(".row .lead a").first().click();
+  await expect(page.locator(".panel").getByText("ask somebody whose role has")).toBeVisible();
+  await expect(page.locator(".panel").getByRole("button", { name: "Take payment" })).toHaveCount(0);
 });
 
 for (const width of [1440, 390]) {
   test(`a bill is shared, changed and put back at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    const m = await shared(page), before = await get<{ payer: string; bills: { total_minor: number }[]; changes: { what: string }[] }>(page, `/v1/memberships/${m.id}/shares`);
-    const { people } = await get<{ people: { first_name: string; last_name: string }[] }>(page, "/v1/people?limit=50");
-    const other = people.map((p) => `${p.first_name} ${p.last_name}`).find((n) => n !== before.payer)!;
+    const m = await shared(page), before = m.shares, other = await somebodyElse(page, before.payer);
     const saved: string[] = [];
     page.on("request", (r) => { if (r.method() === "POST" && /splits(\/|$)/.test(r.url()) && !r.url().endsWith("/preview")) saved.push(r.url()); });
     await page.goto(`/billing/share/${m.id}`);
@@ -373,13 +400,13 @@ for (const width of [1440, 390]) {
     }
     expect(saved).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
-    expect((await new AxeBuilder({ page }).include("dialog").analyze()).violations.map((v) => v.id)).toEqual([]);
+    expect(await problems(page, "dialog")).toEqual([]);
     await save.click();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByText("25% of the price").first()).toBeVisible();
     await expect(page.getByText(`${other} added by`).first()).toBeVisible();
     // One line for one addition, beside whatever was done before.
-    const history = async () => (await get<typeof before>(page, `/v1/memberships/${m.id}/shares`)).changes.map((c) => c.what);
+    const history = async () => (await shares(page, m.id)).changes.map((c) => c.what);
     const was = before.changes.map((c) => c.what);
     expect(await history()).toEqual(["added", ...was]);
 
@@ -398,10 +425,27 @@ for (const width of [1440, 390]) {
     await expect(dialog).toHaveCount(0);
     await expect(page.getByText(`${other} removed by`).first()).toBeVisible();
     expect(await history()).toEqual(["removed", "changed", "added", ...was]);
-    const after = await get<typeof before>(page, `/v1/memberships/${m.id}/shares`);
+    const after = await shares(page, m.id);
     expect(after.bills).toEqual(before.bills);
   });
 }
+
+test("a bill that a company pays a part of is not shared as well", async ({ page }) => {
+  const m = await sharedByCompany(page), other = await somebodyElse(page, m.shares.payer);
+  await page.goto(`/billing/share/${m.id}`);
+  await expect(page.getByText("by an agreement").first()).toBeVisible();
+  await page.getByRole("button", { name: "Add a payer" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Person", { exact: true }).fill(other);
+  await dialog.getByRole("option", { name: other }).first().click();
+  await dialog.getByLabel("How much").selectOption("percent");
+  await dialog.getByLabel("Percent", { exact: true }).fill("25");
+  await expect(dialog.getByRole("alert")).toContainText("a company's agreement and a shared bill would both pay for this membership. End one of them first.");
+  await expect(dialog.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
+  await page.screenshot({ path: "shots/billing-share-beside-an-agreement.png" });
+  const { bills, parts, changes } = await shares(page, m.id);
+  expect({ bills, parts, changes }).toEqual({ bills: m.shares.bills, parts: m.shares.parts, changes: m.shares.changes });
+});
 
 test("the same amount taken twice in a row is asked about, and only then taken again", async ({ page }) => {
   const debt = (await debts(page)).filter((d) => d.person_id && !d.in_flight).at(-2)!;
