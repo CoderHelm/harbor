@@ -1,16 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useParams } from "react-router";
-import api, { ask, Failure, type Schemas } from "../api";
+import api, { ask, Failure, type Schemas, sure } from "../api";
 import { useKept } from "../kept";
 import { useToday } from "../club";
 import { age, date, local, many, money, month, phone } from "../format";
 import { everywhere, may, useSession } from "../session";
-import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, Icon, LinkButton, Loading, Menu, Now, Page, TextButton, toast, Views } from "../ui";
+import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, Icon, LinkButton, Loading, Menu, Now, Page, Problem, TextButton, toast, Views } from "../ui";
+import { AdultOrNot } from "./adult";
 import { MemberPayments, Owes, TakeOwed } from "./billing/account";
+import { EmailChange } from "./email-change";
 import { BlockDialog, Blocked } from "./memberships/blocks";
 import { History } from "./memberships/history";
-import { Household, rights } from "./memberships/household";
+import { Household, rights, unconfirmed } from "./memberships/household";
 import { EndFreeze, Memberships } from "./memberships/membership";
 import { Merge } from "./memberships/merge";
 import { wrongIn } from "./memberships/saving";
@@ -18,6 +20,7 @@ import { RunBy } from "./moving/run-by";
 import { AppointmentForm } from "./schedule/appointment";
 import { MemberBookings, NextBookings } from "./schedule/member";
 import { Needs } from "./settings/entry";
+import { SignedIn } from "./signed-in";
 
 type Person = Schemas["Person"];
 /** What the views of a member need beside the right to see members. */
@@ -92,17 +95,19 @@ function Attention({ person: p }: { person: Person }) {
 }
 
 /** Who may do what for whom, under the name of the other: Petra may book and pay. */
-function rightsWith(p: Person, other: string) {
+function rightsWith(p: Person, other: string): { says: string; doubt?: string }[] {
   return p.relationships.filter((r) => r.person_id === other).map((r) => {
-    if (!r.rights.length) return `${r.reads} ${r.first_name}`;
+    if (!r.rights.length) return { says: `${r.reads} ${r.first_name}` };
     const all = Object.keys(rights).every((x) => r.rights.includes(x));
     const does = all ? "do everything" : list.format(Object.entries(rights).filter(([x]) => r.rights.includes(x)).map(([, word]) => word.toLowerCase()));
-    return r.holds ? `${p.first_name} may ${does}` : `May ${does}`;
+    return { says: r.holds ? `${p.first_name} may ${does}` : `May ${does}`, doubt: r.unconfirmed ? unconfirmed(r.rights) : undefined };
   });
 }
 
 function Beside({ person: p, onEdit }: { person: Person; onEdit?: () => void }) {
   const [writing, setWriting] = useState(false);
+  // The email that is being put right, or a first one.
+  const [email, setEmail] = useState<Person["contacts"][number] | "new">();
   const writes = may(useSession().data, ["people.write"]);
   // Everyone in the household, and whoever may do something for them.
   const family = new Map(p.household.filter((h) => h.person_id !== p.id).map((h) => [h.person_id, { name: `${h.first_name} ${h.last_name}`, age: h.birth_date ? age(h.birth_date) : undefined }]));
@@ -121,19 +126,22 @@ function Beside({ person: p, onEdit }: { person: Person; onEdit?: () => void }) 
               {c.kind === "email" ? <a href={`mailto:${c.value}`}>{c.value}</a> : c.kind === "phone" ? <a href={`tel:${c.value}`}>{phone(c.value ?? "")}</a>
                 : <address>{[c.line1, c.line2, [c.city, c.region, c.postal_code].filter(Boolean).join(" ")].filter(Boolean).map((l) => <span key={l}>{l}</span>)}</address>}
               {c.label && <small className="first-big">{c.label}</small>}
+              {c.decided === false && <small>Nobody has confirmed that it is theirs</small>}
+              {writes && c.kind === "email" && <div><TextButton aria-label={`Change the email ${c.value}`} onClick={() => setEmail(c)}>Change</TextButton></div>}
             </li>
           ))}
         </ul>
+        {writes && p.status !== "closed" && !p.contacts.some((c) => c.kind === "email") && <TextButton onClick={() => setEmail("new")}>Add an email</TextButton>}
       </Aside>
       <Aside title="Details" action={onEdit && <TextButton aria-label="Edit details" onClick={onEdit}>Edit</TextButton>}>
         <ul>
           {p.preferred_name && <li>Goes by {p.preferred_name}</li>}
-          <li>{p.birth_date ? `${age(p.birth_date)} years old, born ${date(p.birth_date)}` : "No birth date"}</li>
+          <li>{p.birth_date ? `${age(p.birth_date)} years old, born ${date(p.birth_date)}` : <AdultOrNot person={p} />}</li>
           <li>{p.home_club ?? "No home club"}</li>
           {p.joined_on && <li>Added {month(p.joined_on, true)}</li>}
         </ul>
       </Aside>
-      <Aside title="Household" action={<Link className="link" aria-label="Open the household" to={`/members/${p.id}/household`}>Open</Link>}>{!family.size && <p className="quiet">Nobody else</p>}<ul>{[...family].map(([id, f]) => <li key={id}><Link className="link" to={`/members/${id}`}>{f.name}</Link>{f.age !== undefined && f.age < 18 && `, ${f.age}`}{rightsWith(p, id).map((m) => <small key={m}>{m}</small>)}</li>)}</ul></Aside>
+      <Aside title="Household" action={<Link className="link" aria-label="Open the household" to={`/members/${p.id}/household`}>Open</Link>}>{!family.size && <p className="quiet">Nobody else</p>}<ul>{[...family].map(([id, f]) => <li key={id}><Link className="link" to={`/members/${id}`}>{f.name}</Link>{f.age !== undefined && f.age < 18 && `, ${f.age}`}{rightsWith(p, id).map((m) => <div key={m.says}><small>{m.says}</small>{m.doubt && <small><Problem>{m.doubt}</Problem></small>}</div>)}</li>)}</ul></Aside>
       {p.accounts.length > 0 && (
         <Aside title="Pays with">
           <ul>
@@ -148,6 +156,8 @@ function Beside({ person: p, onEdit }: { person: Person; onEdit?: () => void }) 
         </Aside>
       )}
       {p.old_ids.length > 0 && <Aside title="Member and card numbers"><ul>{p.old_ids.map((o) => <li key={o.system + o.value}>{o.value}<small className="first-big">{o.system.replace(/[-_]+/g, " ")}</small></li>)}</ul></Aside>}
+      <SignedIn id={p.id} name={p.first_name} />
+      {email && <EmailChange person={p} old={email === "new" ? undefined : email} onClose={() => setEmail(undefined)} />}
       {writing && <Note person={p} onClose={() => setWriting(false)} />}
     </>
   );
@@ -173,7 +183,7 @@ function Note({ person: p, onClose }: { person: Person; onClose: () => void }) {
 function Edit({ person: p, onClose }: { person: Person; onClose: () => void }) {
   const client = useQueryClient();
   const clubs = useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000 });
-  const send = (version: number, body: Schemas["PersonChange"]) => ask(api.PATCH("/v1/people/{id}", { params: { path: { id: p.id }, header: { "If-Match": `"${version}"` } }, body }));
+  const send = (version: number, body: Schemas["PersonChange"]) => sure(() => api.PATCH("/v1/people/{id}", { params: { path: { id: p.id }, header: { "If-Match": `"${version}"` } }, body }));
   const fresh = () => { for (const key of ["person", "people", "audit", "timeline", "family"]) client.invalidateQueries({ queryKey: [key] }); };
   const save = useMutation({
     mutationFn: (form: FormData) => {

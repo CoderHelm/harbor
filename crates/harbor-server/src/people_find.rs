@@ -38,7 +38,7 @@ const WAY: Field = Field::new("way_to_pay", Holds::OneOf(&["card", "bank", "invo
 /// A child nobody may sign for.
 macro_rules! no_guardian {
     ($today:literal) => {
-        concat!("r.signed_until < ", $today, " AND r.born_on > ", $today, " - interval '18 years' AND r.born_on < 'infinity'")
+        concat!("r.signed_until < ", $today, " AND (r.said_child OR r.born_on > ", $today, " - interval '18 years' AND r.born_on < 'infinity')")
     };
 }
 /// Somebody frozen until nobody knows when. It is worked out once, not for each person.
