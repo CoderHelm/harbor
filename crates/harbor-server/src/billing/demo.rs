@@ -3,6 +3,7 @@
 //! Everything goes the way real billing goes. Only a few days are moved back afterwards.
 
 use chrono::{Days, Months, NaiveDate};
+use harbor_core::zone::Zone;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -39,7 +40,7 @@ pub async fn fill(app: &App) -> Result<()> {
         let (this, _) = month_of(club.today);
         // The second club is still charged by the system it comes from.
         if n != 1 {
-            sqlx::query("UPDATE platform.run_by r SET runner = 'here', charge_from = $2::date::timestamp AT TIME ZONE c.time_zone, version = r.version + 1 FROM platform.club c WHERE c.id = $1 AND r.club_id = c.id AND r.area = 'payments'")
+            sqlx::query("UPDATE platform.run_by r SET runner = 'here', charge_from = platform.moment($2::date::timestamp, c.zone_moments, c.zone_offsets), version = r.version + 1 FROM platform.club c WHERE c.id = $1 AND r.club_id = c.id AND r.area = 'payments'")
                 .bind(id)
                 .bind(this)
                 .execute(&mut *tx)
@@ -231,7 +232,7 @@ async fn starts_by_itself(app: &App, club: Uuid, run: Uuid) -> Result<()> {
         .await?;
     sqlx::query("UPDATE billing.run SET by_itself = true, due_at = $2, created_by = $3 WHERE id = $1")
         .bind(run)
-        .bind(by_itself::due_at(month, 1, 6, zone.parse().unwrap_or(chrono_tz::Tz::UTC)))
+        .bind(by_itself::due_at(month, 1, 6, Zone::of_club(&zone)))
         .bind(super::harbor())
         .execute(&app.pool)
         .await?;

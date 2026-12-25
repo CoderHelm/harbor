@@ -132,7 +132,7 @@ pub(super) async fn told(db: &mut PgConnection, about: &MoveRow, turn: &Turn) ->
              o.currency::text AS currency, (SELECT platform.today($1)) AS today, count(*) OVER (PARTITION BY m.id) > 1 AS shared, lower(p.last_name || ' ' || p.first_name) AS member
            FROM w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id JOIN catalog.plan c ON c.id = m.plan_id
            LEFT JOIN people.person p ON p.id = o.person_id
-           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= least((SELECT platform.today($1)), ($4::timestamptz AT TIME ZONE (SELECT time_zone FROM platform.club WHERE id = $1))::date))
+           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= least((SELECT platform.today($1)), (SELECT platform.local($4::timestamptz, zone_moments, zone_offsets)::date FROM platform.club WHERE id = $1)))
              AND CASE WHEN $2 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id = o.person_id)
                ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = o.person_id AND h.club_id = $1 AND h.ended_at IS NULL) END) x
          WHERE shared ORDER BY member, membership_id, own DESC, sorted_by, payer, starts_on",

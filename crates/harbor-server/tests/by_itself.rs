@@ -113,6 +113,10 @@ async fn price(w: &World, n: usize, minor: i64) {
         .unwrap();
 }
 
+async fn sql(w: &World, text: &'static str) {
+    sqlx::raw_sql(text).execute(&w.pool).await.unwrap();
+}
+
 /// The first member pays another price from this month on.
 async fn new_price(w: &World, amount_minor: i64) {
     let plan_id = sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE id = $1").bind(membership(w, 0).await).fetch_one(&w.pool).await.unwrap();
@@ -231,6 +235,23 @@ async fn when_harbor_was_down_over_the_hour_it_catches_up(pool: PgPool) {
         // It is early on the first of the month.
         nobody_billed(&w).await;
     }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn while_the_clock_of_a_club_is_not_certain_it_waits_and_then_bills(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    harbor::db::migrate(&w.pool).await.unwrap();
+    on_and_due(&w).await;
+    sql(&w, "UPDATE platform.zone SET offsets = ARRAY(SELECT o + 3600 FROM unnest(offsets) WITH ORDINALITY x(o, n) ORDER BY n)").await;
+    work(&w).await;
+    assert_eq!(all(&w).await.len(), 0);
+    nobody_billed(&w).await;
+    let told = harbor::watch::overdue(&program(&w.app).await).await.unwrap();
+    assert!(told.iter().any(|(what, _)| *what == harbor::zones::UNSURE), "{told:?}");
+
+    harbor::db::migrate(&w.pool).await.unwrap();
+    work(&w).await;
+    all_once(&w).await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

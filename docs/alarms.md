@@ -123,6 +123,7 @@ Harbor looks for work that should be done once an hour and writes down what is n
 | `billing_waits` | A monthly run waits for approval, or left out some payers after several tries | Approve the run under **Billing**, or look at the payers under **Needs attention** there |
 | `billing_below` | A monthly run came to far less than the month before | Open the run under **Billing**. It names the reasons. See whether anybody is missing |
 | `memberships_late` | Memberships whose day has come were not changed | Search the log of `worker` for `could not be brought up to date` |
+| `zone_rules` | The program and its database do not agree on the clock of a club | [The clock of a club is not certain](updating.md#time-zones) |
 | `events_late` | Your other software has not heard of changes for two hours | Look at the log of `worker` |
 | `who_owes` | The list of who owes was not what the ledger says, and was put right. Nobody was charged by it | The line says which club and how many payers. [Open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
 | `not_banked` | The list of payments that are not in the bank yet was not what the payouts say, and was put right. No money was moved by it | The line says which club and how many rows. [Open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |

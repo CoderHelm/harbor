@@ -10,8 +10,8 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Days, Duration, Months, NaiveDate, TimeZone, Timelike, Utc};
-use chrono_tz::Tz;
 use harbor_core::money;
+use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -29,6 +29,7 @@ use crate::change::{Answer, audit, begin_change, etag, event, expected_version};
 use crate::db::not_long;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::moving_payments::nobody;
+use crate::zones;
 
 /// So long before its hour a month is worked out to be looked at.
 const BEFORE: Duration = Duration::days(3);
@@ -42,7 +43,7 @@ const AGAIN: Duration = Duration::hours(1);
 const IN_VAIN: usize = 3;
 
 /// When a month is billed. An hour the clocks leave out is the next one there is, and one they repeat is the first.
-pub fn due_at(month: NaiveDate, day: i32, hour: i32, zone: Tz) -> DateTime<Utc> {
+pub fn due_at(month: NaiveDate, day: i32, hour: i32, zone: Zone) -> DateTime<Utc> {
     let day = month + Days::new((day.max(1) - 1) as u64);
     let mut local = day.and_time(chrono::NaiveTime::MIN) + Duration::hours(hour.into());
     // A country has left out a whole day before.
@@ -80,9 +81,9 @@ async fn kept(db: &mut PgConnection, club: Uuid) -> Result<Option<Kept>> {
     Ok(sqlx::query_as(KEPT).bind(club).fetch_optional(db).await?)
 }
 
-async fn zone(db: &mut PgConnection, club: Uuid) -> Result<Tz> {
+async fn zone(db: &mut PgConnection, club: Uuid) -> Result<Zone> {
     let name: String = sqlx::query_scalar("SELECT time_zone FROM platform.club WHERE id = $1").bind(club).fetch_one(db).await?;
-    Ok(name.parse().unwrap_or(Tz::UTC))
+    Ok(Zone::of_club(&name))
 }
 
 /// The first month from this one on that no run has begun to bill, whoever started it.
@@ -102,7 +103,7 @@ async fn not_begun(db: &mut PgConnection, club: Uuid, from: NaiveDate) -> Result
 }
 
 /// The month to bill next and its hour. A month that went by is taken in by the run of this one, which looks one month back.
-async fn next(db: &mut PgConnection, club: Uuid, kept: &Kept, zone: Tz) -> Result<(NaiveDate, DateTime<Utc>)> {
+async fn next(db: &mut PgConnection, club: Uuid, kept: &Kept, zone: Zone) -> Result<(NaiveDate, DateTime<Utc>)> {
     let this = month_of(Utc::now().with_timezone(&zone).date_naive()).0;
     let month = not_begun(db, club, kept.month.max(this)).await?;
     let at = kept.once_at.filter(|_| month == kept.month).unwrap_or_else(|| due_at(month, kept.day, kept.hour, zone));
@@ -194,7 +195,7 @@ pub(super) async fn about(db: &mut PgConnection, club: Uuid) -> Result<BillingBy
 }
 
 /// The first month whose hour is still to come, for a club that switches this on now.
-async fn upcoming(db: &mut PgConnection, club: Uuid, day: i32, hour: i32, zone: Tz) -> Result<(NaiveDate, DateTime<Utc>)> {
+async fn upcoming(db: &mut PgConnection, club: Uuid, day: i32, hour: i32, zone: Zone) -> Result<(NaiveDate, DateTime<Utc>)> {
     let now = Utc::now();
     let this = month_of(now.with_timezone(&zone).date_naive()).0;
     let from = if due_at(this, day, hour, zone) <= now { this + Months::new(1) } else { this };
@@ -480,7 +481,12 @@ struct Live {
 async fn what_is_due(app: &App, tx: &mut PgConnection, id: Uuid) -> Result<Does> {
     let nothing = Does::default;
     let Some(plan) = kept(tx, id).await?.filter(|k| k.bills && k.paused_at.is_none()) else { return Ok(nothing()) };
-    let club = settings::club(tx, id).await?;
+    let club = match settings::to_bill(tx, id).await {
+        Ok(club) => club,
+        // Its hour is not certain either. There is an alarm about that, and the month is billed as soon as it is.
+        Err(Error::Told(p)) if p.kind == zones::UNSURE => return Ok(nothing()),
+        Err(e) => return Err(e),
+    };
     let zone = zone(tx, id).await?;
     let now = Utc::now();
     // Another system may have charged and stopped without anybody saying who does it now. That one is not passed over in silence.
@@ -557,7 +563,7 @@ async fn afresh(tx: &mut PgConnection, club: &Club, month: NaiveDate, due: DateT
 }
 
 /// Bills whoever was set aside this month and can be billed now, at most once a day.
-async fn rest(tx: &mut PgConnection, club: &Club, plan: &Kept, zone: Tz) -> Result<Does> {
+async fn rest(tx: &mut PgConnection, club: &Club, plan: &Kept, zone: Zone) -> Result<Does> {
     let now = Utc::now();
     let lately = now - Duration::hours(20);
     if plan.looked_at.is_some_and(|at| at > lately) || (now.with_timezone(&zone).hour() as i32) < plan.hour {
@@ -891,21 +897,21 @@ fn many(n: i64, what: &str) -> String {
 mod tests {
     use super::*;
 
-    fn at(month: &str, day: i32, hour: i32, zone: Tz) -> String {
+    fn at(month: &str, day: i32, hour: i32, zone: Zone) -> String {
         due_at(month.parse().unwrap(), day, hour, zone).to_rfc3339()
     }
 
     #[test]
     fn a_club_is_billed_at_its_own_hour() {
-        assert_eq!(at("2030-01-01", 1, 6, Tz::America__New_York), "2030-01-01T11:00:00+00:00");
-        assert_eq!(at("2030-07-01", 1, 6, Tz::America__New_York), "2030-07-01T10:00:00+00:00");
-        assert_eq!(at("2030-01-01", 28, 0, Tz::Asia__Tokyo), "2030-01-27T15:00:00+00:00");
+        assert_eq!(at("2030-01-01", 1, 6, Zone::of_club("America/New_York")), "2030-01-01T11:00:00+00:00");
+        assert_eq!(at("2030-07-01", 1, 6, Zone::of_club("America/New_York")), "2030-07-01T10:00:00+00:00");
+        assert_eq!(at("2030-01-01", 28, 0, Zone::of_club("Asia/Tokyo")), "2030-01-27T15:00:00+00:00");
     }
 
     #[test]
     fn on_the_day_the_clocks_change_there_is_one_hour_and_no_other() {
         // 2:00 to 3:00 is left out on March 10, 2030, and 1:00 to 2:00 comes twice on November 3.
-        let zone = Tz::America__New_York;
+        let zone = Zone::of_club("America/New_York");
         assert_eq!(at("2030-03-01", 10, 2, zone), at("2030-03-01", 10, 3, zone));
         assert_eq!(at("2030-03-01", 10, 3, zone), "2030-03-10T07:00:00+00:00");
         assert_eq!(at("2030-11-01", 3, 1, zone), "2030-11-03T05:00:00+00:00");
