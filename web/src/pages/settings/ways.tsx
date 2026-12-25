@@ -5,9 +5,11 @@ import api, { ask, Failure, type Schemas, sure } from "../../api";
 import { useKept } from "../../kept";
 import { many } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
+import { useSession } from "../../session";
 import { openTrip, useArrival } from "./door";
 import { ClubPicker, Copy, useClubs, useOptions, useRoles, when } from "./parts";
 import { clubNames } from "./rights";
+import { WhoCanSignIn } from "./rule";
 
 type Provider = Schemas["Provider"];
 type Trial = { problem: string | null; email?: string; name?: string; groups?: string[]; amr?: string[]; says_when?: boolean; can_check_again?: boolean };
@@ -44,14 +46,15 @@ const states: Record<string, string> = { on: "On", checking: "Checking", problem
 type Row = { id: string; name: string; about: string; state: ReactNode; second: string; used: string; to?: string };
 
 export function Ways() {
-  const [providers, options] = [useProviders(), useOptions()];
+  const [providers, options, session] = [useProviders(), useOptions(), useSession()];
+  const back = options.data?.emergency;
   const rows: Row[] = [
     ...(providers.data ?? []).map((p) => ({
       id: p.id, name: p.name, about: p.domains.join(", "), to: `/settings/sign-in/${p.id}`, used: many(p.people, "person", "people"),
       state: p.state === "problem" ? <Problem>{states.problem}</Problem> : states[p.state], second: p.proof_claim ? "Required" : `As ${kinds[p.kind]?.name ?? "the provider"} asks`,
     })),
-    ...(options.data?.ways.some((w) => w.kind === "password") ? [{ id: "password", name: "Email and password", about: "For people without a company account", state: "On", second: "Required", used: "" }] : []),
-    ...(options.data?.links ? [{ id: "link", name: "One time link", about: "Made where Harbor is running", state: "On", second: "", used: "" }] : []),
+    ...(options.data?.ways.some((w) => w.kind === "password") || back === "password" ? [{ id: "password", name: "Email and password", about: back ? "For the emergency administrator" : "For people without a company account", state: "On", second: "Required", used: "" }] : []),
+    ...(options.data?.links || back === "link" ? [{ id: "link", name: "One time link", about: "Made where Harbor is running", state: "On", second: "", used: "" }] : []),
   ];
   return (
     <Page title="Sign in" about="How staff sign in to Harbor.">
@@ -64,11 +67,14 @@ export function Ways() {
                 { name: "Edit", quiet: true, right: true, cell: (r) => r.to && <span className="link">Edit</span> },
               ]} />
           </div>
-          <Section title="Connect a company account">
-            <p>People then use the account they already have, with its second step, and lose access here when they lose it there.</p>
-            <p className="actions">{Object.entries(kinds).map(([kind, k]) => <LinkButton key={kind} to={`/settings/sign-in/new/${kind}`}>{k.name}</LinkButton>)}</p>
-          </Section>
-          <Sessions />
+          {!session.data?.emergency && (
+            <Section title="Connect a company account">
+              <p>People then use the account they already have, with its second step, and lose access here when they lose it there.</p>
+              <p className="actions">{Object.entries(kinds).map(([kind, k]) => <LinkButton key={kind} to={`/settings/sign-in/new/${kind}`}>{k.name}</LinkButton>)}</p>
+            </Section>
+          )}
+          {session.data && <WhoCanSignIn session={session.data} directories={providers.data.filter((p) => p.state === "on")} />}
+          {!session.data?.emergency && <Sessions />}
         </>
       )}
     </Page>
@@ -116,6 +122,8 @@ function Setup({ kind, saved }: { kind: string; saved?: Provider }) {
   const k = kinds[kind] ?? kinds.openid!;
   const go = useNavigate();
   const client = useQueryClient();
+  // They can paste a new secret here and nothing else.
+  const emergency = Boolean(useSession().data?.emergency);
   const [editing, setEditing] = useState(!saved);
   const [removing, setRemoving] = useState(false);
   const [form, setForm] = useState({
@@ -132,7 +140,7 @@ function Setup({ kind, saved }: { kind: string; saved?: Provider }) {
       const common = { name: form.name, client_id: form.client_id, domains: form.domains.split(/[\s,]+/).filter(Boolean), proof };
       const issuer = k.issuer ? k.issuer.from(form.issuer) : "https://accounts.google.com";
       return saved
-        ? sure(() => api.PATCH("/v1/sign-in/providers/{id}", { params: { path: { id: saved.id }, header: { "If-Match": `"${saved.version}"` } }, headers: key, body: { ...common, ...(issuer !== saved.issuer ? { issuer } : {}), ...(form.client_secret ? { client_secret: form.client_secret } : {}) } }))
+        ? sure(() => api.PATCH("/v1/sign-in/providers/{id}", { params: { path: { id: saved.id }, header: { "If-Match": `"${saved.version}"` } }, headers: key, body: emergency ? { client_secret: form.client_secret } : { ...common, ...(issuer !== saved.issuer ? { issuer } : {}), ...(form.client_secret ? { client_secret: form.client_secret } : {}) } }))
         : sure(() => api.POST("/v1/sign-in/providers", { headers: key, body: { ...common, kind, issuer, client_secret: form.client_secret, address: window.location.origin, groups_claim: k.groups && "groups" } }));
     },
     (p) => { settle(); setForm((f) => ({ ...f, client_secret: "" })); setEditing(false); if (!saved) go(`/settings/sign-in/${p.id}`, { replace: true }); },
@@ -165,18 +173,18 @@ function Setup({ kind, saved }: { kind: string; saved?: Provider }) {
               ]} />
               {saved.state === "checking" && <p role="status">Checking these with {saved.name}.</p>}
               {saved.problem && <p role="alert"><Problem>{saved.problem}</Problem></p>}
-              <p><Button onClick={() => setEditing(true)}>Change</Button></p>
+              <p><Button onClick={() => setEditing(true)}>{emergency ? "Paste a new client secret" : "Change"}</Button></p>
             </>
           ) : (
             <form noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (!save.isPending) save.mutate(); }}>
-              <Field label="Name on the sign-in button" value={form.name} error={wrong("name")} onChange={set("name")} />
+              {!emergency && <><Field label="Name on the sign-in button" value={form.name} error={wrong("name")} onChange={set("name")} />
               {k.issuer && <Field label={k.issuer.label} hint={k.issuer.hint} value={form.issuer} error={wrong("issuer")} spellCheck={false} onChange={set("issuer")} />}
-              <Field label="Client ID" value={form.client_id} error={wrong("client_id")} spellCheck={false} autoComplete="off" onChange={set("client_id")} />
-              <Field label="Client secret" hint={saved ? "Leave it empty to keep the one there is." : k.secret} type="password" autoComplete="new-password" value={form.client_secret} error={wrong("client_secret")} onChange={set("client_secret")} />
-              <Field label="Email domains" hint="Only addresses at these domains can come in, such as example.com." value={form.domains} error={wrong("domains")} onChange={set("domains")} />
-              <Tick label={<span>Require two step<small>{k.second}</small></span>} checked={form.second} onChange={(e) => setForm({ ...form, second: e.target.checked })} />
+              <Field label="Client ID" value={form.client_id} error={wrong("client_id")} spellCheck={false} autoComplete="off" onChange={set("client_id")} /></>}
+              <Field label="Client secret" hint={saved && !emergency ? "Leave it empty to keep the one there is." : k.secret} type="password" autoComplete="new-password" value={form.client_secret} error={wrong("client_secret")} onChange={set("client_secret")} />
+              {!emergency && <><Field label="Email domains" hint="Only addresses at these domains can come in, such as example.com." value={form.domains} error={wrong("domains")} onChange={set("domains")} />
+              <Tick label={<span>Require two step<small>{k.second}</small></span>} checked={form.second} onChange={(e) => setForm({ ...form, second: e.target.checked })} /></>}
               {save.error && !placed && <Failed error={save.error} />}
-              {saved?.state === "on" && <p className="quiet">Changing anything but the name or the secret turns this off until you have tried it again.</p>}
+              {saved?.state === "on" && !emergency && <p className="quiet">Changing anything but the name or the secret turns this off until you have tried it again.</p>}
               <div className="actions end">{saved ? <Button onClick={() => { save.reset(); setEditing(false); }}>Cancel</Button> : <LinkButton to="/settings/sign-in">Cancel</LinkButton>}<Button type="submit" kind="main" busy={save.isPending}>Save and check</Button></div>
             </form>
           )}
@@ -194,15 +202,15 @@ function Setup({ kind, saved }: { kind: string; saved?: Provider }) {
             <p><Button kind={saved.state === "checked" ? "main" : "plain"} onClick={() => openTrip("try", saved.id)}>{trial ? "Try again" : `Try ${saved.name}`}</Button></p>
           </Section>
         )}
-        {ready && (saved.state === "tried" || saved.state === "on") && (
+        {ready && !emergency && (saved.state === "tried" || saved.state === "on") && (
           <Section title={saved.state === "on" ? "4. It is on" : "4. Turn it on"}>
             <p>{saved.state === "on" ? "Everyone sees it on the sign-in page." : "It appears on the sign-in page for everyone."} Someone nobody invited sees nothing until you give them a role.</p>
             {turn.error && <Failed error={turn.error} />}
             <p>{saved.state === "on" ? <Button busy={turn.isPending} onClick={() => turn.mutate(false)}>Turn off</Button> : <Button kind="main" busy={turn.isPending} onClick={() => turn.mutate(true)}>Turn on for everyone</Button>}</p>
           </Section>
         )}
-        {ready && k.groups && <Groups provider={saved} hint={k.groups} seen={trial?.groups ?? []} />}
-        {saved && !editing && <Section title="Remove it"><p>People who only sign in this way lose their way in.</p><p><Button onClick={() => { remove.reset(); setRemoving(true); }}>Remove {saved.name}</Button></p></Section>}
+        {ready && !emergency && k.groups && <Groups provider={saved} hint={k.groups} seen={trial?.groups ?? []} />}
+        {saved && !editing && !emergency && <Section title="Remove it"><p>People who only sign in this way lose their way in.</p><p><Button onClick={() => { remove.reset(); setRemoving(true); }}>Remove {saved.name}</Button></p></Section>}
       </div>
       {removing && saved && (
         <Dialog title={`Remove ${saved.name}?`} onClose={() => setRemoving(false)}>

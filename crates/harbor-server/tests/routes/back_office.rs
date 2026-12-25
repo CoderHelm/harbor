@@ -64,6 +64,11 @@ pub fn routes() -> Vec<Route> {
         ("startUpdate", person(May("settings.manage", Every)), json!({ "version": "x" })),
         ("readSignInSettings", May("settings.manage", Every), none()),
         ("saveSignInSettings", person(May("settings.manage", Every)), json!({ "idle_minutes": 30, "session_hours": 12 })),
+        ("readSignInRule", May("settings.manage", Every), none()),
+        ("saveSignInRule", person(May("settings.manage", Every)), json!({ "directory_only": false })),
+        ("readEmergencyNotices", person(May("settings.manage", Every)), json!({ "id": NOBODY })),
+        ("inviteToDirectory", person(May("staff.manage", Every)), json!({ "staff": [NOBODY] })),
+        ("changeRoleDirectory", person(May("staff.manage", Every)), json!({ "needs_directory": false })),
         ("listProviders", May("settings.manage", Every), none()),
         (
             "addProvider",
