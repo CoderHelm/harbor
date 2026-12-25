@@ -357,6 +357,29 @@ test("what is for every club stands above what is for some of them", async ({ pa
   }
 });
 
+test("every kind of rule has a list of its own, and what rules name opens from the menu beside it", async ({ page }) => {
+  await world(page);
+  await page.goto("/rules");
+  const views = page.getByRole("navigation", { name: "Views" }), head = (name: string) => page.getByRole("columnheader", { name, exact: true });
+  await expect(views.getByRole("link")).toHaveText(["Freezes", "Changing plan", "Leaving", "Exceptions"]);
+  for (const name of ["Kind", "Limit in a year", "Fee", "Status", "Waiting for review", "Changed", "By"]) await expect(head(name)).toBeVisible();
+  await expect(page.locator(".how-many")).toHaveText(/^300 rules$/);
+  await expect(page.getByRole("button", { name: "New freeze rule" })).toBeVisible();
+  const asked = page.waitForRequest((r) => r.url().includes("/v1/rules/page") && r.url().includes("sort=-days_a_year"));
+  await head("Limit in a year").getByRole("button").first().click();
+  await head("Limit in a year").getByRole("button").first().click();
+  await asked;
+  await views.getByRole("link", { name: "Leaving" }).click();
+  await expect(head("Leaving early")).toBeVisible();
+  await page.locator(".right-tools").getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Reasons" }).click();
+  await expect(page.locator(".row:not(.wait)").first()).toContainText("Health");
+  await expect(page.getByRole("button", { name: "New reason" })).toBeVisible();
+  await page.goto("/rules/cancel_policy");
+  await expect(page).toHaveURL(/\/rules\?view=cancel_policy$/);
+  expect(await problems(page)).toEqual([]);
+});
+
 test("the panel of a club shows its whole week, and sets hours where there are none", async ({ page }) => {
   await world(page);
   await page.goto("/settings/club-hours");
