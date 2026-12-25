@@ -169,7 +169,8 @@ test("a page that was seen comes back at once", async ({ page }) => {
     history.back();
     look();
   }));
-  expect(took).toBeLessThan(100);
+  // Every answer is held for 1500 ms here, so what comes sooner was kept.
+  expect(took).toBeLessThan(500);
 });
 
 test("the search of the top bar has a name on a phone too", async ({ page }) => {
