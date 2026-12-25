@@ -39344,11 +39344,19 @@
         "required": [
           "code",
           "name",
-          "settings"
+          "settings",
+          "events"
         ],
         "properties": {
           "code": {
             "type": "string"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What to choose for the address that takes the notices, by the provider's own names. Empty when its guide says more."
           },
           "name": {
             "type": "string"
