@@ -108,7 +108,7 @@ function Return({ sale, club, onClose }: { sale: Schemas["Sale"]; club: Schemas[
         {total > 0 && !elsewhere && <section className="effect"><h3>Given back the way it was paid</h3><ul className="lines">{same.map(({ p, part }) => <li key={p.method + p.payer_id}><span><strong>{p.name}</strong>{(p.reference || p.payer) && <small>{[p.reference, p.payer].filter(Boolean).join(", ")}</small>}</span>{money(part, currency)}</li>)}</ul><TextButton onClick={() => setOther(true)}>Refund another way</TextButton></section>}
         {total > 0 && elsewhere && <><WayFields its={its} club={club} due={total} back wrong={give.wrong} /><p className="hint">Only someone who may refund can give it back another way than it was paid.{!still && <> <TextButton onClick={() => setOther(false)}>The way it was paid</TextButton></>}</p></>}
         {give.error && !give.wrong("reason") && !give.wrong("reference") && <Failed error={give.error} />}
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" disabled={!total} busy={give.busy}>Give back {money(total, currency)}</Button></footer>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" disabled={!total} busy={give.busy}>Give back {money(total, currency)}</Button></footer>
       </form>
     </Dialog>
   );

@@ -20,7 +20,7 @@ You see at once whether somebody may come in, and the visit is written down.
 | --- | --- |
 | **Checked in** | Nothing. The visit is written down. |
 | **May come in** | You found them by name. Press **Check in**, or Enter. |
-| **Check first** | Something has to be settled: a paper to sign, a bill that is not paid or a plan for other hours. The blue button settles it, such as **Sign here** or **Charge** with the name of the card. |
+| **Check first** | Something has to be settled: a paper to sign, a bill that is not paid or a plan for other hours. The first button settles it, such as **Sign here** or **Charge** with the name of the card. |
 | **Scan it again** | Only a part of the card may have arrived. Nobody is let in and nobody is refused. |
 | **No entry** | No plan opens this club now, or somebody at the club blocked the person. The reason is there, and the button that solves it, such as **Renew** or **End the freeze**. |
 

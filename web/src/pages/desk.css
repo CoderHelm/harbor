@@ -31,8 +31,6 @@
 .desk {
   --shell: light-dark(#f3f5f4, #17191a); --hair: light-dark(#dde2e0, #2a2e2d); --hover: light-dark(#f3f5f4, #1d2021); --pick: light-dark(#e8eff8, #1c2a3d);
   --green: light-dark(#17693f, #7fd6a2); --green-soft: light-dark(#eaf5ee, #14291d); --red-soft: light-dark(#fdecea, #331a18); --red-solid: light-dark(#b3261e, #d9483f);
-  /* The button that settles it is blue, by day and by night, and there is one */
-  --main: var(--blue); --on-main: light-dark(#fff, #0a0a0a);
   height: 100dvh; display: grid; grid-template-rows: 64px minmax(0, 1fr); font-size: .875rem; line-height: 1.25rem;
 }
 .desk h2 { font-size: .8125rem; line-height: 1.125rem; font-weight: 600; letter-spacing: 0; } .desk small { font-size: .8125rem; line-height: 1.125rem; } .desk :is(strong, b) { font-weight: 600; } .desk > .loading { padding: 44px 32px; }

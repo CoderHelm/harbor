@@ -95,7 +95,7 @@ export function DeskPayment({ club, point, payer, onClose, onPaid }: { club: Clu
         {now.error && !now.wrong("reference") && <Failed error={now.error} />}
         <footer>
           <Button onClick={close}>Cancel</Button>
-          <Button kind="blue" disabled={!amount || (!stored && !its.method)} busy={busy} onClick={() => now.go({ sum })}>{stored ? `Charge ${payer.method}, ${money(sum, club.currency)}` : `Take ${money(sum, club.currency)}`}</Button>
+          <Button kind="main" disabled={!amount || (!stored && !its.method)} busy={busy} onClick={() => now.go({ sum })}>{stored ? `Charge ${payer.method}, ${money(sum, club.currency)}` : `Take ${money(sum, club.currency)}`}</Button>
         </footer>
       </form>
     </Dialog>

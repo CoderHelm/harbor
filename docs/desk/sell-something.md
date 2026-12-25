@@ -14,7 +14,7 @@ The sale is paid, the item is off the count, and there is a receipt with a numbe
 2. Scan the barcode, or choose at the right. What this club sells most stands there, and the search finds everything else. On a small screen press **Sell** to see it.
 3. Press **Take** with the sum.
 4. Choose how it is paid. For cash, write what you were given, and Harbor works out the change.
-5. Press the blue button.
+5. Press **Take** with the sum again.
 
 Harbor adds the tax and takes the item from the stock. Point at **Tax** to see the rate of each item. For a member you can also press **On account**, if this club allows it. The sum stays on the balance until it is paid. When somebody else pays for the member, the button names them.
 
@@ -22,7 +22,7 @@ The basket belongs to the person who stands there. Before you go on to somebody 
 
 ## Take money that is owed
 
-Open the person on the **Front desk** and press the button with the sum. It names the card on file, such as **Charge Visa 4417**. To be paid another way, or only a part, change it before you press the blue button.
+Open the person on the **Front desk** and press the button with the sum. It names the card on file, such as **Charge Visa 4417**. To be paid another way, or only a part, change it before you press **Charge** or **Take**.
 
 The desk can never charge more than is owed. If the card was declined, Harbor says so and offers another way first.
 
