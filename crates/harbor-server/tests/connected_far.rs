@@ -145,7 +145,7 @@ async fn a_class_is_booked_and_cancelled_over_a_real_line(pool: PgPool) {
     assert!(c.last_answer().await.is_string());
 
     // Only Harbor's own key says there who asks, and nothing says where from.
-    let harbors = c.staff.headers.iter().find(|h| h.0 == "authorization").unwrap().1.trim_start_matches("Bearer ").to_string();
+    let harbors = c.staff.headers.iter().find(|h| h.0 == "x-api-key").unwrap().1.clone();
     for call in c.far.heard() {
         let lower = call.to_ascii_lowercase();
         assert!(call.contains(&format!("authorization: Bearer {KEY}")) && !call.contains(&harbors), "{call}");

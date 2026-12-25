@@ -207,6 +207,10 @@ CREATE TABLE access.asked (
   PRIMARY KEY (club_id, person_id)
 );
 
+-- An app can ask for the codes that open the doors.
+ALTER TABLE members.app DROP CONSTRAINT app_scopes_check,
+  ADD CONSTRAINT app_scopes_check CHECK (scopes <@ ARRAY['profile', 'bookings', 'entry', 'membership', 'documents', 'billing']);
+
 -- What this desk or door is called in the current system, which knows it by an id of its own.
 ALTER TABLE access.point ADD COLUMN id_there text CHECK (id_there <> '');
 

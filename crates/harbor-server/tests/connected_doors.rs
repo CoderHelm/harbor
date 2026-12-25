@@ -281,7 +281,7 @@ async fn a_card_of_somebody_else_there_is_shown_to_staff(pool: PgPool) {
     assert_eq!(made.status, 201, "Harbor's doors know it: {}", made.body);
     for _ in 0..50 {
         let open = f.boss.get("/v1/requests?open=true").await.body;
-        if open.as_array().unwrap().iter().any(|r| r["kind"] == "give_card" && r["state"] == "refused") {
+        if open.as_array().unwrap().iter().any(|r| r["what"] == "give_card" && r["state"] == "refused") {
             return;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -309,10 +309,7 @@ async fn with_cards(pool: PgPool) -> Front {
 }
 
 async fn silent(f: &Front) {
-    sqlx::raw_sql("DELETE FROM access.asked; DELETE FROM access.entry_undone; UPDATE platform.connected SET quiet_until = now() + interval '1 hour'")
-        .execute(&f.pool)
-        .await
-        .unwrap();
+    sqlx::raw_sql("DELETE FROM access.asked; UPDATE platform.connected SET quiet_until = now() + interval '1 hour'").execute(&f.pool).await.unwrap();
 }
 
 /// The cards in the list that a door keeps for when it has no line, as many as there are.

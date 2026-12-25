@@ -219,7 +219,7 @@
       "bill_to": 104,
       "begins": "2030-01-10",
       "finishes": "2030-01-20",
-      "next_bill": null,
+      "next_bill": "2030-01-21",
       "price": 2500,
       "currency": "USD"
      }

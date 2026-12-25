@@ -30,7 +30,10 @@ async fn club(pool: PgPool) -> Club {
         &[
             ("people", PEOPLE),
             ("plans", "id,name,billing_cadence\nmonthly,One Club,monthly\n"),
-            ("memberships", "id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency\nM1,P1,C1,monthly,active,2024-01-01,80.00,USD\n"),
+            (
+                "memberships",
+                "id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency,billed_through\nM1,P1,C1,monthly,active,2024-01-01,80.00,USD,2030-05-31\n",
+            ),
             ("membership_people", "id,membership_id,person_id,role\nX1,M1,P1,holder\n"),
         ],
     )

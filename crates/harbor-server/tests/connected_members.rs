@@ -108,7 +108,10 @@ async fn phone(pool: PgPool) -> Phone {
             ("people", "id,first_name,last_name,birth_date\nP1,Ada,Moss,1980-02-03\nP2,Ben,Moss,2016-05-06\nP3,Cleo,Hart,1985-02-03\n"),
             ("contacts", "id,person_id,kind,value,is_primary\nE1,P1,email,ada@example.com,true\nE3,P3,email,cleo@example.com,true\n"),
             ("plans", "id,name,billing_cadence\nmonthly,One Club,monthly\n"),
-            ("memberships", "id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency\nMP1,P1,C1,monthly,active,2024-01-01,80.00,USD\n"),
+            (
+                "memberships",
+                "id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency,billed_through\nMP1,P1,C1,monthly,active,2024-01-01,80.00,USD,2030-05-31\n",
+            ),
             ("membership_people", "id,membership_id,person_id,role\nX1,MP1,P1,holder\n"),
             ("class_types", "id,name,minutes,capacity\nT1,Row,45,1\n"),
             ("class_sessions", &sessions),

@@ -16,7 +16,7 @@ const files: Record<string, string> = {
   "clubs.csv": "id,name,time_zone,currency,country\nE1,Tidewater East,America/New_York,USD,US\n",
   "people.csv": `id,first_name,last_name,birth_date,home_club_id\n${people.map(([id, a, b]) => `${id},${a},${b},1988-04-0${id[1]},E1`).join("\n")}\n`,
   "plans.csv": "id,name,billing_cadence\nmonthly,East Club,monthly\n",
-  "memberships.csv": `id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency\n${people.map(([id]) => `M${id},${id},E1,monthly,active,2024-01-01,80.00,USD`).join("\n")}\n`,
+  "memberships.csv": `id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency,billed_through\n${people.map(([id]) => `M${id},${id},E1,monthly,active,2024-01-01,80.00,USD,2030-05-31`).join("\n")}\n`,
   "membership_people.csv": `id,membership_id,person_id,role\n${people.map(([id]) => `X${id},M${id},${id},holder`).join("\n")}\n`,
   "class_types.csv": "id,name,minutes,capacity\nR,East Rowing,45,10\n",
   "class_sessions.csv": `id,class_type_id,club_id,starts_at,capacity\nS1,R,E1,${starts},10\n`,

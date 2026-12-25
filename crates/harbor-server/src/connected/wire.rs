@@ -132,7 +132,10 @@ async fn away(app: &App, link: &Link, mark: Uuid, what: What, within: Duration) 
     let changes = matches!(what, What::Act(_));
     let (places, patience) = if changes { ((CHANGES_AT_ONCE, WHOLE), TURN) } else { ((AT_ONCE, within), within) };
     let began = Instant::now();
-    let turn = match Turn::wait(app, link.connection, places, patience).await {
+    let (its, connection) = (app.clone(), link.connection);
+    // On its own, so that a place that was just taken is given back when nobody waits for it any more.
+    let waited = tokio::spawn(async move { Turn::wait(&its, connection, places, patience).await }).await;
+    let turn = match waited.unwrap_or_else(|e| Err(anyhow::Error::from(e).into())) {
         Ok(Some(turn)) => turn,
         Ok(None) => return Err(Silence::NotSent("Too many requests were waiting for this system.")),
         Err(e) => {

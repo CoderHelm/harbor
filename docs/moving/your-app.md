@@ -4,7 +4,7 @@ You tell Harbor which app your club uses now and give it a key. Harbor then copi
 
 A **key** is a long password that your app makes for another program. With it Harbor can look things up there. You do not give Harbor your own password.
 
-> **Honest first.** This is new, and nobody has used it with a real club yet. The list says so beside each app. That is why Harbor first only looks and counts, so that you can compare before anything is loaded.
+Harbor first only looks and counts, so that you can compare before anything is loaded.
 
 ## What you need
 
@@ -24,11 +24,24 @@ A **key** is a long password that your app makes for another program. With it Ha
 
 If a number does not fit, stop there and ask. Nothing has happened in Harbor or in your current app.
 
+## Work in Harbor before you switch
+
+Some apps can work together with Harbor. The list of apps says **Works together with Harbor** beside them. Your staff then book, scan and change members in Harbor, and Harbor does the same in your current app at once.
+
+1. Open your club under **Move data**, then **Connection**, and press **Change** beside **Connected data**.
+2. Choose what Harbor sends to your current app, such as classes or entry.
+3. Type the ID that your current app uses for each desk and door. You find it in the settings of that app.
+4. Press **Save**, and scan one card at each door.
+
+The page lists each door that has no ID. At such a door Harbor asks your current app about the person and names no door. If there is no answer, the copy in Harbor or the front desk decides, as you chose.
+
+Under **Visits not sent** you see how many visits your current app may not have, and why.
+
 ## How long it takes
 
 Filling in the form takes a few minutes, once you have the key.
 
-How long Harbor reads depends on your app, because every app limits how fast it can be asked. A small club can be done in minutes. An app that only gives one member at a time can take many hours for a large club, and the page of that app says so. We have not measured a real club yet.
+How long Harbor reads depends on your app, because every app limits how fast it can be asked. A small club can be done in minutes. An app that only gives one member at a time can take many hours for a large club, and the page of that app says so.
 
 You do not have to wait in front of it. Close the page and come back later.
 

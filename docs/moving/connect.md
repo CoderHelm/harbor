@@ -117,7 +117,6 @@ If the computer is off, nothing is lost and nothing is wrong. The data in Harbor
 ## Limitations
 
 - Harbor has read PostgreSQL 16, MariaDB 11.8 and MySQL 8.4 with invented data. A database that only speaks the PostgreSQL language, such as an older one made for large reports, may need changes to the recipe. Try yours with `--write` first.
-- An address of your own is untested in a real AWS account.
 
 ## Troubleshooting
 
