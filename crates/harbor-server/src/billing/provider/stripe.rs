@@ -23,6 +23,26 @@ const KEY_LASTS: Duration = Duration::hours(23);
 /// How old a signed notice may be.
 const TOLERANCE: i64 = 300;
 
+/// What Harbor reads, by Stripe's names. An address at Stripe is told only what was chosen for it.
+pub const EVENTS: &[&str] = &[
+    "payment_intent.succeeded",
+    "payment_intent.payment_failed",
+    "payment_intent.processing",
+    "payment_intent.canceled",
+    "refund.created",
+    "refund.updated",
+    "refund.failed",
+    "charge.dispute.created",
+    "charge.dispute.updated",
+    "charge.dispute.closed",
+    "radar.early_fraud_warning.created",
+    "checkout.session.completed",
+    "payment_method.automatically_updated",
+    "payment_method.updated",
+    "payment_method.detached",
+    "payout.paid",
+];
+
 pub struct Stripe<'a> {
     pub keys: Keys,
     pub http: reqwest::Client,
@@ -409,6 +429,20 @@ impl Stripe<'_> {
         })
     }
 
+    /// The bank reports a payment as fraud, often before anybody disputes it.
+    async fn reported(&self, object: &Value) -> Result<About, Answer> {
+        let mut payment = text(object, "/payment_intent");
+        if let (None, Some(charge)) = (&payment, text(object, "/charge")) {
+            let reply = self.get(&format!("/charges/{charge}"), &[]).await?;
+            if reply.status != 200 {
+                return Err(trouble(&reply));
+            }
+            payment = text(&reply.body, "/payment_intent");
+        }
+        let Some(payment_ref) = payment else { return Ok(About::Unknown) };
+        Ok(About::Warned { payment_ref, kind: "fraud_report".into(), code: text(object, "/fraud_type"), answer_by: None })
+    }
+
     async fn about(&self, kind: &str, object: &Value) -> Result<About, Answer> {
         Ok(match kind {
             "payment_intent.succeeded" | "payment_intent.payment_failed" | "payment_intent.processing" | "payment_intent.canceled" => {
@@ -423,6 +457,9 @@ impl Stripe<'_> {
             },
             "charge.dispute.created" | "charge.dispute.updated" | "charge.dispute.closed" => dispute(object),
             "checkout.session.completed" if text(object, "/mode").as_deref() == Some("setup") => self.stored(object).await?,
+            "radar.early_fraud_warning.created" => self.reported(object).await?,
+            "payment_method.automatically_updated" | "payment_method.updated" => renewed(object),
+            "payment_method.detached" => text(object, "/id").map_or(About::Unknown, |token| About::Gone { token, payer: None }),
             "payout.paid" => About::PayoutReady,
             // Each of these comes beside one that Harbor reads, or moves no money.
             "charge.succeeded"
@@ -434,6 +471,8 @@ impl Stripe<'_> {
             | "charge.refund.updated"
             | "charge.dispute.funds_withdrawn"
             | "charge.dispute.funds_reinstated"
+            | "radar.early_fraud_warning.updated"
+            | "payment_method.attached"
             | "payment_intent.created"
             | "payment_intent.requires_action"
             | "payout.created"
@@ -443,6 +482,16 @@ impl Stripe<'_> {
             _ if ["checkout.session.", "setup_intent.", "customer."].iter().any(|k| kind.starts_with(k)) => About::Other,
             _ => About::Unknown,
         })
+    }
+}
+
+fn renewed(method: &Value) -> About {
+    match (text(method, "/id"), method_label(method)) {
+        (Some(token), Some((_, label, expires_on))) => {
+            let last_four = text(method, "/card/last4").or_else(|| text(method, "/us_bank_account/last4"));
+            About::Renewed { token, label: Some(label), last_four, expires_on }
+        }
+        _ => About::Unknown,
     }
 }
 
@@ -707,6 +756,38 @@ mod tests {
                 assert!(matches!(&asked, About::Warned { answer_by, .. } if *answer_by == day), "{kind} {due_by}: {asked:?}");
             }
         }
+    }
+
+    /// The guide names the same events as the settings page, and Harbor reads each of them.
+    #[tokio::test]
+    async fn the_guide_names_every_event_that_is_read() {
+        let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/payments/stripe.md")).unwrap();
+        let files = Files::Folder(std::env::temp_dir());
+        let stripe = Stripe { keys: Keys::default(), http: reqwest::Client::new(), host: HOST.into(), files: &files };
+        for kind in EVENTS {
+            assert!(guide.contains(&format!("`{kind}`")), "{kind}");
+            let setup = json!({ "mode": "setup" });
+            if *kind != "checkout.session.completed" {
+                assert_ne!(stripe.about(kind, &setup).await.unwrap(), About::Other, "{kind}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn what_becomes_of_a_card_is_read() {
+        let files = Files::Folder(std::env::temp_dir());
+        let stripe = Stripe { keys: Keys::default(), http: reqwest::Client::new(), host: HOST.into(), files: &files };
+        let card = json!({ "id": "pm_1", "customer": null, "card": { "brand": "visa", "last4": "7777", "exp_month": 12, "exp_year": 2039 } });
+        for kind in ["payment_method.automatically_updated", "payment_method.updated"] {
+            let About::Renewed { token, label, last_four, expires_on } = stripe.about(kind, &card).await.unwrap() else { panic!("{kind}") };
+            assert_eq!((token.as_str(), label.as_deref(), last_four.as_deref()), ("pm_1", Some("Visa ending 7777"), Some("7777")));
+            assert_eq!(expires_on, NaiveDate::from_ymd_opt(2039, 12, 31));
+        }
+        assert_eq!(stripe.about("payment_method.detached", &card).await.unwrap(), About::Gone { token: "pm_1".into(), payer: None });
+        let report = json!({ "id": "issfr_1", "charge": "ch_1", "payment_intent": "pi_1", "fraud_type": "made_with_stolen_card" });
+        let heard = stripe.about("radar.early_fraud_warning.created", &report).await.unwrap();
+        assert!(matches!(&heard, About::Warned { payment_ref, kind, .. } if payment_ref == "pi_1" && kind == "fraud_report"), "{heard:?}");
+        assert_eq!(stripe.about("radar.early_fraud_warning.updated", &report).await.unwrap(), About::Other);
     }
 
     #[test]

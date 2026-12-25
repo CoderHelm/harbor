@@ -8,12 +8,12 @@ import { Options } from "./pop";
 import { parted } from "./words";
 
 /** The head of a page: its name, one plain fact, and at most one black button. `initials` is for the page of a person. */
-export function Page({ title, beside, views, about, actions, initials, fill, children }: { title: string; /** Beside the title, such as the arrows to another week. */ beside?: ReactNode; /** The views of a list, in one line with the title. */ views?: ReactNode; about?: ReactNode; actions?: ReactNode; initials?: string; /** Takes the whole height under the bar, and what is in it scrolls by itself. */ fill?: boolean; children: ReactNode }) {
+export function Page({ title, beside, views, about, standing, actions, initials, fill, children }: { title: string; /** Beside the title, such as the arrows to another week. */ beside?: ReactNode; /** The views of a list, in one line with the title. */ views?: ReactNode; about?: ReactNode; /** What is true of a person, with a dot between. What is empty is left out. */ standing?: ReactNode[]; actions?: ReactNode; initials?: string; /** Takes the whole height under the bar, and what is in it scrolls by itself. */ fill?: boolean; children: ReactNode }) {
   useEffect(() => { document.title = `${title} · Harbor`; }, [title]);
   const head = (
       <header className={initials ? "top person" : "top"}>
         {initials && <span className="initials" aria-hidden="true">{lettersOf(initials)}</span>}
-        <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && (typeof about === "string" ? <p>{parted(about)}</p> : <div className="standing">{about}</div>)}</div>
+        <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && <p>{parted(about)}</p>}{standing && <div className="standing">{standing.filter(Boolean).map((s, n) => <span key={n}>{s}</span>)}</div>}</div>
         {views}
         {actions && <div className="actions">{actions}</div>}
       </header>

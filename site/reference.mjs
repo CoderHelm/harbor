@@ -514,6 +514,7 @@ export const REFERENCE = [
       ["listRoles", "List roles", "Lists the roles."],
       ["addRole", "Create a role", "Creates a role."],
       ["changeRole", "Update a role", "Changes a role. It holds for everyone who has it from their next request on."],
+      ["changeRoleDirectory", "Require the directory for a role", "Sets whether a role counts only for people who signed in with the company directory."],
       ["removeRole", "Delete a role", "Deletes a role that is not in use."],
     ] },
     { slug: "api-keys", name: "API keys", object: "ApiKey", about: "What other programs sign in with.", routes: [
@@ -531,6 +532,10 @@ export const REFERENCE = [
       ["removeProvider", "Delete a sign-in provider", "Deletes a provider and its secret."],
       ["addGroupRule", "Give a directory group a role", "Gives everyone in a directory group a role."],
       ["removeGroupRule", "Remove a group's role"],
+      ["inviteToDirectory", "Invite staff to a provider", "Lets staff who have only a password come in with a company directory, with the account they have."],
+      ["readSignInRule", "Get who can sign in", "Returns whether staff need the company directory, who the emergency administrator is, and who could not sign in with the directory."],
+      ["saveSignInRule", "Update who can sign in", "Sets whether staff need the company directory, and names the emergency administrator."],
+      ["readEmergencyNotices", "Mark emergency notices as read", "Marks what you were told about the emergency administrator as read, up to the notice you name."],
       ["readSignInSettings", "Get sign-in settings", "Returns the rules of signing in."],
       ["saveSignInSettings", "Update sign-in settings", "Changes the rules of signing in."],
     ] },
@@ -642,7 +647,7 @@ export const SAMPLES = {
   "UnpaidRow.name": "June Harrow", "UnpaidRow.number": "20417", "UnpaidRow.status": "active", "UnpaidRow.plan": "One Club", "UnpaidRow.club": "Tidewater North", "UnpaidRow.owes_minor": 12900, "UnpaidRow.age": 34, "UnpaidRow.needs": null, "UnpaidRow.company": null,
   late_days: 12, "UnpaidRow.why": "funds", tries: 2, told_on: "2030-01-08", "UnpaidRow.card": "Visa ending in 4242", "UnpaidRow.invoices": 1,
   "PlanRow.name": "One Club", "PlanRow.state": "live", "PlanRow.amount_minor": 12900, "PlanRow.every": "monthly", "PlanRow.where": "4 clubs", "PlanRow.members": 1840, billed_minor: 23736000, changes_on: "2030-03-01", next_minor: 13900,
-  "StaffRow.name": "Lena Marsh", "StaffRow.email": "lena.marsh@tidewater.example.com", "StaffRow.number": "T10042", "StaffRow.status": "active", "RoleHeld.name": "Coach", "RoleHeld.club_count": 1, "ClubName.name": "Tidewater North",
+  "StaffName.name": "Grace Lin", "StaffRow.name": "Lena Marsh", "StaffRow.email": "lena.marsh@tidewater.example.com", "StaffRow.number": "T10042", "StaffRow.status": "active", "RoleHeld.name": "Coach", "RoleHeld.waits": false, "RoleHeld.club_count": 1, "ClubName.name": "Tidewater North",
   "InstructorRow.name": "Lena Marsh", "InstructorRow.number": "T10042", "InstructorRow.status": "active", "QualificationHeld.name": "Ride", "InstructorRow.next_week": 9,
 
   // Staff, keys and sign-in
