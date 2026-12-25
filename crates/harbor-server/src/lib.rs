@@ -8,13 +8,16 @@ pub fn version() -> String {
 pub mod billing;
 
 pub mod app;
+pub mod asking;
 pub mod auth;
 #[cfg(feature = "aws")]
 pub mod aws;
 pub mod blocks;
 pub mod catalog;
 pub mod change;
+pub mod club_find;
 pub mod companies;
+pub mod company_find;
 pub mod content;
 pub mod copy;
 pub mod db;
@@ -47,6 +50,7 @@ pub mod ready;
 pub mod reports;
 pub mod schedule;
 pub mod sealed;
+pub mod sign_in_rule;
 pub mod signin;
 pub mod staff;
 pub mod staff_find;

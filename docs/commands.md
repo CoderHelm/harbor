@@ -23,7 +23,7 @@ Every command prints its own help with `--help`.
 | `harbor import ...` | Moves data in. See below |
 | `harbor export <folder>` | Writes everything out to a new folder |
 | `harbor openapi` | Prints the API description |
-| `harbor tidy` | Removes old uploads, answers and sessions. On AWS this runs every hour by itself |
+| `harbor tidy` | Does the hourly work once: asks what became of payments without an answer, looks at debts and payouts, and removes old uploads, answers and sessions. On AWS and with many teams it runs every hour by itself |
 
 ### Settings
 
@@ -35,7 +35,7 @@ Every command prints its own help with `--help`.
 | `--url` | `HARBOR_URL` | The address `sign-in-link` puts in the link |
 | | `HARBOR_LOG` | How much is logged, such as `info` or `debug` |
 
-`harbor serve` is for trying Harbor and for working on it. It speaks plain HTTP, so keep it on your own machine.
+`harbor serve` is for trying Harbor and for working on it. It speaks plain HTTP, so keep it on your own machine. Stop it with Ctrl and C. While a payment provider still has to answer, it waits up to 50 seconds for that before it ends, so let whatever ends it wait 60. Run `harbor tidy` every hour beside it when it takes real payments.
 
 ### harbor import
 

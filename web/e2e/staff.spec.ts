@@ -60,10 +60,10 @@ test("a role is copied, changed and deleted", async ({ page }) => {
   await page.getByRole("link", { name: "Copy role" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Add a role" })).toBeVisible();
   await page.getByLabel("Name").fill(`Books ${unique}`);
-  await page.getByLabel("Give back more than the limit, and approve").uncheck();
+  await page.getByLabel("Refund over the limit").uncheck();
   await page.getByRole("button", { name: "Add role" }).click();
   await page.getByRole("link", { name: `Books ${unique}` }).first().click();
-  await expect(page.getByLabel("Give back more than the limit, and approve")).not.toBeChecked();
+  await expect(page.getByLabel("Refund over the limit")).not.toBeChecked();
   await page.getByRole("button", { name: "Delete role" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete role" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Roles" })).toBeVisible();
@@ -134,7 +134,7 @@ test("what is wrong with a role is said at its field, and the first one has the 
   await page.getByLabel("Name").fill(`Empty ${unique}`);
   await page.getByRole("button", { name: "Add role" }).click();
   await expect(page.getByText("Choose at least one thing this role can do.")).toBeInViewport();
-  await expect(page.getByRole("checkbox").first()).toBeFocused();
+  await expect(page.getByRole("group", { name: "Members", exact: true }).getByRole("checkbox", { name: "See", exact: true })).toBeFocused();
 });
 
 test("a key is shown once", async ({ page }) => {

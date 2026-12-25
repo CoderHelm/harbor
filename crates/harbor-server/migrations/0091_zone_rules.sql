@@ -104,7 +104,7 @@ CREATE OR REPLACE FUNCTION billing.harbor_from(membership uuid) RETURNS date LAN
   WHERE m.id = membership
 $$;
 
--- The same functions as before, with the club's own lists.
+-- The same functions and views as before, with the club's own lists.
 CREATE OR REPLACE FUNCTION platform.today(at_club uuid) RETURNS date LANGUAGE sql STABLE AS $$
   SELECT coalesce(min(platform.local(now(), c.zone_moments, c.zone_offsets)::date), (now() AT TIME ZONE 'UTC')::date) FROM platform.club c WHERE at_club IS NULL OR c.id = at_club
 $$;
@@ -193,3 +193,16 @@ CREATE OR REPLACE FUNCTION billing.steps_left(d billing.debt_case) RETURNS SETOF
     AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done x WHERE x.case_id = d.id
       AND (x.step_id = s.id OR (x.action = s.action AND x.message IS NOT DISTINCT FROM s.message AND x.after_days = s.after_days)))
 $$;
+CREATE OR REPLACE VIEW billing.not_banked_now AS
+  SELECT p.id AS payment_id, p.club_id, p.how IN ('card', 'bank') AS by_card, p.provider_account_id, coalesce(p.settled_at, p.created_at) AS since,
+    coalesce(p.received_on, platform.local(p.settled_at, c.zone_moments, c.zone_offsets)::date) AS taken_on
+  FROM billing.payment p JOIN platform.club c ON c.id = p.club_id
+  WHERE p.state = 'paid' AND p.cause NOT IN ('history', 'deposit') AND NOT EXISTS (SELECT 1 FROM billing.payout_line WHERE payment_id = p.id)
+    AND NOT EXISTS (SELECT 1 FROM billing.deposit_payment WHERE payment_id = p.id);
+CREATE OR REPLACE VIEW billing.payout_usual_now AS
+  SELECT provider_account_id, first, (percentile_disc(0.95) WITHIN GROUP (ORDER BY took))::int AS days FROM (
+    SELECT o.provider_account_id, o.arrived_on, greatest(o.arrived_on - platform.local(p.settled_at, c.zone_moments, c.zone_offsets)::date, 1) AS took,
+      min(o.arrived_on) OVER every AS first, max(o.arrived_on) OVER every AS last
+    FROM billing.payout o JOIN billing.payout_line l ON l.payout_id = o.id AND l.kind = 'payment' JOIN billing.payment p ON p.id = l.payment_id JOIN platform.club c ON c.id = p.club_id
+    WINDOW every AS (PARTITION BY o.provider_account_id)) x
+  WHERE arrived_on > last - 90 GROUP BY provider_account_id, first;

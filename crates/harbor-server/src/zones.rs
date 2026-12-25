@@ -43,12 +43,14 @@ pub(crate) async fn settle(pool: &PgPool) -> anyhow::Result<()> {
     .bind(rules.release())
     .execute(&mut *tx)
     .await?;
-    sqlx::query(
+    let other: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE platform.club c SET zone_moments = z.moments, zone_offsets = z.offsets FROM platform.zone z
-         WHERE z.name = c.time_zone AND (c.zone_moments, c.zone_offsets) IS DISTINCT FROM (z.moments, z.offsets)",
+         WHERE z.name = c.time_zone AND (c.zone_moments, c.zone_offsets) IS DISTINCT FROM (z.moments, z.offsets) RETURNING c.id",
     )
-    .execute(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
+    // The day a payment was taken at these clubs may be another one now.
+    sqlx::query("SELECT billing.mend_banked(c) FROM unnest($1::uuid[]) c").bind(other).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }

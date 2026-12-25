@@ -32,6 +32,7 @@ use super::provider::{
 use super::settings::{self, Club};
 use super::{accounts, debts, failures, harbor, matching, pay_links, provider_said, stops, terminals};
 use crate::app::{App, Job, Work};
+use crate::asking;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, event};
 use crate::db::fixed;
@@ -222,10 +223,34 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
             Box::pin(ask_now(app.clone(), ask)).await?;
         }
         // On its own, so that a browser that goes away cannot stop it halfway.
-        Work::Here | Work::Queue => {
-            tokio::spawn(ask_now(app.clone(), ask)).await.map_err(|e| Error::Broken(e.into()))??;
-        }
+        Work::Here | Work::Queue => ask_beside(app, ask).await?,
     }
+    Ok(())
+}
+
+/// Asks to the end, however long a provider takes. A request that cannot wait for that goes on, and finds the payment as
+/// it does where a function asks: on its way, and holding the payer. The answer is recorded when it comes.
+async fn ask_beside(app: &App, ask: Ask) -> Result<()> {
+    let (question, open) = (ask.id, app.asking.begin()?);
+    let (app, beside) = (app.clone(), app.clone());
+    let mut asked = tokio::spawn(async move {
+        let went = Box::pin(asking::asks(ask_now(app, ask))).await;
+        drop(open);
+        went
+    });
+    // A function stands still once it has answered, so there the question is waited for.
+    let went = if beside.work == Work::Queue { Some((&mut asked).await) } else { asking::wait_for(&mut asked).await };
+    if let Some(went) = went {
+        went.map_err(|e| Error::Broken(e.into()))??;
+        return Ok(());
+    }
+    tokio::spawn(async move {
+        match asked.await {
+            Ok(Ok(_)) => beside.publish().await,
+            Ok(Err(e)) => tracing::error!(%question, error = %e, "what a provider said late could not be written down yet"),
+            Err(e) => tracing::error!(%question, error = %e, "a question to a provider ended with a fault"),
+        }
+    });
     Ok(())
 }
 
@@ -716,7 +741,8 @@ const READER_ANSWERS: Duration = Duration::from_secs(15);
 /// Asks a card reader now what became of a payment, and records it. None when it gives no answer.
 pub(super) async fn reader_says(app: &App, id: Uuid) -> Result<Option<String>> {
     let Some(ask) = again(app, id, false).await? else { return Ok(None) };
-    let until = tokio::time::Instant::now() + READER_ANSWERS;
+    let latest = tokio::time::Instant::now() + READER_ANSWERS;
+    let until = asking::until().map_or(latest, |until| until.min(latest));
     loop {
         let said: Option<String> = sqlx::query_scalar("SELECT answer FROM billing.provider_ask WHERE id = $1").bind(ask).fetch_one(&app.pool).await?;
         if said.is_some() || tokio::time::Instant::now() >= until {
@@ -1602,12 +1628,12 @@ async fn take_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
     Ok(())
 }
 
-/// The accounts of an install that are one at the provider. Several clubs can share a merchant
-/// account, and its notices may all arrive at the address of one of them.
+/// The accounts of an install that are one at the provider. Several clubs can share a merchant account at Adyen, or a key
+/// at Stripe, and its notices may all arrive at the address of one of them.
 pub(super) async fn same_place(tx: &mut PgConnection, account: Uuid) -> Result<Vec<Uuid>> {
     Ok(sqlx::query_scalar(
         "SELECT b.id FROM billing.provider_account a JOIN billing.provider_account b ON b.id = a.id
-           OR (b.provider = a.provider AND b.key_name = a.key_name AND b.settings ->> 'merchant_account' = a.settings ->> 'merchant_account') WHERE a.id = $1",
+           OR (b.provider = a.provider AND a.provider <> 'demo' AND b.key_name = a.key_name AND b.settings ->> 'merchant_account' IS NOT DISTINCT FROM a.settings ->> 'merchant_account') WHERE a.id = $1",
     )
     .bind(account)
     .fetch_all(tx)

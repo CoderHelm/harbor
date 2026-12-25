@@ -14,7 +14,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::provider::{PROVIDERS, refused};
+use super::provider::{PROVIDERS, STRIPE_EVENTS, refused};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
@@ -224,6 +224,8 @@ pub struct ProviderKind {
     pub code: String,
     pub name: String,
     pub settings: Vec<ProviderField>,
+    /// What to choose for the address that takes the notices, by the provider's own names. Empty when its guide says more.
+    pub events: Vec<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -293,6 +295,7 @@ async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettin
             code: (*code).into(),
             name: (*name).into(),
             settings: fields.iter().map(|(code, name)| ProviderField { code: (*code).into(), name: (*name).into() }).collect(),
+            events: if *code == "stripe" { STRIPE_EVENTS.iter().map(|e| (*e).into()).collect() } else { vec![] },
         })
         .collect();
     Ok(BillingSettings {

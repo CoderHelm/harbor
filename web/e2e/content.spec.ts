@@ -78,6 +78,7 @@ test("what two people type at once is never lost", async ({ browser }) => {
   await page.getByRole("dialog").getByLabel("Name").fill("Before the sauna");
   await page.getByRole("button", { name: "Start a draft" }).click();
   const named = (on: Page) => on.getByLabel("Name", { exact: true }), why = (on: Page) => on.getByLabel("Why you ask");
+  await page.waitForURL(/\/paperwork\/form\/[^/]+$/);
   await expect(named(page)).toHaveValue("Before the sauna");
   const other = await browser.newPage({ storageState: await page.context().storageState() });
   await other.goto(page.url());

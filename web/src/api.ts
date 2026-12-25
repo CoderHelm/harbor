@@ -1,11 +1,12 @@
 import { QueryClient } from "@tanstack/react-query";
 import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
+import { fetch } from "./release";
 import { unused } from "./use";
 
 export type Schemas = components["schemas"];
 
-const client = createClient<paths>({ baseUrl: window.location.origin, headers: { "x-harbor-request": "1" } });
+const client = createClient<paths>({ baseUrl: window.location.origin, fetch, headers: { "x-harbor-request": "1" } });
 // A page that loads by itself does not count as someone using it, or a forgotten screen would never lock.
 client.use({ onRequest: ({ request }) => { if (unused() > 60_000) request.headers.set("x-harbor-quiet", "1"); } });
 export default client;
@@ -23,6 +24,9 @@ export class Failure extends Error {
  * earlier try went through: its answer may have been lost, and this one turned away before Harbor saw it.
  */
 export const spent = (e: unknown) => e instanceof Failure && e.kind === "key_reused";
+
+/** During an update a new page can meet the server of before. It knows some addresses for another method only, and others not at all. */
+export const unknown = (e: unknown) => e instanceof Failure && (e.status === 405 || (e.status === 404 && !e.kind));
 
 /** Too much at once, in Harbor or in front of it. */
 const crowded = (status: number) => status === 429 || status === 502 || status === 503 || status === 504;
@@ -70,7 +74,7 @@ export const queries = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 15_000,
-      retry: (count, error) => (error instanceof Failure && error.kind === "checking" ? count < 20 : count < 2 && !(error instanceof Failure && error.status >= 400 && error.status < 500 && !(error.status === 429 && !error.kind))),
+      retry: (count, error) => (error instanceof Failure && (error.kind === "checking" || error.kind === "older") ? count < 20 : count < 2 && !(error instanceof Failure && error.status >= 400 && error.status < 500 && !(error.status === 429 && !error.kind))),
       // Not all at the same moment, or a crowd comes back as a crowd.
       retryDelay: (count, error) => ((error instanceof Failure && error.after) || 2 ** count) * 1000 * (1 + Math.random() / 2),
     },
