@@ -64,6 +64,8 @@ enum Card {
     Same,
     /// The one of the first club, at a club that collects through another account, where nobody knows it.
     UnknownThere,
+    /// One for several of these clubs. The files do not say in which account it is stored, and no payment has shown it.
+    ShownNowhere,
     /// The one of this other person. Harbor refuses that line and says so.
     Of(usize),
     Nothing,
@@ -104,6 +106,10 @@ impl Month {
         Self { card: Card::UnknownThere, ..self }
     }
 
+    pub fn with_a_card_shown_nowhere(self) -> Self {
+        Self { card: Card::ShownNowhere, ..self }
+    }
+
     pub fn with_the_card_of(self, person: usize) -> Self {
         Self { card: Card::Of(person), ..self }
     }
@@ -126,6 +132,7 @@ impl Month {
         match self.card {
             Card::Own => format!("{}AT{}", token(self.person), self.club),
             Card::Of(another) => token(another),
+            Card::ShownNowhere => format!("{}SOMEWHERE", token(self.person)),
             Card::Same | Card::UnknownThere | Card::Nothing => token(self.person),
         }
     }
@@ -175,7 +182,7 @@ impl Places {
                     "clubs.csv" => *text += &format!("C{},{},America/New_York,{},US\n", n + 2, c.name, c.currency),
                     "payment_methods.csv" => {
                         for m in more.iter().filter(|m| m.club == n + 1 && m.card != Card::Nothing) {
-                            let (p, merchant) = (m.person, c.merchant());
+                            let (p, merchant) = (m.person, if m.card == Card::ShownNowhere { "" } else { c.merchant() });
                             let kind = if m.debit { "bank" } else { "card" };
                             *text += &format!("T{p}-{n},P{p},C{},{at},{},{},{kind},Ending 100{p},100{p},true,{merchant}\n", n + 2, m.token(), shopper(p));
                         }
@@ -206,6 +213,9 @@ impl Places {
                 w.bank(Event::Store(m.stored_at(c.merchant()))).await?;
             }
         }
+        for m in more.iter().filter(|m| m.card == Card::ShownNowhere) {
+            w.bank(Event::Store(m.stored_at(MERCHANT))).await?;
+        }
         // The first club is charged by Harbor already, so a person has to agree to each new membership there.
         let path = w.sends_files(FINANCE, files).await.context("bringing the other clubs in")?;
         w.answers(FINANCE, &path, false).await?;
@@ -226,7 +236,7 @@ impl Places {
             let line = format!("T{}-{}", m.person, m.club - 1);
             let refused = list(&problems).iter().find(|p| p["old_id"] == line && p["severity"] == "refused");
             ensure!(
-                refused.is_some() != m.has_a_card(),
+                refused.is_some() == matches!(m.card, Card::UnknownThere | Card::Of(_)),
                 "a card is good for its payer at every club of this account, and for nobody else: {line} of {m:?} in {problems}"
             );
             if m.card == Card::UnknownThere {

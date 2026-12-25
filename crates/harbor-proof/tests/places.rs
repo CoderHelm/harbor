@@ -111,10 +111,10 @@ async fn one_card_pays_at_two_clubs_each_month_once() -> Result<()> {
     Ok(())
 }
 
-/// Somebody disputes what one of two clubs took from the card they have at both. From then on neither charges that card
-/// by itself, whichever club it was, and both show who did not pay. Somebody else goes on paying at both.
-#[tokio::test]
-async fn a_dispute_at_one_club_stops_the_card_at_both() -> Result<()> {
+/// Somebody disputes what one of two clubs took from the card they have at both, or reports it as fraud. From then on
+/// neither charges that card by itself, whichever club it was, and both show who did not pay. Somebody else goes on
+/// paying at both.
+async fn news_at_one_club_stops_the_card_at_both(fraud: bool) -> Result<()> {
     for at in [0, 1] {
         let more = vec![Month::new(0, 1, "USD", 4_900).with_the_card_of_the_first_club(), Month::new(1, 1, "USD", 4_900).with_the_card_of_the_first_club()];
         // The first two months are those of the first club, and then the two people come in the same order.
@@ -125,20 +125,34 @@ async fn a_dispute_at_one_club_stops_the_card_at_both() -> Result<()> {
         p.finish(&march).await?;
         p.each_was_taken_once(&[0, 1]).await?;
 
-        p.is_disputed(theirs[at]).await?;
+        if fraud {
+            p.is_reported_as_fraud(theirs[at]).await?;
+        } else {
+            p.is_disputed(theirs[at]).await?;
+        }
         p.w.days(30).await?;
         let april = [p.preview(0).await?, p.preview(1).await?];
         p.all_start(&april).await?;
         p.finish(&april).await?;
         p.w.days(8).await?;
         for club in [0, 1] {
-            let place = || format!("the dispute was at club {at}, and this is about club {club}");
+            let place = || format!("the news was about club {at}, and this is about club {club}");
             p.has_paid(theirs[club], 1).await.with_context(place)?;
             p.is_left_over(theirs[club], &april[club]).await.with_context(place)?;
             p.has_paid(of_another[club], 2).await.with_context(place)?;
         }
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn a_dispute_at_one_club_stops_the_card_at_both() -> Result<()> {
+    news_at_one_club_stops_the_card_at_both(false).await
+}
+
+#[tokio::test]
+async fn a_fraud_report_at_one_club_stops_the_card_at_both() -> Result<()> {
+    news_at_one_club_stops_the_card_at_both(true).await
 }
 
 /// The files name the card of one person for another. That line is refused and named, the other one is billed and
@@ -164,6 +178,24 @@ async fn a_card_is_no_good_where_another_account_collects() -> Result<()> {
     p.all_start(&runs).await?;
     p.finish(&runs).await?;
     p.proven(&[0, 1]).await
+}
+
+/// The files name one card at two clubs before it is known where these collect, and it turns out to be in different
+/// accounts. Nothing shows at which of them the card is stored, so neither charges it, and both list the month. Somebody
+/// else has a card for each club, and pays with it.
+#[tokio::test]
+async fn a_card_shown_nowhere_is_held_at_clubs_that_collect_in_different_accounts() -> Result<()> {
+    let more = vec![
+        Month::new(0, 1, "USD", 4_900).with_a_card_shown_nowhere(),
+        Month::new(0, 2, "USD", 5_900).with_a_card_shown_nowhere(),
+        Month::new(1, 1, "USD", 4_900),
+        Month::new(1, 2, "USD", 5_900),
+    ];
+    let p = Places::open(2, &[Club::new("Tidewater South", "USD"), Club::new("Quayside", "USD").with_another_account()], more).await?;
+    let runs = [p.preview(0).await?, p.preview(1).await?, p.preview(2).await?];
+    p.all_start(&runs).await?;
+    p.finish(&runs).await?;
+    p.proven(&[0, 1, 2]).await
 }
 
 /// Two people with one card each, which pays at both clubs. The months of the first person come first, then those of the second.
