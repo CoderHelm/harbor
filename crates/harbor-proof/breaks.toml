@@ -1037,7 +1037,7 @@ instead = '''RETURN false AND here IS NOT NULL AND m.works_at'''
 [[break]]
 name = "one card: it is taken for somebody else as well"
 on = "server"
-stories = ["a_card_pays_for_nobody_but_its_payer"]
+stories = ["a_card_pays_for_nobody_else_at_another_club"]
 also = "places"
 says = "and for nobody else"
 [[break.change]]
@@ -1052,7 +1052,7 @@ instead = '''OR a.club_id = b.club_id)) THEN'''
 [[break]]
 name = "one card: only the check of the files lets in the card of somebody else"
 on = "server"
-stories = ["a_card_pays_for_nobody_but_its_payer"]
+stories = ["a_card_pays_for_nobody_else_at_another_club", "a_card_pays_for_nobody_but_its_payer"]
 still_green = true
 [[break.change]]
 file = "crates/harbor-core/src/check.rs"
@@ -1062,12 +1062,41 @@ instead = '''if here != line {'''
 [[break]]
 name = "one card: only the database lets in the card of somebody else"
 on = "server"
-stories = ["a_card_pays_for_nobody_but_its_payer"]
+stories = ["a_card_pays_for_nobody_else_at_another_club", "a_card_pays_for_nobody_but_its_payer"]
 still_green = true
 [[break.change]]
 file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
 line = '''OR a.club_id = b.club_id OR (a.person_id, a.company_id) IS DISTINCT FROM (b.person_id, b.company_id))) THEN'''
 instead = '''OR a.club_id = b.club_id)) THEN'''
+
+# At one club the database refuses the same card twice, whoever has it. That still holds without the rule about people.
+[[break]]
+name = "one card: somebody else is let in, and one club still has it only once"
+on = "server"
+stories = ["a_card_pays_for_nobody_but_its_payer"]
+still_green = true
+[[break.change]]
+file = "crates/harbor-core/src/check.rs"
+line = '''if any != own || here != line {'''
+instead = '''if here != line {'''
+[[break.change]]
+file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+line = '''OR a.club_id = b.club_id OR (a.person_id, a.company_id) IS DISTINCT FROM (b.person_id, b.company_id))) THEN'''
+instead = '''OR a.club_id = b.club_id)) THEN'''
+
+[[break]]
+name = "one card: it is taken for somebody else, and twice at one club"
+on = "server"
+stories = ["a_card_pays_for_nobody_but_its_payer", "a_card_pays_for_nobody_else_at_another_club"]
+says = "and for nobody else"
+[[break.change]]
+file = "crates/harbor-core/src/check.rs"
+line = '''if any != own || here != line {'''
+instead = '''if false {'''
+[[break.change]]
+file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+line = '''OR a.club_id = b.club_id OR (a.person_id, a.company_id) IS DISTINCT FROM (b.person_id, b.company_id))) THEN'''
+instead = '''OR false)) THEN'''
 
 [[break]]
 name = "one card: a club that collects in another account takes it"
