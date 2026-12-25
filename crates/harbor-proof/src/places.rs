@@ -94,14 +94,14 @@ impl Places {
         w.answers(FINANCE, &path, false).await?;
         ensure!(w.presses_load(FINANCE, &path).await?, "the files of the other clubs were not loaded");
         w.is_loaded(FINANCE, &path).await?;
-        for n in 0..more.len() {
+        for (n, month) in more.iter().enumerate() {
             let (there,): (bool,) = sqlx::query_as(
                 "SELECT EXISTS (SELECT 1 FROM platform.import_record r JOIN memberships.membership m ON m.id = r.target_id WHERE r.file = 'memberships' AND r.source_key = $1)",
             )
             .bind(format!("X{n}"))
             .fetch_one(&w.pool)
             .await?;
-            ensure!(there, "{:?} did not come in, so this story shows nothing: {}", more[n], w.get(&format!("{path}/problems")).await?);
+            ensure!(there, "{month:?} did not come in, so this story shows nothing: {}", w.get(&format!("{path}/problems")).await?);
         }
         sqlx::query("DELETE FROM platform.run_by").execute(&w.pool).await.context("making the clubs Harbor's own")?;
 
