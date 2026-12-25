@@ -863,8 +863,13 @@ async fn close(app: &App, id: Uuid) -> Result<()> {
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(version) = done {
-        let left = Box::pin(check::check(&mut tx, id)).await?.left_over() as i32;
-        sqlx::query("UPDATE billing.run SET left_over = $2 WHERE id = $1").bind(id).bind(left).execute(&mut *tx).await?;
+        let check = Box::pin(check::check(&mut tx, id)).await?;
+        sqlx::query("UPDATE billing.run SET left_over = $2, left_who = $3 WHERE id = $1")
+            .bind(id)
+            .bind(check.left_over() as i32)
+            .bind(check.left_who())
+            .execute(&mut *tx)
+            .await?;
         event(&mut tx, &harbor(), "billing_run.finished", ("billing_run", id), version, json!({})).await?;
     }
     stops::here().await;

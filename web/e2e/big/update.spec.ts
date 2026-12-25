@@ -19,6 +19,7 @@ test("the staff list, a person and the ways to sign in open while the server is 
   const roles = ["Front desk", "Coach"].map((name, n) => ({ id: ["role-desk", "role-coach"][n], name, about: "", permissions: ["desk.use"], needs_directory: n === 0 ? true : undefined, everything: false, people: 2, groups: 0, offered: [], offered_away: [], version: 1 }));
   await before(page, "**/v1/roles", () => ({ permissions: ["desk.use"], roles }));
   await before(page, "**/v1/staff", () => [{ id: "staff-1", name: "Mira Lund", email: "mira@example.com", state: "active", roles: [{ role_id: "role-desk", club_ids: null }], group_roles: [], ways: [{ name: "Microsoft", provider_id: "microsoft", email: "mira@example.com" }], added_at: "2026-01-04T10:00:00Z", open_sessions: 1, version: 1 }]);
+  await page.route(/\/v1\/staff\/staff-1$/, (route) => route.fulfill({ status: 405, body: "" }));
   await before(page, "**/v1/sign-in/providers", () => []);
   await before(page, "**/v1/sign-in/settings", () => ({ idle_minutes: 60, session_hours: 12, version: 1 }));
 
@@ -38,6 +39,34 @@ test("the staff list, a person and the ways to sign in open while the server is 
     await expect(page.getByText("has not signed in with it"), path).toHaveCount(0);
   }
   expect(errors).toEqual([]);
+});
+
+/** What the server of before says to the address of a list it does not have: some it takes for an id, others it does not know. */
+const lists = [
+  ["/companies", "companies", 400, "Invalid URL: Cannot parse `id`"], ["/invoices", "invoices", 400, "Invalid URL: Cannot parse `id`"],
+  ["/settings/clubs", "clubs", 404, { type: "not_found", status: 404, detail: "There is no page with that id." }], ["/billing", "billing/clubs", 404, { type: "not_found", status: 404, detail: "There is no page with that id." }],
+] as const;
+for (const [path, name, status, says] of lists) test(`the list ${name} opens by itself once the new server answers`, async ({ page }) => {
+  await world(page, { role: "administrator" });
+  let asked = 0;
+  await page.route((url) => url.pathname === `/v1/${name}/page`, (route) => (asked++ < 2 ? route.fulfill({ status, ...(typeof says === "string" ? { body: says } : { json: says }) }) : route.fallback()));
+  await page.goto(path);
+  await expect.poll(() => asked).toBe(1);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator('[aria-rowindex="2"]').first()).toBeVisible({ timeout: 20_000 });
+  expect(asked).toBeGreaterThan(2);
+});
+
+test("the overview opens while the server does not say how people are found", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await before(page, "**/v1/overview*", (address) => {
+    const said = answer("GET", address, null, "administrator").body as { attention: { filter: string }[] };
+    return { ...said, attention: said.attention.map(({ filter: _, ...a }) => a) };
+  });
+  await page.goto("/");
+  const needs = page.getByRole("list", { name: "Needs attention" });
+  await expect(needs.getByRole("listitem").first()).toBeVisible();
+  await expect(needs.getByRole("link")).toHaveCount(0);
 });
 
 test("the sign in page opens while the server is still the one of before", async ({ page }) => {

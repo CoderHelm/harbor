@@ -4,7 +4,7 @@ import { useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { date, many, money } from "../../format";
-import { Area, Button, Choose, type Column, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, MoneyField, Page, type Someone, PersonField, Problem, Section, Sum, Tick, toast } from "../../ui";
+import { Area, Button, Choose, type Col, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, MoneyField, Page, type Someone, PersonField, Problem, Section, Sum, Tick, toast } from "../../ui";
 import { type ClubLine, how, OneClub, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Line = Schemas["PayoutLine"];
@@ -13,18 +13,15 @@ const what: Record<string, string> = { payment: "Payment", refund: "Refund", dis
 const problem: Record<string, string> = { unknown: "Harbor does not know this payment", amount: "Another amount than Harbor recorded", again: "Paid out before", not_paid_here: "Not paid in Harbor", sum: "The lines do not add up to the payout" };
 
 /** With all clubs chosen: what is not matched yet at each. */
-const unmatched = (clubs: ClubLine[]) => {
-  const open = clubs.reduce((sum, c) => sum + c.unmatched + c.late, 0);
-  const say = (c: ClubLine) => [c.unmatched > 0 && `${many(c.unmatched, "line")} that ${c.unmatched === 1 ? "does" : "do"} not match`, c.late > 0 && `${many(c.late, "payment")} in no payout yet`].filter(Boolean).join(", ");
-  return {
-    about: open ? `${many(open, "thing")} to look at in ${many(clubs.length, "club")}.` : "Everything the bank got is accounted for.",
-    short: (c: ClubLine) => say(c),
-    columns: [
-      { name: "To look at", cell: (c) => say(c) || <span className="quiet">Nothing</span> },
-      { name: "Last payout", cell: (c) => (c.last_payout_on ? date(c.last_payout_on) : <span className="quiet">None yet</span>) },
-      { name: "To deposit", right: true, phone: true, cell: (c) => (c.to_deposit ? money(c.to_deposit_minor, c.currency) : <span className="quiet">None</span>) },
-    ] satisfies Column<ClubLine>[],
-  };
+const say = (c: ClubLine) => [c.unmatched > 0 && `${many(c.unmatched, "line")} that ${c.unmatched === 1 ? "does" : "do"} not match`, c.late > 0 && `${many(c.late, "payment")} in no payout yet`].filter(Boolean).join(", ");
+const unmatched = {
+  sort: "-to_match,name",
+  views: [{ id: "all", name: "All" }, { id: "look", name: "To look at", where: ["to_match:empty:no"] }],
+  columns: [
+    { key: "to_match", name: "To look at", width: 360, sort: "to_match", cell: (c) => say(c) || <span className="quiet">Nothing</span>, phone: "below" },
+    { key: "last_payout", name: "Last payout", width: 140, sort: "last_payout", held: (c) => c.last_payout_on, cell: (c) => c.last_payout_on && date(c.last_payout_on) },
+    { key: "to_deposit", name: "To deposit", width: 140, right: true, held: (c) => c.to_deposit, cell: (c) => (c.to_deposit ? money(c.to_deposit_minor, c.currency) : null), phone: "right" },
+  ] satisfies Col<ClubLine>[],
 };
 
 /** What the bank got, held against what Harbor recorded. */

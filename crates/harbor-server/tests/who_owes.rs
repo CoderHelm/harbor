@@ -289,11 +289,13 @@ async fn every_table_the_rules_read_renews_the_rows(pool: PgPool) {
     .fetch_all(&pool)
     .await
     .unwrap();
-    // The number of the rules itself, and what is read only about a payment another system took. Such a payer is worked out again each time the regular work goes round.
+    // The number of the rules itself, what is read only about a payment another system took, and the failures nobody has read. Such a payer is worked
+    // out again each time the regular work goes round, and that list is filled by the payment or the dispute before the row is renewed.
     let known = [
         "billing.billed_days",
         "billing.owing_rules",
         "billing.refund",
+        "billing.unread",
         "memberships.membership",
         "platform.import_batch",
         "platform.import_record",
@@ -301,6 +303,26 @@ async fn every_table_the_rules_read_renews_the_rows(pool: PgPool) {
         "platform.run_by",
     ];
     assert_eq!(without, known);
+}
+
+/// Until somebody has read why a payment was taken back, its card is not charged, and the row says so at once.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_failure_nobody_has_read_yet_shows_in_the_row(pool: PgPool) {
+    filled(&pool).await;
+    let taken_back = "INSERT INTO billing.dispute (id, payment_id, provider_ref, amount_minor, state)
+        SELECT DISTINCT ON (o.account_id) gen_random_uuid(), p.id, 'dp_' || p.id, p.taken_minor, 'lost'
+        FROM billing.owing o JOIN billing.debt_case d ON d.account_id = o.account_id AND d.state = 'open' AND d.promised_on IS NULL
+          JOIN billing.payment_method m ON m.account_id = o.account_id AND m.is_default AND m.ended_at IS NULL
+          JOIN billing.payment p ON p.method_id = m.id AND p.state = 'paid' AND p.cause <> 'history'
+        WHERE NOT o.needs_person AND NOT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id) RETURNING payment_id";
+    let ids: Vec<Uuid> = sqlx::query_scalar(taken_back).fetch_all(&pool).await.unwrap();
+    assert!(!ids.is_empty(), "nobody owes who could be charged");
+    let unread: i64 = sqlx::query_scalar("SELECT count(*) FROM billing.unread WHERE payment_id = ANY($1)").bind(&ids).fetch_one(&pool).await.unwrap();
+    assert_eq!(unread, ids.len() as i64);
+    let needs = "SELECT count(*) FROM billing.owing o JOIN billing.payment p ON p.account_id = o.account_id WHERE p.id = ANY($1) AND o.needs_person";
+    let needs: i64 = sqlx::query_scalar(needs).bind(&ids).fetch_one(&pool).await.unwrap();
+    assert!(needs > 0, "no row was renewed");
+    assert_eq!(off(&pool).await, 0);
 }
 
 /// What is posted is added to the kept sum and not summed up again, so several payers in one posting, and a payer
@@ -386,7 +408,7 @@ async fn only_lists_read_the_kept_rows(pool: PgPool) {
         }
     }
     files.sort();
-    assert_eq!(files, ["debts.rs", "demo_large.sql", "ledger.rs", "overview.rs", "people.rs", "people_find.rs"]);
+    assert_eq!(files, ["club_find.rs", "debts.rs", "demo_large.sql", "invoice_find.rs", "ledger.rs", "overview.rs", "people.rs", "people_find.rs"]);
     let debts = include_str!("../src/billing/debts.rs");
     let inside: Vec<&str> = debts
         .split("\nasync fn ")

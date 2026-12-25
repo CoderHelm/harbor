@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { useSearchParams } from "react-router";
 import { read, type Schemas } from "./api";
 import { useClub } from "./club";
 
@@ -28,4 +29,11 @@ export function useScope(): Scope & { regions: Region[]; all: Club[]; choose: (k
   if (club) return { kind: "club", id: club.id, name: club.name, clubs: [club], param: `club:${club.id}`, ...its };
   if (region) return { kind: "region", id: region.id, name: region.name, clubs: clubs.filter((c) => region.clubs.includes(c.id)), param: `region:${region.id}`, ...its };
   return { kind: "all", id: "", name: clubs.length === 1 ? clubs[0]!.name : clubs.length ? `All ${clubs.length} clubs` : "All clubs", clubs, ...its };
+}
+
+/** A link with "?club=" chooses that club. True until the address is plain again. */
+export function useClubAsked() {
+  const at = useSearchParams()[0].get("club"), { choose } = useScope();
+  useEffect(() => { if (at) choose("club", at); }, [at]);
+  return Boolean(at);
 }

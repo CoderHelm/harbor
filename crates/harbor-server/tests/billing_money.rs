@@ -273,6 +273,63 @@ async fn cash_beside_a_bank_debit_needs_a_reason(pool: PgPool) {
     w.sound().await;
 }
 
+/// The keys of a club were changed, so its news arrives where nobody can act on it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn news_about_a_payment_is_never_left_lying_quietly(pool: PgPool) {
+    use harbor::billing::payments::{left_unread, left_waiting};
+    let app = app(pool);
+    let a = billing_help::club(app.clone(), "a", &["good", "good"]).await;
+    let b = billing_help::club(app.clone(), "b", &["good"]).await;
+    let program = common::program(&app).await;
+    for n in 0..2 {
+        invoice(&a, n, 5_000).await;
+        charge(&a, n, 5_000).await;
+    }
+    let (payment, ..) = a.last(0).await;
+    left_unread(&program).await.unwrap();
+    let held = "SELECT f.kind || ' ' || f.next || CASE WHEN f.lifted_at IS NULL THEN '' ELSE ' over' END FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = $1";
+    let by_itself = "SELECT coalesce(billing.why_not(m.account_id, m.id, 'run'), '') FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 ORDER BY a.id = (SELECT account_id FROM billing.payment WHERE club_id = $1 ORDER BY created_at LIMIT 1) DESC";
+    // What Harbor has already holds nothing up.
+    assert_eq!(b.notice(paid(payment, 5_000), "known").await, StatusCode::OK);
+    assert_eq!(a.text(held).await, Vec::<String>::new());
+    for _ in 0..2 {
+        assert_eq!(b.notice(dispute(payment, 5_000, "open"), "gone").await, StatusCode::OK);
+    }
+    assert_eq!((a.text(held).await, b.text(held).await), (vec!["news person".to_string()], vec![]));
+    assert_eq!(a.text(by_itself).await, ["person", ""], "only the card of that payment is held");
+    left_unread(&program).await.unwrap_err();
+    let shown = a.get("/v1/billing/failures?held=true").await;
+    assert_eq!((shown.as_array().unwrap().len(), &shown[0]["kind"], &shown[0]["to_answer"]), (1, &json!("news"), &json!(false)), "{shown}");
+    assert_eq!(b.get(&format!("/v1/billing/failures?held=true&club_id={}", b.club)).await, json!([]));
+    assert_eq!(a.number("SELECT count(*) FROM billing.dispute WHERE $1::uuid IS NOT NULL").await, 0, "nobody's money moved because of it");
+
+    // Somebody has looked. The same news says nothing new, other news does.
+    let allow = json!({ "action": "allow", "reason": "Looked at it at the provider" });
+    a.done("POST", &format!("/v1/billing/failures/{payment}"), allow).await;
+    left_unread(&program).await.unwrap();
+    left_waiting(&program).await.unwrap();
+    assert_eq!(a.text(held).await, ["news person over"]);
+    let warned = About::Warned { payment_ref: payment.to_string(), kind: "fraud_report".into(), code: Some("fraudulent".into()), answer_by: None };
+    assert_eq!(b.notice(warned, "more").await, StatusCode::OK);
+    assert_eq!(a.text(held).await, ["news person"]);
+    left_unread(&program).await.unwrap_err();
+
+    // The accounts are one after all, so all of it is read and counts once.
+    for one in ["UPDATE billing.provider_account SET provider = 'stripe', key_name = 'one', settings = '{}'", "UPDATE billing.payment SET provider = 'stripe'"]
+    {
+        sqlx::query(one).execute(&a.pool).await.unwrap();
+    }
+    for _ in 0..2 {
+        left_waiting(&program).await.unwrap();
+    }
+    left_unread(&program).await.unwrap();
+    assert_eq!(a.text("SELECT d.state FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1").await, ["open"]);
+    assert_eq!(a.text(held).await, ["dispute person"]);
+    let look = a.text("SELECT look FROM billing.payment WHERE club_id = $1 AND look IS NOT NULL").await;
+    assert_eq!(look, ["The card holder disputes this payment."], "and nothing any more of news that could not be read");
+    a.sound().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_bank_payment_can_come_back_after_it_cleared(pool: PgPool) {
     let w = world(app(pool), &["pending"]).await;
@@ -1194,6 +1251,44 @@ async fn a_payout_heard_of_before_a_refund_or_a_dispute_is_matched_when_they_are
     assert_eq!(w.notice(dispute(ids[1], PRICE, "open"), "dispute").await, StatusCode::OK);
     assert_eq!(open().await, 0);
     assert_eq!(w.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code = 'unmatched'").await, 0);
+}
+
+/// A dispute whose notice was lost still took money, and the payout names it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_dispute_that_only_a_payout_names_counts_like_its_notice(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    w.billed().await;
+    sqlx::query("UPDATE billing.payment SET how = 'bank' WHERE account_id = $1").bind(w.accounts[1]).execute(&w.pool).await.unwrap();
+    let ids = [w.last(0).await, w.last(1).await, w.last(2).await];
+    let line = |n: usize| PayoutLine {
+        line_ref: n.to_string(),
+        kind: "dispute".into(),
+        provider_ref: Some(format!("dp_{}", ids[n].0.simple())),
+        payment_ref: ids[n].2.clone(),
+        gross_minor: -PRICE,
+        fee_minor: 1_500,
+    };
+    let payout = |name: &str, currency: &str, lines: Vec<PayoutLine>| {
+        let net_minor = lines.iter().map(|l| l.gross_minor - l.fee_minor).sum();
+        About::Payouts(vec![Payout { provider_ref: name.into(), arrived_on: month().0, net_minor, currency: currency.into(), lines }])
+    };
+    for copy in ["one", "two"] {
+        assert_eq!(w.notice(payout("po_1", "USD", vec![line(0), line(1)]), copy).await, StatusCode::OK);
+    }
+    let states = "SELECT d.state FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1 ORDER BY 1";
+    assert_eq!(w.text(states).await, ["lost", "open"], "a bank has the last word, and a card is held");
+    let open = async || w.get(&format!("/v1/billing/matching?club_id={}", w.club)).await["problems"].as_array().unwrap().len();
+    assert_eq!(open().await, 0);
+    let held = "SELECT coalesce(billing.why_not(m.account_id, m.id, 'run'), '') FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 ORDER BY 1";
+    assert_eq!(w.text(held).await.iter().filter(|w| w.is_empty()).count(), 1, "only who disputed nothing is charged by itself");
+    // Its notice comes after all.
+    assert_eq!(w.notice(dispute(ids[0].0, PRICE, "open"), "late").await, StatusCode::OK);
+    assert_eq!(w.text(states).await, ["lost", "open"]);
+
+    // What was taken in another currency is left for a person.
+    assert_eq!(w.notice(payout("po_2", "EUR", vec![line(2)]), "euro").await, StatusCode::OK);
+    assert_eq!((w.text(states).await.len(), open().await), (2, 1));
+    w.sound().await;
 }
 
 /// The payout itself says that a debit was not collected and that a refund came back. No notice says so, or it comes later.

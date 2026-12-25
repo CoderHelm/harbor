@@ -1762,7 +1762,8 @@ fn shows(tells: Tells) -> &'static str {
     }
 }
 
-/// It counts at every club with this key, and at no other. After what stops a card the next run charges nothing there.
+/// It counts at every club with this key, and at no other. After what stops a card the next run charges nothing there. News
+/// about a payment of the club with another key changes nothing in its books, and its card waits until somebody has looked.
 async fn is_told_at_one_address(pool: PgPool, tells: Tells) {
     let bank = matches!(tells, Tells::DebitPaid | Tells::DebitBack);
     let one = OneKey::new(pool, if bank { "bank" } else { "card" }, tells == Tells::DebitPaid).await;
@@ -1785,7 +1786,7 @@ async fn is_told_at_one_address(pool: PgPool, tells: Tells) {
         }
         found.push((shown, one.charges() - before));
     }
-    let after = usize::from(stops);
+    let after = usize::from(tells == Tells::Gone);
     assert_eq!(found, [(1, 0), (1, 0), (1, 0), (0, after)], "{tells:?}: what each club heard, and what its next run charged");
 }
 
@@ -2347,4 +2348,26 @@ async fn regular_work_that_stays_undone_sets_off_an_alarm(pool: PgPool) {
     assert_eq!(alarms(&app).await, (vec![], vec![]));
     let tried: i64 = sqlx::query_scalar("SELECT last_value FROM tries").fetch_one(&b.w.pool).await.unwrap();
     assert!(tried > 2, "it failed once and was tried again");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_failure_that_holds_nothing_back_is_found_and_said(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    b.tell(&key).await;
+    b.record().await;
+    run(&b, "INSERT INTO billing.dispute (id, payment_id, provider_ref, amount_minor, counted_minor, state) SELECT gen_random_uuid(), id, 'DIS1', amount_minor, 0, 'open' FROM billing.payment").await;
+    run(&b, "DELETE FROM billing.unread").await;
+    let held = async || -> Option<String> {
+        sqlx::query_scalar("SELECT billing.why_not(account_id, id, 'run') FROM billing.payment_method").fetch_one(&b.w.pool).await.unwrap()
+    };
+    assert_eq!(held().await, None);
+
+    let app = App { work: Work::Caller, ..b.w.app.clone() };
+    let (left, lines) = alarms(&app).await;
+    assert_eq!((left, lines.len()), (vec![], 1));
+    assert_eq!((lines[0]["fields"]["alarm"].as_str(), lines[0]["fields"]["payment"].as_str()), (Some("not_held"), Some(payment.to_string().as_str())));
+    assert_eq!(held().await.as_deref(), Some("person"));
+    assert_eq!(alarms(&app).await, (vec![], vec![]));
+    b.w.sound().await;
 }

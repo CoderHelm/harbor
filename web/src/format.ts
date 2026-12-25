@@ -17,6 +17,9 @@ const monthLong = new Intl.DateTimeFormat(undefined, { month: "long", year: "num
 /** A day of the next months. The year is only said when it is another one. */
 export const soon = (text: string) => (text.slice(0, 4) === today().slice(0, 4) ? dayShort : dayFormat).format(day(text));
 export const month = (text: string, long = false) => (long ? monthLong : monthShort).format(day(text));
+const monthAlone = new Intl.DateTimeFormat(undefined, { month: "long", timeZone: "UTC" });
+/** A month inside a sentence. The year is only said when it is another one. */
+export const monthName = (text: string) => (text.slice(0, 4) === today().slice(0, 4) ? monthAlone : monthLong).format(day(text));
 
 /** The year is left out when it is this one, and no line breaks inside the time. */
 function sayMoment(text: string, timeZone?: string) {

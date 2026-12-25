@@ -1,13 +1,13 @@
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useDeferredValue, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { type ReactNode, useDeferredValue, useMemo, useRef, useState } from "react";
+import { Link, Navigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, type Key, type Schemas, sure } from "../api";
 import { useKept } from "../kept";
 import { useClub } from "../club";
 import { ago, count, date, dayIn, many, money, month } from "../format";
+import { useClubAsked } from "../scope";
 import { useMay } from "../session";
-import { Button, Choose, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, More, Now, Page, Problem, Search, Section, TextButton, Tick, toast, Views } from "../ui";
-import { ChooseClub } from "./choose-club";
+import { Button, Choose, type Col, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, More, Now, Page, Problem, Rows, Search, Section, TextButton, Tick, toast, Views } from "../ui";
 import { Tools } from "./provider-tools";
 import "./moving-payments.css";
 
@@ -53,8 +53,9 @@ export function MovingPayments() {
   const { view = "" } = useParams();
   const { clubs, club } = useClub();
   const only = club ?? (clubs.length === 1 ? clubs[0] : undefined);
-  const title = "Moving payments";
-  if (!only) return <Page title={title}><ChooseClub>Payments move one club at a time.</ChooseClub></Page>;
+  const title = "Moving payments", asked = useClubAsked();
+  if (asked) return <Navigate to={at(view)} replace />;
+  if (!only) return <Page title={title}><Moves clubs={clubs} /></Page>;
   const Its = { cards: Cards, "last-run": LastRun, open: OpenOnes, "new-cards": NewCards, payments: OldPayments, provider: Provider }[view] ?? Overview;
   return (
     <Page title={title} about={`From the system ${only.name} used before, without charging anybody twice.`}>
@@ -62,6 +63,25 @@ export function MovingPayments() {
       <Its key={only.id} club={only} />
     </Page>
   );
+}
+
+type Moving = { id: string; name: string; state: "there" | "asks" | "here"; since: string };
+const charges: Record<Moving["state"], string> = { there: "The old system", asks: "Nobody", here: "Harbor" };
+const moves: Col<Moving>[] = [
+  { key: "state", name: "Who charges", width: 180, sort: "state", cell: (m) => (m.state === "asks" ? <Problem>Nobody</Problem> : m.state === "here" ? <span className="quiet">Harbor</span> : charges[m.state]), phone: "right" },
+  { key: "next", name: "What is next", width: 380, cell: (m) => (m.state === "asks" ? "Confirm that the old system has stopped" : m.state === "there" ? "See what is left before the switch" : null), phone: "below" },
+  { key: "since", name: "Since", width: 140, sort: "since", cell: (m) => date(m.since.slice(0, 10)) },
+];
+const order = { name: (m: Moving) => m.name, state: (m: Moving) => ["asks", "there", "here"].indexOf(m.state), since: (m: Moving) => m.since };
+
+/** With all clubs chosen: those whose payments came or are to come from another system, first where nobody charges. */
+function Moves({ clubs }: { clubs: Club[] }) {
+  const q = useQuery({ queryKey: ["run-by", "payments"], queryFn: () => ask(api.GET("/v1/run-by")) });
+  const rows = useMemo(() => (q.data ?? []).filter((r) => r.area === "payments" && !r.activity_id).flatMap((r): Moving[] => { const c = clubs.find((x) => x.id === r.club_id); return c ? [{ id: c.id, name: c.name, state: r.runner === "there" ? "there" : r.waits_to_charge ? "asks" : "here", since: r.since }] : []; }), [q.data, clubs]);
+  if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
+  if (!q.data) return <Loading rows={6} />;
+  if (!rows.length) return <Empty title="Harbor charges every club">Nothing was brought in from another system. When memberships or cards are, the clubs stand here with what is left to do.</Empty>;
+  return <Rows<Moving> name="moving-payments" label="Clubs that move their payments" rows={rows} first={{ name: "Club", width: 260, sort: "name", cell: (m) => m.name }} columns={moves} by={order} sort="state" to={(m) => `/moving-payments?club=${m.id}`} hint="Name of a club" words={(m) => `${m.name} ${charges[m.state]}`} />;
 }
 
 /** Everything here is read again after a change, since one thing settles another. */

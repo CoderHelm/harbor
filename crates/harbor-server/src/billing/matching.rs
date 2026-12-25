@@ -115,6 +115,7 @@ impl Named {
         let Some(provider_ref) = &line.provider_ref else { return };
         match (line.kind.as_str(), provider_ref.strip_prefix(NOT_COLLECTED)) {
             ("dispute", Some(payment)) if line.gross_minor < 0 => self.payments.push(payment.into()),
+            ("dispute", None) if line.gross_minor < 0 => self.payments.extend(line.payment_ref.clone()),
             ("payment", _) if line.gross_minor > 0 => self.paid.push(provider_ref.clone()),
             ("refund", _) if line.gross_minor > 0 => self.refunds.push(provider_ref.clone()),
             _ => {}
@@ -143,8 +144,9 @@ impl Named {
     }
 }
 
-/// A payout can say that a payment was not collected, or that a refund came back, before any notice does or without one.
-async fn hear(tx: &mut PgConnection, account: Uuid, line: &SentLine) -> Result<()> {
+/// A payout can say that a payment was disputed or not collected, or that a refund came back, before any notice does or
+/// without one.
+async fn hear(tx: &mut PgConnection, account: Uuid, currency: &str, line: &SentLine) -> Result<()> {
     let Some(provider_ref) = &line.provider_ref else { return Ok(()) };
     let about = match (line.kind.as_str(), provider_ref.strip_prefix(NOT_COLLECTED)) {
         ("dispute", Some(payment)) if line.gross_minor < 0 => {
@@ -166,6 +168,40 @@ async fn hear(tx: &mut PgConnection, account: Uuid, line: &SentLine) -> Result<(
                 state: "open".into(),
                 reason: Some(MISSING.into()),
                 code: Some("capture_failed".into()),
+                answer_by: None,
+            }
+        }
+        ("dispute", None) if line.gross_minor < 0 => {
+            let Some(payment_ref) = &line.payment_ref else { return Ok(()) };
+            let same = payments::same_place(tx, account).await?;
+            let known: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.provider_account_id = ANY($1) AND d.provider_ref = $2)",
+            )
+            .bind(&same)
+            .bind(provider_ref)
+            .fetch_one(&mut *tx)
+            .await?;
+            // An amount in another currency cannot be held against the payment, so such a line is left for a person.
+            let paid: Option<(String, bool)> = sqlx::query_as(
+                "SELECT how, currency::text = $3 FROM billing.payment WHERE provider_account_id = ANY($1) AND provider_ref = $2
+                 UNION ALL SELECT o.kind, c.currency::text = $3 FROM billing.old_payment o JOIN billing.provider_account v ON v.id = $4 AND v.provider = o.provider
+                   JOIN platform.club c ON c.id = v.club_id WHERE o.payment_ref = $2 LIMIT 1",
+            )
+            .bind(&same)
+            .bind(payment_ref)
+            .bind(currency)
+            .bind(account)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some((how, true)) = paid.filter(|_| !known) else { return Ok(()) };
+            About::Dispute {
+                payment_ref: payment_ref.clone(),
+                provider_ref: provider_ref.clone(),
+                amount_minor: -line.gross_minor,
+                // Nobody can argue with a bank that takes a debit back, or with the second time.
+                state: if how == "bank" || provider_ref.ends_with("-second") { "lost" } else { "open" }.into(),
+                reason: None,
+                code: None,
                 answer_by: None,
             }
         }
@@ -296,7 +332,7 @@ pub async fn arrived(tx: &mut PgConnection, account: Uuid, payouts: &[Sent], unt
         }
         // A payout that was read before says nothing new.
         for line in &p.lines {
-            hear(tx, account, line).await?;
+            hear(tx, account, &p.currency, line).await?;
         }
         let (mut clearing, mut fees, mut unmatched, mut opening) = (0, 0, 0, 0);
         let mut lines = p.lines.clone();
@@ -389,18 +425,19 @@ pub(crate) async fn learned(tx: &mut PgConnection, account: Uuid, provider_ref: 
 
 /// The payers of a line, which are held before the line itself.
 async fn payers_of(tx: &mut PgConnection, id: Uuid) -> Result<Vec<Uuid>> {
-    let line: Option<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT o.provider_account_id, l.kind, l.provider_ref FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id WHERE l.id = $1 AND l.provider_ref IS NOT NULL",
+    let line: Option<(Uuid, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT o.provider_account_id, l.kind, l.provider_ref, l.payment_ref FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id WHERE l.id = $1 AND l.provider_ref IS NOT NULL",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((account, kind, provider_ref)) = line else { return Ok(vec![]) };
+    let Some((account, kind, provider_ref, payment_ref)) = line else { return Ok(vec![]) };
     let mut named = Named::default();
     if kind == "refund" {
         named.refunds.push(provider_ref);
     } else {
         named.payments.push(provider_ref.strip_prefix(NOT_COLLECTED).unwrap_or(&provider_ref).into());
+        named.payments.extend(payment_ref.filter(|_| kind == "dispute"));
     }
     named.payers(tx, account).await
 }
@@ -423,7 +460,7 @@ async fn place_later(tx: &mut PgConnection, club: &Club, id: Uuid) -> Result<()>
         return Ok(());
     }
     let line = SentLine { line_ref: String::new(), kind, provider_ref, payment_ref, gross_minor, fee_minor: 0 };
-    hear(tx, account, &line).await?;
+    hear(tx, account, &currency, &line).await?;
     // What was heard may have placed it already.
     if sqlx::query_as::<_, Row>(fixed(waits)).bind(id).fetch_optional(&mut *tx).await?.is_none() {
         return Ok(());
@@ -510,15 +547,8 @@ pub struct Waiting {
     pub usual_days: Option<i32>,
 }
 
-/// For each provider account whose payout reports have named a payment: how many days pass from the payment to the payout. Nineteen out of
-/// twenty took no longer, in the ninety days up to the last payout. `first` is the first payout anybody heard of.
-pub const USUAL: &str = "usual AS MATERIALIZED (
-  SELECT provider_account_id, first, (percentile_disc(0.95) WITHIN GROUP (ORDER BY took))::int AS days FROM (
-    SELECT o.provider_account_id, o.arrived_on, greatest(o.arrived_on - (p.settled_at AT TIME ZONE c.time_zone)::date, 1) AS took,
-      min(o.arrived_on) OVER every AS first, max(o.arrived_on) OVER every AS last
-    FROM billing.payout o JOIN billing.payout_line l ON l.payout_id = o.id AND l.kind = 'payment' JOIN billing.payment p ON p.id = l.payment_id JOIN platform.club c ON c.id = p.club_id
-    WINDOW every AS (PARTITION BY o.provider_account_id)) x
-  WHERE arrived_on > last - 90 GROUP BY provider_account_id, first)";
+/// What is left of the payment `p` after what was given back.
+pub const KEPT: &str = "(p.taken_minor - (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state = 'done'))";
 
 /// Whether the payment `p`, taken on the day `t.on`, should have been in a payout by the day `t.today` and is in none. Only where `usual u`
 /// is known, and not for one that a payout from before the reports can have held.
@@ -583,12 +613,13 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
     let problems = sqlx::query_as(fixed(sql)).bind(q.club_id).fetch_all(&app.pool).await?;
     let waiting = |filter: &str| {
         format!(
-            "WITH {USUAL} SELECT * FROM (SELECT p.id AS payment_id, {PAYER} AS payer, p.how, p.reference,
-               p.taken_minor - (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state = 'done') AS amount_minor,
+            "SELECT * FROM (SELECT p.id AS payment_id, {PAYER} AS payer, p.how, p.reference,
+               {KEPT} AS amount_minor,
                p.currency::text AS currency, t.on AS taken_on, t.today - t.on AS days, u.days AS usual_days
-             FROM billing.payment p JOIN billing.account a ON a.id = p.account_id JOIN platform.club c ON c.id = p.club_id LEFT JOIN usual u ON u.provider_account_id = p.provider_account_id
+             FROM billing.not_banked n JOIN billing.payment p ON p.id = n.payment_id JOIN billing.account a ON a.id = p.account_id JOIN platform.club c ON c.id = p.club_id
+             LEFT JOIN billing.payout_usual u ON u.provider_account_id = p.provider_account_id
              CROSS JOIN LATERAL (SELECT coalesce(p.received_on, (p.settled_at AT TIME ZONE c.time_zone)::date) AS on, (now() AT TIME ZONE c.time_zone)::date AS today) t
-             WHERE p.club_id = $1 AND p.state = 'paid' AND p.cause <> 'history' AND {filter}) x WHERE amount_minor > 0 ORDER BY taken_on, payment_id LIMIT 300"
+             WHERE n.club_id = $1 AND {filter}) x WHERE amount_minor > 0 ORDER BY taken_on, payment_id LIMIT 300"
         )
     };
     let late = sqlx::query_as(fixed(waiting(LATE))).bind(q.club_id).fetch_all(&app.pool).await?;

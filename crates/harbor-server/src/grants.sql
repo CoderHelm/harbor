@@ -13,6 +13,10 @@ GRANT DELETE ON memberships.membership_price_line, memberships.membership_person
 REVOKE UPDATE ON memberships.membership_start, people.person_merge FROM harbor_app;
 -- What lists are found by. All of it is worked out from other tables, and again when they change.
 GRANT DELETE ON people.listed, people.touched, people.touching, people.list_later, billing.unpaid, catalog.plan_count, catalog.plan_stale TO harbor_app;
+-- Which failures have not been read yet.
+GRANT DELETE ON billing.unread TO harbor_app;
+-- What is not in the bank yet, worked out from payments and payouts.
+GRANT DELETE ON billing.not_banked, billing.payout_usual TO harbor_app;
 -- Sums of the reports, which can always be counted again.
 GRANT DELETE ON platform.report_day, platform.report_day_split, platform.report_day_changed TO harbor_app;
 -- The front door of a server with many teams. Empty everywhere else.
