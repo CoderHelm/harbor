@@ -1,41 +1,65 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { useSearchParams } from "react-router";
-import api, { ask } from "../../api";
+import { useEffect, useMemo, useState } from "react";
+import { Navigate, useSearchParams } from "react-router";
+import type { Schemas } from "../../api";
 import { useClub } from "../../club";
-import { date, dayOf, money } from "../../format";
-import { Failed, List, Loading, Page, Problem, Search, Views } from "../../ui";
+import { date, dayIn, dayOf, money } from "../../format";
+import { type Col, type FilterField, ListPage, type View } from "../../ui";
+import { club, options, useColumns, useCurrency } from "../lists/shared";
 import { PaymentPanel } from "./payment";
-import { how, NothingHere, paymentWord } from "./shared";
+import { how, paymentWord } from "./shared";
 
-const views: [string, string][] = [["", "All"], ["paid", "Paid"], ["declined", "Refused"], ["open", "Without an answer"], ["look", "To look at"]];
-const stateOf = (state: string) => (["declined", "unknown"].includes(state) ? <Problem>{paymentWord[state]}</Problem> : paymentWord[state]);
+type Payment = Schemas["PaymentRow"];
+type Clubs = ReturnType<typeof useClub>["clubs"];
+const ways: Record<string, string> = Object.fromEntries(["card", "bank", "cash", "check", "wire"].map((w) => [w, how[w]!]));
+const statuses: Record<string, string> = { paid: "Paid", declined: "Declined", open: "Without an answer", look: "To look at" };
 
+/** Most are paid, so that is said quietly. Among those to look at, what became of each says more than that it is one. */
+function Standing({ row: p, looking }: { row: Payment; looking: boolean }) {
+  if (p.look && !looking) return <span className="stands">To look at</span>;
+  if (p.refunded_minor > 0) return <span>{p.refunded_minor >= (p.taken_minor ?? 0) ? "Refunded" : "Partly refunded"}</span>;
+  return <span className={p.state === "paid" ? "quiet" : p.state === "declined" ? "late" : "stands"}>{paymentWord[p.state] ?? p.state}</span>;
+}
+/** What needs a person, or what the bank said. */
+const said = (p: Payment) => p.look ?? p.decline_text;
+function columnsOf(clubs: Clubs, looking: boolean): Col<Payment>[] {
+  const its = (id: string) => clubs.find((c) => c.id === id), day = (p: Payment) => { const zone = its(p.club_id)?.time_zone; return zone ? dayIn(p.created_at, zone) : dayOf(p.created_at); };
+  return [
+    { key: "club", name: "Club", width: 190, spare: 4, cell: (p) => its(p.club_id)?.name },
+    { key: "on", name: "Date", width: 130, sort: "on", cell: (p) => date(day(p)), phone: looking ? undefined : "below" },
+    { key: "how", name: "Paid with", width: 180, spare: 5, cell: (p) => p.label ?? how[p.how] },
+    { key: "reference", name: "Reference", width: 170, spare: 2, cell: (p) => <span title={p.reference ?? p.provider_ref ?? undefined}>{p.reference ?? p.provider_ref}</span> },
+    { key: "status", name: "Status", width: 150, cell: (p) => <Standing row={p} looking={looking} />, phone: looking ? undefined : "below" },
+    { key: "why", name: "What happened", width: 200, spare: looking ? 6 : 1, held: said, cell: (p) => <span title={said(p) ?? undefined}>{said(p)}</span>, phone: looking ? "below" : undefined },
+    { key: "refunded", name: "Refunded", width: 120, right: true, off: true, cell: (p) => (p.refunded_minor > 0 ? money(p.refunded_minor, p.currency) : null) },
+    { key: "amount", name: "Amount", width: 130, right: true, cell: (p) => money(p.taken_minor ?? p.amount_minor, p.currency), phone: "right" },
+  ];
+}
+const views: View[] = [
+  { id: "all", name: "All" }, { id: "paid", name: "Paid", where: ["status:any:paid"] }, { id: "declined", name: "Declined", where: ["status:any:declined"] },
+  { id: "open", name: "Without an answer", where: ["status:any:open"] }, { id: "look", name: "To look at", where: ["status:any:look"] },
+];
+
+/** Every payment, the newest first. */
 export function Payments() {
-  const { id: club, clubs } = useClub(), all = !club && clubs.length > 1;
-  const [params, setParams] = useSearchParams();
-  const [search, setSearch] = useState("");
-  const state = params.get("state") ?? "", open = params.get("open") ?? undefined;
-  const show = (id?: string) => setParams((p) => { if (id) p.set("open", id); else p.delete("open"); p.delete("refund"); return p; }, { replace: true, preventScrollReset: true });
-  const q = useInfiniteQuery({
-    queryKey: ["billing", "payments", club, state, search.trim()], initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => ask(api.GET("/v1/payments", { params: { query: { club_id: club || undefined, state: state || undefined, search: search.trim() || undefined, after: pageParam, limit: 50 } } })),
-    getNextPageParam: (last) => last.next ?? undefined,
-  });
-  const rows = q.data?.pages.flatMap((p) => p.payments) ?? [];
+  const [params, setParams] = useSearchParams(), { clubs } = useClub(), currency = useCurrency(), before = params.get("state");
+  // A link can open a payment and ask for a refund of it. That goes for this one only, and once.
+  const [asked, setAsked] = useState({ id: params.get("open"), refund: Number(params.get("refund")) || undefined });
+  useEffect(() => { if (params.has("refund")) setParams((p) => { p.delete("refund"); return p; }, { replace: true }); }, []);
+  const looking = params.has("own") ? params.getAll("where").includes("status:any:look") : params.get("view") === "look", all = useMemo(() => columnsOf(clubs, looking), [clubs, looking]);
+  const columns = useColumns(all);
+  if (before) return <Navigate to={`/payments?view=${before}`} replace />;
+  const fields: FilterField[] = [
+    { key: "status", name: "Status", kind: "choice", options: options(statuses) }, club, { key: "how", name: "Paid with", kind: "choice", options: options(ways) },
+    { key: "on", name: "Date", kind: "day" }, { key: "amount", name: `Amount, in ${currency}`, kind: "money", currency, say: (m) => money(m, currency) },
+  ];
+  const panel = (id: string, close: () => void, row?: Payment) => (
+    <PaymentPanel key={id} id={id} row={row} beside refund={asked.id === id ? asked.refund : undefined} onClose={() => { setAsked({ id: null, refund: undefined }); close(); }} />
+  );
   return (
-    <Page title="Payments">
-      <Views label="Payments" items={views.map(([key, name]) => ({ to: key ? `?state=${key}` : ".", name, on: state === key }))} />
-      <Search label="Find a payment" hint="Name, reference or check number" value={search} onChange={setSearch} />
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? (state || search ? <NothingHere /> : <p className="quiet">None yet.</p>) : (
-        <List label="Payments" first="Payer" rows={rows} id={(p) => p.id} name={(p) => p.payer ?? "Unknown"} sub={(p) => all && clubs.find((c) => c.id === p.club_id)?.name} short={(p) => p.state !== "paid" && stateOf(p.state)} open={(p) => show(p.id)} current={open} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => q.fetchNextPage() } : undefined} columns={[
-          { name: "Date", cell: (p) => date(dayOf(p.created_at)) },
-          { name: "Paid with", cell: (p) => <>{p.label ?? how[p.how]}{p.reference && <small>{p.reference}</small>}</> },
-          { name: "Status", cell: (p) => <>{stateOf(p.state)}{(p.look ?? p.decline_text) && <small>{p.look ?? p.decline_text}</small>}</> },
-          { name: "Amount", right: true, phone: true, cell: (p) => <>{money(p.taken_minor ?? p.amount_minor, p.currency)}{p.refunded_minor > 0 && <small>{money(p.refunded_minor, p.currency)} given back</small>}<small className="only-small">{date(dayOf(p.created_at))}</small></> },
-        ]} />
-      )}
-      {open && <PaymentPanel key={open} id={open} refund={Number(params.get("refund")) || undefined} onClose={() => show()} />}
-    </Page>
+    <ListPage<Payment>
+      list="payments" title="Payments" noun={["payment", "payments"]} hint="Name, amount, day, card or reference" sort="-on" first={{ name: "Payer", width: 210, cell: (p) => p.payer ?? "Unknown" }} columns={columns} views={views} tabs={5} fields={fields} to={(p) => `/payments?open=${p.id}`} jump
+      empty={{ title: "No payments yet", children: "The first one shows here once a bill is paid." }}
+      panel={(p, close) => panel(p.id, close, p)} elsewhere={panel}
+    />
   );
 }

@@ -53,10 +53,10 @@ export type ListView = { key: string; name: string; to: string; on: boolean; /**
 const MOST = 4;
 
 /** The views of a long list, in one line with the title. More than four are not read, so the others are behind a button, where one types part of the name. */
-export function ViewLine({ views, children }: { views: ListView[]; children?: ReactNode }) {
+export function ViewLine({ views, most = MOST, children }: { views: ListView[]; /** How many stand in the line. */ most?: number; children?: ReactNode }) {
   const line = useRef<HTMLElement>(null), button = useRef<HTMLButtonElement>(null), go = useNavigate(), [open, setOpen] = useState(false);
   useLine(line);
-  const tabs = views.filter((v) => !v.later).slice(0, MOST), others = views.filter((v) => !tabs.includes(v)), here = others.find((v) => v.on);
+  const tabs = views.filter((v) => !v.later).slice(0, most), others = views.filter((v) => !tabs.includes(v)), here = others.find((v) => v.on);
   return (
     <nav className="view-line" aria-label="Views" ref={line}>
       {tabs.map((v) => <Link key={v.key} to={v.to} aria-current={v.on ? "page" : undefined}>{v.name}{v.waits ? <span className="waits"><span aria-hidden="true">{count(v.waits)}</span><span className="hidden">, {count(v.waits)} waiting</span></span> : null}</Link>)}

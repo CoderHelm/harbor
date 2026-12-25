@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { date, dayOf, moment, money } from "../../format";
-import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Problem, SidePanel, Sum, Tick, toast } from "../../ui";
+import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Panel, Problem, SidePanel, Sum, Tick, toast } from "../../ui";
 import { Decision } from "./decide";
 import { how, lately, paymentWord, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
@@ -95,15 +95,18 @@ function Answer({ id, first }: { id: string; first: Payment }) {
 /** The provider took something else than it was asked for, such as another currency. */
 const tookOther = (p: Payment) => p.state === "unknown" && Boolean(p.provider_ref);
 
+const Follows = (its: Parameters<typeof SidePanel>[0]) => <Panel follows {...its} />;
+
 /** One payment beside its list: what it paid, what was given back, and what can be done with it. */
-export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for a refund of this much at once. */ refund?: number; onClose: () => void }) {
+export function PaymentPanel({ id, row, beside, refund, onClose }: { id: string; /** What the list knows of it already. */ row?: Schemas["PaymentRow"]; /** Beside a table, where the arrows walk on from row to row. */ beside?: boolean; /** Asks for a refund of this much at once. */ refund?: number; onClose: () => void }) {
   const [refunding, setRefunding] = useState(Boolean(refund));
   const q = usePayment(id);
   const again = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/ask", { params: { path: { id } }, headers: key })), (p) => toast(tell(p)));
   const looked = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/looked", { params: { path: { id } }, headers: key })), () => toast("Marked as looked at."));
   const [lettingGo, setLettingGo] = useState(false);
   const p = q.data, can = useCan(p?.club_id ?? ""), writes = can("billing.write"), decides = can("billing.refund");
-  if (!p) return <SidePanel title="Payment" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={4} />}</SidePanel>;
+  const Side = beside ? Follows : SidePanel, known = p ?? row;
+  if (!p) return <Side title={known ? money(known.taken_minor ?? known.amount_minor, known.currency) : "Payment"} about={known?.payer ?? undefined} onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={4} />}</Side>;
   const late = Boolean(p.collects_until) && new Date(p.collects_until!) <= new Date();
   const c = p.currency, left = (p.taken_minor ?? 0) - p.refunded_minor, open = ["sent", "unknown", "pending"].includes(p.state);
   const madeOf: [ReactNode, ReactNode][] = p.paid.map((x) => [<Link key={x.invoice_id} className="link" to={`/invoices/${x.invoice_id}`}>{x.number}</Link>, money(x.amount_minor, c)]);
@@ -111,7 +114,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
   const rest = (p.taken_minor ?? 0) - p.paid.reduce((s, x) => s + x.amount_minor, 0) - p.to_credit_minor;
   if (rest > 0) madeOf.push(["Other debt", money(rest, c)]);
   return (
-    <SidePanel title={money(p.taken_minor ?? p.amount_minor, c)} about={p.payer ?? undefined} onClose={onClose} foot={!writes ? (open || p.look || (p.state === "paid" && left > 0)) && <WhoCan to={open ? "ask the provider" : p.look && !late ? "mark this as looked at" : "give money back"} needs={["billing.write"]} club={p.club_id} /> :
+    <Side title={money(p.taken_minor ?? p.amount_minor, c)} about={p.payer ?? undefined} onClose={onClose} foot={!writes ? (open || p.look || (p.state === "paid" && left > 0)) && <WhoCan to={open ? "ask the provider" : p.look && !late ? "mark this as looked at" : "give money back"} needs={["billing.write"]} club={p.club_id} /> :
       <>
         {open && <Button busy={again.isPending} onClick={() => again.mutate()}>Ask the provider</Button>}
         {decides && open && p.look && <Button onClick={() => setLettingGo(true)}>What became of it</Button>}
@@ -135,7 +138,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
       {p.disputes.length > 0 && <div className="part"><h3>{p.collects_until ? "Not collected so far" : "Disputed"}</h3><Facts rows={p.disputes.map((d) => [date(dayOf(d.created_at)), <>{money(d.amount_minor, c)}<small>{{ open: p.collects_until ? "Nobody knows yet" : "Waiting for the bank", won: "Won", lost: "Lost" }[d.state] ?? d.state}{d.reason && `, ${d.reason}`}</small></>])} /></div>}
       {lettingGo && open && <LetGo payment={p} onClose={() => setLettingGo(false)} />}
       {refunding && writes && p.state === "paid" && left > 0 && <Refund payment={p} left={left} first={refund} onClose={() => setRefunding(false)} />}
-    </SidePanel>
+    </Side>
   );
 }
 

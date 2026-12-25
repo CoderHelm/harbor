@@ -139,11 +139,15 @@ pub struct Field {
     /// The currency of an amount, or null where there is none. Amounts of two currencies are never compared: sorted by them, all
     /// of one stand together, those of the currency most clubs use at the end that goes down.
     of: &'static str,
+    /// Holds for the rows an amount can be compared with, where a list has rows of several currencies.
+    within: &'static str,
+    /// The time zone of the row itself. With it a day is the one on the clock of its club.
+    zone: &'static str,
 }
 
 impl Field {
     pub const fn new(name: &'static str, holds: Holds) -> Self {
-        Self { name, holds, is: "", empty: "", sort: &[], join: "", some: "", of: "" }
+        Self { name, holds, is: "", empty: "", sort: &[], join: "", some: "", of: "", within: "", zone: "" }
     }
     pub const fn is(mut self, sql: &'static str) -> Self {
         self.is = sql;
@@ -167,6 +171,14 @@ impl Field {
     }
     pub const fn of(mut self, sql: &'static str) -> Self {
         self.of = sql;
+        self
+    }
+    pub const fn within(mut self, sql: &'static str) -> Self {
+        self.within = sql;
+        self
+    }
+    pub const fn zone(mut self, sql: &'static str) -> Self {
+        self.zone = sql;
         self
     }
 
@@ -209,6 +221,8 @@ enum Test {
     Number(&'static str, &'static str, i64),
     Day(&'static str, &'static str, NaiveDate),
     Moment(&'static str, &'static str, NaiveDate),
+    /// The same with the time zone of the row.
+    Local(&'static str, &'static str, &'static str, NaiveDate),
     Yes(&'static str, bool),
     Some(&'static str),
 }
@@ -252,9 +266,13 @@ pub struct Adds {
     pub when: fn(&[String]) -> bool,
 }
 
+/// What a row has to be for one word, written by the module itself where words are more than text.
+pub type Own = Box<dyn Fn(&mut QueryBuilder<Postgres>) + Send + Sync>;
+
 /// A question that was understood.
 pub struct Asked {
     list: &'static List,
+    own: Vec<Own>,
     mine: Option<Vec<Uuid>>,
     at: Option<Vec<Uuid>>,
     /// Whether its rows are found first and sorted then. Going through the whole list in its order until a page is full is
@@ -399,6 +417,9 @@ impl List {
                 if how == "over" && number >= 0 && !field.some.is_empty() {
                     tests.push(Test::Some(field.some));
                 }
+                if !field.within.is_empty() {
+                    tests.push(Test::Some(field.within));
+                }
                 Test::Number(field.is, if how == "over" { ">" } else { "<" }, number)
             }
             (Holds::Age, "over" | "under") => {
@@ -409,6 +430,8 @@ impl List {
             }
             (Holds::Day, "from") => Test::Day(field.is, ">=", day(value)?),
             (Holds::Day, "to") => Test::Day(field.is, "<=", day(value)?),
+            (Holds::Moment, "from") if !field.zone.is_empty() => Test::Local(field.is, field.zone, ">=", day(value)?),
+            (Holds::Moment, "to") if !field.zone.is_empty() => Test::Local(field.is, field.zone, "<=", day(value)?),
             (Holds::Moment, "from") => Test::Moment(field.is, ">=", day(value)?),
             (Holds::Moment, "to") => {
                 let next = day(value)?.succ_opt().ok_or_else(|| Error::invalid("where", format!("{value} is too far away.")))?;
@@ -482,6 +505,11 @@ impl List {
 
     /// Reads a question about this list. `mine` is the clubs the caller may see it for.
     pub async fn read(&'static self, db: &mut PgConnection, ask: &Ask, mine: Option<Vec<Uuid>>) -> Result<Asked> {
+        self.read_with(db, ask, mine, None).await
+    }
+
+    /// The same, with `own` in the place of the words that were searched for.
+    pub async fn read_with(&'static self, db: &mut PgConnection, ask: &Ask, mine: Option<Vec<Uuid>>, own: Option<Vec<Own>>) -> Result<Asked> {
         let at = scope(db, ask.scope.as_deref(), mine.as_deref()).await?;
         let clubs = at.as_ref().or(mine.as_ref());
         // Hours are read on the clock most of these clubs go by. Today is the day all of them have reached, as in `platform.today`.
@@ -533,10 +561,12 @@ impl List {
         };
         let (after, before, until) = (line("after", &ask.after)?, line("before", &ask.before)?, line("until", &ask.until)?);
         let starts = ask.starts.as_deref().map(|v| start(&order[0], v, today)).transpose()?;
-        let words = ask.search.as_deref().unwrap_or_default().to_lowercase().split_whitespace().take(WORDS).map(|w| self.word(w)).collect();
+        let words =
+            ask.search.as_deref().filter(|_| own.is_none()).unwrap_or_default().to_lowercase().split_whitespace().take(WORDS).map(|w| self.word(w)).collect();
         let limit = ask.limit.unwrap_or(50).clamp(1, 200);
         let mut asked = Asked {
             list: self,
+            own: own.unwrap_or_default(),
             mine,
             at,
             words,
@@ -559,7 +589,7 @@ impl List {
             print,
             few: false,
         };
-        if !asked.words.is_empty() || !asked.tests.is_empty() || !self.walks() {
+        if asked.narrows() || !self.walks() {
             let mut q = QueryBuilder::new(GUESS);
             asked.rows(&mut q);
             asked.few = about(&mut *db, q).await? < FEW;
@@ -625,6 +655,11 @@ fn took_too_long(e: &sqlx::Error) -> bool {
 }
 
 impl Asked {
+    /// Whether something was searched or filtered for.
+    fn narrows(&self) -> bool {
+        !self.words.is_empty() || !self.own.is_empty() || !self.tests.is_empty()
+    }
+
     /// Hands over what the database cannot work out by itself, for `{found}`.
     pub fn with(self, found: serde_json::Value) -> Asked {
         Asked { found: Some(found), ..self }
@@ -719,6 +754,11 @@ impl Asked {
             self.part(q, if *short { self.list.short } else { self.list.search }, Some(word));
             q.push(")");
         }
+        for own in &self.own {
+            q.push(" AND (");
+            own(q);
+            q.push(")");
+        }
         for test in &self.tests {
             q.push(" AND (");
             match test {
@@ -738,6 +778,18 @@ impl Asked {
                 }
                 Test::Moment(sql, how, d) => {
                     q.push(sql).push(") ").push(how).push(" (").push_bind(*d).push("::timestamp AT TIME ZONE ").push_bind(self.zone.clone());
+                }
+                // No clock is further than a day away, and only the first half has an index.
+                Test::Local(sql, zone, how, d) => {
+                    let (near, by) = if *how == ">=" { (" >= ", "::date - 1") } else { (" < ", "::date + 2") };
+                    q.push(sql)
+                        .push(")")
+                        .push(near)
+                        .push("(")
+                        .push_bind(*d)
+                        .push(by)
+                        .push(format!(") AND (({sql}) AT TIME ZONE {zone})::date {how} ("))
+                        .push_bind(*d);
                 }
                 Test::Some(sql) => self.part(q, sql, None::<&i64>),
                 Test::Yes(sql, yes) => {
@@ -954,7 +1006,7 @@ impl Asked {
     }
 
     async fn total(&self, pool: &PgPool) -> Result<ListTotal> {
-        let found = !self.words.is_empty() || !self.tests.is_empty();
+        let found = self.narrows();
         let mut tx = pool.begin().await?;
         sqlx::query(crate::db::fixed(format!("SET LOCAL statement_timeout = {}", if found { COUNTS_FOUND_FOR } else { COUNTS_FOR }))).execute(&mut *tx).await?;
         let mut q = QueryBuilder::new("SELECT count(*) FROM (SELECT 1");

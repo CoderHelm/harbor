@@ -23,6 +23,7 @@ A list with `/page` in its address takes the same questions, whatever is in it.
 | Planned changes of memberships | `/v1/membership-changes/page` |
 | Price increases | `/v1/price-increases/page` |
 | Invoices and credit notes | `/v1/invoices/page` |
+| Payments | `/v1/payments/page` |
 | Billing of each club | `/v1/billing/clubs/page` |
 
 | Parameter | What it does | Example |
@@ -228,6 +229,18 @@ One row for each club that is not closed.
 | `run_id` | `any`, `none`, `empty`: the billing run that made it |
 | **`open`** | `over`, `under`, `empty`: what is still to be paid |
 | `total` | `over`, `under` |
+
+### Payments
+
+`search` finds a sum, a day, the last four digits of a card, the number of an invoice or of a payout, a reference, and the name of a member or a company. Send several words to narrow it down: `search=moss 129.00`.
+
+| Field | Operators |
+| --- | --- |
+| **`on`** | `from`, `to`: the day it was made, on the clock of its club |
+| `status` | `any`, `none`: `paid`, `declined`, `open` for ones without an answer, `look` for ones a person should look at |
+| `club_id` | `any`, `none` |
+| `how` | `any`, `none`: `card`, `bank`, `cash`, `check`, `wire` |
+| `amount` | `over`, `under`: what was taken, or what was asked for where nothing was taken |
 
 ### Billing of each club
 

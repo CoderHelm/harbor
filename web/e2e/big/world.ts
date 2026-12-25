@@ -230,11 +230,26 @@ function invoice(i: number): Row {
   };
 }
 
+/** Payments, the newest first. Most went through. */
+const PAYMENTS = 120_000;
+function payment(i: number): Row {
+  const p = person((i * 60_013) % PEOPLE), k = h(i, 101) % 1000, now = Date.parse(`${NOW}T22:40:00Z`), minor = 3900 + (h(i, 102) % 160) * 100, fresh = i < 40;
+  const state = fresh && i % 13 === 5 ? "sent" : i % 97 === 11 && i < 4000 ? "pending" : i % 400 === 9 ? "unknown" : k < 48 ? "declined" : "paid", n = h(i, 103) % 10;
+  const card = p.card ?? `${of(["Visa", "Mastercard", "Amex"], n)} ${String(1000 + (h(i, 104) % 9000))}`, by = state !== "paid" || n < 9 ? (card.startsWith("Bank") || n === 8 ? "bank" : "card") : of(["cash", "check", "wire"], h(i, 105)), paid = state === "paid";
+  const look = state === "unknown" ? "The card reader no longer knows this payment. Look for it at the provider." : paid && i % 640 === 21 ? "The bank took this money back." : null, back = paid && i % 83 === 7 ? minor : paid && i % 131 === 9 ? 1500 : 0;
+  return {
+    id: `pay-${i}`, club_id: p.club_id, account_id: `acc-${i}`, person_id: p.id, payer: p.name, how: by, label: by === "card" ? card : by === "bank" ? `Bank account ${1000 + (h(i, 106) % 9000)}` : null, amount_minor: minor, taken_minor: paid ? minor : null, refunded_minor: back, currency: p.currency,
+    state, cause: "run", decline_text: state === "declined" ? of(["Not enough money", "The card has expired", "The bank said no"], n) : null, reference: by === "check" ? String(1200 + (h(i, 107) % 8000)) : null, provider: ["card", "bank"].includes(by) ? "stripe" : null, provider_ref: ["card", "bank"].includes(by) ? `pi_${(h(i, 108) * 7919 + i).toString(36).toUpperCase()}` : null,
+    look, to_do: null, created_at: new Date(now - i * 97_000 - (h(i, 109) % 60) * 1000).toISOString(), version: 1, status: [paid ? "paid" : state === "declined" ? "declined" : "open", ...(look ? ["look"] : [])], on: new Date(now - i * 97_000).toISOString().slice(0, 10),
+  };
+}
+
 /** One list: how many there are, the row of a number, and the words that are looked in. */
 const lists: Record<string, { n: number; row: (i: number) => Row; sorted?: string; words: (r: Row) => string; sums?: string[] }> = {
   people: { n: PEOPLE, row: person, sorted: "name", words: (r) => `${r.name} ${r.number} ${r.phone} ${r.email} ${r.club}` },
   unpaid: { n: PEOPLE, row: person, sorted: "name", words: (r) => `${r.name} ${r.number} ${r.club}`, sums: ["owes_minor"] },
   invoices: { n: INVOICES, row: invoice, words: (r) => `${r.payer} ${r.number}`, sums: ["open_minor", "total_minor"] },
+  payments: { n: PAYMENTS, row: payment, words: (r) => `${r.payer} ${r.label} ${r.reference} ${r.provider_ref} ${(Number(r.amount_minor) / 100).toFixed(2)} ${r.on}` },
   companies: { n: companies.length, row: (i) => companies[i]!, words: (r) => `${r.name} ${r.contact_name} ${r.contact_email}` },
   "membership-changes": { n: changes.length, row: (i) => changes[i]!, words: (r) => `${r.name} ${r.person_id}` },
   "price-increases": { n: increases.length, row: (i) => increases[i]!, words: (r) => `${r.name} ${r.club} ${r.reason}` },
@@ -248,7 +263,7 @@ const lists: Record<string, { n: number; row: (i: number) => Row; sorted?: strin
   instructors: { n: teachers.length, row: (i) => teachers[i]!, sorted: "name", words: (r) => `${r.name} ${r.number}` },
   "club-hours": { n: hours.length, row: (i) => hours[i]!, words: (r) => String(r.name) },
 };
-const fieldOf: Record<string, string> = { lowest: "lowest_minor", highest: "highest_minor", owes: "owes_minor", price: "amount_minor", last_visit: "visit", billed: "billed_minor", open: "open_minor", total: "total_minor" };
+const fieldOf: Record<string, string> = { lowest: "lowest_minor", highest: "highest_minor", owes: "owes_minor", price: "amount_minor", last_visit: "visit", billed: "billed_minor", open: "open_minor", total: "total_minor", amount: "amount_minor" };
 const kept = new Map<string, Int32Array>();
 
 function test(where: string) {
@@ -286,6 +301,7 @@ function fits(name: string, q: URLSearchParams, may: Set<string> | null): Int32A
     const amount = { overdue: "overdue_minor", owes: "owes_minor", open: "open_minor", price: "amount_minor", billed: "billed_minor", lowest: "lowest_minor", highest: "highest_minor" }[f];
     // The rows of one currency stand together.
     if (amount && amount in list.row(0)) { const value = (i: number) => { const r = list.row(i); return (r[amount] || f === "overdue" ? (usual.length - usual.indexOf(String(r.currency))) * 1e12 : 0) + Number(r[amount] ?? 0); }; out.sort((a, b) => (value(a) - value(b)) * (down ? -1 : 1)); continue; }
+    if (name === "payments") { if (!down) out.reverse(); continue; }
     if (f === list.sorted) { out.sort((a, b) => (down ? b - a : a - b)); continue; }
     const keys = new Map(out.map((i) => [i, list.row(i)[field] as string | number | null]));
     out.sort((a, b) => { const x = keys.get(a) ?? "", y = keys.get(b) ?? ""; return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * (down ? -1 : 1); });
@@ -447,6 +463,9 @@ export function answer(method: string, address: string, body: string | null, rol
   if (sold) return ok(atClubs(sold).filter((c) => !may || may.has(c.club_id)));
   const [, name = "", part] = path.match(/^([a-z/-]+)\/(page|marks)$/) ?? [];
   if (part && lists[name]) return page(name, part, q, may);
+  const [, paid_] = path.match(/^payments\/pay-(\d+)$/) ?? [];
+  if (paid_) { const p = payment(Number(paid_)); return !may || may.has(p.club_id as string) ? ok({ ...p, status: undefined, on: undefined, paid: p.state === "paid" ? [{ invoice_id: "inv-1", number: "TW-84199", amount_minor: p.taken_minor }] : [], refunds: [], disputes: [], to_credit_minor: 0, in_bank_on: null }) : { status: 404, body: { error: { code: "not_found", message: "There is no such payment." } } }; }
+  if (path === "billing/failures") return ok([]);
   if (path === "billing/debts") return debts(q, may);
   if (path === "billing/accounts") return ok([account(Number(q.get("person_id")!.slice(1)))]);
   if (path.startsWith("billing/accounts/acc-")) return ok(account(Number(path.slice(21))));

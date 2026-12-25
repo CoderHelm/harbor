@@ -1,0 +1,117 @@
+import { expect as soon, type Page, test } from "@playwright/test";
+import { problems } from "../readable";
+import { answer } from "./world";
+import { world } from "./open";
+
+// Every payment in one table. The answers are invented.
+test.setTimeout(150_000);
+const expect = soon.configure({ timeout: 30_000 });
+const row = (page: Page, n: number) => page.locator(`[aria-rowindex="${n + 1}"]`);
+const panel = (page: Page) => page.locator("#beside .panel");
+const heads = async (page: Page) => (await page.getByRole("columnheader").allTextContents()).map((t) => t.trim());
+const shown = (page: Page) => expect(row(page, 1).locator(".lead a")).toBeVisible();
+
+test("payments stand in one line each, the newest first, under the five views", async ({ page }) => {
+  await world(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const asked: URLSearchParams[] = [];
+  page.on("request", (r) => { if (r.url().includes("/payments/page")) asked.push(new URL(r.url()).searchParams); });
+  await page.goto("/payments");
+  await shown(page);
+  expect(await heads(page)).toEqual(["Payer", "Club", "Date", "Paid with", "Reference", "Status", "What happened", "Amount"]);
+  // Only the day can be sorted by, and it says so.
+  await expect(page.getByRole("columnheader").getByRole("button")).toHaveCount(1);
+  await expect(page.getByRole("columnheader", { name: "Date" })).toHaveAttribute("aria-sort", "descending");
+  expect((await row(page, 1).boundingBox())!.height).toBe(36);
+  await expect(page.locator(".row small")).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Views" }).getByRole("link")).toHaveText(["All", "Paid", "Declined", "Without an answer", "To look at"]);
+  expect(await problems(page)).toEqual([]);
+
+  for (const [view, status, says] of [["Paid", "paid", /Paid|efunded|To look at/], ["Declined", "declined", /Declined/], ["Without an answer", "open", /Being charged|On its way|To look at/], ["To look at", "look", /took this money back|no longer knows/]] as const) {
+    await page.getByRole("link", { name: view, exact: true }).click();
+    await expect.poll(() => asked.at(-1)!.getAll("where")).toEqual([`status:any:${status}`]);
+    for (const n of [1, 5]) await expect(row(page, n)).toContainText(says);
+  }
+  expect(await problems(page)).toEqual([]);
+});
+
+test("payments are filtered by name, without the words of the search", async ({ page }) => {
+  await world(page);
+  await page.goto("/payments");
+  await shown(page);
+  await page.getByRole("button", { name: "Filter" }).click();
+  await expect(page.locator(".fields button")).toHaveText(["Status", "Club", "Paid with", "Date", "Amount, in USD"]);
+  expect(await problems(page)).toEqual([]);
+  await page.goto("/payments?own=1&where=how:any:check&where=on:from:2026-12-01&where=on:to:2026-12-10&where=amount:over:10000");
+  await shown(page);
+  await expect(row(page, 1)).toContainText("Check");
+  await expect(row(page, 1)).toContainText(/Dec \d+, 2026/);
+  await page.getByRole("searchbox", { name: "Search payments" }).fill("nobody at all");
+  await expect(page.getByText("No payment fits")).toBeVisible();
+  await page.getByRole("button", { name: "Clear search and filters" }).click();
+  await shown(page);
+});
+
+test("a row opens beside the table, and the arrows walk on", async ({ page }) => {
+  await world(page);
+  await page.goto("/payments?view=look");
+  await shown(page);
+  await row(page, 1).locator(".lead a").click();
+  await expect(panel(page)).toContainText((await row(page, 1).locator(".lead a").textContent())!);
+  await expect(panel(page)).toContainText("Came from");
+  expect(await problems(page)).toEqual([]);
+  await page.locator("[role=grid]").focus();
+  for (const n of [2, 3]) {
+    await page.keyboard.press("ArrowDown");
+    await expect(panel(page)).toContainText((await row(page, n).locator(".lead a").textContent())!);
+  }
+  await expect(page.locator("[role=grid]")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+});
+
+test("a link opens a payment that is not among the first, and a refund is asked for once", async ({ page }) => {
+  await world(page);
+  let far = 0;
+  for (let i = 90_000; !far; i++) {
+    const said = answer("GET", `/v1/payments/pay-${i}`, null);
+    if (said.status === 200 && (said.body as { state: string; refunded_minor: number }).state === "paid" && !(said.body as { refunded_minor: number }).refunded_minor) far = i;
+  }
+  await page.goto(`/payments?open=pay-${far}&refund=500`);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: /^Refund / })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(panel(page)).toContainText("Came from");
+  await panel(page).getByRole("button", { name: "Close" }).click();
+  await expect(panel(page)).toHaveCount(0);
+  await row(page, 1).locator(".lead a").click();
+  await expect(panel(page)).toContainText("Came from");
+  await expect(dialog).toHaveCount(0);
+});
+
+test("the addresses of before lead to the same views", async ({ page }) => {
+  await world(page);
+  await page.goto("/payments?state=look");
+  await expect(page).toHaveURL(/\/payments\?view=look$/);
+  await expect(page.getByRole("link", { name: "To look at" })).toHaveAttribute("aria-current", "page");
+});
+
+test("whoever has one club does not read its name in every row", async ({ page }) => {
+  await world(page);
+  await page.route("**/v1/clubs", async (r) => { const all = answer("GET", r.request().url(), null).body as unknown[]; await r.fulfill({ json: all.slice(3, 4) }); });
+  await page.goto("/payments");
+  await shown(page);
+  expect(await heads(page)).not.toContain("Club");
+});
+
+test("payments fit a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await world(page);
+  for (const at of ["/payments", "/payments?view=look"]) {
+    await page.goto(at);
+    await expect(page.locator(".phone-rows .row .lead a").first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    expect(await problems(page)).toEqual([]);
+  }
+});

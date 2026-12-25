@@ -1,0 +1,300 @@
+//! Every payment in one long list, found by whatever somebody has in hand: a sum, a day, the last four digits of a card, the
+//! number of an invoice, a number of the provider or of a payout, a name. Several words narrow it down.
+
+use std::sync::LazyLock;
+
+use axum::Json;
+use axum::extract::State;
+use chrono::{Datelike, Months, NaiveDate, Utc};
+use serde::Serialize;
+use sqlx::{Postgres, QueryBuilder};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::desk::Sight;
+use super::payments::{PaymentRow, rows, to_look_at};
+use crate::app::App;
+use crate::auth::Caller;
+use crate::db::fixed;
+use crate::error::{Problem, Result};
+use crate::lists::{Ask, Asked, Field, Holds, List, ListMarks, ListPlace, Own};
+use crate::people::like;
+
+const WAYS: &[&str] = &["card", "bank", "cash", "check", "wire"];
+const STATES: &[&str] = &["paid", "declined", "open", "look"];
+
+/// Written once, because how long an answer may take is part of what has to be looked at.
+static PAYMENTS: LazyLock<List> = LazyLock::new(|| {
+    let states = format!(
+        "('paid' = ANY({{}}) AND r.state = 'paid') OR ('declined' = ANY({{}}) AND r.state IN ('declined', 'missed'))
+          OR ('open' = ANY({{}}) AND r.state IN ('sent', 'unknown', 'pending')) OR ('look' = ANY({{}}) AND r.id IN ({}))",
+        to_look_at("({at}::uuid[] IS NULL OR p.club_id = ANY({at}))")
+    );
+    List {
+        name: "payments",
+        from: "billing.payment r {sample}",
+        mine: "r.club_id = ANY({})",
+        at: "r.club_id = ANY({})",
+        // The words are read below.
+        search: "false",
+        short: "",
+        fields: Vec::leak(vec![
+            Field::new("on", Holds::Moment).is("r.created_at").zone("(SELECT time_zone FROM platform.club WHERE id = r.club_id)").sort(&["r.created_at"]),
+            Field::new("status", Holds::OneOf(STATES)).is(String::leak(states)),
+            Field::new("club_id", Holds::Id).is("r.club_id = ANY({})"),
+            Field::new("how", Holds::OneOf(WAYS)).is("r.how = ANY({})"),
+            Field::new("amount", Holds::Money).is("coalesce(r.taken_minor, r.amount_minor)").within("r.currency = {currency}"),
+        ]),
+        usual: "-on",
+        sums: &[],
+    }
+});
+
+/// What one word can be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Means {
+    Amount(i64),
+    Day(NaiveDate),
+    LastFour(String),
+    Invoice(String, i64),
+    Reference(String),
+    Name(String),
+}
+
+impl Means {
+    /// The payments it fits. `clubs` is null for every club.
+    fn push(&self, sql: &mut QueryBuilder<Postgres>, clubs: &Option<Vec<Uuid>>) {
+        match self {
+            Means::Amount(minor) => {
+                sql.push("coalesce(r.taken_minor, r.amount_minor) = ").push_bind(*minor);
+            }
+            Means::Day(day) => {
+                sql.push("(r.created_at >= ").push_bind(*day).push("::date - 1 AND r.created_at < ").push_bind(*day);
+                sql.push("::date + 2 AND (r.created_at AT TIME ZONE (SELECT time_zone FROM platform.club WHERE id = r.club_id))::date = ")
+                    .push_bind(*day)
+                    .push(")");
+            }
+            // The payer comes first, because a payment has an index by payer and none by card.
+            Means::LastFour(digits) => {
+                let cards = "FROM billing.payment_method WHERE right(label, 4) = ";
+                sql.push(format!("(r.account_id = ANY(ARRAY(SELECT account_id {cards}")).push_bind(digits.clone());
+                sql.push(format!(")) AND r.method_id = ANY(ARRAY(SELECT id {cards}")).push_bind(digits.clone()).push(")))");
+            }
+            Means::Invoice(prefix, number) => {
+                let these = |sql: &mut QueryBuilder<Postgres>, what: &str| {
+                    sql.push(format!(
+                        "ARRAY(SELECT i.{what} FROM platform.club c JOIN billing.invoice i ON i.club_id = c.id AND i.kind = 'invoice' AND i.number = "
+                    ))
+                    .push_bind(*number);
+                    sql.push(" WHERE (").push_bind(clubs.clone()).push("::uuid[] IS NULL OR c.id = ANY(").push_bind(clubs.clone());
+                    sql.push(")) AND (lower(i.prefix) = ").push_bind(prefix.clone()).push(" OR ").push_bind(prefix.clone()).push(" = ''))");
+                };
+                sql.push("(r.account_id = ANY(");
+                these(sql, "account_id");
+                sql.push(") AND (r.invoice_id = ANY(");
+                these(sql, "id");
+                sql.push(") OR r.id = ANY(ARRAY(SELECT source_id FROM billing.settlement WHERE invoice_id = ANY(");
+                these(sql, "id");
+                sql.push(")))))");
+            }
+            Means::Reference(text) => {
+                sql.push("r.id = ANY(ARRAY(SELECT id FROM billing.payment WHERE provider = ANY(ARRAY(SELECT DISTINCT provider FROM billing.provider_account)) AND provider_ref = ")
+                    .push_bind(text.clone());
+                sql.push(" UNION SELECT id FROM billing.payment WHERE reference IS NOT NULL AND lower(reference) = ").push_bind(text.to_lowercase());
+                sql.push(" UNION SELECT payment_id FROM billing.refund WHERE provider_ref = ").push_bind(text.clone());
+                sql.push(" UNION SELECT payment_id FROM billing.dispute WHERE provider_ref = ").push_bind(text.clone());
+                sql.push(" UNION SELECT coalesce(l.payment_id, f.payment_id) FROM billing.payout o JOIN billing.payout_line l ON l.payout_id = o.id LEFT JOIN billing.refund f ON f.id = l.refund_id WHERE o.provider_ref = ")
+                    .push_bind(text.clone())
+                    .push("))");
+            }
+            Means::Name(text) => {
+                sql.push("r.account_id = ANY(ARRAY(SELECT a.id FROM people.listed n JOIN billing.account a ON a.person_id = n.id WHERE n.words LIKE ")
+                    .push_bind(like(text));
+                sql.push(" UNION SELECT a.id FROM people.company n JOIN billing.account a ON a.company_id = n.id WHERE lower(n.name) LIKE ")
+                    .push_bind(like(text))
+                    .push("))");
+            }
+        }
+    }
+}
+
+/// A payment fits a word when it fits one of the things the word can be.
+fn word(means: Vec<Means>, clubs: Option<Vec<Uuid>>) -> Own {
+    Box::new(move |sql| {
+        if means.is_empty() {
+            sql.push("false");
+        }
+        for (n, one) in means.iter().enumerate() {
+            sql.push(if n > 0 { " OR " } else { "" });
+            one.push(sql, &clubs);
+        }
+    })
+}
+
+const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+fn month(word: &str) -> Option<u32> {
+    let w = word.trim_end_matches(['.', ',']).to_lowercase();
+    let n = MONTHS.iter().position(|m| w.starts_with(m))?;
+    let whole = chrono::Month::try_from(n as u8 + 1).ok()?.name().to_lowercase();
+    (whole.starts_with(&w)).then_some(n as u32 + 1)
+}
+
+fn day_of_month(word: &str) -> Option<u32> {
+    word.trim_end_matches(['.', ',']).parse().ok().filter(|d| (1..=31).contains(d))
+}
+
+/// A day at the beginning of these words, and how many of them it takes. Without a year it is the last one there was.
+fn day(words: &[&str], today: NaiveDate) -> Option<(NaiveDate, usize)> {
+    if let Ok(day) = words.first()?.parse::<NaiveDate>() {
+        return Some((day, 1));
+    }
+    let second = words.get(1)?;
+    let (d, m) = match (day_of_month(words[0]), month(second)) {
+        (Some(d), Some(m)) => (d, m),
+        _ => (day_of_month(second)?, month(words[0])?),
+    };
+    if let Some(year) = words.get(2).and_then(|y| y.parse::<i32>().ok()).filter(|y| (2000..2100).contains(y)) {
+        return Some((NaiveDate::from_ymd_opt(year, m, d)?, 3));
+    }
+    let this = NaiveDate::from_ymd_opt(today.year(), m, d).or_else(|| NaiveDate::from_ymd_opt(today.year() - 1, m, d))?;
+    Some((if this > today { this - Months::new(12) } else { this }, 2))
+}
+
+/// A sum in minor units. `129` is 129.00.
+fn amount(word: &str) -> Option<i64> {
+    let text = word.trim_start_matches(['$', '€', '£']).replace(',', "");
+    let (whole, part) = text.split_once('.').unwrap_or((&text, "00"));
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (digits(whole) && whole.len() <= 9 && part.len() == 2 && digits(part)).then(|| format!("{whole}{part}").parse().ok()).flatten()
+}
+
+fn meanings(word: &str) -> Vec<Means> {
+    let mut out = Vec::new();
+    let all_digits = word.bytes().all(|b| b.is_ascii_digit());
+    if let Some(minor) = amount(word).filter(|a| *a > 0) {
+        out.push(Means::Amount(minor));
+    }
+    if all_digits && word.len() == 4 {
+        out.push(Means::LastFour(word.into()));
+    }
+    let number: String = word.chars().rev().take_while(char::is_ascii_digit).collect::<Vec<_>>().into_iter().rev().collect();
+    let prefix = &word[..word.len() - number.len()];
+    if (1..=9).contains(&number.len()) && prefix.len() <= 12 && !word.starts_with(['$', '€', '£']) && !prefix.contains(['.', ',', '_']) {
+        out.extend(number.parse().ok().map(|n| Means::Invoice(prefix.to_lowercase(), n)));
+    }
+    if word.len() >= 4 {
+        out.push(Means::Reference(word.into()));
+    }
+    if word.chars().filter(|c| c.is_alphabetic()).count() >= 2 && !word.contains(['_', '.']) && !word.chars().any(|c| c.is_ascii_digit()) {
+        out.push(Means::Name(word.to_lowercase()));
+    }
+    out
+}
+
+/// What was typed, word by word. A word that cannot be anything a payment has means nothing, and then no payment fits.
+fn understand(text: &str, today: NaiveDate) -> Vec<(String, Vec<Means>)> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < words.len() {
+        if let Some((day, n)) = day(&words[at..], today) {
+            out.push((words[at..at + n].join(" "), vec![Means::Day(day)]));
+            at += n;
+            continue;
+        }
+        out.push((words[at].to_string(), meanings(words[at])));
+        at += 1;
+    }
+    out
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ListedPayments {
+    pub rows: Vec<PaymentRow>,
+    #[serde(flatten)]
+    pub place: ListPlace,
+}
+
+async fn asked(app: &App, caller: &Caller, ask: &Ask) -> Result<Asked> {
+    let mine = caller.clubs("billing.read")?;
+    let mut db = app.pool.acquire().await?;
+    let own = match ask.search.as_deref() {
+        None => None,
+        Some(text) => {
+            let today = sqlx::query_scalar("SELECT coalesce(max(platform.today(id)), platform.today(NULL)) FROM platform.club").fetch_one(&mut *db).await?;
+            let text: Vec<&str> = text.split_whitespace().take(9).collect();
+            Some(understand(&text.join(" "), today).into_iter().map(|(_, means)| word(means, mine.clone())).collect())
+        }
+    };
+    PAYMENTS.read_with(&mut db, ask, mine, own).await
+}
+
+/// A page of the payments, the newest first. Search takes a sum, a day, the last four digits of a card, the number of an invoice or of a payout, a reference and a name.
+#[utoipa::path(get, path = "/v1/payments/page", operation_id = "pagePayments", tag = "Billing", params(Ask),
+    responses((status = 200, body = ListedPayments), (status = 422, body = Problem)))]
+pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListedPayments>> {
+    let (ids, place) = asked(&app, &caller, &ask).await?.page(&app.pool).await?;
+    let found: Vec<PaymentRow> =
+        sqlx::query_as(fixed(format!("{} WHERE p.id = ANY($1) ORDER BY array_position($1, p.id)", rows()))).bind(ids).fetch_all(&app.pool).await?;
+    let (now, sight) = (Utc::now(), Sight::of(&caller));
+    Ok(Json(ListedPayments { rows: found.into_iter().map(|p| sight.row(p.told_at(now))).collect(), place }))
+}
+
+/// Places spread over the list of payments, for moving through it quickly.
+#[utoipa::path(get, path = "/v1/payments/marks", operation_id = "markPayments", tag = "Billing", params(Ask),
+    responses((status = 200, body = ListMarks), (status = 422, body = Problem)))]
+pub async fn marks(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListMarks>> {
+    Ok(Json(asked(&app, &caller, &ask).await?.marks(&app.pool).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn name(m: &Means) -> &'static str {
+        match m {
+            Means::Amount(_) => "amount",
+            Means::Day(_) => "day",
+            Means::LastFour(_) => "last_four",
+            Means::Invoice(..) => "invoice",
+            Means::Reference(_) => "reference",
+            Means::Name(_) => "name",
+        }
+    }
+
+    fn told(text: &str) -> Vec<(String, Vec<&'static str>)> {
+        let today = NaiveDate::from_ymd_opt(2030, 3, 10).unwrap();
+        understand(text, today).into_iter().map(|(w, m)| (w, m.iter().map(name).collect())).collect()
+    }
+
+    #[test]
+    fn words_are_taken_for_all_they_can_be() {
+        assert_eq!(told("129.00"), [("129.00".into(), vec!["amount", "reference"])]);
+        assert_eq!(told("4242"), [("4242".into(), vec!["amount", "last_four", "invoice", "reference"])]);
+        assert_eq!(told("INV-00012"), [("INV-00012".into(), vec!["invoice", "reference"])]);
+        assert_eq!(told("ada"), [("ada".into(), vec!["name"])]);
+        assert_eq!(told("$1,290.00")[0].1[0], "amount");
+        assert_eq!(told("pi_3Ab9"), [("pi_3Ab9".into(), vec!["reference"])]);
+    }
+
+    #[test]
+    fn a_day_without_a_year_is_the_last_one_there_was() {
+        let today = NaiveDate::from_ymd_opt(2030, 3, 10).unwrap();
+        let on = |text: &str| day(&text.split(' ').collect::<Vec<_>>(), today).map(|(d, n)| (d.to_string(), n));
+        assert_eq!(on("4 nov 3270"), Some(("2029-11-04".into(), 2)));
+        assert_eq!(on("March 9"), Some(("2030-03-09".into(), 2)));
+        assert_eq!(on("4 Nov 2027"), Some(("2027-11-04".into(), 3)));
+        assert_eq!(on("2030-01-31"), Some(("2030-01-31".into(), 1)));
+        assert_eq!(on("4 novice"), None);
+        assert_eq!(on("29 feb"), None);
+    }
+
+    #[test]
+    fn a_word_that_is_nothing_finds_nothing() {
+        assert_eq!(understand("!!", NaiveDate::MIN), [("!!".into(), vec![])]);
+        let mut sql = QueryBuilder::new("");
+        word(vec![], None)(&mut sql);
+        assert_eq!(sql.into_string(), "false");
+    }
+}

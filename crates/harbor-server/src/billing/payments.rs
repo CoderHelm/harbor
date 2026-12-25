@@ -2514,7 +2514,7 @@ impl PaymentRow {
     }
 
     /// Says what goes for a payment that was not collected on the day it is read.
-    fn told_at(mut self, now: DateTime<Utc>) -> Self {
+    pub(super) fn told_at(mut self, now: DateTime<Utc>) -> Self {
         if let Some(since) = self.missing_since {
             let day = since.with_timezone(&self.time_zone.parse().unwrap_or(chrono_tz::UTC)).format("%-d %B %Y");
             self.look = Some(format!(
@@ -2546,7 +2546,7 @@ impl PaymentRow {
     }
 }
 
-fn rows() -> String {
+pub(super) fn rows() -> String {
     let late = late();
     let asked = |what: &str| {
         format!("CASE WHEN p.state IN ('sent', 'unknown') THEN (SELECT {what} FROM billing.provider_ask k WHERE k.subject_id = p.id ORDER BY k.id LIMIT 1) END")
@@ -2564,21 +2564,24 @@ fn rows() -> String {
     )
 }
 
-/// Picks the page before anything is joined to it. With one payer or a search the page is only known afterwards, so then it picks all of them.
-fn needs_a_look() -> String {
-    let at = "($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) AND ($7::uuid IS NULL OR p.id < $7)";
+/// The payments a person has to look at, at the clubs for which `at` holds.
+pub(super) fn to_look_at(at: &str) -> String {
     let late = late();
     let on_its_way = ON_ITS_WAY_AT_MOST.num_hours();
     let no_answer = asks_for(Some("adyen"), false).min(NO_ANSWER).num_hours();
     // The age stands beside `late` once more because only then the index on it is used.
     format!(
-        "WHERE p.id IN (
-           SELECT p.id FROM billing.payment p WHERE p.look IS NOT NULL AND {at}
-           UNION SELECT p.id FROM billing.payment p WHERE p.state = 'pending' AND p.created_at < now() - interval '{on_its_way} hours' AND {late} AND {at}
-           UNION SELECT p.id FROM billing.payment p WHERE p.state IN ('sent', 'unknown') AND p.created_at < now() - interval '{no_answer} hours' AND {late} AND {at}
-           UNION SELECT p.id FROM billing.dispute x JOIN billing.payment p ON p.id = x.payment_id WHERE x.state = 'open' AND x.provider_ref LIKE 'capture:%' AND {COLLECTS_UNTIL} <= now() AND {at}
-           ORDER BY id DESC LIMIT CASE WHEN $3::uuid IS NULL AND $6::text IS NULL THEN $8 END)"
+        "SELECT p.id FROM billing.payment p WHERE p.look IS NOT NULL AND {at}
+         UNION SELECT p.id FROM billing.payment p WHERE p.state = 'pending' AND p.created_at < now() - interval '{on_its_way} hours' AND {late} AND {at}
+         UNION SELECT p.id FROM billing.payment p WHERE p.state IN ('sent', 'unknown') AND p.created_at < now() - interval '{no_answer} hours' AND {late} AND {at}
+         UNION SELECT p.id FROM billing.dispute x JOIN billing.payment p ON p.id = x.payment_id WHERE x.state = 'open' AND x.provider_ref LIKE 'capture:%' AND {COLLECTS_UNTIL} <= now() AND {at}"
     )
+}
+
+/// Picks the page before anything is joined to it. With one payer or a search the page is only known afterwards, so then it picks all of them.
+fn needs_a_look() -> String {
+    let these = to_look_at("($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) AND ($7::uuid IS NULL OR p.id < $7)");
+    format!("WHERE p.id IN ({these} ORDER BY id DESC LIMIT CASE WHEN $3::uuid IS NULL AND $6::text IS NULL THEN $8 END)")
 }
 
 #[derive(Serialize, ToSchema)]

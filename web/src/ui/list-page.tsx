@@ -33,10 +33,11 @@ type Its<T> = {
   /** The name of the list on the server. */ list: string;
   title: string; /** One and many, such as member and members. */ noun: [string, string];
   first: { name: string; width: number; cell: (row: T) => string; sort?: string; also?: (row: T) => string | null | undefined };
-  columns: Col<T>[]; fields: FilterField[]; views: View[]; sort: string; to: (row: T) => string;
+  columns: Col<T>[]; fields: FilterField[]; views: View[]; /** How many views stand in the line, where it is not four. */ tabs?: number; sort: string; to: (row: T) => string;
   /** What the search field looks in. */ hint: string; actions?: ReactNode;
   bulk?: Bulk<T>[]; more?: { name: string; do: () => void }[];
   /** What the panel shows of the open row. */ panel?: (row: T, close: () => void) => ReactNode;
+  /** The same for one that a link opens and that is not among the rows that were read. */ elsewhere?: (id: string, close: () => void) => ReactNode;
   /** What can be done to one row, behind a button at its end. The panel offers it as well, for whoever uses the keys or a phone. */ menu?: (row: T) => Action[];
   empty: { title: string; children?: ReactNode; action?: ReactNode };
   /** Conditions that always hold. */ always?: string[];
@@ -50,7 +51,7 @@ type Its<T> = {
  * A page that is a list: views, one row of tools, the table and the panel beside it.
  * All of what is asked stands in the address, so back works and a link shows somebody else the same.
  */
-export function ListPage<T extends { id: string }>({ list: name, title, noun, first, columns, fields, views, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, menu, empty, always, besides, ahead, jump, adds }: Its<T>) {
+export function ListPage<T extends { id: string }>({ list: name, title, noun, first, columns, fields, views, tabs, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, elsewhere, menu, empty, always, besides, ahead, jump, adds }: Its<T>) {
   const [params, setParams] = useSearchParams(), { pathname } = useLocation();
   const scope = useScope(), layout = useLayout(name, columns);
   // Asked only of a server that says it has them.
@@ -110,7 +111,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   ];
   return (
     <Page title={title} fill actions={actions} views={all.length > 1 && (
-        <ViewLine views={[...(ahead ?? []).map((b) => ({ key: b.to, on: false, ...b })), ...all.map((v) => ({ key: v.id, name: v.name, to: v === views[0] ? pathname : `${pathname}?view=${v.id}`, on: v === view, waits: v.waits, later: v.later, note: v.note })), ...(besides ?? []).map((b) => ({ key: b.to, on: false, ...b }))]}>
+        <ViewLine most={tabs} views={[...(ahead ?? []).map((b) => ({ key: b.to, on: false, ...b })), ...all.map((v) => ({ key: v.id, name: v.name, to: v === views[0] ? pathname : `${pathname}?view=${v.id}`, on: v === view, waits: v.waits, later: v.later, note: v.note })), ...(besides ?? []).map((b) => ({ key: b.to, on: false, ...b }))]}>
           {own && asked && Array.isArray(saved.data) && <button type="button" className="link" onClick={() => setSaving(true)}>Save as a view</button>}
         </ViewLine>
       )}>
@@ -141,7 +142,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
           : list.ready && !total ? (asked ? <State title={`No ${noun[0]} fits`} action={<Button onClick={() => { setTyped(""); set({ where: [], search: "" }); }}>Clear search and filters</Button>}>{scope.kind === "all" ? undefined : `Only ${scope.name} is searched.`}</State> : <State {...empty} />)
           : <Table label={title} list={list} first={first} columns={shown} layout={layout.layout} onLayout={layout.set} sort={sort === usual ? usual.split(",")[0] : sort} onSort={(s) => setParams((p) => { if (s === usual) p.delete("sort"); else p.set("sort", s); return p; }, { replace: true })} selected={bulk ? selected : undefined} onSelected={bulk ? setSelected : undefined} acts={bulk?.flatMap((a) => (a.key ? [{ name: a.name, key: a.key, run: (r: T) => a.run({ selected: { ids: new Set([r.id]) }, count: 1, question, rows: [r] }) }] : []))} menu={menu} current={beside?.id} foot={(n) => `${n} ${total === 1 ? noun[0] : noun[1]}${adds?.(where, total) ?? ""}`} onOpen={panel ? show : undefined} to={to} />}
       </div>
-      {beside && panel && <Guard turn={beside.id} broken={(again) => <Panel title={PART_NOT_SHOWN} onClose={() => show()}><PartBroken again={again} /></Panel>}><Beside draw={() => panel(beside, () => show())} /></Guard>}
+      {openId && panel && (beside ?? elsewhere) && <Guard turn={openId} broken={(again) => <Panel title={PART_NOT_SHOWN} onClose={() => show()}><PartBroken again={again} /></Panel>}><Beside draw={() => (beside ? panel(beside, () => show()) : elsewhere?.(openId, () => show()))} /></Guard>}
       {saving && <SaveView list={name} query={query(search, where, sort)} onClose={() => setSaving(false)} onSaved={(id) => setParams(new URLSearchParams({ view: id }))} />}
     </Page>
   );
