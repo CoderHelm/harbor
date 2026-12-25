@@ -48,6 +48,7 @@ pub mod ready;
 pub mod reports;
 pub mod schedule;
 pub mod sealed;
+pub mod setup;
 pub mod sign_in_rule;
 pub mod signin;
 pub mod staff;

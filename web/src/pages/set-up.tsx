@@ -40,8 +40,8 @@ const settled = (s: Step) => s.state === "done" || s.state === "not_yet";
 /** Only AWS can say how these stand. */
 const outside = (s: Step) => ["address", "alarms", "backups"].includes(s.code);
 
-/** Whether somebody sees how far Harbor is set up. The demo is set up for everybody. */
-const maySetUp = (session?: Session) => !DEMO && everywhere(session, "settings.manage");
+/** Whether somebody sees how far Harbor is set up. The demo is set up for everybody, and in an emergency only the sign-in is repaired. */
+const maySetUp = (session?: Session) => !DEMO && !session?.emergency && everywhere(session, "settings.manage");
 export const useSetup = (every?: number) => {
   const session = useSession().data;
   return useQuery({ enabled: maySetUp(session) && (every !== undefined || !session?.setup?.finished), queryKey: ["setup"], queryFn: () => ask(api.GET("/v1/setup")), staleTime: 0, refetchInterval: every });
