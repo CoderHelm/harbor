@@ -6614,6 +6614,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -6622,16 +6623,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/club-hours/page": {
@@ -6730,6 +6760,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -6738,16 +6769,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/clubs": {
@@ -10142,6 +10202,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -10150,16 +10211,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/content/page": {
@@ -10258,6 +10348,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -10266,16 +10357,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/content/releases": {
@@ -11544,6 +11664,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -11555,16 +11676,45 @@
               }
             }
           },
-          "404": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/content/{id}/publish": {
@@ -12849,6 +12999,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -12857,16 +13008,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/find/coaches": {
@@ -12966,6 +13146,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -12974,16 +13155,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/find/companies": {
@@ -13034,6 +13244,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -13042,16 +13253,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/find/people": {
@@ -13102,6 +13342,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -13110,16 +13351,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/find/plans": {
@@ -13170,6 +13440,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -13178,16 +13449,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/find/staff": {
@@ -13238,6 +13538,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -13246,16 +13547,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/games/{id}/score": {
@@ -15540,6 +15870,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -15548,16 +15879,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/instructors/page": {
@@ -15656,6 +16016,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -15664,16 +16025,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/instructors/{id}": {
@@ -25655,6 +26045,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -25663,16 +26054,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/people/page": {
@@ -25771,6 +26191,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -25779,16 +26200,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/people/{id}": {
@@ -26197,6 +26647,79 @@
         ]
       }
     },
+    "/v1/people/{id}/company-agreements": {
+      "get": {
+        "tags": [
+          "Companies"
+        ],
+        "summary": "The agreements one person may use, through their own work or that of somebody in their household. Without the ones that are over.",
+        "operationId": "listCompanyAgreements",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OfferedAgreement"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/people/{id}/email": {
       "put": {
         "tags": [
@@ -26313,49 +26836,6 @@
             "secret_key": []
           }
         ]
-      }
-    },
-    "/v1/people/{id}/company-agreements": {
-      "get": {
-        "tags": [
-          "Companies"
-        ],
-        "summary": "The agreements one person may use, through their own work or that of somebody in their household. Without the ones that are over.",
-        "operationId": "listCompanyAgreements",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/OfferedAgreement"
-                  }
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/v1/people/{id}/family": {
@@ -27705,6 +28185,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -27713,16 +28194,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/prices/page": {
@@ -27821,6 +28331,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -27829,16 +28340,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/programs": {
@@ -29829,6 +30369,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -29837,16 +30378,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/reports/members": {
@@ -30673,6 +31243,7 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -30681,9 +31252,20 @@
               }
             }
           },
-          "403": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -30691,8 +31273,9 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -30700,15 +31283,24 @@
             }
           },
           "412": {
+            "description": "Somebody changed it since you read it. Read it again",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/run-by": {
@@ -32734,10 +33326,23 @@
           "required": true
         },
         "responses": {
-          "204": {},
-          "403": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -32745,15 +33350,24 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/sign-in/providers": {
@@ -33203,6 +33817,7 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -33211,9 +33826,20 @@
               }
             }
           },
-          "403": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -33221,15 +33847,24 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/sign-in/providers/{id}/off": {
@@ -33381,6 +34016,7 @@
         "operationId": "readSignInRule",
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -33388,8 +34024,36 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       },
       "put": {
         "tags": [
@@ -33419,6 +34083,7 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -33427,9 +34092,20 @@
               }
             }
           },
-          "403": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -33437,8 +34113,9 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -33446,15 +34123,24 @@
             }
           },
           "412": {
+            "description": "Somebody changed it since you read it. Read it again",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/sign-in/settings": {
@@ -33975,6 +34661,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -33983,16 +34670,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/staff/page": {
@@ -34091,6 +34807,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -34099,16 +34816,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/staff/{id}": {
@@ -34919,6 +35665,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -34927,16 +35674,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/unpaid/page": {
@@ -35035,6 +35811,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -35043,16 +35820,45 @@
               }
             }
           },
-          "422": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/updates": {
@@ -36066,9 +36872,6 @@
       "AppSecret": {
         "type": "object",
         "description": "An app's secret. Harbor keeps only its hash, so this is the one time it can be read.",
-        "required": [
-          "secret"
-        ],
         "properties": {
           "old_secret_until": {
             "type": [
@@ -36079,8 +36882,14 @@
             "description": "The one before works until then. Null when there was none."
           },
           "secret": {
-            "type": "string",
-            "example": "hbc_..."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Secret"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -37865,6 +38674,77 @@
           },
           "was": {
             "type": "string"
+          }
+        }
+      },
+      "ChangeOptions": {
+        "type": "object",
+        "description": "What a member may change about a membership by themselves.",
+        "properties": {
+          "cancel": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CancelOption"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "freeze": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FreezeOption",
+                "description": "Null when the plan does not allow it here."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why something is missing, in words, when there is a reason to give."
+          }
+        }
+      },
+      "Child": {
+        "type": "object",
+        "description": "A child the member may act for.",
+        "required": [
+          "id",
+          "first_name",
+          "last_name",
+          "rights"
+        ],
+        "properties": {
+          "birth_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Null when the club does not have it."
+          },
+          "first_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_name": {
+            "type": "string"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the member may do for them: any of `view`, `book_for`, `sign_for`, `pay_for`."
           }
         }
       },
@@ -42129,6 +43009,254 @@
             "type": "integer",
             "format": "int32",
             "description": "Send this in `If-Match` to save. It no longer fits if anything changed in between."
+          }
+        }
+      },
+      "EmailChange": {
+        "type": "object",
+        "description": "Somebody got another email, and it needs a look.",
+        "required": [
+          "id",
+          "person_id",
+          "name",
+          "email",
+          "before",
+          "made_at",
+          "not_sent",
+          "still_there",
+          "changes"
+        ],
+        "properties": {
+          "before": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The emails that were told."
+          },
+          "changes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many times it changed in the last seven days."
+          },
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "made_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "not_sent": {
+            "type": "boolean",
+            "description": "The message could not be sent for hours, or Harbor cannot send any here. Call the member instead."
+          },
+          "objected_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When somebody with the old email said they did not ask for it. Nobody can sign in as this person until it is settled."
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "proved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When somebody first signed in with the new email."
+          },
+          "still_there": {
+            "type": "boolean",
+            "description": "They still have the new email. After an objection, put the right one in its place before you settle it."
+          },
+          "told_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Null when the message has not gone out."
+          }
+        }
+      },
+      "EmailFields": {
+        "type": "object",
+        "required": [
+          "how"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null takes the one before away and puts none in its place.",
+            "example": "ada@example.com"
+          },
+          "how": {
+            "type": "string",
+            "description": "How you know that it is theirs. It stays in the history with your name and the time.",
+            "example": "Came to the desk with a passport",
+            "maxLength": 200
+          },
+          "instead_of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The id of the contact it takes the place of. Leave out for their main email."
+          }
+        }
+      },
+      "EmailProblem": {
+        "type": "object",
+        "required": [
+          "person_id",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "EmailSettled": {
+        "type": "object",
+        "required": [
+          "how"
+        ],
+        "properties": {
+          "how": {
+            "type": "string",
+            "description": "How you know which email is right.",
+            "example": "Came to the desk with a passport"
+          },
+          "theirs": {
+            "type": "boolean",
+            "description": "The new email is theirs, although somebody with the old one said it was not them."
+          }
+        }
+      },
+      "EmailToConfirm": {
+        "type": "object",
+        "description": "Somebody with something that nobody at the club has decided about: an email, when they act or pay for others, or a right.",
+        "required": [
+          "person_id",
+          "name",
+          "emails",
+          "rights",
+          "acts_for",
+          "pays_for",
+          "from_a_program"
+        ],
+        "properties": {
+          "acts_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Whom they hold rights over, now or from a later day, as far as your clubs know them.",
+            "example": [
+              "Ben Moss"
+            ]
+          },
+          "birth_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "from_a_program": {
+            "type": "boolean",
+            "description": "A key, a feed or a script brought their record, an email or a right they hold. Look at these first. Harbor knows only\nthe last import of each, so false does not say that nothing of it came that way."
+          },
+          "name": {
+            "type": "string",
+            "example": "Ada Moss"
+          },
+          "pays_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Others on the memberships they pay for, as far as your clubs know them."
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RightToConfirm"
+            },
+            "description": "Rights they hold that nobody confirmed, over people whom your clubs know."
+          }
+        }
+      },
+      "EmailsConfirmed": {
+        "type": "object",
+        "required": [
+          "people",
+          "how"
+        ],
+        "properties": {
+          "how": {
+            "type": "string",
+            "description": "How you know. It stays in the history of each of them, with your name and the time.",
+            "example": "Compared with the signed forms",
+            "maxLength": 200
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TheirsConfirmed"
+            },
+            "description": "Up to 100 people, each with every email that `listEmailsToConfirm` gave for them, and with those of the rights that\nthey do hold. A right you leave out goes on waiting. End one that is wrong with `endRelationship`."
+          }
+        }
+      },
+      "EmailsDone": {
+        "type": "object",
+        "required": [
+          "confirmed",
+          "refused"
+        ],
+        "properties": {
+          "confirmed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "refused": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailProblem"
+            },
+            "description": "Those that stay as they were, with the reason."
           }
         }
       },
@@ -46975,6 +48103,99 @@
           }
         }
       },
+      "MemberBooking": {
+        "type": "object",
+        "description": "One person's place in a class.",
+        "required": [
+          "id",
+          "person_id",
+          "class_id",
+          "name",
+          "club_id",
+          "time_zone",
+          "starts_at",
+          "ends_at",
+          "state",
+          "can_cancel"
+        ],
+        "properties": {
+          "can_cancel": {
+            "type": "boolean"
+          },
+          "class_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "coach": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "free_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when it can be cancelled at no cost."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "in_line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Their place in line, while they wait."
+          },
+          "late_cost": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What cancelling after that costs, in words. Null when it costs nothing.",
+            "example": "You lose the session."
+          },
+          "name": {
+            "type": "string",
+            "example": "Ride 45"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "room": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "description": "`booked`, `waiting`, `attended`, `missed` or `cancelled`.",
+            "example": "booked"
+          },
+          "time_zone": {
+            "type": "string"
+          }
+        }
+      },
       "MemberPage": {
         "allOf": [
           {
@@ -46995,6 +48216,60 @@
             }
           }
         ]
+      },
+      "MemberProvider": {
+        "type": "object",
+        "description": "Another company that members may sign in with.",
+        "required": [
+          "id",
+          "name",
+          "issuer",
+          "client_id",
+          "state",
+          "people"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "issuer": {
+            "type": "string",
+            "example": "https://accounts.example.com"
+          },
+          "name": {
+            "type": "string",
+            "description": "What stands on the button.",
+            "example": "Example Mail"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Members linked to an account there."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "return_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address to give the provider, exactly.",
+            "example": "https://harbor.example.com/v1/oauth/back"
+          },
+          "state": {
+            "type": "string",
+            "description": "`checking`, `problem` or `on`.",
+            "example": "on"
+          }
+        }
       },
       "MemberRow": {
         "type": "object",
@@ -47087,6 +48362,141 @@
           "status": {
             "type": "string",
             "description": "`active`, `leaving` when the membership ends in the next 30 days, `frozen`, `starts` when it has not begun, `ended`, or `none`."
+          }
+        }
+      },
+      "MemberSignIn": {
+        "type": "object",
+        "description": "One website or app a member is signed in on.",
+        "required": [
+          "id",
+          "app",
+          "device",
+          "signed_in_at",
+          "blocked",
+          "tied"
+        ],
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "The website or app.",
+            "example": "Tidewater website"
+          },
+          "blocked": {
+            "type": "boolean",
+            "description": "It does nothing as long as this person is kept from signing in, and works again after that."
+          },
+          "device": {
+            "type": "string",
+            "description": "The browser and the device, as far as they are known.",
+            "example": "Safari on iPhone"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "signed_in_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "tied": {
+            "type": "boolean",
+            "description": "Whether it works on this device only. A copy of one that is not tied works elsewhere too."
+          }
+        }
+      },
+      "MemberSignInFields": {
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Scheme and host, with nothing after them.",
+            "example": "https://harbor.example.com"
+          },
+          "old_password": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Left as it is when this is left out."
+          },
+          "on": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether members can sign in at all. Left as it is when this is left out."
+          },
+          "passkeys": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Left as it is when this is left out."
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`off`, `alone` or `with_code`. Left as it is when this is left out."
+          }
+        }
+      },
+      "MemberSignInSettings": {
+        "type": "object",
+        "description": "How members sign in here.",
+        "required": [
+          "on",
+          "passkeys",
+          "password",
+          "old_password",
+          "sends_codes",
+          "version"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Harbor's own address. Members cannot use a passkey, and apps cannot tie tokens to a key, until it is saved.",
+            "example": "https://harbor.example.com"
+          },
+          "old_password": {
+            "type": "boolean",
+            "description": "Whether a member may show the password of the system the club comes from, once."
+          },
+          "on": {
+            "type": "boolean",
+            "description": "Whether members can sign in at all. While it is off, `/v1/me` and `/v1/oauth` answer `404` like an address Harbor does not have."
+          },
+          "passkeys": {
+            "type": "boolean",
+            "description": "Whether members may sign in with a passkey."
+          },
+          "password": {
+            "type": "string",
+            "description": "`off`, `alone` when a password is enough by itself, or `with_code` when a code by email follows it.",
+            "example": "off"
+          },
+          "sends_codes": {
+            "type": "boolean",
+            "description": "Whether Harbor can send a code by email here. Where it cannot, no page offers one."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
