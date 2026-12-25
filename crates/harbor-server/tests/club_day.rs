@@ -50,7 +50,7 @@ on_both_sides! {
 }
 
 fn today(zone: &str) -> NaiveDate {
-    Utc::now().with_timezone(&zone.parse::<chrono_tz::Tz>().unwrap()).date_naive()
+    Utc::now().with_timezone(&zone.parse::<harbor_core::zone::Zone>().unwrap()).date_naive()
 }
 
 /// Both clubs in one time zone, and the day it is there.
