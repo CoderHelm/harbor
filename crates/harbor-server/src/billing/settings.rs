@@ -211,6 +211,16 @@ pub struct ProviderAccount {
     pub version: i32,
     /// When it last sent word.
     pub last_notice_at: Option<chrono::DateTime<Utc>>,
+    /// Whether nothing has arrived for three days although Harbor took payments with it. Then its notices do not reach Harbor.
+    pub silent: bool,
+    /// When Harbor last read the provider's own list, or its report of disputes, for what never arrived.
+    pub looked_at: Option<chrono::DateTime<Utc>>,
+    /// Why that did not work the last time.
+    pub look_failed: Option<String>,
+    /// What Harbor found that way in the last 30 days, and that had never arrived.
+    pub found: i64,
+    /// What it left out because it is about payments that Harbor did not take.
+    pub left_out: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -276,8 +286,13 @@ async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettin
             .fetch_all(&mut *db)
             .await?;
     let providers = sqlx::query_as(
-        "SELECT id, provider, name, kinds, key_name, settings, state, version, (SELECT max(received_at) FROM billing.provider_notice WHERE provider_account_id = p.id) AS last_notice_at
-         FROM billing.provider_account p WHERE club_id = $1 ORDER BY state DESC, provider",
+        "SELECT id, provider, name, kinds, key_name, settings, state, version, (SELECT max(received_at) FROM billing.provider_notice WHERE provider_account_id = p.id AND NOT found) AS last_notice_at,
+           billing.silent(p.id) AS silent, coalesce(l.worked_at, (SELECT max(r.received_at) FROM billing.provider_account b JOIN billing.provider_notice r ON r.provider_account_id = b.id
+             WHERE r.kind = 'DISPUTE_REPORT' AND b.provider = p.provider AND b.key_name = p.key_name AND b.settings ->> 'merchant_account' IS NOT DISTINCT FROM p.settings ->> 'merchant_account')) AS looked_at, l.failure AS look_failed, n.found, n.left_out
+         FROM billing.provider_account p LEFT JOIN billing.provider_look l USING (provider, key_name),
+         LATERAL (SELECT count(*) FILTER (WHERE outcome <> 'left_out') AS found, count(*) FILTER (WHERE outcome = 'left_out') AS left_out
+           FROM billing.provider_notice WHERE provider_account_id = p.id AND found AND received_at > now() - interval '30 days') n
+         WHERE club_id = $1 ORDER BY state DESC, provider",
     )
     .bind(id)
     .fetch_all(&mut *db)
