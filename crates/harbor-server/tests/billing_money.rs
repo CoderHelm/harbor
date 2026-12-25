@@ -269,7 +269,7 @@ async fn news_about_a_payment_is_never_left_lying_quietly(pool: PgPool) {
     left_unread(&program).await.unwrap_err();
     let shown = a.get("/v1/billing/failures?held=true").await;
     assert_eq!((shown.as_array().unwrap().len(), &shown[0]["kind"], &shown[0]["to_answer"]), (1, &json!("news"), &json!(false)), "{shown}");
-    assert_eq!(b.get("/v1/billing/failures?held=true").await, json!([]));
+    assert_eq!(b.get(&format!("/v1/billing/failures?held=true&club_id={}", b.club)).await, json!([]));
     assert_eq!(a.number("SELECT count(*) FROM billing.dispute WHERE $1::uuid IS NOT NULL").await, 0, "nobody's money moved because of it");
 
     // Somebody has looked. The same news says nothing new, other news does.
@@ -1247,9 +1247,8 @@ async fn a_dispute_that_only_a_payout_names_counts_like_its_notice(pool: PgPool)
     assert_eq!(w.text(states).await, ["lost", "open"], "a bank has the last word, and a card is held");
     let open = async || w.get(&format!("/v1/billing/matching?club_id={}", w.club)).await["problems"].as_array().unwrap().len();
     assert_eq!(open().await, 0);
-    let more = |n: usize| json!({ "account_id": w.accounts[n], "amount_minor": 900, "how": "stored", "again": true, "more_than_owed": true });
-    assert_eq!(w.ask("POST", "/v1/payments", more(2)).await.status, StatusCode::CREATED);
-    assert_ne!(w.ask("POST", "/v1/payments", more(0)).await.status, StatusCode::CREATED, "nothing more is taken from a disputed card");
+    let held = "SELECT coalesce(billing.why_not(m.account_id, m.id, 'run'), '') FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 ORDER BY 1";
+    assert_eq!(w.text(held).await.iter().filter(|w| w.is_empty()).count(), 1, "only who disputed nothing is charged by itself");
     // Its notice comes after all.
     assert_eq!(w.notice(dispute(ids[0].0, PRICE, "open"), "late").await, StatusCode::OK);
     assert_eq!(w.text(states).await, ["lost", "open"]);
