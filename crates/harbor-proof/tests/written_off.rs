@@ -66,12 +66,18 @@ async fn money_that_came_after_the_write_off_is_not_given_twice() -> Result<()> 
 }
 
 /// Nobody can say yet whether what they paid stays. All of the bill cannot come off now, only what was given up on.
-async fn is_told_to_wait(w: &mut World, bill: &str) -> Result<()> {
+async fn is_told_to_wait(w: &mut World, bill: &str, why: &str) -> Result<()> {
     let before = w.stands(0).await?;
     let said = w.takes_off(0, bill, None).await?;
     ensure!(said.status == 409, "the money they paid may still go, and staff were answered {}: {}", said.status, said.body);
     ensure!(said.body.to_string().contains("100.00"), "100.00 can come off now, and staff read {}", said.body);
     assert_eq!(w.stands(0).await?, before, "it was refused, and something changed all the same");
+    let shown = w.get(&format!("/v1/invoices/{bill}")).await?;
+    ensure!(shown["can_come_off_minor"] == GIVEN_UP, "{GIVEN_UP} can come off now, and the bill shows {}", shown["can_come_off_minor"]);
+    for field in ["disputed_minor", "going_back_minor"] {
+        let there = if field == why { PAID } else { 0 };
+        ensure!(shown[field] == there, "the bill has to show {there} as {field}, and shows {}", shown[field]);
+    }
     Ok(())
 }
 
@@ -80,7 +86,7 @@ async fn a_disputed_part(won: bool) -> Result<()> {
     let payment = w.last_taken(0).await?;
     w.bank(Event::Chargeback { payment: payment.clone(), reason: "10.4 Other fraud".into() }).await?;
     w.deliver().await?;
-    is_told_to_wait(&mut w, &bill).await?;
+    is_told_to_wait(&mut w, &bill, "disputed_minor").await?;
     w.bank(if won { Event::DisputeWon { payment } } else { Event::DisputeLost { payment } }).await?;
     w.deliver().await?;
     all_is_taken_off(w, &bill, if won { PAID } else { 0 }).await
@@ -118,7 +124,7 @@ async fn a_refund_on_its_way(arrives: bool) -> Result<()> {
     let body = json!({ "reason": "Asked at the desk", "owes_less": false });
     w.at_the_desk(&format!("/v1/payments/{paid}/refunds"), body).await?.done()?;
     // The provider's word on it is not delivered yet.
-    is_told_to_wait(&mut w, &bill).await?;
+    is_told_to_wait(&mut w, &bill, "going_back_minor").await?;
     w.deliver().await?;
     if !arrives {
         w.bank(Event::RefundFails { refund: w.last_refund().await?, told: true }).await?;

@@ -58,16 +58,20 @@ def broken(breaks, root, name_of_file):
 FUNCTION = re.compile(r"CREATE (?:OR REPLACE )?FUNCTION ([\w.]+)\(")
 
 
+def function_around(text, line):
+    """The function of the database in which this line is, or None."""
+    before = text.partition(line)[0]
+    begun = list(FUNCTION.finditer(before))
+    return None if not begun or re.search(r"\$\$\s*;", before[begun[-1].end() :]) else begun[-1][1]
+
+
 def written_anew(root, path, line, name_of_file):
     """The later migration that writes the function anew in which this line is, or None. There the line does nothing."""
-    if "/migrations/" not in path:
-        return None
-    before = name_of_file(root / path).partition(line)[0]
-    begun = list(FUNCTION.finditer(before))
-    if not begun or re.search(r"\$\$\s*;", before[begun[-1].end() :]):
+    name = "/migrations/" in path and function_around(name_of_file(root / path), line)
+    if not name:
         return None
     later = [m for m in sorted((root / path).parent.glob("*.sql")) if m.name > pathlib.Path(path).name]
-    return next((m.name for m in reversed(later) if begun[-1][1] in FUNCTION.findall(name_of_file(m))), None)
+    return next((m.name for m in reversed(later) if name in FUNCTION.findall(name_of_file(m))), None)
 
 
 def build(copy, target, on):
@@ -168,15 +172,24 @@ def still_counts(b, kept, product):
     if b.get("program") == "before" or not b.get("change"):
         return "ran on another commit"
     files = [c["file"] for c in b["change"]]
-    if any("/migrations/" in f for f in files):
-        files.append("crates/harbor-server/migrations")
+    # A later step of the database counts when it changes what the break takes a line from.
+    of_the_database = [c for c in b["change"] if "/migrations/" in c["file"]]
+    names = set()
+    for c in of_the_database:
+        text = git("show", f"{product}:{c['file']}").stdout
+        names |= {function_around(text, c["line"])} - {None} | set(re.findall(r"\b[a-z]{4,}\.[a-z_]+\b(?=[ (])", c["line"]))
+    steps = "crates/harbor-server/migrations"
+    if of_the_database:
+        for step in git("diff", "--name-only", kept["product"], product, "--", steps).stdout.split() if kept["product"] else []:
+            if not names or any(re.search(rf"(FUNCTION|TABLE|INTO|UPDATE|ON) {re.escape(n)}\b", git("show", f"{product}:{step}").stdout) for n in names):
+                files.append(step)
     if not kept["product"]:
         return "nobody knows on which commit"
     changed = git("diff", "--name-only", kept["product"], product, "--", *files)
     if changed.returncode:
         return "nobody knows what changed since"
-    names = [pathlib.Path(f).name for f in changed.stdout.split()]
-    return "changed since: " + ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "") if names else ""
+    said = [pathlib.Path(f).name for f in changed.stdout.split()]
+    return "changed since: " + ", ".join(said[:3]) + (f" and {len(said) - 3} more" if len(said) > 3 else "") if said else ""
 
 
 def listed(breaks, product):
