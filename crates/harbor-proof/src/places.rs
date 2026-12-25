@@ -130,10 +130,11 @@ impl Month {
 
     fn token(&self) -> String {
         match self.card {
-            Card::Own => format!("{}AT{}", token(self.person), self.club),
+            // The first club was there before the others, and its cards have the names they came with.
+            Card::Own if self.club != FIRST => format!("{}AT{}", token(self.person), self.club),
             Card::Of(another) => token(another),
             Card::ShownNowhere => format!("{}SOMEWHERE", token(self.person)),
-            Card::Same | Card::UnknownThere | Card::Nothing => token(self.person),
+            Card::Own | Card::Same | Card::UnknownThere | Card::Nothing => token(self.person),
         }
     }
 }
