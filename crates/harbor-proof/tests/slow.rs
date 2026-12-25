@@ -206,7 +206,19 @@ async fn stopped_while_asking(by_staff: bool, within: Duration) -> Result<()> {
     } else {
         says_that_it_does_not_know(&w, 1).await?;
     }
-    for n in 2..=LOST {
+    // A server that has the time asks for the third once more before it ends, and may have heard that it was taken.
+    if !(had_time && is_paid(&w, 2).await?) {
+        says_that_it_does_not_know(&w, 2).await?;
+    }
+    for n in [3, LOST] {
+        says_that_it_does_not_know(&w, n).await?;
+    }
+    // The hourly work asks again while the provider still knows the number of the request.
+    w.an_hour_goes_by().await?;
+    for n in [1, 2] {
+        ensure!(is_paid(&w, n).await?, "an hour later Harbor has not found out what became of the charge of Ada{n}: {:?}", w.payments(n).await?);
+    }
+    for n in [3, LOST] {
         says_that_it_does_not_know(&w, n).await?;
     }
     what_is_open_ends_well(w, false).await

@@ -1652,6 +1652,13 @@ impl World {
         Ok(())
     }
 
+    /// An hour goes by, and the hourly work is done.
+    pub async fn an_hour_goes_by(&self) -> Result<()> {
+        self.minutes(61)?;
+        self.database_follows().await?;
+        self.nightly().await
+    }
+
     // ------------------------------------------------------------- the billing run
 
     pub async fn run_in(&self, run: &str, states: &[&str]) -> Result<Value> {
