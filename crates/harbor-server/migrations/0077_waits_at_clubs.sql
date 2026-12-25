@@ -98,7 +98,7 @@ END $$;
 
 CREATE INDEX owing_person_needed ON billing.owing (club_id, account_id) WHERE needs_person;
 CREATE INDEX payment_look ON billing.payment (club_id) WHERE look IS NOT NULL;
-CREATE INDEX payment_unanswered ON billing.payment (club_id) WHERE state IN ('sent', 'unknown');
+CREATE INDEX payment_unanswered ON billing.payment (club_id) WHERE state IN ('sent', 'unknown', 'pending');
 CREATE INDEX refund_unanswered ON billing.refund (payment_id) WHERE state IN ('sent', 'unknown');
 CREATE INDEX dispute_open ON billing.dispute (payment_id) WHERE state = 'open';
 CREATE INDEX payment_failure_open ON billing.payment_failure (payment_id) WHERE lifted_at IS NULL AND next IN ('person', 'stop');

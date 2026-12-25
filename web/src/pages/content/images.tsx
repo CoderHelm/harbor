@@ -1,6 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, useEffect, useRef, useState } from "react";
 import api, { ask, Failure, type Schemas } from "../../api";
+import { fetch } from "../../release";
 import { ago, many } from "../../format";
 import { everywhere, useMay, useSession } from "../../session";
 import { Area, Button, Dialog, Empty, Facts, Failed, Loading, More, Page, Search, SidePanel, toast } from "../../ui";
@@ -128,7 +129,7 @@ export function Images() {
   const add = writes && <Button kind="main" onClick={sending.choose}>Add an image</Button>;
   const none = q.data && !all.length && !search;
   return (
-    <Page title="Images" about={writes ? `JPEG, PNG, WebP or GIF${largest ? `, up to ${megabytes(largest)}` : ""}. Drop one anywhere on this page.` : "What your pages and plans show."} actions={!none && add}>
+    <Page title="Images" about={writes ? `JPEG, PNG, WebP or GIF${largest ? `, up to ${megabytes(largest)}` : ""}. Drop one anywhere on this page.` : "What your plans show."} actions={!none && add}>
       <div {...(writes ? sending.drop : {})} className={sending.over ? "library aimed" : "library"}>
         {!none && <Search label="Search images" hint="Search images" value={search} onChange={setSearch} />}
         {sending.error && <p className="wrong" role="alert">{sending.error}</p>}

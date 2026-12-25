@@ -12,6 +12,7 @@ export * from "./ui/picker";
 export * from "./ui/panel";
 export * from "./ui/pop";
 export * from "./ui/dialog";
+export * from "./ui/guard";
 export * from "./ui/side-panel";
 export * from "./ui/toast";
 export * from "./ui/keys";

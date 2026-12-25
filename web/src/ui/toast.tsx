@@ -11,6 +11,9 @@ const tell = (next?: Said) => { said = next; for (const f of hearing) f(); };
 /** Says that something was done, once it was. With `undo` it can be taken back, here or with the undo key. Errors are never said this way: they stand where the thing failed. */
 export const toast = (text: string, undo?: () => unknown) => tell({ id: ++last, text, undo });
 
+/** Whether something is being said, that somebody may still want to read or undo. */
+export const speaking = () => said !== undefined;
+
 /** Is on the page from the start, so a screen reader hears each one. */
 export function Toasts() {
   const now = useSyncExternalStore((f) => { hearing.add(f); return () => hearing.delete(f); }, () => said);

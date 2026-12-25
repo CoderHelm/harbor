@@ -34,6 +34,8 @@ When a request is refused, nothing was changed.
 | --- | --- | --- |
 | `forbidden` | The key does not have the permission, or not for this club. Or the route is only for people | Give the key what it needs. The route in the reference says what. |
 | `prove_again` | A person has to have signed in within the last ten minutes | Only for programs that act for a person in a browser. |
+| `directory_needed` | The person's role counts only after a sign in with the company directory | Only for programs that act for a person in a browser. |
+| `emergency` | The emergency administrator can only repair how staff sign in | Only for programs that act for a person in a browser. |
 
 A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One address may send 3,000 requests in five minutes. Wait, and ask less often.
 

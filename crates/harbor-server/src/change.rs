@@ -212,6 +212,8 @@ pub struct Change {
     pub tx: Transaction<'static, Postgres>,
     /// The caller and the key they sent, when they sent one.
     key: Option<(String, String)>,
+    /// Whether open charges were looked at already for what this changes.
+    looked: bool,
 }
 
 pub enum Begin {
@@ -230,7 +232,7 @@ pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &im
 pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
     let fingerprint = auth::hash(&format!("{route}\n{}", serde_json::to_string(request)?));
     let mut tx = app.pool.begin().await.map_err(Error::no_connection)?;
-    let Some(key) = sent_key(headers) else { return Ok(Begin::New(Change { tx, key: None })) };
+    let Some(key) = sent_key(headers) else { return Ok(Begin::New(Change { tx, key: None, looked: false })) };
     // The insert waits here while another request holds the same key.
     let fresh = sqlx::query(
         "INSERT INTO platform.request_key (caller, key, request_hash, expires_at) VALUES ($1, $2, $3, $4)
@@ -246,7 +248,7 @@ pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &im
     .await?
     .rows_affected();
     if fresh > 0 {
-        return Ok(Begin::New(Change { tx, key: Some((who, key.to_string())) }));
+        return Ok(Begin::New(Change { tx, key: Some((who, key.to_string())), looked: false }));
     }
     let (hash, status, version, body): (String, i32, Option<i32>, Value) =
         sqlx::query_as("SELECT request_hash, status_code, etag, response FROM platform.request_key WHERE caller = $1 AND key = $2")
@@ -273,15 +275,18 @@ macro_rules! begin_change {
 pub(crate) use begin_change;
 
 impl Change {
-    /// Saves everything, with the answer for a repeat. Dropping a change instead undoes it.
-    pub async fn finish(mut self, app: &App, answer: Answer) -> Result<Answer> {
-        self.keep(&answer).await?;
-        self.tx.commit().await?;
-        app.publish().await;
-        Ok(answer)
+    /// Stops the charges that are wrong because of this change, before it is saved. Gives back whether one of them is
+    /// being asked for at this moment. Nothing more may be posted after it.
+    pub async fn stop_what_is_wrong(&mut self, app: &App) -> Result<bool> {
+        self.looked = true;
+        crate::billing::payments::stop_what_is_wrong(app, &mut self.tx, None).await
     }
 
-    async fn keep(&mut self, answer: &Answer) -> Result<()> {
+    /// Saves everything, with the answer for a repeat. Dropping a change instead undoes it.
+    pub async fn finish(mut self, app: &App, answer: Answer) -> Result<Answer> {
+        if !self.looked {
+            self.stop_what_is_wrong(app).await?;
+        }
         if let Some((who, key)) = &self.key {
             sqlx::query("UPDATE platform.request_key SET status_code = $3, etag = $4, response = $5 WHERE caller = $1 AND key = $2")
                 .bind(who)
@@ -292,7 +297,9 @@ impl Change {
                 .execute(&mut *self.tx)
                 .await?;
         }
-        Ok(())
+        self.tx.commit().await?;
+        app.publish().await;
+        Ok(answer)
     }
 }
 

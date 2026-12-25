@@ -3,8 +3,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderValue, header};
+use axum::middleware::Next;
+use axum::response::Response;
 use axum::routing::get;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -16,6 +18,7 @@ use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::asking::{self, Asking};
 use crate::developer::{self, parts};
 use crate::directory::{self, Directory, Question};
 use crate::error::{Error, Result};
@@ -23,6 +26,7 @@ use crate::files::Files;
 use crate::hosted::Place;
 use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
+use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{
     access, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, seal, signing, stock, stock_find, texts, webhooks,
@@ -46,6 +50,8 @@ pub struct App {
     pub may_call: Arc<Vec<String>>,
     /// Where people open this Harbor, when it was told. Links are built from it.
     pub address: Option<Arc<str>>,
+    /// What payment providers are being asked at the moment.
+    pub asking: Asking,
     /// Set when this is one visitor's copy of the demo. Nothing leaves it.
     pub place: Option<Arc<Place>>,
     /// Set when this is one team of many. Its database, its files and its secrets are its own.
@@ -419,6 +425,9 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(signin::profile))
         .routes(routes!(signin::end))
         .routes(routes!(signin::settings, signin::save_settings))
+        .routes(routes!(sign_in_rule::rule, sign_in_rule::save_rule))
+        .routes(routes!(sign_in_rule::read))
+        .routes(routes!(sign_in_rule::invite))
         .routes(routes!(providers::list, providers::add))
         .routes(routes!(providers::update, providers::remove))
         .routes(routes!(providers::on))
@@ -446,6 +455,7 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(staff::second_step))
         .routes(routes!(staff::roles, staff::add_role))
         .routes(routes!(staff::change_role, staff::remove_role))
+        .routes(routes!(staff::role_directory))
         .routes(routes!(keys::list, keys::make))
         .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
@@ -965,6 +975,7 @@ pub(crate) fn on(routes: Router<App>, app: App) -> Router {
     routes
         .route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key))
         .route_layer(axum::middleware::from_fn(change::once_more))
+        .route_layer(axum::middleware::from_fn_with_state(app.clone(), asking::in_time))
         .with_state(app)
 }
 
@@ -976,6 +987,7 @@ pub(crate) fn dress(routes: Router, may_call: &[String]) -> Router {
          manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     );
     let policy = HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static("default-src 'self'"));
+    let version = HeaderValue::from_str(&crate::version()).ok();
     let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
     // Around the whole router: a route adds the methods it has to an answer after everything that is laid on it.
     Router::new()
@@ -988,5 +1000,17 @@ pub(crate) fn dress(routes: Router, may_call: &[String]) -> Router {
         .layer(fixed(header::REFERRER_POLICY, "same-origin"))
         .layer(fixed(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"))
         .layer(fixed(header::HeaderName::from_static("cross-origin-opener-policy"), "same-origin"))
+        .layer(axum::middleware::from_fn(move |request: Request, next: Next| says_version(version.clone(), request, next)))
         .layer(CompressionLayer::new())
+}
+
+/// Says to the app which release answers. Not where other websites and their caches read.
+async fn says_version(version: Option<HeaderValue>, request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let ours = path.starts_with("/v1/") && !["public", "published", "me", "oauth"].contains(&path[4..].split('/').next().unwrap_or_default());
+    let mut answer = next.run(request).await;
+    if let Some(version) = version.filter(|_| ours) {
+        answer.headers_mut().insert("x-harbor-version", version);
+    }
+    answer
 }

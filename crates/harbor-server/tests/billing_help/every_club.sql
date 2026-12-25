@@ -11,8 +11,13 @@ WITH usual AS MATERIALIZED (
            (SELECT count(*) FROM billing.write_off w JOIN billing.debt_case x ON x.id = w.case_id WHERE x.club_id = c.id AND w.state = 'asked') AS write_offs,
            (SELECT count(*) FROM billing.payment WHERE club_id = c.id AND state IN ('sent', 'unknown') AND NOT (cause = 'link' AND state = 'sent'))
              + (SELECT count(*) FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = c.id AND r.state IN ('sent', 'unknown')) AS unanswered,
-           (SELECT count(*) FROM billing.payment p WHERE p.club_id = c.id AND (p.look IS NOT NULL OR (SELECT d.created_at + interval '10 days' FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open' AND d.provider_ref LIKE 'capture:%') <= now())) AS look,
+           (SELECT count(*) FROM billing.payment p WHERE p.club_id = c.id AND (p.look IS NOT NULL OR (p.cause <> 'link' AND p.found_ref IS NULL AND p.state IN ('sent', 'unknown', 'pending') AND NOT (p.state = 'unknown' AND p.provider_ref IS NOT NULL)
+             AND p.created_at < now() - CASE WHEN p.state = 'pending' THEN interval '240 hours' WHEN p.provider = 'adyen' AND p.terminal_id IS NULL THEN interval '20 hours' ELSE interval '48 hours' END)
+             OR (SELECT d.created_at + CASE WHEN d.reason = 'The money has not reached the provider.' THEN interval '0' ELSE interval '10 days' END FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open' AND d.provider_ref LIKE 'capture:%') <= now())) AS look,
            (SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = c.id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop')) AS decide,
+           (SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = c.id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop') AND p.how = 'card'
+              AND f.answer_by > now() AND f.answer_by < now() + interval '3 days' AND CASE WHEN EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id)
+                THEN EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open' AND d.provider_ref NOT LIKE 'capture:%') ELSE f.kind IN ('inquiry', 'incoming') END) AS answer_soon,
            (SELECT count(*) FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id
               WHERE v.club_id = c.id AND l.problem IS NOT NULL AND l.settled_by IS NULL) + (SELECT count(*) FROM billing.deposit WHERE club_id = c.id AND state = 'waiting') AS unmatched,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line

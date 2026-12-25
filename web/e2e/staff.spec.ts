@@ -134,7 +134,7 @@ test("what is wrong with a role is said at its field, and the first one has the 
   await page.getByLabel("Name").fill(`Empty ${unique}`);
   await page.getByRole("button", { name: "Add role" }).click();
   await expect(page.getByText("Choose at least one thing this role can do.")).toBeInViewport();
-  await expect(page.getByRole("checkbox").first()).toBeFocused();
+  await expect(page.getByRole("group", { name: "Members", exact: true }).getByRole("checkbox", { name: "See", exact: true })).toBeFocused();
 });
 
 test("who signed in is in the activity when it is asked for", async ({ page }) => {

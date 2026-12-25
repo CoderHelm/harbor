@@ -9,6 +9,7 @@ pub mod access;
 pub mod address;
 pub mod adults;
 pub mod app;
+pub mod asking;
 pub mod auth;
 #[cfg(feature = "aws")]
 pub mod aws;
@@ -66,6 +67,7 @@ pub mod sales;
 pub mod schedule;
 pub mod seal;
 pub mod sealed;
+pub mod sign_in_rule;
 pub mod signin;
 pub mod signing;
 pub mod staff;

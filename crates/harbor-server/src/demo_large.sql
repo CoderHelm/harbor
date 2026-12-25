@@ -35,9 +35,10 @@ SELECT pg_temp.id('role', n), pg_temp.pick('{Tennis,Aquatics,Studio,Sales,Kids,S
     || pg_temp.pick('{lead,assistant,manager,coordinator,trainee}'::text[], n / 11), 'Invented.', ARRAY['people.read', 'schedule.read']
 FROM generate_series(0, 54) n ON CONFLICT DO NOTHING;
 
-INSERT INTO platform.staff_user (id, email, name, number, last_sign_in_at, disabled_at, created_at)
+INSERT INTO platform.staff_user (id, email, name, number, last_sign_in_at, disabled_at, created_at, invited_to)
 SELECT pg_temp.id('staff', n), 'staff' || n || '@tidewater.example.com', pg_temp.first_name(n) || ' ' || pg_temp.last_name(n / 3 + n * 11), 'T' || (10000 + n),
-  CASE WHEN n % 29 <> 0 THEN now() - make_interval(mins => pg_temp.dice(n, 60000)) END, CASE WHEN n % 41 = 0 THEN now() - interval '30 days' END, now() - make_interval(days => 40 + n % 900)
+  CASE WHEN n % 29 <> 0 THEN now() - make_interval(days => CASE WHEN n % 37 = 0 THEN 95 ELSE 0 END, mins => pg_temp.dice(n, 60000)) END, CASE WHEN n % 41 = 0 THEN now() - interval '30 days' END, now() - make_interval(days => 140 + n % 900),
+  CASE WHEN n % 29 = 0 THEN 'password' END
 FROM generate_series(1, 6000) n;
 INSERT INTO platform.role_grant (staff_user_id, role_id, clubs)
 SELECT pg_temp.id('staff', n), r.id, CASE WHEN n <= 12 THEN NULL WHEN n % 23 = 0 THEN ARRAY(SELECT id FROM large_club WHERE large_club.n BETWEEN x.n % 230 AND x.n % 230 + 19) ELSE ARRAY[pg_temp.id('club', 1 + n % 250)] END
@@ -46,7 +47,14 @@ WHERE n % 31 <> 0;
 INSERT INTO platform.role_grant (staff_user_id, role_id) SELECT pg_temp.id('staff', 1), id FROM platform.role WHERE everything;
 INSERT INTO platform.staff_session (token_hash, staff_user_id, expires_at, ended_at, created_at, last_seen_at, device)
 SELECT 'none ' || n || ' ' || d, pg_temp.id('staff', n), now() + interval '8 hours', CASE WHEN d > 0 THEN now() - make_interval(days => d) END, now() - make_interval(days => d), now() - make_interval(days => d, mins => n % 400), 'Chrome on Windows'
-FROM generate_series(1, 6000) n CROSS JOIN generate_series(0, 29) d WHERE n % 29 <> 0 AND (n + d) % 3 = 0;
+FROM generate_series(1, 6000) n CROSS JOIN generate_series(0, 29) d WHERE n % 29 <> 0 AND n % 37 <> 0 AND (n + d) % 3 = 0;
+-- Most come with the company directory. A few have only a password, and those in Finance wait for the directory.
+INSERT INTO platform.sign_in_provider (id, kind, name, issuer, client_id, address, domains, checked_at, tried_at, on_at)
+VALUES (pg_temp.id('directory', 1), 'openid', 'Microsoft', 'https://login.tidewater.example.com', 'harbor', 'https://desk.tidewater.example.com/sign-in', '{tidewater.example.com}', now(), now(), now());
+INSERT INTO platform.staff_identity (id, staff_user_id, provider_id, issuer, subject, email, two_step, last_sign_in_at)
+SELECT pg_temp.id('way', n), u.id, CASE WHEN n % 19 <> 0 THEN pg_temp.id('directory', 1) END, 'https://login.tidewater.example.com', u.number, u.email, true, u.last_sign_in_at
+FROM generate_series(2, 6000) n JOIN platform.staff_user u ON u.id = pg_temp.id('staff', n) WHERE u.last_sign_in_at IS NOT NULL;
+UPDATE platform.role SET needs_directory = true WHERE name = 'Finance';
 
 -- ---------------------------------------------------------------- schedule
 

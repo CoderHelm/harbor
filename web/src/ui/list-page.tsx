@@ -10,9 +10,11 @@ import { Button } from "./button";
 import { Dialog } from "./dialog";
 import { Field, Tick } from "./field";
 import { type FilterField, Conditions } from "./filters";
+import { Guard, PART_NOT_SHOWN, PartBroken } from "./guard";
 import { Icon } from "./icon";
 import { useKeys } from "./keys";
 import { Page, ViewLine } from "./page";
+import { Panel } from "./panel";
 import { Menu, Pop } from "./pop";
 import { Slow, State } from "./states";
 import { type Col, ColumnsButton, howMany, nobody, type Selected, Table, useLayout } from "./table";
@@ -135,12 +137,15 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
           : list.ready && !total ? (asked ? <State title={`No ${noun[0]} fits`} action={<Button onClick={() => { setTyped(""); set({ where: [], search: "" }); }}>Clear search and filters</Button>}>{scope.kind === "all" ? undefined : `Only ${scope.name} is searched.`}</State> : <State {...empty} />)
           : <Table label={title} list={list} first={first} columns={shown} layout={layout.layout} onLayout={layout.set} sort={sort === usual ? usual.split(",")[0] : sort} onSort={(s) => setParams((p) => { if (s === usual) p.delete("sort"); else p.set("sort", s); return p; }, { replace: true })} selected={bulk ? selected : undefined} onSelected={bulk ? setSelected : undefined} acts={bulk?.flatMap((a) => (a.key ? [{ name: a.name, key: a.key, run: (r: T) => a.run({ selected: { ids: new Set([r.id]) }, count: 1, question, rows: [r] }) }] : []))} current={beside?.id} foot={(n) => `${n} ${total === 1 ? noun[0] : noun[1]}${adds?.(where, total) ?? ""}`} onOpen={panel ? show : undefined} to={to} />}
       </div>
-      {beside && panel?.(beside, () => show())}
+      {beside && panel && <Guard turn={beside.id} broken={(again) => <Panel title={PART_NOT_SHOWN} onClose={() => show()}><PartBroken again={again} /></Panel>}><Beside draw={() => panel(beside, () => show())} /></Guard>}
       {saving && <SaveView list={name} query={query(search, where, sort)} onClose={() => setSaving(false)} onSaved={(id) => setParams(new URLSearchParams({ view: id }))} />}
     </Page>
   );
 }
 const query = (search: string, where: string[], sort: string) => { const q = new URLSearchParams(where.map((w) => ["where", w])); if (search) q.set("search", search); q.set("sort", sort); return q.toString(); };
+
+/** A part of its own, so that a row which cannot be drawn takes only the panel with it. */
+const Beside = ({ draw }: { draw: () => ReactNode }) => draw();
 
 /** Goes to a letter, a day or a number in the column the list is sorted by. */
 function Jump<T extends { id: string }>({ list, sort, columns, first, box }: { list: List<T>; sort: string; columns: Col<T>[]; first: { name: string; sort?: string }; box: RefObject<HTMLDivElement | null> }) {

@@ -18,13 +18,19 @@ If a price change was planned before your club began to send messages about pric
 ## What a club sees after the update that moves payments
 
 - Payments that failed or were disputed before the update are read by the rules that hold now. A card that was reported stolen, an account that was closed and a permission that was taken back are not charged again, and the payer is asked for another way to pay.
-- Some payers stand under **Billing**, **Needs attention**, until a person has looked: those with an open or lost dispute, with a bank debit that came back, or with a payment that failed for a reason Harbor does not know. Each says why. Whoever has looked allows the charge or asks for another way to pay.
+- Some payers stand under **Billing**, **Billing runs**, **Needs attention**, until a person has looked: those with an open or lost dispute, with a bank debit that came back, or with a payment that failed for a reason Harbor does not know. Each says why. Whoever has looked allows the charge or asks for another way to pay.
 - A card that worked again since then goes on as before. Nothing is charged twice, also not on the day of the update.
 - A club whose members or cards were brought over from another system, and that Harbor has never billed, counts as charged by that system. Every billing page says so. Harbor charges nobody there until somebody [confirms the switch](moving/09-switch.md). A club that Harbor bills already changes nothing.
 
 ## What changes for roles after the update that parts one member from the whole club
 
 Roles and API keys that could only see members or memberships no longer see balances, lists of who owes, price increases, or the list of every planned change. Changing a company now takes the right to change memberships as well. Roles that could see billing keep all of it, and **Settings**, **Roles** asks once whether some of them, such as Front desk, still need it. Reports have a permission of their own, **See reports about whole clubs**. Roles that could see billing have it. Schedule manager is asked about once, and any other role gets it only from you.
+
+**If a program of yours reads payments,** look at three fields. What a caller gets depends on their permissions at the club of the payment:
+
+- `provider` of a stored way to pay can be `null`. It has a name only with `billing.read` or `billing.write`.
+- `look` of a payment has short words for the front desk, unless the caller has `billing.write`. They say what happened and whether the member may pay another way now. This goes for a key with only `billing.read` too, so do not compare these words with fixed text.
+- `to_do` of a payment is there only with `billing.write`.
 
 ## Automatic updates
 

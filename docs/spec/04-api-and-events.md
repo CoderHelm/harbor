@@ -52,7 +52,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `staff.manage` | Inviting staff and giving roles, never more than one holds |
 | `settings.manage` | Sign-in providers, keys, websites and apps, session times, updates and how a club bills |
 
-The `type` of an error says when a session needs something: `signed_out`, `locked` after a time without use, `checking` while the directory is asked, `no_role`, and `prove_again` for the most serious actions.
+The `type` of an error says when a session needs something: `signed_out`, `locked` after a time without use, `checking` while the directory is asked, `no_role`, `directory_needed` when a role counts only after a sign in with the company directory, `emergency` for what the emergency administrator cannot do, and `prove_again` for the most serious actions.
 
 Inviting staff, roles, providers and keys take a person. So do approving, starting or resuming a billing run, approving a write off, changing the payment provider or who shares a bill, and giving back more than the club's limit, and those need a sign in from the last ten minutes. A key is refused there with `403`, whatever it was given.
 

@@ -34,7 +34,7 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `memberships.read` | See memberships |
 | `memberships.sell` | Sell and freeze memberships |
 | `memberships.write` | Change terms, prices and end memberships |
-| `accounts.read` | See one member's balance, bills and payments |
+| `accounts.read` | See one member's balance, bills and payments, without the provider's numbers and words |
 | `billing.read` | See billing for the whole club, with what `accounts.read` allows |
 | `billing.books` | See the books |
 | `billing.write` | Send bills and take payments, also from a card on file |

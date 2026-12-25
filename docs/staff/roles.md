@@ -38,6 +38,8 @@ Two permissions share the look at money:
 | **Money**, One member's bills | The **Payments** page of a member, and their invoices | Front desk, Member services, Read only, Finance, Club manager |
 | **Money**, The club's billing | Everything under **Billing**, lists of who owes, and totals. It includes the first one | Finance, Club manager |
 
+With the first one alone, a payment shows its amount, day, card ending and a plain reason when it failed. It says whether the member may pay another way now. The provider and its numbers show only to those who see billing for the whole club, or send bills and take payments. Only the last ones read what has to be done next.
+
 **Data**, Reports lets somebody read how many joined, cancelled and came to classes. Each report also takes the permission for what it counts, so Finance sees memberships, Schedule manager sees class attendance, and Club manager sees both. What coaches taught needs nothing more, since pay is worked out from it, and whoever plans classes sees it too.
 
 The money at the desk is split the same way:
@@ -63,6 +65,10 @@ An update of Harbor never changes what your people can do without asking. When a
 3. Press **Add role**, and give it to people under **Staff**.
 
 A change to a role works from the next click of everybody who has it.
+
+## Ask for the company directory
+
+Open the role and tick **Needs the company directory**. It then counts only for people who signed in with your company's directory. [Signing in](../sign-in.md#for-one-role) says what the others see.
 
 ## Compare roles
 

@@ -26,6 +26,8 @@ async fn questions(pool: &PgPool) -> Vec<String> {
         sqlx::query_scalar("SELECT id FROM bookings.activity WHERE qualification_id IS NOT NULL ORDER BY id LIMIT 1").fetch_one(pool).await.unwrap();
     let qualification: Uuid = sqlx::query_scalar("SELECT qualification_id FROM bookings.activity WHERE id = $1").bind(activity).fetch_one(pool).await.unwrap();
     let role: Uuid = sqlx::query_scalar("SELECT id FROM platform.role WHERE name = 'Front desk'").fetch_one(pool).await.unwrap();
+    let directory: Uuid = sqlx::query_scalar("SELECT id FROM platform.sign_in_provider WHERE on_at IS NOT NULL").fetch_one(pool).await.unwrap();
+    let long_ago = chrono::Utc::now().date_naive() - chrono::Duration::days(90);
     let hour = format!("{}T18:00", chrono::Utc::now().date_naive() + chrono::Duration::days(1));
     let plan: Uuid = sqlx::query_scalar("SELECT id FROM catalog.plan ORDER BY id LIMIT 1").fetch_one(pool).await.unwrap();
     let company: Uuid = sqlx::query_scalar("SELECT id FROM people.company ORDER BY id LIMIT 1").fetch_one(pool).await.unwrap();
@@ -44,6 +46,12 @@ async fn questions(pool: &PgPool) -> Vec<String> {
                 format!("where=role_id:any:{role}&where=status:any:active"),
                 "where=can:any:billing.refund".into(),
                 format!("scope=club:{club}&where=can:any:bookings.write"),
+                format!("where=signs_in:any:{directory}"),
+                "where=signs_in:any:password".into(),
+                "where=waits_for_directory:is:yes".into(),
+                "where=only_password:is:yes".into(),
+                "where=status:any:invited".into(),
+                format!("where=status:any:active&where=last_seen:to:{long_ago}&sort=last_seen"),
             ],
         ),
         (

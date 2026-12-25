@@ -32,6 +32,7 @@ const NOW: &[&str] = &[
     "platform.api_key",
     "platform.audit_log",
     "platform.audit_seal",
+    "platform.emergency_use",
     "platform.group_rule",
     "platform.help_grant",
     "platform.outbox_event",
