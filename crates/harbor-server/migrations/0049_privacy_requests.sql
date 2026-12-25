@@ -236,8 +236,6 @@ CREATE INDEX sweep_done_in ON privacy.sweep (done_in) WHERE done_in IS NOT NULL;
 CREATE OR REPLACE FUNCTION privacy.erasing() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
   SELECT EXISTS (SELECT 1 FROM privacy.erasure WHERE done_in = pg_current_xact_id_if_assigned()) OR EXISTS (SELECT 1 FROM privacy.sweep WHERE done_in = pg_current_xact_id_if_assigned())
 $$;
--- A file can also go because its time was up.
-ALTER TABLE privacy.file_to_go ALTER COLUMN erasure_id DROP NOT NULL;
 
 -- The last day a person had anything to do with the club.
 CREATE FUNCTION privacy.last_day(who uuid) RETURNS date LANGUAGE sql STABLE AS $$

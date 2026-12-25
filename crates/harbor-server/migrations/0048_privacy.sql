@@ -68,7 +68,8 @@ CREATE INDEX elsewhere_erasure ON privacy.elsewhere (erasure_id);
 -- Files that go once the rows are gone. A row stays until the storage has let go of the file.
 CREATE TABLE privacy.file_to_go (
   object_key  text PRIMARY KEY,
-  erasure_id  uuid NOT NULL REFERENCES privacy.erasure (id),
+  -- empty for a file whose time was up
+  erasure_id  uuid REFERENCES privacy.erasure (id),
   tries       int NOT NULL DEFAULT 0,
   tried_at    timestamptz
 );
