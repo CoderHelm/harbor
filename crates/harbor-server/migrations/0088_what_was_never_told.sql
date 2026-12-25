@@ -33,7 +33,7 @@ CREATE INDEX provider_notice_names ON billing.provider_notice (payment_id) WHERE
 CREATE INDEX provider_notice_found ON billing.provider_notice (provider_account_id, received_at DESC) WHERE found;
 ALTER TABLE billing.payment_failure DROP CONSTRAINT payment_failure_kind_check;
 -- news: the provider said something about the payment that Harbor could not act on
-ALTER TABLE billing.payment_failure ADD CONSTRAINT payment_failure_kind_check CHECK (kind IN ('declined', 'returned', 'inquiry', 'fraud_report', 'incoming', 'dispute', 'news'));
+ALTER TABLE billing.payment_failure ADD CONSTRAINT payment_failure_kind_check CHECK (kind IN ('declined', 'returned', 'inquiry', 'fraud_report', 'incoming', 'dispute', 'news', 'refused'));
 
 -- Whether nothing has arrived for three days from an account that Harbor took payments with.
 CREATE FUNCTION billing.silent(account uuid) RETURNS boolean LANGUAGE plpgsql STABLE AS $$
