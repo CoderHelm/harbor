@@ -157,8 +157,10 @@ function Edit({ role, from, every, session }: { role?: Role; from?: Role; every:
           <Field label="Name" value={form.name} error={wrong("name")} maxLength={80} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           <Field label="What it is for" optional value={form.about} error={wrong("about")} onChange={(e) => setForm({ ...form, about: e.target.value })} />
         </div>
-        {wrong("permissions") && <p className="wrong" role="alert">{wrong("permissions")}</p>}
-        <RoleTable every={every} chosen={form.permissions} session={session} onChange={(permissions) => setForm({ ...form, permissions })} />
+        <div>
+          {wrong("permissions") && <p className="wrong" role="alert">{wrong("permissions")}</p>}
+          <RoleTable every={every} chosen={form.permissions} session={session} onChange={(permissions) => setForm({ ...form, permissions })} />
+        </div>
         {holders && <Changes name={`Everyone with ${role!.name}`} gains={diff(form.permissions, start.permissions)} loses={diff(start.permissions, form.permissions)} clubs={clubs.data ?? []} />}
         {save.error && !wrong("name") && !wrong("about") && !wrong("permissions") && <Failed error={save.error} />}
         <div className="actions end"><LinkButton to="/settings/roles">Cancel</LinkButton><Button type="submit" kind="main" busy={save.isPending}>{role ? "Save role" : "Add role"}</Button></div>

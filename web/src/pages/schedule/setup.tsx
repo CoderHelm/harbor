@@ -68,7 +68,7 @@ const lessonCols: Col<Lesson>[] = [
 ];
 const lessonBy = { name: (a: Lesson) => a.name, group: (a: Lesson) => a.group, minutes: (a: Lesson) => a.minutes, places: (a: Lesson) => a.places, wait: (a: Lesson) => a.wait, needs: (a: Lesson) => a.needs, state: (a: Lesson) => a.state };
 const ruleCols: Col<Rule>[] = [
-  { key: "default", name: "", width: 200, held: (r) => r.is_default, cell: (r) => (r.is_default ? <span className="quiet">When a class has no other</span> : null) },
+  { key: "default", name: "Used", width: 200, held: (r) => r.is_default, cell: (r) => (r.is_default ? <span className="quiet">When a class has no other</span> : null) },
   { key: "who", name: "Who may book", width: 140, cell: (r) => who[r.who], phone: "below" },
   { key: "opens", name: "Opens", width: 140, sort: "opens", cell: (r) => `${many(r.opens_days, "day")} before` },
   { key: "cancel", name: "Free to cancel until", width: 180, sort: "cancel", cell: (r) => hours(r.cancel_minutes), phone: "right" },

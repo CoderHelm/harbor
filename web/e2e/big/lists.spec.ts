@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect as soon, type Page, test } from "@playwright/test";
 import { problems } from "../readable";
 import { world } from "./open";
@@ -586,4 +587,22 @@ test("the billing runs show the number they are ordered by", async ({ page }) =>
   const seen = await page.locator('.row:not(.wait) [data-col="waits"]').evaluateAll((all) => all.map((c) => Number(c.textContent!.replace(/\D/g, ""))));
   expect(seen.length).toBeGreaterThan(10);
   expect(seen).toEqual([...seen].sort((a, b) => b - a));
+});
+
+test("whatever a club waits for has its words, also where only that waits", async ({ page }) => {
+  // What the server adds up, so that a kind it learns later is missed here first.
+  const sum = readFileSync(new URL("../../../crates/harbor-server/src/billing/overview.rs", import.meta.url), "utf8").match(/const WAITS: &str = "(.+)";/)![1]!;
+  const kinds = [...sum.matchAll(/w\.(\w+)/g)].map((m) => m[1]!), none = Object.fromEntries(kinds.map((k) => [k, 0]));
+  expect(kinds.length).toBeGreaterThan(7);
+  await world(page, { role: "administrator" });
+  await page.route((url) => url.pathname === "/v1/billing/clubs/page", (route) => {
+    const run = { id: "run-1", kind: "bill", period_start: "2026-12-01", period_end: "2026-12-31", state: "done", currency: "USD", total_minor: 90_000, payers: 12, left_over: 0 };
+    const rows = kinds.map((kind, n) => ({ id: `club-${n}`, name: `Only ${kind}`, currency: "USD", ...none, [kind]: 2, waits: 2, missing: [], left_out: [], run: { ...run, club_id: `club-${n}`, left_over: kind === "left_over" ? 2 : 0 } }));
+    return route.fulfill({ json: { rows, total: { count: rows.length, exact: true }, next: null } });
+  });
+  await page.goto("/billing");
+  await expect(row(page, kinds.length).locator(".lead a")).toBeVisible();
+  const says = await page.locator('.row:not(.wait) [data-col="first"]').allTextContents();
+  expect(kinds.filter((_, n) => !says[n]!.startsWith("2 "))).toEqual([]);
+  expect(new Set(says).size).toBe(kinds.length);
 });

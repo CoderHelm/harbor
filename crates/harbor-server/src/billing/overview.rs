@@ -1,5 +1,6 @@
 //! What the billing page opens with: where the money is and what waits for somebody.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use axum::Json;
@@ -14,13 +15,13 @@ use super::failures::{self, COLLECTS_UNTIL, ReturnRate};
 use super::ledger::OWING;
 use super::matching::{KEPT, LATE, MatchFind};
 use super::runs::{RunFind, RunRow};
-use super::tries::{self, LeftOutOfRun};
+use super::tries::{self, LeftOutOfRun, StillOpen};
 use super::{owed, runs, settings};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
-use crate::lists::{Ask, Field, Holds, List, ListMarks, ListPlace};
+use crate::lists::{Ask, Asked, Field, Holds, List, ListMarks, ListPlace};
 use crate::moving_payments::nobody::{self, NobodyCharges};
 
 #[derive(FromRow, Serialize, ToSchema)]
@@ -87,12 +88,13 @@ pub struct ClubBilling {
     pub run: Option<RunRow>,
 }
 
-/// What waits at each club, a row for each. `{clubs}` is the ids of those that are asked for, or null for all of them.
+/// What waits at each club, a row for each. `{clubs}` is the ids of those that are asked for, or null for all of them, and
+/// `{found}` how many payers an older run left out, by club, from [`older`].
 /// Everything here comes from a short list, so that it takes no longer when a club has years behind it.
 fn waiting() -> String {
     format!(
         "SELECT c.id AS club_id, coalesce(o.n, 0) AS needs_person, coalesce(w.n, 0) AS write_offs, a.n + coalesce(r.n, 0) AS unanswered, l.n + coalesce(k.n, 0) AS look,
-           coalesce(f.n, 0) AS decide, coalesce(x.n, 0) + e.n AS unmatched, b.n AS late, h.n AS to_deposit, h.kept AS to_deposit_minor, coalesce(z.left_over, 0)::bigint AS left_over
+           coalesce(f.n, 0) AS decide, coalesce(x.n, 0) + e.n AS unmatched, b.n AS late, h.n AS to_deposit, h.kept AS to_deposit_minor, coalesce(z.left_over, 0) + coalesce(({{found}}::jsonb ->> c.id::text)::bigint, 0) AS left_over
          FROM platform.club c CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) day
          LEFT JOIN (SELECT d.club_id, count(*) AS n FROM billing.debt_case d JOIN billing.owing a ON a.account_id = d.account_id WHERE d.state = 'open' AND a.needs_person GROUP BY d.club_id) o ON o.club_id = c.id
          LEFT JOIN (SELECT d.club_id, count(*) AS n FROM billing.write_off w JOIN billing.debt_case d ON d.id = w.case_id WHERE w.state = 'asked' GROUP BY d.club_id) w ON w.club_id = c.id
@@ -114,6 +116,11 @@ fn waiting() -> String {
          LEFT JOIN LATERAL (SELECT left_over FROM billing.run WHERE club_id = c.id AND kind = 'bill' AND state <> 'dropped' ORDER BY created_at DESC, id DESC LIMIT 1) z ON true
          WHERE {{clubs}}::uuid[] IS NULL OR c.id = ANY({{clubs}})"
     )
+}
+
+/// How many payers only an older run left out, for each club that has some.
+fn older(open: &HashMap<Uuid, StillOpen>) -> serde_json::Value {
+    open.iter().filter(|(_, o)| o.older > 0).map(|(club, o)| (club.to_string(), o.older.into())).collect::<serde_json::Map<_, _>>().into()
 }
 
 /// What the club has not set up yet.
@@ -139,7 +146,8 @@ async fn glances(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<
            coalesce(m.minor, 0) AS collected_minor, coalesce(y.minor, 0) AS on_the_way_minor, {LAST_PAYOUT} AS last_payout_on, {MISSING} AS missing
          FROM platform.club r JOIN ({waiting}) w ON w.club_id = r.id LEFT JOIN owes o ON o.club_id = r.id LEFT JOIN collected m ON m.club_id = r.id LEFT JOIN on_the_way y ON y.club_id = r.id
          ORDER BY r.name, r.id",
-        waiting = waiting().replace("{clubs}", "$1"),
+        // `left_over` is not read here.
+        waiting = waiting().replace("{clubs}", "$1").replace("{found}", "NULL"),
     );
     Ok(sqlx::query_as(fixed(sql)).bind(clubs).fetch_all(db).await?)
 }
@@ -150,7 +158,7 @@ pub struct ClubBillingRow {
     pub id: Uuid,
     pub name: String,
     pub currency: String,
-    /// Everything that waits for somebody: the next seven numbers and whoever the newest run left over.
+    /// Everything that waits for somebody: the next seven numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days.
     pub waits: i64,
     /// Debts whose steps have come to one that needs a person.
     pub needs_person: i64,
@@ -230,21 +238,28 @@ static CLUBS: LazyLock<List> = LazyLock::new(|| {
     }
 });
 
+async fn asked(app: &App, ask: &Ask, mine: Option<Vec<Uuid>>) -> Result<(Asked, HashMap<Uuid, StillOpen>)> {
+    let mut db = app.pool.acquire().await?;
+    let asked = CLUBS.read(&mut db, ask, mine).await?;
+    let open = tries::still_open(&mut db, asked.clubs().map(Vec::as_slice)).await?;
+    Ok((asked.with(older(&open)), open))
+}
+
 /// The billing of many clubs, a page at a time. Those where something waits for somebody come first.
 #[utoipa::path(get, path = "/v1/billing/clubs/page", operation_id = "pageBillingClubs", tag = "Billing", params(Ask),
     responses((status = 200, body = ClubBillingPage), (status = 422, body = Problem)))]
 pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ClubBillingPage>> {
     let mine = caller.clubs("billing.read")?;
-    let asked = CLUBS.read(&mut *app.pool.acquire().await?, &ask, mine).await?;
+    let (asked, mut open) = asked(&app, &ask, mine).await?;
     let (ids, place) = asked.page(&app.pool).await?;
     // All of them at once, since the first page also says what they come to together.
     let sql = format!(
         "SELECT r.id, r.name, r.currency::text AS currency, {WAITS} AS waits, w.needs_person, w.write_offs, w.unanswered, w.look, w.decide, w.unmatched, w.late, w.to_deposit, w.to_deposit_minor,
            {LAST_PAYOUT} AS last_payout_on, {MISSING} AS missing
          FROM platform.club r JOIN ({}) w ON w.club_id = r.id",
-        waiting().replace("{clubs}", "$1")
+        waiting().replace("{clubs}", "$1").replace("{found}", "$2")
     );
-    let mut every: Vec<ClubBillingRow> = sqlx::query_as(fixed(sql)).bind(asked.clubs().cloned()).fetch_all(&app.pool).await?;
+    let mut every: Vec<ClubBillingRow> = sqlx::query_as(fixed(sql)).bind(asked.clubs().cloned()).bind(older(&open)).fetch_all(&app.pool).await?;
     let all = place.total.is_some().then(|| ClubsTogether {
         clubs: every.len() as i64,
         to_match: every.iter().map(|c| c.unmatched + c.late).sum(),
@@ -254,7 +269,7 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
     let mut db = app.pool.acquire().await?;
     let mut runs = runs::newest(&mut db, Some(ids)).await?;
     for row in &mut rows {
-        row.left_out = tries::left_out(&mut db, row.id).await?;
+        row.left_out = open.remove(&row.id).unwrap_or_default().runs;
         row.run = runs.iter().position(|r| r.club_id == row.id).map(|n| runs.swap_remove(n));
     }
     Ok(Json(ClubBillingPage { rows, all, place }))
@@ -265,7 +280,7 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
     responses((status = 200, body = ListMarks), (status = 422, body = Problem)))]
 pub async fn marks(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListMarks>> {
     let mine = caller.clubs("billing.read")?;
-    let asked = CLUBS.read(&mut *app.pool.acquire().await?, &ask, mine).await?;
+    let (asked, _) = asked(&app, &ask, mine).await?;
     Ok(Json(asked.marks(&app.pool).await?))
 }
 
@@ -285,9 +300,10 @@ pub async fn clubs(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Cl
     let own = caller.clubs("billing.read")?;
     let mut db = app.pool.acquire().await?;
     let mut clubs = glances(&mut db, own.clone()).await?;
+    let mut open = tries::still_open(&mut db, own.as_deref()).await?;
     let mut runs = runs::newest(&mut db, own).await?;
     for club in &mut clubs {
-        club.left_out = tries::left_out(&mut db, club.club_id).await?;
+        club.left_out = open.remove(&club.club_id).unwrap_or_default().runs;
         club.run = runs.iter().position(|r| r.club_id == club.club_id).map(|n| runs.swap_remove(n));
     }
     Ok(Json(clubs))

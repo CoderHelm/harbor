@@ -10,7 +10,10 @@ export const runWord: Record<string, string> = { previewing: "Being worked out",
 export const alive = (state: string) => ["previewing", "ready", "running", "paused"].includes(state);
 
 /** With all clubs chosen: what waits for somebody at each, and how its last run went. */
-const first = (c: ClubLine) => waiting(c).find((w) => w.n > 0)?.say;
+const first = (c: ClubLine) => {
+  const run = c.run?.left_over ?? 0;
+  return [...waiting(c), { n: c.late, say: n(c.late, "payment in no payout yet", "payments in no payout yet") }, { n: run, say: n(run, "payer to look at in the newest run", "payers to look at in the newest run") }].find((w) => w.n > 0)?.say;
+};
 const newest = {
   sort: "-waits,name",
   views: [{ id: "all", name: "All" }, { id: "waiting", name: "Waiting for somebody", where: ["waits:empty:no"] }],
