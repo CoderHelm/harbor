@@ -77,7 +77,9 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   useEffect(() => setTyped(search), [view.id, search]);
   useEffect(() => { if (typed.trim() === search) return; const t = setTimeout(() => set({ search: typed.trim() }), 180); return () => clearTimeout(t); }, [typed]);
 
-  const asks = JSON.stringify([scope.param, search, [...(always ?? []), ...where], sort]);
+  // Amounts are only compared in one currency, which the filter names.
+  const inOne = fields.flatMap((f) => (f.kind === "money" && where.some((w) => w.startsWith(`${f.key}:`) && !w.startsWith(`${f.key}:empty:`)) ? [`currency:any:${f.currency}`] : [])).slice(0, 1);
+  const asks = JSON.stringify([scope.param, search, [...(always ?? []), ...where, ...inOne], sort]);
   const question = useMemo((): Question => { const [s, q, w, o] = JSON.parse(asks) as [string | null, string, string[], string]; return { scope: s ?? undefined, search: q, where: w, sort: o }; }, [asks]);
   const list = useList<T>(name, question);
   // What the list is filtered or sorted by is seen in it, also when its column is off.
