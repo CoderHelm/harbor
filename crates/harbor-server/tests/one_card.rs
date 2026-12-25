@@ -72,8 +72,12 @@ async fn shared(pool: PgPool, token: &str) -> Shared {
 
 impl Shared {
     async fn hears(&self, id: &str, about: About) {
+        self.hears_at(self.told, id, about).await;
+    }
+
+    async fn hears_at(&self, told: Uuid, id: &str, about: About) {
         let what = What::Notice { headers: HashMap::new(), body: String::new() };
-        let ask = Ask { id: Uuid::now_v7(), provider_account: self.told, provider: "adyen".into(), key_name: "pretend".into(), settings: json!({}), what };
+        let ask = Ask { id: Uuid::now_v7(), provider_account: told, provider: "adyen".into(), key_name: "pretend".into(), settings: json!({}), what };
         let notice = Notice { id: id.into(), kind: "news".into(), about, seen: Default::default() };
         heard(&crate::common::program(&self.near.app).await, &Heard { ask, said: Answer::Notices(vec![notice]) }).await.unwrap();
     }
@@ -84,6 +88,11 @@ impl Shared {
 
     fn taken(&self) -> usize {
         self.fake.taken().len()
+    }
+
+    /// The clubs in the order in which everybody holds their payer.
+    fn in_order(&self) -> (&World, &World) {
+        if self.near.accounts[0] < self.far.accounts[0] { (&self.near, &self.far) } else { (&self.far, &self.near) }
     }
 
     async fn sound(&self) {
@@ -436,12 +445,12 @@ async fn two_records_of_one_person_become_one_with_their_cards(pool: PgPool) {
 /// Holds the second payer and then wants the first, while `work` holds the first and wants the second. The database ends
 /// `work`, since the other one would wait for long. It has to be done all the same.
 async fn crossed<T>(s: &Shared, work: impl Future<Output = T>) -> T {
-    assert!(s.near.accounts[0] < s.far.accounts[0]);
+    let (first, second) = s.in_order();
     let other = async {
         let mut tx = s.near.pool.begin().await.unwrap();
         sqlx::query("SET LOCAL deadlock_timeout = '60s'").execute(&mut *tx).await.unwrap();
         let take = "SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE";
-        sqlx::query(take).bind(s.far.accounts[0]).execute(&mut *tx).await.unwrap();
+        sqlx::query(take).bind(second.accounts[0]).execute(&mut *tx).await.unwrap();
         let waits = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')";
         for n in 0.. {
             if sqlx::query_scalar(waits).fetch_one(&s.near.pool).await.unwrap() {
@@ -450,7 +459,7 @@ async fn crossed<T>(s: &Shared, work: impl Future<Output = T>) -> T {
             assert!(n < 200, "nobody waited for the second payer");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        sqlx::query(take).bind(s.near.accounts[0]).execute(&mut *tx).await.expect("the other one gives way");
+        sqlx::query(take).bind(first.accounts[0]).execute(&mut *tx).await.expect("the other one gives way");
         tx.commit().await.unwrap();
     };
     let start = async {
@@ -551,42 +560,43 @@ const FREE: &str = "SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE NOWAI
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_payout_holds_the_payer_at_every_club_in_one_order(pool: PgPool) {
     let s = shared(pool, "TOK1").await;
-    s.far.billed().await;
+    let (first, second) = s.in_order();
+    second.billed().await;
     let line = PayoutLine {
         line_ref: "1".into(),
         kind: "dispute".into(),
-        provider_ref: Some(format!("capture:{}", s.reference(&s.far).await)),
+        provider_ref: Some(format!("capture:{}", s.reference(second).await)),
         payment_ref: None,
         gross_minor: -PRICE,
         fee_minor: 0,
     };
     let payout =
         Payout { provider_ref: "BATCH1".into(), arrived_on: chrono::Utc::now().date_naive(), net_minor: -PRICE, currency: "USD".into(), lines: vec![line] };
-    payer_first(&s.near.pool, s.near.accounts[0], FREE, s.far.accounts[0], s.hears("payout", About::Payouts(vec![payout]))).await;
-    assert_eq!(s.far.number("SELECT count(*) FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1").await, 1);
+    payer_first(&s.near.pool, first.accounts[0], FREE, second.accounts[0], s.hears("payout", About::Payouts(vec![payout]))).await;
+    assert_eq!(second.number("SELECT count(*) FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1").await, 1);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_dispute_about_an_old_payment_holds_the_payer_at_every_club_in_one_order(pool: PgPool) {
     let s = shared(pool, "TOK1").await;
+    let (first, second) = s.in_order();
     sqlx::query(
         "INSERT INTO billing.old_payment (id, account_id, method_id, paid_on, kind, cause, result, amount_minor, provider, payment_ref)
          SELECT $1, m.account_id, m.id, current_date - 40, 'card', 'recurring', 'paid', $3, 'adyen', 'OLD1' FROM billing.payment_method m WHERE m.account_id = $2",
     )
     .bind(Uuid::now_v7())
-    .bind(s.far.accounts[0])
+    .bind(second.accounts[0])
     .bind(PRICE)
     .execute(&s.near.pool)
     .await
     .unwrap();
     let told: Uuid = sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE club_id = $1 AND state = 'on'")
-        .bind(s.far.club)
+        .bind(second.club)
         .fetch_one(&s.near.pool)
         .await
         .unwrap();
-    let s = Shared { told, ..s };
-    payer_first(&s.near.pool, s.near.accounts[0], FREE, s.far.accounts[0], s.hears("old", disputed("OLD1".into(), "open"))).await;
-    assert_eq!(s.far.number("SELECT count(*) FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1").await, 1);
+    payer_first(&s.near.pool, first.accounts[0], FREE, second.accounts[0], s.hears_at(told, "old", disputed("OLD1".into(), "open"))).await;
+    assert_eq!(second.number("SELECT count(*) FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1").await, 1);
 }
 
 /// The clubs' runs, answers, notices and payouts of one card all at once.
