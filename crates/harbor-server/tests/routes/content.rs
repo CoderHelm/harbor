@@ -15,6 +15,8 @@ pub fn routes() -> Vec<Route> {
         ("markContent", May(read, Its), none()),
         ("pagePrices", May(read, Its), none()),
         ("markPrices", May(read, Its), none()),
+        ("pageRules", May(read, Its), none()),
+        ("markRules", May(read, Its), none()),
         ("listProductPrices", May(read, Its), none()),
         ("pageClubHours", May(read, Its), none()),
         ("markClubHours", May(read, Its), none()),

@@ -65,7 +65,6 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Billing, Payments | Every payment and refund | built |
 | Billing, Payouts | What the provider paid out and what was brought to the bank, against the payments in it | built |
 | Settings, Billing setup | Numbering, tax, accounts, the payment provider, the steps when somebody owes, bills to companies, and the export | built |
-| Settings, Tax and account codes | Which income account and tax category a sale belongs to | built |
 | Settings, Automatic messages | What is sent, and what sets it off | built |
 | Settings, Staff and Roles | Who may come in, what each role can do, and a check of what one person can do and why | built |
 | Settings, Sign in | Company directories, two step, how long a sign-in lasts | built |

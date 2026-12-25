@@ -24,7 +24,7 @@ Nobody answers their own. A change that is approved is made at once, under the n
 
 ## Set when a second person is needed
 
-Open **Plans**, **Rules**, **Exceptions**. Give an amount, a number of days, or both. Each club can have its own. Without a rule nobody else is asked.
+Open **Products**, **Policies**, **Exceptions**. Give an amount, a number of days, or both. Each club can have its own. Without a rule nobody else is asked.
 
 | Limit | What is counted |
 | --- | --- |

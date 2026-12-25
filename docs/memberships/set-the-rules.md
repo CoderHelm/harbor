@@ -7,13 +7,17 @@ also: rules policy terms freeze fee days cooling off early leaving reasons commi
 
 # Set the rules for freezes and leaving
 
-What is published under **Plans**, **Rules** is what Harbor does, from its day on. A freeze or a cancellation that somebody makes the next minute goes by it.
+What is published under **Products**, **Policies** is what Harbor does, from its day on. A freeze or a cancellation that somebody makes the next minute goes by it.
 
-1. Open **Plans**, then **Rules**, and choose **Freezes**, **Leaving**, **Changing plan** or **Exceptions**.
+1. Open **Products**, then **Policies**, and choose **Freezes**, **Changing plan**, **Leaving** or **Exceptions**.
 2. Open the rule, or press **New freeze rule**.
-3. Fill in the form. A freeze rule is saved with **Save draft**, the others while you write.
+3. Fill in the form, and press **Save draft**.
 4. Press **Send for review**. Somebody else approves it.
 5. Press **Publish**, and choose the day it starts. It says first how many memberships the rule is for, how many keep what they signed, and how many freezes are longer than it allows.
+
+**Kinds of freeze** and **Reasons** are in the menu with three dots above the freezes. **Reasons** is above the rules for leaving too. Nobody has to approve these.
+
+To find the rules for one plan or club among many, press **Filter**.
 
 ## What each rule says
 
@@ -30,7 +34,7 @@ The notice and the shortest stay are on the plan. Under **Other terms at some cl
 
 ## What a freeze rule can ask for
 
-The sentence at the top of the form says the whole rule, and changes as you type. The form shows the limits the rule has. **Add a limit** has the others, and the cross beside a limit takes it off. What you leave empty is not asked for.
+The sentence at the top of each form says the whole rule, and changes as you type. The form shows the limits the rule has. **Add a limit** has the others, and the cross beside a limit takes it off. What you leave empty is not asked for.
 
 | Field | What it does |
 | --- | --- |

@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, read, type Schemas } from "../../api";
 import { date, money } from "../../format";
+import type { Find } from "../../lists";
 
 export type Kind = Schemas["ContentKind"];
 export type Field = Schemas["ContentField"];
@@ -27,6 +28,15 @@ const inMenuWords = (kinds: Kind[]) => kinds.map((k) => ({ ...k, ...called[k.cod
 export const useKinds = () => useQuery({ queryKey: ["content-kinds"], queryFn: () => ask(api.GET("/v1/content/kinds")), staleTime: Infinity, select: inMenuWords });
 export const useItems = (kind: string | undefined, on = true) =>
   useQuery({ queryKey: ["content", "all", kind], queryFn: () => ask(api.GET("/v1/content", { params: { query: { kind, limit: 500 } } })), enabled: on, staleTime: 30_000 });
+
+/** Finds records of a kind for a picker, however many there are, also those that are not published yet. */
+export const records = (kind: string): Find => ({
+  key: ["find", `content-${kind}`],
+  get: async ({ search, ids }) => {
+    const its = await read<{ rows: { id: string; name: string; where: string }[]; next: string | null }>("/v1/content/page", { where: ids ? [`id:any:${ids.join(",")}`] : [`kind:any:${kind}`, "state:none:gone"], search: ids ? undefined : search, sort: "name", limit: 50 });
+    return { rows: its.rows.map((r) => ({ id: r.id, name: r.name, detail: kind === "plan" ? r.where : undefined })), more: its.next !== null };
+  },
+});
 
 /** The kinds with a page of their own. The others share the page of their section. */
 const own: Record<string, string> = { price: "/prices", offer: "/discounts", account_map: "/settings/tax-codes", message: "/settings/messages", club_details: "/settings/club-hours" };
