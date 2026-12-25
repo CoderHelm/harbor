@@ -294,7 +294,8 @@ async fn news_about_a_payment_is_never_left_lying_quietly(pool: PgPool) {
     left_unread(&program).await.unwrap();
     assert_eq!(a.text("SELECT d.state FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1").await, ["open"]);
     assert_eq!(a.text(held).await, ["dispute person"]);
-    assert_eq!(a.text("SELECT look FROM billing.payment WHERE club_id = $1 AND look IS NOT NULL").await, Vec::<String>::new());
+    let look = a.text("SELECT look FROM billing.payment WHERE club_id = $1 AND look IS NOT NULL").await;
+    assert_eq!(look, ["The card holder disputes this payment."], "and nothing any more of news that could not be read");
     a.sound().await;
 }
 
