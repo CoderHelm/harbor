@@ -11762,7 +11762,7 @@ export interface components {
             last_notice_at?: string | null;
             /**
              * Format: int64
-             * @description What it left out because it is about payments that Harbor did not take.
+             * @description All notices so far about payments that Harbor did not take. Nothing follows from them.
              */
             left_out: number;
             /** @description Why that did not work the last time. */

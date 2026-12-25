@@ -37538,7 +37538,7 @@
           "left_out": {
             "type": "integer",
             "format": "int64",
-            "description": "What it left out because it is about payments that Harbor did not take."
+            "description": "All notices so far about payments that Harbor did not take. Nothing follows from them."
           },
           "look_failed": {
             "type": [
