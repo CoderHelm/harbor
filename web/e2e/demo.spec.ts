@@ -357,7 +357,10 @@ test("a club manager marks a coach as away, and every class of that day is settl
   await page.getByRole("menuitemradio", { name: "Cancel the class" }).click();
   await panel.getByLabel("Why classes are cancelled").fill("The coach is ill");
   await choices.first().click();
-  await page.getByRole("menu").getByRole("menuitemradio").first().click();
+  await page.getByRole("menuitem", { name: "Another coach" }).click();
+  const others = page.getByRole("dialog", { name: /^A coach for/ });
+  await others.getByRole("button", { name: /^Coach/ }).click();
+  await page.locator("[role=option]:not([aria-disabled=true])").filter({ hasNotText: "Priya Santoro" }).first().click();
   const taker = (await choices.first().textContent())!.split("What happens with")[0]!.trim();
   await works("coach-away");
   await panel.getByRole("button", { name: /^Mark as away and settle/ }).click();

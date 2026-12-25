@@ -9,7 +9,7 @@ also: timetable calendar class session move cancel drag week
 
 **Calendar** shows the classes on a scale of hours, with the coach, the room and how many places are taken.
 
-![One day of classes: time, class, coach, room and places booked](../images/schedule-wide-light.webp)
+![One day of classes by room, each with its time, its coach and the places booked](../images/schedule-wide-light.webp)
 
 | View | What it shows |
 | --- | --- |
