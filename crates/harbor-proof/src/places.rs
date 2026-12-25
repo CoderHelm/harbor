@@ -291,10 +291,15 @@ impl Places {
         Ok(())
     }
 
+    /// Works the month of a club out. Where somebody else has to approve that, they do.
     pub async fn preview(&self, club: usize) -> Result<String> {
         let what = json!({ "club_id": self.clubs[club], "month": self.w.today()? });
         let run = string(&self.w.post("/v1/billing/runs", what).await?.done()?, "/id");
-        self.w.run_in(&run, &["ready"]).await?;
+        let now = self.w.run_in(&run, &["ready"]).await?;
+        // The first one after another system had the club.
+        if now["needs_approval"] == true && now["approved_by"].is_null() {
+            self.w.act_as(1, &run, json!({ "action": "approve" })).await?;
+        }
         Ok(run)
     }
 
@@ -382,6 +387,15 @@ impl Places {
     pub async fn payment_of(&self, month: usize) -> Result<Value> {
         let page = self.w.get(&format!("/v1/payments?account_id={}&limit=200", self.months[month].account)).await?;
         list(&page["payments"]).last().cloned().with_context(|| format!("nothing was asked for {:?}", self.months[month]))
+    }
+
+    /// Harbor's numbers for the first payments of these months.
+    pub async fn payments_of(&self, months: [usize; 2]) -> Result<Vec<String>> {
+        let mut all = Vec::new();
+        for month in months {
+            all.push(string(&self.payment_of(month).await?, "/id"));
+        }
+        Ok(all)
     }
 
     /// Every month of these clubs was taken once, in full and in its currency, and nothing else was taken from anybody.
@@ -534,6 +548,58 @@ impl Places {
         Ok(())
     }
 
+    /// The payments of two months from one card are disputed so closely that both notices have to wait for the same
+    /// account, which this story holds: the one of the two that is held last. The first notice is about just that one.
+    /// Whoever takes the accounts of a card in one order lets the second notice wait behind the first. Whoever begins
+    /// with the account that a notice is about makes each wait for what the other has, every time.
+    pub async fn are_disputed_across(&self, months: [usize; 2]) -> Result<()> {
+        let account = |month: usize| self.months[month].account.clone();
+        let [first, last] = if account(months[0]) < account(months[1]) { months } else { [months[1], months[0]] };
+        let before = self.waited_for_each_other().await?;
+        let mut held = self.w.pool.begin().await?;
+        sqlx::query("SELECT 1 FROM billing.account WHERE id = $1::uuid FOR UPDATE").bind(account(last)).execute(&mut *held).await?;
+        let to_them = async {
+            self.w.bank(Event::Chargeback { payment: self.only_payment(last).await?, reason: "10.4 Other fraud".into() }).await?;
+            let one = async { self.w.deliver().await };
+            let other = async {
+                self.so_many_wait(1).await?;
+                self.w.bank(Event::Chargeback { payment: self.only_payment(first).await?, reason: "10.4 Other fraud".into() }).await?;
+                let sent = async { self.w.deliver().await };
+                let let_go = async {
+                    self.so_many_wait(2).await?;
+                    held.commit().await.context("letting the account go")
+                };
+                let (sent, ()) = tokio::try_join!(sent, let_go)?;
+                Ok::<_, anyhow::Error>(sent)
+            };
+            tokio::try_join!(one, other)
+        };
+        let (one, other) = to_them.await?;
+        ensure!(one.iter().chain(&other).all(|s| (200..300).contains(&s.status)), "Harbor did not take every notice: {one:?} {other:?}");
+        // The database says so a moment later.
+        for _ in 0..30 {
+            ensure!(self.waited_for_each_other().await? == before, "TWO CLUBS WAITED FOR EACH OTHER: the accounts of one card are not held in one order");
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        Ok(())
+    }
+
+    async fn waited_for_each_other(&self) -> Result<i64> {
+        let sql = "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
+        Ok(sqlx::query_scalar(sql).fetch_one(&self.w.pool).await?)
+    }
+
+    async fn so_many_wait(&self, n: i64) -> Result<()> {
+        let sql = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        for _ in 0..200 {
+            if sqlx::query_scalar::<_, i64>(sql).fetch_one(&self.w.pool).await? >= n {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        bail!("fewer than {n} notices waited for the account, so this story shows nothing")
+    }
+
     /// Both clubs of these months have asked for the card, and the provider keeps its answers back.
     pub async fn is_being_asked(&self, months: &[usize], times: usize) -> Result<()> {
         for _ in 0..600 {
@@ -593,6 +659,13 @@ impl Places {
     pub async fn is_reported_as_fraud(&self, month: usize) -> Result<()> {
         self.w.bank(Event::FraudReported { payment: self.only_payment(month).await? }).await?;
         self.w.deliver().await.map(drop)
+    }
+
+    /// The provider was never asked to charge what it does not have any more.
+    pub async fn nobody_asks_for_what_is_gone(&self) -> Result<()> {
+        let asked = self.w.book().await?.not_held;
+        ensure!(asked.is_empty(), "the provider was asked for a card that is gone: {asked:?}");
+        Ok(())
     }
 
     pub async fn card_is_gone(&self, month: usize) -> Result<()> {
