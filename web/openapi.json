@@ -11490,7 +11490,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -11606,7 +11606,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -16537,7 +16537,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
@@ -16653,7 +16653,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
             "required": false,
             "schema": {
               "type": "string"
