@@ -1,6 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import api, { ask, once, type Schemas } from "../../api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import api, { ask, type Schemas } from "../../api";
 import { local } from "../../format";
+import { useKept } from "../../kept";
 import { useMay } from "../../session";
 import { Button, Section, toast } from "../../ui";
 
@@ -17,11 +18,11 @@ export function Differences() {
 function One({ it }: { it: Difference }) {
   const client = useQueryClient();
   const [place, to] = places[it.kind] ?? ["Setup", "/setup"];
-  const seen = useMutation({
-    mutationFn: () => ask(api.POST("/v1/content/differences/{version_id}/seen", { params: { path: { version_id: it.version_id } }, headers: once() })),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ["content", "differences"] }),
-    onError: (e) => toast(e.message),
-  });
+  const seen = useKept(
+    (_: void, key) => ask(api.POST("/v1/content/differences/{version_id}/seen", { params: { path: { version_id: it.version_id } }, headers: key })),
+    () => client.invalidateQueries({ queryKey: ["content", "differences"] }),
+    (e) => toast(e.message),
+  );
   return (
     <Section title={`${it.title} is set in ${place}`} aside={<Button small busy={seen.isPending} onClick={() => seen.mutate()}>I have seen this</Button>}>
       <p>What was published here is not what Harbor does. Nothing was changed. <a className="link" href={to}>Open {place}</a></p>
