@@ -207,7 +207,8 @@ function invoice(i: number): Row {
   const issued_on = newer ? (owes && due ? day(Number(p.late_days)) : day(h(i, 92) % 9)) : day(31 + (h(i, 92) % 30));
   return {
     id: `inv-${i}`, number: `TW-${String(84_200 - (i % 60_000)).padStart(5, "0")}`, club_id: p.club_id, club: p.club, account_id: `acc-${i}`, person_id: p.id, company_id: null, payer: p.name, issued_on, due_on: owes && !due ? day(-9) : issued_on,
-    total_minor: total, open_minor: owes ? total : 0, currency: p.currency, late_days: owes && due ? Number(p.late_days) : 0, status: credit ? "credit_note" : owes ? (due ? "overdue" : "open") : i % 307 === 5 ? "credited" : "paid",
+    total_minor: total, open_minor: owes ? total : 0, currency: p.currency, paid_minor: credit || owes || i % 307 === 5 || i % 97 === 8 ? 0 : i % 97 === 9 ? 2900 : total, late_days: owes && due ? Number(p.late_days) : 0,
+    status: credit ? "credit_note" : owes ? (due ? "overdue" : "open") : i % 307 === 5 ? "credited" : [8, 9].includes(i % 97) ? "written_off" : "paid",
   };
 }
 
@@ -291,7 +292,7 @@ function page(name: string, part: string, q: URLSearchParams, may: Set<string> |
   const begins = starts ? all.findIndex((i) => valueOf(list.row(i)).localeCompare(starts, undefined, { sensitivity: "base", numeric: true }) * down >= 0) : 0;
   const after = q.get("after"), before = q.get("before"), end = before ? Number(before.slice(1)) : undefined, top = !after && !before;
   const from = end !== undefined ? Math.max(0, end - limit) : after ? Number(after.slice(1)) : Math.max(0, begins), to = Math.min(all.length, end ?? from + limit);
-  const sums = top && list.sums && all.length ? Object.fromEntries(list.sums.filter((s) => name !== "invoices" || (s === "total_minor") === q.getAll("where").includes("status:any:paid")).map((s) => { const by_ = new Map<string, number>(); for (const i of all) { const r = list.row(i), c = String(r.currency); by_.set(c, (by_.get(c) ?? 0) + Number(r[s])); } return [s, [...by_].sort((a, b) => usual.indexOf(a[0]) - usual.indexOf(b[0])).map(([currency, amount_minor]) => ({ currency, amount_minor }))]; })) : null;
+  const sums = top && list.sums && all.length ? Object.fromEntries(list.sums.filter((s) => name !== "invoices" || (s === "total_minor") === q.getAll("where").includes("status:any:paid")).filter(() => name !== "invoices" || !q.getAll("where").includes("status:any:written_off")).map((s) => { const by_ = new Map<string, number>(); for (const i of all) { const r = list.row(i), c = String(r.currency); by_.set(c, (by_.get(c) ?? 0) + Number(r[s])); } return [s, [...by_].sort((a, b) => usual.indexOf(a[0]) - usual.indexOf(b[0])).map(([currency, amount_minor]) => ({ currency, amount_minor }))]; })) : null;
   return ok({ rows: Array.from(all.slice(from, to), list.row), next: to < all.length ? `c${to}` : null, prev: from > 0 ? `c${from}` : null, total: top ? { count: all.length, exact } : null, sums });
 }
 
