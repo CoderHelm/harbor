@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use axum::Json;
 use axum::extract::{Path, State};
 use chrono::NaiveDate;
-use harbor_core::content::{self, Values};
+use harbor_core::content::{self, Kind, Values};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use utoipa::ToSchema;
@@ -92,6 +92,16 @@ pub struct Preview {
     pub names: BTreeMap<Uuid, String>,
 }
 
+/// Puts what somebody typed and has not saved over what is there. A field that was emptied goes.
+fn typed(kind: &Kind, sent: &Values, over: &mut Values) -> Result<()> {
+    let shaped = content::shape(kind, sent).map_err(|w| Error::invalid(&w.field, w.message))?;
+    for name in sent.keys() {
+        over.remove(name);
+    }
+    over.extend(shaped);
+    Ok(())
+}
+
 /// What a member would see and pay with this draft published, at one club, for one person, on one day.
 /// Drafts in the same release count too. Changes nothing.
 #[utoipa::path(post, path = "/v1/content/{id}/preview", operation_id = "previewContent", tag = "Content", params(("id" = Uuid, Path)), request_body = AskPreview,
@@ -116,11 +126,7 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let (this, retires) = match stored(&mut db, id, false).await? {
         Some(mut d) => {
             let kind = kind_of(&kinds, &d.kind)?;
-            let typed = content::shape(kind, &ask.values).map_err(|w| Error::invalid(&w.field, w.message))?;
-            for name in ask.values.keys() {
-                d.body.remove(name);
-            }
-            d.body.extend(typed);
+            typed(kind, &ask.values, &mut d.body)?;
             d.title = title(kind, &d.body, &names(&mut db, &ids_in(&d.body)).await?);
             if d.release_id.is_some() {
                 let sql = format!("{STORED} WHERE d.release_id = $1 AND d.item_id <> $2");
@@ -130,7 +136,12 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
             }
             (as_version(&d, on), d.retires)
         }
-        None => (catalog::in_effect(&mut db, &[], None, on).await?.into_iter().find(|v| v.item_id == id).ok_or_else(|| Error::not_found("record"))?, false),
+        None => {
+            let mut live = catalog::in_effect(&mut db, &[], None, on).await?.into_iter().find(|v| v.item_id == id).ok_or_else(|| Error::not_found("record"))?;
+            typed(kind_of(&kinds, &live.kind)?, &ask.values, &mut live.values)?;
+            live.clubs = content::clubs(&live.values);
+            (live, false)
+        }
     };
     let mut shown = this.clone();
     if this.kind == "offer" && ask.person_id.is_none() {

@@ -11,6 +11,7 @@ import { draftWord, newOne, pageOf, records, useAddress, useKinds } from "../con
 import { New } from "../content/dialogs";
 import { Differences } from "../content/differences";
 import { club, options, useColumns, useCurrency } from "./shared";
+import "../content.css";
 
 /** One rule, or a name that rules use. */
 type Rule = Schemas["RuleRow"];
@@ -21,14 +22,14 @@ const said = (field: string, none?: string) => (r: Rule) => local(r.says[field] 
 const plans: Col<Rule> = { key: "plans", name: "Plans", width: 150, sort: "plans", cell: said("products", "Every plan") };
 const clubs: Col<Rule> = { key: "club", name: "Clubs", width: 150, sort: "club", cell: (r) => r.where, phone: "below" };
 const last: Col<Rule>[] = [
-  { key: "state", name: "Status", width: 120, sort: "state", cell: (r) => states[r.state], phone: "right" },
+  { key: "state", name: "Status", width: 90, sort: "state", cell: (r) => states[r.state], phone: "right" },
   { key: "asked_at", name: "Waiting for review", width: 140, sort: "asked_at", cell: (r) => r.asked_at && ago(r.asked_at) },
   { key: "changed_at", name: "Changed", width: 115, sort: "changed_at", cell: (r) => ago(r.changed_at) },
-  { key: "changed_by", name: "By", width: 130, spare: 2, sort: "changed_by", cell: (r) => r.changed_by },
+  { key: "changed_by", name: "By", width: 120, sort: "changed_by", cell: (r) => r.changed_by },
 ];
 const own: Record<Code, Col<Rule>[]> = {
   freeze_policy: [
-    { key: "kind", name: "Kind", width: 110, sort: "freeze_kind", cell: said("freeze_kind") }, plans, clubs,
+    { key: "kind", name: "Kind", width: 110, sort: "freeze_kind", cell: said("freeze_kind") }, { ...plans, spare: 2 }, clubs,
     { key: "limit", name: "Limit in a year", width: 120, right: true, sort: "days_a_year", cell: said("days_a_year", "No limit") },
     { key: "longest", name: "Freeze length", width: 115, right: true, spare: 1, sort: "max_days", cell: said("max_days", "Any") },
     { key: "amount", name: "Fee", width: 130, right: true, sort: "amount", cell: (r) => (r.says.monthly_fee ? `${local(r.says.monthly_fee)} ${r.says.fee_once === "Yes" ? "once" : "a month"}` : "None") },
@@ -103,5 +104,5 @@ function View({ code }: { code: Code }) {
 function Sentence({ of: r }: { of: Rule }) {
   const { clubs, id } = useClub(), here = id || clubs[0]?.id;
   const q = useQuery({ queryKey: ["content", "preview", r.id, r.changed_at, here, "says"], enabled: Boolean(here), staleTime: 60_000, retry: false, queryFn: () => ask(api.POST("/v1/content/{id}/preview", { params: { path: { id: r.id } }, body: { club_id: here!, values: {} } })) });
-  return q.error ? null : <p>{q.data ? local(q.data.says ?? "") : <><Bone width="100%" /><Bone width="60%" /></>}</p>;
+  return q.error ? null : <p className="panel-says">{q.data ? local(q.data.says ?? "") : <><Bone width="100%" /><Bone width="60%" /></>}</p>;
 }

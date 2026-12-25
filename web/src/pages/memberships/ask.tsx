@@ -3,7 +3,7 @@ import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useS
 import api, { ask, Failure, type Schemas, sure } from "../../api";
 import { useKept } from "../../kept";
 import { date, local } from "../../format";
-import { Button, Choose, DateField, Dialog, Field, MoneyField, Problem, TextButton, Tick, toast } from "../../ui";
+import { Bone, Button, Choose, DateField, Dialog, Field, MoneyField, Problem, TextButton, Tick, toast } from "../../ui";
 import { type Held, seen, useChoices, useFresh, useSettled, useUndo, type Wanted } from "./data";
 import { useCan, WhoCan } from "../billing/shared";
 import { WhatChanges } from "./effect";
@@ -57,7 +57,7 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   const excepts = useCan(held.club_id)("memberships.except");
   const fresh = useFresh();
   const undo = useUndo();
-  const what = listedFor(wish?.change.kind), reasons = useChoices()?.reasons.filter((r) => what && r[what]) ?? [];
+  const what = listedFor(wish?.change.kind), choices = useChoices(), reasons = choices?.reasons.filter((r) => what && r[what]) ?? [];
   const why = reasons.find((r) => r.id === chosen);
   const text = wish && JSON.stringify({ on: wish.on ?? null, ...wish.change });
   const settled = useSettled(text);
@@ -84,7 +84,7 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   const wrong: Wrong = (field) => { placed.add(field); return failed instanceof Failure && failed.field === field ? local(failed.message) : undefined; };
   const fields = children?.(wrong);
   const loose = failed && !(failed instanceof Failure && failed.field && placed.has(failed.field)) ? local(failed.message) : undefined;
-  const submit = (e: FormEvent) => { e.preventDefault(); if (ready && !save.isPending) { setTried(true); if (!reasons.length || why) save.mutate(); } };
+  const submit = (e: FormEvent) => { e.preventDefault(); if (ready && !save.isPending && (choices || !what)) { setTried(true); if (!reasons.length || why) save.mutate(); } };
   return (
     <Dialog title={title} wide onClose={onClose}>
       <form ref={form} onSubmit={submit} noValidate onChange={() => save.error && save.reset()}>
@@ -94,7 +94,7 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
             <Choose label="Reason" value={why?.id ?? ""} onChange={(e) => setChosen(e.target.value)} error={wrong("reason_id") ?? (tried && !why ? "Choose a reason." : undefined)}><option value="">Choose</option>{reasons.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Choose>
             <Field label="Note" optional value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} maxLength={500} autoComplete="off" />
           </div>
-        ) : <Field label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} maxLength={500} autoComplete="off" />}
+        ) : what && !choices ? <Bone width="100%" /> : <Field label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} maxLength={500} autoComplete="off" />}
         <div className="outcome" aria-busy={wish !== null && !ready}>
           {shown ? <WhatChanges effect={shown} /> : wish && !failed ? <p className="quiet">Working it out...</p> : !wish && <p className="quiet">Fill in the rest to see what it does.</p>}
           {loose && <p role="alert"><Problem>{loose}</Problem></p>}

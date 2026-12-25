@@ -212,7 +212,7 @@ async fn every_field_under_rules_changes_what_happens(pool: PgPool) {
 async fn moving_the_rules_over_changes_nothing_for_anybody(pool: PgPool) {
     let earlier = harbor::db::MIGRATIONS.iter().filter(|m| m.version < 56).cloned().collect();
     sqlx::migrate::Migrator::with_migrations(earlier).run(&pool).await.unwrap();
-    let c = open(pool).await;
+    begun(&pool).await;
     let west = "10000000-0000-7000-8000-000000000003";
     let sql = format!(
         "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ('{west}', 'Tidewater West', 'America/Toronto', 'CAD', 'CA');
@@ -229,14 +229,14 @@ async fn moving_the_rules_over_changes_nothing_for_anybody(pool: PgPool) {
          INSERT INTO memberships.membership_person (id, membership_id, person_id, role, starts_on)
            SELECT gen_random_uuid(), id, '{EVE}', 'holder', starts_on FROM memberships.membership WHERE commitment_ends_on IS NOT NULL;"
     );
-    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&c.pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
     type Set = (Uuid, i32, i32, i64, Option<i32>, i32);
     let set: Vec<Set> = sqlx::query_as(
         "SELECT m.id, o.cool_off_days, o.buy_out_percent, o.freeze_fee_minor, o.freeze_most_days, coalesce(p.notice_days, 0)
          FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id CROSS JOIN LATERAL (SELECT * FROM memberships.policy
            WHERE (plan_id = m.plan_id OR plan_id IS NULL) AND (club_id = m.club_id OR club_id IS NULL) ORDER BY plan_id NULLS LAST, club_id NULLS LAST LIMIT 1) o",
     )
-    .fetch_all(&c.pool)
+    .fetch_all(&pool)
     .await
     .unwrap();
     assert_eq!(set.len(), 12);
@@ -248,13 +248,14 @@ async fn moving_the_rules_over_changes_nothing_for_anybody(pool: PgPool) {
         rows.push(format!("SELECT to_jsonb(t) - 'reason_id' AS row FROM {table} t"));
     }
     let all = format!("SELECT md5(string_agg(row::text, '' ORDER BY row::text)) FROM ({}) r", rows.join(" UNION ALL "));
-    let print = async || sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(all.clone())).fetch_one(&c.pool).await.unwrap();
+    let print = async || sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(all.clone())).fetch_one(&pool).await.unwrap();
     let before = print().await;
-    harbor::db::MIGRATIONS.run(&c.pool).await.unwrap();
+    harbor::db::MIGRATIONS.run(&pool).await.unwrap();
     assert_eq!(print().await, before, "a rule that moves touches no membership");
+    let c = opened(pool.clone()).await;
 
     let kinds: Vec<(String, bool, bool, i64, bool)> =
-        sqlx::query_as("SELECT code, has_fee, counts, backdate_days::bigint, extends FROM memberships.freeze_kind").fetch_all(&c.pool).await.unwrap();
+        sqlx::query_as("SELECT code, has_fee, counts, backdate_days::bigint, extends FROM memberships.freeze_kind").fetch_all(&pool).await.unwrap();
     for (id, cooling, percent, fee, most, notice) in set {
         let held = c.read(&id.to_string()).await;
         assert_eq!((&held["leaving"]["cooling_days"], &held["leaving"]["early_percent"]), (&json!(cooling), &json!(percent)), "{held}");
@@ -653,6 +654,12 @@ async fn the_rules_are_a_list_to_search_sort_and_filter(pool: PgPool) {
         says(&leaving).await,
         "Members can leave when their notice is over. Whoever leaves within 10 days of joining gets everything back. Leaving before the shortest stay is over costs 99.00 USD, and never more than what is left."
     );
+
+    // What is typed is said at once, also of a rule that is live and has no draft yet. Nothing is saved by it.
+    let typed = json!({ "club_id": NORTH, "values": { "days_a_year": 77 } });
+    let said = ok(office.ada.post(&format!("/v1/content/{north}/preview"), typed).await);
+    assert!(said["says"].as_str().unwrap().contains("77 days"), "{said}");
+    assert!(office.read(&north).await["draft"].is_null());
 
     // What was published before rules were followed is not called live, here or among the products.
     sqlx::query("INSERT INTO catalog.not_applied SELECT id FROM catalog.version WHERE item_id = $1::uuid").bind(&north).execute(&c.pool).await.unwrap();

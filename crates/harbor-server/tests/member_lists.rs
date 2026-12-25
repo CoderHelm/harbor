@@ -598,7 +598,7 @@ async fn records_of_every_kind_are_found_by_what_they_say(pool: PgPool) {
         .await
     );
     // A draft is its own state, and beside what is live it says so.
-    let made = boss.post("/v1/content", json!({ "kind": "fee", "values": { "name": "Towel left behind" } })).await;
+    let made = boss.post("/v1/content", json!({ "kind": "retail", "values": { "name": "Towel left behind" } })).await;
     assert!(made.status.is_success(), "{}", made.body);
     let draft = rows(&page(&boss, "content", "search=towel+left").await);
     assert_eq!((draft.len(), &draft[0]["state"], &draft[0]["draft"], &draft[0]["amount_minor"]), (1, &json!("draft"), &json!("writing"), &Value::Null));

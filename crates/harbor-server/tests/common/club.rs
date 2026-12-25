@@ -51,9 +51,14 @@ pub async fn ruled(pool: &PgPool, kind: &str, freeze: Option<&str>, more: Value)
 }
 
 pub async fn open(pool: PgPool) -> Club {
+    begun(&pool).await;
+    opened(pool).await
+}
+
+/// The clubs, the plans and the first members, as the owner of the database puts them there.
+pub async fn begun(pool: &PgPool) {
     // A job logs what it could not do and carries on, so a failed test has to show it.
     let _ = tracing_subscriber::fmt().with_test_writer().with_max_level(tracing::Level::ERROR).try_init();
-    let app = super::app(pool.clone());
     let sql = format!(
         "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ('{NORTH}', 'Tidewater North', 'America/New_York', 'USD', 'US'), ('{SOUTH}', 'Tidewater South', 'America/New_York', 'USD', 'US');
          INSERT INTO platform.staff_user (id, email, name) VALUES ('{STAFF}', 'kai@example.com', 'Kai Rowe');
@@ -63,7 +68,7 @@ pub async fn open(pool: PgPool) -> Club {
            ('{CAM}', 'Cam', 'Reed', '1991-07-08'), ('{DOT}', 'Dot', 'Moss', current_date - interval '9 years'), ('{EVE}', 'Eve', 'Lund', '1966-01-02');
          INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ('50000000-0000-7000-8000-000000000001', '{EVE}', '{NORTH}', 'USD');"
     );
-    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(pool).await.unwrap();
     // One member on each plan, brought in long ago, so that each plan has a price.
     for (n, (plan, price)) in [(SOLO, 4900), (FAMILY, 12900), (YEARLY, 48000)].into_iter().enumerate() {
         let sql = format!(
@@ -71,8 +76,13 @@ pub async fn open(pool: PgPool) -> Club {
              INSERT INTO memberships.membership_price_line (id, membership_id, amount_minor, currency, reason, starts_on) VALUES (gen_random_uuid(), '60000000-0000-7000-8000-00000000000{n}', {price}, 'USD', 'imported', '2024-01-01');
              INSERT INTO memberships.membership_person (id, membership_id, person_id, role, starts_on) VALUES (gen_random_uuid(), '60000000-0000-7000-8000-00000000000{n}', '{EVE}', 'holder', '2024-01-01');"
         );
-        sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(pool).await.unwrap();
     }
+}
+
+/// The desk of what is there.
+pub async fn opened(pool: PgPool) -> Club {
+    let app = super::app(pool.clone());
     let desk = with_person(&app, &["people.read", "people.write", "memberships.read", "memberships.sell", "memberships.write", "memberships.except"]).await;
     Club { app, pool, desk }
 }

@@ -150,9 +150,6 @@ test("prices, discounts and codes each have one place", async () => {
   await expect(menu.getByRole("link", { name: "Tax and account codes" })).toHaveCount(0);
   await page.goto("/settings/tax-codes");
   await expect(page).toHaveURL(/\/billing-setup\/accounts$/);
-  const codes = await (await page.request.get("/v1/content?kind=account_map&limit=1")).json();
-  await page.goto(`/prices/account_map/${codes.items[0].id}`);
-  await expect(page).toHaveURL(/\/settings\/tax-codes\/account_map\//);
 });
 
 test("opening hours are found in the settings", async () => {

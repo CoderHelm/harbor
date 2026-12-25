@@ -67,7 +67,7 @@
 .in-row { display: block; margin-top: 4px; }
 
 /* A rule: the whole of it in words, and below only what is set */
-.rule { max-width: 760px; } .rule-says { max-width: 720px; padding: 4px 0 20px; border-bottom: 1px solid var(--hair); color: var(--ink); font-size: 1.125rem; line-height: 1.75rem; } .rule-says .bone { display: block; height: 14px; margin: 7px 0; } .rule > .problem { padding-top: 14px; }
+.panel-says { padding: 12px 0 8px; } .rule { max-width: 760px; } .rule-says { max-width: 720px; padding: 4px 0 20px; border-bottom: 1px solid var(--hair); color: var(--ink); font-size: 1.125rem; line-height: 1.75rem; } .rule-says .bone { display: block; height: 14px; margin: 7px 0; } .rule > .problem { padding-top: 14px; }
 .in-a-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: var(--control); color: var(--ink); } .in-a-line > .field { display: block; } .in-a-line .money-field { display: block; width: 150px; } .in-a-line .with-unit > input:not([type="checkbox"], [type="radio"]) { width: 76px; text-align: right; }
 .limits { display: grid; gap: 12px; } .limits:empty { display: none; } .limit { display: flex; align-items: center; gap: 8px; } .limit > .in-a-line { flex: 1; } .add-limit { padding-left: 204px; }
 .said { margin-bottom: 12px; } .said li { padding: 4px 0; color: var(--ink); } .said b { font-weight: 600; }

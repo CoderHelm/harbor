@@ -577,7 +577,7 @@ fn any_sequence_of_changes_keeps_its_promises() {
                 _ => 0,
             })
             .sum();
-        let asked: i64 = l.charges.iter().map(|c| c.amount_minor).sum();
+        let asked: i64 = l.charges.iter().filter(|c| c.what != "joining").map(|c| c.amount_minor).sum();
         assert_eq!(asked, paid_once, "seed {seed}");
         let by_month: i64 = (0..14)
             .map(|n| {
