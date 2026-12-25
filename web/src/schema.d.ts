@@ -9259,9 +9259,9 @@ export interface components {
             name: string;
         };
         KeyPermission: {
-            /** @description A key with it needs a last day. */
-            changes: boolean;
             name: string;
+            /** @description A key with it needs a last day, at most one year ahead. */
+            needs_last_day: boolean;
             /** @description Give it only to a program that needs it. */
             sensitive: boolean;
         };
@@ -10361,7 +10361,7 @@ export interface components {
             clubs?: string[] | null;
             /**
              * Format: date-time
-             * @description Left out for a key that does not expire. A key that can change something needs it, at most one year ahead.
+             * @description Left out for a key that does not expire. A key that can change something or see something sensitive needs it, at most one year ahead.
              */
             expires_at?: string | null;
             /** @description What it is for. */

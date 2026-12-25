@@ -30191,15 +30191,15 @@
         "required": [
           "name",
           "sensitive",
-          "changes"
+          "needs_last_day"
         ],
         "properties": {
-          "changes": {
-            "type": "boolean",
-            "description": "A key with it needs a last day."
-          },
           "name": {
             "type": "string"
+          },
+          "needs_last_day": {
+            "type": "boolean",
+            "description": "A key with it needs a last day, at most one year ahead."
           },
           "sensitive": {
             "type": "boolean",
@@ -33439,7 +33439,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "Left out for a key that does not expire. A key that can change something needs it, at most one year ahead."
+            "description": "Left out for a key that does not expire. A key that can change something or see something sensitive needs it, at most one year ahead."
           },
           "name": {
             "type": "string",
