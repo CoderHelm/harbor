@@ -180,7 +180,9 @@ impl Club {
     }
 
     pub async fn settle(&self, days: i64) {
-        assert!(harbor::memberships::settle::run(&self.app, chrono::Utc::now() + chrono::Duration::days(days), None).await.unwrap());
+        assert!(
+            harbor::memberships::settle::run(&crate::common::program(&self.app).await, chrono::Utc::now() + chrono::Duration::days(days), None).await.unwrap()
+        );
     }
 
     pub async fn row(&self, id: &str) -> (String, Option<String>, i32) {

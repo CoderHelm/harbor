@@ -76,8 +76,9 @@ pub async fn owes(db: &mut PgConnection, account: Uuid) -> Result<i64> {
 }
 
 /// Who owes something, and how much. Every count and every list of who owes is made from this. It holds what is not
-/// due yet, and leaves out credit, which pays what is owed as soon as it is given.
-pub const OWING: &str = "SELECT account_id, sum(amount_minor)::bigint AS open_minor FROM billing.ledger_entry WHERE ledger_code = 'receivable' GROUP BY account_id HAVING sum(amount_minor) > 0";
+/// due yet, and leaves out credit, which pays what is owed as soon as it is given. For lists only: what is charged is
+/// asked of the ledger itself.
+pub const OWING: &str = "SELECT account_id, open_minor FROM billing.owing WHERE open_minor > 0";
 
 /// The account credit a payer can still use.
 pub async fn credit(db: &mut PgConnection, account: Uuid) -> Result<i64> {
@@ -85,6 +86,27 @@ pub async fn credit(db: &mut PgConnection, account: Uuid) -> Result<i64> {
         .bind(account)
         .fetch_one(db)
         .await?)
+}
+
+/// Credit from payments that were taken although less was owed, until somebody has looked at them.
+pub async fn held_back(db: &mut PgConnection, account: Uuid) -> Result<i64> {
+    let held: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(greatest(k.kept - r.back, 0)), 0)::bigint FROM billing.payment p
+         CROSS JOIN LATERAL (SELECT coalesce(-sum(amount_minor), 0) AS kept FROM billing.ledger_line WHERE account_id = p.account_id AND source_id = p.id AND kind = 'payment' AND ledger_code = 'credit') k
+         CROSS JOIN LATERAL (SELECT coalesce(sum(amount_minor), 0) AS back FROM billing.refund WHERE payment_id = p.id AND state <> 'failed') r
+         WHERE p.account_id = $1 AND p.state = 'paid' AND strpos(p.look, $2) > 0
+           AND NOT EXISTS (SELECT 1 FROM billing.dispute WHERE payment_id = p.id AND state = 'lost')",
+    )
+    .bind(account)
+    .bind(super::payments::SURPLUS)
+    .fetch_one(&mut *db)
+    .await?;
+    if held == 0 { Ok(0) } else { Ok(held.min(credit(db, account).await?.max(0))) }
+}
+
+/// The account credit that pays the next bill by itself.
+pub async fn free_credit(db: &mut PgConnection, account: Uuid) -> Result<i64> {
+    Ok(credit(db, account).await? - held_back(db, account).await?)
 }
 
 #[derive(Deserialize, IntoParams)]

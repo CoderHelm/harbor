@@ -84,6 +84,12 @@ impl RunCheck {
     pub fn left_over(&self) -> usize {
         self.listed.len() + self.credit_left.len() + self.old_days.len() + self.booking_fees.len()
     }
+
+    /// Who they are: payers, memberships and bookings.
+    pub fn left_who(&self) -> Vec<Uuid> {
+        let rows = self.listed.iter().chain(&self.credit_left).chain(&self.old_days).flat_map(|l| [l.account_id, l.membership_id]);
+        rows.chain(self.booking_fees.iter().map(|f| f.booking_id)).collect::<HashSet<_>>().into_iter().collect()
+    }
 }
 
 #[derive(FromRow)]

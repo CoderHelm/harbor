@@ -98,7 +98,8 @@ async fn databases(main: &App, names: &[String]) -> i64 {
 async fn job(demo: &Demo, place: &App, job: Job) {
     // As the worker does it: the file's name says whose job it is.
     let name = &place.place.as_ref().unwrap().name;
-    demo.of_job(&format!("jobs/{name}/{}.json", Uuid::now_v7())).await.unwrap().unwrap().run(job, None).await.unwrap();
+    let copy = demo.of_job(&format!("jobs/{name}/{}.json", Uuid::now_v7())).await.unwrap().unwrap();
+    common::program(&copy).await.run(job, None).await.unwrap();
 }
 
 /// Everything at the same moment, as a crowd does it.
@@ -171,7 +172,11 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     assert_eq!(main.files.get(&format!("imports/{name}/{import}/0")).await.unwrap().unwrap(), sheet);
     assert_eq!(main.files.get(&format!("imports/{import}/0")).await.unwrap(), None);
     // A job in the other's name finds nothing there.
-    demo.of_job(&format!("jobs/{}/1.json", of_b.place.as_ref().unwrap().name)).await.unwrap().unwrap().run(Job::Check(import), None).await.ok();
+    common::program(&demo.of_job(&format!("jobs/{}/1.json", of_b.place.as_ref().unwrap().name)).await.unwrap().unwrap())
+        .await
+        .run(Job::Check(import), None)
+        .await
+        .ok();
     assert_eq!(a.get(&format!("/v1/imports/{import}")).await.body["state"], "checking");
     job(&demo, &of_a, Job::Check(import)).await;
     assert_eq!(a.get(&format!("/v1/imports/{import}")).await.body["state"], "mapping");
@@ -266,9 +271,9 @@ async fn a_visitor_sees_the_invented_pictures_and_adds_their_own(pool: PgPool) {
             assert_eq!(shown(&a.get(&format!("/v1/content/images/{}/{width}", i["id"].as_str().unwrap())).await), size);
         }
     }
-    // As a website shows it, on a page that is published.
-    let pages = a.get("/v1/content?kind=page").await.body["items"].as_array().unwrap().clone();
-    let picture = pages.iter().find_map(|p| p["image"].as_str()).unwrap().to_string();
+    // As a website shows it, with a plan that is published.
+    let plans = a.get("/v1/content?kind=plan").await.body["items"].as_array().unwrap().clone();
+    let picture = plans.iter().filter(|p| p["live"] == true).find_map(|p| p["image"].as_str()).unwrap().to_string();
     for visitor in [&mut a, &mut b] {
         shown(&visitor.get(&format!("/v1/published/images/{picture}/800")).await);
     }

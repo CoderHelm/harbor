@@ -374,6 +374,7 @@
    "decline_text": null,
    "reference": null,
    "look": null,
+   "to_do": null,
    "provider": "demo",
    "provider_ref": "demo_01a2a01ff41170b68805381140a29888",
    "created_at": "2026-12-22T23:39:38.378272Z",
@@ -1296,6 +1297,7 @@
      "decline_text": null,
      "reference": null,
      "look": null,
+     "to_do": null,
      "provider": "demo",
      "provider_ref": "demo_01a2a01ff41170b68805381140a29888",
      "created_at": "2026-12-22T23:39:38.378272Z",
@@ -1319,6 +1321,7 @@
      "decline_text": null,
      "reference": null,
      "look": null,
+     "to_do": null,
      "provider": "demo",
      "provider_ref": "demo_01a2a01b8b7f761a86b861faae5a63af",
      "created_at": "2026-12-22T23:34:49.456860Z",
@@ -3779,6 +3782,7 @@
    "decline_text": null,
    "reference": null,
    "look": null,
+   "to_do": null,
    "provider": "demo",
    "provider_ref": "demo_01a2a01ff41170b68805381140a29888",
    "created_at": "2026-12-22T23:39:38.378272Z",
@@ -4640,6 +4644,7 @@
    "in_bank_on": null,
    "label": "Visa ending 4056",
    "look": null,
+   "to_do": null,
    "paid": [
     {
      "amount_minor": 13020,
@@ -4835,6 +4840,7 @@
    "in_bank_on": null,
    "label": "Visa ending 4056",
    "look": null,
+   "to_do": null,
    "paid": [
     {
      "amount_minor": 13020,

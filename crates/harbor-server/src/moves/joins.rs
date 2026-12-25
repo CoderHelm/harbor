@@ -5,14 +5,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
 use harbor_core::moving::Facts;
 use serde::{Deserialize, Serialize};
-use sqlx::{Connection, FromRow, PgConnection};
+use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::turn::Turn;
 use crate::billing::invoices::Line;
 use crate::billing::owed::{self, Owed, Since};
-use crate::billing::{runs, settings};
+use crate::billing::runs::NewPayers;
+use crate::billing::settings::Club;
+use crate::billing::{accounts, runs, settings};
 use crate::error::Result;
 
 /// What Harbor would bill one payer for a month, and what may explain another amount.
@@ -55,18 +57,19 @@ pub struct PartOf {
 
 /// Who pays which part of what is owed, by the rules of a billing run. The parts come to the whole.
 pub async fn parts(db: &mut PgConnection, club: Uuid, owed: &[Owed]) -> Result<Vec<PartOf>> {
-    // A company gets its account with its first bill. Asking who pays leaves nothing behind.
-    let mut tx = db.begin().await?;
-    let parts = parts_for_good(&mut tx, club, owed).await?;
-    tx.rollback().await?;
-    Ok(parts)
+    let club = settings::as_it_is(db, club).await?;
+    parts_by(db, &club, owed, NewPayers::Named).await
 }
 
 /// The same, and a company that has no account yet gets one.
 pub async fn parts_for_good(tx: &mut PgConnection, club: Uuid, owed: &[Owed]) -> Result<Vec<PartOf>> {
     let club = settings::club(tx, club).await?;
+    parts_by(tx, &club, owed, NewPayers::Made).await
+}
+
+async fn parts_by(db: &mut PgConnection, club: &Club, owed: &[Owed], new: NewPayers) -> Result<Vec<PartOf>> {
     let mut held: BTreeMap<(Uuid, Uuid), Vec<Line>> = BTreeMap::new();
-    for (account, line) in runs::parts(tx, &club, owed).await? {
+    for (account, line) in runs::parts(db, club, owed, new).await? {
         if let Some(membership) = line.membership_id {
             held.entry((membership, account)).or_default().push(line);
         }
@@ -76,10 +79,13 @@ pub async fn parts_for_good(tx: &mut PgConnection, club: Uuid, owed: &[Owed]) ->
         "SELECT a.id, coalesce(p.id, co.id, a.id), p.id, coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') FROM billing.account a
          LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id WHERE a.id = ANY($1)",
     )
-    .bind(accounts)
-    .fetch_all(tx)
+    .bind(&accounts)
+    .fetch_all(&mut *db)
     .await?;
-    let known: HashMap<Uuid, (Uuid, Option<Uuid>, String)> = known.into_iter().map(|(id, payer, person, name)| (id, (payer, person, name))).collect();
+    let mut known: HashMap<Uuid, (Uuid, Option<Uuid>, String)> = known.into_iter().map(|(id, payer, person, name)| (id, (payer, person, name))).collect();
+    if accounts.iter().any(|a| !known.contains_key(a)) {
+        known.extend(accounts::to_come(db, club.id).await?.into_iter().map(|(id, c)| (id, (c.company, None, c.name))));
+    }
     Ok(held
         .into_iter()
         .filter_map(|((membership, account), lines)| {
@@ -176,7 +182,7 @@ pub async fn first_bills(db: &mut PgConnection, club: Uuid, since: DateTime<Utc>
 
 /// What these memberships owe that has fallen due and nobody has billed.
 pub async fn owed_now(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -> Result<Vec<Owed>> {
-    let club = settings::club(db, club).await?;
+    let club = settings::as_it_is(db, club).await?;
     let today = club.today;
     let owed = owed::owed(db, club.id, today, Since::AnySystem, Some(memberships)).await?;
     Ok(owed.into_iter().filter(|o| o.from <= today).collect())

@@ -3,6 +3,7 @@
 
 mod common;
 
+use chrono::Utc;
 use common::app;
 use harbor::{db, demo};
 use sqlx::postgres::PgPoolOptions;
@@ -48,21 +49,40 @@ async fn told(pool: &PgPool) -> Vec<String> {
     out
 }
 
-async fn filled(pool: &PgPool) -> Vec<String> {
-    let done = Box::pin(demo::clubs(&app(pool.clone()), 1_200, false, true)).await.unwrap();
+/// The demo in a database of its own.
+async fn filled(pool: &PgPool) -> (PgPool, String, Vec<String>) {
+    let name = format!("harbor_demo_cards_{}", Uuid::now_v7().simple());
+    sqlx::query(AssertSqlSafe(format!("CREATE DATABASE {name}"))).execute(pool).await.unwrap();
+    let own = PgPoolOptions::new().max_connections(5).connect_with(pool.connect_options().as_ref().clone().database(&name)).await.unwrap();
+    db::migrate(&own).await.unwrap();
+    let done = Box::pin(demo::clubs(&app(own.clone()), 1_200, false, true)).await.unwrap();
     assert_eq!(done.state, "done", "{:?}", done.failure);
-    told(pool).await
+    let told = told(&own).await;
+    (own, name, told)
+}
+
+async fn gone(pool: &PgPool, own: PgPool, name: &str) {
+    own.close().await;
+    sqlx::query(AssertSqlSafe(format!("DROP DATABASE {name} WITH (FORCE)"))).execute(pool).await.unwrap();
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn two_demos_give_the_same_people_the_same_cards(pool: PgPool) {
-    let name = format!("harbor_demo_cards_{}", Uuid::now_v7().simple());
-    sqlx::query(AssertSqlSafe(format!("CREATE DATABASE {name}"))).execute(&pool).await.unwrap();
-    let other = PgPoolOptions::new().max_connections(5).connect_with(pool.connect_options().as_ref().clone().database(&name)).await.unwrap();
-    db::migrate(&other).await.unwrap();
-    let (one, two) = (filled(&pool).await, filled(&other).await);
-    other.close().await;
-    sqlx::query(AssertSqlSafe(format!("DROP DATABASE {name} WITH (FORCE)"))).execute(&pool).await.unwrap();
+    let (first, one, two) = loop {
+        let from = Utc::now();
+        let (first, second) = (filled(&pool).await, filled(&pool).await);
+        gone(&pool, second.0, &second.1).await;
+        // The demo counts from today, so two of them are only the same when no club began a new day in between.
+        let same_day: bool = sqlx::query_scalar("SELECT bool_and((now() AT TIME ZONE time_zone)::date = ($1 AT TIME ZONE time_zone)::date) FROM platform.club")
+            .bind(from)
+            .fetch_one(&first.0)
+            .await
+            .unwrap();
+        if same_day {
+            break ((first.0, first.1), first.2, second.2);
+        }
+        gone(&pool, first.0, &first.1).await;
+    };
 
     let only = |a: &[String], b: &[String]| a.iter().filter(|l| !b.contains(l)).take(20).cloned().collect::<Vec<_>>();
     assert_eq!((only(&one, &two), only(&two, &one), one.len()), (vec![], vec![], two.len()));
@@ -73,9 +93,10 @@ async fn two_demos_give_the_same_people_the_same_cards(pool: PgPool) {
          FROM people.person p WHERE EXISTS (SELECT 1 FROM memberships.membership_person c JOIN memberships.membership s ON s.id = c.membership_id WHERE c.person_id = p.id AND s.state = 'active')
          ORDER BY lower(p.last_name), lower(p.first_name), p.id LIMIT 50",
     )
-    .fetch_all(&pool)
+    .fetch_all(&first.0)
     .await
     .unwrap();
+    gone(&pool, first.0, &first.1).await;
     assert!(top.len() == 50 && !top.iter().any(|c| c.contains("_silent")), "{top:?}");
     assert_eq!(one.iter().filter(|l| l.contains("_silent")).count(), 1);
 }

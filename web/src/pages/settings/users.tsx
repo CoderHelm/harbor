@@ -1,56 +1,22 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import api, { Failure, sure } from "../../api";
 import { useKept } from "../../kept";
-import { useClub } from "../../club";
-import { many, moment } from "../../format";
+import { many } from "../../format";
 import { useSession } from "../../session";
-import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
+import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, Loading, Page, Problem, Section, TextButton, toast } from "../../ui";
 import { Email } from "./email";
 import { Beside, Changes, changes, type Club, complete, type Grant, GrantEditor, type Role, type Staff, useClubs, useOptions, useRoles, useStaff, when } from "./parts";
 import { shortClubs } from "./rights";
 
-const views = [["active", "Active"], ["waiting", "No role yet"], ["invited", "Invited"], ["off", "Turned off"]] as const;
 const held = (s: Staff) => [...s.roles, ...s.group_roles.filter((g) => !s.roles.some((r) => r.role_id === g.role_id))];
 const roleNames = (s: Staff, roles: Role[]) => held(s).map((g) => roles.find((r) => r.id === g.role_id)?.name).join(", ") || "None";
-const signsInWith = (s: Staff) => [...new Set(s.ways.map((w) => (w.provider_id ? w.name : "Password and app")))].join(", ");
+/** Roles that count only with the company directory, for someone who has not signed in with it yet. */
+const waits = (s: Staff, roles: Role[]) => (s.has_directory !== false ? [] : s.roles.flatMap((g) => roles.filter((r) => r.id === g.role_id && r.needs_directory).map((r) => r.name)));
 const first = (s: Staff) => s.name.split(" ")[0];
 
-export function Users() {
-  const [query] = useSearchParams();
-  const { club } = useClub();
-  const [staff, roles, clubs, options] = [useStaff(), useRoles(), useClubs(), useOptions()];
-  const here = staff.data?.filter((s) => !club || !held(s).length || held(s).some((g) => !g.clubs || g.clubs.includes(club.id)));
-  const count = (state: string) => here?.filter((s) => s.state === state).length ?? 0;
-  const show = query.get("show") ?? "active";
-  const rows = here?.filter((s) => s.state === show) ?? [];
-  const error = staff.error ?? roles.error ?? clubs.error;
-  const at = (s: Staff) => (held(s).some((g) => !g.clubs) ? null : [...new Set(held(s).flatMap((g) => g.clubs ?? []))]);
-  return (
-    <Page title="Staff" about={here && `${many(here.length - count("off"), "person", "people")} can sign in to Harbor${club ? ` at ${club.name}` : ""}.`} actions={<LinkButton to="/settings/staff/invite" kind="main">Invite someone</LinkButton>}>
-      {error ? <Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} /> : !here || !roles.data || !clubs.data ? <Loading rows={8} /> : (
-        <>
-          <Views label="Staff by state" items={views.filter(([state]) => state === "active" || state === show || count(state)).map(([state, name]) => ({ to: state === "active" ? "?" : `?show=${state}`, name, on: state === show }))} />
-          {!rows.length ? <Empty title="Nobody here" /> : (
-            <div className="tidy people"><List
-              label="Staff" rows={rows} id={(s) => s.id} to={(s) => `/settings/staff/${s.id}`} name={(s) => s.name} sub={(s) => <><Email at={s.email} />{s.problem && <span className="problem own-line">{s.problem}</span>}</>}
-              columns={[
-                { name: "Role", phone: true, cell: (s) => roleNames(s, roles.data.roles) },
-                { name: "Clubs", cell: (s) => held(s).length > 0 && shortClubs(at(s), clubs.data) },
-                { name: "Signs in with", cell: (s) => (s.state === "invited" ? <span className="quiet">Invited {when(s.added_at)}</span> : signsInWith(s) || <span className="quiet">{options.data?.links ? "One time link" : "Nothing yet"}</span>) },
-                { name: "Last seen", cell: (s) => <time dateTime={s.last_seen_at ?? undefined} title={s.last_seen_at ? moment(s.last_seen_at) : undefined}>{when(s.last_seen_at)}</time> },
-                { name: "Edit", quiet: true, right: true, cell: () => <span className="link">Edit</span> },
-              ]}
-            /></div>
-          )}
-        </>
-      )}
-    </Page>
-  );
-}
-
-const blank: Staff = { id: "", name: "", email: "", state: "invited", roles: [], group_roles: [], ways: [], added_at: "", open_sessions: 0, version: 1 };
+const blank: Staff = { id: "", name: "", email: "", state: "invited", roles: [], group_roles: [], ways: [], has_directory: false, added_at: "", open_sessions: 0, version: 1 };
 
 export function Invite() {
   const go = useNavigate();
@@ -63,7 +29,7 @@ export function Invite() {
   const way = form.way || ways[0]?.id || "";
   const send = useKept(
     (_: void, key) => sure(() => api.POST("/v1/staff", { headers: key, body: { ...form, way, roles: grants } })),
-    (made) => { client.invalidateQueries({ queryKey: ["staff"] }); toast(`${made.name} is invited.`); go(`/settings/staff/${made.id}`); },
+    (made) => { for (const key of ["staff", "list"]) client.invalidateQueries({ queryKey: [key] }); toast(`${made.name} is invited.`); go(`/settings/staff/${made.id}`); },
   );
   const wrong = (field: string) => (send.error instanceof Failure && send.error.field === field ? send.error.message : undefined);
   const error = roles.error ?? clubs.error ?? options.error;
@@ -92,13 +58,13 @@ export function Invite() {
 }
 
 export function User() {
-  const { id } = useParams();
-  const [staff, roles, clubs] = [useStaff(), useRoles(), useClubs()];
-  const who = staff.data?.find((s) => s.id === id);
+  const { id = "" } = useParams();
+  const [staff, roles, clubs] = [useStaff(id), useRoles(), useClubs()];
+  const who = staff.data;
+  if (staff.error instanceof Failure && [400, 404].includes(staff.error.status)) return <Page title="Staff"><Empty title="Nobody here has this address" action={<LinkButton to="/settings/staff">See all staff</LinkButton>} /></Page>;
   const error = staff.error ?? roles.error ?? clubs.error;
   if (error) return <Page title="Staff"><Failed error={error} again={() => { staff.refetch(); roles.refetch(); clubs.refetch(); }} /></Page>;
-  if (!staff.data || !roles.data || !clubs.data) return <Page title="Staff"><Loading /></Page>;
-  if (!who) return <Page title="Staff"><Empty title="Nobody here has this address" action={<LinkButton to="/settings/staff">See all staff</LinkButton>} /></Page>;
+  if (!who || !roles.data || !clubs.data) return <Page title="Staff"><Loading /></Page>;
   return <One key={`${who.id}-${who.version}`} who={who} roles={roles.data.roles} every={roles.data.permissions} clubs={clubs.data} />;
 }
 
@@ -110,7 +76,7 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
   const [grants, setGrants] = useState<Grant[]>(who.roles);
   const [checked, setChecked] = useState(false);
   const [asking, setAsking] = useState<"off" | "step">();
-  const settle = () => { for (const key of ["staff", "roles", "audit"]) client.invalidateQueries({ queryKey: [key] }); };
+  const settle = () => { for (const key of ["staff", "list", "roles", "audit"]) client.invalidateQueries({ queryKey: [key] }); };
   const path = { path: { id: who.id } };
   const change = useKept(
     (body: { roles?: Grant[]; off?: boolean }, key) => sure(() => api.PATCH("/v1/staff/{id}", { params: { ...path, header: { "If-Match": `"${who.version}"` } }, headers: key, body })),
@@ -123,6 +89,8 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
   const off = who.state === "off";
   const password = who.ways.some((w) => !w.provider_id);
   const administrator = roles.find((r) => r.everything);
+  const emergency = Boolean(session.data?.emergency);
+  const waiting = waits(who, roles);
   const only = administrator?.people === 1 && who.roles.some((g) => g.role_id === administrator.id);
   const save = () => { setChecked(true); if (complete(grants)) change.mutate({ roles: grants }); };
   return (
@@ -130,7 +98,8 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
       <div className="narrow">
         {who.problem && <p role="status"><Problem>{who.problem}</Problem></p>}
         <Section title="Role">
-          {only ? <p>{administrator.name}, all clubs. Harbor always keeps one, and {who.name} is the only one. Give someone else the role before you change this.</p> : (
+          {waiting.length > 0 && <p><Problem>{waiting.join(" and ")} {waiting.length > 1 ? "count" : "counts"} only with the company directory, and {first(who)} has not signed in with it.</Problem></p>}
+          {emergency ? <p>{roleNames(who, roles)}</p> : only ? <p>{administrator.name}, all clubs. Harbor always keeps one, and {who.name} is the only one. Give someone else the role before you change this.</p> : (
             <div className="stack">
               {!grants.length && <p className="quiet">No role yet.</p>}
               <GrantEditor grants={grants} onChange={(g) => { setGrants(g); change.reset(); }} roles={roles} clubs={clubs} session={session.data} every={every} checked={checked} />
@@ -144,12 +113,12 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
         <Section title="Access">
           <Facts rows={[
             ["State", states[who.state] ?? who.state],
-            ["Signs in with", <Beside key="with" action={password && !off && !me && <TextButton onClick={() => { step.reset(); setAsking("step"); }}>Reset two step</TextButton>}>{who.ways.length ? who.ways.map((w) => <span key={`${w.provider_id}-${w.email}`} className="own-line">{w.provider_id ? w.name : "Password and authenticator app"}<small>{w.email && <Email at={w.email} />}</small></span>) : options.data?.links ? "One time link" : "Nothing yet"}</Beside>],
+            ["Signs in with", <Beside key="with" action={password && !off && !me && !emergency && <TextButton onClick={() => { step.reset(); setAsking("step"); }}>Reset two step</TextButton>}>{who.ways.length ? who.ways.map((w) => <span key={`${w.provider_id}-${w.email}`} className="own-line">{w.provider_id ? w.name : "Password and authenticator app"}<small>{w.email && <Email at={w.email} />}</small></span>) : options.data?.links ? "One time link" : "Nothing yet"}</Beside>],
             ["Last seen", when(who.last_seen_at)],
             ["Signed in now", <Beside key="now" action={who.open_sessions > 0 && <TextButton disabled={out.isPending} onClick={() => out.mutate()}>Sign out everywhere</TextButton>}>{who.open_sessions ? `On ${many(who.open_sessions, "device")}` : "Nowhere"}</Beside>],
           ]} />
           {out.error && <Failed error={out.error} />}
-          {me ? <p className="quiet">This is you. Another administrator can turn your access off.</p> : !only && <p><Button busy={off && change.isPending} onClick={() => { change.reset(); if (off) change.mutate({ off: false }); else setAsking("off"); }}>{off ? "Turn access back on" : "Turn off access"}</Button></p>}
+          {me ? <p className="quiet">This is you. Another administrator can turn your access off.</p> : !only && !(emergency && (off || who.roles.some((g) => g.role_id === administrator?.id))) && <p><Button busy={off && change.isPending} onClick={() => { change.reset(); if (off) change.mutate({ off: false }); else setAsking("off"); }}>{off ? "Turn access back on" : "Turn off access"}</Button></p>}
         </Section>
       </div>
       {asking === "off" && (

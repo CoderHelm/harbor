@@ -198,7 +198,7 @@ function Form({ look: { values } }: { look: Look }) {
           {questions.map((q, n) => (
             <li key={n}>
               <b>{String(q.question ?? "Question")}</b>{q.must !== true && <span className="quiet"> optional</span>}
-              {q.answer === "yes_no" || q.answer === "one_of" ? <span className="answers">{(q.answer === "yes_no" ? ["Yes", "No"] : (q.choices as string[] | undefined) ?? []).map((c) => <span key={c}><i aria-hidden="true" />{c}</span>)}</span> : <span className={q.answer === "long" ? "blank tall" : "blank"} aria-hidden="true" />}
+              {q.answer === "yes_no" || q.answer === "one_of" ? <span className="answers">{(q.answer === "yes_no" ? ["Yes", "No"] : (q.choices as string[] | undefined) ?? []).map((c) => <span key={c}><i aria-hidden="true" />{c}</span>)}</span> : <span className={q.answer === "long" ? "to-write tall" : "to-write"} aria-hidden="true" />}
             </li>
           ))}
         </ol>

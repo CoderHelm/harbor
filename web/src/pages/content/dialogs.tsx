@@ -7,7 +7,7 @@ import { useClub, useToday } from "../../club";
 import { date, local, many } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Effect, Failed, Field, Loading, toast } from "../../ui";
 import { type Item, type Kind, newOne, shown, useAddress, type Values } from "./data";
-import { Fields, slug } from "./fields";
+import { Fields } from "./fields";
 import { act, sent } from "./saving";
 
 const Trouble = ({ error }: { error: unknown }) => (error ? <p className="wrong" role="alert">{error instanceof Failure ? error.message : "Something went wrong. Try again."}</p> : null);
@@ -22,12 +22,7 @@ export function New({ kind, start = {}, goesWith, onClose, onMade }: { kind: Kin
   const fields = kind.fields.filter((f) => (f.name === kind.title_from || (f.required && plain.includes(f.type) && f.start == null)) && !(f.name in start)).slice(0, 4);
   const missing = (f: string) => (tried && values[f] === undefined ? "This is needed." : undefined);
   const make = useKept(
-    (_: void, key) => {
-      const all = { ...values };
-      const path = kind.fields.find((f) => f.type === "slug");
-      if (path && !all[path.name]) all[path.name] = slug(String(all[kind.title_from] ?? "")).replace(/\//g, "-");
-      return ask(api.POST("/v1/content", { headers: key, body: { kind: kind.code, values: sent(all), goes_with: goesWith } }));
-    },
+    (_: void, key) => ask(api.POST("/v1/content", { headers: key, body: { kind: kind.code, values: sent(values), goes_with: goesWith } })),
     (item) => {
       void client.invalidateQueries({ queryKey: ["content"] });
       onClose();

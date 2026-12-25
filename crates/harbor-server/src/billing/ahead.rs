@@ -68,7 +68,7 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
     if tax != 0 {
         parts.push(part("Tax".into(), None, tax));
     }
-    let credit = ledger::credit(db, own).await? + invoices::paid_ahead(db, own).await?;
+    let credit = ledger::free_credit(db, own).await? + invoices::paid_ahead(db, own).await?;
     if left < 0 {
         parts.push(part("Kept as account credit".into(), None, -left));
     } else if credit.min(left) > 0 {
@@ -90,7 +90,7 @@ fn parts(life: &Life, owed: &[Owed], own: Uuid) -> Vec<ExpectedPart> {
         .map(|l| {
             let text = match &l.item {
                 Item::Membership => life.term_on(l.from).plan.clone(),
-                Item::Frozen => "Frozen".into(),
+                Item::Frozen => if l.amount_minor > 0 { "Freeze fee" } else { "Frozen" }.into(),
                 Item::Free => "Free days".into(),
                 Item::Addon { name, .. } => name.clone(),
                 Item::Once { what, .. } if what == "joining" => "Joining fee".into(),

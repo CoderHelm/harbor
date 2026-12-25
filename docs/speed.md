@@ -38,6 +38,10 @@ When you change `DatabaseMax`, the database learns the new number of connections
 
 A request that finds no free connection waits up to four seconds. Then it gets the answer `503` with `busy` and may be sent again after a few seconds. People see "Harbor is busy right now". What they typed stays on the page, and pressing again never charges or books twice: see [errors](developers/errors.md).
 
+A single question to the database may take 25 seconds. Then the database stops it and the answer is `503` with `too_long`. This holds for the pages and the API. Imports, billing runs and other long work have as long as they need. A change that was stopped may be sent again with the same `Idempotency-Key`, which never makes it twice.
+
+When many people want the same class in one moment, they are booked one after another. Whoever comes for a class that is already full is told so at once and waits for nobody. Whoever could still get a place waits up to ten seconds for the others. Then the answer is `409` with `in_use`, nothing was booked, and the same request may be sent again.
+
 Requests beyond `RequestsAtOnce` do not reach Harbor at all. AWS turns them away, and an [alarm](alarms.md#refused-requests) tells you.
 
 ## See how fast it is
@@ -55,7 +59,7 @@ A program that watches Harbor for you can ask two addresses, without signing in:
 
 ## The first request after a quiet time
 
-When nobody has asked for a while, AWS puts the function away, and the next request starts it again. Harbor does little at that moment: it reads its settings and connects at the first question to the database. How long this takes on AWS has not been measured yet. The log of `api` says it for your install, as `Init Duration`:
+When nobody has asked for a while, AWS puts the function away, and the next request starts it again. Harbor does little at that moment: it reads its settings and connects at the first question to the database. The log of `api` says how long that takes at your install, as `Init Duration`:
 
 ```sh
 aws logs filter-log-events --log-group-name /aws/lambda/harbor-<name>-api --filter-pattern '"Init Duration"' --query 'events[].message' --output text

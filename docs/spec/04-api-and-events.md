@@ -30,7 +30,9 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `memberships.sell` | Selling at the price of the plan, freezing by the terms, ending a freeze, and undoing a freeze |
 | `memberships.write` | Every other change and undoing it, a price or a freeze fee set by hand, and price increases. It does not include selling or freezing |
 | `memberships.except` | Going against the terms, `waive`, beside the permission for the change. For a person only: no key can be given it |
-| `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments |
+| `accounts.read` | Seeing the balance, bills and payments of one member |
+| `billing.read` | Seeing billing for the whole club: lists, totals, runs, payouts, and who owes. It includes `accounts.read` |
+| `billing.write` | Billing, charging and taking payments. For what is about the whole club a person also needs `billing.read` |
 | `billing.books` | Seeing the entries in the books behind a payment, a payout or an invoice |
 | `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. For a key: refunds, credit and credit notes up to the limit |
 | `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
@@ -40,10 +42,11 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `imports.run` | Checking and running imports |
 | `export.read` | Taking all data out |
 | `audit.read` | Reading the audit log |
+| `reports.read` | Reading reports, which count whole clubs, beside the permission for what they count: `memberships.read` or `schedule.read`. Rows about members also take `people.read`. The hours of coaches take this or `schedule.write` |
 | `staff.manage` | Inviting staff and giving roles, never more than one holds |
 | `settings.manage` | Sign-in providers, keys, session times, updates and how a club bills |
 
-The `type` of an error says when a session needs something: `signed_out`, `locked` after a time without use, `checking` while the directory is asked, `no_role`, and `prove_again` for the most serious actions.
+The `type` of an error says when a session needs something: `signed_out`, `locked` after a time without use, `checking` while the directory is asked, `no_role`, `directory_needed` when a role counts only after a sign in with the company directory, `emergency` for what the emergency administrator cannot do, and `prove_again` for the most serious actions.
 
 Inviting staff, roles, providers and keys take a person. So do approving, starting or resuming a billing run, approving a write off, changing the payment provider or who shares a bill, and giving back more than the club's limit, and those need a sign in from the last ten minutes. A key is refused there with `403`, whatever it was given.
 

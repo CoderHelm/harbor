@@ -204,11 +204,17 @@ async fn someone_with_one_club_sees_that_club_and_no_other(pool: PgPool) {
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_very_long_list_says_about_how_many(pool: PgPool) {
-    let (app, boss, ..) = many(pool, 12_000).await;
+    let (app, boss, ..) = many(pool, 8).await;
+    sqlx::raw_sql("INSERT INTO people.person (id, first_name, last_name) SELECT gen_random_uuid(), 'Ada', 'Moss ' || n FROM generate_series(1, 12000) n")
+        .execute(&app.pool)
+        .await
+        .unwrap();
     sqlx::query("ANALYZE").execute(&app.pool).await.unwrap();
-    let total = page(&boss, "").await["total"].clone();
+    let total = boss.get("/v1/people/page").await.body["total"].clone();
     assert_eq!(total["exact"], false);
     assert!((10_001..=14_000).contains(&total["count"].as_i64().unwrap()), "{total}");
+    // Where every row is read to find some, they are counted as well.
+    assert_eq!(boss.get("/v1/people/page?search=moss").await.body["total"], json!({ "count": 12_000, "exact": true }));
     assert_eq!(page(&boss, "where=status:any:off").await["total"], json!({ "count": 0, "exact": true }));
 }
 
@@ -312,4 +318,118 @@ async fn instructors_are_found_by_what_they_may_teach(pool: PgPool) {
     let maya = t.get("/v1/instructors/page?search=may").await["rows"][0].clone();
     assert_eq!((maya["club_count"].clone(), maya["clubs"][0]["name"].clone()), (json!(2), json!("Tidewater Foundry")));
     assert_eq!(maya["qualifications"][0]["name"], "Ride");
+}
+
+/// A directory that everybody has signed in with whose number leaves `rest` when it is divided by `by`, and a password for the others.
+async fn ways(app: &App, by: i32, rest: i32) -> Uuid {
+    let directory = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO platform.sign_in_provider (id, kind, name, issuer, client_id, address, domains, checked_at, tried_at, on_at)
+         VALUES ($1, 'openid', 'Microsoft', 'https://login.tidewater.example.com', 'harbor', 'https://desk.example.com/sign-in', '{example.com}', now(), now(), now())",
+    )
+    .bind(directory)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO platform.staff_identity (id, staff_user_id, provider_id, issuer, subject, email)
+         SELECT gen_random_uuid(), id, CASE WHEN substr(number, 2)::int % $2 = $3 THEN $1 END, 'https://login.tidewater.example.com', number, email
+         FROM platform.staff_user WHERE number IS NOT NULL",
+    )
+    .bind(directory)
+    .bind(by)
+    .bind(rest)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    directory
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn staff_are_found_by_how_they_sign_in(pool: PgPool) {
+    let (app, boss, ..) = many(pool, 200).await;
+    let count = async |query: &str| page(&boss, query).await["total"]["count"].as_i64().unwrap();
+    // The same half that is even everywhere or at the south club.
+    let directory = ways(&app, 2, 0).await;
+    assert_eq!(count(&format!("where=signs_in:any:{directory}")).await, 100);
+    assert_eq!(count("where=signs_in:any:password").await, 100);
+    assert_eq!(count(&format!("where=signs_in:any:password,{directory}")).await, 200);
+    assert_eq!(count("where=signs_in:none:password").await, 101);
+    assert_eq!(count("where=signs_in:empty:yes").await, 1);
+    assert_eq!(count("where=waits_for_directory:is:yes").await, 0);
+    sqlx::query("UPDATE platform.role SET needs_directory = true WHERE name = 'Front desk'").execute(&app.pool).await.unwrap();
+    // One club has the odd ones, who came with a password. Whoever has no role waits for nothing.
+    let waiting = page(&boss, "where=waits_for_directory:is:yes&limit=200").await;
+    assert_eq!(waiting["total"]["count"], 50);
+    for row in waiting["rows"].as_array().unwrap() {
+        assert_eq!(
+            (&row["roles"][0]["waits"], &row["ways"][0]["name"], &row["ways"][0]["provider_id"]),
+            (&json!(true), &json!("Email and password"), &Value::Null)
+        );
+    }
+    let came = page(&boss, &format!("where=signs_in:any:{directory}&where=status:any:active&limit=1")).await;
+    assert_eq!((&came["rows"][0]["roles"][0]["waits"], &came["rows"][0]["ways"][0]["name"]), (&json!(false), &json!("Microsoft")));
+}
+
+/// What the page of the staff asks, at 6,000 people over 250 clubs.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn six_thousand_staff_answer_in_time(pool: PgPool) {
+    let owner = pool.clone();
+    let (app, boss, ..) = many(pool, 6000).await;
+    sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) SELECT gen_random_uuid(), 'Tidewater ' || n, 'America/New_York', 'USD', 'US' FROM generate_series(3, 250) n")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "WITH c AS (SELECT id, row_number() OVER (ORDER BY id) - 1 AS n FROM platform.club)
+         UPDATE platform.role_grant g SET clubs = ARRAY[c.id] FROM platform.staff_user u, c WHERE u.id = g.staff_user_id AND g.clubs IS NOT NULL AND c.n = substr(u.number, 2)::int % 250",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO platform.staff_session (token_hash, staff_user_id, expires_at, ended_at, created_at, last_seen_at, device)
+         SELECT 'none ' || u.id || d, u.id, now(), now(), now() - make_interval(days => d), now() - make_interval(days => d), 'Chrome on Windows'
+         FROM platform.staff_user u CROSS JOIN generate_series(1, 10) d WHERE u.number IS NOT NULL",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let directory = ways(&app, 20, 1).await;
+    let (desk, club): (Uuid, Uuid) =
+        sqlx::query_as("SELECT r.id, g.clubs[1] FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.clubs IS NOT NULL LIMIT 1")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    sqlx::query("UPDATE platform.role SET needs_directory = true WHERE id = $1").bind(desk).execute(&app.pool).await.unwrap();
+    sqlx::raw_sql("ANALYZE").execute(&owner).await.unwrap();
+    let mut slow = Vec::new();
+    for ask in [
+        "limit=100".to_string(),
+        "limit=100&sort=-last_seen".into(),
+        "limit=100&search=moss".into(),
+        format!("limit=100&scope=club:{club}"),
+        format!("limit=100&where=role_id:any:{desk}"),
+        format!("limit=100&where=signs_in:any:{directory}"),
+        "limit=100&where=signs_in:any:password".into(),
+        "limit=100&where=waits_for_directory:is:yes".into(),
+        "limit=100&where=only_password:is:yes".into(),
+        "limit=100&where=status:any:invited".into(),
+        "limit=100&where=status:any:active&where=last_seen:to:2026-09-25&sort=last_seen".into(),
+    ] {
+        let mut took = Vec::new();
+        for _ in 0..11 {
+            let from = std::time::Instant::now();
+            page(&boss, &ask).await;
+            took.push(from.elapsed().as_millis());
+        }
+        // The first one also prepares the question.
+        let first = took.remove(0);
+        took.sort_unstable();
+        println!("{first:>5} ms first, {:>5} ms usually, {:>5} ms at most  {ask}", took[5], took[9]);
+        if took[5] > 300 {
+            slow.push(ask);
+        }
+    }
+    assert!(slow.is_empty(), "slower than 300 ms: {slow:?}");
 }

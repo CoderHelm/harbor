@@ -128,7 +128,7 @@ export function Images() {
   const add = writes && <Button kind="main" onClick={sending.choose}>Add an image</Button>;
   const none = q.data && !all.length && !search;
   return (
-    <Page title="Images" about={writes ? `JPEG, PNG, WebP or GIF${largest ? `, up to ${megabytes(largest)}` : ""}. Drop one anywhere on this page.` : "What your pages and plans show."} actions={!none && add}>
+    <Page title="Images" about={writes ? `JPEG, PNG, WebP or GIF${largest ? `, up to ${megabytes(largest)}` : ""}. Drop one anywhere on this page.` : "What your plans show."} actions={!none && add}>
       <div {...(writes ? sending.drop : {})} className={sending.over ? "library aimed" : "library"}>
         {!none && <Search label="Search images" hint="Search images" value={search} onChange={setSearch} />}
         {sending.error && <p className="wrong" role="alert">{sending.error}</p>}
@@ -159,7 +159,7 @@ function Details({ image: i, onClose }: { image: Image; onClose: () => void }) {
   const go = () => { if (alt.trim()) save.mutate(); else setError(needsWords); };
   return (
     <SidePanel title="Image" about={now.name} onClose={onClose} foot={alt !== now.alt && <Button kind="main" busy={save.isPending} onClick={go}>Save</Button>}>
-      <img className="whole" src={image(i.id, 1600)} alt={now.alt} />
+      <img className="large-image" src={image(i.id, 1600)} alt={now.alt} />
       {mayChange ? (
         <form onSubmit={(e) => { e.preventDefault(); go(); }}>
           <Area label="What it shows" rows={2} value={alt} maxLength={300} error={error} hint="Changes everywhere the image is, at once." onChange={(e) => { setAlt(e.target.value); setError(undefined); }} />

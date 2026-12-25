@@ -68,9 +68,13 @@ pub struct Books {
     pub looks: HashMap<String, usize>,
     pub report: String,
     pub down: bool,
-    /// The next charge says that it arrived, and waits here before anything is taken.
+    /// The next charge or refund says that it arrived, and waits here before any money moves.
     pub wait: Option<Arc<(Notify, Notify)>>,
-    /// No charge gets an answer, and none is made.
+    /// The next thing asked for is done, says so, and its answer waits here.
+    pub late: Option<Arc<(Notify, Notify)>>,
+    /// How often a charge or refund was asked for.
+    pub asks: usize,
+    /// No charge or refund gets an answer, and none is made.
     pub mute: bool,
     pub terminal: HashMap<String, Value>,
     pub terminal_silent: bool,
@@ -109,12 +113,30 @@ fn may_at(headers: &HeaderMap, account: &Value) -> Result<(), Said> {
     may(headers)
 }
 
-async fn payments(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Said, Said> {
+async fn waits(books: &Mutex<Books>) {
     let wait = books.lock().unwrap().wait.take();
     if let Some(wait) = wait {
         wait.0.notify_one();
         wait.1.notified().await;
     }
+}
+
+async fn answers_late(State(books): State<Arc<Mutex<Books>>>, request: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    let (does, path) = (request.method() == axum::http::Method::POST, request.uri().path());
+    if does && (path.ends_with("/payments") || path.ends_with("/refunds")) {
+        books.lock().unwrap().asks += 1;
+    }
+    let said = next.run(request).await;
+    let late = if does { books.lock().unwrap().late.take() } else { None };
+    if let Some(late) = late {
+        late.0.notify_one();
+        late.1.notified().await;
+    }
+    said
+}
+
+async fn payments(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Said, Said> {
+    waits(&books).await;
     may_at(&headers, &body["merchantAccount"])?;
     let key = headers["idempotency-key"].to_str().unwrap();
     assert!(key.len() <= 64);
@@ -171,11 +193,15 @@ async fn stored(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Quer
 }
 
 async fn refund(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Path(psp): Path<String>, Json(body): Json<Value>) -> Result<Said, Said> {
+    waits(&books).await;
     may_at(&headers, &body["merchantAccount"])?;
     let mut b = books.lock().unwrap();
     let key = format!("{} {}", body["merchantAccount"], headers["idempotency-key"].to_str().unwrap());
     if let Some(said) = b.answers.get(&key) {
         return Ok((StatusCode::CREATED, Json(said.clone())));
+    }
+    if b.mute {
+        return Err((StatusCode::BAD_GATEWAY, Json(Value::Null)));
     }
     if b.taken.iter().any(|t| t.psp == psp && body["merchantAccount"] != t.account.as_str()) {
         return Err(no(StatusCode::UNPROCESSABLE_ENTITY, "167", "Original pspReference required for this operation"));
@@ -319,6 +345,7 @@ impl Fake {
             .route("/checkout/v72/paymentLinks/{id}", get(link_state).patch(close_link))
             .route("/v1/merchants/{account}/devices/{device}/sync", post(device))
             .route("/reports/download/MerchantAccount/{account}/{file}", get(report))
+            .layer(axum::middleware::from_fn_with_state(books.clone(), answers_late))
             .with_state(books.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let host = format!("http://{}", listener.local_addr().unwrap());
@@ -488,7 +515,7 @@ impl Mover {
     pub async fn proved(&self) -> Vec<(String, i64)> {
         self.done("POST", &self.at("proving"), json!({ "action": "start" })).await;
         let run: Uuid = sqlx::query_scalar("SELECT id FROM billing.proof_run WHERE state = 'running'").fetch_one(&self.pool).await.unwrap();
-        assert!(proving::go_on(&self.app, run, None).await.unwrap());
+        assert!(proving::go_on(&crate::common::program(&self.app).await, run, None).await.unwrap());
         self.findings().await
     }
 
@@ -548,7 +575,7 @@ impl Mover {
             }
         }
         let turn: Uuid = self.leads("POST", &format!("{path}/turns"), body).await["id"].as_str().unwrap().parse().unwrap();
-        self.app.run(Job::Turn(turn), None).await.unwrap();
+        crate::common::program(&self.app).await.run(Job::Turn(turn), None).await.unwrap();
         let state: String = sqlx::query_scalar("SELECT state FROM platform.move_turn WHERE id = $1").bind(turn).fetch_one(&self.pool).await.unwrap();
         assert_eq!(state, "switched");
         format!("{path}/turns/{turn}")
@@ -578,7 +605,7 @@ impl Mover {
 
     pub async fn back(&self, turn: &str) {
         self.leads("POST", &format!("{turn}/back"), json!({ "reason": "The new reader does not work" })).await;
-        self.app.run(Job::Turn(turn.rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
+        crate::common::program(&self.app).await.run(Job::Turn(turn.rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
     }
 
     /// Bills this month in the two steps of a first run.
@@ -608,7 +635,7 @@ impl Mover {
     pub async fn looked(&self) -> Uuid {
         let run = self.done("POST", "/v1/billing/runs", json!({ "club_id": self.club, "month": month().0 })).await;
         let id = run["id"].as_str().unwrap().parse().unwrap();
-        runs::preview(&self.app, id).await.unwrap();
+        runs::preview(&crate::common::program(&self.app).await, id).await.unwrap();
         id
     }
 
@@ -620,7 +647,7 @@ impl Mover {
 
     /// Bills whatever a run has left to do.
     pub async fn bill(&self, run: Uuid) {
-        assert!(runs::bill(&self.app, run, None).await.unwrap());
+        assert!(runs::bill(&crate::common::program(&self.app).await, run, None).await.unwrap());
     }
 
     pub async fn notice(&self, items: &[Value]) -> StatusCode {
@@ -628,7 +655,7 @@ impl Mover {
         let items: Vec<Value> = items.iter().map(|i| json!({ "NotificationRequestItem": i })).collect();
         let body = json!({ "live": "false", "notificationItems": items }).to_string();
         let r = axum::http::Request::post(format!("/v1/payments/notices/{}", self.provider)).body(axum::body::Body::from(body)).unwrap();
-        harbor::app::router(self.app.clone()).oneshot(r).await.unwrap().status()
+        harbor::app::router(crate::common::program(&self.app).await).oneshot(r).await.unwrap().status()
     }
 
     /// A notice about a stored method, signed over the whole body as Adyen signs those.
@@ -642,7 +669,7 @@ impl Mover {
             .header("hmacsignature", signature)
             .body(axum::body::Body::from(body))
             .unwrap();
-        harbor::app::router(self.app.clone()).oneshot(r).await.unwrap().status()
+        harbor::app::router(crate::common::program(&self.app).await).oneshot(r).await.unwrap().status()
     }
 
     pub async fn number(&self, sql: &'static str) -> i64 {
