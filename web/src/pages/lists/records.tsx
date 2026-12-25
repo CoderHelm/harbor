@@ -42,8 +42,8 @@ function Records(its: Asks) {
   if (kinds.error) return <Page title={its.title}><Failed error={kinds.error} again={() => kinds.refetch()} /></Page>;
   if (!kinds.data) return <Page title={its.title}><Loading rows={12} /></Page>;
   // Everything of the only kind of a page.
-  if (code === "all") return <Rows {...its} here={kinds.data.filter((k) => pageOf(k) === its.page)} />;
-  const here = kinds.data.filter((k) => pageOf(k) === its.page), kind = kinds.data.find((k) => k.code === code);
+  if (code === "all") return <Rows {...its} here={kinds.data.filter((k) => pageOf(k) === its.page && !k.ended)} />;
+  const here = kinds.data.filter((k) => pageOf(k) === its.page && !k.ended), kind = kinds.data.find((k) => k.code === code);
   if (code && !kind) return <Page title="Not found"><Empty title="There is nothing at this address" /></Page>;
   if (kind) return <Navigate to={here.length > 1 && here.includes(kind) ? `${its.page}?view=${kind.code}` : pageOf(kind)} replace />;
   return <Rows {...its} here={here} />;
