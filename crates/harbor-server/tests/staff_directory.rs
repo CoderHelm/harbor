@@ -257,7 +257,7 @@ async fn the_emergency_administrator_only_repairs_the_sign_in(pool: PgPool) {
     let all = addresses();
     for (name, asks, body) in routes::all() {
         // These two are asked for below. One of them would lock this session.
-        if asks == Asks::Nothing || ["lockSession", "changeStaff"].contains(&name) {
+        if matches!(asks, Asks::Nothing | Asks::ItsOwnKey) || ["lockSession", "changeStaff"].contains(&name) {
             continue;
         }
         let r = ask(&b, &all, name, &body).await;
@@ -426,7 +426,7 @@ async fn a_waiting_role_opens_no_route(pool: PgPool) {
     let all = addresses();
     for (name, asks, body) in routes::all() {
         let inner = if let Asks::PersonOnly(inner) = &asks { inner } else { &asks };
-        if matches!(inner, Asks::Nothing | Asks::SignedIn) {
+        if matches!(inner, Asks::Nothing | Asks::ItsOwnKey | Asks::SignedIn) {
             continue;
         }
         let r = ask(&only, &all, name, &body).await;

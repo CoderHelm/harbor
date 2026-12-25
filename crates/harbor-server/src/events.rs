@@ -243,6 +243,7 @@ pub const MADE: &[&str] = &[
     "sign_in.group_rule_removed",
     "sign_in.provider_added",
     "sign_in.provider_changed",
+    "sign_in.rule_changed",
     "sign_in.settings_changed",
     "sign_link.finished",
     "sign_link.made",

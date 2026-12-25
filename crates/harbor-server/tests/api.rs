@@ -65,8 +65,12 @@ async fn every_answer_to_the_app_says_its_version(pool: PgPool) {
         assert_eq!((reply.status.as_u16(), reply.headers["x-harbor-version"].to_str().unwrap()), (status, version.as_str()), "{method} {path}");
     }
     // Read by other websites, and kept by caches between them and Harbor.
-    for path in ["/v1/published", "/v1/published/images/0190a000-0000-7000-8000-000000000000/320", "/v1/public/schedule", "/v1/me", "/v1/oauth/token"] {
+    for path in ["/v1/published", "/v1/published/images/0190a000-0000-7000-8000-000000000000/320"] {
         assert!(!guest.send("GET", path, None).await.headers.contains_key("x-harbor-version"), "{path}");
+    }
+    // An address of members or their websites is closed, and must not stand out from one that nobody has.
+    for path in ["/v1/public/schedule", "/v1/me", "/v1/oauth/token"] {
+        assert_eq!(guest.send("GET", path, None).await.headers["x-harbor-version"].to_str().unwrap(), version, "{path}");
     }
 }
 
