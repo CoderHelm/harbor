@@ -1,6 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, useEffect, useRef, useState } from "react";
 import api, { ask, Failure, type Schemas } from "../../api";
+import { fetch } from "../../release";
 import { ago, many } from "../../format";
 import { everywhere, useMay, useSession } from "../../session";
 import { Area, Button, Dialog, Empty, Facts, Failed, Loading, More, Page, Search, SidePanel, toast } from "../../ui";
@@ -159,7 +160,7 @@ function Details({ image: i, onClose }: { image: Image; onClose: () => void }) {
   const go = () => { if (alt.trim()) save.mutate(); else setError(needsWords); };
   return (
     <SidePanel title="Image" about={now.name} onClose={onClose} foot={alt !== now.alt && <Button kind="main" busy={save.isPending} onClick={go}>Save</Button>}>
-      <img className="whole" src={image(i.id, 1600)} alt={now.alt} />
+      <img className="large-image" src={image(i.id, 1600)} alt={now.alt} />
       {mayChange ? (
         <form onSubmit={(e) => { e.preventDefault(); go(); }}>
           <Area label="What it shows" rows={2} value={alt} maxLength={300} error={error} hint="Changes everywhere the image is, at once." onChange={(e) => { setAlt(e.target.value); setError(undefined); }} />

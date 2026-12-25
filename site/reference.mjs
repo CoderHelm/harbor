@@ -78,6 +78,8 @@ export const REFERENCE = [
     ] },
     { slug: "companies", name: "Companies", object: "Company", about: "Employers that pay a part of a membership for their people.", routes: [
       ["listCompanies", "List companies", "Lists companies, or finds them by name."],
+      ["pageCompanies", "List companies by page", "Returns one page of the companies with what was agreed and for how many people, with the filters and the order you ask for."],
+      ["markCompanies", "Get places in the list of companies", "Returns about a hundred places spread over the list of companies, to jump to."],
       ["findCompany", "Find a company to choose", "Returns the few companies that match what was typed, for a field where one is chosen."],
       ["readCompany", "Get a company", "Returns one company with its agreements and its people."],
       ["listCompanyAgreements", "List agreements for a person", "Returns the agreements that may pay a part of a membership for one person, through their own work or that of somebody in their household."],
@@ -223,6 +225,8 @@ export const REFERENCE = [
     ] },
     { slug: "invoices", name: "Invoices", object: "Invoice", about: "What was billed, and the credit notes that take it back.", routes: [
       ["findInvoices", "List invoices", "Lists invoices and credit notes, newest first."],
+      ["pageInvoices", "List invoices by page", "Returns one page of the invoices and credit notes, with the filters and the order you ask for, and what is still to be paid on all that match."],
+      ["markInvoices", "Get places in the list of invoices", "Returns places spread over the list, for moving through it quickly."],
       ["readInvoice", "Get an invoice", "Returns one invoice or credit note, with every line and everything put against it."],
       ["createInvoice", "Create an invoice", "Bills an account for something that is not a membership."],
       ["creditInvoice", "Credit an invoice", "Takes an amount off an invoice with a credit note. What was already paid for it becomes account credit."],
@@ -248,6 +252,8 @@ export const REFERENCE = [
     { slug: "billing", name: "Billing settings", object: "BillingSettings", about: "What a club decided about its billing, and how it stands today.", routes: [
       ["readBilling", "Get the billing overview", "Returns a club's billing at a glance."],
       ["listBillingClubs", "List the billing of every club", "Returns a line for each club, with its newest billing run and what waits there."],
+      ["pageBillingClubs", "List the billing of clubs by page", "Returns one page of the clubs, those where something waits for somebody first, with the filters and the order you ask for."],
+      ["markBillingClubs", "Get places in the list of clubs", "Returns about a hundred places spread over the billing of the clubs, to jump to."],
       ["readBillingSettings", "Get billing settings", "Returns everything a club decided about its billing."],
       ["changeBillingSettings", "Update billing settings", "Changes a club's billing settings."],
       ["setBillingPart", "Set one part of the settings", "Adds or replaces one part of a club's billing settings. Only a person can change the payment provider."],
@@ -318,6 +324,8 @@ export const REFERENCE = [
   { name: "Clubs and activity", resources: [
     { slug: "clubs", name: "Clubs", object: "Club", about: "The clubs of an install.", routes: [
       ["listClubs", "List clubs", "Lists the clubs."],
+      ["pageClubs", "List clubs by page", "Returns one page of the clubs with how each of them stands, with the filters and the order you ask for."],
+      ["markClubs", "Get places in the list of clubs", "Returns about a hundred places spread over the list of clubs, to jump to."],
       ["findClub", "Find a club to choose", "Returns the few clubs that match what was typed, for a field where one is chosen."],
       ["addClub", "Create a club", "Creates a club. The first one is how a new Harbor begins when nothing is brought from another system."],
       ["readOverview", "Get today's overview", "Returns how the clubs stand today."],
@@ -575,6 +583,7 @@ export const REFERENCE = [
   { name: "Administration", resources: [
     { slug: "staff", name: "Staff", object: "StaffMember", about: "Who can sign in, and what they may do.", routes: [
       ["listStaff", "List staff", "Lists everyone who can sign in, or could."],
+      ["readStaff", "Get a staff member", "Returns one member of the staff with their roles, how they sign in and where they are signed in."],
       ["pageStaff", "List staff by page", "Returns one page of the staff, with the filters and the order you ask for."],
       ["markStaff", "Get places in the staff list", "Returns about a hundred places spread over the staff list, to jump to."],
       ["findStaff", "Find staff to choose", "Returns the few staff members who match what was typed, for a field where one is chosen."],
@@ -705,6 +714,7 @@ export const SAMPLES = {
   "RecordRow.kind": "plan", "RecordRow.name": "One Club", "RecordRow.where": "Tidewater Harbour", "RecordRow.state": "live", "RecordRow.draft": null, "RecordRow.every": "monthly", "RecordRow.members": 1840,
   "PricedRow.kind": "plan", "PricedRow.name": "One Club", "PricedRow.where": "Every club", "PricedRow.every": "monthly", "PricedRow.currencies": 1, "PricedRow.prices": 4, "PricedRow.clubs": 4, "PricedRow.missing": 0,
   "ClubHoursRow.name": "Tidewater Harbour", "ClubHoursRow.live": true, "ClubHoursRow.draft": false, "OpenFor.opens": "06:00", "OpenFor.closes": "22:00", "WeekHours.opens": "06:00", "WeekHours.closes": "22:00",
+  "ListedCompany.name": "Saltmarsh Boats", "ListedCompany.people": 48, "ListedCompany.memberships": 31, "ClubRow.name": "Tidewater Harbour", "ClubRow.state": "open", "ClubRow.active": 1840, "ClubRow.frozen": 36, "ClubRow.owing": 64, "ClubRow.overdue_minor": 512000, "ClubRow.no_way_to_pay": 12, "ClubRow.monthly_minor": 21400000,
   "Content.kind": "plan", "ContentFound.kind": "plan", "ContentPreview.kind": "plan", "ContentRelated.kind": "plan", "ContentReleaseItem.kind": "plan", "ContentRow.kind": "plan", "ContentRow.cadence": "monthly", "ContentWaiting.kind": "plan", "NewContent.kind": "plan", "Published.kind": "plan",
   "Content.title": "One Club", "ContentFound.title": "One Club", "ContentPreview.title": "One Club", "ContentRelated.title": "One Club", "ContentReleaseItem.title": "One Club", "ContentRow.title": "One Club", "ContentWaiting.title": "One Club", "ContentVersion.title": "One Club", "ContentComing.title": "One Club", "Published.title": "One Club",
   summary: "Monthly, 129.00 USD", "ContentFact.label": "Billed", "ContentFact.value": "Monthly", "ContentField.name": "cadence", "ContentField.label": "Billed", "ContentChange.field": "cadence", "ContentChange.label": "Billed", "ContentRelated.field": "plans",
@@ -718,6 +728,8 @@ export const SAMPLES = {
   "MemberRow.name": "June Harrow", "MemberRow.number": "20417", "MemberRow.status": "active", "MemberRow.plan": "One Club", "MemberRow.club": "Tidewater North", "MemberRow.owes_minor": 0, "MemberRow.age": 34, "MemberRow.needs": null, "MemberRow.company": null, joined: "2028-03-04",
   "UnpaidRow.name": "June Harrow", "UnpaidRow.number": "20417", "UnpaidRow.status": "active", "UnpaidRow.plan": "One Club", "UnpaidRow.club": "Tidewater North", "UnpaidRow.owes_minor": 12900, "UnpaidRow.age": 34, "UnpaidRow.needs": null, "UnpaidRow.company": null,
   late_days: 12, "UnpaidRow.why": "funds", tries: 2, told_on: "2030-01-08", "UnpaidRow.card": "Visa ending in 4242", "UnpaidRow.invoices": 1,
+  "ClubBillingRow.name": "Tidewater Harbour", "ClubBillingRow.waits": 3, "ClubBillingRow.needs_person": 2, "ClubBillingRow.write_offs": 0, "ClubBillingRow.unanswered": 0, "ClubBillingRow.look": 0, "ClubBillingRow.decide": 0, "ClubBillingRow.unmatched": 1, "ClubBillingRow.late": 0,
+  "ClubBillingRow.missing": [], "ClubBillingRow.left_out": [], "ClubsTogether.clubs": 1, "ClubsTogether.to_match": 1, "ClubsTogether.not_ready": 0,
   "PlanRow.name": "One Club", "PlanRow.state": "live", "PlanRow.amount_minor": 12900, "PlanRow.every": "monthly", "PlanRow.where": "4 clubs", "PlanRow.members": 1840, billed_minor: 23736000, changes_on: "2030-03-01", next_minor: 13900,
   "StaffName.name": "Grace Lin", "StaffRow.name": "Lena Marsh", "StaffRow.email": "lena.marsh@tidewater.example.com", "StaffRow.number": "T10042", "StaffRow.status": "active", "RoleHeld.name": "Coach", "RoleHeld.waits": false, "RoleHeld.club_count": 1, "ClubName.name": "Tidewater North",
   "InstructorRow.name": "Lena Marsh", "InstructorRow.number": "T10042", "InstructorRow.status": "active", "QualificationHeld.name": "Ride", "InstructorRow.next_week": 9,

@@ -9,16 +9,61 @@ use std::collections::BTreeSet;
 use common::{Browser, app};
 use harbor::{app::App, demo, people_find};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, PgPool};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
+use tokio::sync::{Mutex, OnceCell};
 use uuid::Uuid;
 
-/// The invented clubs with 1,200 members, their bills and their debts.
+/// The invented clubs with 1,200 members, their bills and their debts. They are made once, and every test gets a copy.
 async fn filled(pool: &PgPool) -> (App, Browser) {
+    static MADE: OnceCell<String> = OnceCell::const_new();
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
+    let own = pool.connect_options().get_database().unwrap().to_string();
+    let mut beside = beside(pool).await;
+    let made = MADE
+        .get_or_init(|| async {
+            let mut beside = self::beside(pool).await;
+            let done = Box::pin(demo::clubs(&app(pool.clone()), 1_200, false, true)).await.unwrap();
+            assert_eq!(done.state, "done", "{:?}", done.failure);
+            // Nothing says which test is the last, so what a run left behind goes a day later.
+            let now = chrono::Utc::now().timestamp();
+            let left: Vec<String> =
+                sqlx::query_scalar("SELECT datname::text FROM pg_database WHERE datname LIKE 'filled\\_%'").fetch_all(&mut beside).await.unwrap();
+            for old in left.iter().filter(|d| d.split('_').nth(1).and_then(|at| at.parse().ok()).is_some_and(|at: i64| at < now - 86_400)) {
+                sqlx::query(AssertSqlSafe(format!("DROP DATABASE IF EXISTS \"{old}\" WITH (FORCE)"))).execute(&mut beside).await.unwrap();
+            }
+            let name = format!("filled_{now}_{}", std::process::id());
+            copy(&mut beside, &own, &name).await;
+            name
+        })
+        .await;
+    {
+        let _one = ONE_AT_A_TIME.lock().await;
+        sqlx::query(AssertSqlSafe(format!("DROP DATABASE \"{own}\" WITH (FORCE)"))).execute(&mut beside).await.unwrap();
+        copy(&mut beside, made, &own).await;
+    }
     let app = app(pool.clone());
-    let done = Box::pin(demo::clubs(&app, 1_200, false, true)).await.unwrap();
-    assert_eq!(done.state, "done", "{:?}", done.failure);
     let boss = Browser::staff(&app, "boss@example.com", &[]).await;
     (app, boss)
+}
+/// A connection to the same server, beside the database of the test.
+async fn beside(pool: &PgPool) -> PgConnection {
+    PgConnection::connect_with(&pool.connect_options().as_ref().clone().database("postgres")).await.unwrap()
+}
+async fn copy(beside: &mut PgConnection, from: &str, to: &str) {
+    sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1").bind(from).execute(&mut *beside).await.unwrap();
+    sqlx::query(AssertSqlSafe(format!("CREATE DATABASE \"{to}\" TEMPLATE \"{from}\""))).execute(beside).await.unwrap();
+}
+
+/// Every other open bill has been due for a while.
+async fn some_late(pool: &PgPool) {
+    sqlx::raw_sql(
+        "SET session_replication_role = replica;
+         UPDATE billing.invoice SET due_on = due_on - 40, issued_on = issued_on - 40 WHERE id IN (SELECT id FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM billing.invoice_standing WHERE open_minor > 0) x WHERE n % 2 = 0);
+         SET session_replication_role = origin; SELECT billing.keep_owing(array_agg(id)) FROM billing.account; SELECT billing.unpaid_again(array_agg(id)) FROM people.person;",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 async fn page(who: &Browser, list: &str, query: &str) -> Value {
@@ -130,15 +175,7 @@ async fn members_are_found_as_the_tables_say(pool: PgPool) {
 async fn who_owes_is_said_with_why_and_the_sum_is_that_of_the_rows(pool: PgPool) {
     let (_, boss) = filled(&pool).await;
     let club = busiest(&pool).await;
-    // Every other bill has been open for a while.
-    sqlx::raw_sql(
-        "SET session_replication_role = replica;
-         UPDATE billing.invoice SET due_on = due_on - 40, issued_on = issued_on - 40 WHERE id IN (SELECT id FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM billing.invoice_standing WHERE open_minor > 0) x WHERE n % 2 = 0);
-         SET session_replication_role = origin; SELECT billing.keep_owing(array_agg(id)) FROM billing.account; SELECT billing.unpaid_again(array_agg(id)) FROM people.person;",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    some_late(&pool).await;
     let every = OWES.replace("CLUB", "true");
     let want = asked(&pool, &format!("SELECT person_id FROM {every} x GROUP BY 1 ORDER BY sum(owes) DESC, 1 DESC")).await;
     assert!(want.len() > 20);
@@ -397,7 +434,9 @@ async fn plans_say_what_they_cost_and_what_hangs_on_them(pool: PgPool) {
             for r in rows {
                 let its = format!("m.plan_id = '{}' AND {only}", r["id"].as_str().unwrap());
                 let members = number(&pool, &format!("SELECT count(*) FROM memberships.membership m WHERE m.state IN ('active', 'frozen') AND {its}")).await;
-                let billed = number(&pool, &format!("{BILLED} AND {its}")).await;
+                // One club goes by its own day, and all of them by the day that each has reached.
+                let billed = if only == "true" { BILLED.to_string() } else { BILLED.replace("today(NULL)", &format!("today('{club}')")) };
+                let billed = number(&pool, &format!("{billed} AND {its}")).await;
                 assert_eq!(r["members"], members, "{r}");
                 assert!((r["billed_minor"].as_i64().unwrap() - billed).abs() <= 3, "{billed}: {r}");
             }
@@ -485,6 +524,8 @@ async fn every_standing_finds_whom_the_tables_say(pool: PgPool) {
         ] {
             let there = format!("p.id IN (SELECT person_id FROM {} x)", OWES.replace("CLUB", &format!("a.club_id = '{club}'")));
             let only = if standing == "owes" && at != "true" { there } else { format!("{only} AND {at}") };
+            // Somebody asks for one club, so its own day counts.
+            let only = if standing == "ending_soon" && !query.is_empty() { only.replace("today(NULL)", &format!("today('{club}')")) } else { only };
             let want = asked(&pool, &format!("SELECT p.id FROM people.person p WHERE p.merged_into IS NULL AND {only} ORDER BY {NAME}")).await;
             let mut found = Vec::new();
             let mut after = String::new();
@@ -630,4 +671,133 @@ async fn prices_say_which_clubs_have_none(pool: PgPool) {
     );
     assert_eq!(boss.get(&format!("/v1/content/{}/prices", Uuid::nil())).await.status, 404);
     assert_eq!(boss.get("/v1/prices/marks").await.status, 200);
+}
+
+/// The clubs, their invoices and the companies say the same as the tables, and only what somebody may see.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn clubs_invoices_and_companies_say_what_the_tables_say(pool: PgPool) {
+    let (app, boss) = filled(&pool).await;
+    some_late(&pool).await;
+    // One club bills in another currency, and owes more than all others in its numbers.
+    let other: Uuid = sqlx::query_scalar(
+        "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES (gen_random_uuid(), 'Tidewater Quay', 'Europe/London', 'GBP', 'GB') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let clubs = page(&boss, "clubs", "sort=-overdue&limit=200").await["rows"].as_array().unwrap().clone();
+    assert_eq!(clubs.last().unwrap()["id"], other.to_string(), "the currency few clubs use comes last");
+    let of = |c: &Value, what: &str| c[what].as_i64().unwrap();
+    let usual: Vec<i64> = clubs.iter().filter(|c| c["currency"] != "GBP").map(|c| of(c, "overdue_minor")).collect();
+    assert!(usual.is_sorted_by(|a, b| a >= b) && usual[0] > 0, "{usual:?}");
+    for c in &clubs {
+        let at = c["id"].as_str().unwrap();
+        let late = format!(
+            "SELECT coalesce(sum(billing.late(s.id, platform.today(NULL))), 0)::bigint FROM billing.invoice_standing s JOIN billing.account a ON a.id = s.account_id
+             WHERE a.club_id = '{at}' AND s.open_minor > 0 AND EXISTS (SELECT 1 FROM billing.owing w WHERE w.account_id = a.id AND w.open_minor > 0)"
+        );
+        assert_eq!(of(c, "overdue_minor"), number(&pool, &late).await, "{c}");
+        assert_eq!(of(c, "active"), number(&pool, &format!("SELECT count(*) FROM memberships.membership WHERE state = 'active' AND club_id = '{at}'")).await);
+        let owing = format!("SELECT count(DISTINCT person_id) FROM billing.owing WHERE open_minor > 0 AND club_id = '{at}'");
+        assert_eq!(of(c, "owing"), number(&pool, &owing).await, "{c}");
+    }
+
+    let states = [
+        ("paid", "i.kind = 'invoice' AND s.open_minor = 0 AND s.credited_minor < i.total_minor"),
+        ("credited", "i.kind = 'invoice' AND s.credited_minor = i.total_minor"),
+        ("credit_note", "i.kind = 'credit_note'"),
+        ("open,overdue", "s.open_minor > 0 AND EXISTS (SELECT 1 FROM billing.owing w WHERE w.account_id = i.account_id AND w.open_minor > 0)"),
+    ];
+    for (state, sql) in states {
+        let from = format!("FROM billing.invoice i LEFT JOIN billing.invoice_standing s ON s.id = i.id WHERE {sql}");
+        let some = page(&boss, "invoices", &format!("where=status:any:{state}")).await;
+        assert_eq!(some["total"], json!({ "count": number(&pool, &format!("SELECT count(*) {from}")).await, "exact": true }), "{state}");
+        let (sum, column) = if state == "paid" { ("total_minor", "i.total_minor") } else { ("open_minor", "s.open_minor") };
+        let is: i64 = some["sums"][sum].as_array().into_iter().flatten().map(|m| of(m, "amount_minor")).sum();
+        if state == "paid" || state.starts_with("open") {
+            assert_eq!(is, number(&pool, &format!("SELECT sum({column})::bigint {from}")).await, "{state}");
+        }
+    }
+    let overdue = page(&boss, "invoices", "where=status:any:overdue&sort=due_on&limit=200").await;
+    let days: Vec<i64> = overdue["rows"].as_array().unwrap().iter().map(|r| of(r, "late_days")).collect();
+    assert!(!days.is_empty() && days.iter().all(|d| *d > 0) && days.is_sorted_by(|a, b| a >= b), "{days:?}");
+    let same_day = asked(&pool, "SELECT id FROM billing.invoice ORDER BY issued_on DESC, id DESC").await;
+    assert_eq!(all(&boss, "invoices", "").await, same_day, "the newest first, also within a day");
+    let one = &overdue["rows"][0];
+    for by in ["number", "payer"] {
+        let word = one[by].as_str().unwrap().replace(' ', "%20");
+        assert!(ids(&page(&boss, "invoices", &format!("search={word}&limit=200")).await).contains(&one["id"].as_str().unwrap().parse().unwrap()), "by {by}");
+    }
+
+    let companies = page(&boss, "companies", "limit=200").await;
+    let known = asked(&pool, "SELECT id FROM people.company ORDER BY lower(name), id").await;
+    assert_eq!(ids(&companies), known);
+    for c in companies["rows"].as_array().unwrap() {
+        let on = format!("SELECT count(*) FROM people.company_employee WHERE left_on IS NULL AND company_id = '{}'", c["id"].as_str().unwrap());
+        assert_eq!(of(c, "people"), number(&pool, &on).await, "{}", c["id"]);
+    }
+
+    // Somebody with one club sees that one, and without the billing no amount and no order by one.
+    let club = busiest(&pool).await;
+    let manager = Browser::staff(&app, "manager@example.com", &[("Club manager", Some(vec![club]))]).await;
+    let theirs = page(&manager, "clubs", "where=active:over:0").await;
+    assert_eq!(ids(&theirs), [club]);
+    assert!(theirs["rows"][0]["overdue_minor"].is_i64());
+    let at_club = asked(&pool, &format!("SELECT id FROM billing.invoice WHERE club_id = '{club}' ORDER BY issued_on DESC, id DESC")).await;
+    assert_eq!(all(&manager, "invoices", "").await, at_club);
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Greeter', '{people.read}')").execute(&pool).await.unwrap();
+    let greeter = Browser::staff(&app, "greeter@example.com", &[("Greeter", Some(vec![club]))]).await;
+    let seen = page(&greeter, "clubs", &format!("where=id:any:{club}")).await;
+    assert!(["owing", "overdue_minor", "no_way_to_pay", "monthly_minor"].iter().all(|f| seen["rows"][0][f].is_null()), "{seen}");
+    assert_eq!(greeter.get("/v1/clubs/page?sort=-overdue").await.status, 403);
+    assert_eq!(greeter.get("/v1/invoices/page").await.status, 403);
+    // Nor whom the money is missing from: neither as a filter, nor as a line of the overview.
+    for filter in ["owes:empty:no", "needs:any:way_to_pay", "way_to_pay:any:none"] {
+        assert_eq!(greeter.get(&format!("/v1/people/page?where={filter}")).await.status, 403, "{filter}");
+    }
+    // Whoever misses something is found by them, but not somebody who only has no way to pay.
+    let missing = page(&greeter, "people", "where=needs:empty:no&limit=200").await;
+    let needs: Vec<&str> = missing["rows"].as_array().unwrap().iter().map(|r| r["needs"].as_str().unwrap_or("nothing they may see")).collect();
+    assert!(!needs.is_empty() && needs.iter().all(|n| ["guardian", "nobody_covered", "no_end"].contains(n)), "{needs:?}");
+    let today = greeter.get("/v1/overview").await.body;
+    let codes: BTreeSet<&str> = today["attention"].as_array().unwrap().iter().map(|a| a["code"].as_str().unwrap()).collect();
+    assert!(!codes.contains("owes") && !codes.contains("no_payment_method") && !codes.is_empty(), "{codes:?}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn amounts_of_two_currencies_are_kept_apart(pool: PgPool) {
+    let (_, boss) = filled(&pool).await;
+    sqlx::raw_sql(
+        "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES (gen_random_uuid(), 'Tidewater Quay', 'Europe/London', 'GBP', 'GB');
+         UPDATE billing.owing SET currency = 'GBP', open_minor = open_minor * 3 WHERE open_minor > 0 AND person_id IN (
+           SELECT person_id FROM (SELECT DISTINCT person_id FROM billing.owing WHERE open_minor > 0 AND person_id IS NOT NULL ORDER BY 1) x LIMIT 3)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (list, only) in [("people", "&where=owes:empty:no"), ("unpaid", "")] {
+        for (sort, first) in [("-owes", "USD"), ("owes", "GBP")] {
+            let rows = page(&boss, list, &format!("sort={sort}&limit=200{only}")).await["rows"].as_array().unwrap().clone();
+            let all: Vec<(&str, i64)> = rows.iter().map(|r| (r["currency"].as_str().unwrap(), r["owes_minor"].as_i64().unwrap())).collect();
+            assert!(all.len() > 4 && all[0].0 == first, "{list} {sort} {all:?}");
+            let change = all.iter().position(|a| a.0 != first).unwrap();
+            assert!(all[change..].iter().all(|a| a.0 != first), "{list} {sort} {all:?}");
+            for part in [&all[..change], &all[change..]] {
+                assert!(part.is_sorted_by(|a, b| if first == "USD" { a.1 >= b.1 } else { a.1 <= b.1 }), "{list} {sort} {all:?}");
+            }
+        }
+        // Page by page nobody is missed where one currency ends and the next begins.
+        let whole = ids(&page(&boss, list, &format!("sort=-owes&limit=200{only}")).await);
+        let (mut found, mut after) = (Vec::new(), String::new());
+        loop {
+            let some = page(&boss, list, &format!("sort=-owes&limit=2{only}{after}")).await;
+            found.extend(ids(&some));
+            let Some(next) = some["next"].as_str() else { break };
+            after = format!("&after={next}");
+        }
+        assert_eq!(found, whole, "{list}");
+        // An amount to begin at is one of a currency.
+        assert_eq!(boss.get(&format!("/v1/{list}/page?sort=-owes&starts=5000")).await.status, 422);
+        page(&boss, list, "sort=-owes&starts=5000&where=currency:any:USD").await;
+    }
 }

@@ -13,6 +13,7 @@ pub(crate) mod desk;
 pub mod elsewhere;
 pub mod failures;
 pub mod fees;
+pub mod invoice_find;
 pub mod invoices;
 pub mod ledger;
 pub mod matching;
@@ -89,6 +90,7 @@ pub async fn daily(app: &App) -> Vec<&'static str> {
         left.extend(part(app, "debts", Some(club), || debts::daily(app, club)).await);
         left.extend(part(app, "payments that hang", Some(club), || failures::daily(app, club)).await);
         left.extend(part(app, "payouts", Some(club), || matching::ask_payouts(app, club)).await);
+        left.extend(part(app, "payments that are not in the bank", Some(club), || overview::check_banked(app, club)).await);
     }
     left
 }

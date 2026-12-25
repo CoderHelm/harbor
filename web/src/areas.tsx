@@ -8,7 +8,7 @@ import { ClubHours } from "./pages/lists/club-hours";
 import { Prices } from "./pages/lists/prices";
 import { Discounts, Messages, Paperwork, Rules, Sell, TaxCodes } from "./pages/lists/records";
 import { Entry } from "./pages/content/record";
-import { InvoicePage, Invoices } from "./pages/billing/invoices";
+import { InvoicePage } from "./pages/billing/invoices";
 import { Matching, PayoutPage } from "./pages/billing/matching";
 import { Payments } from "./pages/billing/payments";
 import { RunPage } from "./pages/billing/run";
@@ -19,9 +19,11 @@ import { DeveloperApp, Developers } from "./pages/developers";
 import { EmailsToConfirm } from "./pages/emails-to-confirm";
 import { Member } from "./pages/member";
 import { Members } from "./pages/lists/members";
+import { Companies } from "./pages/lists/companies";
+import { Invoices } from "./pages/lists/invoices";
 import { Unpaid } from "./pages/lists/unpaid";
 import { Coming } from "./pages/memberships/coming";
-import { Companies, CompanyPage } from "./pages/memberships/companies";
+import { CompanyPage } from "./pages/memberships/companies";
 import { Increase, Increases } from "./pages/memberships/increases";
 import { Join } from "./pages/memberships/join";
 import { Import, MoveData } from "./pages/move";
@@ -40,7 +42,7 @@ import { Clubs, NewClub } from "./pages/settings/clubs";
 import { Help } from "./pages/settings/help";
 import { Keys, NewKey } from "./pages/settings/keys";
 import { ChangedEmails, MemberWay, MemberWays } from "./pages/settings/member-ways";
-import { Check, RolePage, Roles } from "./pages/settings/roles";
+import { Check, Compare, RolePage, Roles } from "./pages/settings/roles";
 import { Invite, User } from "./pages/settings/users";
 import { CoachList } from "./pages/lists/coaches";
 import { StaffList } from "./pages/lists/staff";
@@ -116,7 +118,7 @@ const all: Place[] = [
   HOSTED ? { area: "Settings", part: "Organization", name: "Support", to: "/settings/support", page: Help, needs: ["settings.manage"], also: "help let in" }
     : { area: "Settings", part: "Organization", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
   { area: "Settings", part: "People", name: "Staff", to: "/settings/staff", page: StaffList, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite users" },
-  { area: "Settings", part: "People", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, ":id": RolePage }, also: "permissions rights" },
+  { area: "Settings", part: "People", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, compare: Compare, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", part: "People", name: "Sign in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
   { area: "Settings", part: "People", name: "Members' sign-in", to: "/settings/member-sign-in", page: MemberWays, needs: ["settings.manage"], inner: { ":id": MemberWay }, also: "passkeys passwords address" },
   { area: "Settings", part: "People", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },

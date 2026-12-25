@@ -13,6 +13,8 @@ pub fn routes() -> Vec<Route> {
     vec![
         ("readBilling", May("billing.read", Named), club()),
         ("listBillingClubs", May("billing.read", Its), none()),
+        ("pageBillingClubs", May("billing.read", Its), none()),
+        ("markBillingClubs", May("billing.read", Its), none()),
         ("readLedger", May("billing.read", Named), club()),
         ("readJournal", May("billing.read", Named), days()),
         ("downloadJournal", May("billing.read", Named), days()),
@@ -54,6 +56,8 @@ pub fn routes() -> Vec<Route> {
         ("decideWriteOff", person(May("billing.refund", Its)), json!({ "approve": true })),
         // For the account of one member these ask for accounts.read, which tests/one_member.rs looks at.
         ("findInvoices", May("billing.read", Its), none()),
+        ("pageInvoices", May("billing.read", Its), none()),
+        ("markInvoices", May("billing.read", Its), none()),
         ("createInvoice", May("billing.write", Its), json!({ "account_id": NOBODY, "lines": [{ "description": "x", "amount_minor": 1 }] })),
         ("readInvoice", May("accounts.read", Its), none()),
         ("creditInvoice", May("billing.write", Its), x.clone()),

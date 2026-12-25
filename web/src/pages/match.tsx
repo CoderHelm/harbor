@@ -18,7 +18,7 @@ const sourceName = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "
 export function Match({ id, onSaved }: { id: string; onSaved: (saved: Schemas["Import"]) => void }) {
   const q = useQuery({ queryKey: ["mapping", id], queryFn: () => ask(api.GET("/v1/imports/{id}/mapping", { params: { path: { id } } })), staleTime: Infinity, gcTime: 0 });
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
-  return q.data ? <Matching id={id} mapping={q.data} onSaved={onSaved} /> : <Loading rows={10} />;
+  return q.data ? <Matching id={id} mapping={q.data as Mapping} onSaved={onSaved} /> : <Loading rows={10} />;
 }
 
 function Matching({ id, mapping, onSaved }: { id: string; mapping: Mapping; onSaved: (saved: Schemas["Import"]) => void }) {

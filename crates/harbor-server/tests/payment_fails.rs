@@ -10,7 +10,7 @@ use chrono::{DateTime, Duration, Utc};
 use common::app;
 use harbor::billing::provider::{About, NOT_COLLECTED, Outcome, Payout, PayoutLine, RefundOutcome};
 use harbor::billing::{self, debts, failures, matching};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -385,6 +385,13 @@ async fn nothing_is_charged_by_itself_from_the_moment_a_payment_is_questioned(po
         pass(&w, 0).await;
         pass(&w, 3).await;
         assert_eq!(tries(&w, 0).await, if state == "won" { 2 } else { 1 }, "{state}");
+        // Whoever is held back until a person decides is counted once, in every place that counts them.
+        let held = usize::from(state != "won");
+        let (one, clubs, page) =
+            (w.get(&format!("/v1/billing?club_id={}", w.club)).await, w.get("/v1/billing/clubs").await, w.get("/v1/billing/clubs/page").await);
+        let at = |all: &Value, id: &str| all.as_array().unwrap().iter().find(|c| c[id] == json!(w.club)).unwrap()["needs_person"].clone();
+        let list = w.get(&format!("/v1/billing/debts?club_id={}&filter=person", w.club)).await["debts"].as_array().unwrap().len();
+        assert_eq!((&one["needs_person"], at(&clubs, "club_id"), at(&page["rows"], "id"), list), (&json!(held), json!(held), json!(held), held), "{state}");
         w.sound().await;
     }
 }

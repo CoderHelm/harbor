@@ -132,20 +132,6 @@ fn at(q: &mut QueryBuilder<Postgres>, home: Option<Uuid>, mine: &Option<Vec<Uuid
     }
 }
 
-/// What needs someone, in the order it is read.
-const NEEDS: &[&str] = &["owes", "no_payment_method", "nobody_covered", "no_guardian", "endless_freeze", "ending_soon"];
-
-/// How many people the list finds for each of `NEEDS` at `mine`, and at `bills` for what is about money, so that a number and the list behind it are one count.
-pub async fn count_each(pool: &sqlx::PgPool, club: Option<Uuid>, mine: &Option<Vec<Uuid>>, bills: &Option<Vec<Uuid>>) -> Result<Vec<(String, i64)>> {
-    let mut q = QueryBuilder::new("");
-    for (n, code) in NEEDS.iter().enumerate() {
-        q.push(if n > 0 { " UNION ALL " } else { "" }).push(format!("SELECT '{code}', count(*) FROM (SELECT 1 FROM people.listed r WHERE "));
-        standing(&mut q, Some(code), club, if MONEY.contains(code) { bills } else { mine });
-        q.push(" LIMIT 1000) x");
-    }
-    Ok(q.build_query_as().persistent(false).fetch_all(pool).await?)
-}
-
 /// Find people. What they owe, and finding people by it, takes `billing.read`.
 #[utoipa::path(get, path = "/v1/people", operation_id = "findPeople", tag = "People", params(Find), responses((status = 200, body = PersonPage)))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>) -> Result<Json<PersonPage>> {
