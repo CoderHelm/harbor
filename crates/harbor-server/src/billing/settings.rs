@@ -7,6 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::{NaiveDate, Utc};
+use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -90,8 +91,7 @@ impl Settings {
 
 /// The day it is somewhere.
 pub fn today(time_zone: &str) -> NaiveDate {
-    let zone: chrono_tz::Tz = time_zone.parse().unwrap_or(chrono_tz::UTC);
-    Utc::now().with_timezone(&zone).date_naive()
+    Utc::now().with_timezone(&Zone::of_club(time_zone)).date_naive()
 }
 
 /// A club whose bills are worked on. One that decided nothing yet gets the settings a club starts with.
@@ -118,6 +118,12 @@ pub async fn club(db: &mut PgConnection, id: Uuid) -> Result<Club> {
         }
     }
     as_it_is(db, id).await
+}
+
+/// The same for what makes a bill, which waits until the clock of the club is certain. What was paid or given back is always written down.
+pub async fn to_bill(db: &mut PgConnection, id: Uuid) -> Result<Club> {
+    crate::zones::certain(db, id).await?;
+    club(db, id).await
 }
 
 /// The same for a read, which leaves nothing behind.
