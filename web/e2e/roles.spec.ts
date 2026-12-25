@@ -105,6 +105,7 @@ test("the menu shows a role what the server lets it read, and nothing else", asy
     const mine = await theirs.getByRole("button", { name: /^Account of/ }).boundingBox();
     expect.soft(mine!.x, `${role}: the account stands at the right`).toBeGreaterThan(1300);
     if (role === "Front desk") expect.soft(shown, role).toEqual(desk);
+    expect.soft(shown, `${role}: moves data in or takes all of it out`).not.toContain("/move");
     for (const to of shown) {
       expect.soft((await readsBoth(theirs, to, club)).refused, `${role}: ${to} is in the menu`).toEqual([]);
       expect.soft(await barred(theirs).count(), `${role}: ${to} is in the menu, and does not open`).toBe(0);
@@ -128,6 +129,13 @@ test("the menu shows a role what the server lets it read, and nothing else", asy
       await expect.soft(theirs.getByRole("link", { name: "Owing", exact: true }), role).toHaveCount(0);
       expect.soft(refused, `${role}: a member beside the list`).toEqual([]);
       theirs.off("response", hear);
+    }
+    if (shown.includes("/members")) {
+      await theirs.goto("/members");
+      await expect(theirs.getByRole("grid", { name: "Members" }).locator(".row .lead a").first()).toBeVisible();
+      await theirs.getByRole("button", { name: "More", exact: true }).click();
+      await expect(theirs.getByRole("menuitem", { name: "Print these rows" })).toBeVisible();
+      await expect.soft(theirs.getByRole("menuitem", { name: "Export these rows" }), `${role}: exports the list of members`).toHaveCount(role === "Club manager" ? 1 : 0);
     }
     if (role.startsWith("Content")) for (const to of ["/plans", "/prices"]) {
       await theirs.goto(to);

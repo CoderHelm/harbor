@@ -10,7 +10,7 @@ export const rights: { group: string; items: [string, string][] }[] = [
   { group: "Front desk", items: [["desk.use", "Check members in"], ["access.manage", "Manage doors and entry"]] },
   { group: "Documents and messages", items: [["documents.read", "See signed documents"], ["documents.write", "Collect signatures"], ["health.read", "See answers about health and private files"], ["messages.send", "Send messages to members"]] },
   { group: "Products", items: [["content.read", "See drafts of plans and club hours"], ["content.write", "Write plans, prices and club hours"], ["content.publish", "Approve and publish"]] },
-  { group: "Data", items: [["imports.run", "Move data in"], ["export.read", "Take a copy of everything"], ["reports.read", "See reports about whole clubs"], ["audit.read", "See activity"]] },
+  { group: "Data", items: [["imports.run", "Move data in"], ["export.read", "Export lists of their clubs"], ["reports.read", "See reports about whole clubs"], ["audit.read", "See activity"]] },
   { group: "Settings", items: [["staff.manage", "Invite people and change roles"], ["settings.manage", "Change sign-in, API keys and updates"], ["webhooks.manage", "Send events to other systems"]] },
 ];
 /** Off unless somebody chooses them for a key, and marked wherever they show. */
@@ -20,6 +20,7 @@ export const guarded = ["health.read"];
 /** What some mean for a key, which can do less with them than a person. */
 const forKeys: Record<string, string> = {
   "billing.write": "Send bills and take payments, also from a card on file. It gives nothing back",
+  "export.read": "Take a copy of everything",
   "billing.refund": "Give money back: refunds, credit and credit notes, up to the limit of the club",
 };
 /** The same in a word or two, for a table where the area stands at the left. */
@@ -31,7 +32,7 @@ const short: Record<string, string> = {
   "desk.use": "Check members in", "access.manage": "Doors and entry",
   "documents.read": "See signed documents", "documents.write": "Collect signatures", "health.read": "Health and private files", "messages.send": "Send messages",
   "content.read": "See drafts", "content.write": "Write", "content.publish": "Approve and publish",
-  "imports.run": "Move data in", "export.read": "Copy everything", "reports.read": "Reports", "audit.read": "Activity",
+  "imports.run": "Move data in", "export.read": "Export lists", "reports.read": "Reports", "audit.read": "Activity",
   "staff.manage": "Staff and roles", "settings.manage": "Sign in, keys, updates", "webhooks.manage": "Send events",
 };
 export const briefly = (permission: string) => short[permission] ?? right(permission);

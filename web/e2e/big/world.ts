@@ -60,7 +60,7 @@ const everything = "people.read,people.write,memberships.read,memberships.write,
 export const roles = {
   "regional-manager": { name: "Nora Whitfield", permissions: everything, at: regionRows.slice(0, 3).flatMap((r) => r.clubs) as string[] | null },
   "front-desk": { name: "Jo Ek", permissions: "people.read,people.write,memberships.read,memberships.sell,accounts.read,schedule.read,bookings.write,desk.use,documents.read,documents.write".split(","), at: ["club-0-3"] as string[] | null },
-  finance: { name: "Ada Rowe", permissions: "people.read,memberships.read,accounts.read,billing.read,billing.write,billing.refund,content.read,export.read".split(","), at: null as string[] | null },
+  finance: { name: "Ada Rowe", permissions: "people.read,memberships.read,accounts.read,billing.read,billing.write,billing.refund,content.read".split(","), at: null as string[] | null },
   administrator: { name: "Grace Lin", permissions: [...everything, "health.read", "content.publish", "imports.run", "settings.manage", "webhooks.manage"], at: null as string[] | null },
 };
 export type Role = keyof typeof roles;
@@ -144,7 +144,7 @@ const roleOf = (id: string, name: string, about: string, permissions: string[], 
 export const roleRows = [
   roleOf("role-admin", "Administrator", "Runs Harbor for every club.", every_), roleOf("role-manager", "Club manager", "Runs a club: its members, staff, classes and money.", everything, 12),
   roleOf("role-coach", "Coach", "Teaches, and marks who came.", ["schedule.read"], 30), roleOf("role-desk", "Front desk", "Lets members in, sells and books.", roles["front-desk"].permissions, 48),
-  roleOf("role-finance", "Finance", "Bills, takes payments and closes the month.", ["people.read", "memberships.read", "accounts.read", "billing.read", "billing.write", "billing.refund", "export.read"], 4),
+  roleOf("role-finance", "Finance", "Bills, takes payments and closes the month.", ["people.read", "memberships.read", "accounts.read", "billing.read", "billing.write", "billing.refund"], 4),
   roleOf("role-care", "Maintenance", "Sees which rooms are in use.", ["schedule.read"]), roleOf("role-sales", "Membership adviser", "Shows people round and sells memberships.", ["people.read", "people.write", "memberships.read", "memberships.sell"], 21),
 ];
 /** One member of the staff, as their own page asks for them. */

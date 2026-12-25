@@ -100,8 +100,8 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
           <WithClubs>
             <Routes>
               {places.flatMap((p) => [
-                <Route key={p.to} path={p.to} element={p.to === "/" && first && first !== "/" ? <Navigate to={first} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,
-                ...Object.entries(p.inner ?? {}).map(([path, inner]) => <Route key={p.to + path} path={`${p.to}/${path}`} element={<Needs session={session} any={p.below?.[path] ?? p.needs}><Fresh page={inner} /></Needs>} />),
+                <Route key={p.to} path={p.to} element={p.to === "/" && first && first !== "/" ? <Navigate to={first} replace /> : <Needs session={session} any={p.needs} only={p.only}><p.page /></Needs>} />,
+                ...Object.entries(p.inner ?? {}).map(([path, inner]) => <Route key={p.to + path} path={`${p.to}/${path}`} element={<Needs session={session} any={p.below?.[path] ?? p.needs} only={p.only}><Fresh page={inner} /></Needs>} />),
               ])}
               <Route path="/account" element={<Profile />} />
               <Route path="/settings" element={<Navigate to={areas.find((a) => a.name === "Settings")?.pages[0]?.to ?? "/account"} replace />} />

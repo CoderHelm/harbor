@@ -11,7 +11,7 @@ A role is a list of things a person can do, at every club or at the ones you nam
 | Role | What it is for |
 | --- | --- |
 | Administrator | Runs Harbor: staff, sign-in, keys, updates and everything else |
-| Club manager | Runs a club day to day, its staff included |
+| Club manager | Runs a club day to day, its staff included, and exports its lists |
 | Member services | Looks after memberships, from joining to leaving, and the bills of one member |
 | Front desk | Greets members, checks them in, books them. Sells and freezes memberships. Sees what one member owes, and not the money of the club |
 | Schedule manager | Builds the timetable and looks after bookings |
@@ -41,6 +41,8 @@ Two permissions share the look at money:
 With the first one alone, a payment shows its amount, day, card ending and a plain reason when it failed. It says whether the member may pay another way now. The provider and its numbers show only to those who see billing for the whole club, or send bills and take payments. Only the last ones read what has to be done next.
 
 **Data**, Reports lets somebody read how many joined, cancelled and came to classes. Each report also takes the permission for what it counts, so Finance sees memberships, Schedule manager sees class attendance, and Club manager sees both. What coaches taught needs nothing more, since pay is worked out from it, and whoever plans classes sees it too.
+
+**Data**, Export lists lets somebody [write a list to a file](../taking-data-out.md#export-a-list). The file holds the clubs they have the role for and what they may see there, and it takes a sign in from the last 10 minutes. Club manager begins with it. To [take a copy of everything](../taking-data-out.md), somebody needs **Settings**, Sign in, keys, updates as well, and both at every club.
 
 An update of Harbor never changes what your people can do without asking. When a new permission would suit a role, or a role can do more than its work needs, **Roles** asks you once. Until you answer, the role stays as it is.
 

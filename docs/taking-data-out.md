@@ -11,7 +11,7 @@ Harbor writes your clubs, people, families, plans, memberships, balances and not
 
 Open **Settings**, then **Move data**, and choose **Make a copy**. When it is written, download the zip. Beside the button Harbor says how many rows it holds and how large it is. Harbor deletes it within about a day.
 
-You need a sign in from the last ten minutes to make a copy and to download it. Every download is in the activity list.
+You need a sign in from the last ten minutes to make a copy and to download it. Every download is in the activity list. An administrator can do both. Another role needs **Export lists** and **Sign in, keys, updates**, each at every club.
 
 ## Export a list
 

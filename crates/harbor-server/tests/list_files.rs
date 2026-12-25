@@ -272,6 +272,67 @@ async fn a_file_about_people_needs_a_fresh_sign_in(pool: PgPool) {
     }
 }
 
+/// Whoever runs one club exports that club, with what they may see there, also when they help out at another one.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_club_manager_exports_the_club_they_run_and_only_what_they_see_there(pool: PgPool) {
+    let t = town(pool, 10).await;
+    let runs = Browser::staff(&t.app, "runs@example.com", &[("Club manager", Some(vec![t.north])), ("Front desk", Some(vec![t.south]))]).await;
+    assert_eq!(runs.get("/v1/people/page").await.body["total"]["count"], 10, "they see the members of both");
+    let ask = json!({ "list": "people", "columns": ["name", "club", "owes"] });
+    let mut look = ask.clone();
+    look["dry_run"] = json!(true);
+    let said = made(&runs, "/v1/list-exports", look.clone(), 200).await;
+    assert_eq!((&said["rows"]["count"], &said["clubs_left_out"], &said["columns_left_out"]), (&json!(5), &json!(1), &json!([])));
+    let file = export(&t, &runs, ask.clone()).await;
+    let its = lines(&runs, file).await;
+    assert_eq!(its[0], ["Name", "Number", "Club", "Owes", "Currency"][..]);
+    let page = runs.get(&format!("/v1/people/page?scope=club:{}", t.north)).await.body;
+    let names = |rows: Vec<String>| rows.into_iter().collect::<std::collections::BTreeSet<_>>();
+    let seen = names(page["rows"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().to_string()).collect());
+    assert_eq!(names(its[1..].iter().map(|r| r[0].to_string()).collect()), seen);
+    assert!(its[1..].iter().all(|r| &r[2] == "Tidewater North"));
+    look["scope"] = json!(format!("club:{}", t.south));
+    assert_eq!(runs.post("/v1/list-exports", look).await.status, 403, "the club where they only help");
+
+    // Without the bills of the club, what somebody owes is not in the file either.
+    sqlx::query("UPDATE platform.role SET permissions = array_remove(permissions, 'billing.read') WHERE name = 'Club manager'")
+        .execute(&t.app.pool)
+        .await
+        .unwrap();
+    let file = export(&t, &runs, ask).await;
+    let its = lines(&runs, file).await;
+    assert_eq!((its.len(), &its[0]), (6, &csv::StringRecord::from(vec!["Name", "Number", "Club"])));
+
+    for role in ["Front desk", "Member services", "Finance", "Schedule manager", "Read only"] {
+        let who = Browser::staff(&t.app, &format!("{}@example.com", role.to_lowercase().replace(' ', "-")), &[(role, None)]).await;
+        assert_eq!(who.get("/v1/bulk").await.body, json!([]), "{role}");
+        assert_eq!(who.post("/v1/list-exports", json!({ "list": "people", "dry_run": true })).await.status, 403, "{role}");
+    }
+}
+
+/// The lists of every club are still not everything: that is for whoever looks after the whole organization.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_manager_of_every_club_exports_lists_and_takes_no_copy_of_everything(pool: PgPool) {
+    let t = town(pool, 4).await;
+    let runs = Browser::staff(&t.app, "runs@example.com", &[("Club manager", None)]).await;
+    assert_eq!(runs.get("/v1/session").await.body["has"], json!(["bulk", "views"]), "pages ask for both only when it says so");
+    let look = made(&runs, "/v1/list-exports", json!({ "list": "people", "dry_run": true }), 200).await;
+    assert_eq!((&look["rows"]["count"], &look["clubs_left_out"]), (&json!(4), &json!(0)));
+    let copy = id(&t.boss.post("/v1/exports", json!({})).await.body["id"]);
+    program(&t.app).await.run(Job::Export(copy), None).await.unwrap();
+    let nobody = Uuid::nil();
+    let changed = format!("/v1/moves/{nobody}/turns/{nobody}/changes.zip");
+    let files = [format!("/v1/exports/{copy}"), format!("/v1/exports/{copy}/file"), format!("/v1/exports/{copy}/link")];
+    assert_eq!(runs.post("/v1/exports", json!({})).await.status, 403);
+    for path in files.iter().chain([&changed]) {
+        assert_eq!(runs.get(path).await.status, 403, "{path}");
+    }
+    for path in &files {
+        assert_eq!(t.boss.get(path).await.status, 200, "{path}");
+    }
+    assert_eq!(t.boss.get(&changed).await.status, 404, "there is no such move, and they may ask");
+}
+
 /// What somebody owes stays with whoever may read the bills, in a file as on the page.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_file_says_as_much_about_money_as_the_page(pool: PgPool) {

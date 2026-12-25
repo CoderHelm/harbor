@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::Asks::{Any, Bills, May};
+use super::Asks::{Any, Bills, Both, May};
 use super::Where::Every;
 use super::{Route, none, person};
 
@@ -54,7 +54,7 @@ pub fn routes() -> Vec<Route> {
         ("billedByHarborFile", May("billing.read", Every), none()),
         ("listChangesBack", May("people.read", Every), none()),
         ("changesBackList", May("people.read", Every), none()),
-        ("changesBackFile", May("export.read", Every), none()),
+        ("changesBackFile", Both("export.read", "settings.manage"), none()),
         ("confirmOffBilling", person(Bills(Every)), json!({"payers": 1})),
         ("listPayersToTakeOff", May("billing.read", Every), none()),
         ("payersToTakeOffFile", May("billing.read", Every), none()),

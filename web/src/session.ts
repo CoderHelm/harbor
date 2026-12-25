@@ -21,5 +21,7 @@ export const useSession = () => useQuery({ queryKey: ["session"], queryFn: (): P
 export const may = (session: Session | undefined, any?: string[]) => !any || any.some((p) => session && p in session.permissions);
 /** Whether they may do this at every club, for what has no club of its own. */
 export const everywhere = (session: Session | undefined, permission: string) => session !== undefined && session.permissions[permission] === null;
+/** Whether they may take everything out, and not only the lists of the clubs they work at. */
+export const takesAll = (session: Session | undefined) => everywhere(session, "export.read") && everywhere(session, "settings.manage");
 /** The same as `may`, for whoever is signed in. */
 export const useMay = (...any: string[]) => may(useSession().data, any);

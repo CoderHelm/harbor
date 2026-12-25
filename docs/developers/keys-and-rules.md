@@ -43,7 +43,7 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `schedule.write` | Change the schedule |
 | `bookings.write` | Book, cancel and check in |
 | `imports.run` | Move data in |
-| `export.read` | Take a copy of everything |
+| `export.read` | Take a copy of everything. A person with it exports lists, and needs `settings.manage` as well for the copy |
 | `audit.read` | See activity |
 | `reports.read` | See reports about whole clubs. Each also asks for the permission of what it counts, and a list of members for `people.read`. The hours of coaches need this or `schedule.write` |
 | `staff.manage` | See staff and roles |
