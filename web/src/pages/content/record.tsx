@@ -238,7 +238,12 @@ function Both({ clash, who, onChoose }: { clash: Clash; who?: string; onChoose: 
 }
 
 /** What differs in a line each, such as "Limit in a year: 90 days, now 120 days". */
-const Said = ({ changes }: { changes: Change[] }) => <ul className="said">{changes.map((c) => <li key={c.field}><b>{c.label}:</b> {c.before ? local(c.before) : "nothing"}, now {c.after ? local(c.after) : "nothing"}</li>)}</ul>;
+const turned = ({ before, after }: Change) => {
+  const was = before && local(before), is = after && local(after);
+  if (was && is) return `${was}, now ${is}`;
+  return [is ?? was, is ? "new" : "taken off"].filter((w) => w !== "Yes").join(", ");
+};
+const Said = ({ changes }: { changes: Change[] }) => <ul className="said">{changes.map((c) => <li key={c.field}><b>{c.label}:</b> {turned(c)}</li>)}</ul>;
 
 /** What differs, field by field, the old beside the new. The names are headings, one level below what stands above. */
 export function Changes({ changes, back, as: Name = "h2" }: { changes: Change[]; back?: (change: Change) => void; as?: "h2" | "h4" }) {

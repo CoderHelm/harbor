@@ -358,7 +358,7 @@ test("what is for every club stands above what is for some of them", async ({ pa
 });
 
 test("every kind of rule has a list of its own, and what rules name opens from the menu beside it", async ({ page }) => {
-  await world(page);
+  await world(page, { role: "administrator" });
   await page.goto("/rules");
   const views = page.getByRole("navigation", { name: "Views" }), head = (name: string) => page.getByRole("columnheader", { name, exact: true });
   await expect(views.getByRole("link")).toHaveText(["Freezes", "Changing plan", "Leaving", "Exceptions"]);
