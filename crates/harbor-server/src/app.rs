@@ -15,12 +15,14 @@ use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::asking::{self, Asking};
 use crate::directory::{self, Directory, Question};
 use crate::error::Result;
 use crate::files::Files;
 use crate::hosted::Place;
 use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
+use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{
     billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people,
@@ -41,6 +43,8 @@ pub struct App {
     pub may_call: Arc<Vec<String>>,
     /// Where people open this Harbor, when it was told. Links are built from it.
     pub address: Option<Arc<str>>,
+    /// What payment providers are being asked at the moment.
+    pub asking: Asking,
     /// Set when this is one visitor's copy of the demo. Nothing leaves it.
     pub place: Option<Arc<Place>>,
     /// Set when this is one team of many. Its database, its files and its secrets are its own.
@@ -289,6 +293,9 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(signin::profile))
         .routes(routes!(signin::end))
         .routes(routes!(signin::settings, signin::save_settings))
+        .routes(routes!(sign_in_rule::rule, sign_in_rule::save_rule))
+        .routes(routes!(sign_in_rule::read))
+        .routes(routes!(sign_in_rule::invite))
         .routes(routes!(providers::list, providers::add))
         .routes(routes!(providers::update, providers::remove))
         .routes(routes!(providers::on))
@@ -312,6 +319,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(staff::second_step))
         .routes(routes!(staff::roles, staff::add_role))
         .routes(routes!(staff::change_role, staff::remove_role))
+        .routes(routes!(staff::role_directory))
         .routes(routes!(keys::list, keys::make))
         .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
@@ -617,6 +625,7 @@ pub(crate) fn on(routes: Router<App>, app: App) -> Router {
     routes
         .route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key))
         .route_layer(axum::middleware::from_fn(change::once_more))
+        .route_layer(axum::middleware::from_fn_with_state(app.clone(), asking::in_time))
         .with_state(app)
 }
 

@@ -66,6 +66,9 @@ const EXPORT = `Member No,Surname,First Name,DOB,E-mail,Mobile,Status,Winter Loc
 `;
 const loaded = async () => { const all = await get("/v1/imports"); return (Array.isArray(all) ? all : all.imports).find((i) => i.state === "done" || i.state === "loaded" || i.finished_at); };
 
+/** What a change does is asked for a moment after the last word is typed. */
+const worked = (p) => box(p).getByText("What changes", { exact: true }).waitFor();
+
 /** The page to open, what to do there, and what to show: a part, or the page to a height. */
 const SHOTS = {
   today: { at: "/", high: 380 },
@@ -78,9 +81,9 @@ const SHOTS = {
   household: { at: `/members/${family.id}/household`, high: 540 },
   edit: { at: `/members/${single.id}`, go: (p) => button(p, "Edit details").click(), show: box },
   sell: { at: `/members/join?person=${gone.id}`, go: async (p) => { await p.getByRole("radio", { name: /^One Club/ }).check(); await p.getByLabel(/^Why they join/).fill("Came for a visit"); }, high: 770 },
-  freeze: { at: `/members/${single.id}`, go: async (p) => { await button(p, "Freeze").click(); await box(p).getByLabel("Reason").fill("Away for work"); }, show: box, tall: 1300, high: 1240 },
-  "change-plan": { at: `/members/${single.id}`, go: async (p) => { await button(p, "Change plan").click(); await box(p).getByRole("combobox").first().selectOption({ index: 2 }); await box(p).getByLabel("Reason").fill("Wants to swim at the Lakeside club"); }, show: box },
-  end: { at: `/members/${single.id}`, go: async (p) => { await button(p, /^End$/).click(); await box(p).getByLabel("Reason").fill("Moves to another town"); }, show: box },
+  freeze: { at: `/members/${single.id}`, go: async (p) => { await button(p, "Freeze").click(); await box(p).getByLabel("Reason").fill("Away for work"); await worked(p); }, show: box, tall: 1300, high: 1240 },
+  "change-plan": { at: `/members/${single.id}`, go: async (p) => { await button(p, "Change plan").click(); await box(p).getByRole("combobox").first().selectOption({ index: 2 }); await box(p).getByLabel("Reason").fill("Wants to swim at the Lakeside club"); await worked(p); }, show: box },
+  end: { at: `/members/${single.id}`, go: async (p) => { await button(p, /^End$/).click(); await box(p).getByLabel("Reason").fill("Moves to another town"); await worked(p); }, show: box },
   block: { at: `/members/${single.id}`, go: async (p) => { await more(p, "Block"); await box(p).getByLabel("Reason").fill("Used another member's card"); }, show: box },
   coming: { at: "/coming", high: 560 },
   increase: { at: "/price-increases", go: async (p) => { await button(p, "New price increase").click(); await box(p).getByLabel("Plan").selectOption({ index: 1 }); await box(p).getByLabel("New price").fill("139"); await box(p).getByRole("button", { name: /^Feb|^Mar/ }).first().click(); await box(p).getByLabel("Reason").fill("Yearly change"); }, show: box },
