@@ -6,7 +6,7 @@ import { useKeptInTurn } from "../../kept";
 import { age, count, date, money, weekdayDate } from "../../format";
 import { applyTheme, theme } from "../../theme";
 import { Button, Failed, LinkButton, Loading, Logo, Menu, TextButton } from "../../ui";
-import { clockThere, dayThere, todayThere, useChange, useOneClub, usePoints } from "./common";
+import { clockThere, dayThere, pointsOf, todayThere, useChange, useOneClub, usePoints } from "./common";
 import { DrawerDialog } from "./drawer";
 import { GuestDialog, PersonNow } from "./person-now";
 import { type Cart, Sell } from "./sell";
@@ -34,9 +34,11 @@ export function FrontDesk() {
 
 function Desk({ club }: { club: Schemas["Club"] }) {
   const client = useQueryClient();
-  const points = (usePoints(club.id).data ?? []).filter((p) => p.kind === "desk");
   const [kept, setKept] = useState(() => localStorage.getItem(POINT));
-  const point = points.find((p) => p.id === kept) ?? points[0];
+  const desks = (all?: Schemas["Point"][]) => (all ?? []).filter((p) => p.kind === "desk");
+  const chosen = (of: Schemas["Point"][]) => of.find((p) => p.id === kept) ?? of[0];
+  const points = desks(usePoints(club.id).data);
+  const point = chosen(points);
   const [text, setText] = useState("");
   const [now, setNow] = useState<Answer>();
   const [cart, setCart] = useState<Cart>();
@@ -56,7 +58,11 @@ function Desk({ club }: { club: Schemas["Club"] }) {
   const [lost, setLost] = useState<Error>();
   // Things are scanned faster than they are answered. Each waits for the one before, and none is lost.
   const scan = useKeptInTurn(
-    (value: string, key) => ask(api.POST("/v1/desk/scan", { headers: key, body: { club_id: club.id, point_id: point?.id, text: value } })),
+    async (value: string, key) => {
+      // A card can be read before the desks are known. The visit needs its desk, and without an answer the person still comes in.
+      const its = point ?? chosen(desks(await client.ensureQueryData(pointsOf(club.id)).catch(() => undefined)));
+      return ask(api.POST("/v1/desk/scan", { headers: key, body: { club_id: club.id, point_id: its?.id, text: value } }));
+    },
     (answer, value) => {
       if (answer.kind === "item" && answer.item) { add(answer.item); return; }
       setNow(answer);

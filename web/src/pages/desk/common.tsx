@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import api, { ask, Failure, type Key } from "../../api";
 import { useClub } from "../../club";
@@ -23,7 +23,8 @@ export function useOneClub() {
   return { clubs, club: club ?? (clubs.length === 1 ? clubs[0] : undefined), choose };
 }
 
-export const usePoints = (club?: string) => useQuery({ queryKey: ["points", club], enabled: Boolean(club), staleTime: 300_000, queryFn: () => ask(api.GET("/v1/access/points", { params: { query: { club_id: club! } } })) });
+export const pointsOf = (club?: string) => queryOptions({ queryKey: ["points", club], staleTime: 300_000, queryFn: () => ask(api.GET("/v1/access/points", { params: { query: { club_id: club! } } })) });
+export const usePoints = (club?: string) => useQuery({ ...pointsOf(club), enabled: Boolean(club) });
 
 /** The photo, or the first letters of the name. The number changes with the photo, so a browser may keep it. */
 export function Face({ id, name, photo, large }: { id: string; name: string; photo?: number | null; large?: boolean }) {
