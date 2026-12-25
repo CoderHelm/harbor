@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { count, date, dayIn, hour, momentIn, money, month } from "../../format";
 import { Button, Choose, Dialog, Facts, Failed, Field, LinkButton, Loading, Now, Problem, Section, TextButton, Tick, toast } from "../../ui";
@@ -100,7 +100,7 @@ export function NextRun({ plan: p, club, live, waits }: { plan: Plan; club: Club
         </div>}
       </header>
       <dl>
-        <div><dt>Payers</dt><dd>{own ? <LinkButton to={`/billing/${own.id}`}>{count(own.payers)}</LinkButton> : <span className="quiet">Not yet known</span>}</dd></div>
+        <div><dt>Payers</dt><dd>{own ? <Link className="link" to={`/billing/${own.id}`}>{count(own.payers)}</Link> : <span className="quiet">Not yet known</span>}</dd></div>
         <div><dt>Total</dt><dd>{own ? money(own.total_minor, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
         <div><dt>Difference to last month</dt><dd>{difference !== undefined && own ? signed(difference, own.currency) : <span className="quiet">Not yet known</span>}</dd></div>
         <div><dt>Needs attention</dt><dd>{waits ? <Problem>{count(waits)}</Problem> : "Nothing"}</dd></div>
