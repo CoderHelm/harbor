@@ -41,6 +41,27 @@ fn some_open(filters: &[String]) -> bool {
     !filters.iter().any(|f| ["status:any:paid", "status:any:written_off"].contains(&f.as_str()))
 }
 
+/// The columns of the list. Only how the status is found differs.
+macro_rules! fields {
+    ($status:expr) => {
+        &[
+            Field::new("issued_on", Holds::Day).is("r.issued_on").sort(&["r.issued_on"]),
+            Field::new("due_on", Holds::Day).join(OPEN).is("o.due").sort(&["coalesce(o.due, 'infinity')"]),
+            $status,
+            Field::new("club_id", Holds::Id).is("r.club_id = ANY({})"),
+            Field::new("run_id", Holds::Id).is("r.run_id = ANY({})").empty("r.run_id IS NULL"),
+            Field::new("open", Holds::Money)
+                .join(OPEN)
+                .is("coalesce(o.open_minor, 0)")
+                .some("o.open_minor > 0")
+                .empty("o.open_minor IS NULL")
+                .of("CASE WHEN o.open_minor > 0 THEN r.currency END")
+                .sort(&["coalesce(o.open_minor, 0)"]),
+            Field::new("total", Holds::Money).is("r.total_minor"),
+        ]
+    };
+}
+
 const INVOICES: List = List {
     name: "invoices",
     from: "billing.invoice r {sample}",
@@ -54,22 +75,12 @@ const INVOICES: List = List {
           JOIN billing.invoice i ON i.club_id = c.id AND i.kind = k.kind AND i.number = left(substring({} FROM '([0-9]+)%$'), 18)::bigint
           WHERE lower(i.prefix || lpad(i.number::text, 5, '0')) LIKE {})",
     short: "",
-    fields: &[
-        Field::new("issued_on", Holds::Day).is("r.issued_on").sort(&["r.issued_on"]),
-        Field::new("due_on", Holds::Day).join(OPEN).is("o.due").sort(&["coalesce(o.due, 'infinity')"]),
-        Field::new("status", Holds::OneOf(STATES)).join(OPEN).is(
-            "('open' = ANY({}) AND o.due >= {today}) OR ('overdue' = ANY({}) AND o.due < {today}) OR ('credit_note' = ANY({}) AND r.kind = 'credit_note')
-              OR ('credited' = ANY({}) AND r.kind = 'invoice' AND r.total_minor = (SELECT sum(total_minor) FROM billing.invoice WHERE credits_id = r.id))
-              OR (r.kind = 'invoice' AND o.id IS NULL AND r.total_minor <> (SELECT coalesce(sum(total_minor), 0) FROM billing.invoice WHERE credits_id = r.id) AND (
-                ('paid' = ANY({}) AND r.id IS DISTINCT FROM (SELECT invoice_id FROM billing.settlement WHERE invoice_id = r.id AND kind = 'write_off' GROUP BY invoice_id HAVING sum(amount_minor) > 0))
-                OR ('written_off' = ANY({}) AND r.id = ANY(ARRAY(SELECT s.invoice_id FROM billing.write_off w JOIN billing.settlement s ON s.source_id = w.id AND s.kind = 'write_off'
-                  GROUP BY s.invoice_id HAVING sum(s.amount_minor) > 0)))))",
-        ),
-        Field::new("club_id", Holds::Id).is("r.club_id = ANY({})"),
-        Field::new("run_id", Holds::Id).is("r.run_id = ANY({})").empty("r.run_id IS NULL"),
-        Field::new("open", Holds::Money).join(OPEN).is("coalesce(o.open_minor, 0)").some("o.open_minor > 0").empty("o.open_minor IS NULL").of("CASE WHEN o.open_minor > 0 THEN r.currency END").sort(&["coalesce(o.open_minor, 0)"]),
-        Field::new("total", Holds::Money).is("r.total_minor"),
-    ],
+    fields: fields!(Field::new("status", Holds::OneOf(STATES)).join(OPEN).is(
+        "('open' = ANY({}) AND o.due >= {today}) OR ('overdue' = ANY({}) AND o.due < {today}) OR ('credit_note' = ANY({}) AND r.kind = 'credit_note')
+          OR ('credited' = ANY({}) AND r.kind = 'invoice' AND r.total_minor = (SELECT sum(total_minor) FROM billing.invoice WHERE credits_id = r.id))
+          OR (r.kind = 'invoice' AND o.id IS NULL AND r.total_minor <> (SELECT coalesce(sum(total_minor), 0) FROM billing.invoice WHERE credits_id = r.id)
+            AND (('paid' = ANY({}) AND r.written_off_minor = 0) OR ('written_off' = ANY({}) AND r.written_off_minor > 0)))",
+    )),
     usual: "-issued_on",
     sums: &[
         Adds {
@@ -85,6 +96,20 @@ const INVOICES: List = List {
         },
     ],
 };
+
+/// The same list where only what was written off is wanted. Few of those payers still owe, so each invoice is not held against all that is open.
+const WRITTEN_OFF: List = List {
+    fields: fields!(Field::new("status", Holds::OneOf(STATES)).is(
+        "r.written_off_minor > 0 AND r.total_minor <> (SELECT coalesce(sum(total_minor), 0) FROM billing.invoice WHERE credits_id = r.id)
+          AND NOT EXISTS (SELECT 1 FROM billing.owing w WHERE w.account_id = r.account_id AND w.open_minor > 0
+            AND (SELECT s.open_minor FROM billing.invoice_standing s WHERE s.id = r.id) > 0)",
+    )),
+    ..INVOICES
+};
+
+fn list(ask: &Ask) -> &'static List {
+    if ask.filters.iter().any(|f| f == "status:any:written_off") { &WRITTEN_OFF } else { &INVOICES }
+}
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct ListedInvoice {
@@ -125,18 +150,17 @@ pub struct ListedInvoices {
 #[utoipa::path(get, path = "/v1/invoices/page", operation_id = "pageInvoices", tag = "Billing", params(Ask),
     responses((status = 200, body = ListedInvoices), (status = 422, body = Problem)))]
 pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListedInvoices>> {
-    let asked = INVOICES.read(&mut *app.pool.acquire().await?, &ask, caller.clubs("billing.read")?).await?;
+    let asked = list(&ask).read(&mut *app.pool.acquire().await?, &ask, caller.clubs("billing.read")?).await?;
     let (ids, place) = asked.page(&app.pool).await?;
     let rows = sqlx::query_as(concat!(
         "SELECT i.id, i.prefix || lpad(i.number::text, 5, '0') AS number, i.club_id, c.name AS club, i.account_id, a.person_id, a.company_id, i.bill_to ->> 'name' AS payer,
-           i.issued_on, coalesce(s.due, i.due_on) AS due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, coalesce(s.settled_minor - s.written_off_minor, 0) AS paid_minor, i.currency::text AS currency,
+           i.issued_on, coalesce(s.due, i.due_on) AS due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, coalesce(s.settled_minor - i.written_off_minor, 0) AS paid_minor, i.currency::text AS currency,
            CASE WHEN i.kind = 'invoice' AND s.open_minor > 0 THEN greatest(0, $2 - s.due) ELSE 0 END::bigint AS late_days,
            CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited'
-             WHEN s.open_minor = 0 AND s.written_off_minor > 0 THEN 'written_off' WHEN s.open_minor = 0 THEN 'paid'
+             WHEN s.open_minor = 0 AND i.written_off_minor > 0 THEN 'written_off' WHEN s.open_minor = 0 THEN 'paid'
              WHEN s.due < $2 THEN 'overdue' ELSE 'open' END AS status
          FROM unnest($1::uuid[]) WITH ORDINALITY x (id, n) JOIN billing.invoice i ON i.id = x.id JOIN platform.club c ON c.id = i.club_id JOIN billing.account a ON a.id = i.account_id
-         LEFT JOIN LATERAL (SELECT s.open_minor, s.credited_minor, s.settled_minor,
-           (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.settlement WHERE invoice_id = s.id AND kind = 'write_off') AS written_off_minor, ",
+         LEFT JOIN LATERAL (SELECT s.open_minor, s.credited_minor, s.settled_minor, ",
         due!(),
         " AS due FROM billing.invoice_standing s WHERE s.id = i.id) s ON true ORDER BY x.n"
     ))
@@ -151,6 +175,6 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
 #[utoipa::path(get, path = "/v1/invoices/marks", operation_id = "markInvoices", tag = "Billing", params(Ask),
     responses((status = 200, body = ListMarks), (status = 422, body = Problem)))]
 pub async fn marks(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListMarks>> {
-    let asked = INVOICES.read(&mut *app.pool.acquire().await?, &ask, caller.clubs("billing.read")?).await?;
+    let asked = list(&ask).read(&mut *app.pool.acquire().await?, &ask, caller.clubs("billing.read")?).await?;
     Ok(Json(asked.marks(&app.pool).await?))
 }

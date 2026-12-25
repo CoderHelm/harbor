@@ -52,6 +52,7 @@ async fn books(w: &World) -> [i64; 4] {
         w.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code = 'write_offs'").await;
     let kept = w.number("SELECT coalesce(sum(s.amount_minor), 0)::bigint FROM billing.settlement s JOIN billing.invoice i ON i.id = s.invoice_id WHERE i.club_id = $1 AND s.kind = 'write_off'").await;
     assert_eq!(written_off, kept, "the bills say what the books say");
+    assert_eq!(kept, w.number("SELECT coalesce(sum(written_off_minor), 0)::bigint FROM billing.invoice WHERE club_id = $1").await, "and it stands on each");
     let income = w
         .number("SELECT -coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code IN ('income', 'other_income')")
         .await;
@@ -329,6 +330,25 @@ async fn stands(w: &World, bill: Uuid) -> (String, i64) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_other_amount_can_stand_on_a_bill_as_written_off(pool: PgPool) {
+    let (w, bill) = unpaid(pool).await;
+    write_off(&w, Some(4_000)).await;
+    let put = async |minor: i64| sqlx::query("UPDATE billing.invoice SET written_off_minor = $2 WHERE id = $1").bind(bill).bind(minor).execute(&w.pool).await;
+    assert!(put(PRICE).await.is_err());
+    assert!(put(0).await.is_err());
+    assert!(put(4_000).await.is_ok());
+    assert!(sqlx::query("UPDATE billing.invoice SET total_minor = 1, net_minor = 1 WHERE id = $1").bind(bill).execute(&w.pool).await.is_err());
+}
+
+/// What the check of the billing run says of the only membership in it.
+async fn in_the_check(w: &World) -> String {
+    let run = w.text("SELECT id::text FROM billing.run WHERE club_id = $1").await.remove(0);
+    let check = w.get(&format!("/v1/billing/runs/{run}/check")).await;
+    let all = check["billed"].as_array().unwrap().iter().chain(check["listed"].as_array().unwrap());
+    all.map(|x| x["key"].as_str().or(x["reason"].as_str()).unwrap().to_string()).next().unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_bill_that_was_written_off_is_not_called_paid(pool: PgPool) {
     let (w, bill) = unpaid(pool).await;
     pays(&w, Some(bill), PAID).await;
@@ -337,10 +357,12 @@ async fn a_bill_that_was_written_off_is_not_called_paid(pool: PgPool) {
     assert!(["open", "overdue"].contains(&now.0.as_str()) && now.1 == PAID, "a part of it is still open: {now:?}");
     write_off(&w, None).await;
     assert_eq!(stands(&w, bill).await, ("written_off".into(), PAID));
+    assert_eq!(in_the_check(&w).await, "written_off");
     takes_off(&w, bill, Some(1_000)).await;
     assert_eq!(stands(&w, bill).await, ("written_off".into(), PAID), "the rest is still written off");
     takes_off(&w, bill, Some(PRICE - PAID - 1_000)).await;
     assert_eq!(stands(&w, bill).await, ("paid".into(), PAID), "nothing is written off any more");
+    assert_ne!(in_the_check(&w).await, "written_off");
     takes_off(&w, bill, None).await;
     assert_eq!(stands(&w, bill).await.0, "credited");
 }

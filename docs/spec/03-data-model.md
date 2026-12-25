@@ -86,7 +86,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `ledger_txn` | What a transaction is for. One thing is posted once | built |
 | `club_settings`, `club_ledger`, `tax_category`, `tax_rate`, `accounting_map` | What a club decides about its billing | built |
 | `split` | A part of a membership another person pays, or a fixed amount from anybody | built |
-| `invoice`, `invoice_line`, `invoice_tax`, `settlement` | A bill or credit note, and what was put against it | built |
+| `invoice`, `invoice_line`, `invoice_tax`, `settlement` | A bill or credit note, and what was put against it. `invoice.written_off_minor` is the sum of its write offs, kept so that they are found quickly | built |
 | `payment`, `refund`, `dispute` | Money taken, given back and argued about | built |
 | `billed_days` | Days a membership or one of its extras was billed for, by Harbor or by the system before it | built |
 | `run`, `run_item`, `comparison` | A monthly run, one payer in it, and a run held against another system's file | built |

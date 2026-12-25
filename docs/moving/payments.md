@@ -168,7 +168,7 @@ Harbor can only hold back what it has heard of in time. When both charge in the 
 ## Going back
 
 1. Press **Go back** in the club's move and say why. From then on Harbor charges none of them. It refuses while a charge has no answer yet, since the old system might take the same money again.
-2. Download **what Harbor billed**. It has the old number of each member, the days, the amounts and what became of each.
+2. Download **what Harbor billed**. It has the old number of each member, the days, the amounts and what became of each. A bill you gave up says **written off**, with what was paid on it, so do not enter it as paid.
 3. Move the paid through dates in the old system by that list **before** you switch its billing on.
 
 Try this once with the test club.
