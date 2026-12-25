@@ -1261,6 +1261,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/clubs/clocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The clocks your clubs go by, each once. Use them to show a time at a club, since what your own software knows of time zones may be older. */
+        get: operations["listClubClocks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/clubs/marks": {
         parameters: {
             query?: never;
@@ -6172,6 +6189,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/updates/clocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What was put right when the rules of a time zone changed, in the last 90 days, and what still has to be moved by hand. */
+        get: operations["listClocksMended"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -7096,6 +7130,41 @@ export interface components {
             /** @description Who writes each part of a class, before Harbor takes over and after. */
             parts: components["schemas"]["ClassPart"][];
         };
+        /** @description A time that was saved for later when the rules of the club's time zone changed. */
+        ClockMended: {
+            /** @description What it was planned for, on the club's own clock. */
+            at_local: string;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            id: string;
+            /** @description `session`, `hold`, `rental`, `away` or `sign_up`. */
+            kind: string;
+            /** Format: date-time */
+            made_at: string;
+            /** @description Of the class, the closure, the room, the coach or the season. */
+            name: string;
+            /** @description It was moved, and its coach teaches somewhere else at that time. It needs another one. */
+            needs_coach: boolean;
+            /**
+             * Format: uuid
+             * @description The id of that class, hold, request, absence or season.
+             */
+            record_id: string;
+            /** @description It could not be moved, because something else is in its place. Move it by hand. */
+            stays: boolean;
+            /** @description What the clock would have shown if it had not been moved. While `stays` is true it shows this. */
+            without_local: string;
+        };
+        ClocksMended: {
+            /** @description The newest 200. Those that somebody has to look at come first. */
+            items: components["schemas"]["ClockMended"][];
+            /** Format: int64 */
+            moved: number;
+            /** Format: int64 */
+            stay: number;
+        };
         Club: {
             currency: string;
             /** Format: uuid */
@@ -7196,6 +7265,14 @@ export interface components {
             waits: number;
             /** Format: int64 */
             write_offs: number;
+        };
+        /** @description The clock of a time zone, by the rules Harbor goes by. */
+        ClubClock: {
+            /** @description When the clock changes, in seconds since 1970. */
+            moments: number[];
+            /** @description Seconds from UTC: the first is before every moment, and each of the others from its moment on. */
+            offsets: number[];
+            time_zone: string;
         };
         /** @description What one club does differently. An empty value is the same as everywhere. */
         ClubDifference: {
@@ -17989,6 +18066,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listClubClocks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClubClock"][];
                 };
             };
         };
@@ -29049,6 +29145,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listClocksMended: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClocksMended"];
                 };
             };
         };

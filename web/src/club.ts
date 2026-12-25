@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import api, { ask, type Schemas } from "./api";
 import { todayIn } from "./format";
+import { readClocks } from "./zone";
 
 const KEY = "harbor-club";
 const LAST = "harbor-club-last";
@@ -44,7 +45,8 @@ export function useShown() {
   return { clubs, one: one !== "", club: clubs.find((c) => c.id === one) ?? club, id: one || id, choose: one ? turnTo : all };
 }
 
-export const useClubList = () => useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000 });
+/** The clubs, with the clocks they go by, so that no hour of one is written before its clock is known. */
+export const useClubList = () => useQuery({ queryKey: ["clubs"], queryFn: async () => (await Promise.all([ask(api.GET("/v1/clubs")), readClocks()]))[0], staleTime: 300_000 });
 
 /** The clubs, for the pages inside. A page is not there before they are, since no day or hour of a club is known without its clock. */
 export const KnownClubs = createContext<Schemas["Club"][] | undefined>(undefined);

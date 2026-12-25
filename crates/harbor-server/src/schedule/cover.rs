@@ -55,7 +55,7 @@ pub struct Cover {
 
 /// The same tests as instructors::not_qualified, put as one question about everyone at the club.
 const COVER: &str = "SELECT r.id, r.session_id, coalesce(s.title, o.name, a.name) AS name, s.club_id, c.name AS club, sp.name AS space, s.starts_at,
-     to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, s.on_date, (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes,
+     to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, s.on_date, (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes,
      s.taken AS booked, asker.id AS asked_by_id, asker.name AS asked_by, r.note, r.told, r.state, taker.name AS taken_by, r.taken_at, r.created_at,
      CASE WHEN r.state = 'open' THEN coalesce((SELECT jsonb_agg(jsonb_build_object('id', i.id, 'name', i.name) ORDER BY i.name) FROM bookings.instructor i
        WHERE i.state = 'active' AND bookings.was_asked(r.id, s.club_id, i.id)

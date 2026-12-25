@@ -4146,6 +4146,29 @@
         }
       }
     },
+    "/v1/clubs/clocks": {
+      "get": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "The clocks your clubs go by, each once. Use them to show a time at a club, since what your own software knows of time zones may be older.",
+        "operationId": "listClubClocks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClubClock"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/clubs/marks": {
       "get": {
         "tags": [
@@ -21579,6 +21602,26 @@
           }
         }
       }
+    },
+    "/v1/updates/clocks": {
+      "get": {
+        "tags": [
+          "Updates"
+        ],
+        "summary": "What was put right when the rules of a time zone changed, in the last 90 days, and what still has to be moved by hand.",
+        "operationId": "listClocksMended",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClocksMended"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -24276,6 +24319,94 @@
           }
         }
       },
+      "ClockMended": {
+        "type": "object",
+        "description": "A time that was saved for later when the rules of the club's time zone changed.",
+        "required": [
+          "id",
+          "club_id",
+          "club",
+          "kind",
+          "record_id",
+          "name",
+          "at_local",
+          "without_local",
+          "stays",
+          "needs_coach",
+          "made_at"
+        ],
+        "properties": {
+          "at_local": {
+            "type": "string",
+            "description": "What it was planned for, on the club's own clock."
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`session`, `hold`, `rental`, `away` or `sign_up`."
+          },
+          "made_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string",
+            "description": "Of the class, the closure, the room, the coach or the season."
+          },
+          "needs_coach": {
+            "type": "boolean",
+            "description": "It was moved, and its coach teaches somewhere else at that time. It needs another one."
+          },
+          "record_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id of that class, hold, request, absence or season."
+          },
+          "stays": {
+            "type": "boolean",
+            "description": "It could not be moved, because something else is in its place. Move it by hand."
+          },
+          "without_local": {
+            "type": "string",
+            "description": "What the clock would have shown if it had not been moved. While `stays` is true it shows this."
+          }
+        }
+      },
+      "ClocksMended": {
+        "type": "object",
+        "required": [
+          "items",
+          "moved",
+          "stay"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClockMended"
+            },
+            "description": "The newest 200. Those that somebody has to look at come first."
+          },
+          "moved": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "stay": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Club": {
         "type": "object",
         "required": [
@@ -24531,6 +24662,36 @@
           "write_offs": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "ClubClock": {
+        "type": "object",
+        "description": "The clock of a time zone, by the rules Harbor goes by.",
+        "required": [
+          "time_zone",
+          "moments",
+          "offsets"
+        ],
+        "properties": {
+          "moments": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "When the clock changes, in seconds since 1970."
+          },
+          "offsets": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Seconds from UTC: the first is before every moment, and each of the others from its moment on."
+          },
+          "time_zone": {
+            "type": "string"
           }
         }
       },

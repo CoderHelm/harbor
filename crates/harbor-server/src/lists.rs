@@ -9,6 +9,7 @@ use axum::http::request::Parts;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::{Datelike, NaiveDate};
+use harbor_core::zone::Zone;
 use serde::Serialize;
 use sqlx::postgres::PgRow;
 use sqlx::{Encode, FromRow, PgConnection, PgPool, Postgres, QueryBuilder, Type};
@@ -19,6 +20,7 @@ use crate::auth;
 use crate::billing::invoices::Sum;
 use crate::error::{Error, Result};
 use crate::people::like;
+use crate::schedule::time;
 
 pub(crate) const GUESS: &str = "EXPLAIN (FORMAT JSON) SELECT 1";
 /// So many rows are quickly sorted.
@@ -273,7 +275,7 @@ pub struct Asked {
     currency: Option<String>,
     /// The currencies of these clubs, the one most clubs use last.
     currencies: Vec<String>,
-    zone: String,
+    zone: Zone,
     today: NaiveDate,
     found: Option<serde_json::Value>,
     after: Option<Line>,
@@ -486,7 +488,7 @@ impl List {
         let clubs = at.as_ref().or(mine.as_ref());
         // Hours are read on the clock most of these clubs go by. Today is the day all of them have reached, as in `platform.today`.
         let (zone, today): (String, NaiveDate) = sqlx::query_as(
-            "SELECT coalesce(mode() WITHIN GROUP (ORDER BY time_zone), 'UTC'), coalesce(min((now() AT TIME ZONE time_zone)::date), platform.today(NULL))
+            "SELECT coalesce(mode() WITHIN GROUP (ORDER BY time_zone), 'UTC'), coalesce(min(platform.local(now(), zone_moments, zone_offsets)::date), platform.today(NULL))
              FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1)",
         )
         .bind(clubs)
@@ -548,7 +550,7 @@ impl List {
             apart,
             currency,
             currencies,
-            zone,
+            zone: Zone::of_club(&zone),
             today,
             found: None,
             after,
@@ -737,7 +739,7 @@ impl Asked {
                     q.push(sql).push(") ").push(how).push(" (").push_bind(*d);
                 }
                 Test::Moment(sql, how, d) => {
-                    q.push(sql).push(") ").push(how).push(" (").push_bind(*d).push("::timestamp AT TIME ZONE ").push_bind(self.zone.clone());
+                    q.push(sql).push(") ").push(how).push(" (").push_bind(time::span(self.zone, *d, *d).0);
                 }
                 Test::Some(sql) => self.part(q, sql, None::<&i64>),
                 Test::Yes(sql, yes) => {
@@ -840,8 +842,9 @@ impl Asked {
         match (by.type_name, by.down) {
             // Down to the end of that day.
             ("timestamptz", down) => {
-                q.push(if down { " >= (CAST(" } else { " < (CAST(" }).push_bind(value.to_string());
-                q.push(if down { " AS date) + 1)" } else { " AS date))" }).push("::timestamp AT TIME ZONE ").push_bind(self.zone.clone());
+                let day = value.parse().map_err(|_| Error::invalid("starts", format!("{value} is not a day like 2030-01-31.")))?;
+                let (begins, ends) = time::span(self.zone, day, day);
+                q.push(if down { " >= " } else { " < " }).push_bind(if down { ends } else { begins });
             }
             (name, down) => {
                 q.push(if down { " > CAST(" } else { " < CAST(" }).push_bind(value.to_string()).push(" AS ").push(name).push(")");

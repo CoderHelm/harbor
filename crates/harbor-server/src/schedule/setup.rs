@@ -168,7 +168,7 @@ pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<Schedul
     let mut db = app.pool.acquire().await?;
     let kinds = |table: &str| crate::db::fixed(format!("SELECT code, name FROM bookings.{table} ORDER BY name"));
     let busiest_club_id = sqlx::query_scalar(
-        "SELECT c.id FROM platform.club c LEFT JOIN bookings.session s ON s.club_id = c.id AND s.on_date = (now() AT TIME ZONE c.time_zone)::date AND s.state <> 'cancelled'
+        "SELECT c.id FROM platform.club c LEFT JOIN bookings.session s ON s.club_id = c.id AND s.on_date = platform.local(now(), c.zone_moments, c.zone_offsets)::date AND s.state <> 'cancelled'
          WHERE $1::uuid[] IS NULL OR c.id = ANY($1) GROUP BY c.id, c.name ORDER BY count(s.id) DESC, c.name, c.id LIMIT 1",
     )
     .bind(&clubs)

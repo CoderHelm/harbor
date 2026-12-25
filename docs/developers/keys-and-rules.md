@@ -102,7 +102,7 @@ do {
 
 - An **amount** is a whole number in the smallest unit of its currency, in a field that ends in `_minor`. `12900` with `USD` is 129 dollars.
 - A **date** such as a birth date is `2030-01-31`, without a time.
-- A **time** is in UTC, such as `2030-01-15T14:00:00Z`. Classes also have `starts_local`, the time on the club's own clock.
+- A **time** is in UTC, such as `2030-01-15T14:00:00Z`. Classes also have `starts_local`, the time on the club's own clock. To turn another time into the club's own, use `GET /v1/clubs/clocks` and not the time zones of your own software, which may be older.
 - An **id** is a UUID. A field without a value is `null`.
 
 ## OpenAPI description

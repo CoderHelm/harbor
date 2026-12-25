@@ -133,7 +133,7 @@ pub struct Rental {
 }
 
 const RENTAL: &str = "SELECT r.id, r.space_id, s.name AS space, s.club_id, c.name AS club, r.person_id, p.first_name || ' ' || p.last_name AS person, r.purpose, r.people,
-     to_char(r.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, (extract(epoch FROM r.ends_at - r.starts_at) / 60)::int AS minutes, r.state, r.answer,
+     to_char(platform.local(r.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, (extract(epoch FROM r.ends_at - r.starts_at) / 60)::int AS minutes, r.state, r.answer,
      r.created_at, r.state = 'asked' AND EXISTS (SELECT 1 FROM bookings.space_use u WHERE u.live AND u.space_id = r.space_id AND u.during && tstzrange(r.starts_at, r.ends_at)) AS taken
    FROM bookings.rental_request r JOIN bookings.space s ON s.id = r.space_id JOIN platform.club c ON c.id = s.club_id JOIN people.person p ON p.id = r.person_id";
 

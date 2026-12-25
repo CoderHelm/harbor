@@ -289,7 +289,7 @@ impl Asked {
         let sees = |club: Uuid| seen.iter().any(|(_, reach)| reaches(reach, club));
         let only = scope(tx, wanted, sees).await?;
         let mut clubs: Vec<Club> = sqlx::query_as(
-            "SELECT c.id, c.name, c.country::text AS country, c.state, (now() AT TIME ZONE c.time_zone)::date AS today, (c.created_at AT TIME ZONE c.time_zone)::date AS since,
+            "SELECT c.id, c.name, c.country::text AS country, c.state, platform.local(now(), c.zone_moments, c.zone_offsets)::date AS today, platform.local(c.created_at, c.zone_moments, c.zone_offsets)::date AS since,
                (SELECT min(starts_on) FROM memberships.membership WHERE club_id = c.id AND void_from IS NULL) AS first_joined,
                (SELECT min(on_date) FROM bookings.session WHERE club_id = c.id) AS first_class
              FROM platform.club c WHERE $1::uuid IS NULL OR c.id = $1 ORDER BY lower(c.name), c.id",

@@ -316,6 +316,7 @@ export const REFERENCE = [
   { name: "Clubs and activity", resources: [
     { slug: "clubs", name: "Clubs", object: "Club", about: "The clubs of an install.", routes: [
       ["listClubs", "List clubs", "Lists the clubs."],
+      ["listClubClocks", "List the clocks of clubs", "Lists the time zones your clubs go by, with every change of the clock."],
       ["pageClubs", "List clubs by page", "Returns one page of the clubs with how each of them stands, with the filters and the order you ask for."],
       ["markClubs", "Get places in the list of clubs", "Returns about a hundred places spread over the list of clubs, to jump to."],
       ["findClub", "Find a club to choose", "Returns the few clubs that match what was typed, for a field where one is chosen."],
@@ -565,6 +566,7 @@ export const REFERENCE = [
       ["health", "Check health", "Returns whether Harbor and its database answer."],
       ["ready", "Check that Harbor is ready", "Returns whether Harbor can read its database, for a program that asks every minute. The answer is up to five seconds old, and is `503` when it cannot. It says nothing else."],
       ["readUpdates", "Get updates", "Returns where the install stands with updates."],
+      ["listClocksMended", "List times put right", "Lists classes and other saved times that were put right when the rules of a time zone changed."],
       ["startUpdate", "Start an update"],
       ["readHelp", "Get support access", "Returns whether support is let in."],
       ["allowHelp", "Allow support access", "Lets support in for some hours. It can read and change nothing."],

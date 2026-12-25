@@ -730,7 +730,7 @@ async fn taught(db: &mut PgConnection, q: &Period) -> Result<Vec<Taught>> {
     }
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT i.id AS instructor_id, i.name AS instructor, s.id AS session_id, coalesce(s.title, o.name, a.name) AS name, st.role,
-           to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, m.minutes, (SELECT count(*) FROM bookings.booking WHERE session_id = s.id AND state = 'attended') AS came,
+           to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, m.minutes, (SELECT count(*) FROM bookings.booking WHERE session_id = s.id AND state = 'attended') AS came,
            st.pay_basis AS basis, st.pay_minor AS rate_minor, {PAY} AS amount_minor,
            st.pay_currency::text AS currency
          FROM bookings.session_staff st JOIN bookings.session s ON s.id = st.session_id JOIN bookings.instructor i ON i.id = st.instructor_id JOIN bookings.activity a ON a.id = s.activity_id
@@ -889,7 +889,7 @@ pub struct QualificationException {
 pub async fn exceptions(State(app): State<App>, caller: Caller) -> Result<Json<Vec<QualificationException>>> {
     let clubs = caller.clubs("schedule.read")?;
     let rows = sqlx::query_as(
-        "SELECT s.id AS session_id, coalesce(s.title, a.name) AS name, c.name AS club, to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
+        "SELECT s.id AS session_id, coalesce(s.title, a.name) AS name, c.name AS club, to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
            i.id AS instructor_id, i.name AS instructor, st.reason
          FROM bookings.session_staff st JOIN bookings.session s ON s.id = st.session_id JOIN bookings.instructor i ON i.id = st.instructor_id
          JOIN bookings.activity a ON a.id = s.activity_id JOIN platform.club c ON c.id = s.club_id

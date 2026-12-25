@@ -283,7 +283,7 @@ pub async fn report_members(State(app): State<App>, caller: Caller, Query(q): Qu
     let mut tx = moment(&app).await?;
     let only = scope(&mut tx, q.scope.as_deref(), |club| reaches(&reach, club)).await?;
     let clubs: Vec<(Uuid, String, NaiveDate)> =
-        sqlx::query_as("SELECT id, name, (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE $1::uuid IS NULL OR id = $1")
+        sqlx::query_as("SELECT id, name, platform.local(now(), zone_moments, zone_offsets)::date FROM platform.club WHERE $1::uuid IS NULL OR id = $1")
             .bind(only)
             .fetch_all(&mut *tx)
             .await?;

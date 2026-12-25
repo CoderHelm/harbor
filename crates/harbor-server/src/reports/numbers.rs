@@ -87,8 +87,8 @@ pub static NUMBERS: [Number; 3] = [
             CROSS JOIN LATERAL (SELECT coalesce((SELECT (t.details ->> 'from_club')::uuid FROM memberships.membership_change t
               WHERE t.membership_id = m.id AND t.kind = 'transfer_club' AND t.state = 'done' AND t.settled_at > c.made_at ORDER BY t.number LIMIT 1), m.club_id) AS club_id
               FROM memberships.membership m WHERE m.id = c.membership_id OFFSET 0) at
-            CROSS JOIN LATERAL (SELECT time_zone FROM platform.club WHERE id = at.club_id OFFSET 0) k
-            WHERE (c.made_at AT TIME ZONE k.time_zone)::date = d.day AND at.club_id = ANY($1)
+            CROSS JOIN LATERAL (SELECT zone_moments, zone_offsets FROM platform.club WHERE id = at.club_id OFFSET 0) k
+            WHERE platform.local(c.made_at, k.zone_moments, k.zone_offsets)::date = d.day AND at.club_id = ANY($1)
             ORDER BY c.membership_id, d.day, c.number DESC",
     },
     Number {

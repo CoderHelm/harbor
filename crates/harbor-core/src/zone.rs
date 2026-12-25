@@ -44,6 +44,11 @@ static NOW: LazyLock<RwLock<&'static Rules>> = LazyLock::new(|| {
     RwLock::new(Box::leak(Box::new(rules)))
 });
 
+/// Up to here zones-before.txt says what the clocks showed: 2031-01-01.
+const BEFORE_ENDS: i64 = 1_924_992_000;
+
+static BEFORE: LazyLock<Rules> = LazyLock::new(|| Rules::read(include_str!("zones-before.txt")).expect("zones-before.txt is read by a test"));
+
 /// The rules this program goes by.
 pub fn rules() -> &'static Rules {
     *NOW.read().unwrap_or_else(PoisonError::into_inner)
@@ -125,6 +130,14 @@ impl Zone {
     /// with any other clock would be a worse one.
     pub fn of_club(name: &str) -> Self {
         name.parse().unwrap_or_else(|e: Unknown| panic!("{e}"))
+    }
+
+    /// The clock Harbor went by for this zone before it had rules of its own. After 2030 it is the same as this one.
+    pub fn before(self) -> (Vec<i64>, Vec<i32>) {
+        let Some(Zone(was)) = BEFORE.zones.get(self.name()) else { return (self.0.moments.clone(), self.0.offsets.clone()) };
+        let later = self.0.moments.partition_point(|m| *m < BEFORE_ENDS);
+        let then = std::iter::once(&BEFORE_ENDS).chain(&self.0.moments[later..]);
+        (was.moments.iter().chain(then).copied().collect(), was.offsets.iter().chain(&self.0.offsets[later..]).copied().collect())
     }
 
     pub fn name(&self) -> &'static str {
@@ -255,6 +268,28 @@ mod tests {
         assert_eq!(shown("Africa/Casablanca", "2027-01-15T18:00:00Z"), "2027-01-15T18:00 +00:00");
         assert_eq!(shown("America/New_York", "2027-01-15T18:00:00Z"), "2027-01-15T13:00 -05:00");
         assert_eq!(shown("Asia/Kathmandu", "2027-01-15T18:00:00Z"), "2027-01-15T23:45 +05:45");
+    }
+
+    #[test]
+    fn what_harbor_went_by_before_is_known() {
+        let at = |name: &str, moment: &str| {
+            let (moments, offsets) = zone(name).before();
+            assert_eq!(offsets.len(), moments.len() + 1);
+            assert!(moments.is_sorted_by(|a, b| a < b), "{name}");
+            let moment = moment.parse::<DateTime<Utc>>().unwrap().timestamp();
+            offsets[moments.partition_point(|m| *m <= moment)] / 3600
+        };
+        assert_eq!((at("America/Vancouver", "2027-01-15T18:00:00Z"), at("America/Vancouver", "2027-07-15T18:00:00Z")), (-8, -7));
+        assert_eq!((at("America/Winnipeg", "2027-01-15T18:00:00Z"), at("America/Winnipeg", "2031-01-15T18:00:00Z")), (-6, -5));
+        assert_eq!((at("Africa/Casablanca", "2027-01-15T18:00:00Z"), at("Africa/Casablanca", "2027-02-15T18:00:00Z")), (1, 0));
+        for name in ["America/New_York", "Europe/Madrid", "Australia/Sydney", "Asia/Tokyo"] {
+            for month in ["2026-12", "2027-07", "2030-12", "2032-07"] {
+                let moment = format!("{month}-15T18:00:00Z");
+                let now = zone(name).offset_from_utc_datetime(&moment.parse::<DateTime<Utc>>().unwrap().naive_utc()).fix().local_minus_utc() / 3600;
+                assert_eq!(at(name, &moment), now, "{name} {moment}");
+            }
+        }
+        assert!(rules().zones().filter(|z| BEFORE.zones.contains_key(z.name())).count() > 590);
     }
 
     #[test]

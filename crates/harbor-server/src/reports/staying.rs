@@ -70,10 +70,11 @@ pub async fn report_staying(State(app): State<App>, caller: Caller, Query(q): Qu
     let reach = may(&caller, "memberships.read")?;
     let mut tx = moment(&app).await?;
     let only = scope(&mut tx, q.scope.as_deref(), |club| reaches(&reach, club)).await?;
-    let clubs: Vec<(Uuid, NaiveDate)> = sqlx::query_as("SELECT id, (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE $1::uuid IS NULL OR id = $1")
-        .bind(only)
-        .fetch_all(&mut *tx)
-        .await?;
+    let clubs: Vec<(Uuid, NaiveDate)> =
+        sqlx::query_as("SELECT id, platform.local(now(), zone_moments, zone_offsets)::date FROM platform.club WHERE $1::uuid IS NULL OR id = $1")
+            .bind(only)
+            .fetch_all(&mut *tx)
+            .await?;
     let clubs: Vec<_> = clubs.into_iter().filter(|(id, _)| reaches(&reach, *id)).collect();
     // The last day that is over at all of them.
     let over = clubs.iter().map(|c| c.1).min().unwrap_or_else(|| Utc::now().date_naive()) - Days::new(1);

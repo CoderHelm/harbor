@@ -1,10 +1,31 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api, { ask } from "../api";
-import { ago } from "../format";
-import { Button, Facts, Failed, Loading, Now, Page, Section } from "../ui";
+import { ago, date, hour, many } from "../format";
+import { Button, Facts, Failed, List, Loading, Now, Page, Section } from "../ui";
 
 const FEW = 5;
 const some = (clubs: string[]) => clubs.length > FEW + 1 ? `${clubs.slice(0, FEW).join(", ")} and ${clubs.length - FEW} other clubs` : clubs.join(", ");
+
+const kinds: Record<string, string> = { session: "Class", hold: "Closure", rental: "Request to rent", away: "Coach away", sign_up: "Sign up opens" };
+const at = (local: string) => `${date(local.slice(0, 10))}, ${hour(local.slice(11))}`;
+
+/** What was planned ahead when the rules of a time zone changed. There is nothing to say most of the time. */
+function PutRight() {
+  const q = useQuery({ queryKey: ["updates", "clocks"], queryFn: () => ask(api.GET("/v1/updates/clocks")) });
+  if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
+  if (!q.data?.items.length) return null;
+  const { items, moved, stay } = q.data;
+  return (
+    <Section title="After a time zone changed">
+      <p className="quiet">{moved > 0 && `${many(moved, "class or other plan", "classes and other plans")} kept the hour ${moved === 1 ? "it was" : "they were"} planned for. `}{stay > 0 && `${many(stay, "plan")} could not be moved, because something else is there. Change ${stay === 1 ? "it" : "them"} by hand.`}</p>
+      <List headed label="Plans after a time zone changed" first="Plan" rows={items} id={(c) => c.id} name={(c) => c.name} sub={(c) => [kinds[c.kind] ?? c.kind, c.club].join(", ")} to={(c) => (c.kind === "session" ? `/schedule?day=${c.at_local.slice(0, 10)}&class=${c.record_id}` : "/schedule")} columns={[
+        { name: "Planned for", cell: (c) => at(c.at_local) },
+        { name: "Status", phone: true, cell: (c) => (c.stays ? <span className="stands">Now at {at(c.without_local)}</span> : c.needs_coach ? <span className="stands">Needs a coach</span> : "Kept its hour") },
+      ]} />
+      {items.length < moved + stay && <p className="quiet">These are the newest {items.length}.</p>}
+    </Section>
+  );
+}
 
 export function Updates() {
   const client = useQueryClient();
@@ -26,6 +47,7 @@ export function Updates() {
           <Section title="Version">
             <Facts rows={[["Running", u.running], ["Last checked", u.checked_at && ago(u.checked_at)], ["Time zones", u.time_zones && `Rules of ${u.time_zones.release}`], ["How", u.can_update ? "Harbor looks for a new release every hour." : "It runs outside AWS. Get a newer release and start it again. Your data stays where it is."]]} />
           </Section>
+          <PutRight />
           {newer && u.state !== "updating" && (
             <Section title={`New in ${newer.version}`}>
               {newer.notes && <p className="release">{newer.notes}</p>}

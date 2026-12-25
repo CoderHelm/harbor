@@ -4,7 +4,7 @@
 mod billing_help;
 mod common;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{read_dir, read_to_string};
 use std::path::{Path, PathBuf};
 
@@ -196,30 +196,6 @@ async fn nothing_in_the_database_asks_postgresql_for_a_zone(pool: PgPool) {
     );
 }
 
-/// Where PostgreSQL is still asked for a time zone by its name, and how often. These only list and show. Take a line away
-/// when its file is done, and never add one: write platform.local(at, c.zone_moments, c.zone_offsets) or platform.moment(at, ...).
-const STILL_ASKED: &[(&str, usize)] = &[
-    ("src/content/published.rs", 2),
-    ("src/demo_large.sql", 2),
-    ("src/lists.rs", 3),
-    ("src/moves/after.rs", 8),
-    ("src/moves/classes.rs", 1),
-    ("src/moves/mod.rs", 1),
-    ("src/reports/attendance.rs", 2),
-    ("src/reports/coaches.rs", 1),
-    ("src/reports/members.rs", 1),
-    ("src/reports/numbers.rs", 1),
-    ("src/reports/overview.rs", 2),
-    ("src/reports/rows.rs", 2),
-    ("src/reports/staying.rs", 1),
-    ("src/schedule/bookings.rs", 2),
-    ("src/schedule/cover.rs", 1),
-    ("src/schedule/holds.rs", 1),
-    ("src/schedule/instructors.rs", 2),
-    ("src/schedule/sessions.rs", 3),
-    ("src/schedule/setup.rs", 1),
-];
-
 fn files(folder: &Path, out: &mut Vec<PathBuf>) {
     for entry in read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
@@ -228,13 +204,13 @@ fn files(folder: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn nothing_new_asks_postgresql_for_a_zone() {
+fn nothing_asks_postgresql_for_a_zone() {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut all = Vec::new();
     for folder in ["src", "migrations", "../harbor-core/src"] {
         files(&here.join(folder), &mut all);
     }
-    let mut found = BTreeMap::new();
+    let mut asks = Vec::new();
     for path in all {
         let name = path.strip_prefix(here).unwrap().display().to_string();
         // A step that was applied is never changed. The step that brings the rules asks for the last time.
@@ -242,23 +218,16 @@ fn nothing_new_asks_postgresql_for_a_zone() {
             continue;
         }
         let text = read_to_string(&path).unwrap_or_default().to_uppercase();
-        let asked = text.matches("AT TIME ZONE").count() - text.matches("AT TIME ZONE 'UTC'").count()
-            + text.matches("CHRONO_TZ").count()
-            + text.matches("PG_TIMEZONE").count();
-        if asked > 0 {
-            found.insert(name, asked);
+        for (n, line) in text.lines().enumerate() {
+            let line = line.replace("AT TIME ZONE 'UTC'", "");
+            if ["AT TIME ZONE", "CHRONO_TZ", "PG_TIMEZONE"].iter().any(|word| line.contains(word)) {
+                asks.push(format!("{name}:{}", n + 1));
+            }
         }
     }
-    let known: BTreeMap<String, usize> = STILL_ASKED.iter().map(|(n, k)| (n.to_string(), *k)).collect();
-    let names: BTreeSet<&String> = found.keys().chain(known.keys()).collect();
-    let other: Vec<String> = names
-        .into_iter()
-        .filter(|n| found.get(*n) != known.get(*n))
-        .map(|n| format!("{n}: {} times, and {} in the list", found.get(n).unwrap_or(&0), known.get(n).unwrap_or(&0)))
-        .collect();
     assert!(
-        other.is_empty(),
-        "What PostgreSQL knows of a time zone may be older than what Harbor knows. Go by the lists of the club, and make STILL_ASKED in tests/zone_rules.rs shorter where a file is done:\n{}",
-        other.join("\n")
+        asks.is_empty(),
+        "What PostgreSQL knows of a time zone may be older than what Harbor knows. Write platform.local(at, c.zone_moments, c.zone_offsets) or platform.moment(at, ...):\n{}",
+        asks.join("\n")
     );
 }

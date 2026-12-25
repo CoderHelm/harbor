@@ -54,6 +54,8 @@ Countries change their clocks, sometimes with a few weeks' notice. Harbor carrie
 
 Until an install is updated, both go on with the rules they have. If your country announces a change, install the newest release before the day it takes effect. Otherwise Harbor is off by the difference from that day on: days begin at the wrong time, and so do bills and classes.
 
+What you planned keeps its hour. A class at 18:00 is still at 18:00 after the rules change, and so are closures, requests to rent a room, the time a coach is away and the day sign up opens. Nobody is told, because the hour they know is the same. Classes that another system runs are left to that system. Bills and freezes go by the day, so they do not move. **Updates** lists what was put right. A coach who teaches somewhere else at that time comes off the class, and it counts as one that needs a coach. What cannot be moved, because its room is taken, stays where it is. Both stand at the top of the list until you change them.
+
 Once an hour Harbor compares the clock of every club in the program and in the database. If they do not agree, the page names them, you get the alarm `zone_rules`, and nothing is billed at those clubs until they do. Installing the newest update brings them together again. If there is none, [open an issue](https://github.com/CoderHelm/harbor/issues).
 
 ## Failed updates

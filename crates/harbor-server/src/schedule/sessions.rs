@@ -81,7 +81,7 @@ pub struct Session {
 }
 
 pub const SESSION: &str = "SELECT s.id, s.activity_id, a.group_id, a.kind, coalesce(s.title, o.name, a.name) AS name, s.club_id, s.space_id, sp.name AS space, s.pattern_id,
-     s.offering_id, s.part_id, s.title, s.starts_at, s.ends_at, to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, s.on_date,
+     s.offering_id, s.part_id, s.title, s.starts_at, s.ends_at, to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, s.on_date,
      (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes, s.turnover_minutes, s.capacity, s.waitlist_size, s.taken, s.waiting, s.state,
      s.cancel_reason, s.note, s.home_team_id, s.away_team_id, s.home_score, s.away_score, s.version,
      s.home_team_id IS NULL AND (a.kind NOT IN ('league', 'open_time') OR a.qualification_id IS NOT NULL) AS needs_coach,
@@ -788,21 +788,20 @@ pub async fn timetable(State(app): State<App>, caller: Caller, Query(q): Query<S
         .fetch_all(&mut *db)
         .await?;
     let holds = sqlx::query_as(
-        "SELECT h.id, h.space_id, sp.name AS space, h.kind, k.name AS kind_name, h.title, to_char(h.starts_at AT TIME ZONE $4, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
+        "SELECT h.id, h.space_id, sp.name AS space, h.kind, k.name AS kind_name, h.title, to_char(platform.local(h.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
            (extract(epoch FROM h.ends_at - h.starts_at) / 60)::int AS minutes
-         FROM bookings.space_hold h JOIN bookings.space sp ON sp.id = h.space_id JOIN bookings.hold_kind k ON k.code = h.kind
+         FROM bookings.space_hold h JOIN bookings.space sp ON sp.id = h.space_id JOIN bookings.hold_kind k ON k.code = h.kind JOIN platform.club c ON c.id = sp.club_id
          WHERE sp.club_id = $1 AND h.removed_at IS NULL AND h.starts_at < $3 AND h.ends_at > $2 ORDER BY h.starts_at, h.id",
     )
     .bind(q.club_id)
     .bind(from)
     .bind(to)
-    .bind(site.zone.name())
     .fetch_all(&mut *db)
     .await?;
     let busy = sqlx::query_as(
-        "SELECT u.instructor_id, to_char(lower(u.during) AT TIME ZONE $4, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
+        "SELECT u.instructor_id, to_char(platform.local(lower(u.during), here.zone_moments, here.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
            (extract(epoch FROM upper(u.during) - lower(u.during)) / 60)::int AS minutes, c.name AS club
-         FROM bookings.instructor_use u LEFT JOIN bookings.session_staff st ON st.id = u.source_id LEFT JOIN bookings.session s ON s.id = st.session_id
+         FROM bookings.instructor_use u JOIN platform.club here ON here.id = $1 LEFT JOIN bookings.session_staff st ON st.id = u.source_id LEFT JOIN bookings.session s ON s.id = st.session_id
          LEFT JOIN platform.club c ON c.id = s.club_id
          WHERE u.live AND u.during && tstzrange($2, $3) AND s.club_id IS DISTINCT FROM $1
            AND EXISTS (SELECT 1 FROM bookings.instructor_club WHERE instructor_id = u.instructor_id AND club_id = $1 AND live) ORDER BY lower(u.during)",
@@ -810,7 +809,6 @@ pub async fn timetable(State(app): State<App>, caller: Caller, Query(q): Query<S
     .bind(q.club_id)
     .bind(from)
     .bind(to)
-    .bind(site.zone.name())
     .fetch_all(&mut *db)
     .await?;
     let (planned, open_covers, open_rentals) = sqlx::query_as(

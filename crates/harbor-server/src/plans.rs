@@ -28,6 +28,24 @@ pub async fn clubs(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Cl
     Ok(Json(sqlx::query_as(sql).bind(caller.any_clubs()).fetch_all(&app.pool).await?))
 }
 
+/// The clock of a time zone, by the rules Harbor goes by.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct ClubClock {
+    pub time_zone: String,
+    /// When the clock changes, in seconds since 1970.
+    pub moments: Vec<i64>,
+    /// Seconds from UTC: the first is before every moment, and each of the others from its moment on.
+    pub offsets: Vec<i32>,
+}
+
+/// The clocks your clubs go by, each once. Use them to show a time at a club, since what your own software knows of time zones may be older.
+#[utoipa::path(get, path = "/v1/clubs/clocks", operation_id = "listClubClocks", tag = "Clubs", responses((status = 200, body = [ClubClock])))]
+pub async fn clocks(State(app): State<App>, caller: Caller) -> Result<Json<Vec<ClubClock>>> {
+    let sql = "SELECT DISTINCT ON (time_zone) time_zone, ARRAY(SELECT extract(epoch FROM m)::bigint FROM unnest(zone_moments) WITH ORDINALITY x(m, n) ORDER BY n) AS moments, zone_offsets AS offsets
+               FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1) ORDER BY time_zone, id";
+    Ok(Json(sqlx::query_as(sql).bind(caller.any_clubs()).fetch_all(&app.pool).await?))
+}
+
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewClub {
     pub name: String,

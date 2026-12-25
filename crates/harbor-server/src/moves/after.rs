@@ -38,7 +38,7 @@ pub(crate) async fn left(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<
         left.push(format!("{looked} of the {DAYS} daily checks are done."));
     }
     let (from, today): (NaiveDate, NaiveDate) =
-        sqlx::query_as("SELECT ($2::timestamptz AT TIME ZONE time_zone)::date, platform.today(id) FROM platform.club WHERE id = $1")
+        sqlx::query_as("SELECT platform.local($2::timestamptz, zone_moments, zone_offsets)::date, platform.today(id) FROM platform.club WHERE id = $1")
             .bind(about.club()?)
             .bind(since)
             .fetch_one(&mut *db)
@@ -98,10 +98,10 @@ pub async fn days(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let (Some(club), Some(since)) = (about.club_id, about.switched_at) else { return Ok(Json(Vec::new())) };
     let rows = sqlx::query_as(
         "SELECT d::date AS day,
-           (SELECT count(DISTINCT s.staff_user_id) FROM platform.staff_session s WHERE (s.created_at AT TIME ZONE c.time_zone)::date = d::date) AS staff,
-           (SELECT count(*) FROM platform.audit_log a WHERE (a.occurred_at AT TIME ZONE c.time_zone)::date = d::date AND a.person_id IN (SELECT person_id FROM platform.club_people($1))) AS changes,
-           (SELECT count(*) FROM platform.incoming_change i WHERE i.club_id = $1 AND (i.first_at AT TIME ZONE c.time_zone)::date = d::date) AS incoming, m.note, m.actor ->> 'name' AS looked_by
-         FROM platform.club c CROSS JOIN LATERAL generate_series(($2::timestamptz AT TIME ZONE c.time_zone)::date, (now() AT TIME ZONE c.time_zone)::date, interval '1 day') d
+           (SELECT count(DISTINCT s.staff_user_id) FROM platform.staff_session s WHERE platform.local(s.created_at, c.zone_moments, c.zone_offsets)::date = d::date) AS staff,
+           (SELECT count(*) FROM platform.audit_log a WHERE platform.local(a.occurred_at, c.zone_moments, c.zone_offsets)::date = d::date AND a.person_id IN (SELECT person_id FROM platform.club_people($1))) AS changes,
+           (SELECT count(*) FROM platform.incoming_change i WHERE i.club_id = $1 AND platform.local(i.first_at, c.zone_moments, c.zone_offsets)::date = d::date) AS incoming, m.note, m.actor ->> 'name' AS looked_by
+         FROM platform.club c CROSS JOIN LATERAL generate_series(platform.local($2::timestamptz, c.zone_moments, c.zone_offsets)::date, platform.local(now(), c.zone_moments, c.zone_offsets)::date, interval '1 day') d
          LEFT JOIN platform.move_day m ON m.move_id = $3 AND m.day = d::date WHERE c.id = $1 ORDER BY 1 LIMIT 60",
     )
     .bind(club)
@@ -128,7 +128,7 @@ pub async fn look(State(app): State<App>, caller: Caller, Path((id, day)): Path<
     let about = hold(tx, &caller, "imports.run", id).await?;
     let fits: bool = match (about.state.as_str(), about.club_id, about.switched_at) {
         ("switched", Some(club), Some(since)) => sqlx::query_scalar(
-            "SELECT $2::date BETWEEN ($3::timestamptz AT TIME ZONE time_zone)::date AND (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE id = $1",
+            "SELECT $2::date BETWEEN platform.local($3::timestamptz, zone_moments, zone_offsets)::date AND platform.local(now(), zone_moments, zone_offsets)::date FROM platform.club WHERE id = $1",
         )
         .bind(club)
         .bind(day)

@@ -53,7 +53,7 @@ pub struct TimeZones {
     pub unsure: Vec<String>,
 }
 
-fn staff_only(caller: &Caller) -> Result<()> {
+pub(crate) fn staff_only(caller: &Caller) -> Result<()> {
     match caller {
         Caller::Staff { .. } => caller.need("settings.manage"),
         Caller::Key { .. } => Err(Error::forbidden("Updates are for staff, and a key cannot see or start them.")),

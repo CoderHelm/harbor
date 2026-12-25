@@ -1,7 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { Link, Navigate } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { useClub } from "../club";
+import { useClub, useToday } from "../club";
 import { count, many, month } from "../format";
 import { HOSTED } from "../hosting";
 import { useClubAsked } from "../scope";
@@ -13,24 +13,24 @@ import { Largest, NobodyCharges } from "./billing/nobody";
 import { FirstSteps } from "./team";
 import { known, problemOf, useOverview } from "./people";
 
-const title = () => new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" }).format(new Date());
+const heading = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
 
 /** What the club stands at, who needs something, and what was done last. */
 export function Today() {
-  const { id } = useClub(), asked = useClubAsked();
+  const { id } = useClub(), asked = useClubAsked(), title = heading.format(new Date(`${useToday()}T00:00:00Z`));
   const q = useOverview(id);
   const session = useSession().data;
   // Asked for at once and not after the numbers, so the page fills in one go.
   const logs = may(session, ["audit.read"]);
   const log = useQuery({ ...latest, enabled: logs });
   if (asked) return <Navigate to="/" replace />;
-  if (q.error) return <Page title={title()}><Failed error={q.error} again={() => q.refetch()} /></Page>;
-  if (!q.data || (logs && log.isPending)) return <Page title={title()} about={<span className="soon" aria-hidden="true" />}><Section title="Needs attention"><Loading rows={5} low /></Section></Page>;
+  if (q.error) return <Page title={title}><Failed error={q.error} again={() => q.refetch()} /></Page>;
+  if (!q.data || (logs && log.isPending)) return <Page title={title} about={<span className="soon" aria-hidden="true" />}><Section title="Needs attention"><Loading rows={5} low /></Section></Page>;
   const { totals, clubs, months } = q.data;
   if (HOSTED && (!clubs.length || (!totals.people && may(session, ["settings.manage"])))) return <FirstSteps clubs={clubs.length} />;
   if (!clubs.length) {
     return (
-      <Page title={title()}>
+      <Page title={title}>
         <Empty title="Nothing here yet" action={<div className="actions"><LinkButton kind="main" to="/move">Move your data in</LinkButton>{may(session, ["settings.manage"]) && <LinkButton to="/settings/clubs/new">Add a club</LinkButton>}</div>}>Bring your clubs, people and memberships from your old system. Nothing is saved until you have checked it. Or start with an empty club.</Empty>
       </Page>
     );
@@ -38,7 +38,7 @@ export function Today() {
   const one = clubs.find((c) => c.id === id);
   const now = one ?? totals;
   return (
-    <Page title={title()} about={`${count(now.active)} active and ${count(now.frozen)} frozen memberships ${one ? `at ${one.name}` : `in ${many(clubs.length, "club")}`}.`}>
+    <Page title={title} about={`${count(now.active)} active and ${count(now.frozen)} frozen memberships ${one ? `at ${one.name}` : `in ${many(clubs.length, "club")}`}.`}>
       <Largest clubs={q.data.nobody_charges.filter((n) => !id || n.club_id === id)} size={(n) => n.memberships} most={1} each={(n) => <NobodyCharges key={n.club_id} of={n} />} />
       <Attention needs={q.data.attention} />
       {one ? logs && <div className="tight"><Latest q={log} /></div> : (

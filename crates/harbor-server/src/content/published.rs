@@ -77,7 +77,7 @@ async fn now(db: &mut PgConnection, club: Option<Uuid>) -> Result<Now> {
         None => today(db, &[]).await?,
     };
     let left: f64 = sqlx::query_scalar(
-        "SELECT coalesce(min(extract(epoch FROM ((now() AT TIME ZONE time_zone)::date + 1)::timestamp - (now() AT TIME ZONE time_zone))), 60)::float8 FROM platform.club WHERE $1::uuid IS NULL OR id = $1",
+        "SELECT coalesce(min(extract(epoch FROM (platform.local(now(), zone_moments, zone_offsets)::date + 1)::timestamp - platform.local(now(), zone_moments, zone_offsets))), 60)::float8 FROM platform.club WHERE $1::uuid IS NULL OR id = $1",
     )
     .bind(club)
     .fetch_one(&mut *db)

@@ -1,3 +1,4 @@
+import { wall } from "./zone";
 const plain = new Intl.NumberFormat();
 export const count = (n: number) => plain.format(n);
 export const many = (n: number, one: string, more = `${one}s`) => `${count(n)} ${n === 1 ? one : more}`;
@@ -22,16 +23,16 @@ const monthAlone = new Intl.DateTimeFormat(undefined, { month: "long", timeZone:
 export const monthName = (text: string) => (text.slice(0, 4) === today().slice(0, 4) ? monthAlone : monthLong).format(day(text));
 
 /** The year is left out when it is this one, and no line breaks inside the time. */
-function sayMoment(text: string, timeZone?: string) {
-  const at = new Date(text), year = (d: Date) => d.toLocaleDateString("en", { year: "numeric", timeZone });
-  const parts = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, ...(year(at) !== year(new Date()) && { year: "numeric" }) }).formatToParts(at);
+function sayMoment(at: Date, now: Date, timeZone?: string) {
+  const year = (d: Date) => d.toLocaleDateString("en", { year: "numeric", timeZone });
+  const parts = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, ...(year(at) !== year(now) && { year: "numeric" }) }).formatToParts(at);
   const time = parts.findIndex((p) => p.type === "hour");
   return parts.map((p, n) => (n > time ? p.value.replace(/\s/g, "\u00a0") : p.value)).join("");
 }
 /** A moment by the clock of this device. */
-export const moment = (text: string) => sayMoment(text);
+export const moment = (text: string) => sayMoment(new Date(text), new Date());
 /** A moment by the clock of a club. */
-export const momentIn = (text: string, timeZone: string) => sayMoment(text, timeZone);
+export const momentIn = (text: string, zone: string) => sayMoment(wall(Date.parse(text), zone), wall(Date.now(), zone), "UTC");
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 export function ago(text: string) {
@@ -114,9 +115,9 @@ export const hour = (text: string) => hourOf.format(new Date(`1970-01-01T${text}
 const hourOf = new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone: "UTC" });
 
 /** The day it is by the clock of a club, as 2030-01-31. */
-export const todayIn = (timeZone: string) => dayIn(new Date().toISOString(), timeZone);
+export const todayIn = (zone: string) => dayIn(new Date().toISOString(), zone);
 /** The day a moment falls on by the clock of a club. */
-export const dayIn = (moment: string, timeZone: string) => new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone }).format(new Date(moment));
+export const dayIn = (moment: string, zone: string) => wall(Date.parse(moment), zone).toISOString().slice(0, 10);
 /** The day a moment falls on, on this device. */
 export const dayOf = (moment: string) => {
   const d = new Date(moment);

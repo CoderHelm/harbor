@@ -153,7 +153,7 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
         no("document", true, format!("{name} still needs to hand in: {document}."));
     }
     let clash: Option<(String, String)> = sqlx::query_as(
-        "SELECT coalesce(o.title, a.name), to_char(o.starts_at AT TIME ZONE c.time_zone, 'HH24:MI') FROM bookings.booking b
+        "SELECT coalesce(o.title, a.name), to_char(platform.local(o.starts_at, c.zone_moments, c.zone_offsets), 'HH24:MI') FROM bookings.booking b
          JOIN bookings.session o ON o.id = b.session_id JOIN bookings.activity a ON a.id = o.activity_id JOIN platform.club c ON c.id = o.club_id
          WHERE b.person_id = $1 AND b.state = 'booked' AND o.id <> $2 AND o.state <> 'cancelled' AND o.starts_at < $4 AND o.ends_at > $3 LIMIT 1",
     )
@@ -753,7 +753,7 @@ pub async fn of_person(State(app): State<App>, caller: Caller, Path(id): Path<Uu
        SELECT b.id, b.session_id, coalesce(s.title, o.name, a.name) AS name, a.group_id, c.name AS club, sp.name AS space,
          (SELECT i.name FROM bookings.session_staff st JOIN bookings.instructor i ON i.id = st.instructor_id
           WHERE st.session_id = s.id AND st.removed_at IS NULL ORDER BY st.role = 'assistant', st.created_at LIMIT 1) AS instructor,
-         s.starts_at, to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes,
+         s.starts_at, to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes,
          b.state, (SELECT label FROM bookings.spot WHERE id = b.spot_id) AS spot, b.enrolment_id,
          CASE WHEN b.state = 'waiting' THEN (SELECT count(*) FROM bookings.booking w WHERE w.session_id = s.id AND w.state = 'waiting' AND (w.waiting_since, w.id) <= (b.waiting_since, b.id)) END AS waitlist_position,
          b.late, b.penalty, s.starts_at - make_interval(mins => r.cancel_minutes) AS free_until

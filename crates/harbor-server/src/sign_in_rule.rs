@@ -30,6 +30,7 @@ const EMERGENCY: &[(&str, &str)] = &[
     ("POST", "/v1/session/lock"),
     ("DELETE", "/v1/session/open/{id}"),
     ("GET", "/v1/clubs"),
+    ("GET", "/v1/clubs/clocks"),
     ("GET", "/v1/roles"),
     // Only to take the need for the directory away.
     ("PUT", "/v1/roles/{id}/directory"),

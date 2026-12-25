@@ -198,6 +198,7 @@ export async function openClub(page: Page, clubs = 1) {
     const absent = coaches.find((c) => path === `/v1/instructors/${c.id}/away/preview`);
     const answer = path === "/v1/session" ? session
       : path === "/v1/clubs" ? [{ id: club, name: "Tidewater Harbour", currency: "USD", state: "open", time_zone: zone }, ...Array.from({ length: clubs - 1 }, (_, n) => ({ id: uid(20, n), name: `Tidewater ${places[n % places.length]}${n < places.length ? "" : ` ${Math.floor(n / places.length) + 1}`}`, currency: "USD", state: "open", time_zone: zone }))] satisfies S["Club"][]
+        : path === "/v1/clubs/clocks" ? []
         : path === "/v1/schedule/setup" ? setup
           : path === "/v1/instructors" ? coaches
             : path === "/v1/schedule" ? of(q.get("club_id")!, q.get("from")!, q.get("to")!)

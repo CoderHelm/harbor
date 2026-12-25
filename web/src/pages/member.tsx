@@ -3,7 +3,7 @@ import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useParams } from "react-router";
 import api, { ask, Failure, type Schemas } from "../api";
 import { useKept } from "../kept";
-import { useToday } from "../club";
+import { useClubList, useToday } from "../club";
 import { age, date, local, many, money, month, phone } from "../format";
 import { everywhere, may, useSession } from "../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, Icon, LinkButton, Loading, Menu, Now, Page, TextButton, toast, Views } from "../ui";
@@ -172,7 +172,7 @@ function Note({ person: p, onClose }: { person: Person; onClose: () => void }) {
 
 function Edit({ person: p, onClose }: { person: Person; onClose: () => void }) {
   const client = useQueryClient();
-  const clubs = useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000 });
+  const clubs = useClubList();
   const send = (version: number, body: Schemas["PersonChange"]) => ask(api.PATCH("/v1/people/{id}", { params: { path: { id: p.id }, header: { "If-Match": `"${version}"` } }, body }));
   const fresh = () => { for (const key of ["person", "people", "audit", "timeline", "family"]) client.invalidateQueries({ queryKey: [key] }); };
   const save = useMutation({

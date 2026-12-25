@@ -122,7 +122,7 @@ pub(super) fn key(by: &str) -> Option<&'static str> {
         "class" => "s.activity_id::text",
         "coach" => "st.instructor_id::text",
         "room" => "s.space_id::text",
-        "hour" => "to_char(s.starts_at AT TIME ZONE c.time_zone, 'HH24')",
+        "hour" => "to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'HH24')",
         "weekday" => "extract(isodow FROM s.on_date)::text",
         "club" => "s.club_id::text",
         _ => return None,
@@ -324,10 +324,11 @@ pub async fn report_attendance(State(app): State<App>, caller: Caller, Query(q):
     let mut tx = moment(&app).await?;
     let sees = |club: Uuid| reaches(&read, club) && reaches(&write, club);
     let only = scope(&mut tx, q.scope.as_deref(), sees).await?;
-    let clubs: Vec<(Uuid, NaiveDate)> = sqlx::query_as("SELECT id, (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE $1::uuid IS NULL OR id = $1")
-        .bind(only)
-        .fetch_all(&mut *tx)
-        .await?;
+    let clubs: Vec<(Uuid, NaiveDate)> =
+        sqlx::query_as("SELECT id, platform.local(now(), zone_moments, zone_offsets)::date FROM platform.club WHERE $1::uuid IS NULL OR id = $1")
+            .bind(only)
+            .fetch_all(&mut *tx)
+            .await?;
     let there = clubs.len();
     let clubs: Vec<(Uuid, NaiveDate)> = clubs.into_iter().filter(|(id, _)| sees(*id)).collect();
     let Span { from, to, back } = Span::new(clubs.iter().map(|c| c.1).min(), q.from, q.days, q.to, q.against.as_deref())?;

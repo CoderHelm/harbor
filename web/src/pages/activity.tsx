@@ -1,7 +1,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { clock, count, date, dayOf, local, moment, today } from "../format";
+import { clock, count, date, dayOf, local, many, moment, today } from "../format";
 import { useAddress } from "./content/data";
 import { moneyDetail, moneyWords } from "./billing/words";
 import { detail, done } from "./settings/words";
@@ -25,6 +25,7 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "export.started": return "Took a copy of everything";
     case "update.asked": return `Asked for the update to ${after.version}`;
+    case "clock.put_right": return `Kept ${many(Number(after.moved ?? 0), "class or other plan", "classes and other plans")} at the same hour after a time zone changed${Number(after.stay ?? 0) ? `. ${many(Number(after.stay), "plan")} could not be moved` : ""}`;
     case "content.started": return "Began a draft of";
     case "content.draft_started": return "Began a change to";
     case "content.draft_changed": return "Went on writing";

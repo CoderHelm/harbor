@@ -105,7 +105,7 @@ pub(crate) async fn changing_hands(db: &mut PgConnection) -> Result<()> {
 /// A moment for a sentence, by the clock of the club.
 pub(crate) async fn clock(db: &mut PgConnection, club: Option<Uuid>, at: DateTime<Utc>) -> Result<String> {
     Ok(sqlx::query_scalar(
-        "SELECT coalesce((SELECT to_char($2 AT TIME ZONE time_zone, 'YYYY-MM-DD HH24:MI') FROM platform.club WHERE id = $1), to_char($2 AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI \"UTC\"'))",
+        "SELECT coalesce((SELECT to_char(platform.local($2, zone_moments, zone_offsets), 'YYYY-MM-DD HH24:MI') FROM platform.club WHERE id = $1), to_char($2 AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI \"UTC\"'))",
     )
     .bind(club)
     .bind(at)

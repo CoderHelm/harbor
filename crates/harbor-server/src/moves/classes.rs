@@ -387,7 +387,7 @@ pub async fn names(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<String
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT id::text, name FROM bookings.activity WHERE id = ANY($1) UNION ALL SELECT id::text, name FROM bookings.space WHERE id = ANY($1)
          UNION ALL SELECT id::text, name FROM bookings.instructor WHERE id = ANY($1)
-         UNION ALL SELECT s.id::text, coalesce(s.title, a.name) || ' on ' || to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD HH24:MI')
+         UNION ALL SELECT s.id::text, coalesce(s.title, a.name) || ' on ' || to_char(platform.local(s.starts_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD HH24:MI')
            FROM bookings.session s JOIN bookings.activity a ON a.id = s.activity_id JOIN platform.club c ON c.id = s.club_id WHERE s.id = ANY($1)
          UNION ALL SELECT p.id::text, a.name || ' at ' || to_char(p.at_time, 'HH24:MI') FROM bookings.pattern p JOIN bookings.activity a ON a.id = p.activity_id WHERE p.id = ANY($1)
          UNION ALL SELECT id::text, name FROM platform.club WHERE id = ANY($1) UNION ALL SELECT id::text, name FROM catalog.plan WHERE id = ANY($1)

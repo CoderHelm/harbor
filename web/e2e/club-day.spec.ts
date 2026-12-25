@@ -159,6 +159,22 @@ test.describe("before the clubs are known", () => {
       await expect(page.locator("dt", { hasText: hour(zone) })).toBeVisible();
     });
 
+    test("a browser with other rules shows the hour the server goes by", async ({ page }) => {
+      const { debts } = await get<{ debts: { person_id: string | null }[] }>(page, "/v1/billing/debts?limit=100");
+      const held = (await Promise.all(debts.filter((d) => d.person_id).slice(0, 8).map((d) => get<{ id: string; club_id: string }[]>(page, `/v1/people/${d.person_id}/memberships`)))).flat()[0]!;
+      const { time_zone } = (await get<Club[]>(page, "/v1/clubs")).find((c) => c.id === held.club_id)!;
+      const clocks = await get<{ time_zone: string; moments: number[]; offsets: number[] }[]>(page, "/v1/clubs/clocks");
+      const known = clocks.find((c) => c.time_zone === time_zone)!;
+      expect(known.offsets).toHaveLength(known.moments.length + 1);
+      // As if that place changed to nine hours ahead on January 8, 2030, at 01:30 in UTC. No browser knows of it.
+      const changes = Date.parse("2030-01-08T01:30:00Z") / 1000, until = known.moments.filter((m) => m < changes);
+      await page.route("**/v1/clubs/clocks", (route) => route.fulfill({ json: [{ time_zone, moments: [...until, changes], offsets: [...known.offsets.slice(0, until.length + 1), 9 * 3600] }] }));
+      const shares = await get<object>(page, `/v1/memberships/${held.id}/shares`);
+      await page.route("**/v1/memberships/*/shares", (route) => route.fulfill({ json: { ...shares, changes: [{ at: "2030-01-08T02:00:00Z", what: "added", payer: "Wren Tide", amount_minor: 1000, by: "Grace Lin" }] } }));
+      await page.goto(`/billing/share/${held.id}`);
+      await expect(page.locator("dt", { hasText: /Jan 8, 2030.*, 11:00/ })).toBeVisible();
+    });
+
     test("a link to pay ends on the club's day", async ({ page }) => {
       const { debts } = await get<{ debts: { person_id: string | null; in_flight: boolean }[] }>(page, "/v1/billing/debts?limit=100");
       const debt = await own(debts, (d) => !d.in_flight);
