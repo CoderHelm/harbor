@@ -407,7 +407,9 @@ async fn a_slow_system_holds_up_only_its_own_clubs(pool: PgPool) {
     while waiting.join_next().await.is_some() {}
     // Whoever gave up has given its place back.
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(who(&c.f.app, &slow, "0042").await, Ended::Said(Word::Person(Some("P1".into()))));
+    let taken: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.connected_call WHERE until > now()").fetch_one(&c.f.pool).await.unwrap();
+    let began = Instant::now();
+    assert_eq!(who(&c.f.app, &slow, "0042").await, Ended::Said(Word::Person(Some("P1".into()))), "{taken} places taken, {:?}", began.elapsed());
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

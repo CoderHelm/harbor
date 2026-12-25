@@ -54,6 +54,16 @@ pub fn money_open(payer: &str) -> Error {
     ))
 }
 
+/// Refuses money in the hand for what the current system bills. `open` when nobody knows how its last charge ended.
+pub fn taken_there(open: bool) -> Error {
+    let words = if open {
+        "Their last payment in the previous system has no confirmed result, so this could be paid twice. Record the result under Move data first."
+    } else {
+        "Take this payment in your current system. It bills this person, and would charge the same amount again."
+    };
+    Error::because(409, "not_possible_there", words)
+}
+
 /// The words for what the database refused, when it was about who runs it.
 pub fn refused(e: &sqlx::Error) -> Option<Error> {
     let e = e.as_database_error()?;
@@ -62,16 +72,7 @@ pub fn refused(e: &sqlx::Error) -> Option<Error> {
         "HB012" => Some(there(&area)),
         "HB013" => Some(Error::conflict(format!("{} at this club are run by Harbor now, so an import cannot change them.", area_name(&area)))),
         "HB014" => Some(Error::conflict("Your current system may still bill this payer. Confirm first, under Move data, that it no longer does.")),
-        "HB020" if area == "open" => Some(Error::because(
-            409,
-            "not_possible_there",
-            "Their last payment in the previous system has no confirmed result, so this could be paid twice. Record the result under Move data first.",
-        )),
-        "HB020" => Some(Error::because(
-            409,
-            "not_possible_there",
-            "Take this payment in your current system. It bills this person, and would charge the same amount again.",
-        )),
+        "HB020" => Some(taken_there(area == "open")),
         "HB016" => {
             let some = if area == "1" { "One request has" } else { "Some requests have" };
             Some(Error::conflict(format!("{some} no confirmed result in the current system yet. Nothing was switched. Try again when no request is open.")))

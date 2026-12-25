@@ -316,7 +316,8 @@ async fn silent(f: &Front) {
 async fn listed(door: &Client) -> usize {
     let list = door.get("/v1/machine/allow-list").await;
     assert_eq!(list.status, 200, "{}", list.body);
-    list.body["people"].as_array().unwrap().iter().map(|p| p["cards"].as_array().map_or(0, Vec::len)).sum()
+    let list: Value = serde_json::from_str(list.body["list"].as_str().unwrap()).unwrap();
+    list["people"].as_array().unwrap().iter().map(|p| p["cards"].as_array().map_or(0, Vec::len)).sum()
 }
 
 #[sqlx::test]

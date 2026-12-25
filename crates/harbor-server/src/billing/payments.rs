@@ -2924,6 +2924,7 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let club = settings::club(tx, payer.club_id).await?;
     let actor = caller.actor();
     if body.how != "stored" {
+        pay::in_hand(tx, &payer, &body).await?;
         none_open(tx, &payer, body.even_if_open).await?;
     } else if let Some(asks) = pay_links::asks_for(tx, payer.id).await? {
         return Err(page_open(&payer, asks, ""));

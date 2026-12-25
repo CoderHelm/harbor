@@ -115,7 +115,7 @@ On an own server Harbor calls the other system itself. On AWS the API and the wo
 | `GET /v1/me/balance` | `kept_elsewhere`, and no number |
 | `GET /v1/me/visits` | Visits through Harbor's doors and desks. `kept_elsewhere` names each club where another system has visits that are not in the list. After the switch it has the day the list begins |
 
-**Members** book and cancel with `POST /v1/me/bookings` and `DELETE /v1/me/bookings/{id}`, in the club's own site and app as well.
+**Members** book and cancel with `POST /v1/me/bookings` and `DELETE /v1/me/bookings/{id}`, in the club's own site and app as well. The site and the app show the club and its timetable as soon as Harbor sends something to the current system, and no plan there can be joined online until the switch.
 
 - **The app keeps its sign-in with Harbor.** When the current system does not answer, a member hears 503 `not_reachable` or 202, never 401 or 403, so no app signs them out.
 - **202 has the request with its `url`.** `GET /v1/me/requests/{id}` gives the result, and only to the member who asked.

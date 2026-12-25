@@ -11,6 +11,7 @@ use super::{About, Link, Way, not_there, their_id, way};
 use crate::billing::invoices::Payer;
 use crate::billing::payments::NewPayment;
 use crate::error::{Error, Result};
+use crate::moves::owner;
 
 /// How a payment of this payer is passed on, when it is.
 pub async fn passed_on(tx: &mut PgConnection, payer: &Payer) -> Result<Option<Box<Link>>> {
@@ -19,6 +20,17 @@ pub async fn passed_on(tx: &mut PgConnection, payer: &Payer) -> Result<Option<Bo
         Ok(Way::Here) | Err(Error::Told(_)) => Ok(None),
         Err(broken) => Err(broken),
     }
+}
+
+/// Refuses money in the hand for what the other system bills, before anything is said about what they owe here.
+pub async fn in_hand(tx: &mut PgConnection, payer: &Payer, p: &NewPayment) -> Result<()> {
+    let (may, open): (bool, bool) = sqlx::query_as("SELECT platform.may_take($1, $2, $3), platform.last_charge_open($1)")
+        .bind(payer.id)
+        .bind(p.amount_minor)
+        .bind(p.invoice_id)
+        .fetch_one(tx)
+        .await?;
+    if may { Ok(()) } else { Err(owner::taken_there(open)) }
 }
 
 /// Asks for the payment.

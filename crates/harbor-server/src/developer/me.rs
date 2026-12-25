@@ -624,8 +624,8 @@ pub async fn payment_page(
     me.sure(&app).await?;
     let mut change = begun!(app, me, headers, &body, "POST /v1/me/payment-pages");
     let tx = &mut change.tx;
-    club_today(tx, &me.site, body.club_id).await?;
     mine::sold_here(tx, body.club_id, me.id).await?;
+    club_today(tx, &me.site, body.club_id).await?;
     let actor = me.actor();
     let page = parts.payment_page(tx, Asker { person: me.id, actor: &actor }, body.club_id, body.purpose, &body.return_url).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &page)?).await

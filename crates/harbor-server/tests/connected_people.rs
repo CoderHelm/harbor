@@ -51,6 +51,15 @@ async fn club(pool: PgPool) -> Club {
     f.faults(system, &[]).await;
     let membership = sqlx::query_scalar("SELECT id FROM memberships.membership").fetch_one(&f.pool).await.unwrap();
     let plan = sqlx::query_scalar("SELECT id FROM catalog.plan").fetch_one(&f.pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "WITH i AS (INSERT INTO catalog.item (id, kind) VALUES (gen_random_uuid(), 'price') RETURNING id)
+         INSERT INTO catalog.version (id, item_id, number, title, body, clubs, starts_on, origin, written_by, published_by)
+         SELECT gen_random_uuid(), id, 1, 'One Club', '{{\"product\": \"{plan}\", \"amount\": {{\"amount_minor\": 8000, \"currency\": \"USD\"}}}}', '{{}}', '2024-01-01', 'import', '[]', '{{}}' FROM i",
+        plan = plan
+    )))
+    .execute(&f.pool)
+    .await
+    .unwrap();
     let staff = with_key(&f.app, &["people.read", "people.write", "memberships.read", "memberships.sell", "memberships.write", "desk.use"])
         .await
         .with("idempotency-key", A_NEW_KEY);
@@ -74,6 +83,12 @@ impl Club {
     }
     fn sale(&self, person: Uuid) -> Value {
         json!({ "plan_id": self.plan, "club_id": self.f.club, "holder_id": person, "payer_id": person, "reason": "A friend is a member" })
+    }
+    /// Looks at the sale and makes it at the price that was shown.
+    async fn sell(&self, person: Uuid) -> Reply {
+        let mut ask = self.sale(person);
+        ask["shown"] = self.staff.send("POST", "/v1/memberships/preview", Some(ask.clone())).await.body["plan_price"].clone();
+        self.staff.send("POST", "/v1/memberships", Some(ask)).await
     }
     async fn count(&self, table: &str) -> i64 {
         sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}"))).fetch_one(&self.f.pool).await.unwrap()
@@ -180,14 +195,14 @@ async fn what_the_other_system_cannot_be_told_is_refused_before_it_is_saved(pool
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_membership_is_sold_there_at_the_price_that_was_shown(pool: PgPool) {
     let c = club(pool).await;
-    let sold = c.staff.send("POST", "/v1/memberships", Some(c.sale(c.f.ada))).await;
+    let sold = c.sell(c.f.ada).await;
     assert_eq!((sold.status.as_u16(), &sold.body["state"]), (202, &json!("done")), "{}", sold.body);
     assert_eq!((c.f.system().await.other.memberships.len(), c.count("memberships.membership").await), (2, 1), "it comes with the next update");
 
     let mut dearer = c.f.system().await.other;
     dearer.prices.insert("monthly".into(), 9000);
     c.f.faults(dearer, &[]).await;
-    let no = c.staff.send("POST", "/v1/memberships", Some(c.sale(c.f.ada))).await;
+    let no = c.sell(c.f.ada).await;
     assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("changed_meanwhile")), "nobody pays what nobody was shown: {}", no.body);
 
     let mut cheaper = c.sale(c.f.ada);
@@ -207,7 +222,7 @@ async fn a_membership_that_only_the_other_system_knows_is_not_sold_again(pool: P
     let sale = json!({ "person": "P1", "plan": "monthly", "starts_on": common::day(), "price": there.prices["monthly"], "note": mark });
     assert_eq!(there.answer(&Call::json("/memberships/new", &sale, true), chrono::Utc::now()).status, 200);
     c.f.faults(there, &[]).await;
-    let no = c.staff.send("POST", "/v1/memberships", Some(c.sale(c.f.ada))).await;
+    let no = c.sell(c.f.ada).await;
     assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("changed_meanwhile")), "{}", no.body);
     assert!(no.body["detail"].as_str().unwrap().contains("A membership was sold there"), "{}", no.body);
     assert_eq!(c.f.system().await.other.memberships.len(), 2, "it is there once, beside the one from before");
@@ -232,5 +247,5 @@ async fn what_was_sent_about_people_and_memberships_is_never_told_as_nothing_don
 async fn a_membership_whose_sale_was_sent_is_never_told_as_not_sold(pool: PgPool) {
     let c = club(pool).await;
     c.f.fail_after_sending().await;
-    nobody_knows_yet("a sale", &c.staff.send("POST", "/v1/memberships", Some(c.sale(c.f.ada))).await);
+    nobody_knows_yet("a sale", &c.sell(c.f.ada).await);
 }

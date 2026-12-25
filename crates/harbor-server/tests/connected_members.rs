@@ -269,7 +269,7 @@ async fn the_entry_card_shows_the_code_of_whoever_decides_at_the_door(pool: PgPo
     let none = p.ada("POST", "/v1/me/entry-cards", Some(ask.clone())).await;
     assert_eq!((none.status, none.body["detail"].as_str().unwrap()), (409, "This cannot be done online. Please ask the club."), "{}", none.text);
 
-    assert_eq!(p.f.save(0, &["classes", "access"]).await.status, 200);
+    assert_eq!(p.f.save(1, &["classes", "access"]).await.status, 200);
     let shown = p.ada("POST", "/v1/me/entry-cards", Some(ask.clone())).await;
     let card = &shown.body["cards"][0];
     assert_eq!((shown.status, &card["pass"], &card["code"]["drawn"]), (200, &Value::Null, &json!("qr")), "{}", shown.text);
@@ -297,7 +297,7 @@ async fn the_entry_card_shows_the_code_of_whoever_decides_at_the_door(pool: PgPo
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_entry_code_is_on_one_phone_and_moves_only_when_asked(pool: PgPool) {
     let p = phone(pool).await;
-    assert_eq!(p.f.save(0, &["access"]).await.status, 200);
+    assert_eq!(p.f.save(1, &["access"]).await.status, 200);
     let (first, second) = (p.tied().await, p.tied().await);
     let one = p.cards(&first, false).await;
     assert_eq!(one.status, 200, "{}", one.text);
@@ -323,7 +323,7 @@ async fn a_member_freezes_and_leaves_there_after_hearing_that_it_may_cost_someth
     assert_eq!((&none.body["freeze"], &none.body["note"]), (&Value::Null, &json!("This cannot be done online. Please ask the club.")), "{}", none.text);
     assert_eq!(p.ada("POST", &changes, Some(freeze.clone())).await.status, 409);
 
-    assert_eq!(p.f.save(0, &["classes", "memberships"]).await.status, 200);
+    assert_eq!(p.f.save(1, &["classes", "memberships"]).await.status, 200);
     let may = p.ada("GET", &options, None).await;
     assert_eq!(
         (may.body["freeze"]["least_days"].as_i64(), &may.body["freeze"]["fee"]),
@@ -404,4 +404,22 @@ async fn a_member_reads_only_their_own_visits(pool: PgPool) {
     sqlx::query("DELETE FROM platform.run_by WHERE area = 'access'").execute(&p.f.pool).await.unwrap();
     let all = p.ada("GET", "/v1/me/visits", None).await;
     assert_eq!(all.body["kept_elsewhere"], json!([]), "{}", all.text);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_club_that_works_in_harbor_is_shown_on_its_own_site(pool: PgPool) {
+    let p = phone(pool).await;
+    let site = async |path: &str| {
+        let r = Request::builder().uri(path).header("x-harbor-key", &p.w.key).body(Body::empty()).unwrap();
+        let (parts, body) = router_with(p.f.app.clone(), Arc::new(OnlyReads)).oneshot(r).await.unwrap().into_parts();
+        let text = String::from_utf8_lossy(&body.collect().await.unwrap().to_bytes()).into_owned();
+        (parts.status.as_u16(), serde_json::from_str::<Value>(&text).unwrap_or(Value::Null))
+    };
+    let schedule = format!("/v1/public/schedule?club_id={}", p.f.club);
+    let (status, clubs) = site("/v1/public/clubs").await;
+    assert_eq!((status, &clubs[0]["id"]), (200, &json!(p.f.club)), "{clubs}");
+    assert_eq!(site(&schedule).await.0, 200);
+    // Only following, it still belongs to the other system.
+    assert_eq!(p.f.save(1, &[]).await.status, 200);
+    assert_eq!((site("/v1/public/clubs").await.1, site(&schedule).await.0), (json!([]), 404));
 }
