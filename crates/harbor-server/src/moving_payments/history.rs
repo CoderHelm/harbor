@@ -125,7 +125,7 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
             let id = Uuid::now_v7();
             sqlx::query(
                 "INSERT INTO billing.old_payment (id, account_id, paid_on, kind, cause, result, amount_minor, provider, payment_ref, merchant_account, heard_by, taken_at)
-                 SELECT $1, a.id, ($2::timestamptz AT TIME ZONE c.time_zone)::date, $3, $4, $5, $6, $7, $8, $9, 'notice', $2 FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $10",
+                 SELECT $1, a.id, platform.local($2::timestamptz, c.zone_moments, c.zone_offsets)::date, $3, $4, $5, $6, $7, $8, $9, 'notice', $2 FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $10",
             )
             .bind(id)
             .bind(seen.at.unwrap_or_else(Utc::now))
@@ -281,7 +281,7 @@ async fn adopt(tx: &mut PgConnection, id: Uuid) -> Result<Uuid> {
     sqlx::query(
         "INSERT INTO billing.payment (id, club_id, account_id, method_id, provider_account_id, how, amount_minor, taken_minor, currency, state, cause, provider, provider_ref, actor, created_at, settled_at)
          SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, 'paid', 'history', $10, $11, '{\"kind\": \"harbor\", \"name\": \"Harbor\"}', d.at, d.at
-         FROM (SELECT o.paid_on::timestamp AT TIME ZONE c.time_zone AS at FROM billing.old_payment o, platform.club c WHERE o.id = $12 AND c.id = $2) d",
+         FROM (SELECT platform.moment(o.paid_on::timestamp, c.zone_moments, c.zone_offsets) AS at FROM billing.old_payment o, platform.club c WHERE o.id = $12 AND c.id = $2) d",
     )
     .bind(payment)
     .bind(old.club_id)
