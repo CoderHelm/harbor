@@ -99,6 +99,7 @@ async fn nobody_billed(w: &World) {
 
 /// The next day, for the look at whoever was set aside.
 async fn a_day_later(w: &World) {
+    sqlx::query("UPDATE billing.run SET finished_at = finished_at - interval '1 day' WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
     sqlx::query("UPDATE billing.by_itself SET hour = 0, looked_at = now() - interval '1 day' WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
 }
 
@@ -510,7 +511,11 @@ async fn trouble_with_one_payer_sets_only_that_one_aside_and_they_are_billed_lat
     let first = all(&w).await[0].clone();
     assert_eq!((first["state"].as_str(), w.provider_took().await), (Some("done"), PRICE * 3), "{first}");
     let billing = format!("/v1/billing?club_id={}", w.club);
-    assert_eq!(w.get(&billing).await["left_out"][0]["payers"], 1);
+    let now = w.get(&billing).await;
+    assert_eq!(now["left_out"][0]["payers"], 1, "{now}");
+    sqlx::query("UPDATE billing.by_itself SET hour = 0 WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+    work(&w).await;
+    assert_eq!(all(&w).await.len(), 1, "they are not tried again on the same day");
 
     // Each day Harbor tries once more, and after three times for the same reason only when something has changed.
     due_for(&w, month().0 + Months::new(1), -Duration::days(9)).await;
@@ -543,7 +548,7 @@ async fn trouble_with_one_payer_sets_only_that_one_aside_and_they_are_billed_lat
     assert_eq!(now["left_out"], json!([]));
     assert_eq!(w.get("/v1/billing/clubs/page").await["rows"][0]["waits"], 0);
     let n = runs.len();
-    sqlx::query("UPDATE billing.by_itself SET looked_at = NULL WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+    a_day_later(&w).await;
     work(&w).await;
     assert_eq!(all(&w).await.len(), n, "nobody is left, so there is no run");
     w.sound().await;

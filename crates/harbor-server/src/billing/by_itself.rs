@@ -559,18 +559,20 @@ async fn afresh(tx: &mut PgConnection, club: &Club, month: NaiveDate, due: DateT
 /// Bills whoever was set aside this month and can be billed now, at most once a day.
 async fn rest(tx: &mut PgConnection, club: &Club, plan: &Kept, zone: Tz) -> Result<Does> {
     let now = Utc::now();
-    if plan.looked_at.is_some_and(|at| at > now - Duration::hours(20)) || (now.with_timezone(&zone).hour() as i32) < plan.hour {
+    let lately = now - Duration::hours(20);
+    if plan.looked_at.is_some_and(|at| at > lately) || (now.with_timezone(&zone).hour() as i32) < plan.hour {
         return Ok(Does::default());
     }
     let month = month_of(club.today).0;
-    let of: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM billing.run r WHERE club_id = $1 AND kind = 'bill' AND state = 'done' AND period_start = $2 AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state = 'held') ORDER BY finished_at DESC, id DESC LIMIT 1",
+    let of: Option<(Uuid, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT id, finished_at FROM billing.run r WHERE club_id = $1 AND kind = 'bill' AND state = 'done' AND period_start = $2 AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state = 'held') ORDER BY finished_at DESC, id DESC LIMIT 1",
     )
     .bind(club.id)
     .bind(month)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(of) = of else { return Ok(Does::default()) };
+    // A run that has just set somebody aside tried several times. The next try is a day later.
+    let Some((of, _)) = of.filter(|(_, at)| at.is_none_or(|at| at <= lately)) else { return Ok(Does::default()) };
     sqlx::query("UPDATE billing.by_itself SET looked_at = now() WHERE club_id = $1").bind(club.id).execute(&mut *tx).await?;
     let all = Box::pin(runs::work_out(tx, club, month, false, NewPayers::Named)).await?;
     if only_the_rest(tx, club, month, all).await?.is_empty() {
