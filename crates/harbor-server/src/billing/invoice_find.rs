@@ -86,7 +86,7 @@ const INVOICES: List = List {
         Adds {
             name: "open_minor",
             when: some_open,
-            sql: "SELECT s.currency::text, sum(s.open_minor)::bigint FROM 
+            sql: "SELECT s.currency::text, sum(s.open_minor)::bigint FROM (
                SELECT i.currency, k.open_minor FROM billing.open_invoice k JOIN billing.invoice i ON i.id = k.invoice_id JOIN billing.owing w ON w.account_id = i.account_id
                WHERE w.open_minor > 0 AND i.id IN (SELECT r.id{from})) s GROUP BY s.currency",
         },
