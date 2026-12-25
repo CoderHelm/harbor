@@ -11399,9 +11399,14 @@ export interface components {
             point_id: string;
             /**
              * Format: int64
-             * @description Cash taken less cash given back since it was opened.
+             * @description Cash taken less cash given back since it was opened. Null until it is counted, so that the count is a real one.
              */
-            taken_minor: number;
+            taken_minor?: number | null;
+            /** Format: uuid */
+            club_id: string;
+            club: string;
+            /** @description Of the club, so the time can be read as its clock shows it. */
+            time_zone: string;
         };
         /** @description Exactly what a change would do. */
         Effect: {
@@ -28939,8 +28944,11 @@ export interface operations {
     };
     listDrawers: {
         parameters: {
-            query: {
-                club_id: string;
+            query?: {
+                /** @description Every club you may see when it is left out. */
+                club_id?: string;
+                /** @description Only those that did not hold what they should have when they were counted. */
+                differs?: boolean;
             };
             header?: never;
             path?: never;
