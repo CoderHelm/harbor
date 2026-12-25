@@ -21,15 +21,32 @@ CREATE TABLE billing.by_itself (
   paused_at     timestamptz,
   -- why, when it was Harbor that paused it
   paused_why    text,
-  -- a run that Harbor's files know and this database does not, because it was put back to an earlier state. A person has seen it
-  -- once the pause is over
-  unknown_run   uuid,
   -- when Harbor last looked at the payers a run set aside
   looked_at     timestamptz,
+  -- the month for which it was said that something stands in the way of its run
+  said_month    date,
   version       int NOT NULL DEFAULT 1,
   updated_at    timestamptz NOT NULL DEFAULT now(),
   CHECK (NOT bills OR decided_by ->> 'kind' = 'staff'),
   CHECK ((paused_by IS NULL) = (paused_at IS NULL))
+);
+
+-- Whether Harbor's files hold what the runs of a club started and asked for. When they say something this database does not know, it
+-- was put back to an earlier state. `let_go` is what a person was told about, and goes on after.
+CREATE TABLE billing.on_record (
+  club_id uuid PRIMARY KEY REFERENCES platform.club (id),
+  kept    boolean NOT NULL DEFAULT false,
+  let_go  uuid
+);
+
+-- An amount far above the usual one that a person said is right: the price of a membership, or the bill of an account. A higher one
+-- is asked about anew.
+CREATE TABLE billing.confirmed (
+  about        uuid PRIMARY KEY,
+  club_id      uuid NOT NULL REFERENCES platform.club (id),
+  amount_minor bigint NOT NULL,
+  confirmed_by jsonb NOT NULL,
+  confirmed_at timestamptz NOT NULL DEFAULT now()
 );
 
 -- A run of the release before has none of this.
@@ -47,3 +64,8 @@ ALTER TABLE billing.run ADD COLUMN reminded_at timestamptz;
 -- One a month for each club, whoever looks and however often.
 CREATE UNIQUE INDEX run_by_itself ON billing.run (club_id, period_start) WHERE by_itself AND rest_of IS NULL AND started_at IS NOT NULL;
 CREATE INDEX run_rest_of ON billing.run (rest_of) WHERE rest_of IS NOT NULL;
+
+-- Prices that are far too high, with what they were and who changed them, and who said that the amount is right.
+ALTER TABLE billing.run_item ADD COLUMN raised jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE billing.run_item ADD COLUMN confirmed_by jsonb;
+ALTER TABLE billing.run_item ADD COLUMN confirmed_at timestamptz;

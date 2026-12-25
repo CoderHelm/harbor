@@ -18,11 +18,12 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::harbor;
 use super::owed::month_of;
 use super::payments::{may_charge, paid_there};
 use super::runs::{self, NewItem, NewMonth, NewPayers, Planned};
 use super::settings::{self, Club};
+use super::slips::{NOTE, SLIPS};
+use super::{harbor, on_record};
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, etag, event, expected_version};
@@ -70,12 +71,12 @@ struct Kept {
     paused_by: Option<Value>,
     paused_at: Option<DateTime<Utc>>,
     paused_why: Option<String>,
-    unknown_run: Option<Uuid>,
     looked_at: Option<DateTime<Utc>>,
+    said_month: Option<NaiveDate>,
     version: i32,
 }
 
-const KEPT: &str = "SELECT day, hour, limit_percent, bills, decided_by, decided_at, month, once_at, paused_by, paused_at, paused_why, unknown_run, looked_at, version FROM billing.by_itself WHERE club_id = $1";
+const KEPT: &str = "SELECT day, hour, limit_percent, bills, decided_by, decided_at, month, once_at, paused_by, paused_at, paused_why, looked_at, said_month, version FROM billing.by_itself WHERE club_id = $1";
 
 async fn kept(db: &mut PgConnection, club: Uuid) -> Result<Option<Kept>> {
     Ok(sqlx::query_as(KEPT).bind(club).fetch_optional(db).await?)
@@ -386,6 +387,9 @@ const NOT_WORKED_OUT: &str =
 const APPROVE: &str = "This billing run waits until somebody approves it. Open it under Billing runs.";
 const LEFT_OUT: &str = "A billing run left out some payers after several tries. Open Billing runs, and look at them under Needs attention.";
 const BELOW: &str = "This billing run came to far less than the month before. Open it under Billing runs, and see whether anybody is missing.";
+const FIRST: &str = "The first billing run after the move is not made yet, so nobody at this club is billed. Open Billing runs, work the month out and bill a small group first.";
+const IN_THE_WAY: &str = "The month cannot be billed, because another billing run stands paused. Open it under Billing runs, and finish it.";
+const STOOD_STILL_ALARM: &str = "The database was put back to an earlier state in the middle of a billing run, so the run paused. Compare the payments with your payment provider, and then let it go on under Billing runs.";
 const PUT_BACK: &str = "The database was put back to an earlier state, so no billing starts by itself. Compare the payments with your payment provider, and then let it go on under Billing runs.";
 
 /// Goes through every club that is billed by itself. One club's trouble does not hold up another's.
@@ -403,15 +407,14 @@ pub async fn look(app: &App) -> Result<()> {
         }
     }
     // A run that paused because of trouble, and one that reached its end without a few payers.
-    let told: Vec<(Uuid, String, NaiveDate, String, i64)> = sqlx::query_as(
+    let sql = format!(
         "WITH found AS (
            SELECT r.id, c.name, o.n FROM billing.run r JOIN platform.club c ON c.id = r.club_id
-           CROSS JOIN LATERAL (SELECT count(*) AS n FROM billing.run_item i WHERE i.run_id = r.id AND i.tries > 0 AND (i.state = 'held' OR i.held_back)) o
+           CROSS JOIN LATERAL (SELECT count(*) AS n FROM billing.run_item i WHERE i.run_id = r.id AND (i.tries > 0 AND (i.state = 'held' OR i.held_back) OR i.state = 'held' AND i.odd && {SLIPS})) o
            WHERE r.by_itself AND r.told_at IS NULL AND (r.state = 'paused' AND r.failure IS NOT NULL OR r.state = 'done' AND r.rest_of IS NULL AND r.finished_at > now() - interval '2 days' AND o.n > 0))
-         UPDATE billing.run r SET told_at = now() FROM found f WHERE r.id = f.id AND r.told_at IS NULL RETURNING r.id, f.name, r.period_start, r.state, f.n",
-    )
-    .fetch_all(&app.pool)
-    .await?;
+         UPDATE billing.run r SET told_at = now() FROM found f WHERE r.id = f.id AND r.told_at IS NULL RETURNING r.id, f.name, r.period_start, r.state, f.n"
+    );
+    let told: Vec<(Uuid, String, NaiveDate, String, i64)> = sqlx::query_as(crate::db::fixed(sql)).fetch_all(&app.pool).await?;
     for (run, club, month, state, left_out) in told {
         if state == "paused" {
             Say::new("billing_stopped", &club, month, Some(run), PAUSED).out(app);
@@ -491,12 +494,15 @@ async fn what_is_due(app: &App, tx: &mut PgConnection, id: Uuid) -> Result<Does>
     let now = Utc::now();
     // Another system may have charged and stopped without anybody saying who does it now. That one is not passed over in silence.
     let unclear = !nobody::found(tx, Some(&[id])).await?.is_empty();
-    match not_yet(tx, id).await? {
-        Some("other_system") if !unclear => return Ok(nothing()),
-        Some("first_run") => return Ok(nothing()),
-        _ => {}
+    let not_yet = not_yet(tx, id).await?;
+    if not_yet == Some("other_system") && !unclear {
+        return Ok(nothing());
     }
     let (month, due) = next(tx, id, &plan, zone).await?;
+    let early = now < due;
+    if not_yet == Some("first_run") {
+        return if early { Ok(nothing()) } else { in_the_way(tx, &club, &plan, month, None, FIRST).await };
+    }
     if month != plan.month {
         sqlx::query("UPDATE billing.by_itself SET month = $2, once_at = NULL, updated_at = now() WHERE club_id = $1")
             .bind(id)
@@ -511,9 +517,9 @@ async fn what_is_due(app: &App, tx: &mut PgConnection, id: Uuid) -> Result<Does>
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    let early = now < due;
     match live {
         // Harbor never lets a paused run go on. Whoever paused it has to look, or whoever is told of the trouble.
+        Some(l) if l.state == "paused" && !early && l.told_at.is_none() => in_the_way(tx, &club, &plan, month, Some(l.id), IN_THE_WAY).await,
         Some(l) if l.state != "ready" => Ok(nothing()),
         Some(l) if l.by_itself && l.rest_of.is_some() && early => start(app, tx, &club, &plan, l, unclear).await,
         Some(l) if l.by_itself && l.rest_of.is_none() && l.period_start == month && (early || l.approved || l.previewed_at >= Some(due)) => {
@@ -523,11 +529,20 @@ async fn what_is_due(app: &App, tx: &mut PgConnection, id: Uuid) -> Result<Does>
                 start(app, tx, &club, &plan, l, unclear).await
             }
         }
-        // Somebody is looking at a month they asked for.
-        Some(l) if early || (!l.by_itself && l.created_at >= due) => Ok(nothing()),
+        // Somebody is looking at a month they asked for. A day later Harbor goes on without them.
+        Some(l) if early || (!l.by_itself && l.created_at >= due.max(now - Duration::days(1))) => Ok(nothing()),
         None if early && now < due - BEFORE => rest(tx, &club, &plan, zone).await,
         _ => afresh(tx, &club, month, due).await,
     }
+}
+
+/// Says once a month that something keeps its run from starting.
+async fn in_the_way(tx: &mut PgConnection, club: &Club, plan: &Kept, month: NaiveDate, run: Option<Uuid>, words: &'static str) -> Result<Does> {
+    if plan.said_month == Some(month) {
+        return Ok(Does::default());
+    }
+    sqlx::query("UPDATE billing.by_itself SET said_month = $2 WHERE club_id = $1").bind(club.id).bind(month).execute(tx).await?;
+    Ok(Does { job: None, say: Some(Say::new("billing_stopped", &club.name, month, run, words)) })
 }
 
 /// Works a month out anew.
@@ -615,6 +630,8 @@ pub(super) async fn only_the_rest(db: &mut PgConnection, club: &Club, month: Nai
             || !items.iter().any(|i| aside.contains(&i.account_id))
             || items.iter().all(|i| i.total_minor == 0)
             || items.iter().any(|i| i.net_minor < 0)
+            // A person has to say first that the amount is right.
+            || items.iter().any(|i| i.odd.contains(&"large") || i.odd.contains(&"raised"))
         {
             continue;
         }
@@ -668,7 +685,7 @@ async fn in_vain(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Result<
 
 /// Starts a run that is worked out, or says why not.
 async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: Live, unclear: bool) -> Result<Does> {
-    let sums = sums(tx, club, run.id).await?;
+    let sums = sums(tx, club, run.id, run.approved).await?;
     if run.rest_of.is_some() && sums.payers == 0 {
         runs::goes_to(tx, run.id, "dropped", "billing_run.dropped", &harbor(), None).await?;
         return Ok(Does::default());
@@ -719,19 +736,15 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
         event(tx, &harbor(), "billing_run.waits", ("billing_run", run.id), version, json!({})).await?;
         return Ok(Does { job: None, say: Some(Say::new("billing_waits", &club.name, run.period_start, Some(run.id), APPROVE)) });
     }
-    // The last start is kept outside the database as well. When the database does not know that run, it was put back to an earlier
-    // state, and whoever was billed since then would be billed again.
-    let mark = format!("moves/by-itself/{}.json", club.id);
-    if let Some(last) = app.files.get(&mark).await? {
-        let last: Uuid = serde_json::from_slice(&last)?;
-        let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.run WHERE id = $1)").bind(last).fetch_one(&mut *tx).await?;
-        if !known && plan.unknown_run != Some(last) {
-            return put_back(tx, club, plan, last).await;
-        }
+    if let Some(mark) = on_record::unknown(app, tx, club.id).await? {
+        nothing_more(tx, club.id, mark).await?;
+        return Ok(Does { job: None, say: Some(Say::new("billing_stopped", &club.name, plan.month, None, PUT_BACK)) });
     }
-    app.files.put(&mark, serde_json::to_vec(&run.id)?).await?;
-    super::stops::here().await;
-
+    // Nobody has looked at what is far above the usual, so those payers wait, and the others are billed.
+    if !run.approved {
+        let sql = format!("UPDATE billing.run_item SET state = 'held', note = $2, updated_at = now() WHERE run_id = $1 AND {ASIDE}");
+        sqlx::query(crate::db::fixed(sql)).bind(run.id).bind(NOTE).execute(&mut *tx).await?;
+    }
     let mut actor = harbor();
     actor["decided_by"] = plan.decided_by.clone();
     actor["decided_at"] = json!(plan.decided_at);
@@ -757,19 +770,44 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
     Ok(Does { job: Some(Job::Bill(run.id)), say })
 }
 
+const STOOD_STILL: &str = "The database was put back to an earlier state, and Harbor has billed since. Whoever paid since then would be charged again. Compare the payments with your payment provider, and then let it go on.";
+
 /// Nothing more starts by itself here until a person says so.
-async fn put_back(tx: &mut PgConnection, club: &Club, plan: &Kept, last: Uuid) -> Result<Does> {
-    let why = "The database was put back to an earlier state. Harbor has started a billing run since then that is not in it. Compare the payments with your payment provider, and then let it go on.";
-    sqlx::query("UPDATE billing.by_itself SET paused_by = $2, paused_at = now(), paused_why = $3, unknown_run = $4, version = version + 1, updated_at = now() WHERE club_id = $1")
-        .bind(club.id)
-        .bind(harbor())
-        .bind(why)
-        .bind(last)
-        .execute(&mut *tx)
-        .await?;
-    audit(tx, &harbor(), "billing_by_itself.paused", ("club", club.id), None, None, Some(json!({ "why": why }))).await?;
-    event(tx, &harbor(), "billing_by_itself.paused", ("club", club.id), plan.version + 1, json!({})).await?;
-    Ok(Does { job: None, say: Some(Say::new("billing_stopped", &club.name, plan.month, None, PUT_BACK)) })
+async fn nothing_more(tx: &mut PgConnection, club: Uuid, mark: Uuid) -> Result<()> {
+    on_record::told(tx, club, mark).await?;
+    let version: Option<i32> = sqlx::query_scalar(
+        "UPDATE billing.by_itself SET paused_by = $2, paused_at = now(), paused_why = $3, version = version + 1, updated_at = now() WHERE club_id = $1 AND bills AND paused_at IS NULL RETURNING version",
+    )
+    .bind(club)
+    .bind(harbor())
+    .bind(STOOD_STILL)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(version) = version {
+        audit(tx, &harbor(), "billing_by_itself.paused", ("club", club), None, None, Some(json!({ "why": STOOD_STILL }))).await?;
+        event(tx, &harbor(), "billing_by_itself.paused", ("club", club), version, json!({})).await?;
+    }
+    Ok(())
+}
+
+/// Pauses a run whose database was put back to an earlier state, whoever started it.
+pub(super) async fn stand_still(app: &App, club: Uuid, run: Uuid, mark: Uuid) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let paused: Option<(i32, NaiveDate, String)> = sqlx::query_as(
+        "UPDATE billing.run r SET state = 'paused', failure = $2, told_at = now(), updated_at = now(), version = r.version + 1 FROM platform.club c
+         WHERE r.id = $1 AND r.state = 'running' AND c.id = r.club_id RETURNING r.version, r.period_start, c.name",
+    )
+    .bind(run)
+    .bind(STOOD_STILL)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((version, month, name)) = paused else { return Ok(()) };
+    nothing_more(&mut tx, club, mark).await?;
+    event(&mut tx, &harbor(), "billing_run.trouble", ("billing_run", run), version, json!({})).await?;
+    tx.commit().await?;
+    app.publish().await;
+    Say::new("billing_stopped", &name, month, Some(run), STOOD_STILL_ALARM).out(app);
+    Ok(())
 }
 
 /// What a run comes to beside last month.
@@ -793,26 +831,26 @@ struct Sums {
     by_reason: Vec<(String, i64)>,
 }
 
-async fn sums(db: &mut PgConnection, club: &Club, run: Uuid) -> Result<Sums> {
-    let (payers, unexplained, no_provider, last, last_payers): (i64, i64, i64, i64, i64) = sqlx::query_as(
-        "SELECT count(*) FILTER (WHERE i.total_minor > 0), count(*) FILTER (WHERE i.previous_minor + r.why <> n.lines),
-           count(*) FILTER (WHERE i.total_minor > 0 AND i.how IN ('card', 'bank') AND NOT EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = $2 AND state = 'on')),
-           coalesce(sum(i.previous_minor), 0)::bigint, count(*) FILTER (WHERE i.previous_minor > 0)
-         FROM billing.run_item i
+/// The payers of run $1 whose amount is far above the usual, with everybody who shares a membership with them.
+const ASIDE: &str = "group_no > 0 AND group_no IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND odd && '{large,raised}')";
+
+async fn sums(db: &mut PgConnection, club: &Club, run: Uuid, approved: bool) -> Result<Sums> {
+    // An approved run bills everybody in it. Otherwise whoever is set aside does not count.
+    let mine = if approved { "true".to_owned() } else { format!("NOT ({ASIDE})") };
+    let sql = format!(
+        "SELECT count(*) FILTER (WHERE i.total_minor > 0 AND i.mine), count(*) FILTER (WHERE i.previous_minor + r.why <> n.lines),
+           count(*) FILTER (WHERE i.mine AND i.total_minor > 0 AND i.how IN ('card', 'bank') AND NOT EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = $2 AND state = 'on')),
+           coalesce(sum(i.previous_minor) FILTER (WHERE i.mine), 0)::bigint, count(*) FILTER (WHERE i.previous_minor > 0 AND i.mine)
+         FROM (SELECT *, {mine} AS mine FROM billing.run_item WHERE run_id = $1) i
          CROSS JOIN LATERAL (SELECT coalesce(sum((x ->> 'amount_minor')::bigint), 0) AS why FROM jsonb_array_elements(i.changes) x) r
-         CROSS JOIN LATERAL (SELECT coalesce(sum((l ->> 'amount_minor')::bigint) FILTER (WHERE NOT coalesce((l ->> 'to_credit')::boolean, false)), 0) AS lines FROM jsonb_array_elements(i.lines) l) n
-         WHERE i.run_id = $1",
-    )
-    .bind(run)
-    .bind(club.id)
-    .fetch_one(&mut *db)
-    .await?;
-    let by_reason: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT x ->> 'kind', sum((x ->> 'amount_minor')::bigint)::bigint FROM billing.run_item, jsonb_array_elements(changes) x WHERE run_id = $1 GROUP BY 1 ORDER BY 2, 1",
-    )
-    .bind(run)
-    .fetch_all(&mut *db)
-    .await?;
+         CROSS JOIN LATERAL (SELECT coalesce(sum((l ->> 'amount_minor')::bigint) FILTER (WHERE NOT coalesce((l ->> 'to_credit')::boolean, false)), 0) AS lines FROM jsonb_array_elements(i.lines) l) n"
+    );
+    let (payers, unexplained, no_provider, last, last_payers): (i64, i64, i64, i64, i64) =
+        sqlx::query_as(crate::db::fixed(sql)).bind(run).bind(club.id).fetch_one(&mut *db).await?;
+    let sql = format!(
+        "SELECT x ->> 'kind', sum((x ->> 'amount_minor')::bigint)::bigint FROM billing.run_item, jsonb_array_elements(changes) x WHERE run_id = $1 AND {mine} GROUP BY 1 ORDER BY 2, 1"
+    );
+    let by_reason: Vec<(String, i64)> = sqlx::query_as(crate::db::fixed(sql)).bind(run).fetch_all(&mut *db).await?;
     let months: i64 = sqlx::query_scalar("SELECT count(DISTINCT period_start) FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state = 'done'")
         .bind(club.id)
         .fetch_one(db)

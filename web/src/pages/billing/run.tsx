@@ -24,7 +24,7 @@ const change: Record<string, (n: number) => string> = {
   left_out: (n) => `${many(n, "membership")} changed after the preview and left out`,
 };
 const odd: Record<string, string> = {
-  no_method: "No way to pay is chosen", not_corrected: "Billed days that are not corrected", expired: "Card has expired", owes: "Owes from before", gap: "Was not billed for more than a month", nobody: "Nobody is on the membership", free: "Pays nothing", below_zero: "Comes to less than zero", large: "Far more than others pay",
+  no_method: "No way to pay is chosen", not_corrected: "Billed days that are not corrected", expired: "Card has expired", owes: "Owes from before", gap: "Was not billed for more than a month", nobody: "Nobody is on the membership", free: "Pays nothing", below_zero: "Comes to less than zero", large: "Far more than others pay", raised: "A price far above the usual one",
 };
 const oddWords = (all: string[]) => all.map((o, n) => { const text = odd[o] ?? o; return n ? text[0]!.toLowerCase() + text.slice(1) : text; }).join(", ");
 const itemWord: Record<string, string> = { new: "Waiting", invoiced: "Billed, not charged yet", charging: "Being charged", paid: "Paid", pending: "On its way", declined: "Refused", unknown: "No answer yet", billed: "Invoice sent", nothing: "Nothing to pay", held: "Held back", gone: "Nothing owed any more" };
@@ -292,17 +292,36 @@ function Payers({ run: r }: { run: Run }) {
           </>
         )}
       </Section>
-      {one && <OnePayer item={one} onClose={() => setOpen(undefined)} />}
+      {one && <OnePayer item={one} run={r} onClose={() => setOpen(undefined)} />}
     </div>
   );
 }
 
-function OnePayer({ item: i, onClose }: { item: Item; onClose: () => void }) {
+/** An amount far above the usual one, and the button that says it is right. */
+function Confirm({ item: i, run: r }: { item: Item; run: Run }) {
+  const can = useCan(r.club_id), zone = useZone(r.club_id);
+  const yes = useDo((_: void, key) => ask(api.POST("/v1/billing/runs/{id}/items/{item}/confirm", { params: { path: { id: r.id, item: i.id } }, headers: key, body: { total_minor: i.total_minor } })), () => toast("Confirmed. Harbor bills it by itself."));
+  if (i.confirmed_at) return <p className="quiet">{i.confirmed_by ?? "Somebody"} confirmed this amount{zone && ` on ${momentIn(i.confirmed_at, zone)}`}.</p>;
+  return (
+    <div className="part">
+      <h3>Is this amount right?</h3>
+      <Facts rows={[["This month with tax", money(i.total_minor, i.currency)], ["Last month before tax", money(i.previous_minor, i.currency)]]} />
+      {i.raised.map((p) => <Facts key={p.membership_id} rows={[[p.plan, money(p.price_minor, i.currency)], ["Price before", p.was_minor !== null && p.was_minor !== undefined && money(p.was_minor, i.currency)], ["Usual price", p.plan_minor !== null && p.plan_minor !== undefined && money(p.plan_minor, i.currency)], ["Changed by", p.changed_by && `${p.changed_by}${p.changed_at && zone ? `, ${momentIn(p.changed_at, zone)}` : ""}`]]} />)}
+      {can("billing.write") && <p><Button kind="main" busy={yes.isPending} onClick={() => { if (!yes.isPending) yes.mutate(); }}>Confirm {money(i.total_minor, i.currency)}</Button></p>}
+      <p className="quiet">If it is wrong, change the price on the membership.</p>
+      <Wrong error={yes.error} />
+      <WhoCan to="confirm it" needs={["billing.write"]} club={r.club_id} />
+    </div>
+  );
+}
+
+function OnePayer({ item: i, run: r, onClose }: { item: Item; run: Run; onClose: () => void }) {
   const kinds: Record<string, string> = { started: "Started", ended: "Ended", frozen: "Frozen", back: "Back from a freeze", price: "New price", part_month: "A part of the month", yearly: "Yearly payment", once: "Single payment", caught_up: "Days from before", billed: "Billed already", shared: "Shared differently", extra: "Extras", free_days: "Free days", leaving: "Leaving early", booking_fee: "Late cancels and no shows", corrected: "Correction of days billed before", left_out: "Left out, changed after the preview" };
   const back = i.lines.filter((l) => l.to_credit);
   return (
     <SidePanel title={i.payer ?? "Unknown"} about={itemWord[i.state]} to={i.person_id ? `/members/${i.person_id}/payments` : undefined} onClose={onClose} foot={i.invoice_id && <LinkButton to={`/invoices/${i.invoice_id}`}>Open invoice {i.invoice}</LinkButton>}>
       {i.note && <p className="problem">{i.note}</p>}
+      {r.kind === "bill" && ["new", "held"].includes(i.state) && i.odd.some((o) => o === "large" || o === "raised") && <Confirm item={i} run={r} />}
       <Sum lines={[...i.lines.filter((l) => !l.to_credit).map((l): [ReactNode, ReactNode] => [<>{l.description}{(l.detail || l.from) && <small>{l.detail ?? `${date(l.from!)} to ${date(l.to!)}`}</small>}</>, money(l.net_minor, i.currency)]), ["Tax", money(i.tax_minor, i.currency)]]} total={["This month", money(i.total_minor, i.currency)]} />
       {back.length > 0 && <div className="part"><h3>Goes back as credit</h3><Sum lines={back.map((l): [ReactNode, ReactNode] => [<>{l.description}{l.detail && <small>{l.detail}</small>}</>, money(-(l.net_minor + l.tax_minor), i.currency)])} total={["Credit with tax", money(i.credit_minor, i.currency)]} />{i.credit_note_id && <p><Link className="link" to={`/invoices/${i.credit_note_id}`}>Open the credit note</Link></p>}</div>}
       {i.changes.length > 0 && <div className="part"><h3>Since last month</h3><Sum lines={[["Last month before tax", money(i.previous_minor, i.currency)], ...i.changes.map((c): [ReactNode, ReactNode] => [`${kinds[c.kind] ?? c.kind}: ${c.plan}${c.person ? `, ${c.person}` : ""}`, signed(c.amount_minor, i.currency)])]} total={["This month before tax", money(i.net_minor, i.currency)]} /></div>}

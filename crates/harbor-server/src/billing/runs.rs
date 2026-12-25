@@ -31,7 +31,8 @@ use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
 use super::payments::{self, Began, NOT_OURS, NOT_SAVED, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club, Rates};
-use super::{by_itself, check, debts, harbor, stops, tries};
+use super::slips::{self, RaisedPrice};
+use super::{by_itself, check, debts, harbor, on_record, stops, tries};
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
@@ -479,7 +480,8 @@ pub(crate) struct NewItem {
     how: String,
     pub(crate) lines: Value,
     changes: Vec<BillChange>,
-    odd: Vec<&'static str>,
+    pub(super) odd: Vec<&'static str>,
+    raised: Vec<RaisedPrice>,
 }
 
 #[derive(FromRow)]
@@ -526,6 +528,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
     for (account, f) in fees::with_payers(db, club, noted).await? {
         due.entry(ways.usual(account)).or_default().lines.push((Part::Fee, f.line(club)));
     }
+    let raised = if compare { HashMap::new() } else { slips::raised(db, club, &now, month_of(month).1).await? };
     let unclear: HashSet<Uuid> = corrections.unsettled.iter().map(|u| u.membership_id).collect();
     let mut was = dues(&before, &paid_before, &books, &ways, club);
     if !compare {
@@ -551,7 +554,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
     .bind(club.today)
     .bind(keys.iter().map(|k| k.1).collect::<Vec<_>>())
     .bind(keys.iter().map(|k| currencies.get(&k.0).map(|c| c.as_str())).collect::<Vec<Option<&str>>>())
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
 
     let groups = groups(&due);
@@ -606,6 +609,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
             continue;
         }
         let bills = priced.total() > 0;
+        let too_high: Vec<RaisedPrice> = d.memberships.iter().filter(|m| d.of(**m, Part::Plan) > 0).filter_map(|m| raised.get(m).cloned()).collect();
         let odd = [
             ("no_method", bills && p.how == "none"),
             ("expired", bills && p.expired && p.how != "invoice"),
@@ -615,6 +619,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
             ("free", d.free),
             ("below_zero", priced.net < 0),
             ("not_corrected", d.memberships.iter().any(|m| unclear.contains(m))),
+            ("raised", !too_high.is_empty()),
         ];
         let lines = serde_json::to_value(d.shown(&bill))?;
         items.push(NewItem {
@@ -633,6 +638,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
             lines,
             changes,
             odd: odd.into_iter().filter(|o| o.1).map(|o| o.0).collect(),
+            raised: too_high,
         });
     }
     // Far above what the others pay, which is often a slip of the keyboard.
@@ -640,9 +646,12 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
     nets.sort_unstable();
     if let Some(middle) = nets.get(nets.len() / 2).copied().filter(|_| nets.len() >= 10) {
         let large = |i: &&mut NewItem| i.net_minor > middle * 10 && i.previous_minor * 2 < i.net_minor && !i.changes.iter().any(|c| c.kind == "yearly");
-        for i in items.iter_mut().filter(large) {
-            i.odd.push("large");
+        let mut found: Vec<&mut NewItem> = items.iter_mut().filter(large).collect();
+        if !found.is_empty() {
+            let right = slips::confirmed(db, &found.iter().map(|i| i.account_id).collect::<Vec<_>>()).await?;
+            found.retain(|i| right.get(&i.account_id).is_none_or(|most| i.net_minor > *most));
         }
+        found.into_iter().for_each(|i| i.odd.push("large"));
     }
     Ok(items)
 }
@@ -696,11 +705,11 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
     };
     for some in items.chunks(1000) {
         sqlx::query(
-            "INSERT INTO billing.run_item (id, run_id, account_id, method_id, group_no, memberships, net_minor, tax_minor, total_minor, credit_minor, previous_minor, currency, how, lines, changes, odd)
+            "INSERT INTO billing.run_item (id, run_id, account_id, method_id, group_no, memberships, net_minor, tax_minor, total_minor, credit_minor, previous_minor, currency, how, lines, changes, odd, raised)
              SELECT id, $1, account_id, method_id, group_no, ARRAY(SELECT jsonb_array_elements_text(memberships)::uuid), net_minor, tax_minor, total_minor, credit_minor, previous_minor, currency, how, lines, changes,
-               ARRAY(SELECT jsonb_array_elements_text(odd))
+               ARRAY(SELECT jsonb_array_elements_text(odd)), raised
              FROM jsonb_to_recordset($2) AS x(id uuid, account_id uuid, method_id uuid, group_no int, memberships jsonb, net_minor bigint, tax_minor bigint, total_minor bigint, credit_minor bigint, previous_minor bigint, currency text,
-               how text, lines jsonb, changes jsonb, odd jsonb)",
+               how text, lines jsonb, changes jsonb, odd jsonb, raised jsonb)",
         )
         .bind(id)
         .bind(serde_json::to_value(some)?)
@@ -761,8 +770,22 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
     let Some((club, month, actor)) = row else { return Ok(Pass::Through) };
     // Who decided that Harbor starts it stands on the run, and not on every bill.
     let actor = if actor["kind"] == "harbor" { harbor() } else { actor };
+    let record = match on_record::begin(app, club, month, id).await? {
+        Ok(record) => record,
+        Err(mark) => {
+            Box::pin(by_itself::stand_still(app, club, id, mark)).await?;
+            return Ok(Pass::Through);
+        }
+    };
     let mut missed: Option<tries::Missed> = None;
     // Any charge that was saved before a stop, and never asked for or never heard back.
+    let loose: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT p.id FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE i.run_id = $1 AND p.state = 'sent' ORDER BY p.created_at, p.id",
+    )
+    .bind(id)
+    .fetch_all(&app.pool)
+    .await?;
+    record.asks(&loose).await?;
     if let Err(e) = Box::pin(payments::loose_ends(app, club, Some(id))).await {
         missed = Some(tries::Missed { why: tries::words(&e), often: false });
     }
@@ -770,7 +793,7 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
         let mut db = app.pool.acquire().await?;
         settings::to_bill(&mut db, club).await?
     };
-    let run = Run { app, id, club: &club, month, actor: &actor, deadline };
+    let run = Run { app, id, club: &club, month, actor: &actor, deadline, record };
     // Whoever something went wrong with waits for the next try, so nobody else waits for them.
     let (mut groups, mut bills): (Vec<i32>, Vec<Uuid>) = Default::default();
     let mut cut_off = 0;
@@ -975,6 +998,7 @@ struct Run<'a> {
     month: NaiveDate,
     actor: &'a Value,
     deadline: Option<Instant>,
+    record: on_record::Writing<'a>,
 }
 
 #[derive(FromRow)]
@@ -1041,14 +1065,14 @@ impl Run<'_> {
 
     /// Writes down at the payer what went wrong. A payer it goes wrong with again after somebody looked
     /// at it is left out, so that one payer does not hold up the month. None when they are. Nobody looks at a run that
-    /// started by itself, so there a few payers are left out after the last try, as long as others went through.
+    /// started by itself, so there a few payers are left out after the last try, as long as others were billed.
     /// A charge that may have been sent stays as it is, and only the provider says what became of it.
     async fn missed(&self, m: &Miss) -> Option<tries::Missed> {
         tracing::error!(run = %self.id, group = m.group, item = ?m.item, error = %m.why, "something went wrong at a payer of a billing run");
         let why = tries::words(&m.why);
         let a_few: sqlx::Result<bool> = sqlx::query_scalar(
-            "SELECT r.by_itself AND x.open <= greatest(5, x.all / 20) AND (x.open < x.all OR r.rest_of IS NOT NULL) FROM billing.run r
-             CROSS JOIN LATERAL (SELECT count(*) AS all, count(*) FILTER (WHERE state IN ('new', 'invoiced', 'charging')) AS open FROM billing.run_item WHERE run_id = r.id) x WHERE r.id = $1",
+            "SELECT r.by_itself AND x.open <= greatest(5, x.all / 20) AND (x.went > 0 OR r.rest_of IS NOT NULL) FROM billing.run r
+             CROSS JOIN LATERAL (SELECT count(*) AS all, count(*) FILTER (WHERE state IN ('paid', 'pending', 'billed')) AS went, count(*) FILTER (WHERE state IN ('new', 'invoiced', 'charging')) AS open FROM billing.run_item WHERE run_id = r.id) x WHERE r.id = $1",
         )
         .bind(self.id)
         .fetch_one(&self.app.pool)
@@ -1338,8 +1362,8 @@ impl Run<'_> {
             match begin_charge(&mut tx, &payer, Want { amount: open, invoice: Some(invoice), run_item: Some(item), cause: "run", method, actor: &actor })
                 .await?
             {
-                Began::Asked(_, a) => {
-                    ask = Some(a);
+                Began::Asked(payment, a) => {
+                    ask = Some((payment, a));
                     ("charging", None)
                 }
                 // Nobody turned this down, so it is no debt.
@@ -1379,7 +1403,9 @@ impl Run<'_> {
         stops::here().await;
         tx.commit().await?;
         stops::here().await;
-        if let Some(ask) = ask {
+        self.record.asks(&[ask.as_ref().map_or(invoice, |a| a.0)]).await?;
+        stops::here().await;
+        if let Some((_, ask)) = ask {
             Box::pin(send(self.app, *ask)).await?;
         }
         Ok(())
@@ -1733,6 +1759,12 @@ pub struct RunItem {
     #[sqlx(json)]
     pub changes: Vec<BillChange>,
     pub odd: Vec<String>,
+    /// Prices that are far above what they were or what the plan costs.
+    #[sqlx(json)]
+    pub raised: Vec<RaisedPrice>,
+    /// Who said that the amount is right, when it was far above the usual one.
+    pub confirmed_by: Option<String>,
+    pub confirmed_at: Option<DateTime<Utc>>,
     pub invoice_id: Option<Uuid>,
     pub invoice: Option<String>,
     pub credit_note_id: Option<Uuid>,
@@ -1785,7 +1817,7 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     );
     let page = format!(
         "SELECT i.id, i.account_id, a.person_id, {PAYER} AS payer, i.state, i.net_minor, i.tax_minor, i.total_minor, i.credit_minor, i.previous_minor, i.currency::text AS currency, i.how,
-           (SELECT label FROM billing.payment_method WHERE id = i.method_id) AS method, i.lines, i.changes, i.odd, i.invoice_id,
+           (SELECT label FROM billing.payment_method WHERE id = i.method_id) AS method, i.lines, i.changes, i.odd, i.raised, i.confirmed_by ->> 'name' AS confirmed_by, i.confirmed_at, i.invoice_id,
            (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = i.invoice_id) AS invoice, i.credit_note_id, (SELECT id FROM billing.payment WHERE run_item_id = i.id) AS payment_id, i.note
          {filter} ORDER BY i.total_minor DESC, payer, i.id LIMIT $8 OFFSET $9"
     );

@@ -1,0 +1,132 @@
+//! What the billing runs of a club started and asked for, kept outside the database as well. Everything is written here only
+//! after the database has it. So when the database does not know something that stands here, it was put back to an earlier state,
+//! and whoever was billed since then would be billed again.
+
+use std::sync::{Mutex, PoisonError};
+
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::app::App;
+use crate::error::Result;
+
+/// The newest payments and bills that are kept. Far more than are on their way at once, so whichever moment a copy is from,
+/// one that came after it is among them.
+const KEPT: usize = 64;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Record {
+    /// Another one each time it is written.
+    mark: Uuid,
+    club: Uuid,
+    month: NaiveDate,
+    run: Uuid,
+    written_at: DateTime<Utc>,
+    /// Payments right before they are asked for, and bills nobody is charged for.
+    asked: Vec<Uuid>,
+}
+
+fn file(club: Uuid) -> String {
+    format!("moves/by-itself/{club}.json")
+}
+
+enum Found {
+    Nothing,
+    Known(Record),
+    /// What the database does not know, and whether a person has let it go on since.
+    Unknown(Uuid, bool),
+}
+
+async fn look(app: &App, db: &mut PgConnection, club: Uuid) -> Result<Found> {
+    let (kept, let_go): (bool, Option<Uuid>) =
+        sqlx::query_as("SELECT kept, let_go FROM billing.on_record WHERE club_id = $1").bind(club).fetch_optional(&mut *db).await?.unwrap_or_default();
+    let Some(bytes) = app.files.get(&file(club)).await? else {
+        // The database knows that there was one, so these are the files of another install.
+        return Ok(if kept { Found::Unknown(Uuid::nil(), let_go == Some(Uuid::nil())) } else { Found::Nothing });
+    };
+    let record: Record = serde_json::from_slice(&bytes)?;
+    let known: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.run WHERE id = $1 AND started_at IS NOT NULL)
+           AND NOT EXISTS (SELECT 1 FROM unnest($2::uuid[]) a(id) WHERE NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.id = a.id) AND NOT EXISTS (SELECT 1 FROM billing.invoice i WHERE i.id = a.id))",
+    )
+    .bind(record.run)
+    .bind(&record.asked)
+    .fetch_one(db)
+    .await?;
+    Ok(if known { Found::Known(record) } else { Found::Unknown(record.mark, let_go == Some(record.mark)) })
+}
+
+/// Something was started or asked for that the database does not know, and nobody has let it go on since.
+pub(super) async fn unknown(app: &App, db: &mut PgConnection, club: Uuid) -> Result<Option<Uuid>> {
+    Ok(match look(app, db, club).await? {
+        Found::Unknown(mark, false) => Some(mark),
+        _ => None,
+    })
+}
+
+/// A person is told now. What they let go on afterwards goes on.
+pub(super) async fn told(tx: &mut PgConnection, club: Uuid, mark: Uuid) -> Result<()> {
+    sqlx::query("INSERT INTO billing.on_record (club_id, let_go) VALUES ($1, $2) ON CONFLICT (club_id) DO UPDATE SET let_go = excluded.let_go")
+        .bind(club)
+        .bind(mark)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// The record while one run is billed.
+pub(super) struct Writing<'a> {
+    app: &'a App,
+    record: Mutex<(u64, Record)>,
+    written: tokio::sync::Mutex<u64>,
+}
+
+/// Writes down that a run started, before it charges anybody. Err is what the database does not know.
+pub(super) async fn begin(app: &App, club: Uuid, month: NaiveDate, run: Uuid) -> Result<std::result::Result<Writing<'_>, Uuid>> {
+    let mut db = app.pool.acquire().await?;
+    let asked = match look(app, &mut db, club).await? {
+        Found::Unknown(mark, false) => return Ok(Err(mark)),
+        Found::Known(r) if r.run == run => r.asked,
+        _ => Vec::new(),
+    };
+    let record = Record { mark: Uuid::now_v7(), club, month, run, written_at: Utc::now(), asked };
+    app.files.put(&file(club), serde_json::to_vec(&record)?).await?;
+    sqlx::query("INSERT INTO billing.on_record (club_id, kept) VALUES ($1, true) ON CONFLICT (club_id) DO UPDATE SET kept = true WHERE NOT on_record.kept")
+        .bind(club)
+        .execute(&mut *db)
+        .await?;
+    Ok(Ok(Writing { app, record: Mutex::new((0, record)), written: tokio::sync::Mutex::new(0) }))
+}
+
+impl Writing<'_> {
+    /// Writes these down. The database has them already, and nobody was asked for them yet.
+    pub(super) async fn asks(&self, ids: &[Uuid]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mine = {
+            let mut now = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+            now.0 += 1;
+            now.1.asked.extend(ids);
+            let too_many = now.1.asked.len().saturating_sub(KEPT);
+            now.1.asked.drain(..too_many);
+            now.0
+        };
+        let mut written = self.written.lock().await;
+        // Whoever wrote last wrote this down as well.
+        if *written >= mine {
+            return Ok(());
+        }
+        let (upto, record) = {
+            let mut now = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+            now.1.mark = Uuid::now_v7();
+            now.1.written_at = Utc::now();
+            now.clone()
+        };
+        self.app.files.put(&file(record.club), serde_json::to_vec(&record)?).await?;
+        *written = upto;
+        Ok(())
+    }
+}

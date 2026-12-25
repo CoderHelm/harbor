@@ -125,11 +125,17 @@ A club has a billing day, from the 1st to the 28th, and an hour, both on its own
 
 A run that stopped is looked at again every hour, and starts once the reason is gone. A person can start it as it is.
 
+**An amount that is far too high** sets its payer aside, and the others are billed. It is a price of more than five times what the plan costs, a price that was changed for one person to more than five times what it was, or a bill of more than ten times the usual one that has more than doubled. What a plan costs is its list price, or what the member in the middle pays when that is more. A price that was billed before is not asked about, and one that changed for the whole plan counts towards the limit of the club instead.
+
+The payer stays under **Needs attention** with the amount, what it was last month, and who changed the price. A person with `billing.write` who signed in within the last ten minutes confirms it, or changes the price, and Harbor bills them the next day. The confirmation holds for that price from then on, and a higher one is asked about again. A key cannot confirm it.
+
 **Far below last month** does not stop a run, because whoever is in it is billed rightly. The run and the billing page say by how much and for which reasons.
 
 **Who hears of it.** Harbor sends an alarm to the address given at the install, once for each run: `billing_stopped` when one stopped or paused, `billing_waits` when one waits for approval or left payers out after several tries, and `billing_below` when one came to far less. [Alarms](../alarms.md#trouble-that-harbor-found) says what to do. The run also stands under **Needs attention**, and an event goes to your other software. When all went well, nobody hears anything.
 
-**What it leaves to a person.** Harbor never lets a paused run go on. A club that another system bills is never billed. The first run after a move is started by a person and begins with a small group. When the database was put back to an earlier state, and Harbor had started a run since, nothing starts by itself until a person lets it go on.
+**What it leaves to a person.** Harbor never lets a paused run go on. A club that another system bills is never billed. The first run after a move is started by a person and begins with a small group. When another run stands paused at the hour, or the first run is still to be made, an alarm says so once a month.
+
+**After the database was put back.** Whatever a run starts, whoever started it, is also written down outside the database: the run before its first charge, and each payment before it is asked for. When that cannot be written, nobody is charged. When the database does not know what stands there, it is from an earlier time. Then an open run pauses, no run starts by itself, and nobody is charged until a person has compared the payments with the provider and lets it go on.
 
 ### By a person
 

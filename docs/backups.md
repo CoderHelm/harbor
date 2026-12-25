@@ -36,6 +36,10 @@ Aurora always restores into a new database cluster and leaves the running one al
 - **Staff sign-in.** Staff are in Amazon Cognito. After installing from a snapshot, the first admin gets a new first password by email and the others are added again.
 - **Files.** Uploaded files are deleted after seven days in any case. The bucket also keeps past events, and it stays when the stack is deleted unless you chose otherwise.
 
+## Billing after a restore
+
+When Harbor has billed since the moment the backup is from, its billing runs pause, so that nobody is charged a second time. Compare the payments with your payment provider, and then let the billing go on under **Billing runs**.
+
 ## Test a restore
 
 A backup nobody has restored is a hope. Before you rely on Harbor, install a second copy from a snapshot, sign in, look at a few members, and delete it again.

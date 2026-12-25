@@ -213,6 +213,11 @@ pub async fn in_effect(db: &mut PgConnection, kinds: &[&str], club: Option<Uuid>
     Ok(sqlx::query_as(crate::db::fixed(sql)).bind(kinds).bind(on).bind(club).fetch_all(db).await?)
 }
 
+/// The prices of a club, and nothing else.
+pub(crate) async fn prices(db: &mut PgConnection, club: Uuid, on: NaiveDate) -> Result<Shelf> {
+    Shelf::of(db, &["price"], club, on).await
+}
+
 impl Shelf {
     pub async fn load(db: &mut PgConnection, club: Uuid, on: NaiveDate) -> Result<Shelf> {
         Self::of(db, &[], club, on).await

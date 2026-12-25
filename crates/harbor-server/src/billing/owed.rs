@@ -51,6 +51,8 @@ pub struct Owed {
     pub gap: bool,
     /// Another club has not billed its days before these yet.
     waits: bool,
+    /// The price it had before the one of the last of these days.
+    pub(super) was_minor: Option<i64>,
 }
 
 impl Owed {
@@ -263,6 +265,11 @@ fn blank(k: &Known, names: &HashMap<Uuid, String>, what: For, cadence: Cadence, 
         plans: life.terms.iter().map(|t| (t.plan_id, t.plan.clone())).collect(),
         gap: false,
         waits: false,
+        was_minor: {
+            let mut prices: Vec<_> = life.prices.iter().filter(|p| p.from <= to).map(|p| (p.from, p.amount_minor)).collect();
+            prices.sort_unstable();
+            prices.iter().rev().nth(1).map(|p| p.1)
+        },
     }
 }
 

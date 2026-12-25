@@ -2861,6 +2861,75 @@
         }
       }
     },
+    "/v1/billing/runs/{id}/items/{item}/confirm": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Say that an amount far above the usual one is right. Harbor then bills this payer by itself, and does not ask about the same\nprice again. A higher one is asked about anew. Only a person who signed in within the last ten minutes can do this.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "confirmBillingRunItem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "item",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmAmount"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AmountConfirmed"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/billing/setups/{id}": {
       "get": {
         "tags": [
@@ -22134,6 +22203,29 @@
           }
         }
       },
+      "AmountConfirmed": {
+        "type": "object",
+        "required": [
+          "id",
+          "confirmed_at"
+        ],
+        "properties": {
+          "confirmed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "confirmed_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "ApiKey": {
         "type": "object",
         "required": [
@@ -25233,6 +25325,19 @@
             "type": "integer",
             "format": "int64",
             "description": "How many payers are on the list you worked through. Harbor refuses when its list has another number."
+          }
+        }
+      },
+      "ConfirmAmount": {
+        "type": "object",
+        "required": [
+          "total_minor"
+        ],
+        "properties": {
+          "total_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The amount with tax that you saw, so nobody confirms another one."
           }
         }
       },
@@ -40399,6 +40504,59 @@
           }
         }
       },
+      "RaisedPrice": {
+        "type": "object",
+        "description": "A price far above what the plan costs, or above what this person paid before.",
+        "required": [
+          "membership_id",
+          "plan",
+          "price_minor"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "changed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who changed it. None when it is from the day they joined."
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "plan_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What the plan costs others."
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The price for a whole period."
+          },
+          "was_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What they paid before, when the price was changed for them alone."
+          }
+        }
+      },
       "Rate": {
         "type": "object",
         "required": [
@@ -43078,7 +43236,8 @@
           "how",
           "lines",
           "changes",
-          "odd"
+          "odd",
+          "raised"
         ],
         "properties": {
           "account_id": {
@@ -43090,6 +43249,20 @@
             "items": {
               "$ref": "#/components/schemas/BillChange"
             }
+          },
+          "confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "confirmed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who said that the amount is right, when it was far above the usual one."
           },
           "credit_minor": {
             "type": "integer",
@@ -43177,6 +43350,13 @@
           "previous_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "raised": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RaisedPrice"
+            },
+            "description": "Prices that are far above what they were or what the plan costs."
           },
           "state": {
             "type": "string"

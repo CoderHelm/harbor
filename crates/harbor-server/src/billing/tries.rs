@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::fees::{self, KEY, Which};
 use super::harbor;
 use super::owed::owe;
+use super::slips::SLIPS;
 use crate::app::App;
 use crate::change::event;
 use crate::db::{fixed, lock_key};
@@ -216,7 +217,7 @@ pub(super) async fn still_open(db: &mut PgConnection, clubs: Option<&[Uuid]>) ->
     let sql = format!(
         "SELECT r.club_id, r.id AS run_id, r.period_start AS month, i.account_id, i.memberships, ARRAY(SELECT (l ->> 'booking_id')::uuid FROM jsonb_array_elements(i.lines) l WHERE l ->> 'booking_id' IS NOT NULL) AS bookings
          FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id
-         WHERE i.state = 'held' AND i.tries > 0 AND r.kind = 'bill' AND r.state = 'done' AND ($1::uuid[] IS NULL OR r.club_id = ANY($1))
+         WHERE i.state = 'held' AND (i.tries > 0 OR i.odd && {SLIPS}) AND r.kind = 'bill' AND r.state = 'done' AND ($1::uuid[] IS NULL OR r.club_id = ANY($1))
            AND (EXISTS (SELECT 1 FROM memberships.membership m WHERE m.id = ANY(i.memberships) AND (m.billed_through IS NULL OR m.billed_through + 1 < r.period_start + interval '1 month'
                OR EXISTS (SELECT 1 FROM memberships.membership_addon WHERE membership_id = m.id)
                OR EXISTS (SELECT 1 FROM memberships.membership_change WHERE membership_id = m.id AND kind IN ('buy_out', 'add_addon'))))

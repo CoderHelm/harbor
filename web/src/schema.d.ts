@@ -886,6 +886,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/runs/{id}/items/{item}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say that an amount far above the usual one is right. Harbor then bills this payer by itself, and does not ask about the same
+         *     price again. A higher one is asked about anew. Only a person who signed in within the last ten minutes can do this.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["confirmBillingRunItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/setups/{id}": {
         parameters: {
             query?: never;
@@ -6373,6 +6394,13 @@ export interface components {
         AllHours: {
             hours: components["schemas"]["Hours"][];
         };
+        AmountConfirmed: {
+            /** Format: date-time */
+            confirmed_at: string;
+            confirmed_by?: string | null;
+            /** Format: uuid */
+            id: string;
+        };
         ApiKey: {
             /** @description Null is every club. */
             clubs?: string[] | null;
@@ -7459,6 +7487,13 @@ export interface components {
              * @description How many payers are on the list you worked through. Harbor refuses when its list has another number.
              */
             payers: number;
+        };
+        ConfirmAmount: {
+            /**
+             * Format: int64
+             * @description The amount with tax that you saw, so nobody confirms another one.
+             */
+            total_minor: number;
         };
         ConnectionTest: {
             /** @description `works`, `refused` or `unknown`. None while the provider has not answered. */
@@ -12551,6 +12586,31 @@ export interface components {
             /** @description Worth a look before saving. None of these stop it. */
             warnings: string[];
         };
+        /** @description A price far above what the plan costs, or above what this person paid before. */
+        RaisedPrice: {
+            /** Format: date-time */
+            changed_at?: string | null;
+            /** @description Who changed it. None when it is from the day they joined. */
+            changed_by?: string | null;
+            /** Format: uuid */
+            membership_id: string;
+            plan: string;
+            /**
+             * Format: int64
+             * @description What the plan costs others.
+             */
+            plan_minor?: number | null;
+            /**
+             * Format: int64
+             * @description The price for a whole period.
+             */
+            price_minor: number;
+            /**
+             * Format: int64
+             * @description What they paid before, when the price was changed for them alone.
+             */
+            was_minor?: number | null;
+        };
         Rate: {
             activity?: string | null;
             /** Format: uuid */
@@ -13590,6 +13650,10 @@ export interface components {
             /** Format: uuid */
             account_id: string;
             changes: components["schemas"]["BillChange"][];
+            /** Format: date-time */
+            confirmed_at?: string | null;
+            /** @description Who said that the amount is right, when it was far above the usual one. */
+            confirmed_by?: string | null;
             /**
              * Format: int64
              * @description What goes back as account credit, because corrections come to more than the bill.
@@ -13617,6 +13681,8 @@ export interface components {
             person_id?: string | null;
             /** Format: int64 */
             previous_minor: number;
+            /** @description Prices that are far above what they were or what the plan costs. */
+            raised: components["schemas"]["RaisedPrice"][];
             state: string;
             /** Format: int64 */
             tax_minor: number;
@@ -16999,6 +17065,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ItemPage"];
+                };
+            };
+        };
+    };
+    confirmBillingRunItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmAmount"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AmountConfirmed"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
